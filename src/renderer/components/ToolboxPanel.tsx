@@ -157,6 +157,11 @@ export function ToolboxPanel(props: {
   const [actionError, setActionError] = useState<string | undefined>();
   const rootRef = useRef<HTMLDivElement>(null);
   const gen = useRef(0);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  });
 
   useEffect(() => {
     setOpen(false);
@@ -174,14 +179,18 @@ export function ToolboxPanel(props: {
         })
         .catch((e: unknown) => {
           if (g === gen.current)
-            setState({ kind: "error", message: translateError(t, e instanceof Error ? e.message : String(e)) });
+            setState({ kind: "error", message: translateError(tRef.current, e instanceof Error ? e.message : String(e)) });
         });
     };
     load();
-    return api().onEvent((e) => {
+    const detach = api().onEvent((e) => {
       if (e.type === "checkpoints-changed" && e.threadId === threadId) load();
     });
-  }, [open, threadId, props.refreshKey, t]);
+    return () => {
+      gen.current += 1;
+      detach();
+    };
+  }, [open, threadId, props.refreshKey]);
 
   useEffect(() => {
     if (!open) return;

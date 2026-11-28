@@ -40,6 +40,7 @@ describe("P1-41 artifact classification", () => {
 
   it("cleans file URLs, fragments and line suffixes", () => {
     expect(cleanArtifactPath("file:///C:/work/out%20put.pdf")).toBe("C:/work/out put.pdf");
+    expect(cleanArtifactPath("file:///C%3A/work/out.pdf")).toBe("C:/work/out.pdf");
     expect(cleanArtifactPath("file:///srv/work/a.png")).toBe("/srv/work/a.png");
     expect(cleanArtifactPath("<docs/a.md#intro>")).toBe("docs/a.md");
     expect(cleanArtifactPath("docs/a.md:12:4")).toBe("docs/a.md");
@@ -55,6 +56,13 @@ describe("P1-41 artifact classification", () => {
     );
     expect(extractArtifactPaths(text).some((p) => p.includes("example.test"))).toBe(false);
     expect(extractArtifactPaths(text).some((p) => p.endsWith("main.ts"))).toBe(false);
+  });
+
+  it("extracts absolute and dot-relative bare paths in linear time", () => {
+    expect(extractArtifactPaths("Wrote /srv/work/a.png, ./out/report.pdf and ../out/clip.mp4.")).toEqual(
+      expect.arrayContaining(["/srv/work/a.png", "./out/report.pdf", "../out/clip.mp4"]),
+    );
+    expect(extractArtifactPaths(`${"a/".repeat(500)}x`)).toEqual([]);
   });
 });
 
@@ -140,12 +148,23 @@ describe("P1-41 artifact resolution (win32)", () => {
   });
 
   it("rejects UNC and file-url host paths before any filesystem check", () => {
+    expect(cleanArtifactPath("/\\server\\share\\report.pdf")).toBeNull();
+    expect(cleanArtifactPath("\\/server/share/report.pdf")).toBeNull();
+    expect(cleanArtifactPath("file:////server/share/report.pdf")).toBeNull();
+    expect(cleanArtifactPath("file:///%2fserver/share/report.pdf")).toBeNull();
+    expect(cleanArtifactPath("file:///\\server\\share\\report.pdf")).toBeNull();
     let checks = 0;
     const items = resolveArtifacts(
       [
         { raw: "\\\\server\\share\\report.pdf" },
         { raw: "//server/share/report.pdf" },
+        { raw: "/\\server\\share\\report.pdf" },
+        { raw: "\\/server/share/report.pdf" },
         { raw: "file://server/share/report.pdf" },
+        { raw: "file:////server/share/report.pdf" },
+        { raw: "file:///%2fserver/share/report.pdf" },
+        { raw: "file:///\\server\\share\\report.pdf" },
+        { raw: "%5C%5Cserver%5Cshare%5Creport.pdf" },
       ],
       {
         pathApi: win32,

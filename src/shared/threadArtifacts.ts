@@ -60,7 +60,7 @@ const MARKDOWN_LINK = /\]\(\s*(?:<([^>\n]+)>|([^)\s\n]+))/g;
 const BACKTICK = /`([^`\n]+)`/g;
 const STOP = "\\s<>()\\[\\]{}\"'`,;!?*，。、；：！？（）【】《》「」『』“”‘’";
 const PLAIN_PATH = new RegExp(
-  `(?:file:\\/\\/\\/?|~|\\.{1,2}|[A-Za-z]:)?(?:[^${STOP}]+[\\/\\\\])*[^${STOP}\\/\\\\]+\\.[A-Za-z0-9]{2,11}(?::\\d+(?::\\d+)?)?`,
+  `(?:file:\\/\\/+|[\\/]{2}|~[\\/]?|\\.{1,2}[\\/]?|[A-Za-z]:[\\/]?|[\\/])?(?:[^${STOP}\\/\\\\]+[\\/\\\\])*[^${STOP}\\/\\\\]+\\.[A-Za-z0-9]{2,11}(?::\\d+(?::\\d+)?)?`,
   "g",
 );
 
@@ -82,27 +82,39 @@ export function cleanArtifactPath(raw: string): string | null {
   if (s.length > 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))))
     s = s.slice(1, -1);
   const lower = s.toLowerCase();
-  if (s.startsWith("\\\\") || s.startsWith("//")) return null;
+  if (/^[\\/]{2}/.test(s)) return null;
   if (lower.startsWith("file://")) {
     s = s.slice("file://".length);
     // file:///C:/x → C:/x ; file:///home/x → /home/x. A file URL with a
     // host is remote input, not a local path the main process may stat.
-    if (!s.startsWith("/")) return null;
-    if (/^\/[A-Za-z]:[\\/]/.test(s)) s = s.slice(1);
+    if (/^[\\/]{2}/.test(s) || !s.startsWith("/")) return null;
+    const hash = s.indexOf("#");
+    if (hash >= 0) s = s.slice(0, hash);
+    const query = s.indexOf("?");
+    if (query >= 0) s = s.slice(0, query);
     try {
       s = decodeURIComponent(s);
     } catch {
       /* keep the raw form */
     }
+    if (/^[\\/]{2}/.test(s)) return null;
+    if (/^\/[A-Za-z]:[\\/]/.test(s)) s = s.slice(1);
   } else {
     if (s.includes("://")) return null;
     if (REMOTE_PREFIXES.some((p) => lower.startsWith(p))) return null;
+    const hash = s.indexOf("#");
+    if (hash >= 0) s = s.slice(0, hash);
+    const query = s.indexOf("?");
+    if (query >= 0) s = s.slice(0, query);
   }
-  const hash = s.indexOf("#");
-  if (hash >= 0) s = s.slice(0, hash);
-  const query = s.indexOf("?");
-  if (query >= 0) s = s.slice(0, query);
   s = stripLineColumn(s);
+  if (/^[\\/]{2}/.test(s)) return null;
+  try {
+    const decoded = decodeURIComponent(s);
+    if (decoded !== s && /^[\\/]{2}/.test(decoded)) return null;
+  } catch {
+    /* malformed percent escapes are not network paths by themselves */
+  }
   return s || null;
 }
 
@@ -213,7 +225,8 @@ function resolveCandidate(raw: string, opts: ResolveOptions): string | null {
   } else {
     return null;
   }
-  return p.resolve(abs);
+  const resolved = p.resolve(abs);
+  return /^[\\/]{2}/.test(resolved) ? null : resolved;
 }
 
 function inside(p: PathApi, root: string, path: string): string | null {
