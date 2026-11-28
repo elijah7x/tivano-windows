@@ -109,12 +109,13 @@ export function cleanArtifactPath(raw: string): string | null {
   }
   s = stripLineColumn(s);
   if (/^[\\/]{2}/.test(s)) return null;
+  let decoded = s;
   try {
-    const decoded = decodeURIComponent(s);
-    if (decoded !== s && /^[\\/]{2}/.test(decoded)) return null;
+    decoded = decodeURIComponent(s);
   } catch {
-    /* malformed percent escapes are not network paths by themselves */
+    decoded = s;
   }
+  if (decoded !== s && /^[\\/]{2}/.test(decoded)) return null;
   return s || null;
 }
 
