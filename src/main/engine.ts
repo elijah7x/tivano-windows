@@ -3121,10 +3121,10 @@ export class Engine {
     this.store.update(() => {});
 
     this.emit({ type: "approval-resolved", threadId, turnId: turn.id, approval });
-    this.syncAttentionHook();
 
     if (approved) {
       turn.status = "running";
+      this.syncAttentionHook();
       this.emit({ type: "turn-status", threadId, turnId: turn.id, status: "running" });
       this.updateSleepGuard();
       this.handles.get(threadId)?.resume(true, optionId);
@@ -4532,12 +4532,12 @@ export class Engine {
     approval.resolvedOptionId = optionId;
     this.store.update(() => {});
     this.emit({ type: "approval-resolved", threadId, turnId, approval });
-    this.syncAttentionHook();
     if (turn.status === "waiting-approval") {
       turn.status = "running";
       this.emit({ type: "turn-status", threadId, turnId, status: "running" });
       this.updateSleepGuard();
     }
+    this.syncAttentionHook();
   }
 
   /**

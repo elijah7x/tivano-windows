@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
+import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
+import type { ProviderAdapter, ProviderCallbacks } from "../src/main/provider";
 import { Store } from "../src/main/store";
 import { visibleThreads } from "../src/shared/threadOrder";
 
@@ -1749,6 +1751,91 @@ describe("P2-76 model-assignment waits as attention", () => {
     expect(attentionStates.at(-1)).toBe(false);
     expect(heads(engine, leadCancel.id)).toHaveLength(0);
     expect(() => engine.setSubagentMode(leadCancel.id, "same")).not.toThrow();
+    store.close();
+  });
+
+  it("clears attention hook immediately when resolveApproval approves a pending approval", async () => {
+    const { engine, store } = make();
+    const t = engine.createThread(null, "approval-hook");
+    const hookTransitions: string[] = [];
+    engine.attachAttentionHook((active) => {
+      hookTransitions.push(`${active}:${thread(engine, t.id).turn?.status ?? "none"}`);
+    });
+
+    engine.sendTurn(t.id, "do action [mock:approval]");
+    await waitFor(
+      () =>
+        thread(engine, t.id).turn?.status === "waiting-approval" &&
+        thread(engine, t.id).turn?.approval?.status === "pending",
+    );
+    expect(hookTransitions).toContain("true:waiting-approval");
+
+    const approval = thread(engine, t.id).turn!.approval!;
+    const allowOpt = approval.options.find((o) => o.role === "approve")!;
+    engine.resolveApproval(t.id, approval.id, allowOpt.id);
+    expect(hookTransitions).toContain("false:running");
+
+    await waitFor(() => thread(engine, t.id).turn?.status === "done");
+    store.close();
+  });
+
+  it("clears attention hook immediately when Codex onApprovalAnswerWritten commits an approval", async () => {
+    const root = tmp();
+    const store = new Store(root);
+    store.open();
+    let activeCallbacks: ProviderCallbacks | null = null;
+    const codexStub: ProviderAdapter = {
+      descriptor: { id: "codex-stub", label: "Codex Stub", mode: "codex", synthetic: true },
+      start(_ctx, callbacks) {
+        activeCallbacks = callbacks;
+        queueMicrotask(() => {
+          callbacks.onApproval({
+            providerKey: "req-1",
+            kind: "command",
+            headline: "Allow this command?",
+            title: "Run check",
+            detail: "echo ok",
+            symbol: "terminal",
+            options: [
+              { id: "allow", title: "Allow", role: "approve", scope: "once" },
+              { id: "deny", title: "Deny", role: "deny", scope: "none" },
+            ],
+          });
+        });
+        return {
+          cancel() {},
+          resume(approved) {
+            if (approved) {
+              callbacks.onApprovalAnswerWritten?.("req-1");
+            }
+          },
+        };
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    const engine = new Engine(store, codexStub, root, "0.0.0-test", paths);
+    const t = engine.createThread(null, "codex-approval-hook");
+    const hookTransitions: string[] = [];
+    engine.attachAttentionHook((active) => {
+      hookTransitions.push(`${active}:${thread(engine, t.id).turn?.status ?? "none"}`);
+    });
+
+    engine.sendTurn(t.id, "run check");
+    await waitFor(
+      () =>
+        thread(engine, t.id).turn?.status === "waiting-approval" &&
+        thread(engine, t.id).turn?.approval?.status === "pending",
+    );
+    expect(hookTransitions).toContain("true:waiting-approval");
+
+    const approval = thread(engine, t.id).turn!.approval!;
+    engine.resolveApproval(t.id, approval.id, "allow");
+    expect(hookTransitions).toContain("false:running");
+
+    activeCallbacks!.onDone();
+    await waitFor(() => thread(engine, t.id).turn?.status === "done");
     store.close();
   });
 });
