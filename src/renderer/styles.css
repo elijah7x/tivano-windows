@@ -915,6 +915,8 @@ button.primary:hover {
   right: 0;
   left: auto;
   min-width: 196px;
+  box-sizing: border-box;
+  overflow-y: auto;
 }
 
 .badge {

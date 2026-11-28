@@ -4,6 +4,8 @@
 // model/effort and combo lists across long-idle first open, async font/layout
 // settling, real anchor movement, and constrained-window placement.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
@@ -394,5 +396,16 @@ describe("P2-71 hook helpers and SSR rendering", () => {
       ),
     );
     expect(modelListHtml).toContain("ml-settings");
+  });
+
+  it("keeps box-sizing: border-box and overflow-y: auto on constrained popover surfaces", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8");
+    for (const selector of [".row-menu", ".more-controls-menu", ".model-picker-pop", ".effort-pop"]) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+      expect(match?.[1], `missing CSS rule for ${selector}`).toBeTruthy();
+      expect(match?.[1]).toContain("box-sizing: border-box");
+      expect(match?.[1]).toContain("overflow-y: auto");
+    }
   });
 });
