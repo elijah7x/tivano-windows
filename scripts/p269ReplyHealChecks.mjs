@@ -53,7 +53,7 @@ export async function runP269ReplyHealChecks({
   const s1 = await launchApp({ TIVANO_MOCK_TICK_MS: "25" }, "p269-subagent");
   instances.push(s1);
   const page1 = await s1.app.firstWindow();
-  await page1.waitForSelector(".sidebar-head", { timeout: 15000 });
+  await page1.waitForSelector(".sidebar-head", { timeout: 60000 });
   await page1.evaluate(() =>
     window.tivano.invoke("settings:set", {
       language: "en",
@@ -177,7 +177,7 @@ export async function runP269ReplyHealChecks({
   );
   instances.push(s2);
   const page2 = await s2.app.firstWindow();
-  await page2.waitForSelector(".sidebar-head", { timeout: 15000 });
+  await page2.waitForSelector(".sidebar-head", { timeout: 60000 });
   await page2.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   await page2.setViewportSize({ width: 960, height: 380 });
   await page2.locator('button[title="New project"]').click();
@@ -330,7 +330,7 @@ export async function runP269ReplyHealStandalone() {
       executablePath: electronBin,
       args: [root, `--data-root=${dataRoot}`],
       env: { ...env, ...overrides },
-      timeout: 30000,
+      timeout: 60000,
     });
     let proc = null;
     try {

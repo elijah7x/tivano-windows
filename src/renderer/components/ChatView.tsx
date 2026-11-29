@@ -907,7 +907,15 @@ export function ChatView(props: {
     let lastW = el.clientWidth;
     let lastH = el.clientHeight;
     const onToggle = () => scheduleReplyHealRef.current(true, true);
+    const onFocus = () => scheduleReplyHealRef.current(true, true);
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden") {
+        scheduleReplyHealRef.current(true, true);
+      }
+    };
     el.addEventListener("toggle", onToggle, true);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
     const ro =
       typeof ResizeObserver === "undefined"
         ? null
@@ -924,6 +932,8 @@ export function ChatView(props: {
     ro?.observe(el);
     return () => {
       el.removeEventListener("toggle", onToggle, true);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
       ro?.disconnect();
       const tm = healTimersRef.current;
       if (tm.raf !== undefined) {
