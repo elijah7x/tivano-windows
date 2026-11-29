@@ -2147,6 +2147,7 @@ export const ja: Record<string, string> = {
   // P2-76
   "Needs attention": "要確認",
   "Assign models": "モデルを割り当て",
+  "1 role waiting for a model": "1 個のロールがモデル未指定です",
   "%d roles waiting for a model": "%d 個のロールがモデル未指定です",
   "Pick a model for each role. Nothing starts until you send.": "各ロールのモデルを選択してください。送信するまで開始されません。",
   "Send none": "派遣しない",

@@ -2147,6 +2147,7 @@ export const zhHant: Record<string, string> = {
   // P2-76
   "Needs attention": "需要注意",
   "Assign models": "指派模型",
+  "1 role waiting for a model": "1 個角色正在等待指定模型",
   "%d roles waiting for a model": "%d 個角色正在等待指定模型",
   "Pick a model for each role. Nothing starts until you send.": "為每個角色選擇模型，送出後才會開始執行。",
   "Send none": "都不派",

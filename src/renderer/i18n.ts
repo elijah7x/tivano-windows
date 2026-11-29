@@ -2335,6 +2335,7 @@ const zhHans: Record<string, string> = {
   // P2-76: Model-assignment waits as attention (v3.0.15 ChimeraCastingTab/SidebarView/AppModel).
   "Needs attention": "需要关注",
   "Assign models": "分配模型",
+  "1 role waiting for a model": "1 个角色等待选择模型",
   "%d roles waiting for a model": "%d 个角色等待选择模型",
   "Pick a model for each role. Nothing starts until you send.": "为每个角色选模型，确认派出后才开始。",
   "Send none": "都不派",

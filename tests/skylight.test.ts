@@ -781,9 +781,14 @@ describe("P2-76 model-assignment wait surfaces", () => {
       id: "lead-q",
       title: "Question lead",
       turn: {
+        id: "turn-q",
+        threadId: "lead-q",
         status: "running",
+        seq: 0,
+        startedAt: 0,
+        assistantMessageId: "m-q",
         question: { providerKey: "q1", status: "pending", questions: [] },
-      } as unknown as ChatThread["turn"],
+      },
     });
     expect(threadNeedsAttention(questionAlsoPending)).toBe(true);
     expect(threadActivityStatus(questionAlsoPending)).toBe("question");

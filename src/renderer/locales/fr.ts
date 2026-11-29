@@ -2147,6 +2147,7 @@ export const fr: Record<string, string> = {
   // P2-76
   "Needs attention": "Attention requise",
   "Assign models": "Attribuer des modèles",
+  "1 role waiting for a model": "1 rôle en attente d’un modèle",
   "%d roles waiting for a model": "%d rôles en attente d’un modèle",
   "Pick a model for each role. Nothing starts until you send.": "Choisissez un modèle pour chaque rôle. Rien ne démarre avant l’envoi.",
   "Send none": "Ne rien envoyer",

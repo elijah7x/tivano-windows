@@ -2147,6 +2147,7 @@ export const ko: Record<string, string> = {
   // P2-76
   "Needs attention": "확인 필요",
   "Assign models": "모델 할당",
+  "1 role waiting for a model": "역할 1개에 모델 선택 대기 중",
   "%d roles waiting for a model": "역할 %d개에 모델 선택 대기 중",
   "Pick a model for each role. Nothing starts until you send.": "각 역할의 모델을 선택하세요. 전송하기 전에는 시작되지 않습니다.",
   "Send none": "보내지 않음",

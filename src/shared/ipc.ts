@@ -61,9 +61,20 @@ const vChimeraCastingPicks: Validator<Record<string, import("./chimera").Chimera
     throw new ValidationError("expected object");
   const entries = Object.entries(v as Record<string, unknown>);
   if (entries.length > 32) throw new ValidationError("too many casting picks");
-  const out: Record<string, import("./chimera").ChimeraPick | null> = {};
+  const out = Object.create(null) as Record<
+    string,
+    import("./chimera").ChimeraPick | null
+  >;
   for (const [key, val] of entries) {
-    if (!key || key.length > 120) throw new ValidationError("bad casting row id");
+    if (
+      !key ||
+      key.length > 120 ||
+      key === "__proto__" ||
+      key === "constructor" ||
+      key === "prototype"
+    ) {
+      throw new ValidationError("bad casting row id");
+    }
     out[key] = val === null ? null : vChimeraPick(val);
   }
   return out;

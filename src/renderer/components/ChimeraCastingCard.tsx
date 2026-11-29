@@ -127,7 +127,9 @@ export function ChimeraCastingCard(props: {
         {t("Assign models")}
         <span className="qcount">
           {" · "}
-          {t("%d roles waiting for a model", String(casting.rows.length))}
+          {casting.rows.length === 1
+            ? t("1 role waiting for a model")
+            : t("%d roles waiting for a model", String(casting.rows.length))}
         </span>
       </div>
       <p className="detail">{t("Pick a model for each role. Nothing starts until you send.")}</p>
@@ -168,7 +170,7 @@ export function ChimeraCastingCard(props: {
                 </select>
                 {modelOpt && modelOpt.efforts.length > 0 && (
                   <select
-                    aria-label={`${row.role} effort`}
+                    aria-label={t("%@ effort", row.role)}
                     disabled={readOnly || isSkipped}
                     value={pick.effort ?? modelOpt.defaultEffort ?? ""}
                     onChange={(e) => setEffort(row.id, e.target.value)}

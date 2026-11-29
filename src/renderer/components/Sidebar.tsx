@@ -370,8 +370,21 @@ export function Sidebar(props: {
     );
     const inAttentionSection = (th: ChatThread) =>
       attentionMainIds.has(th.id) || movedHelperIds.has(th.id);
+    const matchingProjectIds = new Set(
+      q
+        ? snapshot.projects
+            .filter((p) => !p.isShelved && p.name.toLowerCase().includes(q))
+            .map((p) => p.id)
+        : [],
+    );
     const attention = nestHelpers(
-      frozenOrder(activeNonShelved.filter((th) => inAttentionSection(th) && matchThread(th))),
+      frozenOrder(
+        activeNonShelved.filter(
+          (th) =>
+            inAttentionSection(th) &&
+            (matchThread(th) || (th.projectId !== null && matchingProjectIds.has(th.projectId))),
+        ),
+      ),
     );
     return {
       // A group stays visible while searching when the project name matches

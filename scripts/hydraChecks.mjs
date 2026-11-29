@@ -1325,7 +1325,7 @@ export async function runHydraChecks({
       s.threads.find((t) => t.id === leadCast)?.turn?.status === "done",
   );
   verify(
-    "HY-54 adaptive wait holds casting rows before launching heads",
+    "HY-57 adaptive wait holds casting rows before launching heads",
     teamOf(sCastWait, leadCast).length === 0 &&
       sCastWait.threads.find((t) => t.id === leadCast)?.chimeraCasting?.rows.length === 2,
   );
@@ -1335,7 +1335,7 @@ export async function runHydraChecks({
   const weatherState = await page3.locator(".skylight").getAttribute("data-weather");
   const notifs = await page3.evaluate(() => window.__p276Notifications ?? []);
   verify(
-    "HY-54b attention-wait shows Needs attention, question dot, awaiting weather, and unseen Notification",
+    "HY-57b attention-wait shows Needs attention, question dot, awaiting weather, and unseen Notification",
     attText.includes("Needs attention") &&
       qDotCount >= 1 &&
       weatherState === "awaiting" &&
@@ -1352,7 +1352,7 @@ export async function runHydraChecks({
   await page3.waitForSelector(".approval.casting", { timeout: 8000 });
   const castCardText = await page3.locator(".approval.casting").innerText();
   verify(
-    "HY-54c Assign models casting card renders for waiting lead",
+    "HY-57c Assign models casting card renders for waiting lead",
     castCardText.includes("Assign models") && castCardText.includes("Send 2"),
     castCardText.slice(0, 200),
   );
@@ -1367,7 +1367,7 @@ export async function runHydraChecks({
         ?.messages.some((m) => m.content.includes("Hydra reports:")),
   );
   verify(
-    "HY-54d confirming Send 2 clears Needs attention and launches both heads",
+    "HY-57d confirming Send 2 clears Needs attention and launches both heads",
     (await page3.locator(".attention-group").count()) === 0,
   );
   void leadViewer;

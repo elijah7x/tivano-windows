@@ -579,6 +579,8 @@ describe("hydra:confirm-casting payload (P2-76)", () => {
       { threadId: uuid },
       { threadId: uuid, picks: "none" },
       { threadId: uuid, picks: { "": {} } },
+      { threadId: uuid, picks: JSON.parse('{"__proto__":{}}') },
+      { threadId: uuid, picks: { constructor: {} } },
       { threadId: uuid, picks: { row1: { provider: 123 } } },
       { threadId: uuid, picks: { row1: { model: 42 } } },
       { threadId: uuid, picks: { row1: { extra: "nope" } } },

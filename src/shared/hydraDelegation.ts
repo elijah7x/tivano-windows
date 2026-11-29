@@ -23,6 +23,8 @@ import {
 export interface HydraDelegation {
   /** Single-line task title; derived from the prompt when absent. */
   task: string;
+  /** Optional adaptive role title from `"role"`. */
+  role?: string | undefined;
   /** The brief the head runs on. */
   prompt: string;
   /** P1-12 rework send-back (frozen `"continue"`): the name of a head
@@ -57,10 +59,12 @@ export function delegationFromEntry(entry: unknown): HydraDelegation | null {
   if (!prompt) return null;
   // `role` is the adaptive mode's job-title field (frozen Chimera
   // entries); it stands in for `task` when the lead names one.
-  const task = get("task") ?? get("role") ?? singleLine(prompt, 60);
+  const role = get("role");
+  const task = get("task") ?? role ?? singleLine(prompt, 60);
   const idn = (entry as Record<string, unknown>).identity;
   return {
     task,
+    ...(role !== undefined ? { role } : {}),
     prompt,
     continue: get("continue"),
     name: get("name") ?? get("head"),
