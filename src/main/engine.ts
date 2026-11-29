@@ -6,7 +6,16 @@
 // events can never contaminate a session.
 
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import type { Store } from "./store";
@@ -98,6 +107,7 @@ import {
   formatReset as limitFormatReset,
 } from "./usageLimit";
 import { limitHandoffText } from "./limitHandoff";
+import { AttachmentService } from "./attachmentService";
 import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
@@ -106,6 +116,7 @@ import { buildPredictionContext, extractNextPrompt, extractTitle } from "../shar
 import type {
   AppInfo,
   ApprovalRequest,
+  AttachmentRef,
   ChatThread,
   ChimeraCasting,
   ChimeraCastingRow,
@@ -4061,7 +4072,7 @@ export class Engine {
     sourceId: string,
     turnId: string,
     point: ThreadBranchPoint,
-  ): { thread: ChatThread; draft?: string } {
+  ): { thread: ChatThread; draft?: string; draftAttachments?: AttachmentRef[] } {
     this.assertMutable();
     const source = this.mustThread(sourceId);
     this.ensureThreadLoaded(sourceId);
@@ -4081,9 +4092,20 @@ export class Engine {
     const hasHistory = slice.messages.some(
       (m) => (m.role === "user" || m.role === "assistant") && m.content.trim() !== "",
     );
+    // A branched chat already carries its copied turns in `slice.messages`,
+    // so its own `source.continuation` must not be chained on re-branch
+    // (doing so duplicates copied history and leaks it into empty before
+    // branches). Only an unbranched forwarded chat's continuation precedes
+    // its messages.
+    const inheritedContinuation = source.branchOrigin ? undefined : source.continuation;
     const continuation =
-      hasHistory || source.continuation
-        ? captureContinuation(slice.messages, source.id, source.title, source.continuation)
+      hasHistory || inheritedContinuation
+        ? captureContinuation(
+            slice.messages,
+            source.id,
+            source.title,
+            inheritedContinuation,
+          )
         : undefined;
     const now = Date.now();
     const thread: ChatThread = {
@@ -4096,7 +4118,7 @@ export class Engine {
       messages: slice.messages,
       turn: null,
       sessionGrants: [],
-      hasStartedTurn: false,
+      hasStartedTurn: slice.lastCopiedMessageId !== undefined,
       ...(source.codexModel !== undefined ? { codexModel: source.codexModel } : {}),
       ...(source.codexEffort !== undefined ? { codexEffort: source.codexEffort } : {}),
       ...(source.codexServiceTier !== undefined
@@ -4122,6 +4144,48 @@ export class Engine {
           : {}),
       },
     };
+    // Standalone chats work in an app-owned task workspace folder; copy
+    // it best-effort so files referenced in the copied history stay there.
+    if (
+      source.projectId === null &&
+      !source.parentThreadId &&
+      this.paths?.hasTaskWorkspaceRoot()
+    ) {
+      const srcTaskDir = this.paths.taskWorkspaceIfExists(source.id);
+      if (srcTaskDir) {
+        try {
+          const destGrant = this.paths.ensureTaskWorkspace(thread.id);
+          cpSync(srcTaskDir, destGrant.directory, { recursive: true });
+        } catch {
+          /* best-effort task workspace copy */
+        }
+      }
+    }
+    // Restage "before" user-message attachments into fresh library copies so
+    // the new branch owns its pending draft chips independently of source.
+    const stagedDraft: { id: string; name: string; size: number; path: string }[] = [];
+    if (slice.draftAttachments.length > 0) {
+      const attachmentsRoot = join(this.dataRoot, "attachments");
+      for (const a of slice.draftAttachments.slice(0, Engine.ATTACHMENT_LIMIT)) {
+        if (!a.id || a.id === "." || a.id === ".." || /[\\/]/.test(a.id)) continue;
+        const safeName = AttachmentService.copyName(a.name);
+        const srcPath = join(attachmentsRoot, a.id, safeName);
+        if (!existsSync(srcPath)) continue;
+        try {
+          const newId = randomUUID();
+          const destDir = join(attachmentsRoot, newId);
+          const destPath = join(destDir, safeName);
+          mkdirSync(destDir, { recursive: true });
+          copyFileSync(srcPath, destPath);
+          stagedDraft.push({ id: newId, name: a.name, size: a.size, path: destPath });
+        } catch {
+          /* skip unreadable library copy */
+        }
+      }
+      if (stagedDraft.length > 0) {
+        this.pendingAttachments.set(thread.id, stagedDraft);
+      }
+    }
     this.store.update((d) => {
       d.threads.push(thread);
       d.ui.selectedThreadId = thread.id;
@@ -4129,7 +4193,19 @@ export class Engine {
     this.touchThreadAccess(thread.id);
     this.emit({ type: "thread-added", thread });
     this.emit({ type: "thread-selected", threadId: thread.id });
-    return { thread, ...(slice.draft !== undefined ? { draft: slice.draft } : {}) };
+    return {
+      thread,
+      ...(slice.draft !== undefined ? { draft: slice.draft } : {}),
+      ...(stagedDraft.length > 0
+        ? {
+            draftAttachments: stagedDraft.map(({ id, name, size }) => ({
+              id,
+              name,
+              size,
+            })),
+          }
+        : {}),
+    };
   }
 
   /**
@@ -4185,7 +4261,13 @@ export class Engine {
       thread.turn !== null ||
       thread.hasStartedTurn === true ||
       this.readThreadMessages(id).some((m) => m.role === "user");
-    if (thread.isArchived || started || this.limitWaits.has(id)) return false;
+    if (
+      thread.isArchived ||
+      started ||
+      thread.branchOrigin !== undefined ||
+      this.limitWaits.has(id)
+    )
+      return false;
     // applyThreadAffiliation: stop the session, drop queued sends, clear
     // the provider identity — terminals are closed by the IPC layer
     // (terminals live outside the engine, same as deleteThread).
@@ -4195,6 +4277,7 @@ export class Engine {
     this.provider.endSession?.(id);
     this.store.update(() => {
       thread.projectId = target;
+      delete thread.worktreeDir;
       delete thread.providerThread;
       delete thread.sortOrder;
       if (target) {

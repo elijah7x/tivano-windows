@@ -59,7 +59,7 @@ export class AttachmentService {
   /** Basename sanitized for the library copy — keeps the visible name
    *  intact for the prompt while never letting a picked file name a
    *  directory outside <attachmentsRoot>/<id>. */
-  private static copyName(raw: string): string {
+  static copyName(raw: string): string {
     const name = basename(raw).replace(/[\\/:*?"<>|\r\n]/g, "_");
     return name === "" || name === "." || name === ".." ? "file" : name;
   }

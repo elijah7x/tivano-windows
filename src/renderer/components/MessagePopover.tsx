@@ -15,6 +15,7 @@
 // before the menu closes; the rewind row needs a second click.
 
 import { useEffect, useRef, useState } from "react";
+import type { AttachmentRef } from "../../shared/types";
 import { useT } from "../locale";
 import { api, callApi, clientStore, tryCall } from "../client";
 
@@ -53,6 +54,8 @@ export interface MessagePopoverState {
   /** F09: message id + owning turn — present when the rewind rows show. */
   messageId: string;
   turnId?: string | undefined;
+  /** P1-44: false when the thread is busy/read-only (defaults true). */
+  canBranch?: boolean;
   /** Viewport point the menu's top-left anchors at (the pointer). */
   x: number;
   y: number;
@@ -214,7 +217,7 @@ export function MessagePopover(props: {
           </span>
         </button>
       )}
-      {state.turnId !== undefined && (
+      {state.turnId !== undefined && state.canBranch !== false && (
         <button
           role="menuitem"
           className="suggest-row msg-row"
@@ -231,10 +234,25 @@ export function MessagePopover(props: {
               point,
             })
               .then((r) => {
-                const made = r as { id: string; draft?: string };
-                if (made.draft !== undefined) clientStore.setDraft(made.id, made.draft);
+                const made = r as {
+                  id: string;
+                  draft?: string;
+                  draftAttachments?: AttachmentRef[];
+                };
+                if (
+                  made.draft !== undefined ||
+                  (made.draftAttachments && made.draftAttachments.length > 0)
+                ) {
+                  clientStore.restoreBranchDraft(
+                    made.id,
+                    made.draft ?? "",
+                    made.draftAttachments,
+                  );
+                }
               })
-              .catch(() => {});
+              .catch((e) =>
+                clientStore.reportError(e instanceof Error ? e.message : String(e)),
+              );
           }}
         >
           <span className="dl-icon" aria-hidden="true">⑂</span>

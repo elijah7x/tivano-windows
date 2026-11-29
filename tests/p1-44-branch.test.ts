@@ -3,14 +3,18 @@
 // P1-44 Branch from here — slice semantics (empty, edited, attachments,
 // in-flight), engine branch creation, persistence and provider boundary.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { AttachmentService } from "../src/main/attachmentService";
+import { captureContinuation } from "../src/main/continuation";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
+import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import { Store } from "../src/main/store";
 import { branchTitle, sliceThreadForBranch } from "../src/main/threadBranch";
+import { ClientStore } from "../src/renderer/client";
 import { requestValidators } from "../src/shared/ipc";
 import type { Message, Turn } from "../src/shared/types";
 
@@ -35,8 +39,14 @@ const msg = (role: Message["role"], content: string, turnId?: string, extra: Par
   ...extra,
 });
 
-const turn = (id: string, status: Turn["status"]): Turn =>
-  ({ id, status, startedAt: 0 }) as unknown as Turn;
+const turn = (id: string, status: Turn["status"]): Turn => ({
+  id,
+  threadId: "t-test",
+  status,
+  seq: 0,
+  startedAt: 0,
+  assistantMessageId: "a-test",
+});
 
 async function waitFor(cond: () => boolean, ms = 10_000): Promise<void> {
   const t0 = Date.now();
@@ -133,9 +143,12 @@ describe("sliceThreadForBranch", () => {
     expect(sliceThreadForBranch(streaming, null, "t2", "before")).not.toBeNull();
   });
 
-  it("titles a branch once", () => {
+  it("titles a branch once and clamps to the persisted 300-char limit", () => {
     expect(branchTitle("Plan")).toBe("Branch: Plan");
     expect(branchTitle("Branch: Plan")).toBe("Branch: Plan");
+    const longTitle = "x".repeat(300);
+    expect(branchTitle(longTitle).length).toBe(300);
+    expect(branchTitle(longTitle).startsWith("Branch: ")).toBe(true);
   });
 });
 
@@ -249,5 +262,149 @@ describe("engine branchThread", () => {
     expect(back.title).toBe("Branch: Source");
     again.engine.shutdown();
     again.store.close();
+  });
+
+  it("restages draftAttachments into independent copies and ClientStore.restoreBranchDraft", async () => {
+    const root = tmp("tivano-branch-att-");
+    const { store, engine } = makeEngine(root);
+    const attachments = new AttachmentService({
+      attachmentsRoot: join(root, "attachments"),
+      showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+      add: (threadId, files) => engine.addAttachments(threadId, files),
+      remove: (threadId, id) => engine.removeAttachment(threadId, id),
+      resolve: (threadId, id) => engine.attachmentDescriptor(threadId, id),
+    });
+    const proj = engine.createProject("p");
+    const src = engine.createThread(proj.id, "WithAttach");
+    const staged = await attachments.addBlobs(src.id, [
+      { name: "spec.txt", data: Buffer.from("hello branch") },
+    ]);
+    expect(staged.attached.length).toBe(1);
+    const srcAttId = staged.attached[0]!.id;
+    engine.sendTurn(src.id, "");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === src.id)!.turn?.status === "done",
+    );
+    const turnId = engine
+      .snapshot()
+      .threads.find((t) => t.id === src.id)!
+      .messages.find((m) => m.role === "user")!.turnId!;
+
+    const made = engine.branchThread(src.id, turnId, "before");
+    expect(made.draft).toBe("");
+    expect(made.draftAttachments?.length).toBe(1);
+    const branchAtt = made.draftAttachments![0]!;
+    expect(branchAtt.id).not.toBe(srcAttId);
+    expect(branchAtt.name).toBe("spec.txt");
+    const pendingPaths = engine.pendingAttachmentPaths(made.thread.id);
+    expect(pendingPaths.length).toBe(1);
+    expect(existsSync(pendingPaths[0]!)).toBe(true);
+    expect(readFileSync(pendingPaths[0]!, "utf8")).toBe("hello branch");
+
+    // Removing the branch draft chip cleans only the branch copy, never source's.
+    attachments.remove(made.thread.id, branchAtt.id);
+    expect(existsSync(pendingPaths[0]!)).toBe(false);
+    expect(attachments.read(src.id, srcAttId)).toEqual({
+      kind: "file",
+      name: "spec.txt",
+      size: 12,
+    });
+
+    const cs = new ClientStore(() => Promise.resolve({}));
+    cs.restoreBranchDraft(made.thread.id, made.draft ?? "", made.draftAttachments);
+    expect(cs.draft(made.thread.id)).toBe("");
+    expect(cs.draftAttachments(made.thread.id)).toEqual(made.draftAttachments);
+
+    engine.shutdown();
+    store.close();
+  });
+
+  it("re-branching a branched chat avoids duplicating continuation or leaking into empty before branches", async () => {
+    const r = await seeded(tmp("tivano-rebranch-"));
+    const b1 = r.engine.branchThread(r.src.id, r.turns[0]!, "through").thread;
+    const b1CopiedTurns = [
+      ...new Set(b1.messages.map((m) => m.turnId).filter((x): x is string => !!x)),
+    ];
+    const b1Again = r.engine.branchThread(b1.id, b1CopiedTurns[0]!, "through").thread;
+    expect(b1Again.continuation?.context).toBe(
+      captureContinuation(b1.messages, b1.id, b1.title).context,
+    );
+
+    r.engine.sendTurn(b1.id, "follow up on branch");
+    await waitFor(
+      () => r.engine.snapshot().threads.find((t) => t.id === b1.id)!.turn?.status === "done",
+    );
+    const b1Msgs = r.engine.snapshot().threads.find((t) => t.id === b1.id)!.messages;
+    const b1Turns = [...new Set(b1Msgs.map((m) => m.turnId).filter((x): x is string => !!x))];
+
+    const b2 = r.engine.branchThread(b1.id, b1Turns[b1Turns.length - 1]!, "through").thread;
+    expect(b2.continuation?.context).toBe(
+      captureContinuation(b1Msgs, b1.id, b1.title).context,
+    );
+    expect(b2.continuation?.context).toContain("follow up on branch");
+
+    const empty = r.engine.branchThread(b1.id, b1Turns[0]!, "before").thread;
+    expect(empty.messages).toEqual([]);
+    expect(empty.continuation).toBeUndefined();
+    expect(empty.hasStartedTurn).toBe(false);
+    r.engine.shutdown();
+    r.store.close();
+  });
+
+  it("sets hasStartedTurn on copied branches, blocks moving branches, and copies standalone task workspaces", async () => {
+    const root = tmp("tivano-branch-ws-");
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], undefined, root);
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test", paths);
+
+    const p1 = engine.createProject("p1");
+    const p2 = engine.createProject("p2");
+    const projThread = engine.createThread(p1.id, "Long".repeat(75));
+    engine.sendTurn(projThread.id, "one");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === projThread.id)!.turn?.status === "done",
+    );
+    const ptid = engine
+      .snapshot()
+      .threads.find((t) => t.id === projThread.id)!
+      .messages.find((m) => m.role === "user")!.turnId!;
+    const copiedBranch = engine.branchThread(projThread.id, ptid, "through").thread;
+    expect(copiedBranch.hasStartedTurn).toBe(true);
+    expect(copiedBranch.title.length).toBe(300);
+    expect(engine.moveThreadToProject(copiedBranch.id, p2.id)).toBe(false);
+
+    const emptyBranch = engine.branchThread(projThread.id, ptid, "before").thread;
+    expect(emptyBranch.hasStartedTurn).toBe(false);
+    expect(engine.moveThreadToProject(emptyBranch.id, p2.id)).toBe(false);
+
+    // Standalone thread task workspace is copied on branch.
+    const solo = engine.createThread(null, "Solo");
+    const srcTaskDir = paths.ensureTaskWorkspace(solo.id).directory;
+    mkdirSync(join(srcTaskDir, "sub"), { recursive: true });
+    writeFileSync(join(srcTaskDir, "sub", "artifact.txt"), "kept-file", "utf8");
+    engine.sendTurn(solo.id, "solo turn");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === solo.id)!.turn?.status === "done",
+    );
+    const soloTurnId = engine
+      .snapshot()
+      .threads.find((t) => t.id === solo.id)!
+      .messages.find((m) => m.role === "user")!.turnId!;
+    const soloBranch = engine.branchThread(solo.id, soloTurnId, "through").thread;
+    const branchTaskDir = paths.taskWorkspaceIfExists(soloBranch.id);
+    expect(branchTaskDir).not.toBeNull();
+    expect(readFileSync(join(branchTaskDir!, "sub", "artifact.txt"), "utf8")).toBe("kept-file");
+
+    engine.shutdown();
+    store.close();
+
+    // Verify 300-char branch title and branchOrigin survive Store reopen validation.
+    const reopened = makeEngine(root);
+    const persisted = reopened.engine.snapshot().threads.find((t) => t.id === copiedBranch.id);
+    expect(persisted?.title.length).toBe(300);
+    expect(persisted?.branchOrigin?.sourceThreadId).toBe(projThread.id);
+    reopened.engine.shutdown();
+    reopened.store.close();
   });
 });

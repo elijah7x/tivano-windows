@@ -77,7 +77,13 @@ export function sliceThreadForBranch(
   return slice;
 }
 
-/** A branch of a branch keeps one prefix rather than stacking them. */
+const MAX_THREAD_TITLE = 300;
+
+/** A branch of a branch keeps one prefix rather than stacking them, and
+ *  clamps to the persisted vThread/vThreadHead title limit. */
 export function branchTitle(sourceTitle: string): string {
-  return sourceTitle.startsWith("Branch: ") ? sourceTitle : `Branch: ${sourceTitle}`;
+  const titled = sourceTitle.startsWith("Branch: ")
+    ? sourceTitle
+    : `Branch: ${sourceTitle}`;
+  return titled.slice(0, MAX_THREAD_TITLE);
 }

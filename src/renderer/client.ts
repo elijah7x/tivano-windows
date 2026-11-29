@@ -561,6 +561,25 @@ export class ClientStore {
     this.notify();
   }
 
+  /** P1-44: restore both the user prompt text and staged draft
+   *  attachments onto a newly created "before" branch thread. */
+  restoreBranchDraft(
+    threadId: string,
+    text: string,
+    attachments?: AttachmentRef[],
+  ): void {
+    const prev = this.drafts.get(threadId);
+    this.clearPrediction(threadId, false);
+    this.drafts.set(threadId, {
+      text,
+      version: (prev?.version ?? 0) + 1,
+      ...(attachments?.length
+        ? { attachments: attachments.map((a) => ({ ...a })) }
+        : {}),
+    });
+    this.notify();
+  }
+
   /**
    * Send this thread's current draft. The thread id, text and draft
    * version are captured up-front: success clears the draft only if it is

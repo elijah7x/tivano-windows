@@ -230,7 +230,13 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("threads:forward", (p) => ({ id: engine.forwardThread(p.threadId).id }));
   handle("threads:branch", (p) => {
     const made = engine.branchThread(p.threadId, p.turnId, p.point);
-    return { id: made.thread.id, ...(made.draft !== undefined ? { draft: made.draft } : {}) };
+    return {
+      id: made.thread.id,
+      ...(made.draft !== undefined ? { draft: made.draft } : {}),
+      ...(made.draftAttachments?.length
+        ? { draftAttachments: made.draftAttachments }
+        : {}),
+    };
   });
   handle("threads:compact", (p) => engine.compactThread(p.threadId));
   // F05 frozen recordCommand — the typed `/plan` path records here;

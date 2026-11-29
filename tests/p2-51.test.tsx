@@ -199,13 +199,18 @@ describe("P2-51 message right-click Copy / Copy all menu", () => {
     expect(zhHtml).not.toContain("复制全文");
   });
 
-  it("P1-44: replies and prompts with a turn offer Branch from here", () => {
+  it("P1-44: replies and prompts with a turn offer Branch from here unless disabled", () => {
     for (const role of ["assistant", "user"] as const) {
       const state = { ...baseState, role, turnId: "turn-1", selection: null };
       const html = renderInLang("en", createElement(MessagePopover, { state, onClose: () => {} }));
       expect(html).toContain("Branch from here");
       const zh = renderInLang("zh-Hans", createElement(MessagePopover, { state, onClose: () => {} }));
       expect(zh).toContain("从这里分支");
+      const disabledHtml = renderInLang(
+        "en",
+        createElement(MessagePopover, { state: { ...state, canBranch: false }, onClose: () => {} }),
+      );
+      expect(disabledHtml).not.toContain("Branch from here");
     }
     const { turnId: _omit, ...noTurn } = { ...baseState, turnId: "x" };
     const html = renderInLang(
@@ -318,5 +323,67 @@ describe("P2-51 persistent chat header More controls", () => {
     expect(expandedChatBHtml).toContain("转发到新对话");
     expect(expandedChatBHtml).toContain("线程 worktree");
     expect(expandedChatBHtml).toContain("脚本");
+  });
+});
+
+describe("P1-44 BranchOriginRow rendering", () => {
+  const settings = { theme: "breeze", language: "en", alwaysAllow: [] } as Settings;
+
+  it("renders provenance row with Open original chat when source exists, and suppresses NewThreadPrompt on empty branch", () => {
+    const source = makeThread("src-1", "Original Chat");
+    const emptyBranch: ChatThread = {
+      ...makeThread("br-1", "Branch: Original Chat"),
+      branchOrigin: { sourceThreadId: "src-1", sourceTitle: "Original Chat" },
+    };
+    const html = renderInLang(
+      "en",
+      createElement(ChatView, {
+        thread: emptyBranch,
+        threads: [source, emptyBranch],
+        project: sampleProject,
+        projects: [sampleProject],
+        directory: "/repo",
+        providerLabel: "Mock",
+        mode: "mock",
+        dock: null,
+        onToggleDock: () => {},
+        settings,
+      }),
+    );
+    expect(html).toContain("Branched from Original Chat");
+    expect(html).toContain("Open original chat");
+    expect(html).not.toContain("new-thread-prompt");
+  });
+
+  it("omits Open original chat when source is gone and falls back to top when rewound past lastCopiedMessageId", () => {
+    const rewoundBranch: ChatThread = {
+      ...makeThread("br-2", "Branch: Deleted"),
+      messages: [
+        { id: "m-1", role: "user", content: "kept", status: "done", ts: 1, turnId: "t-1" },
+      ],
+      branchOrigin: {
+        sourceThreadId: "missing-src",
+        sourceTitle: "Deleted",
+        lastCopiedMessageId: "rewound-away-id",
+      },
+    };
+    const html = renderInLang(
+      "en",
+      createElement(ChatView, {
+        thread: rewoundBranch,
+        threads: [rewoundBranch],
+        project: sampleProject,
+        projects: [sampleProject],
+        directory: "/repo",
+        providerLabel: "Mock",
+        mode: "mock",
+        dock: null,
+        onToggleDock: () => {},
+        settings,
+      }),
+    );
+    expect(html).toContain("Branched from Deleted");
+    expect(html).not.toContain("Open original chat");
+    expect(html.indexOf("branch-origin-row")).toBeLessThan(html.indexOf("kept"));
   });
 });
