@@ -96,6 +96,7 @@ import { runWelcomeChecks } from "./welcomeChecks.mjs";
 import { runP253ChromeChecks } from "./p253ChromeChecks.mjs";
 import { runPredictionChecks } from "./predictionChecks.mjs";
 import { runProjectDeleteChecks } from "./projectDeleteChecks.mjs";
+import { runP271PopoverStabilityChecks } from "./p271PopoverStabilityChecks.mjs";
 import {
   runP269ReplyHealChecks,
   runP269ReplyHealStandalone,
@@ -2218,7 +2219,17 @@ try {
     boundedClose,
   });
 
-  // ---- session 37: P2-69 Blank-reply watchdog & repaint healing ----------
+  // ---- session 37: P2-71 Popover anchor stability -----------------------
+  await runP271PopoverStabilityChecks({
+    launch,
+    instances,
+    codexFixture,
+    workspaceRoot,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 38: P2-69 Blank-reply watchdog & repaint healing ----------
   await runP269ReplyHealChecks({
     launch,
     instances,

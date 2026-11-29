@@ -961,11 +961,11 @@ function Get-AutopilotMessage {
   $soloPhase = ''
   if ($soloState) { $soloPhase = ([string](Get-JsonProp $soloState 'phase')).Trim().ToLowerInvariant() }
   if ($soloState -and (Test-Path -LiteralPath $soloPlan) -and $soloPhase -ne 'done') {
-    $message = 'Continue the mission: first re-read ' + $soloPlan + ' and ' + $script:PromptPath + ', then check open nyx/ PRs on GitHub, ' + $script:ProgressPath + ', and ' + $soloStatePath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Keep working through every phase, milestone, and polling cycle without waiting for a person. Do not end your turn with a checkpoint while work remains. With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
+    $message = 'Continue the mission: first re-read ' + $soloPlan + ' and ' + $script:PromptPath + ', then check open nyx/ PRs on GitHub, ' + $script:ProgressPath + ', and ' + $soloStatePath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Keep working through every phase, milestone, and polling cycle without waiting for a person. Do not end your turn with a checkpoint while work remains. With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-, and no nyx/<n>-cloud-* PR whose issue is labelled lane-hydrogen), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
   } elseif ($Nudge) {
-    $message = 'Continue the autopilot task: first re-read ' + $script:PromptPath + ', then check open nyx/ PRs on GitHub and ' + $script:ProgressPath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Keep going (queue, parked revisits, hands-on milestone, and 30-minute polling). With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
+    $message = 'Continue the autopilot task: first re-read ' + $script:PromptPath + ', then check open nyx/ PRs on GitHub and ' + $script:ProgressPath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Keep going (queue, parked revisits, hands-on milestone, and 30-minute polling). With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-, and no nyx/<n>-cloud-* PR whose issue is labelled lane-hydrogen), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
   } else {
-    $message = 'First re-read ' + $script:PromptPath + ' and carry it out exactly as written. Then check open nyx/ PRs on GitHub and ' + $script:ProgressPath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Work through the whole queue, parked revisits, hands-on milestone, and 30-minute polling loop without asking questions or waiting for a person. Re-read ' + $script:PromptPath + ' after every issue. Use these values wherever the file names its defaults: repository ' + $Repo + ', label ' + $Label + ', root folder ' + $script:WorkRoot + ' (progress.json and parked.json in its autopilot subfolder, STOP in its state subfolder). With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
+    $message = 'First re-read ' + $script:PromptPath + ' and carry it out exactly as written. Then check open nyx/ PRs on GitHub and ' + $script:ProgressPath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Work through the whole queue, parked revisits, hands-on milestone, and 30-minute polling loop without asking questions or waiting for a person. Re-read ' + $script:PromptPath + ' after every issue. Use these values wherever the file names its defaults: repository ' + $Repo + ', label ' + $Label + ', root folder ' + $script:WorkRoot + ' (progress.json and parked.json in its autopilot subfolder, STOP in its state subfolder). With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-, and no nyx/<n>-cloud-* PR whose issue is labelled lane-hydrogen), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
   }
   if ($FreshSession) {
     $message = $message + ' This is a fresh session started by the watchdog to keep Devin Desktop responsive. The previous session may have left uncommitted edits in ' + $script:WorkspacePath + ' on the current branch: inspect git status and git diff first, then finish or discard them deliberately.'
@@ -2512,14 +2512,31 @@ function Invoke-AutoParkStale {
         $prLabels = @(Get-LabelNames (Get-JsonProp $prObj 'labels'))
       }
 
-      if ($isHydrogen) {
-        if ($prLabels -contains 'parked' -or $prLabels -contains 'audit-parked') { continue }
-      }
-
       $issueNum = Get-StalePrLinkedIssue -PrNumber $prNum -PrBody $prBody -Branch $branch
       if ($issueNum -le 0) {
         Write-Log ('auto-park PR #' + $prNum + ': skipped (no linked issue found)')
         continue
+      }
+
+      # A cloud handoff PR belongs to the lane named by its issue's lane label, not to its branch prefix.
+      if ($branch -match '^nyx/[0-9]+-cloud-') {
+        $cloudLblRes = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json labels')
+        $cloudLabels = $null
+        if ($cloudLblRes.exitCode -eq 0) {
+          try { $cloudLabels = @(Get-LabelNames (Get-JsonProp ($cloudLblRes.text | ConvertFrom-Json) 'labels')) } catch { $cloudLabels = $null }
+        }
+        if ($null -eq $cloudLabels) {
+          Write-Log ('auto-park PR #' + $prNum + ' (issue #' + $issueNum + '): skipped (issue labels unavailable)')
+          continue
+        }
+        if ($cloudLabels -contains 'lane-hydrogen' -and -not ($cloudLabels -contains 'lane-devin')) {
+          $isHydrogen = $true
+          $isDevin = $false
+        }
+      }
+
+      if ($isHydrogen) {
+        if ($prLabels -contains 'parked' -or $prLabels -contains 'audit-parked') { continue }
       }
 
       $reason = 'long-running PR: open ' + $hoursInt + 'h with ' + $runsInt + ' gate runs; restart from main as a smaller change'
@@ -4031,7 +4048,7 @@ function Build-CloudFallbackPrBody {
     '',
     'Report each category separately with the result, or `NOT RUN`. One category never substitutes for another. Do not paste real credentials or production data.',
     '',
-    '- [x] Synthetic replay: NOT RUN (agent self-tested; local Devin lane must verify before the gate)',
+    '- [x] Synthetic replay: NOT RUN (agent self-tested; the assigned lane must verify before the gate)',
     '- [x] Real Windows: NOT RUN',
     '- [x] Real provider: NOT RUN',
     '- [x] Desktop interaction: NOT RUN',
@@ -4041,7 +4058,7 @@ function Build-CloudFallbackPrBody {
     '',
     '## Screenshots',
     '',
-    'None attached; cloud run produced no PR body and the local Devin lane must complete verification before the gate.',
+    'None attached; cloud run produced no PR body and the assigned lane must complete verification before the gate.',
     '',
     '## Coding agent use',
     '',
@@ -4200,6 +4217,7 @@ function Complete-CloudRun {
 
     $issueTitle = 'Issue #' + $issueNum
     $issueLabels = @()
+    $issueLabelsOk = $false
     $issRes = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json title,labels')
     if ($issRes.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$issRes.text)) {
       try {
@@ -4207,7 +4225,12 @@ function Complete-CloudRun {
         $t = [regex]::Replace(([string](Get-JsonProp $issObj 'title')), '[\r\n]+', ' ').Trim()
         if (-not [string]::IsNullOrWhiteSpace($t)) { $issueTitle = $t }
         $issueLabels = @(Get-LabelNames (Get-JsonProp $issObj 'labels'))
-      } catch { }
+        $issueLabelsOk = $true
+      } catch { $issueLabelsOk = $false }
+    }
+    if (-not $issueLabelsOk) {
+      Write-Log ('cloud lane: could not read labels of issue #' + $issueNum + ' (handoff retried next tick)')
+      return $false
     }
 
     $createdPr = $false
@@ -4262,17 +4285,88 @@ function Complete-CloudRun {
     }
 
     if (-not $noCommitsAhead) {
-      $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label lane-devin')
+      $hasDevinLabel = ($issueLabels -contains 'lane-devin')
+      $hasHydrogenLabel = ($issueLabels -contains 'lane-hydrogen')
+      $alreadyHandedOff = ($hasDevinLabel -or $hasHydrogenLabel)
+      $handoffLabel = ''
+      if ($hasDevinLabel) {
+        $handoffLabel = 'lane-devin'
+      } elseif ($hasHydrogenLabel) {
+        $handoffLabel = 'lane-hydrogen'
+      } else {
+        $openPrsRes = Invoke-Gh ('pr list -R ' + $Repo + ' --state open --limit 200 --json number,headRefName')
+        if ($openPrsRes.exitCode -ne 0) {
+          Write-Log ('cloud lane: failed to list open PRs for handoff routing on issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $openPrsRes) 160))
+          return $false
+        }
+        $openPrItems = @()
+        if (-not [string]::IsNullOrWhiteSpace([string]$openPrsRes.text)) {
+          try {
+            $parsedOpenPrs = $openPrsRes.text | ConvertFrom-Json
+            if ($null -ne $parsedOpenPrs) {
+              $openPrItems = @($parsedOpenPrs | Where-Object { $null -ne $_ })
+            }
+          } catch {
+            Write-Log ('cloud lane: could not parse open PR list JSON for handoff routing on issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+            return $false
+          }
+        }
+        $devinCloudPrCount = 0
+        $checkedCloudIssues = @{}
+        foreach ($openPr in $openPrItems) {
+          $openPrNum = 0
+          try { $openPrNum = [int](Get-JsonProp $openPr 'number') } catch { $openPrNum = 0 }
+          $openHead = [string](Get-JsonProp $openPr 'headRefName')
+          if ($prNumber -gt 0 -and $openPrNum -eq $prNumber) { continue }
+          if ($openHead.Equals($branch, [StringComparison]::OrdinalIgnoreCase)) { continue }
+          $cloudMatch = [regex]::Match($openHead, '^nyx/([0-9]+)-cloud-')
+          if (-not $cloudMatch.Success) { continue }
+          $otherIssueNum = [int]$cloudMatch.Groups[1].Value
+          if (-not $checkedCloudIssues.ContainsKey($otherIssueNum)) {
+            $otherIssRes = Invoke-Gh ('issue view ' + $otherIssueNum + ' -R ' + $Repo + ' --json labels')
+            if ($otherIssRes.exitCode -ne 0 -or [string]::IsNullOrWhiteSpace([string]$otherIssRes.text)) {
+              Write-Log ('cloud lane: failed to check labels on issue #' + $otherIssueNum + ' for handoff routing (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $otherIssRes) 160))
+              return $false
+            }
+            try {
+              $otherIssObj = $otherIssRes.text | ConvertFrom-Json
+              $otherLabels = @(Get-LabelNames (Get-JsonProp $otherIssObj 'labels'))
+              $checkedCloudIssues[$otherIssueNum] = ($otherLabels -contains 'lane-devin')
+            } catch {
+              Write-Log ('cloud lane: could not parse labels JSON for issue #' + $otherIssueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+              return $false
+            }
+          }
+          if ($checkedCloudIssues[$otherIssueNum]) {
+            $devinCloudPrCount++
+          }
+        }
+        if ($devinCloudPrCount -eq 0) {
+          $handoffLabel = 'lane-devin'
+        } else {
+          $handoffLabel = 'lane-hydrogen'
+        }
+      }
+      if ($handoffLabel -eq 'lane-hydrogen') {
+        $handoffColor = '1D76DB'
+        $handoffDesc = 'Claimed by Gemini Hydrogen lane'
+        $handoffLaneName = 'Hydrogen'
+      } else {
+        $handoffColor = '0E8A16'
+        $handoffDesc = 'Owned by local Devin lane'
+        $handoffLaneName = 'local Devin'
+      }
+      $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label ' + $handoffLabel)
       if ($addLblRes.exitCode -ne 0) {
-        $null = Invoke-Gh ('label create lane-devin -R ' + $Repo + ' --color 0E8A16 --description ' + (Quote-Argument 'Owned by local Devin lane'))
-        $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label lane-devin')
+        $null = Invoke-Gh ('label create ' + $handoffLabel + ' -R ' + $Repo + ' --color ' + $handoffColor + ' --description ' + (Quote-Argument $handoffDesc))
+        $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label ' + $handoffLabel)
         if ($addLblRes.exitCode -ne 0) {
-          Write-Log ('cloud lane: failed to add lane-devin to issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $addLblRes) 160))
+          Write-Log ('cloud lane: failed to add ' + $handoffLabel + ' to issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $addLblRes) 160))
           return $false
         }
       }
-      if ($createdPr -or ($issueLabels -notcontains 'lane-devin')) {
-        $handoffMsg = 'Cloud lane pushed ' + $branch + ', PR #' + $prNumber + ' opened; local Devin lane runs the self-check and gate.'
+      if ($createdPr -or (-not $alreadyHandedOff)) {
+        $handoffMsg = 'Cloud lane pushed ' + $branch + ', PR #' + $prNumber + ' opened; the ' + $handoffLaneName + ' lane runs the self-check and gate.'
         $null = Send-CloudIssueComment -IssueNumber $issueNum -BodyText $handoffMsg
       }
       Remove-CloudClaimLock -IssueNumber $issueNum
@@ -4280,7 +4374,7 @@ function Complete-CloudRun {
       $Run['exitCode'] = $exitCode
       $Run['result'] = $resultLine
       $Run['prNumber'] = [int]$prNumber
-      Write-Log ('cloud lane run finalized: issue #' + $issueNum + ' branch=' + $branch + ' PR #' + $prNumber + ' exit=' + [string]$exitCode + ' result=' + (ConvertTo-SingleLine (Protect-PublicText $resultLine) 180))
+      Write-Log ('cloud lane run finalized: issue #' + $issueNum + ' branch=' + $branch + ' PR #' + $prNumber + ' handoff=' + $handoffLabel + ' exit=' + [string]$exitCode + ' result=' + (ConvertTo-SingleLine (Protect-PublicText $resultLine) 180))
       return $true
     }
   }
