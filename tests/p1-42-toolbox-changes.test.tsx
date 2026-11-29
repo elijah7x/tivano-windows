@@ -94,6 +94,7 @@ describe("P1-42 pull-request URL from the origin remote", () => {
     ]) {
       expect(pullRequestUrl(r, "main"), r).toBeUndefined();
     }
+    expect(parseForgeRemote("https://github.com/example-org/%zz.git")).toBeUndefined();
     expect(pullRequestUrl(REMOTE, null)).toBeUndefined();
     expect(pullRequestUrl(REMOTE, "  ")).toBeUndefined();
   });
