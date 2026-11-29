@@ -297,11 +297,11 @@ export function streamMend(source: string): string {
 // it is recognised by, and the paragraph gatherer only stops at a line one
 // of these accepts — so any line no consumer takes (e.g. `` ```a`b ``,
 // whose info string contains a backtick) is eaten as paragraph text.
-const FENCE_OPEN = /^(`{3,})([^`]*)$/;
+const FENCE_OPEN = /^\s{0,3}(`{3,})([^`]*)$/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const QUOTE = /^>\s?/;
-/** indent | marker | content — `-` `*` `+` or `1.`/`1)` ordered markers. */
-const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+/** indent | marker | gap | content — `-` `*` `+` or `1.`/`1)` ordered markers. */
+const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(.*)$/;
 /** Thematic break: 3+ of the SAME -, * or _ char, spaces allowed. */
 const HR = /^\s{0,3}([*_\-])(?:\s*\1){2,}\s*$/;
 /** Table delimiter row: `|---|---|`, `:--:`, `--:`… */
@@ -322,14 +322,14 @@ function isTableStart(lines: string[], i: number): boolean {
   );
 }
 
-function isBlockStart(lines: string[], i: number): boolean {
+function isBlockStart(lines: string[], i: number, listDepth = 0): boolean {
   const line = lines[i]!;
   return (
     FENCE_OPEN.test(line) ||
     HEADING.test(line) ||
     QUOTE.test(line) ||
     HR.test(line) ||
-    LIST_ITEM.test(line) ||
+    (listDepth < MAX_LIST_DEPTH && LIST_ITEM.test(line)) ||
     isTableStart(lines, i)
   );
 }
@@ -352,85 +352,295 @@ function tableAlign(cell: string): "left" | "center" | "right" {
   return "left";
 }
 
+interface ListMarker {
+  indent: number;
+  ordered: boolean;
+  num: number | null;
+  contentOffset: number;
+  text: string;
+}
+
+function lineIndentation(line: string): number {
+  let cols = 0;
+  for (let k = 0; k < line.length; k++) {
+    const ch = line.charCodeAt(k);
+    if (ch === 32) cols += 1;
+    else if (ch === 9) cols += 4;
+    else break;
+  }
+  return cols;
+}
+
+function dropIndent(line: string, maxCols: number): string {
+  let cols = 0;
+  let idx = 0;
+  while (idx < line.length && cols < maxCols) {
+    const ch = line.charCodeAt(idx);
+    if (ch === 32) {
+      cols += 1;
+      idx += 1;
+    } else if (ch === 9) {
+      const next = cols + 4;
+      if (next > maxCols) {
+        return " ".repeat(next - maxCols) + line.slice(idx + 1);
+      }
+      cols = next;
+      idx += 1;
+    } else {
+      break;
+    }
+  }
+  return line.slice(idx);
+}
+
+function parseListMarker(line: string): ListMarker | null {
+  if (HR.test(line)) return null;
+  const m = line.match(LIST_ITEM);
+  if (!m) return null;
+  const indent = lineIndentation(m[1]!);
+  const marker = m[2]!;
+  const ordered = /^\d/.test(marker);
+  const num = ordered ? parseInt(marker, 10) : null;
+  const sepCols = lineIndentation(m[3]!);
+  const text = m[4]!;
+  const gapCols = text.length > 0 && sepCols <= 4 ? sepCols : 1;
+  return {
+    indent,
+    ordered,
+    num,
+    contentOffset: indent + marker.length + gapCols,
+    text,
+  };
+}
+
 interface ListItem {
   ordered: boolean;
   num: number | null;
   /** Task-list state — frozen renders checkboxes. */
   task: "open" | "done" | null;
   text: string;
-  children: ListItem[];
+  /** Indented child lines (nested lists, code fences, continuation paragraphs). */
+  childLines: string[];
 }
 
-/** Gather one contiguous run of list items into an indent tree. */
-function parseList(lines: string[], start: number): { items: ListItem[]; next: number } {
-  const roots: ListItem[] = [];
-  const stack: { indent: number; item: ListItem }[] = [];
-  const base = lines[start]!.match(LIST_ITEM)!;
-  const baseIndent = base[1]!.length;
-  const baseOrdered = /\d/.test(base[2]![0]!);
-  let count = 0;
-  let i = start;
-  while (i < lines.length && count < MAX_LIST_ITEMS) {
-    const m = lines[i]!.match(LIST_ITEM);
-    if (!m) break;
-    const indent = m[1]!.length;
-    const ordered = /\d/.test(m[2]![0]!);
-    // Marker-kind change at the base level ends this list (CommonMark).
-    if (indent === baseIndent && ordered !== baseOrdered) break;
-    const num = ordered ? parseInt(m[2]!, 10) : null;
-    let text = m[3]!;
+/**
+ * Gather one contiguous run of list items, keeping continuation lines,
+ * nested lists, indented paragraphs, and fenced code blocks inside each
+ * item's container (aligned with frozen `MarkdownParser.parseList`).
+ */
+function parseList(
+  lines: string[],
+  start: number,
+  listDepth = 0,
+): { items: ListItem[]; next: number } {
+  const first = parseListMarker(lines[start]!);
+  if (!first) return { items: [], next: start + 1 };
+  const items: ListItem[] = [];
+  let hasItem = false;
+  let itemNum: number | null = first.num;
+  let currentText: string[] = [];
+  let childLines: string[] = [];
+  let childFence: { len: number } | null = null;
+
+  const flushItem = (): void => {
+    if (!hasItem) return;
+    let text = currentText.join("\n").trim();
     let task: ListItem["task"] = null;
-    const tm = text.match(/^\[([ xX])\]\s+(.*)$/);
+    const tm = text.match(/^\[([ xX])\][ \t]+([\s\S]*)$/);
     if (tm) {
       task = tm[1]!.toLowerCase() === "x" ? "done" : "open";
       text = tm[2]!;
+    } else {
+      const emptyTask = text.match(/^\[([ xX])\]$/);
+      if (emptyTask) {
+        task = emptyTask[1]!.toLowerCase() === "x" ? "done" : "open";
+        text = "";
+      }
     }
-    const item: ListItem = { ordered, num, task, text, children: [] };
-    count++;
-    while (stack.length && stack[stack.length - 1]!.indent >= indent) stack.pop();
-    if (stack.length === 0) roots.push(item);
-    else stack[stack.length - 1]!.item.children.push(item);
-    // Depth cap: items deeper than MAX_LIST_DEPTH keep flattening onto
-    // the cap-level parent instead of growing the stack.
-    if (stack.length < MAX_LIST_DEPTH) stack.push({ indent, item });
-    i++;
+    items.push({
+      ordered: first.ordered,
+      num: itemNum,
+      task,
+      text,
+      childLines,
+    });
+    currentText = [];
+    childLines = [];
+    childFence = null;
+    hasItem = false;
+  };
+
+  let i = start;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+
+    if (trimmed === "") {
+      let next = i + 1;
+      while (next < lines.length && lines[next]!.trim() === "") next++;
+      if (next >= lines.length) break;
+      const nextLine = lines[next]!;
+      if (
+        childFence !== null &&
+        (lineIndentation(nextLine) > first.indent ||
+          new RegExp(`^\\s*\`{${childFence.len},}\\s*$`).test(nextLine))
+      ) {
+        for (let b = i; b < next; b++) childLines.push("");
+        i = next;
+        continue;
+      }
+      if (lineIndentation(nextLine) > first.indent) {
+        childLines.push("");
+        i = next;
+        continue;
+      }
+      const nextMarker = parseListMarker(nextLine);
+      if (
+        nextMarker &&
+        nextMarker.indent <= first.indent &&
+        nextMarker.ordered === first.ordered
+      ) {
+        if (items.length + (hasItem ? 1 : 0) >= MAX_LIST_ITEMS) break;
+        i = next;
+        continue;
+      }
+      break;
+    }
+
+    const marker = parseListMarker(line);
+    if (marker && marker.indent <= first.indent) {
+      // Marker-kind change at the base level ends this list (CommonMark).
+      if (marker.ordered !== first.ordered) break;
+      if (items.length + (hasItem ? 1 : 0) >= MAX_LIST_ITEMS) break;
+      flushItem();
+      hasItem = true;
+      itemNum = marker.num;
+      currentText = [marker.text];
+      i++;
+      continue;
+    }
+
+    const indent = lineIndentation(line);
+    if (indent > first.indent) {
+      const dropped = dropIndent(line, first.contentOffset);
+      if (childFence !== null) {
+        childLines.push(dropped);
+        if (new RegExp(`^\\s*\`{${childFence.len},}\\s*$`).test(dropped)) {
+          childFence = null;
+        }
+        i++;
+        continue;
+      }
+      const fence = dropped.match(FENCE_OPEN);
+      const startsChild =
+        childLines.length > 0 ||
+        marker !== null ||
+        fence !== null ||
+        QUOTE.test(dropped) ||
+        HEADING.test(dropped) ||
+        HR.test(dropped) ||
+        (i + 1 < lines.length &&
+          lineIndentation(lines[i + 1]!) > first.indent &&
+          dropped.includes("|") &&
+          TABLE_DELIM.test(dropIndent(lines[i + 1]!, first.contentOffset)));
+      if (startsChild) {
+        childLines.push(dropped);
+        if (fence) childFence = { len: fence[1]!.length };
+      } else {
+        currentText.push(trimmed);
+      }
+      i++;
+      continue;
+    }
+
+    // Lazy continuation line: keeps wrapped text inside the item's own
+    // paragraph rather than falling back under the bullet or number.
+    if (childLines.length === 0 && !isBlockStart(lines, i, listDepth)) {
+      currentText.push(trimmed);
+      i++;
+      continue;
+    }
+
+    break;
   }
-  return { items: roots, next: i };
+
+  flushItem();
+  return { items, next: i };
 }
 
 function renderList(
   items: ListItem[],
   keyBase: string,
+  labels: MarkdownLabels | undefined,
   mend = false,
   veil?: StreamVeil | null,
+  listDepth = 0,
 ): ReactNode {
   if (!items.length) return null;
   const ordered = items[0]!.ordered;
-  const start = ordered && items[0]!.num !== null && items[0]!.num !== 1 ? items[0]!.num : undefined;
+  const start =
+    ordered && items[0]!.num !== null && items[0]!.num !== 1
+      ? items[0]!.num
+      : undefined;
+  const startNum = ordered ? (items[0]!.num ?? 1) : 1;
+  const maxNum = ordered ? Math.max(startNum, startNum + items.length - 1) : 1;
+  const hasNonTask = ordered && items.some((it) => it.task === null);
+  const digits = hasNonTask ? String(maxNum).length : 1;
   const last = items.length - 1;
-  const children = items.map((it, j) =>
-    createElement(
+  const children = items.map((it, j) => {
+    const isLast = j === last;
+    const childNodes =
+      it.childLines.length > 0
+        ? renderBlocks(
+            it.childLines,
+            0,
+            0,
+            labels,
+            mend && isLast,
+            isLast ? (veil ?? null) : null,
+            listDepth + 1,
+          ).nodes
+        : [];
+    const inlineNodes = it.text
+      ? renderInline(
+          it.text,
+          `${keyBase}-${j}`,
+          mend,
+          isLast && !childNodes.length ? veil : null,
+        )
+      : null;
+    if (it.task) {
+      return createElement(
+        "li",
+        { key: `${keyBase}-${j}`, className: "md-task" },
+        createElement("input", {
+          type: "checkbox",
+          checked: it.task === "done",
+          disabled: true,
+          readOnly: true,
+          className: "md-taskbox",
+          "aria-hidden": true,
+        }),
+        createElement("div", { className: "md-li-body" }, inlineNodes, ...childNodes),
+      );
+    }
+    return createElement(
       "li",
-      { key: `${keyBase}-${j}`, className: it.task ? "md-task" : undefined },
-      it.task
-        ? createElement("input", {
-            type: "checkbox",
-            checked: it.task === "done",
-            disabled: true,
-            readOnly: true,
-            className: "md-taskbox",
-            "aria-hidden": true,
-          })
-        : null,
-      renderInline(it.text, `${keyBase}-${j}`, mend, j === last && !it.children.length ? veil : null),
-      it.children.length ? renderList(it.children, `${keyBase}-${j}`, mend, j === last ? veil : null) : null,
-    ),
-  );
-  return createElement(
-    ordered ? "ol" : "ul",
-    start !== undefined ? { key: keyBase, start } : { key: keyBase },
-    children,
-  );
+      { key: `${keyBase}-${j}` },
+      inlineNodes,
+      ...childNodes,
+    );
+  });
+  const listProps: Record<string, unknown> = {
+    key: keyBase,
+    className: "md-list",
+  };
+  if (start !== undefined) listProps.start = start;
+  if (digits > 1) {
+    listProps["data-digits"] = digits;
+    listProps.style = { "--md-ol-digits": digits } as React.CSSProperties;
+  }
+  return createElement(ordered ? "ol" : "ul", listProps, children);
 }
 
 /** Render a markdown subset into React elements. */
@@ -530,6 +740,7 @@ function renderBlocks(
   labels: MarkdownLabels | undefined,
   streaming: boolean,
   v: StreamVeil | null,
+  listDepth = 0,
 ): { nodes: ReactNode[]; starts: number[] } {
   const out: ReactNode[] = [];
   const starts: number[] = [];
@@ -667,10 +878,10 @@ function renderBlocks(
     }
 
     // Ordered/unordered/task list — indent-nested, bounded.
-    if (LIST_ITEM.test(line)) {
-      const { items, next } = parseList(lines, i);
+    if (listDepth < MAX_LIST_DEPTH && LIST_ITEM.test(line)) {
+      const { items, next } = parseList(lines, i, listDepth);
       const lastList = streaming && next === lines.length;
-      push(renderList(items, key, lastList, lastList ? v : null));
+      push(renderList(items, key, labels, lastList, lastList ? v : null, listDepth));
       i = next;
       continue;
     }
@@ -758,7 +969,11 @@ function renderBlocks(
 
     // Paragraph: gather until a blank line or a block-start line.
     const buf: string[] = [];
-    while (i < lines.length && lines[i]!.trim() !== "" && !isBlockStart(lines, i)) {
+    while (
+      i < lines.length &&
+      lines[i]!.trim() !== "" &&
+      !isBlockStart(lines, i, listDepth)
+    ) {
       buf.push(lines[i++]!);
     }
     const lastPara = streaming && i === lines.length;
