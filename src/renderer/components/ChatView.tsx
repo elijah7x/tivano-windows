@@ -21,6 +21,7 @@ import { visibleThreads } from "../../shared/threadOrder";
 import { api, callApi, clientStore } from "../client";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
+import { ChimeraCastingCard } from "./ChimeraCastingCard";
 import { CheckpointPreviewDialog } from "./CheckpointPreviewDialog";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { BranchMenu } from "./BranchMenu";
@@ -32,6 +33,7 @@ import { ScriptsDialog } from "./ScriptsDialog";
 import { Composer } from "./Composer";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { ThreadChangesTab } from "./ThreadChangesTab";
+import { ToolboxPanel } from "./ToolboxPanel";
 import { HydraBriefPill } from "./HydraBriefPill";
 import { HydraStaveBar } from "./HydraStaveBar";
 import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
@@ -953,6 +955,11 @@ export function ChatView(props: {
               </div>
             )}
           </div>
+          <ToolboxPanel
+            threadId={thread.id}
+            refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}
+            readOnly={props.readOnly === true}
+          />
         </div>
       </header>
       {thread && props.threads && (!hydraPanelHidden || !!thread.hydraHead) && (
@@ -1367,6 +1374,14 @@ export function ChatView(props: {
         )}
         {turn?.approval && <ApprovalCard threadId={thread.id} approval={turn.approval} />}
         {turn?.question && <QuestionCard threadId={thread.id} question={turn.question} />}
+        {thread.chimeraCasting && thread.chimeraCasting.rows.length > 0 && (
+          <ChimeraCastingCard
+            threadId={thread.id}
+            casting={thread.chimeraCasting}
+            mode={props.mode}
+            readOnly={props.readOnly}
+          />
+        )}
         {props.limitResumeAt !== undefined && (
           <LimitWaitRow threadId={thread.id} resumeAt={props.limitResumeAt} />
         )}

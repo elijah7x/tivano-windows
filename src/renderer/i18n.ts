@@ -2351,6 +2351,34 @@ const zhHans: Record<string, string> = {
   "Show %d helpers": "显示 %d 个助手",
   "Show helpers": "显示助手",
   "Hide helpers": "隐藏助手",
+  // P1-41: Toolbox outputs panel (v3.0.26 UtilityChestPanel.swift).
+  "Toolbox": "百宝箱",
+  "Outputs": "产出物",
+  "Documents": "文档",
+  "Webpages": "网页",
+  "Images": "图片",
+  "Videos": "视频",
+  "No outputs yet": "暂无产出物",
+  "Documents, webpages, images and videos created in this chat appear here.":
+    "本对话中生成的文档、网页、图片和视频会收纳在这里。",
+  "Reference in chat": "引用到对话",
+  "Turn %d": "第 %d 轮",
+  "Close toolbox": "关闭百宝箱",
+  "Couldn't load outputs": "无法加载产出物",
+  "this output is no longer available": "这个产出物已不存在",
+  // P2-76: Model-assignment waits as attention (v3.0.15 ChimeraCastingTab/SidebarView/AppModel).
+  "Needs attention": "需要关注",
+  "Assign models": "分配模型",
+  "1 role waiting for a model": "1 个角色等待选择模型",
+  "%d roles waiting for a model": "%d 个角色等待选择模型",
+  "Pick a model for each role. Nothing starts until you send.": "为每个角色选模型，确认派出后才开始。",
+  "Send none": "都不派",
+  "Send 1": "派出 1 个",
+  "Send %d": "派出 %d 个",
+  "Send %@": "派出%@",
+  "Waiting for your decision.": "等待你的决定。",
+  "Skipped sub-agent roles: %@": "已跳过的子代理角色：%@",
+  "Every sub-agent role was skipped.": "已跳过全部子代理角色。",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -2493,6 +2521,8 @@ const EXTRA_NOTICE_KEYS = [
   "read: %@",
   "write: %@",
   "deny: %@",
+  "Skipped sub-agent roles: %@",
+  "Every sub-agent role was skipped.",
   "glob scan depth %@",
 ] as const;
 
