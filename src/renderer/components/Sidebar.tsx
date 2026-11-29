@@ -114,7 +114,10 @@ export interface SidebarHelperGrouping {
  * group non-archived Hydra heads under their lead and non-archived closed
  * plain helpers under their parent thread.
  */
-export function groupSidebarHelpers(threads: readonly ChatThread[]): SidebarHelperGrouping {
+export function groupSidebarHelpers(
+  threads: readonly ChatThread[],
+  nestedPlainHelperIds?: ReadonlySet<string>,
+): SidebarHelperGrouping {
   const helpersByParent = new Map<string, ChatThread[]>();
   const parentsWithRunningHeads = new Set<string>();
   for (const th of threads) {
@@ -125,7 +128,11 @@ export function groupSidebarHelpers(threads: readonly ChatThread[]): SidebarHelp
       if (list) list.push(th);
       else helpersByParent.set(leadId, [th]);
       if (th.hydraHead.status === "running") parentsWithRunningHeads.add(leadId);
-    } else if (th.parentThreadId && th.isInPanel !== true) {
+    } else if (
+      th.parentThreadId &&
+      th.isInPanel !== true &&
+      (!nestedPlainHelperIds || nestedPlainHelperIds.has(th.id))
+    ) {
       const list = helpersByParent.get(th.parentThreadId);
       if (list) list.push(th);
       else helpersByParent.set(th.parentThreadId, [th]);
@@ -519,13 +526,20 @@ export function Sidebar(props: {
     const frozenOrder = (xs: ChatThread[]) => xs.slice().sort(compareThreads);
     // F25 + P2-72: closed plain helpers and running Hydra teams ride under
     // their parent row (folded by default into HelperStubRow); an orphaned
-    // plain helper keeps its slot as an ordinary row. While searching,
+    // plain helper (or one hoisted to Needs attention / moved to another
+    // section without its parent) keeps its standalone slot. While searching,
     // plain helpers stand alone like any match.
-    const helperGrouping = groupSidebarHelpers(snapshot.threads);
+    const nestedPlainHelperIds = new Set<string>();
     const topLevelThreads = (xs: ChatThread[]): ChatThread[] => {
       if (q !== "") return xs;
       const ids = new Set(xs.map((x) => x.id));
-      return xs.filter((th) => !(th.parentThreadId && ids.has(th.parentThreadId)));
+      return xs.filter((th) => {
+        if (th.parentThreadId && ids.has(th.parentThreadId)) {
+          nestedPlainHelperIds.add(th.id);
+          return false;
+        }
+        return true;
+      });
     };
     // v2.2.x frozen shelving: shelved projects leave the list for the
     // shelf row; their threads still show under search (finding a thread
@@ -577,31 +591,35 @@ export function Sidebar(props: {
         ),
       ),
     );
+    // A group stays visible while searching when the project name matches
+    // (showing all its threads) or when any child thread matches.
+    const projects = snapshot.projects
+      .filter((p) => !p.isShelved)
+      .map((p) => {
+        const kids = (byProject.get(p.id) ?? []).filter((th) => !inAttentionSection(th));
+        const nameMatch = !q || p.name.toLowerCase().includes(q);
+        const threads = topLevelThreads(
+          frozenOrder(nameMatch ? kids : kids.filter(matchThread)),
+        );
+        return { project: p, threads, visible: !q || nameMatch || threads.length > 0 };
+      })
+      .filter((g) => g.visible);
+    // Shelf popover contents: shelved projects with their live threads
+    // (browse without unshelving — frozen 2.2.6 shelf panel).
+    const shelf = shelfProjects.map((p) => ({
+      project: p,
+      threads: topLevelThreads(frozenOrder(byProject.get(p.id) ?? [])),
+    }));
+    const ungroupedThreads = topLevelThreads(
+      frozenOrder(ungrouped.filter((th) => !inAttentionSection(th) && matchThread(th))),
+    );
+    const helperGrouping = groupSidebarHelpers(snapshot.threads, nestedPlainHelperIds);
     return {
-      // A group stays visible while searching when the project name matches
-      // (showing all its threads) or when any child thread matches.
-      projects: snapshot.projects
-        .filter((p) => !p.isShelved)
-        .map((p) => {
-          const kids = (byProject.get(p.id) ?? []).filter((th) => !inAttentionSection(th));
-          const nameMatch = !q || p.name.toLowerCase().includes(q);
-          const threads = topLevelThreads(
-            frozenOrder(nameMatch ? kids : kids.filter(matchThread)),
-          );
-          return { project: p, threads, visible: !q || nameMatch || threads.length > 0 };
-        })
-        .filter((g) => g.visible),
-      // Shelf popover contents: shelved projects with their live threads
-      // (browse without unshelving — frozen 2.2.6 shelf panel).
-      shelf: shelfProjects.map((p) => ({
-        project: p,
-        threads: topLevelThreads(frozenOrder(byProject.get(p.id) ?? [])),
-      })),
+      projects,
+      shelf,
       shelfHasUnread,
       attention,
-      ungrouped: topLevelThreads(
-        frozenOrder(ungrouped.filter((th) => !inAttentionSection(th) && matchThread(th))),
-      ),
+      ungrouped: ungroupedThreads,
       archived,
       helperGrouping,
     };
@@ -932,6 +950,9 @@ export function Sidebar(props: {
               title={expanded ? t("Hide helpers") : t("Show helpers")}
               aria-label={expanded ? t("Hide helpers") : t("Show helpers")}
               aria-expanded={expanded}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.stopPropagation();
+              }}
               onClick={(e) => {
                 e.stopPropagation();
                 toggleHelpersFold(th.id, expanded);
@@ -958,9 +979,7 @@ export function Sidebar(props: {
         ? "error"
         : info.status === "stopped"
           ? "interrupted"
-          : info.status === "completed"
-            ? "done"
-            : "idle";
+          : "idle";
     return (
       <button
         key={h.id}

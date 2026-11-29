@@ -242,6 +242,20 @@ function findButtonsByClass(root: Element, cls: string): Element[] {
   return out;
 }
 
+function triggerReactClick(el: Element): void {
+  const propsKey = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  const entry = propsKey ? Reflect.get(el, propsKey) : undefined;
+  if (typeof entry === "object" && entry !== null) {
+    const onClick = Reflect.get(entry, "onClick");
+    if (typeof onClick === "function") {
+      Reflect.apply(onClick, undefined, [{ stopPropagation: () => {} }]);
+      return;
+    }
+  }
+  const click = Reflect.get(el, "click");
+  if (typeof click === "function") Reflect.apply(click, el, []);
+}
+
 function renderSidebar(snapshot: Snapshot, lang: LanguageId = "en"): string {
   installStubWindow();
   clientStore.snapshot = snapshot;
@@ -428,14 +442,9 @@ describe("P2-72 Sidebar rendering & fold transitions", () => {
     expect(stubButtons[0]!.textContent).toContain("3 sub-agents · 2 running");
 
     await act(async () => {
-      (stubButtons[0] as unknown as { click?: () => void }).click?.();
-      const propsKey = Object.keys(stubButtons[0]!).find((k) => k.startsWith("__reactProps$"));
-      const reactProps = propsKey
-        ? ((stubButtons[0] as unknown as Record<string, { onClick?: () => void }>)[propsKey])
-        : undefined;
-      reactProps?.onClick?.();
+      triggerReactClick(stubButtons[0]!);
     });
-    expect(calls).toContainEqual({ ch: "threads:toggle-helpers-fold", payload: { id: "lead-1" } });
+    expect(calls).toEqual([{ ch: "threads:toggle-helpers-fold", payload: { id: "lead-1" } }]);
 
     // Re-render unfolded (simulating Engine thread-updated with expandsHelpers: true).
     const snapExpanded = makeSnapshot([{ ...lead, expandsHelpers: true }, h1, h2, h3]);
@@ -454,12 +463,27 @@ describe("P2-72 Sidebar rendering & fold transitions", () => {
       );
     });
     expect(findButtonsByClass(container, "helper-stub-row")).toHaveLength(0);
-    expect(findButtonsByClass(container, "hydra-sidebar-row")).toHaveLength(3);
+    const headRows = findButtonsByClass(container, "hydra-sidebar-row");
+    expect(headRows).toHaveLength(3);
+    expect(headRows[2]!.getAttribute("data-thread-id")).toBe("h3");
+    const h3Markup = headRows[2]!.toString();
+    expect(h3Markup).toContain("dot idle");
+    expect(h3Markup).not.toContain("dot done");
+
     const foldButtons = findButtonsByClass(container, "helper-fold-btn");
     expect(foldButtons).toHaveLength(1);
     expect(foldButtons[0]!.getAttribute("aria-label")).toBe("Hide helpers");
 
-    // Fold back via fold button, with h2 now failed -> "3 sub-agents · 1 running".
+    // Click the per-row fold button (must stopPropagation and not select the parent thread).
+    await act(async () => {
+      triggerReactClick(foldButtons[0]!);
+    });
+    expect(calls).toEqual([
+      { ch: "threads:toggle-helpers-fold", payload: { id: "lead-1" } },
+      { ch: "threads:toggle-helpers-fold", payload: { id: "lead-1" } },
+    ]);
+
+    // Re-render folded with h2 now failed -> "3 sub-agents · 1 running".
     const snapFoldedAfterFail = makeSnapshot([
       { ...lead, expandsHelpers: false },
       h1,
@@ -532,6 +556,109 @@ describe("P2-72 Sidebar rendering & fold transitions", () => {
     const htmlSingle = renderSidebar(makeSnapshot([lead, hClosedDone1]));
     expect(htmlSingle).toContain("1 helper");
     expect(htmlSingle).toContain('title="Show the helper"');
+  });
+
+  it("does not duplicate or inflate counts for plain helpers hoisted to Needs attention or moved to another project", () => {
+    const projA: Project = { id: "proj-a", name: "Alpha", expanded: true, createdAt: 1 };
+    const projB: Project = { id: "proj-b", name: "Beta", expanded: true, createdAt: 2 };
+
+    // Case 1: closed plain helper waiting for approval while parent is idle in Alpha.
+    const parentIdle = makeLead({ id: "lead-a", projectId: "proj-a", expandsHelpers: true });
+    const helperWaiting = makePlainHelper("p-wait", "waiting-approval", {
+      parentThreadId: "lead-a",
+      projectId: "proj-a",
+    });
+    const htmlAttention = renderSidebar(makeSnapshot([parentIdle, helperWaiting], [projA]));
+    expect(htmlAttention).toContain("Needs attention");
+    expect(htmlAttention).not.toContain("helper-stub-row");
+    expect(htmlAttention).not.toContain("helper-fold-btn");
+    expect(htmlAttention.match(/data-thread-id="p-wait"/g)).toHaveLength(1);
+
+    // Case 2: closed plain helper moved to Beta while parent stays in Alpha.
+    const helperMoved = makePlainHelper("p-beta", "done", {
+      parentThreadId: "lead-a",
+      projectId: "proj-b",
+    });
+    const htmlCrossProj = renderSidebar(makeSnapshot([parentIdle, helperMoved], [projA, projB]));
+    expect(htmlCrossProj).not.toContain("helper-stub-row");
+    expect(htmlCrossProj).not.toContain("helper-fold-btn");
+    expect(htmlCrossProj.match(/data-thread-id="p-beta"/g)).toHaveLength(1);
+
+    // Case 3: parent needs attention too -> both move to Needs attention and stay folded together.
+    const parentAttention = makeLead({
+      id: "lead-a",
+      projectId: "proj-a",
+      turn: {
+        id: "turn-lead",
+        threadId: "lead-a",
+        status: "waiting-approval",
+        seq: 1,
+        startedAt: 100,
+        assistantMessageId: "m-lead",
+      },
+    });
+    const helperDoneSame = makePlainHelper("p-same", "done", {
+      parentThreadId: "lead-a",
+      projectId: "proj-a",
+    });
+    const htmlSameAttention = renderSidebar(
+      makeSnapshot([parentAttention, helperDoneSame], [projA]),
+    );
+    expect(htmlSameAttention).toContain("Needs attention");
+    expect(htmlSameAttention).toContain("helper-stub-row");
+    expect(htmlSameAttention).toContain("1 helper");
+    expect(htmlSameAttention).not.toContain('data-thread-id="p-same"');
+  });
+
+  it("toggles fold state locally in readOnly mode without sending IPC", async () => {
+    const calls: Array<{ ch: string; payload: unknown }> = [];
+    const doc = installMountedDom(async (ch, payload) => {
+      calls.push({ ch, payload });
+      return {};
+    });
+    const container = doc.createElement("div");
+    patchTarget(container);
+    doc.body.appendChild(container);
+    const root = createRoot(container);
+
+    const lead = makeLead();
+    const hClosed = makePlainHelper("p-ro", "done");
+    const snap = makeSnapshot([lead, hClosed], [], {}, true);
+    clientStore.snapshot = snap;
+
+    await act(async () => {
+      root.render(
+        createElement(
+          LanguageContext.Provider,
+          { value: "en" },
+          createElement(Sidebar, {
+            snapshot: snap,
+            onOpenSettings: () => {},
+            onOpenPalette: () => {},
+          }),
+        ),
+      );
+    });
+
+    const stubs = findButtonsByClass(container, "helper-stub-row");
+    expect(stubs).toHaveLength(1);
+    await act(async () => {
+      triggerReactClick(stubs[0]!);
+    });
+    expect(calls).toEqual([]);
+    expect(findButtonsByClass(container, "helper-stub-row")).toHaveLength(0);
+    const foldBtns = findButtonsByClass(container, "helper-fold-btn");
+    expect(foldBtns).toHaveLength(1);
+
+    await act(async () => {
+      triggerReactClick(foldBtns[0]!);
+    });
+    expect(calls).toEqual([]);
+    expect(findButtonsByClass(container, "helper-stub-row")).toHaveLength(1);
+
+    await act(async () => {
+      root.unmount();
+    });
   });
 });
 
