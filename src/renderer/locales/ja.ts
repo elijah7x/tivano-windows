@@ -297,6 +297,7 @@ export const ja: Record<string, string> = {
   "Open original chat": "元のチャットを開く",
   "Could not branch chat": "チャットを分岐できませんでした",
   "Wait for the current reply to finish before branching.": "分岐する前に現在の返信が終わるのを待ってください。",
+  "Wait for worktree removal to finish before branching.": "分岐する前に worktree の削除が終わるのを待ってください。",
   "This message can no longer be branched from.": "このメッセージからは分岐できなくなりました。",
   "Rewind — file changes stay": "巻き戻す — ファイルの変更は保持されます",
   "Rewind — %@ file(s) changed stay": "巻き戻す — 変更された %@ 個のファイルは保持されます",

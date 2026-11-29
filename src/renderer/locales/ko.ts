@@ -297,6 +297,7 @@ export const ko: Record<string, string> = {
   "Open original chat": "원래 대화 열기",
   "Could not branch chat": "채팅을 분기할 수 없음",
   "Wait for the current reply to finish before branching.": "분기하기 전에 현재 응답이 끝날 때까지 기다리세요.",
+  "Wait for worktree removal to finish before branching.": "분기하기 전에 worktree 제거가 끝날 때까지 기다리세요.",
   "This message can no longer be branched from.": "이 메시지에서는 더 이상 분기할 수 없습니다.",
   "Rewind — file changes stay": "되돌리기 — 파일 변경 사항 유지",
   "Rewind — %@ file(s) changed stay": "되돌리기 — 변경된 파일 %@개 유지",

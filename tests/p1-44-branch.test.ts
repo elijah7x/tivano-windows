@@ -3,20 +3,29 @@
 // P1-44 Branch from here — slice semantics (empty, edited, attachments,
 // in-flight), engine branch creation, persistence and provider boundary.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AttachmentService } from "../src/main/attachmentService";
 import { captureContinuation } from "../src/main/continuation";
 import { Engine } from "../src/main/engine";
+import type { GitService } from "../src/main/gitService";
 import { MockProvider } from "../src/main/mockProvider";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import { Store } from "../src/main/store";
 import { branchTitle, sliceThreadForBranch } from "../src/main/threadBranch";
 import { ClientStore } from "../src/renderer/client";
 import { requestValidators } from "../src/shared/ipc";
-import type { Message, Turn } from "../src/shared/types";
+import type { Message, Turn, WorktreeResult } from "../src/shared/types";
 
 const dirs: string[] = [];
 function tmp(prefix: string): string {
@@ -406,5 +415,118 @@ describe("engine branchThread", () => {
     expect(persisted?.branchOrigin?.sourceThreadId).toBe(projThread.id);
     reopened.engine.shutdown();
     reopened.store.close();
+  });
+
+  it("refuses removeThreadWorktree while shared with a branch and blocks branching mid-removal", async () => {
+    const root = realpathSync(tmp("tivano-branch-shared-wt-"));
+    const repoDir = realpathSync(tmp("tivano-branch-repo-"));
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test", paths);
+    const { project } = engine.openUserDirectory(repoDir);
+    const wtDir = join(root, "worktrees", project.id, "shared-wt");
+    mkdirSync(wtDir, { recursive: true });
+
+    const removedDirs: string[] = [];
+    let releaseRemove: ((r: WorktreeResult) => void) | undefined;
+    const fail: WorktreeResult = { kind: "unavailable", reason: "stub" };
+    type WorktreePort = Pick<
+      GitService,
+      | "worktreeCheck"
+      | "worktreeAdd"
+      | "worktreeRemove"
+      | "branches"
+      | "switchBranch"
+      | "createBranch"
+      | "renameBranch"
+      | "hydraCapture"
+      | "hydraCopyAdd"
+      | "hydraEndTree"
+      | "hydraLand"
+      | "hydraCopyRemove"
+      | "hydraReviewDiff"
+      | "autoWorktreeEligibility"
+    >;
+    const worktrees: WorktreePort = {
+      autoWorktreeEligibility: async () => "eligible",
+      worktreeCheck: async (_p, name) => ({ kind: "ok", name }),
+      worktreeAdd: async () => ({ kind: "created", directory: wtDir, branch: "wt-shared" }),
+      worktreeRemove: async (_p, dir) =>
+        new Promise<WorktreeResult>((resolve) => {
+          releaseRemove = (r) => {
+            if (r.kind === "removed") removedDirs.push(dir);
+            resolve(r);
+          };
+        }),
+      branches: async () => fail,
+      switchBranch: async () => fail,
+      createBranch: async () => fail,
+      renameBranch: async () => fail,
+      hydraCapture: async () => fail,
+      hydraCopyAdd: async () => fail,
+      hydraEndTree: async () => fail,
+      hydraLand: async () => fail,
+      hydraCopyRemove: async () => fail,
+      hydraReviewDiff: async () => fail,
+    };
+    engine.attachWorktrees(worktrees);
+
+    const src = engine.createThread(project.id, "Shared WT");
+    const created = await engine.createThreadWorktree(src.id, "wt-shared");
+    expect(created.kind).toBe("created");
+
+    const firstTurn = engine.sendTurn(src.id, "first");
+    expect(firstTurn.status).not.toBe("error");
+    expect(firstTurn.status).not.toBe("cancelled");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === src.id)!.turn?.status === "done",
+    );
+    const turnId = engine
+      .snapshot()
+      .threads.find((t) => t.id === src.id)!
+      .messages.find((m) => m.role === "user")!.turnId!;
+
+    const branch = engine.branchThread(src.id, turnId, "through").thread;
+    expect(branch.worktreeDir).toBe(wtDir);
+
+    // Refuses removal from either chat while the other still references wtDir.
+    expect(await engine.removeThreadWorktree(src.id)).toEqual({
+      kind: "unavailable",
+      reason: "worktree-shared",
+    });
+    expect(await engine.removeThreadWorktree(branch.id)).toEqual({
+      kind: "unavailable",
+      reason: "worktree-shared",
+    });
+    expect(removedDirs).toEqual([]);
+    expect(engine.snapshot().threads.find((t) => t.id === src.id)?.worktreeDir).toBe(wtDir);
+    expect(engine.snapshot().threads.find((t) => t.id === branch.id)?.worktreeDir).toBe(wtDir);
+
+    // Sibling continues working in the shared worktree.
+    const follow = engine.sendTurn(branch.id, "in shared wt");
+    expect(follow.status).not.toBe("error");
+    expect(follow.status).not.toBe("cancelled");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branch.id)!.turn?.status === "done",
+    );
+
+    // Deleting the branch keeps the shared worktree; removing on the last holder
+    // then proceeds and blocks concurrent branchThread while worktreeRemove is in flight.
+    engine.deleteThread(branch.id);
+    expect(removedDirs).toEqual([]);
+
+    const pendingRemove = engine.removeThreadWorktree(src.id);
+    await waitFor(() => releaseRemove !== undefined);
+    expect(() => engine.branchThread(src.id, turnId, "through")).toThrow(
+      /worktree removal to finish/,
+    );
+    releaseRemove!({ kind: "removed" });
+    expect(await pendingRemove).toEqual({ kind: "removed" });
+    expect(removedDirs).toEqual([wtDir]);
+    expect(engine.snapshot().threads.find((t) => t.id === src.id)?.worktreeDir).toBeUndefined();
+
+    engine.shutdown();
+    store.close();
   });
 });

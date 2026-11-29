@@ -297,6 +297,7 @@ export const fr: Record<string, string> = {
   "Open original chat": "Ouvrir la conversation d’origine",
   "Could not branch chat": "Impossible de créer la branche",
   "Wait for the current reply to finish before branching.": "Attendez la fin de la réponse en cours avant de créer une branche.",
+  "Wait for worktree removal to finish before branching.": "Attendez la fin de la suppression du worktree avant de créer une branche.",
   "This message can no longer be branched from.": "Impossible de créer une branche à partir de ce message.",
   "Rewind — file changes stay": "Revenir — les modifications de fichiers sont conservées",
   "Rewind — %@ file(s) changed stay": "Revenir — %@ fichier(s) modifié(s) conservé(s)",

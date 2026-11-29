@@ -297,6 +297,7 @@ export const zhHant: Record<string, string> = {
   "Open original chat": "開啟原對話",
   "Could not branch chat": "無法建立分支對話",
   "Wait for the current reply to finish before branching.": "請等待目前回覆完成後再建立分支。",
+  "Wait for worktree removal to finish before branching.": "請等待 worktree 移除完成後再建立分支。",
   "This message can no longer be branched from.": "無法再從這則訊息建立分支。",
   "Rewind — file changes stay": "倒回 — 檔案變更會保留",
   "Rewind — %@ file(s) changed stay": "倒回 — %@ 個檔案變更會保留",

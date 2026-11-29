@@ -334,6 +334,7 @@ const zhHans: Record<string, string> = {
   "Open original chat": "打开原对话",
   "Could not branch chat": "无法分叉对话",
   "Wait for the current reply to finish before branching.": "请等待当前回复完成后再分叉。",
+  "Wait for worktree removal to finish before branching.": "请等待 worktree 移除完成后再分叉。",
   "This message can no longer be branched from.": "无法再从这条消息分叉。",
   "Rewind — file changes stay": "回退——文件改动会保留",
   "Rewind — %@ file(s) changed stay": "回退——%@ 个文件改动会保留",

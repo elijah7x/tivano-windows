@@ -342,6 +342,9 @@ export class Engine {
   /** P2-58: threads currently running an async provider rewind (frozen
    *  ThreadRuntime.isReverting). Prevents concurrent sends or rewinds. */
   private readonly revertingThreads = new Set<string>();
+  /** P1-44: worktree directories currently being removed by removeThreadWorktree
+   *  so branchThread cannot bind a sibling to a checkout mid-removal. */
+  private readonly removingWorktreeDirs = new Set<string>();
   /** P2-01: per-thread generation token for next-prompt predictions (bumped
    *  on new sends, rewinds, archive/delete, or textGeneration=off) and
    *  external local-control turns that should not trigger predictions. */
@@ -3872,10 +3875,21 @@ export class Engine {
     this.ensureThreadLoaded(threadId);
     if (!this.worktrees) return { kind: "unavailable", reason: "worktrees-unavailable" };
     if (!thread.projectId) return { kind: "unavailable", reason: "thread-has-no-project" };
-    if (!thread.worktreeDir) return { kind: "unavailable", reason: "no-worktree" };
+    const worktreeDir = thread.worktreeDir;
+    if (!worktreeDir) return { kind: "unavailable", reason: "no-worktree" };
     if (thread.turn && (thread.turn.status === "running" || thread.turn.status === "waiting-approval"))
       return { kind: "unavailable", reason: "turn-active" };
-    const res = await this.worktrees.worktreeRemove(thread.projectId, thread.worktreeDir);
+    if (this.store.state.threads.some((t) => t.id !== threadId && t.worktreeDir === worktreeDir))
+      return { kind: "unavailable", reason: "worktree-shared" };
+    if (this.removingWorktreeDirs.has(worktreeDir))
+      return { kind: "unavailable", reason: "worktree-removing" };
+    this.removingWorktreeDirs.add(worktreeDir);
+    let res: WorktreeResult;
+    try {
+      res = await this.worktrees.worktreeRemove(thread.projectId, worktreeDir);
+    } finally {
+      this.removingWorktreeDirs.delete(worktreeDir);
+    }
     if (res.kind !== "removed") return res;
     this.store.update((d) => {
       const t = d.threads.find((x) => x.id === threadId);
@@ -3883,8 +3897,8 @@ export class Engine {
       delete t.worktreeDir;
       t.updatedAt = Date.now();
     });
-    const updated = this.mustThread(threadId);
-    this.emit({ type: "thread-updated", thread: updated });
+    const updated = this.store.state.threads.find((x) => x.id === threadId);
+    if (updated) this.emit({ type: "thread-updated", thread: updated });
     return res;
   }
 
@@ -4083,6 +4097,10 @@ export class Engine {
     )
       throw new EngineError(
         "Could not branch chat: Wait for the current reply to finish before branching.",
+      );
+    if (source.worktreeDir !== undefined && this.removingWorktreeDirs.has(source.worktreeDir))
+      throw new EngineError(
+        "Could not branch chat: Wait for worktree removal to finish before branching.",
       );
     const slice = sliceThreadForBranch(source.messages, live, turnId, point);
     if (!slice)
