@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
+import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
+import type { ProviderAdapter, ProviderCallbacks } from "../src/main/provider";
 import { Store } from "../src/main/store";
 import { visibleThreads } from "../src/shared/threadOrder";
 
@@ -510,7 +512,7 @@ describe("A58 pair binding (frozen hydraLaunch slice)", () => {
 
   it("leaving adaptive also refuses while delegations wait", async () => {
     const { engine, store } = make();
-    engine.setSettings({ hydraMaxHeads: 1 });
+    engine.setSettings({ hydraMaxHeads: 1, chimeraAutoDispatch: true });
     const lead = engine.createThread(null, "lead");
     engine.setSubagentMode(lead.id, "adaptive");
     engine.sendTurn(lead.id, "go [mock:hydra-waitmany]");
@@ -1106,6 +1108,7 @@ describe("P1-37 adaptive sub-agent identities", () => {
   it("an identity entry sends the preset prompt and its model pick", async () => {
     const { engine, store } = make();
     engine.setSettings({
+      chimeraAutoDispatch: true,
       chimeraPresets: [
         {
           id: "c1",
@@ -1135,6 +1138,7 @@ describe("P1-37 adaptive sub-agent identities", () => {
   it("identity numbers skip disabled presets (frozen usable numbering)", async () => {
     const { engine, store } = make();
     engine.setSettings({
+      chimeraAutoDispatch: true,
       chimeraPresets: [
         { id: "b-scout", builtin: "scout", enabled: false },
         { id: "b-builder", builtin: "builder" },
@@ -1519,5 +1523,456 @@ describe("P2-62 Hydra finish-signal & unread suppression (frozen AppModel.turnFi
       ),
     ).toHaveLength(1);
     store2.close();
+  });
+});
+
+describe("P2-76 model-assignment waits as attention", () => {
+  it("holds adaptive delegations in chimeraCasting, fires attention signals, and suppresses premature finish-signal", async () => {
+    const { engine, store } = make();
+    const events: string[] = [];
+    const attentionStates: boolean[] = [];
+    const finishSignals: Array<{ threadId: string; chime: boolean; notify: string | null }> = [];
+    const attentionSignals: string[] = [];
+    engine.attachAttentionHook((active) => attentionStates.push(active));
+    engine.onEvent((ev) => {
+      events.push(ev.type);
+      if (ev.type === "finish-signal") {
+        finishSignals.push({ threadId: ev.threadId, chime: ev.chime, notify: ev.notify });
+      }
+      if (ev.type === "attention-signal") attentionSignals.push(ev.threadId);
+    });
+
+    const lead = engine.createThread(null, "lead");
+    engine.selectThread(lead.id);
+    engine.setSubagentMode(lead.id, "adaptive");
+    engine.setSettings({ chimeraAutoDispatch: false });
+
+    engine.sendTurn(lead.id, "cast [mock:hydra-identity]");
+    await waitFor(
+      () =>
+        (thread(engine, lead.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        thread(engine, lead.id).turn?.status === "done",
+    );
+
+    expect(heads(engine, lead.id)).toHaveLength(0);
+    expect(thread(engine, lead.id).chimeraCasting?.rows.map((r) => r.task)).toEqual([
+      "Scout",
+      "No pick",
+    ]);
+    expect(attentionSignals.filter((id) => id === lead.id)).toHaveLength(1);
+    expect(attentionStates.at(-1)).toBe(true);
+    expect(
+      finishSignals.filter((f) => f.threadId === lead.id && (f.chime || f.notify !== null)),
+    ).toHaveLength(0);
+    expect(thread(engine, lead.id).hasUnread).toBeFalsy();
+    // Leaving adaptive is also blocked while delegations wait on model assignment.
+    expect(() => engine.setSubagentMode(lead.id, "same")).toThrow(/switch modes/);
+
+    // Confirming with one pick and one skip starts only the chosen head,
+    // emits a skipped-role notice, and clears the casting attention state.
+    const rows = thread(engine, lead.id).chimeraCasting!.rows;
+    engine.confirmChimeraCasting(lead.id, {
+      [rows[0]!.id]: { model: "custom-scout", effort: "high" },
+      [rows[1]!.id]: null,
+    });
+    expect(thread(engine, lead.id).chimeraCasting).toBeUndefined();
+    expect(attentionStates.at(-1)).toBe(false);
+    expect(
+      thread(engine, lead.id).messages.some(
+        (m) => m.role === "system" && m.content.includes("Skipped sub-agent roles:"),
+      ),
+    ).toBe(true);
+
+    await waitFor(
+      () =>
+        heads(engine, lead.id).length === 1 &&
+        thread(engine, lead.id).messages.some(
+          (m) => m.role === "user" && m.content.includes("Hydra reports:"),
+        ) &&
+        thread(engine, lead.id).turn?.status === "done",
+    );
+    expect(heads(engine, lead.id)[0]!.codexModel).toBe("custom-scout");
+    expect((heads(engine, lead.id)[0] as { codexEffort?: string }).codexEffort).toBe("high");
+    store.close();
+  });
+
+  it("handles Send none, multi-thread attention tracking, and interaction with pending questions", async () => {
+    const { engine, store } = make();
+    const attentionStates: boolean[] = [];
+    engine.attachAttentionHook((active) => attentionStates.push(active));
+
+    const leadA = engine.createThread(null, "lead-a");
+    const leadB = engine.createThread(null, "lead-b");
+    const qThread = engine.createThread(null, "q-thread");
+    engine.setSubagentMode(leadA.id, "adaptive");
+    engine.setSubagentMode(leadB.id, "adaptive");
+    engine.setSettings({ chimeraAutoDispatch: false });
+
+    engine.sendTurn(leadA.id, "cast a [mock:hydra-identity]");
+    engine.sendTurn(leadB.id, "cast b [mock:hydra-identity]");
+    engine.sendTurn(qThread.id, "ask [mock:question]");
+    await waitFor(
+      () =>
+        (thread(engine, leadA.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        (thread(engine, leadB.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        thread(engine, qThread.id).turn?.question?.status === "pending",
+    );
+    expect(attentionStates.at(-1)).toBe(true);
+
+    // Send none skips every role on leadA; attention stays active for leadB + qThread.
+    engine.confirmChimeraCasting(leadA.id, {});
+    await waitFor(() => !thread(engine, leadA.id).chimeraCasting);
+    expect(heads(engine, leadA.id)).toHaveLength(0);
+    expect(
+      thread(engine, leadA.id).messages.some(
+        (m) => m.role === "system" && m.content.includes("Skipped sub-agent roles:"),
+      ),
+    ).toBe(true);
+    expect(attentionStates.at(-1)).toBe(true);
+
+    // Confirming leadB still leaves attention active because qThread has a pending question.
+    const rowsB = thread(engine, leadB.id).chimeraCasting!.rows;
+    engine.confirmChimeraCasting(leadB.id, {
+      [rowsB[0]!.id]: {},
+      [rowsB[1]!.id]: null,
+    });
+    expect(attentionStates.at(-1)).toBe(true);
+
+    // Clearing the pending question on qThread finally drops attention to false.
+    const qReq = thread(engine, qThread.id).turn!.question!;
+    const firstQ = qReq.questions[0]!;
+    engine.answerQuestion(qThread.id, qReq.providerKey, {
+      [firstQ.id]: [firstQ.choices[0]?.label ?? "ok"],
+    });
+    await waitFor(
+      () =>
+        thread(engine, leadB.id).turn?.status === "done" &&
+        thread(engine, qThread.id).turn?.status === "done" &&
+        heads(engine, leadB.id).length === 1,
+    );
+    expect(attentionStates.at(-1)).toBe(false);
+    store.close();
+  });
+
+  it("clears model-assignment waits on Hydra off, archive, delete, and shutdown/recovery", async () => {
+    const { engine, store, root } = make();
+    const attentionStates: boolean[] = [];
+    engine.attachAttentionHook((active) => attentionStates.push(active));
+    engine.setSettings({ chimeraAutoDispatch: false });
+
+    const tOff = engine.createThread(null, "off");
+    const tArch = engine.createThread(null, "arch");
+    const tDel = engine.createThread(null, "del");
+    const tBoot = engine.createThread(null, "boot");
+    for (const id of [tOff.id, tArch.id, tDel.id, tBoot.id]) {
+      engine.setSubagentMode(id, "adaptive");
+      engine.sendTurn(id, "cast [mock:hydra-identity]");
+    }
+    await waitFor(
+      () =>
+        (thread(engine, tOff.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        (thread(engine, tArch.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        (thread(engine, tDel.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        (thread(engine, tBoot.id).chimeraCasting?.rows.length ?? 0) === 2,
+    );
+    expect(attentionStates.at(-1)).toBe(true);
+
+    engine.setThreadHydra(tOff.id, false);
+    expect(thread(engine, tOff.id).chimeraCasting).toBeUndefined();
+
+    engine.archiveThread(tArch.id);
+    expect(thread(engine, tArch.id).chimeraCasting).toBeUndefined();
+
+    engine.deleteThread(tDel.id);
+    expect(engine.snapshot().threads.some((t) => t.id === tDel.id)).toBe(false);
+    expect(attentionStates.at(-1)).toBe(true);
+
+    await engine.shutdown();
+    store.close();
+
+    // Restart: chimeraCasting was runtime-only so recovered store has no stale wait.
+    const store2 = new Store(root);
+    store2.open();
+    const engine2 = new Engine(store2, new MockProvider({ tickMs: 1 }), root, "0.0.0-test");
+    engine2.recoverInFlight();
+    expect(thread(engine2, tBoot.id).chimeraCasting).toBeUndefined();
+    store2.close();
+  });
+
+  it("clears pending chimeraCasting on cancelTurn (non-done endTurn) and user-authored sendTurn", async () => {
+    const { engine, store } = make();
+    const attentionStates: boolean[] = [];
+    engine.attachAttentionHook((active) => attentionStates.push(active));
+    engine.setSettings({ chimeraAutoDispatch: false });
+
+    // 1. User-authored sendTurn clears an existing chimeraCasting wait and its queued batch.
+    const leadUser = engine.createThread(null, "lead-user");
+    engine.setSubagentMode(leadUser.id, "adaptive");
+    engine.sendTurn(leadUser.id, "cast [mock:hydra-identity]");
+    await waitFor(
+      () =>
+        (thread(engine, leadUser.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        thread(engine, leadUser.id).turn?.status === "done",
+    );
+    expect(attentionStates.at(-1)).toBe(true);
+
+    engine.sendTurn(leadUser.id, "follow up directly");
+    expect(thread(engine, leadUser.id).chimeraCasting).toBeUndefined();
+    expect(attentionStates.at(-1)).toBe(false);
+    await waitFor(() => thread(engine, leadUser.id).turn?.status === "done");
+    expect(heads(engine, leadUser.id)).toHaveLength(0);
+    expect(
+      (thread(engine, leadUser.id).hydraJobs ?? []).every((j) => !j.isOpen),
+    ).toBe(true);
+
+    // 2. cancelTurn (non-done endTurn) clears chimeraCasting added mid-turn.
+    const leadCancel = engine.createThread(null, "lead-cancel");
+    engine.setSubagentMode(leadCancel.id, "adaptive");
+    let sawMidTurnCasting = false;
+    const unsub = engine.onEvent((ev) => {
+      if (
+        !sawMidTurnCasting &&
+        ev.type === "thread-updated" &&
+        ev.thread.id === leadCancel.id &&
+        (ev.thread.chimeraCasting?.rows.length ?? 0) >= 1 &&
+        ev.thread.turn?.status === "running"
+      ) {
+        sawMidTurnCasting = true;
+        expect(attentionStates.at(-1)).toBe(true);
+        engine.cancelTurn(leadCancel.id);
+      }
+    });
+    engine.sendTurn(leadCancel.id, "cast [mock:hydra-identity]");
+    await waitFor(
+      () => sawMidTurnCasting && thread(engine, leadCancel.id).turn?.status === "cancelled",
+    );
+    unsub();
+    expect(thread(engine, leadCancel.id).chimeraCasting).toBeUndefined();
+    expect(attentionStates.at(-1)).toBe(false);
+    expect(heads(engine, leadCancel.id)).toHaveLength(0);
+    expect(() => engine.setSubagentMode(leadCancel.id, "same")).not.toThrow();
+    store.close();
+  });
+
+  it("clears attention hook immediately when resolveApproval approves a pending approval", async () => {
+    const { engine, store } = make();
+    const t = engine.createThread(null, "approval-hook");
+    const hookTransitions: string[] = [];
+    engine.attachAttentionHook((active) => {
+      hookTransitions.push(`${active}:${thread(engine, t.id).turn?.status ?? "none"}`);
+    });
+
+    engine.sendTurn(t.id, "do action [mock:approval]");
+    await waitFor(
+      () =>
+        thread(engine, t.id).turn?.status === "waiting-approval" &&
+        thread(engine, t.id).turn?.approval?.status === "pending",
+    );
+    expect(hookTransitions).toContain("true:waiting-approval");
+
+    const approval = thread(engine, t.id).turn!.approval!;
+    const allowOpt = approval.options.find((o) => o.role === "approve")!;
+    engine.resolveApproval(t.id, approval.id, allowOpt.id);
+    expect(hookTransitions).toContain("false:running");
+
+    await waitFor(() => thread(engine, t.id).turn?.status === "done");
+    store.close();
+  });
+
+  it("clears attention hook immediately when Codex onApprovalAnswerWritten commits an approval", async () => {
+    const root = tmp();
+    const store = new Store(root);
+    store.open();
+    let activeCallbacks: ProviderCallbacks | null = null;
+    const codexStub: ProviderAdapter = {
+      descriptor: { id: "codex-stub", label: "Codex Stub", mode: "codex", synthetic: true },
+      start(_ctx, callbacks) {
+        activeCallbacks = callbacks;
+        queueMicrotask(() => {
+          callbacks.onApproval({
+            providerKey: "req-1",
+            kind: "command",
+            headline: "Allow this command?",
+            title: "Run check",
+            detail: "echo ok",
+            symbol: "terminal",
+            options: [
+              { id: "allow", title: "Allow", role: "approve", scope: "once" },
+              { id: "deny", title: "Deny", role: "deny", scope: "none" },
+            ],
+          });
+        });
+        return {
+          cancel() {},
+          resume(approved) {
+            if (approved) {
+              callbacks.onApprovalAnswerWritten?.("req-1");
+            }
+          },
+        };
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    const engine = new Engine(store, codexStub, root, "0.0.0-test", paths);
+    const t = engine.createThread(null, "codex-approval-hook");
+    const hookTransitions: string[] = [];
+    engine.attachAttentionHook((active) => {
+      hookTransitions.push(`${active}:${thread(engine, t.id).turn?.status ?? "none"}`);
+    });
+
+    engine.sendTurn(t.id, "run check");
+    await waitFor(
+      () =>
+        thread(engine, t.id).turn?.status === "waiting-approval" &&
+        thread(engine, t.id).turn?.approval?.status === "pending",
+    );
+    expect(hookTransitions).toContain("true:waiting-approval");
+
+    const approval = thread(engine, t.id).turn!.approval!;
+    engine.resolveApproval(t.id, approval.id, "allow");
+    expect(hookTransitions).toContain("false:running");
+
+    activeCallbacks!.onDone();
+    await waitFor(() => thread(engine, t.id).turn?.status === "done");
+    store.close();
+  });
+
+  it("holds queued follow-ups while chimeraCasting is open and drains after confirmation", async () => {
+    const { engine, store } = make(2);
+    const attentionStates: boolean[] = [];
+    engine.attachAttentionHook((active) => attentionStates.push(active));
+    engine.setSettings({ chimeraAutoDispatch: false });
+
+    const lead = engine.createThread(null, "queued-follow-up");
+    engine.setSubagentMode(lead.id, "adaptive");
+
+    engine.sendTurn(lead.id, "cast [mock:hydra-identity]");
+    await waitFor(
+      () => (thread(engine, lead.id).chimeraCasting?.rows.length ?? 0) === 1,
+    );
+    engine.enqueueFollowUp(lead.id, "queued after casting");
+
+    await waitFor(() => thread(engine, lead.id).turn?.status === "done");
+    expect(thread(engine, lead.id).chimeraCasting?.rows).toHaveLength(2);
+    expect(thread(engine, lead.id).followUps?.map((f) => f.text)).toEqual([
+      "queued after casting",
+    ]);
+    expect(attentionStates.at(-1)).toBe(true);
+    expect(heads(engine, lead.id)).toHaveLength(0);
+
+    // Enqueueing another follow-up while idle-waiting on casting must also wait.
+    engine.enqueueFollowUp(lead.id, "second queued");
+    expect(thread(engine, lead.id).chimeraCasting?.rows).toHaveLength(2);
+    expect(thread(engine, lead.id).followUps?.map((f) => f.text)).toEqual([
+      "queued after casting",
+      "second queued",
+    ]);
+
+    const rows = thread(engine, lead.id).chimeraCasting!.rows;
+    engine.confirmChimeraCasting(lead.id, {
+      [rows[0]!.id]: {},
+      [rows[1]!.id]: {},
+    });
+    expect(thread(engine, lead.id).chimeraCasting).toBeUndefined();
+    expect(attentionStates.at(-1)).toBe(false);
+
+    await waitFor(
+      () =>
+        heads(engine, lead.id).length === 2 &&
+        thread(engine, lead.id).messages.some(
+          (m) => m.role === "user" && m.content === "queued after casting",
+        ),
+    );
+    await waitFor(
+      () =>
+        thread(engine, lead.id).turn?.status === "done" &&
+        (thread(engine, lead.id).followUps?.length ?? 0) === 0 &&
+        thread(engine, lead.id).messages.some(
+          (m) => m.role === "user" && m.content === "second queued",
+        ),
+    );
+    store.close();
+  });
+
+  it("clears chimeraCasting, hydraWaiting, and attention hook on revertTurn and deleteProject", async () => {
+    const { engine, store } = make();
+    const attentionStates: boolean[] = [];
+    engine.attachAttentionHook((active) => attentionStates.push(active));
+    engine.setSettings({ chimeraAutoDispatch: false });
+
+    // 1. revertTurn past a casting turn clears pending casting and queued heads.
+    const leadRevert = engine.createThread(null, "lead-revert");
+    engine.setSubagentMode(leadRevert.id, "adaptive");
+    engine.sendTurn(leadRevert.id, "first turn");
+    await waitFor(() => thread(engine, leadRevert.id).turn?.status === "done");
+
+    engine.sendTurn(leadRevert.id, "cast [mock:hydra-identity]");
+    await waitFor(
+      () =>
+        (thread(engine, leadRevert.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        thread(engine, leadRevert.id).turn?.status === "done",
+    );
+    const castTurnId = thread(engine, leadRevert.id).turn!.id;
+    expect(attentionStates.at(-1)).toBe(true);
+
+    await engine.revertTurn(leadRevert.id, castTurnId);
+    expect(thread(engine, leadRevert.id).chimeraCasting).toBeUndefined();
+    expect(attentionStates.at(-1)).toBe(false);
+    expect((engine as any).hydraWaiting.get(leadRevert.id)).toBeUndefined();
+    expect(
+      (thread(engine, leadRevert.id).hydraJobs ?? []).every((j) => !j.isOpen),
+    ).toBe(true);
+    expect(heads(engine, leadRevert.id)).toHaveLength(0);
+
+    // 2. deleteProject cleans up waiting thread state and clears attention hook.
+    const proj = engine.createProject("Proj");
+    const leadProj = engine.createThread(proj.id, "proj-lead");
+    engine.setSubagentMode(leadProj.id, "adaptive");
+    engine.sendTurn(leadProj.id, "cast [mock:hydra-identity]");
+    await waitFor(
+      () =>
+        (thread(engine, leadProj.id).chimeraCasting?.rows.length ?? 0) === 2 &&
+        thread(engine, leadProj.id).turn?.status === "done",
+    );
+    expect(attentionStates.at(-1)).toBe(true);
+
+    engine.deleteProject(proj.id);
+    expect(attentionStates.at(-1)).toBe(false);
+    expect((engine as any).hydraWaiting.get(leadProj.id)).toBeUndefined();
+    store.close();
+  });
+
+  it("drops cancelled casting delegation block without claiming heads went out", async () => {
+    const { engine, store } = make(2);
+    engine.setSettings({ chimeraAutoDispatch: false });
+
+    const lead = engine.createThread(null, "cancel-msg");
+    engine.setSubagentMode(lead.id, "adaptive");
+    let sawMidTurn = false;
+    const unsub = engine.onEvent((ev) => {
+      if (
+        !sawMidTurn &&
+        ev.type === "thread-updated" &&
+        ev.thread.id === lead.id &&
+        (ev.thread.chimeraCasting?.rows.length ?? 0) >= 1 &&
+        ev.thread.turn?.status === "running"
+      ) {
+        sawMidTurn = true;
+        engine.cancelTurn(lead.id);
+      }
+    });
+    engine.sendTurn(lead.id, "cast [mock:hydra-identity]");
+    await waitFor(() => sawMidTurn && thread(engine, lead.id).turn?.status === "cancelled");
+    unsub();
+
+    const assistantText = thread(engine, lead.id)
+      .messages.filter((m) => m.role === "assistant")
+      .map((m) => m.content)
+      .join("\n");
+    expect(assistantText).toContain("Hydra dropped the pending sub-agent block");
+    expect(assistantText).not.toContain("Hydra sent");
+    store.close();
   });
 });
