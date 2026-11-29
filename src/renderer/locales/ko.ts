@@ -2144,6 +2144,7 @@ export const ko: Record<string, string> = {
   "This permanently deletes %lld chats, including linked sub-agents and helpers in other projects. Project source files will not be deleted.":
     "다른 프로젝트의 연결된 하위 에이전트 및 헬퍼를 포함하여 %lld개의 대화를 영구적으로 삭제합니다. 프로젝트 소스 파일은 삭제되지 않습니다.",
   "Remove project": "프로젝트 제거",
+<<<<<<< HEAD
   // P1-41: Toolbox outputs panel.
   "Toolbox": "도구 상자",
   "Outputs": "결과물",
@@ -2158,4 +2159,19 @@ export const ko: Record<string, string> = {
   "Close toolbox": "도구 상자 닫기",
   "Couldn't load outputs": "결과물을 불러올 수 없습니다",
   "this output is no longer available": "이 결과물은 더 이상 없습니다",
+=======
+  // P2-76
+  "Needs attention": "확인 필요",
+  "Assign models": "모델 할당",
+  "1 role waiting for a model": "역할 1개에 모델 선택 대기 중",
+  "%d roles waiting for a model": "역할 %d개에 모델 선택 대기 중",
+  "Pick a model for each role. Nothing starts until you send.": "각 역할의 모델을 선택하세요. 전송하기 전에는 시작되지 않습니다.",
+  "Send none": "보내지 않음",
+  "Send 1": "1개 보내기",
+  "Send %d": "%d개 보내기",
+  "Send %@": "%@ 보내기",
+  "Waiting for your decision.": "결정을 기다리고 있습니다.",
+  "Skipped sub-agent roles: %@": "건너뛴 하위 에이전트 역할: %@",
+  "Every sub-agent role was skipped.": "모든 하위 에이전트 역할을 건너뛰었습니다.",
+>>>>>>> origin/main
 };
