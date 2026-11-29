@@ -205,7 +205,7 @@ describe("P2-51 message right-click Copy / Copy all menu", () => {
       const html = renderInLang("en", createElement(MessagePopover, { state, onClose: () => {} }));
       expect(html).toContain("Branch from here");
       const zh = renderInLang("zh-Hans", createElement(MessagePopover, { state, onClose: () => {} }));
-      expect(zh).toContain("从这里分支");
+      expect(zh).toContain("从这里分叉");
       const disabledHtml = renderInLang(
         "en",
         createElement(MessagePopover, { state: { ...state, canBranch: false }, onClose: () => {} }),

@@ -294,7 +294,7 @@ export const ko: Record<string, string> = {
   "Rewind to this turn": "이 턴으로 되돌리기",
   "Branch from here": "여기서 분기",
   "Branched from %@": "%@에서 분기됨",
-  "Open original chat": "원래 채팅 열기",
+  "Open original chat": "원래 대화 열기",
   "Could not branch chat": "채팅을 분기할 수 없음",
   "Wait for the current reply to finish before branching.": "분기하기 전에 현재 응답이 끝날 때까지 기다리세요.",
   "This message can no longer be branched from.": "이 메시지에서는 더 이상 분기할 수 없습니다.",
