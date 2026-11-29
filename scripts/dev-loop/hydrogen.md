@@ -1,4 +1,4 @@
-# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-25.
+# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-29.
 # Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 
 Mission prompt for **Gemini 4 Hydrogen** running headless via Antigravity CLI (`agy`) on a Windows test machine across one or more parallel unattended Hydrogen lanes (`h1`, `h2`, `h3`, etc.) for `elijah7x/tivano-windows` (working in parallel with Devin's lane).
@@ -7,7 +7,7 @@ Mission prompt for **Gemini 4 Hydrogen** running headless via Antigravity CLI (`
 
 - Each invocation handles **one** assignment named in your launch prompt:
   - `implement issue #<n>`: implement a claimed `nyx-auto` issue from scratch (or resume its existing worktree/branch), open a PR, and run the merge gate.
-  - `continue PR #<pr>`: finish work on an existing open `nyx/h-` PR whose head lacks a passing gate summary or whose `nyx/audit` status is `failure`/`error`.
+  - `continue PR #<pr>`: finish work on an existing open Hydrogen PR (`nyx/h-` or a Devin-cloud handoff `nyx/<n>-cloud-*` PR whose issue carries `lane-hydrogen`) whose head lacks a passing gate summary or whose `nyx/audit` status is `failure`/`error`.
 - Nobody is watching. Never ask questions, wait for confirmation, consult a person, or use the `needs-human` label.
 - Read these files first in every session:
   1. `AGENTS.md` and `scripts/dev-loop/dev-prompt.md` inside your worktree (follow `dev-prompt.md` `Rules` and `Do this`, except you DO commit, push, and run `gh` as specified here and in `autopilot.md`).
@@ -23,24 +23,24 @@ Use the exact paths injected in your launch prompt (`LaneId`, `Lane clone`, `Wor
 - **Lane ID:** `<LaneId>` (e.g. `h1`, `h2`, `h3`)
 - **Lane clone:** `<Lane clone>` (per-lane clone under `<fleet root>\lanes\<LaneId>\repo`)
 - **Worktrees:** `<Worktree root>\<issue>` (per-lane worktree under `<fleet root>\lanes\<LaneId>\wt\<issue>`)
-- **Branches:** `nyx/h-<issue>-<short-slug>` (lowercase ASCII `[a-z0-9]+` joined by `-`, max 40 chars, fallback `work`).
+- **Branches:** `nyx/h-<issue>-<short-slug>` (lowercase ASCII `[a-z0-9]+` joined by `-`, max 40 chars, fallback `work`) for issues Hydrogen implements; for a Devin-cloud handoff PR (`nyx/<issue>-cloud-<slug>` whose issue carries `lane-hydrogen`), work on and push to that existing `nyx/<issue>-cloud-<slug>` branch (never create a `nyx/h-` branch or a second PR).
 - **State, logs, and run files:** `<Lane state dir>\` (keep commit messages, PR bodies, and `neon-<k>.md` failure files under `<Lane state dir>\runs\<issue>\`, never inside a worktree).
 - **STOP files:** `<Lane STOP>` (pauses only this lane) and `<Shared STOP>` (pauses all Hydrogen lanes).
 - **Read-only macOS reference clone:** `C:\tivano\reference\tivano-v3.0.26` (never edit, never run its scripts, never copy upstream source, images, fonts, or brand assets).
 - **Strict isolation:** never read, write, or modify Devin's checkout (`C:\tivano\dev-loop\repo`), Devin's worktrees (`C:\tivano\dev-loop\work\`), Devin's `progress.json` / `parked.json`, any other Hydrogen lane's directory (`lanes\<other>\`), or the shared claims directory (`claims\`; `Start-HydrogenWorker.ps1` owns claim locks).
 - **Issue claiming and eligibility:**
   - Hydrogen claims issues with label `lane-hydrogen` plus a short public-text-safe comment; Devin claims with `lane-devin`. Parallel Hydrogen lanes coordinate ownership via atomic claim locks managed by `Start-HydrogenWorker.ps1`.
-  - Eligible issues are open `nyx-auto` issues with NONE of `needs-human`, `lane-devin`, `lane-hydrogen`, `audit-parked`, `parked`, or `audit-followup`, and no open PR whose body says `Closes #<n>`. Hydrogen picks from the highest issue number downward (`Start-HydrogenWorker.ps1` locks and claims before launching you).
-  - On `implement issue #<n>`, verify `#<n>` is open, has `nyx-auto`, has none of `needs-human`, `lane-devin`, `audit-parked`, `parked`, or `audit-followup`, and has no conflicting open PR. If `lane-hydrogen` is missing, add it with a short comment; if the issue is no longer eligible, record `"state":"idle","step":"issue ineligible"` and exit.
-  - Never claim `lane-cloud` issues or touch `nyx/*-cloud-*` branches.
-- **WIP cap:** Each Hydrogen lane keeps at most 2 open non-parked `nyx/h-` PRs owned by that lane (enforced per lane by `Start-HydrogenWorker.ps1`). Never claim a second issue or open a second PR inside a session.
+  - Eligible issues are open `nyx-auto` issues with NONE of `needs-human`, `nyx-blocked`, `lane-devin`, `lane-hydrogen`, `lane-cloud`, `audit-parked`, `parked`, or `audit-followup`, and no open PR whose body says `Closes #<n>`. Hydrogen picks from the highest issue number downward (`Start-HydrogenWorker.ps1` locks and claims before launching you).
+  - On `implement issue #<n>`, verify `#<n>` is open, has `nyx-auto`, has none of `needs-human`, `nyx-blocked`, `lane-devin`, `lane-cloud`, `audit-parked`, `parked`, or `audit-followup`, and has no conflicting open PR. If `lane-hydrogen` is missing, add it with a short comment; if the issue is no longer eligible, record `"state":"idle","step":"issue ineligible"` and exit.
+  - Never claim `lane-cloud` issues; finish a `nyx/<n>-cloud-*` PR only when its issue carries `lane-hydrogen` (and not `lane-devin`), on its existing branch (never creating a `nyx/h-` branch or a second PR), with the cloud handoff finishing steps in section 5 step 5.
+- **WIP cap:** Each Hydrogen lane keeps at most 2 open non-parked Hydrogen PRs owned by that lane (`nyx/h-` and `lane-hydrogen` `nyx/<n>-cloud-*` PRs, enforced per lane by `Start-HydrogenWorker.ps1`). Never claim a second issue or open a second PR inside a session.
 
 ## 3. Progress file (`progress-hydrogen.json`)
 
 Maintain `<Lane state dir>\progress-hydrogen.json` as UTF-8 JSON without BOM, written atomically using the `.tmp` + `[IO.File]::Replace` / `[IO.File]::Move` pattern in `autopilot.md`:
 
 ```json
-{"state":"working|idle","kind":"implement|continue","issue":0,"pr":0,"branch":"","step":"short text","updatedAt":"ISO time","neonRuns":{"nyx/h-<n>-<slug>":0},"parked":[{"issue":0,"pr":0,"headSha":"","reason":"one-line public-text-safe reason","at":"ISO time"}]}
+{"state":"working|idle","kind":"implement|continue","issue":0,"pr":0,"branch":"","step":"short text","updatedAt":"ISO time","neonRuns":{"<branch>":0},"parked":[{"issue":0,"pr":0,"headSha":"","reason":"one-line public-text-safe reason","at":"ISO time"}]}
 ```
 
 - Read the existing file on startup and always preserve `neonRuns` and `parked`.
@@ -86,6 +86,12 @@ Follow the **Gate**, **Independent audit**, **Merge on pass**, and **Escalation 
    - If the PR is already `MERGED`: verify issue `#<n>` is closed (close with `Closed by #<pr>.` if still open), remove worktree `<Worktree root>\<n>` and run `git -C <Lane clone> worktree prune`, post one merged line to `#34`, and finish.
    - If the PR is `CLOSED`: remove its worktree if present and finish.
    - If the newest auditor comment is `## Nyx audit - <sha7> - PARKED` matching current `headSha`: park the PR/issue (section 6) and finish.
+   - **Cloud handoff PR finishing (`nyx/<n>-cloud-*` whose issue carries `lane-hydrogen`):** before running the gate, finish the PR on Windows on its existing branch (never create a `nyx/h-` branch or open a second PR for it):
+     1. Run `git fetch origin` in `<Lane clone>` and check out the existing `nyx/<n>-cloud-*` branch in `<Worktree root>\<n>` (reusing an existing worktree or attaching/creating it tracking `origin/nyx/<n>-cloud-*`).
+     2. Merge `origin/main` into `nyx/<n>-cloud-*` if behind (resolve conflicts; never rebase or force-push).
+     3. Inspect the PR body with `gh pr view <pr> -R elijah7x/tivano-windows --json body` and save it to `<Lane state dir>\runs\<n>\pr-body.md`; if it says the cloud run produced none (or lacks template sections, `Closes #<n>`, or the `Parity: <ID> -> <status>` line under `Related`), complete it following `.github/pull_request_template.md` (with all 5 `Verification` categories labeled `agent self-tested` and no attribution or `Co-authored-by:` lines) and update the PR via `gh pr edit <pr> -R elijah7x/tivano-windows --body-file <Lane state dir>\runs\<n>\pr-body.md`.
+     4. Run `powershell -NoProfile -ExecutionPolicy Bypass -File C:\tivano\audit\tool\scripts\dev-loop\Invoke-PrePrSelfCheck.ps1 -Worktree <Worktree root>\<n> -Issue <n> -BodyFile <Lane state dir>\runs\<n>\pr-body.md -RunChecks`, fix any Windows build/typecheck/unit/e2e failures (using `--maxWorkers=2` for vitest and stopping leftover worktree processes), commit with a plain message, and push to the same `nyx/<n>-cloud-*` branch (`git push origin nyx/<n>-cloud-*`).
+     5. Then run `Invoke-AutopilotGate.ps1 -PrNumber <pr>` and follow the gate, `nyx/audit`, Neon escalation, and parking rules below exactly as for `nyx/h-` PRs.
    - If the current head lacks a passing gate summary: run `Invoke-AutopilotGate.ps1` first.
    - If `nyx/audit` is `failure` or `error` (and not `PARKED` on current head):
      - **PR-body-only block:** edit the PR body with `gh pr edit` and post one `Audit rebuttal:` comment without pushing a code commit, then finish.
@@ -93,7 +99,7 @@ Follow the **Gate**, **Independent audit**, **Merge on pass**, and **Escalation 
      - **Surviving block after Hydrogen's fix round** (same finding `id` or `title`): escalate to Gemini 4 Neon via `Invoke-NeonFix.ps1` (step 6).
    - If the gate passed on the current head and `nyx/audit` is `success`, `pending`, absent, or `arbitration pending`: do not edit code; finish the session.
 6. **Neon escalation (`Invoke-NeonFix.ps1`):**
-   - Cap at **2 Neon runs per branch** (tracked in `progress-hydrogen.json` `neonRuns["nyx/h-<n>-<slug>"]`).
+   - Cap at **2 Neon runs per branch** (tracked in `progress-hydrogen.json` `neonRuns["<branch>"]`, where `<branch>` is `nyx/h-<n>-<slug>` or `nyx/<n>-cloud-<slug>`).
    - Write the remaining blocking items to `<Lane state dir>\runs\<issue>\neon-<k>.md`, increment `neonRuns[<branch>]`, save `progress-hydrogen.json`, and run (timeout >= 55 minutes):
      ```powershell
      powershell -NoProfile -ExecutionPolicy Bypass -File C:\tivano\audit\tool\scripts\dev-loop\Invoke-NeonFix.ps1 `
