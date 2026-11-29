@@ -2144,7 +2144,6 @@ export const zhHant: Record<string, string> = {
   "This permanently deletes %lld chats, including linked sub-agents and helpers in other projects. Project source files will not be deleted.":
     "這將永久刪除 %lld 個對話，包含關聯至其他專案的子代理與助手。專案原始檔不會被刪除。",
   "Remove project": "移除專案",
-<<<<<<< HEAD
   // P1-41: Toolbox outputs panel.
   "Toolbox": "百寶箱",
   "Outputs": "產出物",
@@ -2159,7 +2158,6 @@ export const zhHant: Record<string, string> = {
   "Close toolbox": "關閉百寶箱",
   "Couldn't load outputs": "無法載入產出物",
   "this output is no longer available": "這個產出物已不存在",
-=======
   // P2-76
   "Needs attention": "需要注意",
   "Assign models": "指派模型",
@@ -2173,5 +2171,4 @@ export const zhHant: Record<string, string> = {
   "Waiting for your decision.": "等待你的決定。",
   "Skipped sub-agent roles: %@": "已略過的子代理角色：%@",
   "Every sub-agent role was skipped.": "已略過全部子代理角色。",
->>>>>>> origin/main
 };

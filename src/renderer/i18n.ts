@@ -2332,7 +2332,6 @@ const zhHans: Record<string, string> = {
   "This permanently deletes %lld chats, including linked sub-agents and helpers in other projects. Project source files will not be deleted.":
     "这将永久删除 %lld 个对话，包括关联到其他项目的子代理和助手。项目源文件不会被删除。",
   "Remove project": "移除项目",
-<<<<<<< HEAD
   // P1-41: Toolbox outputs panel (v3.0.26 UtilityChestPanel.swift).
   "Toolbox": "百宝箱",
   "Outputs": "产出物",
@@ -2348,7 +2347,6 @@ const zhHans: Record<string, string> = {
   "Close toolbox": "关闭百宝箱",
   "Couldn't load outputs": "无法加载产出物",
   "this output is no longer available": "这个产出物已不存在",
-=======
   // P2-76: Model-assignment waits as attention (v3.0.15 ChimeraCastingTab/SidebarView/AppModel).
   "Needs attention": "需要关注",
   "Assign models": "分配模型",
@@ -2362,7 +2360,6 @@ const zhHans: Record<string, string> = {
   "Waiting for your decision.": "等待你的决定。",
   "Skipped sub-agent roles: %@": "已跳过的子代理角色：%@",
   "Every sub-agent role was skipped.": "已跳过全部子代理角色。",
->>>>>>> origin/main
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {

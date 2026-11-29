@@ -2144,7 +2144,6 @@ export const fr: Record<string, string> = {
   "This permanently deletes %lld chats, including linked sub-agents and helpers in other projects. Project source files will not be deleted.":
     "Cela supprime définitivement %lld discussions, y compris les sous-agents et assistants liés dans d’autres projets. Les fichiers sources du projet ne seront pas supprimés.",
   "Remove project": "Retirer le projet",
-<<<<<<< HEAD
   // P1-41: Toolbox outputs panel.
   "Toolbox": "Boîte à outils",
   "Outputs": "Productions",
@@ -2159,7 +2158,6 @@ export const fr: Record<string, string> = {
   "Close toolbox": "Fermer la boîte à outils",
   "Couldn't load outputs": "Impossible de charger les productions",
   "this output is no longer available": "cette production n’est plus disponible",
-=======
   // P2-76
   "Needs attention": "Attention requise",
   "Assign models": "Attribuer des modèles",
@@ -2173,5 +2171,4 @@ export const fr: Record<string, string> = {
   "Waiting for your decision.": "En attente de votre décision.",
   "Skipped sub-agent roles: %@": "Rôles de sous-agent ignorés : %@",
   "Every sub-agent role was skipped.": "Tous les rôles de sous-agent ont été ignorés.",
->>>>>>> origin/main
 };

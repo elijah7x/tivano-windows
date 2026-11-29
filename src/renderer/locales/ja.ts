@@ -2144,7 +2144,6 @@ export const ja: Record<string, string> = {
   "This permanently deletes %lld chats, including linked sub-agents and helpers in other projects. Project source files will not be deleted.":
     "これにより %lld 件のチャット（他のプロジェクトの関連サブエージェントおよびヘルパーを含む）が完全に削除されます。プロジェクトのソースファイルは削除されません。",
   "Remove project": "プロジェクトを削除",
-<<<<<<< HEAD
   // P1-41: Toolbox outputs panel.
   "Toolbox": "ツールボックス",
   "Outputs": "成果物",
@@ -2159,7 +2158,6 @@ export const ja: Record<string, string> = {
   "Close toolbox": "ツールボックスを閉じる",
   "Couldn't load outputs": "成果物を読み込めませんでした",
   "this output is no longer available": "この成果物はもう存在しません",
-=======
   // P2-76
   "Needs attention": "要確認",
   "Assign models": "モデルを割り当て",
@@ -2173,5 +2171,4 @@ export const ja: Record<string, string> = {
   "Waiting for your decision.": "判断を待っています。",
   "Skipped sub-agent roles: %@": "スキップされたサブエージェントの役割：%@",
   "Every sub-agent role was skipped.": "すべてのサブエージェントの役割がスキップされました。",
->>>>>>> origin/main
 };
