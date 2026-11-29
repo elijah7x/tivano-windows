@@ -4031,7 +4031,7 @@ function Build-CloudFallbackPrBody {
     '',
     'Report each category separately with the result, or `NOT RUN`. One category never substitutes for another. Do not paste real credentials or production data.',
     '',
-    '- [x] Synthetic replay: NOT RUN (agent self-tested; local Devin lane must verify before the gate)',
+    '- [x] Synthetic replay: NOT RUN (agent self-tested; the assigned lane must verify before the gate)',
     '- [x] Real Windows: NOT RUN',
     '- [x] Real provider: NOT RUN',
     '- [x] Desktop interaction: NOT RUN',
@@ -4041,7 +4041,7 @@ function Build-CloudFallbackPrBody {
     '',
     '## Screenshots',
     '',
-    'None attached; cloud run produced no PR body and the local Devin lane must complete verification before the gate.',
+    'None attached; cloud run produced no PR body and the assigned lane must complete verification before the gate.',
     '',
     '## Coding agent use',
     '',
@@ -4262,17 +4262,88 @@ function Complete-CloudRun {
     }
 
     if (-not $noCommitsAhead) {
-      $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label lane-devin')
+      $hasDevinLabel = ($issueLabels -contains 'lane-devin')
+      $hasHydrogenLabel = ($issueLabels -contains 'lane-hydrogen')
+      $alreadyHandedOff = ($hasDevinLabel -or $hasHydrogenLabel)
+      $handoffLabel = ''
+      if ($hasDevinLabel) {
+        $handoffLabel = 'lane-devin'
+      } elseif ($hasHydrogenLabel) {
+        $handoffLabel = 'lane-hydrogen'
+      } else {
+        $openPrsRes = Invoke-Gh ('pr list -R ' + $Repo + ' --state open --limit 200 --json number,headRefName')
+        if ($openPrsRes.exitCode -ne 0) {
+          Write-Log ('cloud lane: failed to list open PRs for handoff routing on issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $openPrsRes) 160))
+          return $false
+        }
+        $openPrItems = @()
+        if (-not [string]::IsNullOrWhiteSpace([string]$openPrsRes.text)) {
+          try {
+            $parsedOpenPrs = $openPrsRes.text | ConvertFrom-Json
+            if ($null -ne $parsedOpenPrs) {
+              $openPrItems = @($parsedOpenPrs | Where-Object { $null -ne $_ })
+            }
+          } catch {
+            Write-Log ('cloud lane: could not parse open PR list JSON for handoff routing on issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+            return $false
+          }
+        }
+        $devinCloudPrCount = 0
+        $checkedCloudIssues = @{}
+        foreach ($openPr in $openPrItems) {
+          $openPrNum = 0
+          try { $openPrNum = [int](Get-JsonProp $openPr 'number') } catch { $openPrNum = 0 }
+          $openHead = [string](Get-JsonProp $openPr 'headRefName')
+          if ($prNumber -gt 0 -and $openPrNum -eq $prNumber) { continue }
+          if ($openHead.Equals($branch, [StringComparison]::OrdinalIgnoreCase)) { continue }
+          $cloudMatch = [regex]::Match($openHead, '^nyx/([0-9]+)-cloud-')
+          if (-not $cloudMatch.Success) { continue }
+          $otherIssueNum = [int]$cloudMatch.Groups[1].Value
+          if (-not $checkedCloudIssues.ContainsKey($otherIssueNum)) {
+            $otherIssRes = Invoke-Gh ('issue view ' + $otherIssueNum + ' -R ' + $Repo + ' --json labels')
+            if ($otherIssRes.exitCode -ne 0 -or [string]::IsNullOrWhiteSpace([string]$otherIssRes.text)) {
+              Write-Log ('cloud lane: failed to check labels on issue #' + $otherIssueNum + ' for handoff routing (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $otherIssRes) 160))
+              return $false
+            }
+            try {
+              $otherIssObj = $otherIssRes.text | ConvertFrom-Json
+              $otherLabels = @(Get-LabelNames (Get-JsonProp $otherIssObj 'labels'))
+              $checkedCloudIssues[$otherIssueNum] = ($otherLabels -contains 'lane-devin')
+            } catch {
+              Write-Log ('cloud lane: could not parse labels JSON for issue #' + $otherIssueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+              return $false
+            }
+          }
+          if ($checkedCloudIssues[$otherIssueNum]) {
+            $devinCloudPrCount++
+          }
+        }
+        if ($devinCloudPrCount -eq 0) {
+          $handoffLabel = 'lane-devin'
+        } else {
+          $handoffLabel = 'lane-hydrogen'
+        }
+      }
+      if ($handoffLabel -eq 'lane-hydrogen') {
+        $handoffColor = '1D76DB'
+        $handoffDesc = 'Claimed by Gemini Hydrogen lane'
+        $handoffLaneName = 'Hydrogen'
+      } else {
+        $handoffColor = '0E8A16'
+        $handoffDesc = 'Owned by local Devin lane'
+        $handoffLaneName = 'local Devin'
+      }
+      $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label ' + $handoffLabel)
       if ($addLblRes.exitCode -ne 0) {
-        $null = Invoke-Gh ('label create lane-devin -R ' + $Repo + ' --color 0E8A16 --description ' + (Quote-Argument 'Owned by local Devin lane'))
-        $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label lane-devin')
+        $null = Invoke-Gh ('label create ' + $handoffLabel + ' -R ' + $Repo + ' --color ' + $handoffColor + ' --description ' + (Quote-Argument $handoffDesc))
+        $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label ' + $handoffLabel)
         if ($addLblRes.exitCode -ne 0) {
-          Write-Log ('cloud lane: failed to add lane-devin to issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $addLblRes) 160))
+          Write-Log ('cloud lane: failed to add ' + $handoffLabel + ' to issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $addLblRes) 160))
           return $false
         }
       }
-      if ($createdPr -or ($issueLabels -notcontains 'lane-devin')) {
-        $handoffMsg = 'Cloud lane pushed ' + $branch + ', PR #' + $prNumber + ' opened; local Devin lane runs the self-check and gate.'
+      if ($createdPr -or (-not $alreadyHandedOff)) {
+        $handoffMsg = 'Cloud lane pushed ' + $branch + ', PR #' + $prNumber + ' opened; the ' + $handoffLaneName + ' lane runs the self-check and gate.'
         $null = Send-CloudIssueComment -IssueNumber $issueNum -BodyText $handoffMsg
       }
       Remove-CloudClaimLock -IssueNumber $issueNum
@@ -4280,7 +4351,7 @@ function Complete-CloudRun {
       $Run['exitCode'] = $exitCode
       $Run['result'] = $resultLine
       $Run['prNumber'] = [int]$prNumber
-      Write-Log ('cloud lane run finalized: issue #' + $issueNum + ' branch=' + $branch + ' PR #' + $prNumber + ' exit=' + [string]$exitCode + ' result=' + (ConvertTo-SingleLine (Protect-PublicText $resultLine) 180))
+      Write-Log ('cloud lane run finalized: issue #' + $issueNum + ' branch=' + $branch + ' PR #' + $prNumber + ' handoff=' + $handoffLabel + ' exit=' + [string]$exitCode + ' result=' + (ConvertTo-SingleLine (Protect-PublicText $resultLine) 180))
       return $true
     }
   }

@@ -40,11 +40,11 @@ A second implementer lane powered by **Gemini 4 Hydrogen** via the Antigravity C
 
 ## Cloud lane
 
-An optional Devin Cloud lane driven by `Start-DevinAutopilot.ps1` runs selected issues off-box and hands the resulting branch to the local Devin lane for Windows finishing and gating:
+An optional Devin Cloud lane driven by `Start-DevinAutopilot.ps1` runs selected issues off-box and hands the resulting branch to the local Devin lane or Hydrogen for Windows finishing and gating:
 
 - **Weekly cap and selection:** `-CloudWeeklyCap` defaults to `4` runs per week (`0` disables the cloud lane). Issues are chosen by the owner or the lead with label `lane-cloud`; every other lane skips `lane-cloud` issues until handoff.
-- **Branch-only push and watchdog handoff:** while a cloud run works on issue `<n>`, it holds `C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock` with `laneId` `cloud` and pushes only branch `nyx/<n>-cloud-<slug>`. The watchdog then opens the PR as the owner, labels the issue `lane-devin`, and deletes the claim lock.
-- **Local Devin finish:** the local Devin CLI lane finishes the `nyx/<n>-cloud-*` PR on Windows (merges `origin/main` if behind, completes the PR body if the cloud run produced none, runs `Invoke-PrePrSelfCheck.ps1 -RunChecks`, fixes Windows failures, pushes, and runs `Invoke-AutopilotGate.ps1`).
+- **Branch-only push and watchdog handoff:** while a cloud run works on issue `<n>`, it holds `C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock` with `laneId` `cloud` and pushes only branch `nyx/<n>-cloud-<slug>`. The watchdog then opens the PR as the owner, counts other open `nyx/<n>-cloud-*` PRs whose issue carries `lane-devin`, and splits handoffs between lanes (the first open cloud handoff goes to `lane-devin`, and further ones go to `lane-hydrogen` while Devin still has one open), leaves `lane-cloud` on the issue, and deletes the claim lock.
+- **Local Windows finish:** the assigned lane (`lane-devin` for local Devin, `lane-hydrogen` for Hydrogen) finishes its `nyx/<n>-cloud-*` PR on Windows (merges `origin/main` if behind, completes the PR body if the cloud run produced none, runs `Invoke-PrePrSelfCheck.ps1 -RunChecks`, fixes Windows failures, pushes, and runs `Invoke-AutopilotGate.ps1`).
 - **State files:** `<Root>\autopilot\cloud-state.json` and `<Root>\autopilot\cloud-runs\`.
 
 ## Parking and revisits
@@ -75,7 +75,7 @@ Once no open `nyx-auto` issue remains outside permanently `parked` ones (and `or
 | Label | Meaning |
 | --- | --- |
 | `nyx-auto` (`-Label`) | Marks an open issue for the autonomous loop to pick up. |
-| `lane-cloud` | Chosen by the owner or the lead for the Devin Cloud lane; skipped by every other lane until the watchdog opens the PR and hands it to `lane-devin`. |
+| `lane-cloud` | Chosen by the owner or the lead for the Devin Cloud lane; skipped by every other lane until the watchdog opens the PR and hands it to `lane-devin` or `lane-hydrogen`. |
 | `audit-followup` | Post-merge audit finding; worked ahead of reopened and remaining parity issues. |
 | `build-break` | Opened by the milestone when `main` build, packaging, or packaged smoke fails; worked through the normal PR path. |
 | `audit-parked` | Set by the independent auditor on a PR it cannot pass; triggers parking in `parked.json`. |
