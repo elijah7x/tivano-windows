@@ -8,8 +8,7 @@
 // own page for the pushed branch (no token is read).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GitPushResult, GitSnapshot } from "../../shared/types";
-import { pullRequestUrl } from "../../shared/pullRequestUrl";
+import type { GitPullRequestResult, GitPushResult, GitSnapshot } from "../../shared/types";
 import { api, callApi } from "../client";
 import { useT } from "../locale";
 import { CommitDialog } from "./CommitDialog";
@@ -49,23 +48,26 @@ export function toolboxGitGate(
     snap.entries.length > 0 ? { enabled: true } : { enabled: false, reason: "No changes to commit" };
 
   let push: ToolboxAction;
-  if (!branch) push = { enabled: false, reason: "Switch to a branch first" };
+  if (!branch)
+    push = {
+      enabled: false,
+      reason: b?.unborn ? "Commit the initial commit first" : "Switch to a branch first",
+    };
   else if (!snap.remoteUrl) push = { enabled: false, reason: "Add an origin remote first" };
   else if (b?.upstream && b.ahead === 0) push = { enabled: false, reason: "Nothing to push" };
   else push = { enabled: true };
 
   let pullRequest: ToolboxGitGate["pullRequest"];
-  const url = pullRequestUrl(snap.remoteUrl, branch);
-  if (!branch) pullRequest = { enabled: false, reason: "Switch to a branch first" };
-  else if (!snap.remoteUrl) pullRequest = { enabled: false, reason: "Add an origin remote first" };
-  else if (!url)
+  // The click pushes first, then asks the forge CLI to create the request
+  // (frozen openPullRequest). Ahead/unpushed state is therefore not a block;
+  // only the absence of a branch or origin is.
+  if (!branch)
     pullRequest = {
       enabled: false,
-      reason: "Pull requests can be opened for GitHub and GitLab remotes only",
+      reason: b?.unborn ? "Commit the initial commit first" : "Switch to a branch first",
     };
-  else if (!b?.upstream) pullRequest = { enabled: false, reason: "Push this branch first" };
-  else if ((b.ahead ?? 0) > 0) pullRequest = { enabled: false, reason: "Push your commits first" };
-  else pullRequest = { enabled: true, url };
+  else if (!snap.remoteUrl) pullRequest = { enabled: false, reason: "Add an origin remote first" };
+  else pullRequest = { enabled: true };
 
   return { commit, push, pullRequest };
 }
@@ -80,7 +82,7 @@ export function ToolboxGitActions(props: {
   note: ToolboxNote;
   onCommit(): void;
   onPush(): void;
-  onPullRequest(url: string): void;
+  onPullRequest(): void;
 }): React.JSX.Element {
   const { t, gate } = props;
   const title = (a: ToolboxAction): string | undefined => (a.enabled ? undefined : t(a.reason));
@@ -112,7 +114,7 @@ export function ToolboxGitActions(props: {
           disabled={!pr.enabled || props.busy}
           title={title(pr)}
           onClick={() => {
-            if (pr.enabled && pr.url) props.onPullRequest(pr.url);
+            if (pr.enabled) props.onPullRequest();
           }}
         >
           {t("Create pull request")}
@@ -142,6 +144,7 @@ export function ToolboxChanges(props: {
   readOnly?: boolean;
   worktree?: boolean;
   running?: boolean;
+  refreshKey?: string | number | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { projectId } = props;
@@ -159,7 +162,7 @@ export function ToolboxChanges(props: {
       if (e.type === "git-snapshot" && e.snapshot.projectId === projectId && g === gen.current)
         setSnap(e.snapshot);
     });
-    callApi("git:overview", { projectId })
+    callApi("git:refresh", { projectId })
       .then((s) => {
         if (g === gen.current) setSnap((cur) => cur ?? (s as GitSnapshot));
       })
@@ -168,7 +171,7 @@ export function ToolboxChanges(props: {
       off();
       gen.current++;
     };
-  }, [projectId]);
+  }, [projectId, props.refreshKey]);
 
   const refresh = useCallback((): void => {
     const g = gen.current;
@@ -204,16 +207,42 @@ export function ToolboxChanges(props: {
       });
   };
 
-  const openPullRequest = (url: string): void => {
+  const openPullRequest = (): void => {
+    const g = gen.current;
+    setBusy(true);
     setNote(null);
-    callApi("links:open-external", { url })
-      .then(() => setNote({ kind: "ok", text: t("Opened the pull request page") }))
-      .catch((e) =>
-        setNote({
-          kind: "err",
-          text: `${t("Couldn't open the pull request page")}: ${e instanceof Error ? e.message : String(e)}`,
-        }),
-      );
+    void (async () => {
+      try {
+        const pushed = (await callApi("git:push", { projectId })) as GitPushResult;
+        if (pushed.kind !== "pushed") {
+          if (g === gen.current) setNote({ kind: "err", text: t("Push failed") + ": " + pushed.reason });
+          return;
+        }
+        const created = (await callApi("git:create-pull-request", {
+          projectId,
+          title: "Update",
+          body: "Opened from Tivano.",
+        })) as GitPullRequestResult;
+        if (g !== gen.current) return;
+        if (created.kind !== "created") {
+          setNote({ kind: "err", text: t("Couldn't create the pull request") + ": " + created.reason });
+          return;
+        }
+        if (created.url) {
+          await callApi("links:open-external", { url: created.url });
+          if (g === gen.current) setNote({ kind: "ok", text: t("Opened the pull request page") });
+        } else if (g === gen.current) setNote({ kind: "ok", text: t("Pull request created") });
+        refresh();
+      } catch (e) {
+        if (g === gen.current)
+          setNote({
+            kind: "err",
+            text: t("Couldn't create the pull request") + ": " + (e instanceof Error ? e.message : String(e)),
+          });
+      } finally {
+        if (g === gen.current) setBusy(false);
+      }
+    })();
   };
 
   const gate = toolboxGitGate(snap, {
@@ -222,8 +251,23 @@ export function ToolboxChanges(props: {
     running: props.running === true,
   });
 
+  const branchName = snap?.kind === "ready" ? (snap.branch?.name ?? null) : null;
+  const changeSummary = !snap
+    ? t("Loading")
+    : snap.kind !== "ready"
+      ? t("Git is not available for this project")
+      : snap.entries.length === 0
+        ? t("Clean working tree")
+        : snap.entries.length === 1
+          ? t("1 changed file")
+          : t("%d changed files", String(snap.entries.length));
+
   return (
     <>
+      <div className="toolbox-git-status">
+        <span className="toolbox-git-branch">{branchName ?? t("No branch")}</span>
+        <span className="toolbox-git-change-summary">{changeSummary}</span>
+      </div>
       <ToolboxGitActions
         t={t}
         gate={gate}
@@ -238,6 +282,7 @@ export function ToolboxChanges(props: {
       />
       {sheet && (
         <CommitDialog
+          inline
           projectId={projectId}
           snap={snap}
           onClose={() => setSheet(false)}

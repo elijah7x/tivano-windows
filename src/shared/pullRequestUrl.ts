@@ -42,7 +42,11 @@ export function parseForgeRemote(remoteUrl: string | undefined): ForgeRemote | u
     if (scheme !== "https:" && scheme !== "http:" && scheme !== "ssh:" && scheme !== "git+ssh:")
       return undefined;
     host = url.hostname;
-    path = decodeURIComponent(url.pathname);
+    try {
+      path = decodeURIComponent(url.pathname);
+    } catch {
+      return undefined;
+    }
   } else if (scp && scp[1]!.includes(".")) {
     host = scp[1]!;
     path = scp[2]!;

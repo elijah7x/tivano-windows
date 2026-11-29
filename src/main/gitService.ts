@@ -28,6 +28,7 @@ import type {
   GitCommitResult,
   GitDiffResult,
   GitDiffSide,
+  GitPullRequestResult,
   GitPushResult,
   GitSnapshot,
   GitStatusEntry,
@@ -49,6 +50,12 @@ import {
   STATUS_CAP_BYTES,
   type RepoProbe,
 } from "./gitView";
+import {
+  existingRequestUrl,
+  firstHttpsUrl,
+  forgeUserChildEnv,
+  pullRequestCreateCommand,
+} from "./forgeRequest";
 import type { ProjectRuntimePaths } from "./projectRuntimePaths";
 import type { WorkspaceGrant } from "./provider";
 
@@ -169,6 +176,13 @@ export interface GitServiceDeps {
    *  that can never be proven clean. */
   unavailableReason?: string;
   runner?: GitRunner;
+  /** P1-42: forge CLI runner factory (fixed binary stem per invocation).
+   *  Injectable for synthetic command/failure fixtures; defaults to the
+   *  same bounded spawn runner used by the forge probe. */
+  forgeRunner?: (bin: string) => GitRunner;
+  /** User-invoked forge CLI environment (PATH/config home, no credential
+   *  values read by the app). Injectable for tests. */
+  forgeEnv?: () => Record<string, string>;
   /** Trusted main-process env for the win32 child env (SystemRoot & co).
    *  Injectable for tests; defaults to the live process env. */
   systemEnv?: Record<string, string | undefined>;
@@ -305,6 +319,32 @@ export class GitService {
       env: opts.env ?? this.envFor(),
       timeoutMs: Math.max(1, Math.min(opts.timeoutMs ?? GIT_TIMEOUT_MS, remaining)),
       maxBytes: opts.maxBytes ?? STATUS_CAP_BYTES,
+    });
+    op.children.add(h);
+    void h.done.then(
+      () => op.children.delete(h),
+      () => op.children.delete(h),
+    );
+    return h;
+  }
+
+  /** Spawn a forge CLI for one explicit user action. The binary stem and
+   *  argv come from forgeRequest helpers; renderer input can never name
+   *  either. The handle joins the op child set so cancel/dispose semantics
+   *  match Git operations. */
+  private runForgeOp(
+    op: Op,
+    bin: string,
+    args: readonly string[],
+    opts: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBytes: number },
+  ): GitRunHandle {
+    this.gate(op);
+    const runner = (this.deps.forgeRunner ?? makeGitRunner)(bin);
+    const h = runner.run(args, {
+      cwd: opts.cwd,
+      env: opts.env,
+      timeoutMs: Math.max(1, Math.min(opts.timeoutMs, op.deadline - Date.now())),
+      maxBytes: opts.maxBytes,
     });
     op.children.add(h);
     void h.done.then(
@@ -1007,6 +1047,66 @@ export class GitService {
         return fail(p.executorFailed ? `executor-${p.executorFailed}` : "timeout");
       if (p.code !== 0) return fail(p.stderr.trim().slice(0, 300) || "push-failed");
       return { kind: "pushed" };
+    } catch (e) {
+      return fail(reason(e));
+    } finally {
+      if (acquired) this.release();
+      op.settle();
+    }
+  }
+
+  /** P1-42: create a pull/merge request through the forge CLI for the
+   *  checkout origin. This is deliberately a fixed gh/glab/tea argv rather
+   *  than a browser compare URL: the CLI owns authentication, creation and
+   *  duplicate detection, while the app never reads a credential. */
+  async createPullRequest(
+    projectId: string,
+    title: string,
+    body: string,
+  ): Promise<GitPullRequestResult> {
+    const fail = (r: string): GitPullRequestResult => ({ kind: "unavailable", reason: r });
+    this.project(projectId);
+    if (this.unavailableReason) return fail(this.unavailableReason);
+    const op = this.newOp(projectId, PUSH_TIMEOUT_MS + GIT_TIMEOUT_MS);
+    let acquired = false;
+    try {
+      await this.acquire(op);
+      acquired = true;
+      const grant = this.gate(op);
+      const remote = await this.awaitOp(
+        op,
+        this.runOp(op, ["remote", "get-url", "origin"], { cwd: grant.directory }),
+      );
+      if (remote.timedOut || remote.cancelled || remote.executorFailed)
+        return fail(remote.executorFailed ? `executor-${remote.executorFailed}` : "timeout");
+      if (remote.code !== 0 || remote.overflowed) return fail("no-origin-remote");
+      const remoteUrl = remote.stdout.trim();
+      if (!remoteUrl) return fail("no-origin-remote");
+
+      const command = pullRequestCreateCommand(remoteUrl, title, body);
+      const env = this.deps.forgeEnv?.() ?? forgeUserChildEnv(process.env.PATH ?? "");
+      const created = await this.awaitOp(
+        op,
+        this.runForgeOp(op, command.bin, command.args, {
+          cwd: grant.directory,
+          env,
+          timeoutMs: PUSH_TIMEOUT_MS,
+          maxBytes: 256 * 1024,
+        }),
+      );
+      if (created.spawnError !== undefined) return fail(`${command.bin}-not-found`);
+      if (created.timedOut || created.cancelled || created.executorFailed)
+        return fail(created.executorFailed ? `executor-${created.executorFailed}` : "timeout");
+      const text = `${created.stdout}
+${created.stderr}`;
+      if (created.code !== 0) {
+        const existing = existingRequestUrl(text, remoteUrl);
+        if (existing) return { kind: "created", url: existing };
+        return fail(created.stderr.trim().slice(0, 300) || created.stdout.trim().slice(0, 300) || "pull-request-failed");
+      }
+      if (created.overflowed) return fail("pull-request-output-too-large");
+      const url = firstHttpsUrl(text);
+      return url ? { kind: "created", url } : { kind: "created" };
     } catch (e) {
       return fail(reason(e));
     } finally {

@@ -271,6 +271,7 @@ export const REQUEST_CHANNELS = [
   "git:working-changes",
   "git:commit",
   "git:push",
+  "git:create-pull-request",
   "git:commit-message",
   "git:branches",
   "git:switch-branch",
@@ -660,6 +661,13 @@ export const requestValidators = {
     pushAfter: vBoolean,
   }),
   "git:push": vObject({ projectId: vId }),
+  // P1-42: explicit create-request click. Main owns remote/CLI detection;
+  // the text is bounded data inside fixed argv, never a command channel.
+  "git:create-pull-request": vObject({
+    projectId: vId,
+    title: vMaxString(1000),
+    body: vMaxString(20_000),
+  }),
   "git:commit-message": vObject({ projectId: vId }),
   // Checkpoint restore PREVIEW. Only thread/turn identity crosses the
   // boundary — checkpoint ids, repository roots and touched paths are

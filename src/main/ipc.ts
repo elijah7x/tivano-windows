@@ -529,6 +529,9 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("git:working-changes", (p) => git().workingChanges(p.projectId));
   handle("git:commit", (p) => git().commit(p.projectId, p.message, p.pushAfter));
   handle("git:push", (p) => git().push(p.projectId));
+  handle("git:create-pull-request", (p) =>
+    git().createPullRequest(p.projectId, p.title, p.body),
+  );
   // F11 branch menu — engine resolves the thread's execution directory;
   // these names only ever reach git after the frozen checks.
   handle("git:branches", (p) => engine.threadBranches(p.threadId));

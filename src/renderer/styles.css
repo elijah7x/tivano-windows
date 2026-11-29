@@ -6948,3 +6948,66 @@ html[data-paused="1"] .welcome-strip-chev {
 .settings-modal .choice {
   gap: 6px;
 }
+
+/* P1-42 Changes · Git toolbox tab. */
+.toolbox-tabs { display: flex; gap: 4px; min-width: 0; }
+.toolbox-tab {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  padding: 3px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.toolbox-tab.on { background: var(--surface-3); }
+.toolbox-changes-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.toolbox-thread-changes {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.toolbox-git-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: calc(12px + var(--fs-ui-off));
+  color: var(--text-2);
+}
+.toolbox-git-branch {
+  font-family: var(--mono);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toolbox-commit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+  background: var(--surface-2);
+}
+.toolbox-commit-box .commit-summary {
+  max-height: 90px;
+  overflow: auto;
+  margin: 0;
+  font-size: calc(11px + var(--fs-code-off));
+  white-space: pre-wrap;
+}
+.toolbox-commit-box .commit-message {
+  width: 100%;
+  resize: vertical;
+  min-height: 70px;
+}
+.commit-generate-off {
+  font-size: calc(11px + var(--fs-ui-off));
+  color: var(--text-2);
+}

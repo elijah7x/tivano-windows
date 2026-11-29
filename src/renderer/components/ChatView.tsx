@@ -899,16 +899,7 @@ export function ChatView(props: {
           <ThreadChangesTab
             threadId={thread.id}
             toggleSeq={props.changesToggleSeq}
-            git={
-              hasDirectory && thread.projectId
-                ? {
-                    projectId: thread.projectId,
-                    worktree: thread.worktreeDir !== undefined,
-                    running: turn?.status === "running" || turn?.status === "waiting-approval",
-                    readOnly: props.readOnly === true,
-                  }
-                : undefined
-            }
+            hasGit={hasDirectory && thread.projectId !== undefined}
           />
           <div className="openin more-controls" ref={moreRef}>
             <button
@@ -972,6 +963,16 @@ export function ChatView(props: {
             threadId={thread.id}
             refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}
             readOnly={props.readOnly === true}
+            git={
+              hasDirectory && thread.projectId
+                ? {
+                    projectId: thread.projectId,
+                    worktree: thread.worktreeDir !== undefined,
+                    running: turn?.status === "running" || turn?.status === "waiting-approval",
+                    readOnly: props.readOnly === true,
+                  }
+                : undefined
+            }
           />
         </div>
       </header>

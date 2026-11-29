@@ -16,7 +16,7 @@ import {
   toolboxGitGate,
   type ToolboxGitGate,
 } from "../src/renderer/components/ToolboxChanges";
-import { ThreadChangesTab } from "../src/renderer/components/ThreadChangesTab";
+import { ToolboxPanel } from "../src/renderer/components/ToolboxPanel";
 import { translate } from "../src/renderer/i18n";
 import { LanguageContext } from "../src/renderer/locale";
 import { parseForgeRemote, pullRequestUrl } from "../src/shared/pullRequestUrl";
@@ -105,34 +105,28 @@ describe("P1-42 inline Git action gate", () => {
     expect(g.blocked).toBeUndefined();
     expect(g.commit).toEqual({ enabled: true });
     expect(g.push).toEqual({ enabled: false, reason: "Nothing to push" });
-    expect(g.pullRequest).toEqual({
-      enabled: true,
-      url: "https://github.com/example-org/sample-repo/compare/feature/toolbox?expand=1",
-    });
+    expect(g.pullRequest).toEqual({ enabled: true });
   });
 
   it("names a reason for every disabled action", () => {
     expect(toolboxGitGate(snap({ entries: [] }), {}).commit).toEqual({ enabled: false, reason: "No changes to commit" });
     const ahead = toolboxGitGate(snap({}, { ahead: 2 }), {});
     expect(ahead.push).toEqual({ enabled: true });
-    expect(ahead.pullRequest).toEqual({ enabled: false, reason: "Push your commits first" });
+    expect(ahead.pullRequest).toEqual({ enabled: true });
     const unpushed = toolboxGitGate(snap({}, { upstream: undefined, ahead: undefined }), {});
     expect(unpushed.push).toEqual({ enabled: true });
-    expect(unpushed.pullRequest).toEqual({ enabled: false, reason: "Push this branch first" });
+    expect(unpushed.pullRequest).toEqual({ enabled: true });
     const detached = toolboxGitGate(snap({}, { detached: true, name: null }), {});
     expect(detached.push).toEqual({ enabled: false, reason: "Switch to a branch first" });
     expect(detached.pullRequest).toEqual({ enabled: false, reason: "Switch to a branch first" });
     const unborn = toolboxGitGate(snap({}, { unborn: true }), {});
-    expect(unborn.push).toEqual({ enabled: false, reason: "Switch to a branch first" });
+    expect(unborn.push).toEqual({ enabled: false, reason: "Commit the initial commit first" });
     const noRemote = toolboxGitGate(snap({ remoteUrl: undefined }), {});
     expect(noRemote.push).toEqual({ enabled: false, reason: "Add an origin remote first" });
     expect(noRemote.pullRequest).toEqual({ enabled: false, reason: "Add an origin remote first" });
     const other = toolboxGitGate(snap({ remoteUrl: "https://git.example.test/a/b.git" }), {});
     expect(other.push).toEqual({ enabled: false, reason: "Nothing to push" });
-    expect(other.pullRequest).toEqual({
-      enabled: false,
-      reason: "Pull requests can be opened for GitHub and GitLab remotes only",
-    });
+    expect(other.pullRequest).toEqual({ enabled: true });
   });
 
   it("blocks the whole row for worktree chats, running replies, read-only windows and non-repositories", () => {
@@ -182,7 +176,7 @@ describe("P1-42 inline action row", () => {
     expect(html).toContain("推送");
     expect(html).toContain("创建拉取请求");
     expect(html).toContain('title="没有可提交的改动"');
-    expect(html).toContain('title="请先推送此分支"');
+    expect(html).not.toContain('title="请先推送此分支"');
   });
 
   it("fires an action only through its click and hands the compare URL to the PR action", () => {
@@ -194,7 +188,7 @@ describe("P1-42 inline action row", () => {
       note: null,
       onCommit: () => calls.push("commit"),
       onPush: () => calls.push("push"),
-      onPullRequest: (url) => calls.push(`pr:${url}`),
+      onPullRequest: () => calls.push("pr"),
     });
     expect(calls).toEqual([]);
     const [commit, push, pr] = buttons(tree);
@@ -202,10 +196,7 @@ describe("P1-42 inline action row", () => {
     expect(push!.title).toBe("Nothing to push");
     commit!.onClick!();
     pr!.onClick!();
-    expect(calls).toEqual([
-      "commit",
-      "pr:https://github.com/example-org/sample-repo/compare/feature/toolbox?expand=1",
-    ]);
+    expect(calls).toEqual(["commit", "pr"]);
   });
 
   it("keeps every catalog translation for the new keys", () => {
@@ -307,12 +298,13 @@ describe("P1-42 live Toolbox changes section", () => {
     let current = snap({}, { ahead: 1 });
     const doc = mountDom(async (channel, payload) => {
       calls.push({ channel, payload });
-      if (channel === "git:overview") return current;
+      if (channel === "git:refresh") return current;
       if (channel === "git:push") {
         current = snap({}, { ahead: 0 });
         return { kind: "pushed" };
       }
-      if (channel === "git:refresh") return current;
+      if (channel === "git:create-pull-request")
+        return { kind: "created", url: "https://github.com/example-org/sample-repo/pull/7" };
       if (channel === "links:open-external") return undefined;
       throw new Error(`unexpected IPC channel: ${channel}`);
     });
@@ -329,23 +321,24 @@ describe("P1-42 live Toolbox changes section", () => {
         ),
       );
     });
-    expect(calls.map((c) => c.channel)).toEqual(["git:overview"]);
+    expect(calls.map((c) => c.channel)).toEqual(["git:refresh"]);
     const prBefore = buttonByText(doc, container, "Create pull request");
-    expect(prBefore.getAttribute("title")).toBe("Push your commits first");
+    expect(prBefore.getAttribute("title") || null).toBeNull();
 
     await act(async () => {
       click(buttonByText(doc, container, "Push"));
     });
-    expect(calls.map((c) => c.channel)).toEqual(["git:overview", "git:push", "git:refresh"]);
+    expect(calls.map((c) => c.channel)).toEqual(["git:refresh", "git:push", "git:refresh"]);
     expect(container.toString()).toContain("Pushed");
 
     await act(async () => {
       click(buttonByText(doc, container, "Create pull request"));
     });
-    expect(calls.at(-1)).toEqual({
-      channel: "links:open-external",
-      payload: { url: "https://github.com/example-org/sample-repo/compare/feature/toolbox?expand=1" },
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(calls.map((c) => c.channel)).toContain("git:create-pull-request");
+    expect(calls.map((c) => c.channel)).toContain("links:open-external");
     expect(container.toString()).toContain("Opened the pull request page");
     await act(async () => {
       root.unmount();
@@ -354,7 +347,7 @@ describe("P1-42 live Toolbox changes section", () => {
 
   it("reports a failed push honestly and keeps the PR action gated", async () => {
     const doc = mountDom(async (channel) => {
-      if (channel === "git:overview") return snap({}, { upstream: undefined, ahead: undefined });
+      if (channel === "git:refresh") return snap({}, { upstream: undefined, ahead: undefined });
       if (channel === "git:push") return { kind: "unavailable", reason: "synthetic: remote rejected" };
       throw new Error(`unexpected IPC channel: ${channel}`);
     });
@@ -371,19 +364,20 @@ describe("P1-42 live Toolbox changes section", () => {
     const html = container.toString();
     expect(html).toContain("Push failed: synthetic: remote rejected");
     expect(html).toContain('role="alert"');
-    expect(buttonByText(doc, container, "Create pull request").getAttribute("title")).toBe("Push this branch first");
+    expect(buttonByText(doc, container, "Create pull request").getAttribute("title") || null).toBeNull();
     await act(async () => {
       root.unmount();
     });
   });
 
-  it("mounts inside the chat changes popover only when the chat has a project folder", async () => {
+  it("mounts the inline Git container inside the Toolbox Changes · Git tab", async () => {
     const channels: string[] = [];
     const doc = mountDom(async (channel) => {
       channels.push(channel);
+      if (channel === "artifacts:list") return [];
       if (channel === "checkpoints:changes") return null;
-      if (channel === "git:overview") return snap();
-      throw new Error(`unexpected IPC channel: ${channel}`);
+      if (channel === "git:refresh") return snap();
+      throw new Error("unexpected IPC channel: " + channel);
     });
     const container = doc.createElement("div");
     stubEvents(container);
@@ -391,24 +385,17 @@ describe("P1-42 live Toolbox changes section", () => {
     const root = createRoot(container);
     const git = { projectId: "prj-1", worktree: true, running: false, readOnly: false };
     await act(async () => {
-      root.render(createElement(ThreadChangesTab, { threadId: "thr-1", toggleSeq: 0, git }));
+      root.render(createElement(ToolboxPanel, { threadId: "thr-1", refreshKey: "0", git }));
     });
-    expect(channels).toEqual(["checkpoints:changes"]);
-    await act(async () => {
-      root.render(createElement(ThreadChangesTab, { threadId: "thr-1", toggleSeq: 1, git }));
-    });
+    await act(async () => { click(buttonByText(doc, container, "▦")); });
+    await act(async () => { click(buttonByText(doc, container, "Changes · Git")); });
     const html = container.toString();
-    expect(html).toContain('class="thread-changes-pop"');
+    expect(html).toContain('class="toolbox-pop"');
     expect(html).toContain('class="toolbox-git"');
     expect(html).toContain("Inline Git actions are not available for worktree chats yet");
-    expect(channels).toEqual(["checkpoints:changes", "git:overview"]);
-
-    await act(async () => {
-      root.render(createElement(ThreadChangesTab, { threadId: "thr-1", toggleSeq: 1 }));
-    });
-    expect(container.toString()).not.toContain("toolbox-git");
-    await act(async () => {
-      root.unmount();
-    });
+    expect(channels).toContain("artifacts:list");
+    expect(channels).toContain("checkpoints:changes");
+    expect(channels).toContain("git:refresh");
+    await act(async () => { root.unmount(); });
   });
 });
