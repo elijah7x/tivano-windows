@@ -102,11 +102,14 @@ async function runAgent(args) {
   if (sub === "models") {
     try {
       const reply = await agentExchange({ method: "agentModels" });
-      if (reply.error) return badAgent(sub, reply.error.code ?? "error", "internal");
+      if (reply.error) {
+        const mapped = reply.error.code === "bad_request" || reply.error.code === "invalidRequest" ? "bad_request" : "internal";
+        return badAgent(sub, reply.error.detail ?? reply.error.code ?? "error", mapped);
+      }
       process.stdout.write(JSON.stringify(reply.result?.agentModels ?? { version: 1, models: [] }) + "\n");
       return 0;
     } catch (e) {
-      return badAgent(sub, e.message, "app_unavailable");
+      return badAgent(sub, e.message, e.agentCode ?? "app_unavailable");
     }
   }
   if (!opts.cwd) return badAgent(sub, "Missing required '--cwd' option.");
@@ -138,7 +141,9 @@ async function runAgent(args) {
     await agentExchange({ method: "agentRun", params }, Object.assign((msg) => {
       const ev = msg.result?.agentEvent;
       if (msg.error || !ev) {
-        agentError(msg.error ? "app_unavailable" : "internal", msg.error?.code ?? "Unexpected response from Tivano.");
+        const code = msg.error?.code;
+        const mapped = code === "bad_request" || code === "invalidRequest" ? "bad_request" : "internal";
+        agentError(mapped, msg.error?.detail ?? msg.error?.code ?? "Unexpected response from Tivano.");
         terminal = 1;
         return false;
       }
@@ -151,7 +156,7 @@ async function runAgent(args) {
     }, { attach: (sock) => (live = sock) }));
   } catch (e) {
     if (signaled) return signaled;
-    agentError("app_unavailable", e.message);
+    agentError(e.agentCode ?? "app_unavailable", e.message);
     return 1;
   }
   if (terminal !== undefined) return terminal;
@@ -184,6 +189,9 @@ function agentExchange(command, onStream) {
     };
     const frame = (body) => {
       const p = Buffer.from(JSON.stringify(body), "utf8");
+      if (p.length > MAX_FRAME) {
+        return finish(() => reject(Object.assign(new Error(`Request frame exceeds the ${MAX_FRAME}-byte limit.`), { agentCode: "bad_request" })));
+      }
       const h = Buffer.alloc(4);
       h.writeUInt32BE(p.length, 0);
       sock.write(Buffer.concat([h, p]));

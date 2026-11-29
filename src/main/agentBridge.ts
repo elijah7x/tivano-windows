@@ -17,7 +17,8 @@
 // session's provider state is released after 30 minutes.
 
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { join, posix, win32 } from "node:path";
 import type { Engine } from "./engine";
@@ -32,6 +33,7 @@ const MAX_DELTA = 16_384;
 const MAX_ERROR = 300;
 const MAX_FILES = 1_000;
 const IDLE_TTL_MS = 30 * 60_000;
+const MAX_IDLE_SESSIONS = 2;
 
 export type AgentErrorCode = "app_unavailable" | "model_unavailable" | "bad_request" | "internal";
 export type AgentEvent =
@@ -95,17 +97,24 @@ export function sanitizeAgentError(raw: string): string {
 }
 
 /** Frozen approvalOptionID: file changes are approved, everything else
- *  (commands, plans, permission grants) is declined. */
+ *  (commands, plans, permission grants) is declined without interrupting. */
 export function agentApprovalDecision(
   req: Pick<ApprovalRequest, "kind" | "headline" | "options">,
 ): { approve: boolean; optionId: string } {
   const isFileChange = req.kind === "action" && !/permission/i.test(req.headline);
-  const pick = (role: "approve" | "deny") =>
-    req.options.find((o) => o.role === role && (o.scope === "once" || o.scope === "turn"))?.id ??
-    req.options.find((o) => o.role === role)?.id;
-  return isFileChange
-    ? { approve: true, optionId: pick("approve") ?? "once" }
-    : { approve: false, optionId: pick("deny") ?? "decline" };
+  if (isFileChange) {
+    const approveId =
+      req.options.find((o) => o.role === "approve" && (o.scope === "once" || o.scope === "turn"))?.id ??
+      req.options.find((o) => o.role === "approve")?.id ??
+      "once";
+    return { approve: true, optionId: approveId };
+  }
+  const denyId =
+    req.options.find((o) => o.role === "deny" && o.id === "decline")?.id ??
+    req.options.find((o) => o.role === "deny" && o.id !== "cancel")?.id ??
+    req.options.find((o) => o.role === "deny")?.id ??
+    "decline";
+  return { approve: false, optionId: denyId };
 }
 
 function toolEventFields(a: ToolActivity): { name: string; input?: Record<string, unknown> } {
@@ -182,6 +191,17 @@ export class EphemeralAgentRunner {
       }
   }
 
+  private evictIdleSessions(keepMax: number): void {
+    const idle = [...this.entries.entries()]
+      .filter(([, e]) => !e.busy)
+      .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+    while (idle.length > keepMax) {
+      const [id] = idle.shift()!;
+      this.entries.delete(id);
+      this.adapter()?.endSession?.(id);
+    }
+  }
+
   shutdown(): void {
     for (const id of this.entries.keys()) this.adapter()?.endSession?.(id);
     this.entries.clear();
@@ -197,12 +217,12 @@ export class EphemeralAgentRunner {
       return err("bad_request", "Prompt must not be empty.");
     if (Buffer.byteLength(req.prompt, "utf8") > MAX_AGENT_PROMPT)
       return err("bad_request", "Prompt exceeds maximum size.");
-    if (typeof req.cwd !== "string" || !isAbsoluteFor(req.cwd, this.platform))
+    if (typeof req.cwd !== "string" || /^(?:\\\\|\/\/|file:)/i.test(req.cwd) || !isAbsoluteFor(req.cwd, this.platform))
       return err("bad_request", "Working directory must be an absolute path.");
     let cwd: string;
     try {
-      cwd = realpathSync(req.cwd);
-      if (!statSync(cwd).isDirectory()) throw new Error("not a directory");
+      cwd = await realpath(req.cwd);
+      if (!(await stat(cwd)).isDirectory()) throw new Error("not a directory");
     } catch {
       return err("bad_request", "Working directory does not exist or is not a directory.");
     }
@@ -217,7 +237,9 @@ export class EphemeralAgentRunner {
     }
     const model = requested ?? d.mode;
     let sessionId: string;
-    if (reused && req.session && reused.model === model && reused.cwd === cwd) {
+    const sessionLive =
+      reused !== undefined && (!adapter.hasSession || adapter.hasSession(req.session!));
+    if (reused && req.session && sessionLive && reused.model === model && reused.cwd === cwd) {
       if (reused.busy) return err("bad_request", "session_busy");
       sessionId = req.session;
     } else {
@@ -225,13 +247,15 @@ export class EphemeralAgentRunner {
         this.entries.delete(req.session);
         adapter.endSession?.(req.session);
       }
+      this.evictIdleSessions(Math.max(0, MAX_IDLE_SESSIONS - 1));
       sessionId = randomUUID();
     }
     const entry: Entry = { model, cwd, busy: true, lastUsed: this.now() };
     this.entries.set(sessionId, entry);
     emit({ type: "session", session: sessionId });
     if (signal?.aborted) {
-      entry.busy = false;
+      this.entries.delete(sessionId);
+      adapter.endSession?.(sessionId);
       return;
     }
     await new Promise<void>((resolve) => {
@@ -267,6 +291,12 @@ export class EphemeralAgentRunner {
         entry.busy = false;
         entry.lastUsed = this.now();
         signal?.removeEventListener("abort", onAbort);
+        if (!terminal || terminal.type === "error") {
+          if (this.entries.get(sessionId) === entry) this.entries.delete(sessionId);
+          adapter.endSession?.(sessionId);
+        } else {
+          this.evictIdleSessions(MAX_IDLE_SESSIONS);
+        }
         resolve();
       };
       const fault = (m: string) => finish({ type: "error", code: "internal", message: sanitizeAgentError(m) });
@@ -286,6 +316,7 @@ export class EphemeralAgentRunner {
             workspace: { projectId: `agent:${sessionId}`, directory: cwd },
             runtimeMode: "autoAcceptEdits",
             interactionMode: "build",
+            ephemeral: true,
             ...(dec.model ? { model: dec.model } : {}),
           },
           {
@@ -323,9 +354,7 @@ export class EphemeralAgentRunner {
               const decision = agentApprovalDecision(r);
               queueMicrotask(() => {
                 if (finished) return;
-                if (decision.approve) handle?.resume(true, decision.optionId);
-                else if (handle?.decline) handle.decline(decision.optionId);
-                else handle?.resume(false, decision.optionId);
+                handle?.resume(decision.approve, decision.optionId);
               });
             },
             onQuestion: (q) => queueMicrotask(() => !finished && handle?.answer?.(q.providerKey, {})),
@@ -351,6 +380,7 @@ export class AgentBridgeService {
   private readonly isPipe: boolean;
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
   listening = false;
+  listenError: string | undefined;
 
   constructor(
     private readonly runner: EphemeralAgentRunner,
@@ -377,8 +407,10 @@ export class AgentBridgeService {
       }
       const server = createServer({ allowHalfOpen: false }, (c) => this.accept(c));
       this.server = server;
-      server.on("error", () => {
+      server.on("error", (err) => {
         this.listening = false;
+        this.listenError = err instanceof Error ? err.message : String(err);
+        console.warn(`[agentBridge] listen error on ${this.endpoint}: ${this.listenError}`);
         if (this.server === server) this.server = undefined;
         resolve();
       });
@@ -436,7 +468,10 @@ export class AgentBridgeService {
       buf = Buffer.concat([buf, chunk]);
       while (buf.length >= 4) {
         const size = buf.readUInt32BE(0);
-        if (size <= 0 || size > MAX_FRAME) return void conn.destroy();
+        if (size <= 0 || size > MAX_FRAME) {
+          this.send(conn, { error: { code: "bad_request", detail: size > MAX_FRAME ? "frame-too-large" : "invalid-frame" } });
+          return void conn.end();
+        }
         if (buf.length < size + 4) return;
         const payload = buf.subarray(4, 4 + size);
         buf = buf.subarray(4 + size);

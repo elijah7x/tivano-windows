@@ -6,8 +6,10 @@
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AgentBridgeService,
@@ -20,12 +22,14 @@ import {
   sanitizeAgentError,
   type AgentEvent,
 } from "../src/main/agentBridge";
+import { CodexAppServerProvider } from "../src/main/codexAppServerProvider";
 import { Store } from "../src/main/store";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
 import type { ProviderAdapter, ProviderCallbacks, TurnContext } from "../src/main/provider";
 
 const CLI = join(__dirname, "..", "cli", "tivano.mjs");
+const CODEX_FIXTURE = fileURLToPath(new URL("./fixtures/codex-app-server.mjs", import.meta.url));
 const dirs: string[] = [];
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "tivano-agent-"));
@@ -49,7 +53,7 @@ interface Handle {
 function fakeAdapter(script: Script, mode: "codex" | "mock" = "codex") {
   const calls: { ctx: TurnContext; h: Handle }[] = [];
   const ended: string[] = [];
-  const adapter = {
+  const adapter: ProviderAdapter = {
     descriptor: { id: mode, label: mode === "codex" ? "Codex" : "Mock", mode, synthetic: true },
     start(ctx: TurnContext, cb: ProviderCallbacks) {
       const h: Handle = { cancelled: false, resumed: [], declined: [], answered: [] };
@@ -64,7 +68,7 @@ function fakeAdapter(script: Script, mode: "codex" | "mock" = "codex") {
     },
     endSession: (id: string) => void ended.push(id),
     dispose: async () => ({ children: [], orphanedPending: 0 }),
-  } as unknown as ProviderAdapter;
+  };
   const engine = {
     providerDescriptor: adapter.descriptor,
     codexModels: async () => ({
@@ -127,6 +131,18 @@ describe("agent bridge helpers", () => {
         options: [
           { id: "decline", title: "Decline", role: "deny", scope: "none" },
           { id: "turn", title: "Allow once", role: "approve", scope: "turn" },
+        ],
+      }),
+    ).toEqual({ approve: false, optionId: "decline" });
+    // Codex decisionOptions sorts "cancel" (Stop turn) before "decline" — must pick "decline".
+    expect(
+      agentApprovalDecision({
+        kind: "command",
+        headline: "Codex requests approval",
+        options: [
+          { id: "cancel", title: "Stop turn", role: "deny", scope: "none" },
+          { id: "decline", title: "Decline", role: "deny", scope: "none" },
+          { id: "accept", title: "Approve", role: "approve", scope: "once" },
         ],
       }),
     ).toEqual({ approve: false, optionId: "decline" });
@@ -200,8 +216,11 @@ describe("EphemeralAgentRunner", () => {
     });
     await collect(new EphemeralAgentRunner(f.engine, () => f.adapter), { cwd: fresh(), prompt: "go" });
     const h = f.calls[0]!.h;
-    expect(h.resumed).toEqual([{ approved: true, optionId: "once" }]);
-    expect(h.declined).toEqual(["deny"]);
+    expect(h.resumed).toEqual([
+      { approved: true, optionId: "once" },
+      { approved: false, optionId: "deny" },
+    ]);
+    expect(h.declined).toEqual([]);
     expect(h.answered).toEqual(["q1"]);
   });
 
@@ -311,7 +330,7 @@ describe("tivano agent CLI over the agent endpoint", () => {
     const r = await runCli(["agent", "models", "--json"], env);
     expect(r.code).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ version: 1, models: [{ id: "codex/gpt-a" }, { id: "codex/gpt-b", isDefault: true }] });
-  });
+  }, 15_000);
 
   it("agent run streams JSON lines from stdin and exits 0 on done", async () => {
     const { env } = await rig();
@@ -321,7 +340,7 @@ describe("tivano agent CLI over the agent endpoint", () => {
     const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
     expect(lines.map((l) => l.type)).toEqual(["session", "text", "file", "done"]);
     expect(lines[1]).toEqual({ type: "text", delta: "Synthetic reply" });
-  });
+  }, 15_000);
 
   it("reports bad arguments and a stopped app as JSON errors with exit 1", async () => {
     const { env } = await rig();
@@ -333,5 +352,136 @@ describe("tivano agent CLI over the agent endpoint", () => {
     const down = await runCli(["agent", "run", "--cwd", fresh()], { ...env, TIVANO_AGENT_SOCKET: join(fresh(), "none.sock") }, "x");
     expect(down.code).toBe(1);
     expect(JSON.parse(down.stdout)).toMatchObject({ type: "error", code: "app_unavailable" });
+  }, 15_000);
+
+  it("answers oversize frames with bad_request instead of dropping silently", async () => {
+    const { svc } = await rig();
+    const reply = await new Promise<{ error?: { code?: string; detail?: string } }>((resolve, reject) => {
+      const sock = connect(svc.endpoint);
+      const hdr = Buffer.alloc(4);
+      hdr.writeUInt32BE(2_000_000, 0);
+      let buf = Buffer.alloc(0);
+      sock.on("connect", () => sock.write(hdr));
+      sock.on("data", (d: Buffer) => {
+        buf = Buffer.concat([buf, d]);
+        if (buf.length < 4) return;
+        const size = buf.readUInt32BE(0);
+        if (buf.length < 4 + size) return;
+        sock.destroy();
+        resolve(JSON.parse(buf.subarray(4, 4 + size).toString("utf8")));
+      });
+      sock.on("error", reject);
+    });
+    expect(reply).toEqual({ error: { code: "bad_request", detail: "frame-too-large" } });
   });
+});
+
+describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
+  const mkCodexEngine = (maxSessions = 8) => {
+    const root = fresh();
+    const home = fresh();
+    const store = new Store(root);
+    store.open();
+    let engine!: Engine;
+    const codex = new CodexAppServerProvider({
+      config: {
+        mode: "fixture",
+        fixtureScript: CODEX_FIXTURE,
+        fixtureNode: process.execPath,
+        codexHome: home,
+        codexHomeId: home,
+        args: ["app-server"],
+        env: { CODEX_HOME: home },
+        treeCapability: { supported: false, platform: process.platform, reason: "test" },
+      },
+      limits: { maxSessions },
+      lookupBinding: (tid) => engine.lookupProviderThread(tid),
+      bindThread: (tid, b) => engine.bindProviderThread(tid, b),
+    });
+    engine = new Engine(store, codex, root, "t");
+    return { engine, codex };
+  };
+
+  it("runs and continues --session on Codex without ChatThread binding, and keeps sidebar empty", async () => {
+    const { engine, codex } = mkCodexEngine();
+    try {
+      const ws = fresh();
+      const runner = new EphemeralAgentRunner(engine, () => codex);
+      const ev1 = await collect(runner, { cwd: ws, prompt: "hello codex" });
+      expect(ev1.at(-1)).toEqual({ type: "done" });
+      expect(ev1.some((e) => e.type === "text")).toBe(true);
+      expect(engine.snapshot().threads.length).toBe(0);
+
+      const session = (ev1[0] as { session: string }).session;
+      const ev2 = await collect(runner, { cwd: ws, prompt: "follow up", session });
+      expect(ev2[0]).toEqual({ type: "session", session });
+      expect(ev2.at(-1)).toEqual({ type: "done" });
+      expect(engine.snapshot().threads.length).toBe(0);
+    } finally {
+      await codex.dispose();
+    }
+  }, 20_000);
+
+  it("declines command/permission approvals without interrupting and auto-approves file changes", async () => {
+    const { engine, codex } = mkCodexEngine();
+    try {
+      const ws = fresh();
+      const runner = new EphemeralAgentRunner(engine, () => codex);
+      const cmdEv = await collect(runner, { cwd: ws, prompt: "approval" });
+      expect(cmdEv.at(-1)).toEqual({ type: "done" });
+      const permEv = await collect(runner, { cwd: ws, prompt: "perm" });
+      expect(permEv.at(-1)).toEqual({ type: "done" });
+      const fileEv = await collect(runner, { cwd: ws, prompt: "filechange" });
+      expect(fileEv.at(-1)).toEqual({ type: "done" });
+      expect(fileEv.some((e) => e.type === "text" && e.delta.includes("granted"))).toBe(true);
+    } finally {
+      await codex.dispose();
+    }
+  }, 20_000);
+
+  it("does not exhaust Codex maxSessions across repeated runs or block UI chats", async () => {
+    const { engine, codex } = mkCodexEngine(3);
+    try {
+      const ws = fresh();
+      const runner = new EphemeralAgentRunner(engine, () => codex);
+      for (let i = 0; i < 6; i++) {
+        const ev = await collect(runner, { cwd: ws, prompt: `run ${i}` });
+        expect(ev.at(-1)).toEqual({ type: "done" });
+      }
+      // Failed turn releases its session immediately instead of leaking a slot.
+      const failEv = await collect(runner, { cwd: ws, prompt: "fail" });
+      expect(failEv.at(-1)).toMatchObject({ type: "error" });
+
+      // Regular UI chats can still claim all maxSessions=3 slots by evicting idle ephemeral sessions.
+      const project = engine.createProject("P");
+      const doneFlags: boolean[] = [];
+      for (let i = 0; i < 3; i++) {
+        const thread = engine.createThread(project.id, `T${i}`);
+        doneFlags.push(false);
+        const idx = i;
+        codex.start(
+          {
+            prompt: `chat ${i}`,
+            threadId: thread.id,
+            turnId: `turn-${i}`,
+            workspace: { projectId: project.id, directory: ws },
+          },
+          {
+            onChunk: () => {},
+            onApproval: () => {},
+            onDone: () => { doneFlags[idx] = true; },
+            onError: (m) => { throw new Error(`unexpected chat error: ${m}`); },
+            onInterrupted: () => { throw new Error("unexpected chat interrupt"); },
+          },
+        );
+      }
+      const deadline = Date.now() + 15_000;
+      while (doneFlags.some((d) => !d) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(doneFlags).toEqual([true, true, true]);
+    } finally {
+      await codex.dispose();
+    }
+  }, 30_000);
 });

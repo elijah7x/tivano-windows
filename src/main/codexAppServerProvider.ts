@@ -637,6 +637,7 @@ class CodexSession {
     private readonly provider: CodexAppServerProvider,
     readonly localThreadId: string,
     private readonly workspace: WorkspaceGrant,
+    readonly ephemeral: boolean = false,
   ) {
     this.workspaceDirectory = realpathSync(workspace.directory);
   }
@@ -816,6 +817,14 @@ class CodexSession {
         // Cancelled before a server turn existed — never send turn/start.
         this.terminate("interrupted");
         return;
+      }
+      if (this.phase !== "ready" || !this.transport || !this.rpc) {
+        await this.provider.waitForRetiringEphemeral();
+        if (this.disposed || this.turn !== turn || turn.terminal) return;
+        if (turn.cancelIntent) {
+          this.terminate("interrupted");
+          return;
+        }
       }
       await this.ensureBound();
     } catch (err) {
@@ -1426,7 +1435,7 @@ class CodexSession {
     rpc.notify("initialized");
 
     // -- bind to a codex thread ---------------------------------------------
-    const binding = this.provider.lookupBinding(this.localThreadId);
+    const binding = this.ephemeral ? undefined : this.provider.lookupBinding(this.localThreadId);
     if (binding) {
       if (binding.providerId !== CODEX_PROVIDER_ID)
         throw new CodexProviderError(
@@ -1499,7 +1508,7 @@ class CodexSession {
         "thread/start",
         {
           ...this.threadParameters(),
-          ephemeral: false,
+          ephemeral: this.ephemeral,
         },
       );
       if (gen !== this.gen || this.rpc !== rpc)
@@ -1510,18 +1519,20 @@ class CodexSession {
           "thread/start response lacks thread.id",
           "CODEX_PROTOCOL_ERROR",
         );
-      const newBinding: ProviderThreadBinding = {
-        providerId: CODEX_PROVIDER_ID,
-        codexThreadId: threadId,
-        cwd: this.workspacePhys(),
-        codexHomeId: cfg.codexHomeId,
-        schemaPin: CODEX_SCHEMA_PIN,
-        cliVersion: "unknown",
-        savedAt: Date.now(),
-      };
-      // Persist BEFORE the thread is usable — a restart must be able to
-      // resume exactly this codex thread.
-      await this.provider.bindThread(this.localThreadId, newBinding);
+      if (!this.ephemeral) {
+        const newBinding: ProviderThreadBinding = {
+          providerId: CODEX_PROVIDER_ID,
+          codexThreadId: threadId,
+          cwd: this.workspacePhys(),
+          codexHomeId: cfg.codexHomeId,
+          schemaPin: CODEX_SCHEMA_PIN,
+          cliVersion: "unknown",
+          savedAt: Date.now(),
+        };
+        // Persist BEFORE the thread is usable — a restart must be able to
+        // resume exactly this codex thread.
+        await this.provider.bindThread(this.localThreadId, newBinding);
+      }
       this.codexThreadId = threadId;
       this.reportThreadModel(res);
     }
@@ -2985,6 +2996,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
   /** Sessions whose shutdown is unconfirmed — they keep their living
    *  child attribution until provider.dispose confirms the close. */
   private retired = new Set<CodexSession>();
+  private retiringEphemeral = new Set<Promise<void>>();
   private oneShotTransports = new Set<StdioTransport<CodexMessage>>();
   private oneShotRpcs = new Set<CodexRpc>();
   private oneShotCleanupFailures = new Map<StdioTransport<CodexMessage>, ChildCleanupResult>();
@@ -3120,6 +3132,39 @@ export class CodexAppServerProvider implements ProviderAdapter {
     return undefined;
   }
 
+  private countActiveOrPermanentSessions(): number {
+    let retiringNonEphemeral = 0;
+    for (const s of this.retired) {
+      if (!s.ephemeral) retiringNonEphemeral++;
+    }
+    return this.sessions.size + retiringNonEphemeral;
+  }
+
+  private ensureSessionSlot(): void {
+    while (this.countActiveOrPermanentSessions() >= this.limits.maxSessions) {
+      let evicted = false;
+      for (const s of this.sessions.values()) {
+        if (s.ephemeral && !s.isTurnActive()) {
+          this.endSession(s.localThreadId);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) {
+        throw new CodexProviderError(
+          `CODEX_SESSION_LIMIT: ${this.limits.maxSessions} sessions`,
+          "CODEX_SESSION_LIMIT",
+        );
+      }
+    }
+  }
+
+  async waitForRetiringEphemeral(): Promise<void> {
+    while (this.retiringEphemeral.size > 0) {
+      await Promise.allSettled([...this.retiringEphemeral]);
+    }
+  }
+
   start(context: TurnContext, callbacks: ProviderCallbacks): ProviderTurnHandle {
     this.assertCanLaunch();
     if (!context.workspace)
@@ -3127,7 +3172,13 @@ export class CodexAppServerProvider implements ProviderAdapter {
         "CODEX_WORKSPACE_REQUIRED: codex requires a main-authorized workspace",
         "CODEX_WORKSPACE_REQUIRED",
       );
+    const isEphemeral = context.ephemeral === true;
     let session = this.sessions.get(context.threadId);
+    if (session && session.ephemeral !== isEphemeral)
+      throw new CodexProviderError(
+        "CODEX_PROTOCOL_ERROR: cannot mix ephemeral and persisted turns on one session",
+        "CODEX_PROTOCOL_ERROR",
+      );
     // A session is bound to ONE physical workspace for its whole life — a
     // later turn carrying a different authorized directory may not reuse
     // it (the bound codex thread's cwd would silently change meaning).
@@ -3137,12 +3188,8 @@ export class CodexAppServerProvider implements ProviderAdapter {
         "CODEX_WORKSPACE_REQUIRED",
       );
     if (!session) {
-      if (this.sessions.size + this.retired.size >= this.limits.maxSessions)
-        throw new CodexProviderError(
-          `CODEX_SESSION_LIMIT: ${this.limits.maxSessions} sessions`,
-          "CODEX_SESSION_LIMIT",
-        );
-      session = new CodexSession(this, context.threadId, context.workspace);
+      this.ensureSessionSlot();
+      session = new CodexSession(this, context.threadId, context.workspace, isEphemeral);
       this.sessions.set(context.threadId, session);
     }
     session.beginTurn(context, callbacks);
@@ -3158,6 +3205,11 @@ export class CodexAppServerProvider implements ProviderAdapter {
     };
   }
 
+  hasSession(localThreadId: string): boolean {
+    const s = this.sessions.get(localThreadId);
+    return s !== undefined && s.phase !== "dead";
+  }
+
   endSession(localThreadId: string): void {
     const s = this.sessions.get(localThreadId);
     if (!s) return;
@@ -3165,9 +3217,13 @@ export class CodexAppServerProvider implements ProviderAdapter {
     // Keep process-attribution: the session stays trackable until its
     // children provably close, so dispose retries can still see them.
     this.retired.add(s);
-    void s.shutdown().then(() => {
+    const done = s.shutdown().then(() => {
       if (!s.hasUnconfirmedChild()) this.retired.delete(s);
     });
+    if (s.ephemeral) {
+      this.retiringEphemeral.add(done);
+      void done.finally(() => this.retiringEphemeral.delete(done));
+    }
   }
 
   /** Cache a non-empty model catalog fetched by a bound session or one-shot probe. */
@@ -3241,11 +3297,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
     if (session?.isTurnActive())
       throw new CodexProviderError("CODEX_BUSY: a turn is already active on this session", "CODEX_BUSY");
     if (!session) {
-      if (this.sessions.size + this.retired.size >= this.limits.maxSessions)
-        throw new CodexProviderError(
-          `CODEX_SESSION_LIMIT: ${this.limits.maxSessions} sessions`,
-          "CODEX_SESSION_LIMIT",
-        );
+      this.ensureSessionSlot();
       session = new CodexSession(this, localThreadId, opts.workspace);
       this.sessions.set(localThreadId, session);
     }

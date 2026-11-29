@@ -254,6 +254,11 @@ export interface TurnContext {
    * resumed conversation drops any earlier sub-agent policy.
    */
   hydraPolicy?: string;
+  /**
+   * P1-45: ephemeral agent turn (EphemeralAgentRunner) — starts an
+   * ephemeral provider thread and skips ChatThread store binding.
+   */
+  ephemeral?: boolean;
 }
 
 /** Outcome of one child teardown, for evidence and the close gate. */
@@ -303,6 +308,11 @@ export interface ProviderAdapter {
    * Optional — adapters without durable sessions may omit it.
    */
   endSession?(localThreadId: string): void;
+  /**
+   * P1-45: report whether a live in-memory session still exists for
+   * `localThreadId` (so ephemeral `--session` reuse drops evicted/dead ones).
+   */
+  hasSession?(localThreadId: string): boolean;
   /**
    * Codex only: fetch the provider-owned model catalog via a live
    * session's model/list. Returns null when no session is bound yet —
