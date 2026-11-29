@@ -21,6 +21,12 @@ import { Engine } from "../src/main/engine";
 import type { GitService } from "../src/main/gitService";
 import { MockProvider } from "../src/main/mockProvider";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
+import type {
+  ProviderAdapter,
+  ProviderCallbacks,
+  ProviderTurnHandle,
+  TurnContext,
+} from "../src/main/provider";
 import { Store } from "../src/main/store";
 import { branchTitle, sliceThreadForBranch } from "../src/main/threadBranch";
 import { ClientStore } from "../src/renderer/client";
@@ -525,6 +531,189 @@ describe("engine branchThread", () => {
     expect(await pendingRemove).toEqual({ kind: "removed" });
     expect(removedDirs).toEqual([wtDir]);
     expect(engine.snapshot().threads.find((t) => t.id === src.id)?.worktreeDir).toBeUndefined();
+
+    engine.shutdown();
+    store.close();
+  });
+
+  it("rewinding or editing copied turns before first send recaptures or clears continuation on non-rollback providers", async () => {
+    const root = tmp("tivano-branch-rewind-mock-");
+    const r = await seeded(root);
+    const branch = r.engine.branchThread(r.src.id, r.turns[1]!, "through").thread;
+    const copiedTurns = [
+      ...new Set(branch.messages.map((m) => m.turnId).filter((x): x is string => !!x)),
+    ];
+    expect(copiedTurns.length).toBe(2);
+
+    // Rewind the second copied turn before any send: continuation keeps only the first turn.
+    await r.engine.revertTurn(branch.id, copiedTurns[1]!);
+    const afterPartial = r.engine.snapshot().threads.find((t) => t.id === branch.id)!;
+    expect(afterPartial.continuation?.sent).toBe(false);
+    expect(afterPartial.continuation?.context).toContain("alpha question");
+    expect(afterPartial.continuation?.context).not.toContain("beta question");
+
+    r.engine.sendTurn(branch.id, "after partial rewind");
+    await waitFor(
+      () => r.engine.snapshot().threads.find((t) => t.id === branch.id)!.turn?.status === "done",
+    );
+    const afterPartialReply = r.engine
+      .snapshot()
+      .threads.find((t) => t.id === branch.id)!
+      .messages.at(-1)!;
+    expect(afterPartialReply.content).toContain("alpha question");
+    expect(afterPartialReply.content).not.toContain("beta question");
+
+    // Rewind all copied turns on a fresh unsent branch: continuation is cleared completely.
+    const branchAll = r.engine.branchThread(r.src.id, r.turns[1]!, "through").thread;
+    const allTurns = [
+      ...new Set(branchAll.messages.map((m) => m.turnId).filter((x): x is string => !!x)),
+    ];
+    await r.engine.revertTurn(branchAll.id, allTurns[0]!);
+    const afterFull = r.engine.snapshot().threads.find((t) => t.id === branchAll.id)!;
+    expect(afterFull.continuation).toBeUndefined();
+
+    r.engine.sendTurn(branchAll.id, "clean prompt");
+    await waitFor(
+      () => r.engine.snapshot().threads.find((t) => t.id === branchAll.id)!.turn?.status === "done",
+    );
+    const afterFullReply = r.engine
+      .snapshot()
+      .threads.find((t) => t.id === branchAll.id)!
+      .messages.at(-1)!;
+    expect(afterFullReply.content).not.toContain("alpha question");
+    expect(afterFullReply.content).not.toContain("FORWARDED CONTEXT");
+
+    r.engine.shutdown();
+    r.store.close();
+  });
+
+  it("rewinding or editing copied turns before first send succeeds on a Codex-like rollback provider", async () => {
+    const root = realpathSync(tmp("tivano-branch-rewind-codex-"));
+    const repoDir = realpathSync(tmp("tivano-branch-codex-repo-"));
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+
+    const prompts: string[] = [];
+    const rollbackCalls: string[] = [];
+    let ptSeq = 0;
+    let engineRef: Engine | undefined;
+    const codexLike: ProviderAdapter = {
+      descriptor: {
+        id: "codex-stub",
+        label: "Codex Stub",
+        mode: "codex",
+        synthetic: true,
+      },
+      start(ctx: TurnContext, cb: ProviderCallbacks): ProviderTurnHandle {
+        prompts.push(ctx.prompt);
+        let cancelled = false;
+        const t = setTimeout(() => {
+          if (cancelled) return;
+          void (async () => {
+            if (engineRef && !engineRef.lookupProviderThread(ctx.threadId)) {
+              await engineRef.bindProviderThread(ctx.threadId, {
+                providerId: "codex",
+                codexThreadId: `codex-${ctx.threadId}`,
+                codexHomeId: "test-home",
+                cwd: repoDir,
+                schemaPin: "test",
+                cliVersion: "unknown",
+                savedAt: Date.now(),
+              });
+            }
+            cb.onTurnStarted?.(`pt-${++ptSeq}`);
+            cb.onChunk(0, `reply:${ctx.prompt}`);
+            cb.onDone();
+          })();
+        }, 1);
+        return {
+          cancel() {
+            cancelled = true;
+            clearTimeout(t);
+          },
+          resume() {},
+        };
+      },
+      async rollback(_localThreadId: string, targetTurnId: string) {
+        rollbackCalls.push(targetTurnId);
+        return "codex-rolled-back";
+      },
+      async dispose() {
+        return { children: [], orphanedPending: 0 };
+      },
+    };
+
+    const engine = new Engine(store, codexLike, root, "0.0.0-test", paths);
+    engineRef = engine;
+    const { project } = engine.openUserDirectory(repoDir);
+    const src = engine.createThread(project.id, "Codex Source");
+    engine.sendTurn(src.id, "first prompt");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === src.id)!.turn?.status === "done",
+    );
+    engine.sendTurn(src.id, "second prompt");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === src.id)!.turn?.status === "done",
+    );
+    const srcTurns = [
+      ...new Set(
+        engine
+          .snapshot()
+          .threads.find((t) => t.id === src.id)!
+          .messages.map((m) => m.turnId)
+          .filter((x): x is string => !!x),
+      ),
+    ];
+
+    const branch = engine.branchThread(src.id, srcTurns[1]!, "through").thread;
+    const copiedTurns = [
+      ...new Set(branch.messages.map((m) => m.turnId).filter((x): x is string => !!x)),
+    ];
+    expect(branch.providerThread).toBeUndefined();
+    expect(branch.messages.some((m) => m.providerTurnId !== undefined)).toBe(false);
+
+    // Rewind the second copied turn before any send: no rollback RPC, continuation updated.
+    await engine.revertTurn(branch.id, copiedTurns[1]!);
+    expect(rollbackCalls).toEqual([]);
+    const mid = engine.snapshot().threads.find((t) => t.id === branch.id)!;
+    expect(mid.continuation?.context).toContain("first prompt");
+    expect(mid.continuation?.context).not.toContain("second prompt");
+
+    // Edit/resend the remaining copied turn before any send: no rollback RPC, stale continuation cleared.
+    prompts.length = 0;
+    await engine.resendTurn(branch.id, copiedTurns[0]!, "edited first");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branch.id)!.turn?.status === "done",
+    );
+    expect(rollbackCalls).toEqual([]);
+    expect(prompts.length).toBe(1);
+    expect(prompts[0]).not.toContain("first prompt");
+    expect(prompts[0]).not.toContain("second prompt");
+    expect(prompts[0]).toContain("edited first");
+
+    // Once a branch has bound its own Codex session, copied turns without providerTurnId
+    // still refuse rewind honestly, while new branch turns roll back via provider.rollback.
+    const branch2 = engine.branchThread(src.id, srcTurns[0]!, "through").thread;
+    const b2CopiedTurn = branch2.messages.find((m) => m.role === "user")!.turnId!;
+    engine.sendTurn(branch2.id, "live branch turn");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branch2.id)!.turn?.status === "done",
+    );
+    await expect(engine.revertTurn(branch2.id, b2CopiedTurn)).rejects.toThrow(
+      /no Codex turn ID/,
+    );
+    const b2Turns = [
+      ...new Set(
+        engine
+          .snapshot()
+          .threads.find((t) => t.id === branch2.id)!
+          .messages.map((m) => m.turnId)
+          .filter((x): x is string => !!x),
+      ),
+    ];
+    await engine.revertTurn(branch2.id, b2Turns[b2Turns.length - 1]!);
+    expect(rollbackCalls.length).toBe(1);
 
     engine.shutdown();
     store.close();

@@ -8459,7 +8459,15 @@ export class Engine {
       throw new EngineError("Stop the running agents before reverting this conversation.");
     const removed = this.removedTurnSet(thread, turnId);
     this.bumpPredictionGen(threadId);
-    if (!this.provider.rollback) {
+    // P1-44 (v3.0.26 ThreadRuntime.revert): an unsent branch carries its
+    // copied turns only in pending continuation with no provider session
+    // yet, so rewinding it bypasses provider rollback and updates
+    // continuation instead of failing on missing providerTurnId.
+    const pendingBranchContinuation =
+      thread.branchOrigin !== undefined &&
+      thread.providerThread === undefined &&
+      (!thread.continuation || !thread.continuation.sent);
+    if (!this.provider.rollback || pendingBranchContinuation) {
       this.provider.endSession?.(threadId);
       delete thread.providerThread;
       this.applyRewind(thread, removed);
@@ -8605,6 +8613,26 @@ export class Engine {
     // Thread records keep only the LATEST turn — if it was rewound away
     // there is no live record left (done history lives in messages).
     if (live && removed.has(live.id)) thread.turn = null;
+    if (thread.branchOrigin !== undefined && thread.continuation && !thread.continuation.sent) {
+      const existing = thread.continuation;
+      const hasRemaining = thread.messages.some(
+        (m) => (m.role === "user" || m.role === "assistant") && m.content.trim() !== "",
+      );
+      if (!hasRemaining) {
+        delete thread.continuation;
+      } else {
+        const captured = captureContinuation(
+          thread.messages,
+          existing.sourceThreadId,
+          existing.sourceTitle,
+        );
+        if (captured.context.trim() === "") {
+          delete thread.continuation;
+        } else {
+          thread.continuation = captured;
+        }
+      }
+    }
     thread.followUps = [];
     this.clearPendingChimeraCasting(thread);
     this.handles.get(thread.id)?.cancel();

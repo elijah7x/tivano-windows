@@ -3813,13 +3813,13 @@ select.runtime-mode:disabled {
   align-items: center;
   gap: 8px;
   margin: 12px 0;
-  font-size: 12px;
-  color: var(--muted);
+  font-size: calc(12px + var(--fs-ui-off));
+  color: var(--text-2);
 }
 .branch-origin-line {
   flex: 1;
   height: 1px;
-  background: var(--line);
+  background: var(--border);
 }
 .branch-origin-open {
   border: none;
@@ -3828,6 +3828,10 @@ select.runtime-mode:disabled {
   font: inherit;
   color: var(--accent);
   cursor: pointer;
+}
+.branch-origin-open:hover {
+  background: none;
+  text-decoration: underline;
 }
 .continue-row {
   margin-top: 8px;
