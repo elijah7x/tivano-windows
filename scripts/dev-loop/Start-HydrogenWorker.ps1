@@ -1,6 +1,6 @@
 # Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-29.
 # Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-# Usage: .\Start-HydrogenWorker.ps1 [-Repo <owner/name>] [-LaneId <id>] [-LaneRoot <dir>] [-GateRoot <dir>] [-ReferenceRoot <dir>] [-Model <id>] [-Label <label>] [-MaxOpenPrs <n>] [-DailyMergeCap <n>] [-PrintTimeoutMinutes <min>] [-HardKillMinutes <min>] [-CooldownHours <hrs>] [-ShortCooldownMinutes <min>] [-AgyPath <exe>] [-PromptPath <file>]
+# Usage: .\Start-HydrogenWorker.ps1 [-Repo <owner/name>] [-LaneId <id>] [-LaneRoot <dir>] [-GateRoot <dir>] [-AutopilotRoot <dir>] [-ReferenceRoot <dir>] [-Model <id>] [-Label <label>] [-MaxOpenPrs <n>] [-DailyMergeCap <n>] [-PrintTimeoutMinutes <min>] [-HardKillMinutes <min>] [-CooldownHours <hrs>] [-ShortCooldownMinutes <min>] [-AgyPath <exe>] [-PromptPath <file>]
 # Scheduled worker tick for a Gemini 4 Hydrogen implementer lane. Per-lane single-instance via named mutex; coordinates issues across lanes via atomic claim locks and launches at most one detached agy session at a time per lane.
 
 param(
@@ -8,6 +8,7 @@ param(
   [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,15}$')][string]$LaneId = 'h1',
   [string]$LaneRoot = 'C:\tivano\dev-loop\hydrogen',
   [string]$GateRoot = 'C:\tivano\dev-loop\autopilot\gate',
+  [string]$AutopilotRoot = 'C:\tivano\dev-loop\autopilot',
   [string]$ReferenceRoot = 'C:\tivano\reference\tivano-v3.0.26',
   [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$Model = 'gemini-4-hydrogen-high',
   [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Label = 'nyx-auto',
@@ -1611,10 +1612,7 @@ try {
   Assert-CmdSafePath 'LaneDir' $script:LaneDir
 
   $script:GateRootPath = Get-AcceptancePath $GateRoot
-  $gateParentDir = Split-Path -Parent $script:GateRootPath
-  if (-not [string]::IsNullOrWhiteSpace($gateParentDir)) {
-    $script:AutopilotParkedPath = Join-Path $gateParentDir 'parked.json'
-  }
+  $script:AutopilotParkedPath = Join-Path (Get-AcceptancePath $AutopilotRoot) 'parked.json'
   $script:RepoPath = Join-Path $script:LaneDir 'repo'
   $script:WorktreeRoot = Join-Path $script:LaneDir 'wt'
   $script:StateDir = Join-Path $script:LaneDir 'state'
@@ -2001,6 +1999,12 @@ try {
 
   foreach ($phase in @('owned', 'unlocked')) {
     if (-not [string]::IsNullOrWhiteSpace($sessionKind)) { break }
+    if ($phase -eq 'unlocked' -and $ownedActivePrList.Count -ge $MaxOpenPrs) {
+      if ($unlockedActivePrList.Count -gt 0) {
+        Write-Log ('lane ' + $script:LaneId + ' at open PR cap (' + $ownedActivePrList.Count + '/' + $MaxOpenPrs + '); not adopting ' + $unlockedActivePrList.Count + ' unlocked PR(s)')
+      }
+      continue
+    }
     $prCandidates = if ($phase -eq 'owned') { $ownedActivePrList } else { $unlockedActivePrList }
     foreach ($hpr in $prCandidates) {
       $gateSummary = Get-LatestPrGateSummary -PrNumber $hpr.number
