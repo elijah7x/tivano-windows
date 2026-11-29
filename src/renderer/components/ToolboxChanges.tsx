@@ -4,8 +4,8 @@
 // changes panel carries inline Commit, Push and Create pull request actions
 // gated on the LIVE Git snapshot. Nothing fires on its own: every action is
 // an explicit click, and every disabled state names its reason. Commit and
-// push reuse the F13 GitService seams; the pull request opens the forge's
-// own page for the pushed branch (no token is read).
+// push reuse the F13 GitService seams; the pull request pushes first and
+// then uses the forge CLI (no token is read by the app).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GitPullRequestResult, GitPushResult, GitSnapshot } from "../../shared/types";
@@ -153,10 +153,24 @@ export function ToolboxChanges(props: {
   const [sheet, setSheet] = useState(false);
   const [note, setNote] = useState<ToolboxNote>(null);
   const gen = useRef(0);
+  const actionGen = useRef(0);
+  const lastRefreshKey = useRef(props.refreshKey);
+
+  const unavailable = (id: string): GitSnapshot => ({
+    projectId: id,
+    snapshotId: "",
+    capturedAt: 0,
+    kind: "unavailable",
+    entries: [],
+    limitations: [],
+    reason: "request-failed",
+  });
 
   useEffect(() => {
     const g = ++gen.current;
     setSnap(null);
+    setBusy(false);
+    setSheet(false);
     setNote(null);
     const off = api().onEvent((e) => {
       if (e.type === "git-snapshot" && e.snapshot.projectId === projectId && g === gen.current)
@@ -166,12 +180,15 @@ export function ToolboxChanges(props: {
       .then((s) => {
         if (g === gen.current) setSnap((cur) => cur ?? (s as GitSnapshot));
       })
-      .catch(() => {});
+      .catch(() => {
+        if (g === gen.current) setSnap((cur) => cur ?? unavailable(projectId));
+      });
     return () => {
       off();
       gen.current++;
+      actionGen.current++;
     };
-  }, [projectId, props.refreshKey]);
+  }, [projectId]);
 
   const refresh = useCallback((): void => {
     const g = gen.current;
@@ -179,16 +196,26 @@ export function ToolboxChanges(props: {
       .then((s) => {
         if (g === gen.current) setSnap(s as GitSnapshot);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (g === gen.current) setSnap(unavailable(projectId));
+      });
   }, [projectId]);
+
+  useEffect(() => {
+    if (lastRefreshKey.current === props.refreshKey) return;
+    lastRefreshKey.current = props.refreshKey;
+    refresh();
+  }, [props.refreshKey, refresh]);
 
   const push = (): void => {
     const g = gen.current;
+    const action = ++actionGen.current;
+    const current = (): boolean => g === gen.current && action === actionGen.current;
     setBusy(true);
     setNote(null);
     callApi("git:push", { projectId })
       .then((r) => {
-        if (g !== gen.current) return;
+        if (!current()) return;
         const res = r as GitPushResult;
         if (res.kind === "pushed") {
           setNote({ kind: "ok", text: t("Pushed") });
@@ -196,51 +223,50 @@ export function ToolboxChanges(props: {
         } else setNote({ kind: "err", text: `${t("Push failed")}: ${res.reason}` });
       })
       .catch((e) => {
-        if (g === gen.current)
+        if (current())
           setNote({
             kind: "err",
             text: `${t("Push failed")}: ${e instanceof Error ? e.message : String(e)}`,
           });
       })
       .finally(() => {
-        if (g === gen.current) setBusy(false);
+        if (current()) setBusy(false);
       });
   };
 
   const openPullRequest = (): void => {
     const g = gen.current;
+    const action = ++actionGen.current;
+    const current = (): boolean => g === gen.current && action === actionGen.current;
     setBusy(true);
     setNote(null);
     void (async () => {
       try {
         const pushed = (await callApi("git:push", { projectId })) as GitPushResult;
+        if (!current()) return;
         if (pushed.kind !== "pushed") {
-          if (g === gen.current) setNote({ kind: "err", text: t("Push failed") + ": " + pushed.reason });
+          setNote({ kind: "err", text: t("Push failed") + ": " + pushed.reason });
           return;
         }
-        const created = (await callApi("git:create-pull-request", {
-          projectId,
-          title: "Update",
-          body: "Opened from Tivano.",
-        })) as GitPullRequestResult;
-        if (g !== gen.current) return;
+        const created = (await callApi("git:create-pull-request", { projectId })) as GitPullRequestResult;
+        if (!current()) return;
         if (created.kind !== "created") {
           setNote({ kind: "err", text: t("Couldn't create the pull request") + ": " + created.reason });
           return;
         }
         if (created.url) {
           await callApi("links:open-external", { url: created.url });
-          if (g === gen.current) setNote({ kind: "ok", text: t("Opened the pull request page") });
-        } else if (g === gen.current) setNote({ kind: "ok", text: t("Pull request created") });
-        refresh();
+          if (current()) setNote({ kind: "ok", text: t("Opened the pull request page") });
+        } else if (current()) setNote({ kind: "ok", text: t("Pull request created") });
+        if (current()) refresh();
       } catch (e) {
-        if (g === gen.current)
+        if (current())
           setNote({
             kind: "err",
             text: t("Couldn't create the pull request") + ": " + (e instanceof Error ? e.message : String(e)),
           });
       } finally {
-        if (g === gen.current) setBusy(false);
+        if (current()) setBusy(false);
       }
     })();
   };

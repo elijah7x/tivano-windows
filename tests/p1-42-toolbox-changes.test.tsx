@@ -19,7 +19,7 @@ import {
 import { ToolboxPanel } from "../src/renderer/components/ToolboxPanel";
 import { translate } from "../src/renderer/i18n";
 import { LanguageContext } from "../src/renderer/locale";
-import { parseForgeRemote, pullRequestUrl } from "../src/shared/pullRequestUrl";
+import { parseForgeRemote } from "../src/shared/pullRequestUrl";
 import type { GitSnapshot } from "../src/shared/types";
 
 const REMOTE = "https://github.com/example-org/sample-repo.git";
@@ -66,22 +66,25 @@ describe("P1-42 pull-request URL from the origin remote", () => {
   });
 
   it("drops credentials embedded in the remote", () => {
-    const url = pullRequestUrl("https://user:synthetic-token@github.com/example-org/sample-repo.git", "main");
-    expect(url).toBe("https://github.com/example-org/sample-repo/compare/main?expand=1");
-    expect(url).not.toContain("synthetic-token");
-    expect(url).not.toContain("user");
+    const remote = parseForgeRemote("https://user:synthetic-token@github.com/example-org/sample-repo.git");
+    expect(remote).toEqual({
+      forge: "github",
+      origin: "https://github.com",
+      repoPath: "example-org/sample-repo",
+    });
+    expect(JSON.stringify(remote)).not.toContain("synthetic-token");
+    expect(JSON.stringify(remote)).not.toContain("user");
   });
 
-  it("builds GitHub compare and GitLab merge-request pages with encoded branches", () => {
-    expect(pullRequestUrl(REMOTE, "feature/a b#1")).toBe(
-      "https://github.com/example-org/sample-repo/compare/feature/a%20b%231?expand=1",
-    );
-    expect(pullRequestUrl("git@gitlab.com:group/sub/sample.git", "feat/x")).toBe(
-      "https://gitlab.com/group/sub/sample/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat%2Fx",
-    );
+  it("parses nested GitLab repository paths", () => {
+    expect(parseForgeRemote("git@gitlab.com:group/sub/sample.git")).toEqual({
+      forge: "gitlab",
+      origin: "https://gitlab.com",
+      repoPath: "group/sub/sample",
+    });
   });
 
-  it("refuses local paths, file URLs, unknown hosts and missing branches", () => {
+  it("refuses local paths, file URLs, unknown hosts and malformed repository paths", () => {
     for (const r of [
       "C:\\synthetic\\repos\\sample",
       "/synthetic/repos/sample.git",
@@ -92,11 +95,9 @@ describe("P1-42 pull-request URL from the origin remote", () => {
       "https://github.com/a/../b",
       "",
     ]) {
-      expect(pullRequestUrl(r, "main"), r).toBeUndefined();
+      expect(parseForgeRemote(r), r).toBeUndefined();
     }
     expect(parseForgeRemote("https://github.com/example-org/%zz.git")).toBeUndefined();
-    expect(pullRequestUrl(REMOTE, null)).toBeUndefined();
-    expect(pullRequestUrl(REMOTE, "  ")).toBeUndefined();
   });
 });
 
@@ -180,7 +181,7 @@ describe("P1-42 inline action row", () => {
     expect(html).not.toContain('title="请先推送此分支"');
   });
 
-  it("fires an action only through its click and hands the compare URL to the PR action", () => {
+  it("fires an action only through its click", () => {
     const calls: string[] = [];
     const tree = ToolboxGitActions({
       t: en,
@@ -294,6 +295,26 @@ function buttonByText(doc: Document, root: Element, text: string): Element {
 }
 
 describe("P1-42 live Toolbox changes section", () => {
+  it("turns a rejected refresh into the unavailable state instead of loading forever", async () => {
+    const doc = mountDom(async (channel) => {
+      if (channel === "git:refresh") throw new Error("synthetic: refresh denied");
+      throw new Error(`unexpected IPC channel: ${channel}`);
+    });
+    const container = doc.createElement("div");
+    stubEvents(container);
+    doc.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(createElement(ToolboxChanges, { projectId: "prj-1" }));
+    });
+    const html = container.toString();
+    expect(html).toContain("Git is not available for this project");
+    expect(html).not.toContain("Loading");
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it("hydrates the snapshot without firing any action, then pushes and opens the PR page on click", async () => {
     const calls: { channel: string; payload: unknown }[] = [];
     let current = snap({}, { ahead: 1 });

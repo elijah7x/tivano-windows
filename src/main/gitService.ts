@@ -1059,11 +1059,7 @@ export class GitService {
    *  checkout origin. This is deliberately a fixed gh/glab/tea argv rather
    *  than a browser compare URL: the CLI owns authentication, creation and
    *  duplicate detection, while the app never reads a credential. */
-  async createPullRequest(
-    projectId: string,
-    title: string,
-    body: string,
-  ): Promise<GitPullRequestResult> {
+  async createPullRequest(projectId: string): Promise<GitPullRequestResult> {
     const fail = (r: string): GitPullRequestResult => ({ kind: "unavailable", reason: r });
     this.project(projectId);
     if (this.unavailableReason) return fail(this.unavailableReason);
@@ -1082,6 +1078,23 @@ export class GitService {
       if (remote.code !== 0 || remote.overflowed) return fail("no-origin-remote");
       const remoteUrl = remote.stdout.trim();
       if (!remoteUrl) return fail("no-origin-remote");
+
+      // macOS v3.0.26 parity: the request text comes from the checkout's
+      // last commit, with the frozen fallbacks when it is unavailable or
+      // blank. The renderer never supplies either string.
+      let title = "Update";
+      let body = "Opened from Tivano.";
+      const message = await this.awaitOp(
+        op,
+        this.runOp(op, ["log", "-1", "--format=%B"], { cwd: grant.directory }),
+      );
+      if (!message.timedOut && !message.cancelled && !message.executorFailed && message.code === 0 && !message.overflowed) {
+        const lines = message.stdout.replace(/\r\n/g, "\n").split("\n");
+        const subject = (lines[0] ?? "").trim();
+        const rest = lines.slice(1).join("\n").trim();
+        if (subject) title = subject;
+        if (rest) body = rest;
+      }
 
       const command = pullRequestCreateCommand(remoteUrl, title, body);
       const env = this.deps.forgeEnv?.() ?? forgeUserChildEnv(process.env.PATH ?? "");

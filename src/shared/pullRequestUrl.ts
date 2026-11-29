@@ -1,10 +1,9 @@
 // Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P1-42 inline pull-request action (v3.0.26 Git.swift / GitHubAPI.swift
-// seam): turn the checkout's origin remote plus the pushed branch into the
-// forge's own "open a pull request" web page. No token is read and no API
-// is called; the user finishes the request in their signed-in browser.
-// Credentials embedded in a remote URL are always dropped.
+// P1-42 inline pull-request action: parse the checkout's origin remote
+// just far enough for forge-cli integration to recognize GitHub/GitLab
+// repository coordinates. No token is read and no API is called;
+// credentials embedded in a remote URL are always dropped.
 
 export type PullRequestForge = "github" | "gitlab";
 
@@ -62,21 +61,4 @@ export function parseForgeRemote(remoteUrl: string | undefined): ForgeRemote | u
   if (parts.length < 2 || parts.some((s) => s === "." || s === "..")) return undefined;
   if (forge === "github" && parts.length !== 2) return undefined;
   return { forge, origin: `https://${host.toLowerCase()}`, repoPath: parts.join("/") };
-}
-
-const encodePath = (s: string): string => s.split("/").map(encodeURIComponent).join("/");
-
-/** The forge page that starts a pull/merge request from `branch`, or
- *  undefined when the remote is not a supported forge or the branch is
- *  missing. The default branch is left for the forge to choose. */
-export function pullRequestUrl(
-  remoteUrl: string | undefined,
-  branch: string | null | undefined,
-): string | undefined {
-  const remote = parseForgeRemote(remoteUrl);
-  if (!remote || !branch || !branch.trim()) return undefined;
-  const repo = encodePath(remote.repoPath);
-  if (remote.forge === "github")
-    return `${remote.origin}/${repo}/compare/${encodePath(branch)}?expand=1`;
-  return `${remote.origin}/${repo}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}`;
 }
