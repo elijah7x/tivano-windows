@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import * as openIn from "./openIn";
 import { requestValidators, EVENT_CHANNEL, type AppEvent, type RequestChannel } from "../shared/ipc";
 import { recordExternalOpen, type ExternalOpenRecord } from "./externalOpen";
+import { ArtifactsService } from "./artifactsService";
 import { ValidationError } from "../shared/validate";
 import { EngineError, type Engine } from "./engine";
 import type {
@@ -44,6 +45,8 @@ export interface IpcOptions {
     expand: (text: string) => void;
     isVisible: () => boolean;
   };
+  /** Optional hook to kick deferred post-window startup services early if IPC arrives first. */
+  ensurePostWindowServices?: () => void;
   /** F33 local control — absent only in builds without the slice. */
   localControl?: import("./localControl").LocalControlService;
   /** P2-25 Remote MCP — absent only in builds without the slice. */
@@ -155,8 +158,14 @@ export function registerIpc(opts: IpcOptions): () => void {
     return true;
   };
 
-  handle("state:get", () => engine.snapshot());
-  handle("app:info", () => engine.info);
+  handle("state:get", async () => {
+    await engine.whenReady();
+    return engine.snapshot();
+  });
+  handle("app:info", async () => {
+    await engine.whenReady();
+    return engine.info;
+  });
   handle("projects:create", (p) => {
     const project = engine.createProject(p.name);
     // Workspace binding failure must not leave a silently misbound project —
@@ -268,6 +277,29 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("downloads:reveal", async () => {
     if (!opts.downloads) throw new Error("downloads are not available in this build");
     return opts.downloads.reveal();
+  });
+  const artifacts = new ArtifactsService();
+  const artifactPath = (threadId: string, id: string): string => {
+    const path = artifacts.resolve(threadId, id);
+    if (path === null) throw new EngineError("this output is no longer available");
+    return path;
+  };
+  handle("artifacts:list", (p) =>
+    artifacts.list(p.threadId, {
+      directory: engine.threadExecutionDirectory(p.threadId),
+      messages: engine.threadMessages(p.threadId),
+      turns: engine.listCheckpoints(p.threadId),
+    }),
+  );
+  handle("artifacts:open", async (p) => {
+    const path = artifactPath(p.threadId, p.id);
+    if (openLogged({ action: "openPath", target: path })) return;
+    const err = await shell.openPath(path);
+    if (err) throw new EngineError(err);
+  });
+  handle("artifacts:reveal", (p) => {
+    const path = artifactPath(p.threadId, p.id);
+    if (!openLogged({ action: "showItemInFolder", target: path })) shell.showItemInFolder(path);
   });
   handle("threads:reorder", (p) => ({ moved: engine.moveThread(p.id, p.targetId, p.placeAfter) }));
   handle("threads:move-affiliation", (p) => {
@@ -383,6 +415,9 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("threads:predict-next", (p) => engine.predictNextPrompt(p.threadId, p.turnId));
   handle("hydra:stop", (p) => engine.stopHydraHead(p.threadId));
   handle("hydra:continue", (p) => engine.continueHydraHead(p.threadId));
+  handle("hydra:confirm-casting", (p) =>
+    engine.confirmChimeraCasting(p.threadId, p.picks),
+  );
   handle("threads:set-hydra", (p) => engine.setThreadHydra(p.threadId, p.enabled));
   handle("threads:set-subagent-mode", (p) =>
     engine.setSubagentMode(p.threadId, p.mode),
@@ -398,6 +433,7 @@ export function registerIpc(opts: IpcOptions): () => void {
   // in-flight bind/stop so the response always reflects the settled
   // socket/pipe state — never an optimistic flag.
   handle("control:status", async () => {
+    opts.ensurePostWindowServices?.();
     await opts.localControl?.whenSettled();
     if (opts.localControl) return opts.localControl.status();
     const s = engine.snapshot().settings;
@@ -408,6 +444,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     };
   });
   handle("control:retry", async () => {
+    opts.ensurePostWindowServices?.();
     await opts.localControl?.refreshListening();
     if (opts.localControl) return opts.localControl.status();
     const s = engine.snapshot().settings;
@@ -417,11 +454,30 @@ export function registerIpc(opts: IpcOptions): () => void {
       failure: null,
     };
   });
-  handle("remoteMcp:status", () => opts.remoteMcp?.status() ?? null);
-  handle("remoteMcp:retry", async () => (await opts.remoteMcp?.retry()) ?? null);
-  handle("remoteMcp:decide", (p) => opts.remoteMcp?.decide(p.id, p.decision) ?? null);
-  handle("remoteMcp:revoke", (p) => opts.remoteMcp?.revoke(p.id) ?? null);
-  handle("remoteMcp:revoke-all", () => opts.remoteMcp?.revokeAll() ?? null);
+  handle("remoteMcp:status", async () => {
+    opts.ensurePostWindowServices?.();
+    await opts.remoteMcp?.whenSettled();
+    return opts.remoteMcp?.status() ?? null;
+  });
+  handle("remoteMcp:retry", async () => {
+    opts.ensurePostWindowServices?.();
+    return (await opts.remoteMcp?.retry()) ?? null;
+  });
+  handle("remoteMcp:decide", async (p) => {
+    opts.ensurePostWindowServices?.();
+    await opts.remoteMcp?.whenSettled();
+    return opts.remoteMcp?.decide(p.id, p.decision) ?? null;
+  });
+  handle("remoteMcp:revoke", async (p) => {
+    opts.ensurePostWindowServices?.();
+    await opts.remoteMcp?.whenSettled();
+    return opts.remoteMcp?.revoke(p.id) ?? null;
+  });
+  handle("remoteMcp:revoke-all", async () => {
+    opts.ensurePostWindowServices?.();
+    await opts.remoteMcp?.whenSettled();
+    return opts.remoteMcp?.revokeAll() ?? null;
+  });
   // F33 frozen CLIInstallationSettings — install/uninstall on request
   // only; never enables local control; conflict refuses rather than
   // replacing a foreign command. The receipt lands in settings.
