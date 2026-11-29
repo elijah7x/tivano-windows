@@ -653,6 +653,26 @@ export class ProjectRuntimePaths {
     return this.dataRoot !== undefined;
   }
 
+  /**
+   * Existing app-owned task workspace for a standalone thread, without
+   * creating it. Read-only consumers (for example artifact listing) use
+   * this so opening a panel never mutates the library or follows a symlink.
+   */
+  taskWorkspaceIfExists(ownerThreadId: string): string | null {
+    try {
+      const id = this.validateTaskWorkspaceId(ownerThreadId);
+      const basePhys = this.resolveTaskWorkspacesBase(false);
+      const dir = join(basePhys, id);
+      const st = lstatSync(dir);
+      if (st.isSymbolicLink() || !st.isDirectory()) return null;
+      const dirPhys = stripNsPrefix(realpathSync(dir));
+      if (!sameDirectoryPath(dirPhys, dir) || !isInsideRoot(basePhys, dirPhys)) return null;
+      return dirPhys;
+    } catch {
+      return null;
+    }
+  }
+
   private validateTaskWorkspaceId(ownerThreadId: string): string {
     if (
       typeof ownerThreadId !== "string" ||
