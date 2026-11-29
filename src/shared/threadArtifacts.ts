@@ -58,11 +58,41 @@ const REMOTE_PREFIXES = [
 
 const MARKDOWN_LINK = /\]\(\s*(?:<([^>\n]+)>|([^)\s\n]+))/g;
 const BACKTICK = /`([^`\n]+)`/g;
-const STOP = "\\s<>()\\[\\]{}\"'`,;!?*，。、；：！？（）【】《》「」『』“”‘’";
-const PLAIN_PATH = new RegExp(
-  `(?:file:\\/\\/+|[\\/]{2}|~[\\/]?|\\.{1,2}[\\/]?|[A-Za-z]:[\\/]?|[\\/])?(?:[^${STOP}\\/\\\\]+[\\/\\\\])*[^${STOP}\\/\\\\]+\\.[A-Za-z0-9]{2,11}(?::\\d+(?::\\d+)?)?`,
-  "g",
-);
+const TOKEN_BREAK = /[\s<>()\[\]{}"'`,;!?*，。、；：！？（）【】《》「」『』“”‘’]/;
+
+/** Bare prose tokens in one pass — no unanchored path regex can retry a
+ *  slash-heavy non-match at every offset. */
+function barePathTokens(src: string): string[] {
+  const out: string[] = [];
+  let start = -1;
+  const flush = (end: number) => {
+    if (start < 0) return;
+    const token = src.slice(start, end).replace(/[.:]+$/, "");
+    start = -1;
+    if (token) out.push(token);
+  };
+  for (let i = 0; i < src.length; i++) {
+    if (TOKEN_BREAK.test(src[i]!)) flush(i);
+    else if (start < 0) start = i;
+  }
+  flush(src.length);
+  return out;
+}
+
+/** Percent-encoding must not smuggle a drive absolute path past the
+ *  pre-filesystem rejection checks. A plain `C:/…` URL or path remains a
+ *  local candidate; only an encoded drive prefix is refused. */
+function hasEncodedDriveColon(raw: string): boolean {
+  const s = raw.startsWith("/") ? raw.slice(1) : raw;
+  if (/^[A-Za-z]:[\\/]/.test(s)) return false;
+  if (/^[A-Za-z]%3A/i.test(s)) return true;
+  try {
+    const decoded = decodeURIComponent(s);
+    return decoded !== s && /^[A-Za-z]:[\\/]/.test(decoded);
+  } catch {
+    return false;
+  }
+}
 
 function stripLineColumn(path: string): string {
   let out = path;
@@ -88,6 +118,7 @@ export function cleanArtifactPath(raw: string): string | null {
     // file:///C:/x → C:/x ; file:///home/x → /home/x. A file URL with a
     // host is remote input, not a local path the main process may stat.
     if (/^[\\/]{2}/.test(s) || !s.startsWith("/")) return null;
+    if (hasEncodedDriveColon(s)) return null;
     const hash = s.indexOf("#");
     if (hash >= 0) s = s.slice(0, hash);
     const query = s.indexOf("?");
@@ -102,6 +133,7 @@ export function cleanArtifactPath(raw: string): string | null {
   } else {
     if (s.includes("://")) return null;
     if (REMOTE_PREFIXES.some((p) => lower.startsWith(p))) return null;
+    if (hasEncodedDriveColon(s)) return null;
     const hash = s.indexOf("#");
     if (hash >= 0) s = s.slice(0, hash);
     const query = s.indexOf("?");
@@ -143,8 +175,8 @@ export function extractArtifactPaths(text: string): string[] {
     const c = m[1]!.trim();
     if (artifactKind(c)) out.push(c);
   }
-  for (const m of src.matchAll(PLAIN_PATH)) {
-    if (artifactKind(m[0])) out.push(m[0]);
+  for (const token of barePathTokens(src)) {
+    if (artifactKind(token)) out.push(token);
   }
   return [...new Set(out)];
 }
@@ -154,12 +186,32 @@ export interface ArtifactSourceMessage {
   content: string;
   turnId?: string | undefined;
   kind?: string | undefined;
-  tool?: { kind: string; title?: string | undefined } | undefined;
+  tool?: {
+    kind: string;
+    title?: string | undefined;
+    detail?: string | undefined;
+    paths?: readonly string[] | undefined;
+  } | undefined;
 }
 
 export interface ArtifactCandidate {
   raw: string;
   turnIndex?: number;
+}
+
+/** Paths persisted in a fileChange row's detail (`+add −del  path` when a
+ *  diff was available, otherwise the bare path). Detail is display text, so
+ *  only the adapter's own summary shape is unpacked here. */
+function editDetailPaths(detail: string): string[] {
+  const out: string[] = [];
+  for (const line of detail.split(/\r?\n/)) {
+    let text = line.trim();
+    if (!text) continue;
+    const summary = /^\+\d+\s+−\d+\s\s(.+)$/.exec(text);
+    if (summary) text = summary[1]!.trim();
+    if (text) out.push(text);
+  }
+  return out;
 }
 
 /** Newest-first candidate list (frozen collect order): each message from the
@@ -191,8 +243,10 @@ export function collectArtifactCandidates(input: {
     const m = input.messages[i]!;
     if (m.role === "assistant" || (m.role === "system" && m.kind === "plan")) {
       for (const c of extractArtifactPaths(m.content)) push(c, m.turnId);
-    } else if (m.role === "system" && m.kind === "tool" && m.tool?.kind === "edit" && m.tool.title) {
-      push(m.tool.title, m.turnId);
+    } else if (m.role === "system" && m.kind === "tool" && m.tool?.kind === "edit") {
+      if (m.tool.title) push(m.tool.title, m.turnId);
+      const edits = m.tool.paths ?? (m.tool.detail ? editDetailPaths(m.tool.detail) : []);
+      for (let j = edits.length - 1; j >= 0; j--) push(edits[j]!, m.turnId);
     }
     touched(m.turnId);
   }
@@ -219,7 +273,7 @@ function resolveCandidate(raw: string, opts: ResolveOptions): string | null {
   if (cleaned === "~" || cleaned.startsWith("~/") || cleaned.startsWith("~\\")) {
     if (!opts.home) return null;
     abs = p.join(opts.home, cleaned.slice(1));
-  } else if (p.isAbsolute(cleaned) && !(p === p.win32 && /^[\\/](?![\\/])/.test(cleaned))) {
+  } else if (p.isAbsolute(cleaned) && !(p.sep === "\\" && /^[\\/](?![\\/])/.test(cleaned))) {
     abs = cleaned;
   } else if (opts.workingDirectory) {
     abs = p.join(opts.workingDirectory, cleaned);

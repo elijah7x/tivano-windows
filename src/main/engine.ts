@@ -3570,6 +3570,31 @@ export class Engine {
   }
 
   /**
+   * Frozen executionDirectory(for:) for read-only artifact collection. In
+   * addition to threadDirectory's project/worktree rules, a standalone task
+   * resolves its app-owned task workspace (or the nearest standalone
+   * parent's), never creating it and never falling back to another root.
+   */
+  threadExecutionDirectory(threadId: string): string | null {
+    let cur = this.mustThread(threadId);
+    const visited = new Set<string>([cur.id]);
+    for (;;) {
+      const direct = this.threadDirectory(cur.id);
+      if (direct !== null) return direct;
+      if (cur.projectId) return null;
+      if (!cur.parentThreadId) {
+        if (!this.paths?.hasTaskWorkspaceRoot()) return null;
+        return this.paths.taskWorkspaceIfExists(cur.id);
+      }
+      if (visited.has(cur.parentThreadId)) throw new EngineError("This task's parent is unavailable.");
+      visited.add(cur.parentThreadId);
+      const parent = this.store.state.threads.find((t) => t.id === cur.parentThreadId);
+      if (!parent) throw new EngineError("This task's parent is unavailable.");
+      cur = parent;
+    }
+  }
+
+  /**
    * F15 sidebar reveal: the project row's bound directory, or the
    * worktree-bound thread's own worktree directory (frozen condition —
    * only shown when the thread HAS a recorded worktree). Both report
@@ -4551,6 +4576,7 @@ export class Engine {
       ...(a.titleKey !== undefined ? { titleKey: a.titleKey.slice(0, 120) } : {}),
       ...(a.titleParams ? { titleParams: a.titleParams.slice(0, 8) } : {}),
       ...(a.detail ? { detail: a.detail.slice(0, 32 * 1024) } : {}),
+      ...(a.paths ? { paths: a.paths.slice(0, 64).map((p) => p.slice(0, 500)) } : {}),
       state,
     };
     let msg = thread.messages.find((m) => m.id === id);

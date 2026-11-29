@@ -565,6 +565,8 @@ export interface ToolNote {
   titleParams?: (string | number)[];
   /** Bounded output tail / change summary. */
   detail?: string;
+  /** Structured fileChange paths, workspace-relative when known. */
+  paths?: string[];
   state: "running" | "completed" | "failed" | "declined";
 }
 

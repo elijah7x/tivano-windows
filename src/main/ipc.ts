@@ -282,7 +282,7 @@ export function registerIpc(opts: IpcOptions): () => void {
   };
   handle("artifacts:list", (p) =>
     artifacts.list(p.threadId, {
-      directory: engine.threadDirectory(p.threadId),
+      directory: engine.threadExecutionDirectory(p.threadId),
       messages: engine.threadMessages(p.threadId),
       turns: engine.listCheckpoints(p.threadId),
     }),

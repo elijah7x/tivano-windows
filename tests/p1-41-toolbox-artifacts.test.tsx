@@ -40,7 +40,7 @@ describe("P1-41 artifact classification", () => {
 
   it("cleans file URLs, fragments and line suffixes", () => {
     expect(cleanArtifactPath("file:///C:/work/out%20put.pdf")).toBe("C:/work/out put.pdf");
-    expect(cleanArtifactPath("file:///C%3A/work/out.pdf")).toBe("C:/work/out.pdf");
+    expect(cleanArtifactPath("file:///C%3A/work/out.pdf")).toBeNull();
     expect(cleanArtifactPath("file:///srv/work/a.png")).toBe("/srv/work/a.png");
     expect(cleanArtifactPath("<docs/a.md#intro>")).toBe("docs/a.md");
     expect(cleanArtifactPath("docs/a.md:12:4")).toBe("docs/a.md");
@@ -72,7 +72,13 @@ describe("P1-41 artifact capture order", () => {
       { role: "user", content: "make old.md", turnId: "t1" },
       { role: "assistant", content: "Created `old.md`.", turnId: "t1" },
       { role: "user", content: "and more", turnId: "t2" },
-      { role: "system", kind: "tool", content: "", turnId: "t2", tool: { kind: "edit", title: "site/index.html" } },
+      {
+        role: "system",
+        kind: "tool",
+        content: "",
+        turnId: "t2",
+        tool: { kind: "edit", paths: ["site/index.html", "out/report.pdf"] },
+      },
       { role: "system", kind: "tool", content: "", turnId: "t2", tool: { kind: "command", title: "ls shot.png" } },
       { role: "system", kind: "plan", content: "1. write plan.md", turnId: "t2" },
     ];
@@ -81,8 +87,23 @@ describe("P1-41 artifact capture order", () => {
       ["t9", ["orphan.csv"]],
     ]);
     const raws = collectArtifactCandidates({ messages, touchedByTurn: touched });
-    expect(raws.map((c) => c.raw)).toEqual(["plan.md", "notes.txt", "site/index.html", "old.md", "orphan.csv"]);
-    expect(raws.map((c) => c.turnIndex)).toEqual([1, 1, 1, 0, 2]);
+    expect(raws.map((c) => c.raw)).toEqual(["plan.md", "notes.txt", "out/report.pdf", "site/index.html", "old.md", "orphan.csv"]);
+    expect(raws.map((c) => c.turnIndex)).toEqual([1, 1, 1, 1, 0, 2]);
+  });
+
+  it("reads legacy multi-file edit detail when structured paths are absent", () => {
+    const messages: ArtifactSourceMessage[] = [
+      {
+        role: "system",
+        kind: "tool",
+        content: "",
+        turnId: "t3",
+        tool: { kind: "edit", detail: "+4 −1  out/report.pdf\n+2 −0  site/index.html" },
+      },
+    ];
+    expect(
+      collectArtifactCandidates({ messages, touchedByTurn: new Map() }).map((c) => c.raw),
+    ).toEqual(["site/index.html", "out/report.pdf"]);
   });
 });
 
@@ -153,6 +174,9 @@ describe("P1-41 artifact resolution (win32)", () => {
     expect(cleanArtifactPath("file:////server/share/report.pdf")).toBeNull();
     expect(cleanArtifactPath("file:///%2fserver/share/report.pdf")).toBeNull();
     expect(cleanArtifactPath("file:///\\server\\share\\report.pdf")).toBeNull();
+    expect(cleanArtifactPath("file:///C%3A/work/report.pdf")).toBeNull();
+    expect(cleanArtifactPath("file:///%43%3A/work/report.pdf")).toBeNull();
+    expect(cleanArtifactPath("C%3A/work/report.pdf")).toBeNull();
     let checks = 0;
     const items = resolveArtifacts(
       [
@@ -165,6 +189,9 @@ describe("P1-41 artifact resolution (win32)", () => {
         { raw: "file:///%2fserver/share/report.pdf" },
         { raw: "file:///\\server\\share\\report.pdf" },
         { raw: "%5C%5Cserver%5Cshare%5Creport.pdf" },
+        { raw: "file:///C%3A/work/report.pdf" },
+        { raw: "file:///%43%3A/work/report.pdf" },
+        { raw: "C%3A/work/report.pdf" },
       ],
       {
         pathApi: win32,
