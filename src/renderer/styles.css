@@ -3625,7 +3625,6 @@ select.runtime-mode:disabled {
   flex-direction: column;
   gap: 6px;
   padding: 8px 14px 10px;
-  border-top: 1px solid var(--border);
 }
 .toolbox-git-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .toolbox-git-btn { height: 28px; padding: 0 10px; border-radius: 8px; }
@@ -6974,6 +6973,8 @@ html[data-paused="1"] .welcome-strip-chev {
 }
 .toolbox-git-status {
   display: flex;
+  padding: 8px 14px 0;
+  border-top: 1px solid var(--border);
   justify-content: space-between;
   gap: 10px;
   font-size: calc(12px + var(--fs-ui-off));
@@ -7007,7 +7008,9 @@ html[data-paused="1"] .welcome-strip-chev {
   resize: vertical;
   min-height: 70px;
 }
+.toolbox-git-missing { border-top: 1px solid var(--border); }
 .commit-generate-off {
   font-size: calc(11px + var(--fs-ui-off));
   color: var(--text-2);
 }
+.toolbox-commit-inline { padding: 0 14px 10px; }
