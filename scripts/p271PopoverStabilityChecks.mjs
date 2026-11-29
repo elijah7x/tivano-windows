@@ -8,7 +8,6 @@
 export async function runP271PopoverStabilityChecks({
   launch: launchApp,
   instances,
-  snap,
   codexFixture,
   workspaceRoot,
   check,
@@ -64,6 +63,8 @@ export async function runP271PopoverStabilityChecks({
         language: "en",
         hydraEnabled: true,
         hydraPairs: pairs,
+        modelSections: [],
+        modelList: [],
       });
       const ids = [];
       for (let i = 1; i <= 14; i++) {

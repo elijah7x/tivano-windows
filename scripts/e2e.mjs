@@ -2216,7 +2216,6 @@ try {
   await runP271PopoverStabilityChecks({
     launch,
     instances,
-    snap,
     codexFixture,
     workspaceRoot,
     check,

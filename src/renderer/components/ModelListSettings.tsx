@@ -6,7 +6,7 @@
 // models" (persistent provider list with selected-model counts, All
 // models entry, non-folding catalog card).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   CodexModelCatalog,
   CodexModelOption,
@@ -1390,31 +1390,29 @@ function EffortCard(props: {
   const efforts = orderedEfforts(opt?.efforts ?? []);
   const effort = props.pref?.effort;
   const fast = props.pref?.fastMode === true;
-  const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
-    open: true,
-    targetKey: `${props.pin.provider}/${props.pin.modelID}`,
-    initialAnchor: props.anchor ?? {
+  const fallbackAnchor = useMemo<AnchorRect>(
+    () => ({
       left: props.x,
       right: props.x,
       top: props.y,
       bottom: props.y,
       width: 0,
       height: 0,
-    },
+    }),
+    [props.x, props.y],
+  );
+  const initialAnchor = props.anchor ?? fallbackAnchor;
+  const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
+    open: true,
+    targetKey: `${props.pin.provider}/${props.pin.modelID}`,
+    initialAnchor,
     getAnchorRect: () => {
       const el = props.triggerEl;
       if (el && el.isConnected) {
         const r = el.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) return rectToAnchor(r);
       }
-      return props.anchor ?? {
-        left: props.x,
-        right: props.x,
-        top: props.y,
-        bottom: props.y,
-        width: 0,
-        height: 0,
-      };
+      return initialAnchor;
     },
     estimatedSize: { width: 300, height: 240 },
     preferredSide: "bottom",

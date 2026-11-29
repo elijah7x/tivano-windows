@@ -1160,7 +1160,7 @@ export function Sidebar(props: {
         createPortal(
         <div
           ref={threadMenuRef}
-          className={`row-menu${threadMenu.alignEnd ? " align-end" : ""}`}
+          className="row-menu"
           role="menu"
           style={anchoredPopoverStyle(threadMenuPos)}
         >

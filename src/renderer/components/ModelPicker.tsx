@@ -147,7 +147,6 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const popRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const lastTriggerRef = useRef<"model" | "effort">("model");
   const prevOpenExpandedRef = useRef(
     (props.initialOpen ?? false) &&
       (props.initialModelsExpanded ?? ((props.initialOpen ?? false) ? true : false)),
@@ -171,7 +170,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   };
 
   const focusTrigger = () =>
-    (lastTriggerRef.current === "effort" ? effortTriggerRef.current : triggerRef.current)?.focus();
+    (popTrigger === "effort" ? effortTriggerRef.current : triggerRef.current)?.focus();
 
   // First fetch on mount/thread switch; the dropdown ALSO refreshes on
   // open so "no session yet" self-heals once a turn binds one.
@@ -197,7 +196,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
     };
-  }, [popOpen]);
+  }, [popOpen, popTrigger]);
 
   const models: CodexModelOption[] =
     catalog?.state === "ready" ? catalog.models : EMPTY_MODELS;
@@ -1046,7 +1045,6 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         : t("Default (provider decides)");
 
   const openPopover = (expanded: boolean, source: "model" | "effort") => {
-    lastTriggerRef.current = source;
     const triggerEl = source === "effort" ? effortTriggerRef.current : triggerRef.current;
     setPopTrigger(source);
     setOpenAnchor(triggerEl ? rectToAnchor(triggerEl.getBoundingClientRect()) : null);

@@ -93,21 +93,20 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
   const optsRef = useRef(options);
   optsRef.current = options;
 
-  const [pos, setPos] = useState<AnchoredPopoverPosition | null>(null);
-
-  if (!options.open) {
-    if (stableRef.current !== null) stableRef.current = null;
-    if (targetKeyRef.current !== undefined) targetKeyRef.current = undefined;
-  } else if (options.targetKey !== targetKeyRef.current) {
-    stableRef.current = null;
-    targetKeyRef.current = options.targetKey;
-  }
+  const [posState, setPosState] = useState<{
+    targetKey: string | number | null | undefined;
+    position: AnchoredPopoverPosition;
+  } | null>(null);
 
   const syncPosition = useCallback((): void => {
     const cur = optsRef.current;
     if (!cur.open) return;
     const el = popRef.current;
     if (!el) return;
+    if (cur.targetKey !== targetKeyRef.current) {
+      stableRef.current = null;
+      targetKeyRef.current = cur.targetKey;
+    }
     const liveAnchor = cur.getAnchorRect?.();
     if (liveAnchor === null) {
       cur.onAnchorLost?.();
@@ -140,16 +139,24 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
     });
     if (nextState === stableRef.current) return;
     stableRef.current = nextState;
-    setPos((prev) =>
-      prev && samePopoverPosition(prev, nextState.position) ? prev : nextState.position,
+    const key = cur.targetKey;
+    setPosState((prev) =>
+      prev && prev.targetKey === key && samePopoverPosition(prev.position, nextState.position)
+        ? prev
+        : { targetKey: key, position: nextState.position },
     );
   }, []);
 
   useLayoutEffect(() => {
     if (!options.open) {
       stableRef.current = null;
-      setPos((prev) => (prev === null ? prev : null));
+      targetKeyRef.current = undefined;
+      setPosState((prev) => (prev === null ? prev : null));
       return;
+    }
+    if (options.targetKey !== targetKeyRef.current) {
+      stableRef.current = null;
+      targetKeyRef.current = options.targetKey;
     }
     syncPosition();
   }, [options.open, options.targetKey, options.layoutKey, options.initialAnchor, syncPosition]);
@@ -182,10 +189,13 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
     };
   }, [options.open, options.scrollContainer, syncPosition]);
 
+  const matchedPos =
+    posState !== null && posState.targetKey === options.targetKey ? posState.position : null;
+
   const activePos =
     !options.open
       ? null
-      : pos ??
+      : matchedPos ??
         (options.initialAnchor
           ? anchorPopover({
               anchor: options.initialAnchor,
