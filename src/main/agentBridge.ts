@@ -180,13 +180,18 @@ export class EphemeralAgentRunner {
     if (d.mode === "codex") {
       const rawModels = await this.codexCatalog(adapter);
       if (!rawModels || rawModels.length === 0) return { version: 1, models: [] };
-      const models: AgentModel[] = rawModels.map((m) => ({
-        id: encodeAgentModel(d.mode, m.id),
-        label: m.name || m.id,
-        providerName: d.label,
-        isDefault: m.isDefault === true,
-      }));
-      if (!models.some((m) => m.isDefault)) models[0]!.isDefault = true;
+      let seenDefault = false;
+      const models: AgentModel[] = rawModels.map((m) => {
+        const isDefault = m.isDefault === true && !seenDefault;
+        if (isDefault) seenDefault = true;
+        return {
+          id: encodeAgentModel(d.mode, m.id),
+          label: m.name || m.id,
+          providerName: d.label,
+          isDefault,
+        };
+      });
+      if (!seenDefault) models[0]!.isDefault = true;
       return { version: 1, models };
     }
     return {
@@ -245,8 +250,8 @@ export class EphemeralAgentRunner {
     if (adapter.isAvailable && !adapter.isAvailable()) {
       return err("model_unavailable", `${d.label} is unavailable.`);
     }
-    const reused = req.session ? this.entries.get(req.session) : undefined;
-    const requested = req.model ?? reused?.model;
+    const initialReused = req.session ? this.entries.get(req.session) : undefined;
+    const requested = req.model ?? initialReused?.model;
     if (requested !== undefined) {
       const dec = decodeAgentModel(requested);
       if (dec.provider !== d.mode) return err("model_unavailable", "Unknown provider.");
@@ -260,7 +265,9 @@ export class EphemeralAgentRunner {
       }
     }
     if (this.closed) return err("app_unavailable", "Tivano is unavailable.");
+    if (signal?.aborted) return;
     const model = requested ?? d.mode;
+    const reused = req.session ? this.entries.get(req.session) : undefined;
     let sessionId: string;
     if (reused && req.session && reused.model === model && reused.cwd === cwd) {
       if (reused.busy) return err("bad_request", "session_busy");
@@ -281,8 +288,10 @@ export class EphemeralAgentRunner {
     this.entries.set(sessionId, entry);
     emit({ type: "session", session: sessionId });
     if (signal?.aborted) {
-      this.entries.delete(sessionId);
-      adapter.endSession?.(sessionId);
+      if (this.entries.get(sessionId) === entry) {
+        this.entries.delete(sessionId);
+        adapter.endSession?.(sessionId);
+      }
       return;
     }
     await new Promise<void>((resolve) => {
@@ -319,8 +328,10 @@ export class EphemeralAgentRunner {
         entry.lastUsed = this.now();
         signal?.removeEventListener("abort", onAbort);
         if (!terminal || terminal.type === "error") {
-          if (this.entries.get(sessionId) === entry) this.entries.delete(sessionId);
-          adapter.endSession?.(sessionId);
+          if (this.entries.get(sessionId) === entry) {
+            this.entries.delete(sessionId);
+            adapter.endSession?.(sessionId);
+          }
         } else {
           this.evictIdleSessions(MAX_IDLE_SESSIONS);
         }
@@ -445,9 +456,11 @@ export class AgentBridgeService {
       server.once("close", () => resolve());
       server.on("error", (err) => {
         this.listening = false;
-        this.listenError = err instanceof Error ? err.message : String(err);
-        console.warn(`[agentBridge] listen error on ${this.endpoint}: ${this.listenError}`);
         if (this.server === server) this.server = undefined;
+        if (!this.disposed) {
+          this.listenError = err instanceof Error ? err.message : String(err);
+          console.warn(`[agentBridge] listen error on ${this.endpoint}: ${this.listenError}`);
+        }
         resolve();
       });
       server.listen(this.isPipe ? { path: this.endpoint, exclusive: true } : { path: this.endpoint }, () => {
@@ -505,7 +518,7 @@ export class AgentBridgeService {
 
   private send(conn: Socket, body: unknown): void {
     const payload = Buffer.from(JSON.stringify(body), "utf8");
-    if (payload.length > MAX_FRAME || conn.destroyed) return;
+    if (payload.length > MAX_FRAME || conn.destroyed || conn.writableEnded) return;
     const head = Buffer.alloc(4);
     head.writeUInt32BE(payload.length, 0);
     conn.write(Buffer.concat([head, payload]));
@@ -520,27 +533,41 @@ export class AgentBridgeService {
     const abort = new AbortController();
     let buf = Buffer.alloc(0);
     let stage: "hello" | "request" | "busy" = "hello";
+    let rejected = false;
+    const rejectFrame = (detail: string) => {
+      rejected = true;
+      buf = Buffer.alloc(0);
+      this.send(conn, { error: { code: "bad_request", detail } });
+      if (!conn.destroyed && !conn.writableEnded) conn.end();
+    };
     conn.on("data", (chunk: Buffer) => {
+      if (rejected) return;
       buf = Buffer.concat([buf, chunk]);
       while (buf.length >= 4) {
         const size = buf.readUInt32BE(0);
         if (size <= 0 || size > MAX_FRAME) {
-          this.send(conn, { error: { code: "bad_request", detail: size > MAX_FRAME ? "frame-too-large" : "invalid-frame" } });
-          return void conn.end();
+          return rejectFrame(size > MAX_FRAME ? "frame-too-large" : "invalid-frame");
         }
         if (buf.length < size + 4) return;
         const payload = buf.subarray(4, 4 + size);
         buf = buf.subarray(4 + size);
-        let msg: Record<string, unknown>;
+        let parsed: unknown;
         try {
-          msg = JSON.parse(payload.toString("utf8")) as Record<string, unknown>;
+          parsed = JSON.parse(payload.toString("utf8"));
         } catch {
-          return void conn.destroy();
+          return rejectFrame("invalid-frame");
         }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return rejectFrame("invalid-frame");
+        }
+        const msg = parsed as Record<string, unknown>;
         if (stage === "hello") {
           if (msg.version !== AGENT_PROTOCOL_VERSION || msg.edition !== this.edition) {
+            rejected = true;
+            buf = Buffer.alloc(0);
             this.send(conn, { error: { code: msg.version !== AGENT_PROTOCOL_VERSION ? "protocolMismatch" : "editionMismatch" } });
-            return void conn.end();
+            if (!conn.destroyed && !conn.writableEnded) conn.end();
+            return;
           }
           stage = "request";
           this.send(conn, {
@@ -571,22 +598,38 @@ export class AgentBridgeService {
 
   private async handle(conn: Socket, msg: Record<string, unknown>, signal: AbortSignal): Promise<void> {
     const id = typeof msg.id === "string" ? msg.id : undefined;
-    const cmd = (msg.command ?? {}) as { method?: unknown; params?: Record<string, unknown> };
-    const p = cmd.params ?? {};
-    if (msg.instance !== this.instance) {
-      this.send(conn, { id, error: { code: "instanceMismatch" } });
-    } else if (cmd.method === "agentModels") {
-      this.send(conn, { id, result: { agentModels: await this.runner.models() } });
-    } else if (cmd.method === "agentRun") {
-      const opt = (k: string) => (typeof p[k] === "string" ? (p[k] as string) : undefined);
-      await this.runner.run(
-        { cwd: opt("cwd") ?? "", prompt: opt("prompt") ?? "", model: opt("model"), session: opt("session") } as AgentRunRequest,
-        (e) => this.send(conn, { id, result: { agentEvent: { type: e.type, json: JSON.stringify(e) } } }),
-        signal,
-      );
-    } else {
-      this.send(conn, { id, error: { code: "invalidRequest", detail: "unknown-method" } });
+    const cmd = (msg.command && typeof msg.command === "object" && !Array.isArray(msg.command) ? msg.command : {}) as {
+      method?: unknown;
+      params?: unknown;
+    };
+    const p = (cmd.params && typeof cmd.params === "object" && !Array.isArray(cmd.params) ? cmd.params : {}) as Record<string, unknown>;
+    try {
+      if (msg.instance !== this.instance) {
+        this.send(conn, { id, error: { code: "instanceMismatch" } });
+      } else if (cmd.method === "agentModels") {
+        this.send(conn, { id, result: { agentModels: await this.runner.models() } });
+      } else if (cmd.method === "agentRun") {
+        const opt = (k: string) => (typeof p[k] === "string" ? (p[k] as string) : undefined);
+        await this.runner.run(
+          { cwd: opt("cwd") ?? "", prompt: opt("prompt") ?? "", model: opt("model"), session: opt("session") } as AgentRunRequest,
+          (e) => this.send(conn, { id, result: { agentEvent: { type: e.type, json: JSON.stringify(e) } } }),
+          signal,
+        );
+      } else {
+        this.send(conn, { id, error: { code: "invalidRequest", detail: "unknown-method" } });
+      }
+    } catch (err) {
+      const message = sanitizeAgentError(err instanceof Error ? err.message : String(err));
+      if (cmd.method === "agentRun") {
+        this.send(conn, {
+          id,
+          result: { agentEvent: { type: "error", json: JSON.stringify({ type: "error", code: "internal", message }) } },
+        });
+      } else {
+        this.send(conn, { id, error: { code: "internal", detail: message } });
+      }
+    } finally {
+      if (!conn.destroyed && !conn.writableEnded) conn.end();
     }
-    if (!conn.destroyed) conn.end();
   }
 }

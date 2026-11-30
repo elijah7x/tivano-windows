@@ -3756,9 +3756,13 @@ export class CodexAppServerProvider implements ProviderAdapter {
     if (!this.isAvailable()) return null;
     for (const s of this.sessions.values()) {
       if (s.phase === "ready") {
-        const models = await s.fetchModelCatalog();
-        this.cacheCatalog(models);
-        return models;
+        try {
+          const models = await s.fetchModelCatalog();
+          this.cacheCatalog(models);
+          return models;
+        } catch {
+          continue;
+        }
       }
     }
     if (this.cachedCatalog && this.cachedCatalog.length > 0) {

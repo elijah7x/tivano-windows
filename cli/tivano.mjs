@@ -37,15 +37,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { homedir, platform } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 const VERSION = 1;
 const EDITION = "dev";
 const MAX_FRAME = 1_048_576;
 
-function sockPath() {
-  if (process.env.TIVANO_CONTROL_SOCKET) return process.env.TIVANO_CONTROL_SOCKET;
-  const root =
+function dataRoot() {
+  return (
     process.env.TIVANO_DATA_ROOT ??
     join(
       platform() === "win32"
@@ -54,23 +53,28 @@ function sockPath() {
           ? join(homedir(), "Library", "Application Support")
           : (process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share")),
       "Tivano Windows Dev",
-    );
+    )
+  );
+}
+
+function pipeOrSock(kind) {
+  const root = dataRoot();
   if (platform() === "win32") {
     const normalized = resolve(root).replace(/[\\/]+$/, "").toLowerCase();
     const digest = createHash("sha256").update(normalized).digest("hex").slice(0, 32);
-    return `\\\\.\\pipe\\tivano-control-${digest}`;
+    return `\\\\.\\pipe\\tivano-${kind}-${digest}`;
   }
-  return join(root, "control", "control.sock");
+  return join(root, "control", `${kind}.sock`);
 }
 
-/** P1-45 agent endpoint: TIVANO_AGENT_SOCKET, else derived from the data
- *  root like the control endpoint (tivano-agent-<hash> / agent.sock). */
+function sockPath() {
+  return process.env.TIVANO_CONTROL_SOCKET || pipeOrSock("control");
+}
+
+/** P1-45 agent endpoint: TIVANO_AGENT_SOCKET, else derived from dataRoot
+ *  independently of TIVANO_CONTROL_SOCKET (tivano-agent-<hash> / agent.sock). */
 function agentSockPath() {
-  if (process.env.TIVANO_AGENT_SOCKET) return process.env.TIVANO_AGENT_SOCKET;
-  const control = sockPath();
-  return /[\\/]pipe[\\/]/.test(control)
-    ? control.replace("tivano-control-", "tivano-agent-")
-    : join(dirname(control), "agent.sock");
+  return process.env.TIVANO_AGENT_SOCKET || pipeOrSock("agent");
 }
 
 const MAX_AGENT_PROMPT = 900_000;
@@ -118,7 +122,10 @@ async function runAgent(args) {
   let size = 0;
   for await (const c of process.stdin) {
     size += c.length;
-    if (size > MAX_AGENT_PROMPT) return badAgent(sub, `Prompt exceeds the ${MAX_AGENT_PROMPT}-byte limit.`);
+    if (size > MAX_AGENT_PROMPT) {
+      process.stdin.destroy();
+      return badAgent(sub, `Prompt exceeds the ${MAX_AGENT_PROMPT}-byte limit.`);
+    }
     chunks.push(c);
   }
   let prompt;
@@ -131,12 +138,15 @@ async function runAgent(args) {
   let terminal;
   let signaled;
   let live;
-  for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]])
-    process.once(sig, () => {
+  const sigHandlers = [];
+  for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    const fn = () => {
       signaled = code;
-      if (!live) process.exit(code);
-      live.destroy();
-    });
+      live?.destroy();
+    };
+    sigHandlers.push([sig, fn]);
+    process.once(sig, fn);
+  }
   try {
     await agentExchange({ method: "agentRun", params }, Object.assign((msg) => {
       const ev = msg.result?.agentEvent;
@@ -158,6 +168,8 @@ async function runAgent(args) {
     if (signaled) return signaled;
     agentError(e.agentCode ?? "app_unavailable", e.message);
     return 1;
+  } finally {
+    for (const [sig, fn] of sigHandlers) process.removeListener(sig, fn);
   }
   if (terminal !== undefined) return terminal;
   if (signaled) return signaled;
@@ -177,6 +189,7 @@ function agentExchange(command, onStream) {
   return new Promise((resolvePromise, reject) => {
     const path = agentSockPath();
     const sock = connect(path);
+    onStream?.attach?.(sock);
     let buf = Buffer.alloc(0);
     let welcomed = false;
     let done = false;
@@ -213,15 +226,15 @@ function agentExchange(command, onStream) {
         } catch {
           return finish(() => reject(new Error("invalid reply")));
         }
+        if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+          return finish(() => reject(new Error("invalid reply")));
+        }
         buf = buf.subarray(4 + size);
         if (!welcomed) {
           if (msg.error || !msg.result?.welcome?.methods?.includes(command.method))
             return finish(() => reject(new Error(msg.error?.code ?? "This Tivano version has no agent bridge; update Tivano.")));
           welcomed = true;
-          if (onStream) {
-            sock.setTimeout(0);
-            onStream.attach?.(sock);
-          }
+          if (onStream) sock.setTimeout(0);
           frame({ id: "a0", instance: msg.result.welcome.instance, command });
           continue;
         }
@@ -343,7 +356,10 @@ async function main() {
   const [verb, ...rest] = process.argv.slice(2);
   if (!verb) usage();
   if (verb === "--help" || verb === "-h" || verb === "help") usage(process.stdout, 0);
-  if (verb === "agent") process.exit(await runAgent(rest));
+  if (verb === "agent") {
+    process.exitCode = await runAgent(rest);
+    return;
+  }
   // Commands may be built lazily once the welcome arrives — write ops
   // need the instance for their idempotency ticket.
   let build;

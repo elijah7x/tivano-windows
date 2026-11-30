@@ -86,6 +86,13 @@ const collect = async (runner: EphemeralAgentRunner, req: Parameters<EphemeralAg
   await runner.run(req, (e) => events.push(e), signal);
   return events;
 };
+const waitUntil = async (pred: () => boolean, timeoutMs = 4000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (!pred()) {
+    if (Date.now() >= deadline) throw new Error("timed out waiting for test condition");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
 
 describe("agent bridge helpers", () => {
   it("derives its own endpoint, distinct from Local control", () => {
@@ -169,8 +176,65 @@ describe("EphemeralAgentRunner", () => {
         { id: "codex/gpt-b", label: "Model B", providerName: "Codex", isDefault: true },
       ],
     });
+    const multiDefaultEngine = {
+      providerDescriptor: f.adapter.descriptor,
+      codexModels: async () => ({
+        state: "ready" as const,
+        models: [
+          { id: "gpt-a", name: "Model A", isDefault: true },
+          { id: "gpt-b", name: "Model B", isDefault: true },
+        ],
+      }),
+    } as never;
+    const clamped = await new EphemeralAgentRunner(multiDefaultEngine, () => f.adapter).models();
+    expect(clamped.models.filter((m) => m.isDefault).map((m) => m.id)).toEqual(["codex/gpt-a"]);
     expect(await new EphemeralAgentRunner(f.engine, () => null).models()).toEqual({ version: 1, models: [] });
   });
+
+  it("refuses concurrent --session --model runs with session_busy across async catalog awaits", async () => {
+    let release: (() => void) | undefined;
+    let autoDone = true;
+    const f = fakeAdapter((_ctx, cb) => {
+      if (autoDone) {
+        autoDone = false;
+        cb.onDone();
+      } else {
+        release = () => cb.onDone();
+      }
+    });
+    const resolvers: ((v: unknown) => void)[] = [];
+    let firstCatalog = true;
+    const slowEngine = {
+      providerDescriptor: f.adapter.descriptor,
+      codexModels: () => {
+        if (firstCatalog) {
+          firstCatalog = false;
+          return Promise.resolve({ state: "ready" as const, models: [{ id: "gpt-a", name: "A", isDefault: true }] });
+        }
+        return new Promise((res) => {
+          resolvers.push(res);
+        });
+      },
+    } as never;
+    const runner = new EphemeralAgentRunner(slowEngine, () => f.adapter);
+    const cwd = fresh();
+    const initial = await collect(runner, { cwd, prompt: "first", model: "codex/gpt-a" });
+    const session = (initial[0] as { session: string }).session;
+
+    const p1 = collect(runner, { cwd, prompt: "one", model: "codex/gpt-a", session });
+    await waitUntil(() => resolvers.length === 1, 10_000);
+    const p2 = collect(runner, { cwd, prompt: "two", model: "codex/gpt-a", session });
+    await waitUntil(() => resolvers.length === 2, 10_000);
+    resolvers[0]!({ state: "ready" as const, models: [{ id: "gpt-a", name: "A", isDefault: true }] });
+    await waitUntil(() => release !== undefined, 10_000);
+    resolvers[1]!({ state: "ready" as const, models: [{ id: "gpt-a", name: "A", isDefault: true }] });
+
+    const secondEvents = await p2;
+    expect(secondEvents).toEqual([{ type: "error", code: "bad_request", message: "session_busy" }]);
+    expect(f.ended).toEqual([]);
+    release!();
+    expect((await p1).at(-1)).toEqual({ type: "done" });
+  }, 15_000);
 
   it("streams text, thinking, tools and changed files, then done", async () => {
     const cwd = fresh();
@@ -270,27 +334,29 @@ describe("EphemeralAgentRunner", () => {
     const cwd = fresh();
     const firstEvents: AgentEvent[] = [];
     const first = runner.run({ cwd, prompt: "a", model: "codex/gpt-b" }, (e) => firstEvents.push(e));
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => firstEvents.length > 0 && release !== undefined);
     const session = (firstEvents[0] as { session: string }).session;
     expect(await collect(runner, { cwd, prompt: "b", session })).toEqual([{ type: "error", code: "bad_request", message: "session_busy" }]);
     release!();
     await first;
+    release = undefined;
     const follow = collect(runner, { cwd, prompt: "b", session });
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => release !== undefined);
     release!();
     expect((await follow)[0]).toEqual({ type: "session", session });
     expect(f.calls[1]!.ctx).toMatchObject({ threadId: session, model: "gpt-b" });
     clock += 30 * 60_000;
     runner.sweep();
     expect(f.ended).toEqual([session]);
+    release = undefined;
     const after = collect(runner, { cwd, prompt: "c", session });
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => release !== undefined);
     release!();
     expect(((await after)[0] as { session: string }).session).not.toBe(session);
-  });
+  }, 15_000);
 
   it("leaves a busy session untouched when --session is reused with a mismatched cwd or model", async () => {
-    let releases: (() => void)[] = [];
+    const releases: (() => void)[] = [];
     const f = fakeAdapter((_ctx, cb) => {
       releases.push(() => cb.onDone());
     });
@@ -299,12 +365,12 @@ describe("EphemeralAgentRunner", () => {
     const cwd2 = fresh();
     const ev1: AgentEvent[] = [];
     const first = runner.run({ cwd: cwd1, prompt: "first", model: "codex/gpt-a" }, (e) => ev1.push(e));
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => ev1.length > 0 && releases.length >= 1);
     const s1 = (ev1[0] as { session: string }).session;
 
     const ev2: AgentEvent[] = [];
     const second = runner.run({ cwd: cwd2, prompt: "second", model: "codex/gpt-a", session: s1 }, (e) => ev2.push(e));
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => ev2.length > 0 && releases.length >= 2);
     expect(f.ended).toEqual([]);
     const s2 = (ev2[0] as { session: string }).session;
     expect(s2).not.toBe(s1);
@@ -313,7 +379,7 @@ describe("EphemeralAgentRunner", () => {
     await Promise.all([first, second]);
     expect(ev1.at(-1)).toEqual({ type: "done" });
     expect(ev2.at(-1)).toEqual({ type: "done" });
-  });
+  }, 15_000);
 
   it("leaves no chat behind on a real engine and completes declined MockProvider approvals", async () => {
     const root = fresh();
@@ -420,6 +486,58 @@ describe("tivano agent CLI over the agent endpoint", () => {
     });
     expect(reply).toEqual({ error: { code: "bad_request", detail: "frame-too-large" } });
   });
+
+  it("rejects null/non-object frames with bad_request and catches runner errors as internal", async () => {
+    const { svc } = await rig();
+    const sendFrame = (raw: string) =>
+      new Promise<{ error?: { code?: string; detail?: string } }>((resolve, reject) => {
+        const sock = connect(svc.endpoint);
+        const payload = Buffer.from(raw, "utf8");
+        const hdr = Buffer.alloc(4);
+        hdr.writeUInt32BE(payload.length, 0);
+        let buf = Buffer.alloc(0);
+        sock.on("connect", () => sock.write(Buffer.concat([hdr, payload])));
+        sock.on("data", (d: Buffer) => {
+          buf = Buffer.concat([buf, d]);
+          if (buf.length < 4) return;
+          const size = buf.readUInt32BE(0);
+          if (buf.length < 4 + size) return;
+          sock.destroy();
+          resolve(JSON.parse(buf.subarray(4, 4 + size).toString("utf8")));
+        });
+        sock.on("error", reject);
+      });
+    expect(await sendFrame("null")).toEqual({ error: { code: "bad_request", detail: "invalid-frame" } });
+    expect(await sendFrame("[1,2]")).toEqual({ error: { code: "bad_request", detail: "invalid-frame" } });
+
+    const root = fresh();
+    const f = fakeAdapter(() => {});
+    const brokenEngine = {
+      providerDescriptor: f.adapter.descriptor,
+      codexModels: async () => {
+        throw new Error("catalog boom");
+      },
+    } as never;
+    const brokenSvc = new AgentBridgeService(new EphemeralAgentRunner(brokenEngine, () => f.adapter), root, "dev");
+    services.push(brokenSvc);
+    await brokenSvc.start();
+    const res = await runCli(["agent", "models", "--json"], { ...process.env, TIVANO_AGENT_SOCKET: brokenSvc.endpoint });
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.stdout)).toMatchObject({ models: [], error: { code: "internal", message: "catalog boom" } });
+  }, 15_000);
+
+  it("ignores TIVANO_CONTROL_SOCKET when deriving the agent endpoint from TIVANO_DATA_ROOT", async () => {
+    const root = fresh();
+    const f = fakeAdapter(() => {});
+    const svc = new AgentBridgeService(new EphemeralAgentRunner(f.engine, () => f.adapter), root, "dev");
+    services.push(svc);
+    await svc.start();
+    const env: NodeJS.ProcessEnv = { ...process.env, TIVANO_DATA_ROOT: root, TIVANO_CONTROL_SOCKET: "custom-control-pipe" };
+    delete env.TIVANO_AGENT_SOCKET;
+    const r = await runCli(["agent", "models", "--json"], env);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ version: 1, models: [{ id: "codex/gpt-a" }, { id: "codex/gpt-b", isDefault: true }] });
+  }, 15_000);
 });
 
 describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
