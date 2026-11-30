@@ -8666,34 +8666,22 @@ export class Engine {
         const anchorStillPresent =
           hadCopiedAnchor &&
           thread.messages.some((m) => m.id === thread.branchOrigin!.lastCopiedMessageId);
-        const anchorIndex = anchorStillPresent
-          ? thread.messages.findIndex((m) => m.id === thread.branchOrigin!.lastCopiedMessageId)
-          : -1;
-        const hasMessagesAfterAnchor =
-          anchorIndex >= 0 &&
-          thread.messages
-            .slice(anchorIndex + 1)
-            .some((m) => m.role === "user" || m.role === "assistant");
-        if (anchorStillPresent && !hasMessagesAfterAnchor) {
-          thread.continuation = { ...existing, sent: false };
+        if (!anchorStillPresent) {
+          const nextAnchor =
+            [...thread.messages].reverse().find((m) => m.turnId !== undefined) ??
+            thread.messages[thread.messages.length - 1];
+          if (nextAnchor) thread.branchOrigin.lastCopiedMessageId = nextAnchor.id;
+          else delete thread.branchOrigin.lastCopiedMessageId;
+        }
+        const captured = captureContinuation(
+          thread.messages,
+          existing.sourceThreadId,
+          existing.sourceTitle,
+        );
+        if (captured.context.trim() === "") {
+          delete thread.continuation;
         } else {
-          if (!anchorStillPresent) {
-            const nextAnchor =
-              [...thread.messages].reverse().find((m) => m.turnId !== undefined) ??
-              thread.messages[thread.messages.length - 1];
-            if (nextAnchor) thread.branchOrigin.lastCopiedMessageId = nextAnchor.id;
-            else delete thread.branchOrigin.lastCopiedMessageId;
-          }
-          const captured = captureContinuation(
-            thread.messages,
-            existing.sourceThreadId,
-            existing.sourceTitle,
-          );
-          if (captured.context.trim() === "") {
-            delete thread.continuation;
-          } else {
-            thread.continuation = captured;
-          }
+          thread.continuation = captured;
         }
       }
     }

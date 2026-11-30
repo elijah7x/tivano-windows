@@ -763,6 +763,46 @@ describe("engine branchThread", () => {
     store.close();
   });
 
+  it("sequential post-anchor rewinds recapture branch continuation on non-rollback providers", async () => {
+    const r = await seeded(tmp("tivano-branch-sequential-rewind-"));
+    const branch = r.engine.branchThread(r.src.id, r.turns[1]!, "through").thread;
+    const done = () =>
+      r.engine.snapshot().threads.find((t) => t.id === branch.id)!.turn?.status === "done";
+
+    const first = r.engine.sendTurn(branch.id, "first post-anchor turn");
+    await waitFor(done);
+    const second = r.engine.sendTurn(branch.id, "second post-anchor turn");
+    await waitFor(done);
+
+    await r.engine.revertTurn(branch.id, second.id);
+    const afterSecond = r.engine.snapshot().threads.find((t) => t.id === branch.id)!;
+    expect(afterSecond.continuation?.sent).toBe(false);
+    expect(afterSecond.continuation?.context).toContain("first post-anchor turn");
+    expect(afterSecond.continuation?.context).not.toContain("second post-anchor turn");
+
+    await r.engine.revertTurn(branch.id, first.id);
+    const afterFirst = r.engine.snapshot().threads.find((t) => t.id === branch.id)!;
+    expect(afterFirst.continuation?.sent).toBe(false);
+    expect(afterFirst.continuation?.context).toContain("alpha question");
+    expect(afterFirst.continuation?.context).toContain("beta question");
+    expect(afterFirst.continuation?.context).not.toContain("first post-anchor turn");
+    expect(afterFirst.continuation?.context).not.toContain("second post-anchor turn");
+
+    r.engine.sendTurn(branch.id, "replacement after sequential rewind");
+    await waitFor(done);
+    const reply = r.engine
+      .snapshot()
+      .threads.find((t) => t.id === branch.id)!
+      .messages.at(-1)!;
+    expect(reply.content).toContain("alpha question");
+    expect(reply.content).toContain("replacement after sequential rewind");
+    expect(reply.content).not.toContain("first post-anchor turn");
+    expect(reply.content).not.toContain("second post-anchor turn");
+
+    r.engine.shutdown();
+    r.store.close();
+  });
+
   it("rewinding or editing a branch's first sent turn preserves copied history across Codex revert, fork-archive null, failed first bind, and non-rollback providers", async () => {
     // 1) Non-rollback provider (MockProvider): rewinding/resending first sent turn
     //    or rewinding second sent turn keeps copied history in pending continuation.
