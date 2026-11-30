@@ -313,10 +313,34 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     expect(closedHtml).toContain('data-side="none"');
 
     const hookSrc = readFileSync(resolve(process.cwd(), "src/renderer/useAnchoredPopover.ts"), "utf8");
-    const refSyncIdx = hookSrc.indexOf("optsRef.current = options;");
-    expect(refSyncIdx).toBeGreaterThan(-1);
-    const precedingContext = hookSrc.slice(Math.max(0, refSyncIdx - 220), refSyncIdx);
-    expect(precedingContext).toContain("useLayoutEffect(");
+    const extractLayoutEffectBodies = (src: string): Array<{ index: number; body: string }> => {
+      const blocks: Array<{ index: number; body: string }> = [];
+      let searchFrom = 0;
+      while (true) {
+        const start = src.indexOf("useLayoutEffect(", searchFrom);
+        if (start === -1) break;
+        const braceStart = src.indexOf("{", start);
+        if (braceStart === -1) break;
+        let depth = 0;
+        let end = braceStart;
+        for (; end < src.length; end += 1) {
+          if (src[end] === "{") depth += 1;
+          else if (src[end] === "}") {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+        }
+        blocks.push({ index: start, body: src.slice(braceStart, end + 1) });
+        searchFrom = end + 1;
+      }
+      return blocks;
+    };
+    const layoutEffects = extractLayoutEffectBodies(hookSrc);
+    expect(layoutEffects.length).toBeGreaterThanOrEqual(2);
+    expect(hookSrc.match(/optsRef\.current\s*=\s*options;/g)).toHaveLength(1);
+    expect(layoutEffects[0]?.body).toContain("optsRef.current = options;");
+    expect(layoutEffects[1]?.body).toContain("syncPosition()");
+    expect(layoutEffects[0]!.index).toBeLessThan(layoutEffects[1]!.index);
   });
 
   it("renders popover-hosting components cleanly in SSR without window dimensions", () => {
