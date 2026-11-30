@@ -463,6 +463,35 @@ describe("engine model selection (F17)", () => {
     await p.dispose();
   });
 
+  it("modelCatalog keeps the delivered catalog when a forced refresh returns empty", async () => {
+    const { p } = provider();
+    const delivered: CodexModelOption[] = [
+      { id: "delivered-model", name: "Delivered model", efforts: [], isDefault: false },
+    ];
+    const spy = vi.spyOn(p, "fetchModelCatalogOneShot");
+    spy.mockImplementationOnce(async () => {
+      p.cacheCatalog(delivered);
+      return delivered;
+    });
+    await expect(p.modelCatalog()).resolves.toEqual(delivered);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockResolvedValueOnce([]);
+    await expect(p.modelCatalog(true)).resolves.toEqual(delivered);
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+    await p.dispose();
+  });
+
+  it("modelCatalog rejects an initial empty probe instead of fabricating readiness", async () => {
+    const { p } = provider();
+    const spy = vi.spyOn(p, "fetchModelCatalogOneShot").mockResolvedValueOnce([]);
+    await expect(p.modelCatalog()).rejects.toThrow("model catalog probe returned no models");
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+    await p.dispose();
+  });
+
   it("modelCatalog propagates an initial probe failure and retries after the flight clears", async () => {
     const { p } = provider();
     const delivered: CodexModelOption[] = [
@@ -497,7 +526,7 @@ describe("engine model selection (F17)", () => {
     process.env.TMP = "\\\\example.invalid\\share";
     process.env.TMPDIR = "\\\\example.invalid\\share";
     try {
-      await expect(p.modelCatalog()).resolves.toEqual([]);
+      await expect(p.modelCatalog()).rejects.toThrow("model catalog probe returned no models");
     } finally {
       if (oldTemp === undefined) delete process.env.TEMP;
       else process.env.TEMP = oldTemp;

@@ -3766,6 +3766,12 @@ export class CodexAppServerProvider implements ProviderAdapter {
       Date.now() - fetchedAt < MODEL_CATALOG_FRESH_MS;
     if (!force && fresh) return cached;
     this.catalogFlight = this.fetchModelCatalogOneShot(this.catalogWorkspaceDir())
+      .then((models) => {
+        if (models.length > 0) return models;
+        const delivered = this.cachedCatalog && this.cachedCatalog.length > 0 ? this.cachedCatalog : cached;
+        if (delivered && delivered.length > 0) return delivered;
+        throw new Error("model catalog probe returned no models");
+      })
       .catch((err: unknown) => {
         const delivered = this.cachedCatalog && this.cachedCatalog.length > 0 ? this.cachedCatalog : cached;
         if (delivered && delivered.length > 0) return delivered;
