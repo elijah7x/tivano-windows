@@ -4,7 +4,7 @@
 // streaming/approval/error/interruption states, and the composer.
 
 import { createElement, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, Turn } from "../../shared/types";
+import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, ThreadBranchOrigin, Turn } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { INTERRUPTED_MARKER } from "../../shared/types";
@@ -1276,7 +1276,7 @@ export function ChatView(props: {
           setTimelineVisible((v) => timelinePagedBack(v));
         }}
       >
-        {thread.messages.length === 0 && (
+        {thread.messages.length === 0 && !thread.branchOrigin && (
           <NewThreadPrompt
             thread={thread}
             project={props.project ?? null}
@@ -1416,6 +1416,7 @@ export function ChatView(props: {
           // to reply on replies or rewind rows on user prompts.
           const openMsgMenu = (e: React.MouseEvent) => {
             if (m.role !== "assistant" && m.role !== "user") return;
+            if (m.hydraBrief === true || m.hydraHeads !== undefined) return;
             const el = e.target as HTMLElement;
             if (el.closest("a[data-md-link]")) return;
             e.preventDefault();
@@ -1425,12 +1426,18 @@ export function ChatView(props: {
               sel && !sel.isCollapsed && article && article.contains(sel.anchorNode)
                 ? sel.toString()
                 : null;
+            const canBranch =
+              m.turnId !== undefined &&
+              props.readOnly !== true &&
+              turn?.status !== "running" &&
+              turn?.status !== "waiting-approval";
             setMsgMenu({
               text: m.content,
               selection: selection === "" ? null : selection,
               role: m.role,
               threadId: thread.id,
               messageId: m.id,
+              canBranch,
               // F09: rewind rows only show for messages that belong to
               // a turn (system notes in this list carry no turnId).
               ...(m.turnId !== undefined ? { turnId: m.turnId } : {}),
@@ -1599,9 +1606,40 @@ export function ChatView(props: {
             }
             return out;
           };
-          return windowedItems.map((item: TimelineItem) =>
-            item.kind === "lone" ? renderMessage(item.message) : renderTurnSteps(item),
-          );
+          // P1-44: the provenance row sits under the copied history, or at the
+          // top when empty or rewound past the copied anchor.
+          const origin = thread.branchOrigin;
+          const originRow = origin ? (
+            <BranchOriginRow
+              key="branch-origin"
+              origin={origin}
+              sourceExists={(props.threads ?? []).some((x) => x.id === origin.sourceThreadId)}
+            />
+          ) : null;
+          const anchor = origin?.lastCopiedMessageId;
+          let placedOrigin = false;
+          const rows = windowedItems.flatMap((item: TimelineItem) => {
+            const row =
+              item.kind === "lone" ? renderMessage(item.message) : renderTurnSteps(item);
+            const anchored =
+              originRow !== null &&
+              anchor !== undefined &&
+              (item.kind === "lone"
+                ? item.message.id === anchor
+                : item.messages.some((m) => m.id === anchor));
+            if (anchored && row !== null) {
+              placedOrigin = true;
+              return [row, originRow];
+            }
+            return [row];
+          });
+          const anchorInHiddenWindow =
+            anchor !== undefined &&
+            windowedHidden > 0 &&
+            thread.messages.some((m) => m.id === anchor);
+          return originRow && !placedOrigin && !anchorInHiddenWindow
+            ? [originRow, ...rows]
+            : rows;
         })()}
         {/* F03: frozen WorkingIndicator — the live working line at the
             timeline's tail while the turn runs. showsWorkingCard picks
@@ -1737,5 +1775,34 @@ export function ChatView(props: {
         />
       )}
     </main>
+  );
+}
+
+/** P1-44 provenance line under a branch's copied history (v3.0.26
+ *  ThreadTimeline branch divider): opens the original chat while it
+ *  still exists. */
+function BranchOriginRow(props: { origin: ThreadBranchOrigin; sourceExists: boolean }) {
+  const t = useT();
+  return (
+    <div className="branch-origin-row" role="note">
+      <span className="branch-origin-line" aria-hidden="true" />
+      <span className="branch-origin-label">
+        {t("Branched from %@", props.origin.sourceTitle)}
+      </span>
+      {props.sourceExists && (
+        <button
+          type="button"
+          className="branch-origin-open"
+          onClick={() =>
+            void callApi("threads:select", { id: props.origin.sourceThreadId }).catch(
+              () => {},
+            )
+          }
+        >
+          {t("Open original chat")}
+        </button>
+      )}
+      <span className="branch-origin-line" aria-hidden="true" />
+    </div>
   );
 }

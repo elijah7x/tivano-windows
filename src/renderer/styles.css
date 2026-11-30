@@ -3807,6 +3807,32 @@ select.runtime-mode:disabled {
 .limit-wait button:hover { background: var(--surface-2); }
 
 /* P1-35 failed/stopped-turn Continue row (frozen Continue affordance). */
+/* P1-44 branch provenance — a hairline divider under copied history. */
+.branch-origin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: calc(12px + var(--fs-ui-off));
+  color: var(--text-2);
+}
+.branch-origin-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.branch-origin-open {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+.branch-origin-open:hover {
+  background: none;
+  text-decoration: underline;
+}
 .continue-row {
   margin-top: 8px;
   display: flex;
