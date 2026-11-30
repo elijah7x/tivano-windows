@@ -16,14 +16,19 @@ The watchdog (`Start-DevinAutopilot.ps1 -DevinMode cli`) starts this mission wit
 
 ## Choose one unit of work
 
+In items 2-3, "this lane's PRs" means `nyx/<n>-<slug>` branches (not `nyx/h-`), excluding any PR whose issue has the `lane-hydrogen` label (Hydrogen owns those, including `nyx/<n>-cloud-*`).
+
 Pick the first that applies:
 
 1. A one-off phase step that `solo-v3.md` still requires, for example the step 2a follow-up issues while `solo-v3.json` `rebaseline3026` is not `issues-opened`.
-2. One of this lane's open PRs (branch `nyx/<n>-...`, including `nyx/<n>-cloud-*` PRs whose issue has `lane-devin`, never `nyx/<n>-cloud-*` PRs whose issue has `lane-hydrogen`, not `nyx/h-...`, not parked) whose newest gate verdict on its current head is `fail` or missing, or whose `nyx/audit` status is `failure`:
-   - merge `origin/main` into it first if it is behind;
+2. One of this lane's open non-parked PRs whose newest gate verdict on its current head is `fail` or missing, whose `nyx/audit` status is `failure`, or that conflicts with `main` (`mergeable` is `CONFLICTING`: merge `origin/main`, never rebase):
+   - merge `origin/main` into it first if it is behind or conflicting (never rebase);
    - for a `nyx/<n>-cloud-*` PR whose issue has `lane-devin`, finish it on Windows: complete the PR body if it says the cloud run produced none, run `Invoke-PrePrSelfCheck.ps1 -RunChecks`, fix Windows failures, push, and run `Invoke-AutopilotGate.ps1`;
    - for other open PRs, fix the cause, run the self-check, push, and re-run the gate.
-3. Otherwise, claim the next eligible issue under the queue rules, implement it, open the PR, and run the gate. Never claim a `lane-cloud` issue that does not have the `lane-devin` label.
+3. One of this lane's parked PRs from `C:\tivano\dev-loop\autopilot\parked.json` whose `status` is not `'permanent'` (oldest first):
+   - remove any stale `audit-parked` label, merge `origin/main` (never rebase), fix the recorded failure, run `Invoke-PrePrSelfCheck.ps1 -RunChecks`, push, and run `Invoke-AutopilotGate.ps1`;
+   - if `rework` is already `1`, or the PR has more than 600 changed lines under `src/`, or it conflicts heavily with `main`, instead close it with a one-line comment, branch fresh from `origin/main` as a smaller slice of the same issue, open a new PR, and set that entry's `pr` to the new number (edit `parked.json` by reading it with `ConvertFrom-Json` and writing the full array back; never write an empty array).
+4. Only when 2 and 3 have nothing: claim the next eligible issue under the queue rules, implement it, open the PR, and run the gate. Never claim a `lane-cloud` issue that does not have the `lane-devin` label.
 
 ## Finish
 
