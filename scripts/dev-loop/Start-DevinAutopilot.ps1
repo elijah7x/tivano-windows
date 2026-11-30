@@ -2405,31 +2405,104 @@ function Resolve-HydrogenProgressPath {
 }
 
 function Write-StalePrReport {
-  # Lists open nyx/ PRs that have been open for at least $StalePrHours hours and have used at least
-  # $StalePrGateRuns gate runs, in <autopilot>\stale-prs.json, and returns the list for
+  # Lists open nyx/ PRs whose head commit is at least $StalePrHours hours old and that have used
+  # at least $StalePrGateRuns gate runs, in <autopilot>\stale-prs.json, and returns the list for
   # Invoke-AutoParkStale; the report itself changes nothing.
   param($OpenPrs)
   $gateRoot = Join-Path $script:AutopilotDir 'gate'
+  $parkedPath = Join-Path $script:AutopilotDir 'parked.json'
+  $parkedEntries = @()
+  if (Test-Path -LiteralPath $parkedPath -PathType Leaf) {
+    $parkedRead = Read-JsonFileChecked $parkedPath
+    if ($parkedRead.ok -and $null -ne $parkedRead.data) {
+      $parkedEntries = @($parkedRead.data)
+    }
+  }
   $nowUtc = [DateTime]::UtcNow
   $stale = New-Object Collections.Generic.List[object]
   foreach ($pr in @($OpenPrs)) {
+    if ($null -eq $pr) { continue }
     $head = [string](Get-JsonProp $pr 'headRefName')
     if (-not $head.StartsWith('nyx/')) { continue }
     if ($head -like 'nyx/parity-sync-*') { continue }
     $num = [int](Get-JsonProp $pr 'number')
-    $created = Parse-UtcTimestamp ([string](Get-JsonProp $pr 'createdAt'))
-    if ($null -eq $created) { continue }
-    $ageHours = ($nowUtc - $created).TotalHours
-    if ($ageHours -lt $StalePrHours) { continue }
     $runs = 0
     if (Test-Path -LiteralPath $gateRoot -PathType Container) {
       $runs = @(Get-ChildItem -LiteralPath $gateRoot -Directory -Filter ('pr-' + $num + '-*') -ErrorAction SilentlyContinue |
           Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'summary.json') -PathType Leaf }).Count
     }
     if ($runs -lt $StalePrGateRuns) { continue }
+    $headSha = ([string](Get-JsonProp $pr 'headRefOid')).Trim()
+    $skipParked = $false
+    $forceStale = $false
+    foreach ($pEntry in $parkedEntries) {
+      if ($null -eq $pEntry) { continue }
+      $pPr = 0
+      $rawPPr = Get-JsonProp $pEntry 'pr'
+      if ($null -ne $rawPPr) {
+        try { $pPr = [int]$rawPPr } catch { $pPr = 0 }
+      }
+      if ($pPr -le 0 -or $pPr -ne $num) { continue }
+      $pSha = ([string](Get-JsonProp $pEntry 'headSha')).Trim()
+      if ([string]::IsNullOrWhiteSpace($pSha) -or
+          (-not [string]::IsNullOrWhiteSpace($headSha) -and $pSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase))) {
+        $skipParked = $true
+        break
+      }
+      # Reworked parked PR (new head): stale again once it has used $StalePrGateRuns gate runs since it was parked,
+      # whatever its commit age, so a PR that keeps getting pushed cannot be reworked forever.
+      $parkedAt = Parse-UtcTimestamp ([string](Get-JsonProp $pEntry 'parkedAtUtc'))
+      $reworkRuns = 0
+      foreach ($rd in @(Get-ChildItem -LiteralPath $gateRoot -Directory -Filter ('pr-' + $num + '-*') -ErrorAction SilentlyContinue)) {
+        $rs = Join-Path $rd.FullName 'summary.json'
+        if (-not (Test-Path -LiteralPath $rs -PathType Leaf)) { continue }
+        if ($null -ne $parkedAt) {
+          if ((Get-Item -LiteralPath $rs).LastWriteTimeUtc -gt $parkedAt) { $reworkRuns++ }
+        } else {
+          $rsRead = Read-JsonFileChecked $rs
+          if ($rsRead.ok -and $null -ne $rsRead.data) {
+            $rsSha = ([string](Get-JsonProp $rsRead.data 'headSha')).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($rsSha) -and -not $rsSha.Equals($pSha, [StringComparison]::OrdinalIgnoreCase)) { $reworkRuns++ }
+          }
+        }
+      }
+      if ($reworkRuns -ge $StalePrGateRuns) { $forceStale = $true }
+    }
+    if ($skipParked) { continue }
+    $lastCommit = $null
+    if (-not [string]::IsNullOrWhiteSpace($headSha)) {
+      $commitRes = Invoke-Gh ('api repos/' + $Repo + '/commits/' + $headSha)
+      if ($commitRes.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$commitRes.text)) {
+        try {
+          $commitObj = $commitRes.text | ConvertFrom-Json
+          $commitInner = Get-JsonProp $commitObj 'commit'
+          $committerObj = Get-JsonProp $commitInner 'committer'
+          $lastCommit = Parse-UtcTimestamp ([string](Get-JsonProp $committerObj 'date'))
+          if ($null -eq $lastCommit) {
+            $authorObj = Get-JsonProp $commitInner 'author'
+            $lastCommit = Parse-UtcTimestamp ([string](Get-JsonProp $authorObj 'date'))
+          }
+        } catch {
+          $lastCommit = $null
+        }
+      }
+    }
+    if ($null -eq $lastCommit) {
+      $lastCommit = Parse-UtcTimestamp ([string](Get-JsonProp $pr 'createdAt'))
+    }
+    if ($null -eq $lastCommit) { continue }
+    $ageHours = ($nowUtc - $lastCommit).TotalHours
+    if ($ageHours -lt $StalePrHours -and -not $forceStale) { continue }
     $lane = 'devin'
     if ($head.StartsWith('nyx/h-')) { $lane = 'hydrogen' }
-    $null = $stale.Add([ordered]@{ pr = $num; branch = $head; lane = $lane; ageHours = [Math]::Round($ageHours, 1); gateRuns = $runs })
+    $null = $stale.Add([ordered]@{
+      pr = $num
+      branch = $head
+      lane = $lane
+      ageHours = [Math]::Round($ageHours, 1)
+      gateRuns = $runs
+      lastCommitUtc = $lastCommit.ToString('o')
+    })
   }
   $report = [ordered]@{ generatedUtc = $nowUtc.ToString('o'); thresholdHours = $StalePrHours; thresholdGateRuns = $StalePrGateRuns; prs = $stale.ToArray() }
   Write-Text (Join-Path $script:AutopilotDir 'stale-prs.json') ((ConvertTo-Json -InputObject $report -Depth 4) + "`n")
@@ -2539,7 +2612,7 @@ function Invoke-AutoParkStale {
         if ($prLabels -contains 'parked' -or $prLabels -contains 'audit-parked') { continue }
       }
 
-      $reason = 'long-running PR: open ' + $hoursInt + 'h with ' + $runsInt + ' gate runs; restart from main as a smaller change'
+      $reason = 'stale PR: no new head commit for ' + $hoursInt + 'h with ' + $runsInt + ' gate runs; rework in place or restart from main as a smaller change'
 
       if ($isDevin) {
         $preRead = Read-JsonFileChecked $parkedPath
@@ -2553,27 +2626,90 @@ function Invoke-AutoParkStale {
         }
         $existingEntry = Get-DevinParkedEntry -ParkedData $preRead.data -IssueNumber $issueNum
         $newAttempt = 0
+        $newRework = 0
+        $newStatus = 'rework'
+        $isReworkUpdate = $false
         if ($null -ne $existingEntry) {
           $existingPr = 0
           try { $existingPr = [int](Get-JsonProp $existingEntry 'pr') } catch { $existingPr = 0 }
           if ($existingPr -eq $prNum) {
-            # Already parked for this PR: retry any step that failed on an earlier tick.
-            Remove-IssueFromProgressAwaitingAudit -IssueNumber $issueNum -PrNumber $prNum
-            if ([string](Get-JsonProp $existingEntry 'notified') -eq 'False') {
-              $retryIssue = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json title')
-              $retryTitle = ''
-              if ($retryIssue.exitCode -eq 0) { try { $retryTitle = [string](Get-JsonProp ($retryIssue.text | ConvertFrom-Json) 'title') } catch { } }
-              if (Send-AutoParkTrackingComment -Watchdog $Watchdog -IssueNumber $issueNum -IssueTitle $retryTitle -PrNumber $prNum -AgeHours $hoursInt -GateRuns $runsInt) {
-                Set-DevinParkedNotified -ParkedPath $parkedPath -IssueNumber $issueNum
+            $existingSha = ([string](Get-JsonProp $existingEntry 'headSha')).Trim()
+            $existingStatus = ([string](Get-JsonProp $existingEntry 'status')).Trim().ToLowerInvariant()
+            if ([string]::IsNullOrWhiteSpace($existingStatus)) { $existingStatus = 'rework' }
+            if ([string]::IsNullOrWhiteSpace($existingSha)) {
+              if (-not [string]::IsNullOrWhiteSpace($headSha)) {
+                $patchRead = Read-JsonFileChecked $parkedPath
+                if ($patchRead.ok -and $null -ne $patchRead.data) {
+                  $patchedList = New-Object Collections.Generic.List[object]
+                  foreach ($pe in @($patchRead.data)) {
+                    if ($null -eq $pe) { continue }
+                    $pei = 0; $pep = 0
+                    try { $pei = [int](Get-JsonProp $pe 'issue') } catch { $pei = 0 }
+                    try { $pep = [int](Get-JsonProp $pe 'pr') } catch { $pep = 0 }
+                    if ($pei -eq $issueNum -and $pep -eq $prNum) {
+                      Add-Member -InputObject $pe -MemberType NoteProperty -Name 'headSha' -Value $headSha -Force
+                    }
+                    $null = $patchedList.Add($pe)
+                  }
+                  Save-JsonAtomic -Path $parkedPath -Object ([object[]]$patchedList.ToArray()) -Depth 6
+                }
               }
+              # Already parked for this PR: retry any step that failed on an earlier tick.
+              Remove-IssueFromProgressAwaitingAudit -IssueNumber $issueNum -PrNumber $prNum
+              if ([string](Get-JsonProp $existingEntry 'notified') -eq 'False') {
+                $retryIssue = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json title')
+                $retryTitle = ''
+                if ($retryIssue.exitCode -eq 0) {
+                  try {
+                    $retryObj = $retryIssue.text | ConvertFrom-Json
+                    $retryTitle = [string](Get-JsonProp $retryObj 'title')
+                  } catch { }
+                }
+                if (Send-AutoParkTrackingComment -Watchdog $Watchdog -IssueNumber $issueNum -IssueTitle $retryTitle -PrNumber $prNum -AgeHours $hoursInt -GateRuns $runsInt) {
+                  Set-DevinParkedNotified -ParkedPath $parkedPath -IssueNumber $issueNum
+                }
+              }
+              continue
             }
-            continue
+            if ($existingStatus -eq 'permanent' -or
+                [string]::IsNullOrWhiteSpace($headSha) -or
+                $existingSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {
+              # Already parked for this PR head (or permanently): retry any step that failed on an earlier tick.
+              Remove-IssueFromProgressAwaitingAudit -IssueNumber $issueNum -PrNumber $prNum
+              if ([string](Get-JsonProp $existingEntry 'notified') -eq 'False') {
+                $retryIssue = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json title')
+                $retryTitle = ''
+                if ($retryIssue.exitCode -eq 0) {
+                  try {
+                    $retryObj = $retryIssue.text | ConvertFrom-Json
+                    $retryTitle = [string](Get-JsonProp $retryObj 'title')
+                  } catch { }
+                }
+                if (Send-AutoParkTrackingComment -Watchdog $Watchdog -IssueNumber $issueNum -IssueTitle $retryTitle -PrNumber $prNum -AgeHours $hoursInt -GateRuns $runsInt) {
+                  Set-DevinParkedNotified -ParkedPath $parkedPath -IssueNumber $issueNum
+                }
+              }
+              continue
+            }
+            # Same PR was reworked (new headSha) and went stale again.
+            $existingRework = 0
+            $rawRework = Get-JsonProp $existingEntry 'rework'
+            if ($null -ne $rawRework) {
+              try { $existingRework = [int]$rawRework } catch { $existingRework = 0 }
+            }
+            try { $newAttempt = [int](Get-JsonProp $existingEntry 'attempt') } catch { $newAttempt = 0 }
+            $newRework = $existingRework + 1
+            $reason = 'stale again after rework ' + $newRework + ': no new head commit for ' + $hoursInt + 'h with ' + $runsInt + ' gate runs'
+            if ($newRework -ge 2) { $newStatus = 'permanent' }
+            $isReworkUpdate = $true
+          } else {
+            # A revisit PR (different from the recorded one) went stale: count it as a failed revisit.
+            $oldAttempt = 0
+            try { $oldAttempt = [int](Get-JsonProp $existingEntry 'attempt') } catch { $oldAttempt = 0 }
+            if ($oldAttempt -ge 2) { continue }
+            $newAttempt = $oldAttempt + 1
+            if ($newAttempt -ge 2) { $newStatus = 'permanent' }
           }
-          # A revisit PR (different from the recorded one) went stale: count it as a failed revisit.
-          $oldAttempt = 0
-          try { $oldAttempt = [int](Get-JsonProp $existingEntry 'attempt') } catch { $oldAttempt = 0 }
-          if ($oldAttempt -ge 2) { continue }
-          $newAttempt = $oldAttempt + 1
         }
 
         $issueRes = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json number,title,labels')
@@ -2589,7 +2725,7 @@ function Invoke-AutoParkStale {
           continue
         }
         $issueLabels = @(Get-LabelNames (Get-JsonProp $issueObj 'labels'))
-        if ($issueLabels -contains 'parked') { continue }
+        if ($issueLabels -contains 'parked' -or $issueLabels -contains 'needs-human') { continue }
         $issueTitle = [string](Get-JsonProp $issueObj 'title')
 
         # Read-modify-write right before saving to keep the race window with Devin small.
@@ -2611,7 +2747,15 @@ function Invoke-AutoParkStale {
             if ($ei -eq $issueNum) {
               $ep = 0
               try { $ep = [int](Get-JsonProp $existing 'pr') } catch { $ep = 0 }
-              if ($ep -eq $prNum) { $parkedList = $null; break }
+              if ($ep -eq $prNum) {
+                if (-not $isReworkUpdate) { $parkedList = $null; break }
+                $curSha = ([string](Get-JsonProp $existing 'headSha')).Trim()
+                $curStatus = ([string](Get-JsonProp $existing 'status')).Trim().ToLowerInvariant()
+                if ($curStatus -eq 'permanent' -or (-not [string]::IsNullOrWhiteSpace($headSha) -and $curSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase))) {
+                  $parkedList = $null
+                  break
+                }
+              }
               continue
             }
             $null = $parkedList.Add($existing)
@@ -2624,9 +2768,13 @@ function Invoke-AutoParkStale {
           reason = $reason
           attempt = $newAttempt
           notified = $false
+          headSha = $headSha
+          rework = $newRework
+          status = $newStatus
+          parkedAtUtc = [DateTime]::UtcNow.ToString('o')
         })
         Save-JsonAtomic -Path $parkedPath -Object ([object[]]$parkedList.ToArray()) -Depth 6
-        if ($newAttempt -ge 2) {
+        if ($newAttempt -ge 2 -or $newStatus -eq 'permanent') {
           $labelRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label parked')
           if ($labelRes.exitCode -ne 0) { Write-Log ('auto-park PR #' + $prNum + ' (issue #' + $issueNum + '): could not add parked label: ' + (ConvertTo-SingleLine (Get-ErrorSummary $labelRes) 160)) }
         }
@@ -2635,7 +2783,7 @@ function Invoke-AutoParkStale {
         if (Send-AutoParkTrackingComment -Watchdog $Watchdog -IssueNumber $issueNum -IssueTitle $issueTitle -PrNumber $prNum -AgeHours $hoursInt -GateRuns $runsInt -Attempt $newAttempt) {
           Set-DevinParkedNotified -ParkedPath $parkedPath -IssueNumber $issueNum
         }
-        Write-Log ('auto-parked PR #' + $prNum + ' (issue #' + $issueNum + ', attempt ' + $newAttempt + '): ' + $hoursInt + 'h, ' + $runsInt + ' gate runs')
+        Write-Log ('auto-parked PR #' + $prNum + ' (issue #' + $issueNum + ', attempt ' + $newAttempt + ', rework ' + $newRework + ', status ' + $newStatus + '): ' + $hoursInt + 'h, ' + $runsInt + ' gate runs')
         $parkedThisTick++
       } elseif ($isHydrogen) {
         $hydrogenProgressPath = Resolve-HydrogenProgressPath -HydrogenRoot $hLane -IssueNumber $issueNum -Branch $branch
@@ -3019,12 +3167,23 @@ function Invoke-AutoMerge {
       $parkedPath = Join-Path $script:AutopilotDir 'parked.json'
       $parkedHit = $false
       if (Test-Path -LiteralPath $parkedPath -PathType Leaf) {
-        $parkedData = Read-JsonFile $parkedPath
-        foreach ($entry in @($parkedData | Where-Object { $null -ne $_ })) {
-          $pi = 0; $pp = 0
-          try { $pi = [int](Get-JsonProp $entry 'issue') } catch { }
-          try { $pp = [int](Get-JsonProp $entry 'pr') } catch { }
-          if (($pi -gt 0 -and $pi -eq $issueNum) -or ($pp -gt 0 -and $pp -eq $prNum)) { $parkedHit = $true }
+        $parkedRead = Read-JsonFileChecked $parkedPath
+        if ($parkedRead.ok -and $null -ne $parkedRead.data) {
+          foreach ($entry in @($parkedRead.data)) {
+            if ($null -eq $entry) { continue }
+            $pi = 0; $pp = 0
+            try { $pi = [int](Get-JsonProp $entry 'issue') } catch { }
+            try { $pp = [int](Get-JsonProp $entry 'pr') } catch { }
+            if (($pi -gt 0 -and $pi -eq $issueNum) -or ($pp -gt 0 -and $pp -eq $prNum)) {
+              $entryStatus = ([string](Get-JsonProp $entry 'status')).Trim().ToLowerInvariant()
+              $entryHeadSha = ([string](Get-JsonProp $entry 'headSha')).Trim()
+              if ($entryStatus -eq 'permanent' -or
+                  [string]::IsNullOrWhiteSpace($entryHeadSha) -or
+                  $entryHeadSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {
+                $parkedHit = $true
+              }
+            }
+          }
         }
       }
       if ($parkedHit) {
@@ -3223,6 +3382,34 @@ function Invoke-AutoMerge {
           }
         } catch {
           Write-Log ('auto-merge PR #' + $prNum + ': warning: failed to record parity pending entries: ' + (ConvertTo-SingleLine $_.Exception.Message 180))
+        }
+        try {
+          $mergedParkedPath = Join-Path $script:AutopilotDir 'parked.json'
+          if (Test-Path -LiteralPath $mergedParkedPath -PathType Leaf) {
+            $mergedParkedRead = Read-JsonFileChecked $mergedParkedPath
+            if ($mergedParkedRead.ok -and $null -ne $mergedParkedRead.data -and
+                (($mergedParkedRead.data -is [Array]) -or ($mergedParkedRead.data -is [pscustomobject]))) {
+              $keptParked = New-Object Collections.Generic.List[object]
+              $removedParked = 0
+              foreach ($mpEntry in @($mergedParkedRead.data)) {
+                if ($null -eq $mpEntry) { continue }
+                $mpi = 0; $mpp = 0
+                try { $mpi = [int](Get-JsonProp $mpEntry 'issue') } catch { }
+                try { $mpp = [int](Get-JsonProp $mpEntry 'pr') } catch { }
+                if (($mpp -gt 0 -and $mpp -eq $prNum) -or ($issueNum -gt 0 -and $mpi -gt 0 -and $mpi -eq $issueNum)) {
+                  $removedParked++
+                  continue
+                }
+                $null = $keptParked.Add($mpEntry)
+              }
+              if ($removedParked -gt 0) {
+                Save-JsonAtomic -Path $mergedParkedPath -Object ([object[]]$keptParked.ToArray()) -Depth 6
+                Write-Log ('auto-merge PR #' + $prNum + ': removed ' + $removedParked + ' entry(s) from parked.json')
+              }
+            }
+          }
+        } catch {
+          Write-Log ('auto-merge PR #' + $prNum + ': warning: failed to prune parked.json: ' + (ConvertTo-SingleLine $_.Exception.Message 180))
         }
       }
 
