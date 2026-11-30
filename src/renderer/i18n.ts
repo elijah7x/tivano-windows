@@ -330,6 +330,7 @@ const zhHans: Record<string, string> = {
   "Loaded — edit and send": "已载入，改完发送",
   "Rewind to this turn": "回退到这一轮",
   "Branch from here": "从这里分叉",
+  "Branch: %@": "分叉：%@",
   "Branched from %@": "分叉自 %@",
   "Open original chat": "打开原对话",
   "Could not branch chat": "无法分叉对话",

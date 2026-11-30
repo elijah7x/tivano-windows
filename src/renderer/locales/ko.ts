@@ -293,6 +293,7 @@ export const ko: Record<string, string> = {
   "Loaded — edit and send": "불러옴 — 편집 후 전송",
   "Rewind to this turn": "이 턴으로 되돌리기",
   "Branch from here": "여기서 분기",
+  "Branch: %@": "브랜치: %@",
   "Branched from %@": "%@에서 분기됨",
   "Open original chat": "원래 대화 열기",
   "Could not branch chat": "채팅을 분기할 수 없음",

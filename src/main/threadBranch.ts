@@ -5,7 +5,7 @@
 // a user-message branch ("before") keeps what came before that turn and
 // hands the message back as the new chat's composer draft.
 
-import type { AttachmentRef, Message, Turn } from "../shared/types";
+import type { AttachmentRef, LanguageId, Message, Turn } from "../shared/types";
 
 export type ThreadBranchPoint = "before" | "through";
 
@@ -81,9 +81,15 @@ const MAX_THREAD_TITLE = 300;
 
 /** A branch of a branch keeps one prefix rather than stacking them, and
  *  clamps to the persisted vThread/vThreadHead title limit. */
-export function branchTitle(sourceTitle: string): string {
-  const titled = sourceTitle.startsWith("Branch: ")
+const BRANCH_TITLE_FORMATS: Partial<Record<LanguageId, string>> = {
+  "zh-Hans": "分叉：%@",
+};
+
+export function branchTitle(sourceTitle: string, language: LanguageId = "en"): string {
+  const format = BRANCH_TITLE_FORMATS[language] ?? "Branch: %@";
+  const prefix = format.replace("%@", "");
+  const titled = prefix !== "" && sourceTitle.startsWith(prefix)
     ? sourceTitle
-    : `Branch: ${sourceTitle}`;
+    : `${prefix}${sourceTitle}`;
   return titled.slice(0, MAX_THREAD_TITLE);
 }

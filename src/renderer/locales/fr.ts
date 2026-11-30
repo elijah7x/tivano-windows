@@ -293,6 +293,7 @@ export const fr: Record<string, string> = {
   "Loaded — edit and send": "Chargé — modifier et envoyer",
   "Rewind to this turn": "Revenir à ce tour",
   "Branch from here": "Créer une branche ici",
+  "Branch: %@": "Branche : %@",
   "Branched from %@": "Branche de %@",
   "Open original chat": "Ouvrir la conversation d’origine",
   "Could not branch chat": "Impossible de créer la branche",

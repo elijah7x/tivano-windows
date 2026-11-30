@@ -164,6 +164,8 @@ describe("sliceThreadForBranch", () => {
     const longTitle = "x".repeat(300);
     expect(branchTitle(longTitle).length).toBe(300);
     expect(branchTitle(longTitle).startsWith("Branch: ")).toBe(true);
+    expect(branchTitle("Plan", "zh-Hans")).toBe("分叉：Plan");
+    expect(branchTitle("分叉：Plan", "zh-Hans")).toBe("分叉：Plan");
   });
 });
 

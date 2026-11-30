@@ -293,6 +293,7 @@ export const zhHant: Record<string, string> = {
   "Loaded — edit and send": "已載入 — 編輯後傳送",
   "Rewind to this turn": "倒回至此輪",
   "Branch from here": "從這裡分支",
+  "Branch: %@": "分支：%@",
   "Branched from %@": "分支自 %@",
   "Open original chat": "開啟原對話",
   "Could not branch chat": "無法建立分支對話",

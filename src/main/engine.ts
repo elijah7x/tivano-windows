@@ -4132,7 +4132,7 @@ export class Engine {
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: source.projectId,
-      title: branchTitle(source.title),
+      title: branchTitle(source.title, this.store.state.settings.language),
       titleUserSet: true,
       createdAt: now,
       updatedAt: now,

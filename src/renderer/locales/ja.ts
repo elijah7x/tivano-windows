@@ -293,6 +293,7 @@ export const ja: Record<string, string> = {
   "Loaded — edit and send": "読み込み済み — 編集して送信",
   "Rewind to this turn": "このターンまで巻き戻す",
   "Branch from here": "ここから分岐",
+  "Branch: %@": "ブランチ: %@",
   "Branched from %@": "%@ から分岐",
   "Open original chat": "元のチャットを開く",
   "Could not branch chat": "チャットを分岐できませんでした",
