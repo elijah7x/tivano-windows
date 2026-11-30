@@ -668,8 +668,9 @@ function Read-BaselineCache {
     if (-not $raw.StartsWith('[') -or -not $raw.EndsWith(']')) { return $null }
     $keys = New-Object 'System.Collections.Generic.HashSet[string]'
     if ($raw -notmatch '^\[\s*\]$') {
-      $parsed = @($raw | ConvertFrom-Json)
-      foreach ($item in $parsed) {
+      # PS 5.1 ConvertFrom-Json emits a JSON array as one Object[]; @() over the pipeline would wrap it again.
+      $parsed = $raw | ConvertFrom-Json
+      foreach ($item in @($parsed)) {
         if ($null -eq $item -or $item -isnot [string]) { return $null }
         if ($item) { $null = $keys.Add($item) }
       }
@@ -903,7 +904,7 @@ function Get-UnitBaseline {
   if ($null -ne $cached) { return $cached }
 
   try {
-    return (Invoke-WithNamedMutex $script:BaselineMutexName 3600000 {
+    $mutexOut = @(Invoke-WithNamedMutex $script:BaselineMutexName 3600000 {
       $cachedInside = Read-BaselineCache $cacheFile
       if ($null -ne $cachedInside) { return $cachedInside }
 
@@ -970,6 +971,12 @@ function Get-UnitBaseline {
         }
       }
     })
+    # Return exactly one result object even if a helper wrote stray pipeline output.
+    $result = @($mutexOut | Where-Object { $null -ne $_ -and $_ -is [pscustomobject] -and $null -ne $_.PSObject.Properties['ok'] -and $null -ne $_.PSObject.Properties['keys'] }) | Select-Object -Last 1
+    if ($null -eq $result) {
+      return [pscustomobject]@{ ok = $false; keys = $null; error = 'baseline step returned no result object (' + @($mutexOut).Count + ' pipeline item(s))' }
+    }
+    return $result
   } catch {
     return [pscustomobject]@{ ok = $false; keys = $null; error = $_.Exception.Message }
   }
@@ -1001,14 +1008,15 @@ if ($RunChecks) {
         }
       } else {
         $prKeys = @($pr.failureKeys | Sort-Object)
-        $base = Get-UnitBaseline $mb $nodeModules
-        if (-not $base.ok) {
-          Add-Check 'unit' 'FAIL' ([string]$prKeys.Count + ' unit failure(s) (baseline creation failed: ' + $base.error + '; falling back to failing on any unit failure): ' + (Join-Limited $prKeys 30))
+        # Not $base: the [string]$Base parameter would coerce the result to a string.
+        $unitBaseline = Get-UnitBaseline $mb $nodeModules
+        if (-not $unitBaseline.ok) {
+          Add-Check 'unit' 'FAIL' ([string]$prKeys.Count + ' unit failure(s) (baseline creation failed: ' + $unitBaseline.error + '; falling back to failing on any unit failure): ' + (Join-Limited $prKeys 30))
         } else {
           $newFails = New-Object 'System.Collections.Generic.List[string]'
           $knownCount = 0
           foreach ($k in $prKeys) {
-            if ($base.keys.Contains($k)) { $knownCount++ } else { $newFails.Add($k) }
+            if ($unitBaseline.keys.Contains($k)) { $knownCount++ } else { $newFails.Add($k) }
           }
           if ($newFails.Count -gt 0) {
             Add-Check 'unit' 'FAIL' ([string]$newFails.Count + ' unit failure(s) not in ' + $Base + ' baseline: ' + (Join-Limited $newFails.ToArray() 30))
