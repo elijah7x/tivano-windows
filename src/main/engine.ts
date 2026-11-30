@@ -188,6 +188,8 @@ export interface SleepBlocker {
 export class Engine {
   private listeners = new Set<(e: AppEvent) => void>();
   private handles = new Map<string, ProviderTurnHandle>();
+  /** Turn IDs that injected an unsent continuation prompt at provider.start. */
+  private readonly continuationSentTurns = new Set<string>();
   /** Distinct tool-activity store ids seen per live turn (bounded). */
   private toolItemsSeen = new Map<string, Set<string>>();
   /** Codex approvals whose answer is being written to the wire — the
@@ -2481,6 +2483,7 @@ export class Engine {
         });
       }
       if (pendingContinuation) {
+        this.continuationSentTurns.add(turn.id);
         this.store.update(() => {
           const t = this.store.state.threads.find((x) => x.id === threadId);
           if (t?.continuation && !t.continuation.sent)
@@ -5485,6 +5488,16 @@ export class Engine {
     this.handles.delete(thread.id);
     this.toolItemsSeen.delete(turn.id);
     this.checkpoints?.turnEnded(thread.id, turn.id, status);
+    const carriedContinuation = this.continuationSentTurns.delete(turn.id);
+    if (
+      carriedContinuation &&
+      status !== "done" &&
+      thread.continuation?.sent === true &&
+      !turn.providerTurnId &&
+      !thread.messages.some((m) => m.providerTurnId !== undefined)
+    ) {
+      thread.continuation.sent = false;
+    }
     this.store.update(() => {});
     this.syncAttentionHook();
     this.emit({ type: "thread-updated", thread });
@@ -8469,14 +8482,17 @@ export class Engine {
       throw new EngineError("Stop the running agents before reverting this conversation.");
     const removed = this.removedTurnSet(thread, turnId);
     this.bumpPredictionGen(threadId);
-    // P1-44 (v3.0.26 ThreadRuntime.revert): an unsent branch carries its
-    // copied turns only in pending continuation with no provider session
-    // yet, so rewinding it bypasses provider rollback and updates
-    // continuation instead of failing on missing providerTurnId.
+    // P1-44 (v3.0.26 ThreadRuntime.revert): an unsent branch (or a branch
+    // whose provider session has no remaining provider turns) carries its
+    // copied turns only in continuation, so rewinding it bypasses provider
+    // rollback and updates continuation instead of failing on missing
+    // providerTurnId.
+    const hasProviderTurns =
+      thread.messages.some((m) => m.providerTurnId !== undefined) ||
+      thread.turn?.providerTurnId !== undefined;
     const pendingBranchContinuation =
       thread.branchOrigin !== undefined &&
-      thread.providerThread === undefined &&
-      (!thread.continuation || !thread.continuation.sent);
+      (thread.providerThread === undefined || !hasProviderTurns);
     if (!this.provider.rollback || pendingBranchContinuation) {
       this.provider.endSession?.(threadId);
       delete thread.providerThread;
@@ -8540,8 +8556,18 @@ export class Engine {
         this.assertMutable();
         const cur = this.mustThread(threadId);
         this.ensureThreadLoaded(threadId);
-        if (nextThreadId === null) {
+        const hasRemainingProviderTurns =
+          cur.messages.some(
+            (m) =>
+              m.providerTurnId !== undefined &&
+              !(m.turnId !== undefined && removed.has(m.turnId)),
+          ) ||
+          (cur.turn !== null &&
+            cur.turn.providerTurnId !== undefined &&
+            !removed.has(cur.turn.id));
+        if (nextThreadId === null || (cur.branchOrigin !== undefined && !hasRemainingProviderTurns)) {
           delete cur.providerThread;
+          this.provider.endSession?.(threadId);
         } else if (
           cur.providerThread &&
           nextThreadId !== cur.providerThread.codexThreadId
@@ -8623,34 +8649,51 @@ export class Engine {
     // Thread records keep only the LATEST turn — if it was rewound away
     // there is no live record left (done history lives in messages).
     if (live && removed.has(live.id)) thread.turn = null;
-    if (thread.branchOrigin !== undefined && thread.continuation && !thread.continuation.sent) {
+    if (thread.branchOrigin !== undefined && thread.continuation && thread.providerThread === undefined) {
       const existing = thread.continuation;
+      const hadCopiedAnchor = thread.branchOrigin.lastCopiedMessageId !== undefined;
       const hasRemaining = thread.messages.some(
         (m) => (m.role === "user" || m.role === "assistant") && m.content.trim() !== "",
       );
       if (!hasRemaining) {
-        delete thread.continuation;
-        delete thread.branchOrigin.lastCopiedMessageId;
+        if (hadCopiedAnchor) {
+          delete thread.continuation;
+          delete thread.branchOrigin.lastCopiedMessageId;
+        } else {
+          thread.continuation = { ...existing, sent: false };
+        }
       } else {
         const anchorStillPresent =
-          thread.branchOrigin.lastCopiedMessageId !== undefined &&
+          hadCopiedAnchor &&
           thread.messages.some((m) => m.id === thread.branchOrigin!.lastCopiedMessageId);
-        if (!anchorStillPresent) {
-          const nextAnchor =
-            [...thread.messages].reverse().find((m) => m.turnId !== undefined) ??
-            thread.messages[thread.messages.length - 1];
-          if (nextAnchor) thread.branchOrigin.lastCopiedMessageId = nextAnchor.id;
-          else delete thread.branchOrigin.lastCopiedMessageId;
-        }
-        const captured = captureContinuation(
-          thread.messages,
-          existing.sourceThreadId,
-          existing.sourceTitle,
-        );
-        if (captured.context.trim() === "") {
-          delete thread.continuation;
+        const anchorIndex = anchorStillPresent
+          ? thread.messages.findIndex((m) => m.id === thread.branchOrigin!.lastCopiedMessageId)
+          : -1;
+        const hasMessagesAfterAnchor =
+          anchorIndex >= 0 &&
+          thread.messages
+            .slice(anchorIndex + 1)
+            .some((m) => m.role === "user" || m.role === "assistant");
+        if (anchorStillPresent && !hasMessagesAfterAnchor) {
+          thread.continuation = { ...existing, sent: false };
         } else {
-          thread.continuation = captured;
+          if (!anchorStillPresent) {
+            const nextAnchor =
+              [...thread.messages].reverse().find((m) => m.turnId !== undefined) ??
+              thread.messages[thread.messages.length - 1];
+            if (nextAnchor) thread.branchOrigin.lastCopiedMessageId = nextAnchor.id;
+            else delete thread.branchOrigin.lastCopiedMessageId;
+          }
+          const captured = captureContinuation(
+            thread.messages,
+            existing.sourceThreadId,
+            existing.sourceTitle,
+          );
+          if (captured.context.trim() === "") {
+            delete thread.continuation;
+          } else {
+            thread.continuation = captured;
+          }
         }
       }
     }

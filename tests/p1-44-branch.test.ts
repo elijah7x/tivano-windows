@@ -762,4 +762,225 @@ describe("engine branchThread", () => {
     engine.shutdown();
     store.close();
   });
+
+  it("rewinding or editing a branch's first sent turn preserves copied history across Codex revert, fork-archive null, failed first bind, and non-rollback providers", async () => {
+    // 1) Non-rollback provider (MockProvider): rewinding/resending first sent turn
+    //    or rewinding second sent turn keeps copied history in pending continuation.
+    const mockRoot = tmp("tivano-branch-sent-rewind-mock-");
+    const mockRig = await seeded(mockRoot);
+    const mockBranch = mockRig.engine.branchThread(mockRig.src.id, mockRig.turns[1]!, "through").thread;
+    const mockFirstTurn = mockRig.engine.sendTurn(mockBranch.id, "branch one");
+    await waitFor(
+      () => mockRig.engine.snapshot().threads.find((t) => t.id === mockBranch.id)!.turn?.status === "done",
+    );
+    expect(
+      mockRig.engine.snapshot().threads.find((t) => t.id === mockBranch.id)!.continuation?.sent,
+    ).toBe(true);
+
+    await mockRig.engine.resendTurn(mockBranch.id, mockFirstTurn.id, "branch one edited");
+    await waitFor(
+      () => mockRig.engine.snapshot().threads.find((t) => t.id === mockBranch.id)!.turn?.status === "done",
+    );
+    const mockEditedReply = mockRig.engine
+      .snapshot()
+      .threads.find((t) => t.id === mockBranch.id)!
+      .messages.at(-1)!;
+    expect(mockEditedReply.content).toContain("BEGIN FORWARDED CONTEXT");
+    expect(mockEditedReply.content).toContain("alpha question");
+    expect(mockEditedReply.content).toContain("beta question");
+    expect(mockEditedReply.content).toContain("branch one edited");
+
+    const mockSecondTurn = mockRig.engine.sendTurn(mockBranch.id, "branch two");
+    await waitFor(
+      () => mockRig.engine.snapshot().threads.find((t) => t.id === mockBranch.id)!.turn?.status === "done",
+    );
+    await mockRig.engine.revertTurn(mockBranch.id, mockSecondTurn.id);
+    mockRig.engine.sendTurn(mockBranch.id, "branch two replacement");
+    await waitFor(
+      () => mockRig.engine.snapshot().threads.find((t) => t.id === mockBranch.id)!.turn?.status === "done",
+    );
+    const mockAfterSecondRewind = mockRig.engine
+      .snapshot()
+      .threads.find((t) => t.id === mockBranch.id)!
+      .messages.at(-1)!;
+    expect(mockAfterSecondRewind.content).toContain("BEGIN FORWARDED CONTEXT");
+    expect(mockAfterSecondRewind.content).toContain("alpha question");
+    expect(mockAfterSecondRewind.content).toContain("branch one edited");
+    mockRig.engine.shutdown();
+    mockRig.store.close();
+
+    // 2) Codex-like rollback provider: handles thread/revert keeping threadId,
+    //    fork-archive returning null, and failed first-send before bind.
+    const root = realpathSync(tmp("tivano-branch-sent-rewind-codex-"));
+    const repoDir = realpathSync(tmp("tivano-branch-sent-codex-repo-"));
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+
+    const prompts: string[] = [];
+    let ptSeq = 0;
+    let nextRollbackReturn: string | null = "codex-reverted";
+    let failNextStart = false;
+    let engineRef: Engine | undefined;
+    const codexLike: ProviderAdapter = {
+      descriptor: {
+        id: "codex-stub",
+        label: "Codex Stub",
+        mode: "codex",
+        synthetic: true,
+      },
+      start(ctx: TurnContext, cb: ProviderCallbacks): ProviderTurnHandle {
+        prompts.push(ctx.prompt);
+        let cancelled = false;
+        const t = setTimeout(() => {
+          if (cancelled) return;
+          if (failNextStart) {
+            failNextStart = false;
+            cb.onError("simulated async start failure");
+            return;
+          }
+          void (async () => {
+            if (engineRef && !engineRef.lookupProviderThread(ctx.threadId)) {
+              await engineRef.bindProviderThread(ctx.threadId, {
+                providerId: "codex",
+                codexThreadId: `codex-${ctx.threadId}`,
+                codexHomeId: "test-home",
+                cwd: repoDir,
+                schemaPin: "test",
+                cliVersion: "unknown",
+                savedAt: Date.now(),
+              });
+            }
+            cb.onTurnStarted?.(`pt-${++ptSeq}`);
+            cb.onChunk(0, `reply:${ctx.prompt}`);
+            cb.onDone();
+          })();
+        }, 1);
+        return {
+          cancel() {
+            cancelled = true;
+            clearTimeout(t);
+          },
+          resume() {},
+        };
+      },
+      async rollback() {
+        return nextRollbackReturn;
+      },
+      async dispose() {
+        return { children: [], orphanedPending: 0 };
+      },
+    };
+
+    const engine = new Engine(store, codexLike, root, "0.0.0-test", paths);
+    engineRef = engine;
+    const { project } = engine.openUserDirectory(repoDir);
+    const src = engine.createThread(project.id, "Codex Source");
+    engine.sendTurn(src.id, "copied alpha");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === src.id)!.turn?.status === "done",
+    );
+    engine.sendTurn(src.id, "copied beta");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === src.id)!.turn?.status === "done",
+    );
+    const srcTurns = [
+      ...new Set(
+        engine
+          .snapshot()
+          .threads.find((t) => t.id === src.id)!
+          .messages.map((m) => m.turnId)
+          .filter((x): x is string => !!x),
+      ),
+    ];
+
+    // 2a) forkHistory returns null when reverting Turn 1: clears providerThread,
+    //     resets continuation.sent, re-delivers copied history on resendTurn,
+    //     and allows rewinding copied turns afterwards.
+    const branchNull = engine.branchThread(src.id, srcTurns[1]!, "through").thread;
+    const bNullT1 = engine.sendTurn(branchNull.id, "first on null branch");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branchNull.id)!.turn?.status === "done",
+    );
+    nextRollbackReturn = null;
+    prompts.length = 0;
+    await engine.resendTurn(branchNull.id, bNullT1.id, "edited after null rollback");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branchNull.id)!.turn?.status === "done",
+    );
+    expect(prompts.length).toBe(1);
+    expect(prompts[0]).toContain("BEGIN FORWARDED CONTEXT");
+    expect(prompts[0]).toContain("copied alpha");
+    expect(prompts[0]).toContain("copied beta");
+    expect(prompts[0]).toContain("edited after null rollback");
+
+    const bNullLiveTurns = [
+      ...new Set(
+        engine
+          .snapshot()
+          .threads.find((t) => t.id === branchNull.id)!
+          .messages.map((m) => m.turnId)
+          .filter((x): x is string => !!x),
+      ),
+    ];
+    await engine.revertTurn(branchNull.id, bNullLiveTurns[2]!);
+    const afterNullRevert = engine.snapshot().threads.find((t) => t.id === branchNull.id)!;
+    expect(afterNullRevert.providerThread).toBeUndefined();
+    expect(afterNullRevert.continuation?.sent).toBe(false);
+    // Rewinding a copied turn now works without "no Codex turn ID".
+    await engine.revertTurn(branchNull.id, bNullLiveTurns[1]!);
+    const afterCopiedRewind = engine.snapshot().threads.find((t) => t.id === branchNull.id)!;
+    expect(afterCopiedRewind.continuation?.context).toContain("copied alpha");
+    expect(afterCopiedRewind.continuation?.context).not.toContain("copied beta");
+
+    // 2b) thread/revert returns threadId when reverting Turn 1: since 0 provider
+    //     turns remain, providerThread is cleared and continuation.sent resets.
+    const branchRevert = engine.branchThread(src.id, srcTurns[0]!, "through").thread;
+    const bRevT1 = engine.sendTurn(branchRevert.id, "first on revert branch");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branchRevert.id)!.turn?.status === "done",
+    );
+    nextRollbackReturn = `codex-${branchRevert.id}`;
+    prompts.length = 0;
+    await engine.resendTurn(branchRevert.id, bRevT1.id, "edited after revert");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branchRevert.id)!.turn?.status === "done",
+    );
+    expect(prompts.length).toBe(1);
+    expect(prompts[0]).toContain("BEGIN FORWARDED CONTEXT");
+    expect(prompts[0]).toContain("copied alpha");
+    expect(prompts[0]).toContain("edited after revert");
+
+    // 2c) Async start failure before bind leaves continuation.sent === false
+    //     so retry delivers copied history and copied turns remain rewindable.
+    const branchFail = engine.branchThread(src.id, srcTurns[1]!, "through").thread;
+    const branchFailCopied = [
+      ...new Set(branchFail.messages.map((m) => m.turnId).filter((x): x is string => !!x)),
+    ];
+    failNextStart = true;
+    prompts.length = 0;
+    engine.sendTurn(branchFail.id, "will fail before bind");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branchFail.id)!.turn?.status === "error",
+    );
+    const afterFail = engine.snapshot().threads.find((t) => t.id === branchFail.id)!;
+    expect(afterFail.providerThread).toBeUndefined();
+    expect(afterFail.continuation?.sent).toBe(false);
+
+    // Rewinding the second copied turn after a failed send works and updates continuation.
+    await engine.revertTurn(branchFail.id, branchFailCopied[1]!);
+    prompts.length = 0;
+    engine.sendTurn(branchFail.id, "retry after fail");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branchFail.id)!.turn?.status === "done",
+    );
+    expect(prompts.length).toBe(1);
+    expect(prompts[0]).toContain("BEGIN FORWARDED CONTEXT");
+    expect(prompts[0]).toContain("copied alpha");
+    expect(prompts[0]).not.toContain("copied beta");
+    expect(prompts[0]).toContain("retry after fail");
+
+    engine.shutdown();
+    store.close();
+  });
 });

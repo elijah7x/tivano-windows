@@ -352,7 +352,8 @@ describe("P1-44 BranchOriginRow rendering", () => {
     );
     expect(html).toContain("Branched from Original Chat");
     expect(html).toContain("Open original chat");
-    expect(html).not.toContain("new-thread-prompt");
+    expect(html).not.toContain("center-state ntp");
+    expect(html).not.toContain("What should we build");
   });
 
   it("omits Open original chat when source is gone and falls back to top when rewound past lastCopiedMessageId", () => {
