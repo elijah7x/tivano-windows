@@ -10,10 +10,12 @@ import { createPortal } from "react-dom";
 import type { ChatThread, OpenDirectoryResult, Snapshot } from "../../shared/types";
 import {
   isAnchorVisibleInContainer,
+  pointToAnchor,
   rectToAnchor,
   sameAnchorRect,
   type AnchorRect,
 } from "../../shared/popoverAnchor";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { compareThreads } from "../../shared/threadOrder";
 import { useT } from "../locale";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
@@ -21,7 +23,12 @@ import { ProjectIconPicker } from "./ProjectIconPicker";
 import { RemoveProjectPopover } from "./RemoveProjectPopover";
 import { MiniSpinner } from "./SpinnerCells";
 import { Skylight } from "./Skylight";
-import { resolveWeatherWindowMode } from "../../shared/skylight";
+import {
+  resolveWeatherWindowMode,
+  threadNeedsAnswer,
+  threadNeedsApproval,
+  threadNeedsAttention,
+} from "../../shared/skylight";
 
 /** P2-34 (frozen SidebarView RowActionsButton): a thread row's hover strip
  *  keeps the immediate affordances but never a bare archive button — archive
@@ -53,16 +60,31 @@ export function threadRowMenuItems(opts: {
 }
 
 function statusDot(t: ChatThread): string {
+  if (threadNeedsApproval(t)) return "waiting-approval";
+  if (threadNeedsAnswer(t)) return "question";
   const s = t.turn?.status;
   if (!s || s === "done") return "idle";
   return s;
 }
 
 /** Frozen ThreadStatusMark: a running turn wears the 2×3 perimeter
- *  spinner, not a static dot (SidebarView's MiniSpinner call site). */
-function statusMark(t: ChatThread): React.JSX.Element {
+ *  spinner, not a static dot (SidebarView's MiniSpinner call site).
+ *  Pending approvals, questions, and adaptive model-assignment waits
+ *  surface their static attention dots. */
+function statusMark(
+  t: ChatThread,
+  translate: (k: string, ...vars: string[]) => string,
+): React.JSX.Element {
   const s = statusDot(t);
-  if (s === "running" || s === "waiting-approval") return <MiniSpinner />;
+  if (s === "running") return <MiniSpinner />;
+  if (s === "waiting-approval") {
+    const label = translate("Awaiting approval");
+    return <span className="dot waiting-approval" title={label} aria-label={label} />;
+  }
+  if (s === "question") {
+    const label = translate("Awaiting your answer");
+    return <span className="dot question" title={label} aria-label={label} />;
+  }
   return <span className={`dot ${s}`} aria-hidden="true" />;
 }
 
@@ -102,15 +124,64 @@ export function Sidebar(props: {
   const [shelfRename, setShelfRename] = useState<string | null>(null);
   const { snapshot } = props;
   const q = search.trim().toLowerCase();
-  // P2-34: the thread-row ⋯/context menu (frozen RowActionsButton +
-  // contextMenu). Stores the thread snapshot; handlers run against its id.
+  // P2-34 / P2-71: the thread-row ⋯/context menu (frozen RowActionsButton +
+  // contextMenu). Captures anchor + optional trigger element so React
+  // re-renders, async layout settling, and constrained viewports never jump.
   const [threadMenu, setThreadMenu] = useState<{
     th: ChatThread;
-    x: number;
-    y: number;
+    anchor: AnchorRect;
     alignEnd: boolean;
+    triggerEl: HTMLElement | null;
+    rowEl: HTMLElement | null;
+    rowTopAtOpen: number;
   } | null>(null);
-  const threadMenuRef = useRef<HTMLDivElement>(null);
+  const getThreadMenuAnchor = useCallback((): AnchorRect | null => {
+    if (!threadMenu) return null;
+    if (!threadMenu.triggerEl) return threadMenu.anchor;
+    if (!threadMenu.triggerEl.isConnected) return null;
+    const btnRect = threadMenu.triggerEl.getBoundingClientRect();
+    const listEl = threadListRef.current;
+    if (btnRect.width > 0 && btnRect.height > 0) {
+      const anchor = rectToAnchor(btnRect);
+      if (listEl && !isAnchorVisibleInContainer(anchor, rectToAnchor(listEl.getBoundingClientRect()))) {
+        return null;
+      }
+      return anchor;
+    }
+    // .row-actions switches to display:none once hover/focus leaves the row;
+    // preserve the horizontal button anchor and track the visible owning row.
+    const rowEl = threadMenu.rowEl;
+    if (!rowEl || !rowEl.isConnected) return null;
+    const rowRect = rowEl.getBoundingClientRect();
+    if (rowRect.width <= 0 || rowRect.height <= 0) return null;
+    if (listEl && !isAnchorVisibleInContainer(rectToAnchor(rowRect), rectToAnchor(listEl.getBoundingClientRect()))) {
+      return null;
+    }
+    const dy = rowRect.top - threadMenu.rowTopAtOpen;
+    if (Math.abs(dy) < 0.5) return threadMenu.anchor;
+    return {
+      ...threadMenu.anchor,
+      top: threadMenu.anchor.top + dy,
+      bottom: threadMenu.anchor.bottom + dy,
+    };
+  }, [threadMenu]);
+  const closeThreadMenu = useCallback(() => setThreadMenu(null), []);
+  const { popRef: threadMenuRef, position: threadMenuPos } = useAnchoredPopover<HTMLDivElement>({
+    open: threadMenu !== null,
+    targetKey: threadMenu
+      ? `${threadMenu.th.id}:${threadMenu.anchor.left}:${threadMenu.anchor.top}:${threadMenu.alignEnd}`
+      : null,
+    initialAnchor: threadMenu?.anchor ?? null,
+    getAnchorRect: getThreadMenuAnchor,
+    estimatedSize: { width: 190, height: 210 },
+    preferredSide: "bottom",
+    align: threadMenu?.alignEnd ? "end" : "start",
+    constrainSideHeight: true,
+    gap: threadMenu?.triggerEl ? 4 : 0,
+    scrollContainer: threadListRef.current,
+    onAnchorLost: closeThreadMenu,
+    layoutKey: threadMenu ? `${threadMenu.th.id}:${!!threadMenu.th.worktreeDir}:${!!threadMenu.th.parentThreadId}` : null,
+  });
   useEffect(() => {
     if (!threadMenu) return;
     const down = (e: MouseEvent): void => {
@@ -125,18 +196,7 @@ export function Sidebar(props: {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("keydown", key);
     };
-  }, [threadMenu]);
-  // The align-end transform can push the painted left edge off-screen on
-  // a narrow sidebar or a wide menu — clamp after mount using the real
-  // rect, like HydraPanel's menu does.
-  useLayoutEffect(() => {
-    const el = threadMenuRef.current;
-    if (!threadMenu || !el) return;
-    const r = el.getBoundingClientRect();
-    if (r.left < 8) el.style.left = `${parseFloat(el.style.left) + (8 - r.left)}px`;
-    const overY = r.bottom - window.innerHeight;
-    if (overY > 0) el.style.top = `${Math.max(8, threadMenu.y - overY - 8)}px`;
-  }, [threadMenu]);
+  }, [threadMenu, threadMenuRef]);
   // F15: frozen "Reveal in Finder" — the platform's file manager name.
   const fileManagerReveal =
     api().platform === "win32" ? t("Reveal in File Explorer") : t("Reveal in Finder");
@@ -250,8 +310,16 @@ export function Sidebar(props: {
             aria-label={`${t("Thread actions")}: ${th.title}`}
             onClick={(e) => {
               e.stopPropagation();
-              const r = e.currentTarget.getBoundingClientRect();
-              setThreadMenu({ th, x: r.right, y: r.bottom + 4, alignEnd: true });
+              const btn = e.currentTarget;
+              const rowEl = btn.closest<HTMLElement>(".row");
+              setThreadMenu({
+                th,
+                anchor: rectToAnchor(btn.getBoundingClientRect()),
+                alignEnd: true,
+                triggerEl: btn,
+                rowEl,
+                rowTopAtOpen: rowEl ? rowEl.getBoundingClientRect().top : 0,
+              });
             }}
           >
             ⋯
@@ -328,13 +396,51 @@ export function Sidebar(props: {
         th.projectId !== null &&
         shelfIds.has(th.projectId),
     );
+    // P2-76 (frozen SidebarView.activityItems, adapted for collapsible project groups):
+    // non-archived, non-shelved threads needing user attention (approval, question,
+    // or adaptive casting) move into a top-level "Needs attention" section in
+    // .thread-list so project threads remain visible even when collapsed.
+    const activeNonShelved = [
+      ...snapshot.projects
+        .filter((p) => !p.isShelved)
+        .flatMap((p) => byProject.get(p.id) ?? []),
+      ...ungrouped,
+    ];
+    const attentionMainIds = new Set(
+      activeNonShelved.filter((th) => threadNeedsAttention(th)).map((th) => th.id),
+    );
+    const movedHelperIds = new Set(
+      q === ""
+        ? activeNonShelved
+            .filter((th) => th.parentThreadId && attentionMainIds.has(th.parentThreadId))
+            .map((th) => th.id)
+        : [],
+    );
+    const inAttentionSection = (th: ChatThread) =>
+      attentionMainIds.has(th.id) || movedHelperIds.has(th.id);
+    const matchingProjectIds = new Set(
+      q
+        ? snapshot.projects
+            .filter((p) => !p.isShelved && p.name.toLowerCase().includes(q))
+            .map((p) => p.id)
+        : [],
+    );
+    const attention = nestHelpers(
+      frozenOrder(
+        activeNonShelved.filter(
+          (th) =>
+            inAttentionSection(th) &&
+            (matchThread(th) || (th.projectId !== null && matchingProjectIds.has(th.projectId))),
+        ),
+      ),
+    );
     return {
       // A group stays visible while searching when the project name matches
       // (showing all its threads) or when any child thread matches.
       projects: snapshot.projects
         .filter((p) => !p.isShelved)
         .map((p) => {
-          const kids = byProject.get(p.id) ?? [];
+          const kids = (byProject.get(p.id) ?? []).filter((th) => !inAttentionSection(th));
           const nameMatch = !q || p.name.toLowerCase().includes(q);
           const threads = nestHelpers(
             frozenOrder(nameMatch ? kids : kids.filter(matchThread)),
@@ -349,10 +455,13 @@ export function Sidebar(props: {
         threads: nestHelpers(frozenOrder(byProject.get(p.id) ?? [])),
       })),
       shelfHasUnread,
-      ungrouped: nestHelpers(frozenOrder(ungrouped.filter(matchThread))),
+      attention,
+      ungrouped: nestHelpers(
+        frozenOrder(ungrouped.filter((th) => !inAttentionSection(th) && matchThread(th))),
+      ),
       archived,
     };
-  }, [snapshot, q]);
+  }, [snapshot.projects, snapshot.threads, q]);
 
   const pendingProjectId = pendingProjectDelete?.projectId ?? null;
   const pendingProject = useMemo(
@@ -590,10 +699,17 @@ export function Sidebar(props: {
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        setThreadMenu({ th, x: e.clientX, y: e.clientY, alignEnd: false });
+        setThreadMenu({
+          th,
+          anchor: pointToAnchor(e.clientX, e.clientY),
+          alignEnd: false,
+          triggerEl: null,
+          rowEl: null,
+          rowTopAtOpen: 0,
+        });
       }}
     >
-      {statusMark(th)}
+      {statusMark(th, t)}
       {th.hasUnread && (
         <span
           className={`unread-mark ${th.unreadStatus ?? "done"}`}
@@ -767,6 +883,12 @@ export function Sidebar(props: {
         {snapshot.projects.length === 0 && snapshot.threads.length === 0 && (
           <div className="center-state">
             <span>{t("No projects yet")}</span>
+          </div>
+        )}
+        {groups.attention.length > 0 && (
+          <div className="attention-group" role="group" aria-label={t("Needs attention")}>
+            <div className="sidebar-section-header">{t("Needs attention")}</div>
+            {groups.attention.map(threadRow)}
           </div>
         )}
         {groups.projects.map(({ project, threads }) => (
@@ -1039,7 +1161,7 @@ export function Sidebar(props: {
           {showArchived &&
             groups.archived.map((th) => (
               <div key={th.id} className="row archived" title={th.title}>
-                {statusMark(th)}
+                {statusMark(th, t)}
                 <span className="title">{th.title}</span>
                 {armedDeleteId === th.id ? (
                   <button
@@ -1105,14 +1227,9 @@ export function Sidebar(props: {
         createPortal(
         <div
           ref={threadMenuRef}
-          className={`row-menu${threadMenu.alignEnd ? " align-end" : ""}`}
+          className="row-menu"
           role="menu"
-          // Keep every item reachable: bottom rows' menus would run off
-          // the viewport edge otherwise (same clamp as MessagePopover).
-          style={{
-            left: Math.min(threadMenu.x, Math.max(8, window.innerWidth - 190)),
-            top: Math.min(threadMenu.y, Math.max(8, window.innerHeight - 210)),
-          }}
+          style={anchoredPopoverStyle(threadMenuPos)}
         >
           {threadRowMenuItems({
             isHelper: !!threadMenu.th.parentThreadId,

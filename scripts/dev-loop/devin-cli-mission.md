@@ -16,14 +16,23 @@ The watchdog (`Start-DevinAutopilot.ps1 -DevinMode cli`) starts this mission wit
 
 ## Choose one unit of work
 
-Pick the first that applies:
+Eligible backlog PRs match `^nyx/(?:h-)?([0-9]+)-` (excluding `nyx/parity-sync-*` and `nyx/rebaseline-v*`) whose linked issue `#<n>` is **open**, carries `nyx-auto`, and does **not** carry the permanent `parked` label (nor `status == 'permanent'` in `parked.json`). Close any open `nyx/(?:h-)?<n>-*` PR whose issue `#<n>` is already `CLOSED` with a one-line comment (`"Closing because #<n> is already closed."`); skip any open `nyx/` PR lacking an open `nyx-auto` issue `#<n>`, and ensure `Closes #<n>` is present in every worked PR's body (`gh pr edit` if missing).
+
+**Hydrogen coordination (`C:\tivano\dev-loop\hydrogen\STOP` and `claims\issue-<n>.lock`):** while `C:\tivano\dev-loop\hydrogen\STOP` does **not** exist (Hydrogen active), skip `nyx/h-*` branches and any PR/issue carrying `lane-hydrogen`. When `C:\tivano\dev-loop\hydrogen\STOP` **exists** (Hydrogen paused), SWE2 adopts `nyx/h-*` and `lane-hydrogen` PRs as part of the backlog, checking `C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock` first: if a lock exists with `laneId == "cloud"` or a live `workerPid`, skip that PR; otherwise acquire `claims\issue-<n>.lock` atomically (`FileMode::CreateNew`, `{"laneId":"devin","issue":<n>,"pr":<pr>,"claimedAtUtc":"<ISO>","lastActiveUtc":"<ISO>","workerPid":$PID}`, removing any stale dead-PID lock first) before editing, gating, or pushing, and remove `claims\issue-<n>.lock` before ending the run.
+
+Drain all actionable open PRs before touching any new issue. Pick the first that applies:
 
 1. A one-off phase step that `solo-v3.md` still requires, for example the step 2a follow-up issues while `solo-v3.json` `rebaseline3026` is not `issues-opened`.
-2. One of this lane's open PRs (branch `nyx/<n>-...`, including cloud handoff branches `nyx/<n>-cloud-*`, not `nyx/h-...`, not parked) whose newest gate verdict on its current head is `fail` or missing, or whose `nyx/audit` status is `failure`:
-   - merge `origin/main` into it first if it is behind;
-   - for a `nyx/<n>-cloud-*` PR, finish it on Windows: complete the PR body if it says the cloud run produced none, run `Invoke-PrePrSelfCheck.ps1 -RunChecks`, fix Windows failures, push, and run `Invoke-AutopilotGate.ps1`;
-   - for other open PRs, fix the cause, run the self-check, push, and re-run the gate.
-3. Otherwise, claim the next eligible issue under the queue rules, implement it, open the PR, and run the gate. Never claim a `lane-cloud` issue that does not have the `lane-devin` label.
+2. Non-conflicting (`mergeable` is `MERGEABLE`) eligible open `nyx/` PRs needing action — i.e., NOT already waiting cleanly with a passing gate `summary.json` on exact `headRefOid` AND `nyx/audit` in `('success', 'pending')`, absent (not yet posted on `headRefOid`), or description `'arbitration pending'` (without a `## Nyx audit - <sha7> - PARKED` comment on `headRefOid`) — ordered smallest diff (`additions + deletions`) first:
+   - **Preserve passing audits:** if a PR is `MERGEABLE`, `<= 25` commits behind `origin/main`, `nyx/audit` is NOT `'failure'`/`'error'`, and no code fix is required yet (gate `summary.json` is missing or failed only on unrelated flakes), run `Invoke-AutopilotGate.ps1` on its current `headRefOid` FIRST without merging `origin/main` or pushing a new commit. Only merge `origin/main` or push a commit when `nyx/audit` is `'failure'`/`'error'` (not `'arbitration pending'`), `behind_by > 25`, or the gate fails on real code/test/review issues.
+   - Always check out and push directly to the PR's existing `headRefName` (even when it starts with `nyx/h-`); never open a duplicate PR.
+   - For `nyx/<n>-cloud-*` PRs (including `lane-hydrogen` when `hydrogen\STOP` exists), complete the PR body if needed, run `Invoke-PrePrSelfCheck.ps1 -RunChecks`, fix Windows failures, push to `headRefName`, and run `Invoke-AutopilotGate.ps1`.
+   - For other open PRs needing fixes, fix the cause, run `Invoke-PrePrSelfCheck.ps1 -RunChecks`, push to `headRefName`, and run `Invoke-AutopilotGate.ps1`.
+3. Conflicting (`mergeable` is `CONFLICTING`) eligible open `nyx/` PRs (including `nyx/h-*` when `hydrogen\STOP` exists) and non-permanent parked PRs in `C:\tivano\dev-loop\autopilot\parked.json`, ordered smallest diff (`additions + deletions`) first:
+   - remove any stale `audit-parked` label;
+   - if `rework < 1`, changed lines under `src/` `<= 600`, and merging `origin/main` resolves cleanly: merge `origin/main` into the existing `headRefName` (never rebase), fix failures, run `Invoke-PrePrSelfCheck.ps1 -RunChecks`, push to `headRefName`, and run `Invoke-AutopilotGate.ps1`;
+   - if `rework >= 1`, changed lines under `src/` `> 600`, or conflicts with `origin/main` are heavy: close the old PR with a one-line comment, branch fresh `nyx/<n>-<slug>-r<k>` from `origin/main`, implement cleanly as a focused slice, open the new PR, update or record the entry in `parked.json` (reading with `ConvertFrom-Json` and writing the full array back; never write an empty array), and run `Invoke-AutopilotGate.ps1`.
+4. Claiming a new `nyx-auto` issue: ONLY when steps 2 and 3 have ZERO actionable open PRs left across the entire repo. Claim the next eligible issue under the queue rules, implement it, open the PR, and run the gate. Never claim a `lane-cloud` issue that does not have the `lane-devin` label.
 
 ## Finish
 

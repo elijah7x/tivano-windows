@@ -7,17 +7,26 @@
 // selection rects, which land on fractional line boxes; when a selection
 // that touched this element ends, force one full repaint instead.
 
+const pendingRepaints = new WeakMap<HTMLElement, number>();
+
 /** Forces one real repaint of `el`: promoting the element to its own
  *  composited layer for exactly one painted frame repaints its full
  *  box on both the promote and the demote, unlike a same-task
  *  write→reflow→reset which Blink collapses to none→none with no
- *  PrePaint/Paint/Raster at all. */
+ *  PrePaint/Paint/Raster at all. Overlapping calls coalesce so the
+ *  temporary layer promotion is never left stuck. */
 export function repaintNextFrame(el: HTMLElement): void {
   const win = el.ownerDocument.defaultView;
-  win?.requestAnimationFrame(() => {
+  if (!win) return;
+  const gen = (pendingRepaints.get(el) ?? 0) + 1;
+  pendingRepaints.set(el, gen);
+  win.requestAnimationFrame(() => {
+    if (pendingRepaints.get(el) !== gen) return;
     el.style.transform = "translateZ(0)";
     win.requestAnimationFrame(() => {
+      if (pendingRepaints.get(el) !== gen) return;
       el.style.transform = "";
+      pendingRepaints.delete(el);
     });
   });
 }

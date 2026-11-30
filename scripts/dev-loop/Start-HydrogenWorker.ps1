@@ -1,6 +1,6 @@
-# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-23.
+# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-29.
 # Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-# Usage: .\Start-HydrogenWorker.ps1 [-Repo <owner/name>] [-LaneId <id>] [-LaneRoot <dir>] [-GateRoot <dir>] [-ReferenceRoot <dir>] [-Model <id>] [-Label <label>] [-MaxOpenPrs <n>] [-DailyMergeCap <n>] [-PrintTimeoutMinutes <min>] [-HardKillMinutes <min>] [-CooldownHours <hrs>] [-ShortCooldownMinutes <min>] [-AgyPath <exe>] [-PromptPath <file>]
+# Usage: .\Start-HydrogenWorker.ps1 [-Repo <owner/name>] [-LaneId <id>] [-LaneRoot <dir>] [-GateRoot <dir>] [-AutopilotRoot <dir>] [-ReferenceRoot <dir>] [-Model <id>] [-Label <label>] [-MaxOpenPrs <n>] [-DailyMergeCap <n>] [-PrintTimeoutMinutes <min>] [-HardKillMinutes <min>] [-CooldownHours <hrs>] [-ShortCooldownMinutes <min>] [-AgyPath <exe>] [-PromptPath <file>]
 # Scheduled worker tick for a Gemini 4 Hydrogen implementer lane. Per-lane single-instance via named mutex; coordinates issues across lanes via atomic claim locks and launches at most one detached agy session at a time per lane.
 
 param(
@@ -8,13 +8,14 @@ param(
   [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,15}$')][string]$LaneId = 'h1',
   [string]$LaneRoot = 'C:\tivano\dev-loop\hydrogen',
   [string]$GateRoot = 'C:\tivano\dev-loop\autopilot\gate',
+  [string]$AutopilotRoot = 'C:\tivano\dev-loop\autopilot',
   [string]$ReferenceRoot = 'C:\tivano\reference\tivano-v3.0.26',
   [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$Model = 'gemini-4-hydrogen-high',
   [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Label = 'nyx-auto',
   [ValidateRange(1, 10)][int]$MaxOpenPrs = 2,
   [ValidateRange(1, 500)][int]$DailyMergeCap = 150,
-  [ValidateRange(5, 480)][int]$PrintTimeoutMinutes = 150,
-  [ValidateRange(10, 600)][int]$HardKillMinutes = 170,
+  [ValidateRange(5, 480)][int]$PrintTimeoutMinutes = 240,
+  [ValidateRange(10, 600)][int]$HardKillMinutes = 260,
   [ValidateRange(1, 48)][int]$CooldownHours = 6,
   [ValidateRange(1, 1440)][int]$ShortCooldownMinutes = 30,
   [string]$AgyPath = '',
@@ -31,6 +32,7 @@ $script:AcceptanceRepo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'
 
 $script:ExcludedIssueLabels = @(
   'needs-human',
+  'nyx-blocked',
   'lane-devin',
   'lane-hydrogen',
   'lane-cloud',
@@ -44,7 +46,9 @@ $script:ParkedPrLabels = @(
 )
 $script:ParkedIssueLabels = @(
   'parked',
-  'needs-human'
+  'needs-human',
+  'nyx-blocked',
+  'audit-parked'
 )
 
 $script:LaneRootPath = $null
@@ -54,6 +58,7 @@ $script:SharedStopPath = $null
 $script:LanesRootPath = $null
 $script:LaneDir = $null
 $script:GateRootPath = $null
+$script:AutopilotParkedPath = ''
 $script:RepoPath = $null
 $script:WorktreeRoot = $null
 $script:StateDir = $null
@@ -792,7 +797,37 @@ function Read-WorkerState {
       finalized = $finalizedVal
     }
   }
+  $lastSess = Get-JsonProp $data 'lastSession'
+  if ($null -ne $lastSess) {
+    $state['lastSession'] = $lastSess
+  }
   return $state
+}
+
+function Get-LastSessionPrNumber {
+  param($WorkerState)
+  if ($null -eq $WorkerState) { return 0 }
+  $lastSess = Get-JsonProp $WorkerState 'lastSession'
+  if ($null -ne $lastSess) {
+    $rawLastPr = Get-JsonProp $lastSess 'pr'
+    if ($null -ne $rawLastPr) {
+      try {
+        $lastPr = [int]$rawLastPr
+        if ($lastPr -gt 0) { return $lastPr }
+      } catch { }
+    }
+  }
+  $actSess = Get-JsonProp $WorkerState 'activeSession'
+  if ($null -ne $actSess) {
+    $rawActPr = Get-JsonProp $actSess 'pr'
+    if ($null -ne $rawActPr) {
+      try {
+        $actPr = [int]$rawActPr
+        if ($actPr -gt 0) { return $actPr }
+      } catch { }
+    }
+  }
+  return 0
 }
 
 function Get-LiveTrackedProcess {
@@ -883,7 +918,9 @@ function Read-ProgressParkedFromFile {
   param(
     [string]$Path,
     [hashtable]$ParkedPrs,
-    [hashtable]$ParkedIssues
+    [hashtable]$ParkedIssues,
+    [hashtable]$ParkedPrReasons = $null,
+    [hashtable]$ParkedIssueReasons = $null
   )
   if ([string]::IsNullOrWhiteSpace($Path)) { return }
   $data = Read-JsonFile $Path
@@ -910,12 +947,23 @@ function Read-ProgressParkedFromFile {
     $psha = ''
     $rawSha = Get-JsonProp $entry 'headSha'
     if ($null -ne $rawSha) { $psha = ([string]$rawSha).Trim() }
-    if ($pi -gt 0) { $ParkedIssues[$pi] = $true }
+    $preason = ''
+    $rawReason = Get-JsonProp $entry 'reason'
+    if ($null -ne $rawReason) { $preason = ([string]$rawReason).Trim() }
+    if ($pi -gt 0) {
+      $ParkedIssues[$pi] = $true
+      if ($null -ne $ParkedIssueReasons -and (-not [string]::IsNullOrWhiteSpace($preason))) {
+        $ParkedIssueReasons[$pi] = $preason
+      }
+    }
     if ($pp -gt 0) {
       if (-not $ParkedPrs.ContainsKey($pp)) {
         $ParkedPrs[$pp] = New-Object Collections.Generic.List[string]
       }
       $null = $ParkedPrs[$pp].Add($psha)
+      if ($null -ne $ParkedPrReasons -and (-not [string]::IsNullOrWhiteSpace($preason))) {
+        $ParkedPrReasons[$pp] = $preason
+      }
     }
   }
 }
@@ -923,17 +971,19 @@ function Read-ProgressParkedFromFile {
 function Read-AllLanesProgressParked {
   $parkedPrs = @{}
   $parkedIssues = @{}
+  $parkedPrReasons = @{}
+  $parkedIssueReasons = @{}
   $seenPaths = @{}
   if (-not [string]::IsNullOrWhiteSpace($script:ProgressPath)) {
     $seenPaths[$script:ProgressPath.ToLowerInvariant()] = $true
-    Read-ProgressParkedFromFile -Path $script:ProgressPath -ParkedPrs $parkedPrs -ParkedIssues $parkedIssues
+    Read-ProgressParkedFromFile -Path $script:ProgressPath -ParkedPrs $parkedPrs -ParkedIssues $parkedIssues -ParkedPrReasons $parkedPrReasons -ParkedIssueReasons $parkedIssueReasons
   }
   if (-not [string]::IsNullOrWhiteSpace($script:SharedStateDir)) {
     $legacyProgress = Join-Path $script:SharedStateDir 'progress-hydrogen.json'
     $legacyKey = $legacyProgress.ToLowerInvariant()
     if (-not $seenPaths.ContainsKey($legacyKey)) {
       $seenPaths[$legacyKey] = $true
-      Read-ProgressParkedFromFile -Path $legacyProgress -ParkedPrs $parkedPrs -ParkedIssues $parkedIssues
+      Read-ProgressParkedFromFile -Path $legacyProgress -ParkedPrs $parkedPrs -ParkedIssues $parkedIssues -ParkedPrReasons $parkedPrReasons -ParkedIssueReasons $parkedIssueReasons
     }
   }
   if (-not [string]::IsNullOrWhiteSpace($script:LanesRootPath) -and (Test-Path -LiteralPath $script:LanesRootPath -PathType Container)) {
@@ -943,10 +993,184 @@ function Read-AllLanesProgressParked {
       $key = $candidate.ToLowerInvariant()
       if ($seenPaths.ContainsKey($key)) { continue }
       $seenPaths[$key] = $true
-      Read-ProgressParkedFromFile -Path $candidate -ParkedPrs $parkedPrs -ParkedIssues $parkedIssues
+      Read-ProgressParkedFromFile -Path $candidate -ParkedPrs $parkedPrs -ParkedIssues $parkedIssues -ParkedPrReasons $parkedPrReasons -ParkedIssueReasons $parkedIssueReasons
     }
   }
-  return [pscustomobject]@{ prs = $parkedPrs; issues = $parkedIssues }
+  return [pscustomobject]@{
+    prs = $parkedPrs
+    issues = $parkedIssues
+    prReasons = $parkedPrReasons
+    issueReasons = $parkedIssueReasons
+  }
+}
+
+function Read-AutopilotParkedFile {
+  param([string]$Path)
+  $parkedPrs = @{}
+  $parkedIssues = @{}
+  $byPr = @{}
+  $byIssue = @{}
+  if ([string]::IsNullOrWhiteSpace($Path) -or (-not (Test-Path -LiteralPath $Path -PathType Leaf))) {
+    return [pscustomobject]@{ prs = $parkedPrs; issues = $parkedIssues; byPr = $byPr; byIssue = $byIssue }
+  }
+  $data = Read-JsonFile $Path
+  if ($null -eq $data) {
+    return [pscustomobject]@{ prs = $parkedPrs; issues = $parkedIssues; byPr = $byPr; byIssue = $byIssue }
+  }
+  $rawEntries = $data
+  if ($data -is [pscustomobject]) {
+    $nested = Get-JsonProp $data 'parked'
+    if ($null -ne $nested) {
+      $rawEntries = $nested
+    }
+  }
+  foreach ($entry in @($rawEntries)) {
+    if ($null -eq $entry) { continue }
+    if ($entry -is [int] -or $entry -is [long]) {
+      $num = [int]$entry
+      if ($num -gt 0) {
+        $parkedIssues[$num] = $true
+        $byIssue[$num] = [pscustomobject]@{
+          issue = $num
+          pr = 0
+          reason = ''
+          headSha = ''
+          rework = 0
+          status = 'rework'
+        }
+      }
+      continue
+    }
+    $pi = 0
+    $rawIssue = Get-JsonProp $entry 'issue'
+    if ($null -ne $rawIssue) {
+      try { $pi = [int]$rawIssue } catch { $pi = 0 }
+    }
+    $pp = 0
+    $rawPr = Get-JsonProp $entry 'pr'
+    if ($null -ne $rawPr) {
+      try { $pp = [int]$rawPr } catch { $pp = 0 }
+    }
+    $reasonVal = ''
+    $rawReason = Get-JsonProp $entry 'reason'
+    if ($null -ne $rawReason) { $reasonVal = ([string]$rawReason).Trim() }
+    $headShaVal = ''
+    $rawHeadSha = Get-JsonProp $entry 'headSha'
+    if ($null -ne $rawHeadSha) { $headShaVal = ([string]$rawHeadSha).Trim() }
+    $reworkVal = 0
+    $rawRework = Get-JsonProp $entry 'rework'
+    if ($null -ne $rawRework) {
+      try { $reworkVal = [int]$rawRework } catch { $reworkVal = 0 }
+    }
+    if ($reworkVal -lt 0) { $reworkVal = 0 }
+    $statusVal = 'rework'
+    $rawStatus = Get-JsonProp $entry 'status'
+    if ($null -ne $rawStatus) {
+      $parsedStatus = ([string]$rawStatus).Trim().ToLowerInvariant()
+      if (-not [string]::IsNullOrWhiteSpace($parsedStatus)) {
+        $statusVal = $parsedStatus
+      }
+    }
+    $entryObj = [pscustomobject]@{
+      issue = $pi
+      pr = $pp
+      reason = $reasonVal
+      headSha = $headShaVal
+      rework = $reworkVal
+      status = $statusVal
+    }
+    if ($pi -gt 0) {
+      $parkedIssues[$pi] = $true
+      $byIssue[$pi] = $entryObj
+    }
+    if ($pp -gt 0) {
+      $parkedPrs[$pp] = $true
+      $byPr[$pp] = $entryObj
+    }
+  }
+  return [pscustomobject]@{ prs = $parkedPrs; issues = $parkedIssues; byPr = $byPr; byIssue = $byIssue }
+}
+
+function Test-CloudHandoffBranch {
+  param([AllowEmptyString()][string]$Branch)
+  if ([string]::IsNullOrWhiteSpace($Branch)) { return $false }
+  return ([regex]::IsMatch($Branch, '^nyx/([0-9]+)-cloud-', [Text.RegularExpressions.RegexOptions]::IgnoreCase))
+}
+
+function Test-DevinBranch {
+  param([AllowEmptyString()][string]$Branch)
+  if ([string]::IsNullOrWhiteSpace($Branch)) { return $false }
+  if ([regex]::IsMatch($Branch, '^nyx/h-', [Text.RegularExpressions.RegexOptions]::IgnoreCase)) { return $false }
+  if ([regex]::IsMatch($Branch, '^nyx/parity-sync-', [Text.RegularExpressions.RegexOptions]::IgnoreCase)) { return $false }
+  return ([regex]::IsMatch($Branch, '^nyx/([0-9]+)-', [Text.RegularExpressions.RegexOptions]::IgnoreCase))
+}
+
+function Get-BranchIssueNumber {
+  param([AllowEmptyString()][string]$Branch)
+  if ([string]::IsNullOrWhiteSpace($Branch)) { return 0 }
+  $hMatch = [regex]::Match($Branch, '^nyx/h-([0-9]+)-')
+  if ($hMatch.Success) {
+    return [int]$hMatch.Groups[1].Value
+  }
+  $cloudMatch = [regex]::Match($Branch, '^nyx/([0-9]+)-cloud-', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  if ($cloudMatch.Success) {
+    return [int]$cloudMatch.Groups[1].Value
+  }
+  if (Test-DevinBranch -Branch $Branch) {
+    $devinMatch = [regex]::Match($Branch, '^nyx/([0-9]+)-', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($devinMatch.Success) {
+      return [int]$devinMatch.Groups[1].Value
+    }
+  }
+  return 0
+}
+
+function Get-IssueLabelsForNumber {
+  param(
+    [int]$IssueNumber,
+    [hashtable]$OpenIssueLabelsByNum,
+    [hashtable]$Cache
+  )
+  if ($IssueNumber -le 0) { return @() }
+  if ($null -ne $OpenIssueLabelsByNum -and $OpenIssueLabelsByNum.ContainsKey($IssueNumber)) {
+    return @($OpenIssueLabelsByNum[$IssueNumber])
+  }
+  if ($null -ne $Cache -and $Cache.ContainsKey($IssueNumber)) {
+    return @($Cache[$IssueNumber])
+  }
+  $labels = @()
+  $viewIss = Invoke-Gh ('issue view ' + $IssueNumber + ' -R ' + $Repo + ' --json labels')
+  if ($viewIss.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$viewIss.text)) {
+    try {
+      $viewObj = $viewIss.text | ConvertFrom-Json
+      $labels = @(Get-LabelNames (Get-JsonProp $viewObj 'labels'))
+    } catch { $labels = @() }
+    if ($null -ne $Cache) {
+      $Cache[$IssueNumber] = $labels
+    }
+  }
+  return $labels
+}
+
+function Get-CloudPrFinishingBrief {
+  param(
+    [int]$PrNumber,
+    [int]$IssueNumber,
+    [string]$Branch,
+    [string]$WorktreePath
+  )
+  $prBodyPath = Join-Path (Join-Path $script:RunsDir ([string]$IssueNumber)) 'pr-body.md'
+  return (' Handoff PR finishing steps (before gating):' +
+    ' this is a handoff PR (Devin-cloud or Devin branch) on existing branch ' + $Branch +
+    '; check out and push to this existing branch and never create a nyx/h- branch or open a second PR for issue #' + $IssueNumber + '.' +
+    ' 1) In ' + $script:RepoPath + ', run git fetch origin and check out existing branch ' + $Branch +
+    ' in worktree ' + $WorktreePath + ' (create or attach the worktree tracking origin/' + $Branch + ' if missing).' +
+    ' 2) Merge origin/main into ' + $Branch + ' if behind or conflicting (resolve conflicts; never rebase or force-push).' +
+    ' 3) Inspect the PR body with gh pr view ' + $PrNumber + ' -R ' + $Repo + ' --json body and save it to ' + $prBodyPath +
+    '; if it says the cloud run produced none or is incomplete, complete it following .github/pull_request_template.md (include Closes #' + $IssueNumber + ', a Parity: <ID> -> <status> line under Related, and all 5 Verification categories labeled agent self-tested; no attribution or Co-authored-by lines) and update the PR with gh pr edit ' + $PrNumber + ' -R ' + $Repo + ' --body-file ' + $prBodyPath + '.' +
+    ' 4) Run C:\tivano\audit\tool\scripts\dev-loop\Invoke-PrePrSelfCheck.ps1 -Worktree ' + $WorktreePath + ' -Issue ' + $IssueNumber + ' -BodyFile ' + $prBodyPath + ' -RunChecks and fix any Windows build/typecheck/unit/e2e failures (use --maxWorkers=2 for vitest and stop leftover worktree processes).' +
+    ' 5) Commit any fixes with a plain message and push to the existing branch (git push origin ' + $Branch + ').' +
+    ' 6) Then run Invoke-AutopilotGate.ps1 -PrNumber ' + $PrNumber + ' and handle gate, nyx/audit, Neon escalation (track neonRuns under ' + $Branch + '), and parking exactly as for Hydrogen''s own PRs.')
 }
 
 function Get-IssueLockPath {
@@ -1209,14 +1433,20 @@ function Sweep-ClaimLocks {
     if ($lock.issue -gt 0) { $lockIssue = [int]$lock.issue }
     $ownerLane = [string]$lock.laneId
 
-    if ($ownerLane.Equals('cloud', [StringComparison]::OrdinalIgnoreCase)) {
-      $cloudLastActiveDt = Parse-UtcTimestamp $lock.lastActiveUtc
-      if ($null -eq $cloudLastActiveDt) { $cloudLastActiveDt = Parse-UtcTimestamp $lock.claimedAtUtc }
-      if ($null -eq $cloudLastActiveDt) { $cloudLastActiveDt = $file.LastWriteTimeUtc }
-      $cloudAgeHours = ([DateTime]::UtcNow - $cloudLastActiveDt).TotalHours
-      if ($cloudAgeHours -le 4.0) { continue }
+    if ($ownerLane.Equals('cloud', [StringComparison]::OrdinalIgnoreCase) -or
+        $ownerLane.Equals('devin', [StringComparison]::OrdinalIgnoreCase)) {
+      $extLastActiveDt = Parse-UtcTimestamp $lock.lastActiveUtc
+      if ($null -eq $extLastActiveDt) { $extLastActiveDt = Parse-UtcTimestamp $lock.claimedAtUtc }
+      if ($null -eq $extLastActiveDt) { $extLastActiveDt = $file.LastWriteTimeUtc }
+      $extAgeHours = ([DateTime]::UtcNow - $extLastActiveDt).TotalHours
+      $extLive = $false
+      if ([int]$lock.workerPid -gt 0) {
+        $extProc = Get-Process -Id ([int]$lock.workerPid) -ErrorAction SilentlyContinue
+        if ($null -ne $extProc) { $extLive = $true }
+      }
+      if ($extLive -or $extAgeHours -le 4.0) { continue }
       if (Remove-LockIfUnchanged -Path $file.FullName -ExpectedLaneId $ownerLane -ExpectedClaimedAt $lock.claimedAtUtc -ExpectedLastActive $lock.lastActiveUtc) {
-        Write-Log ('swept stale cloud claim lock for issue #' + $lockIssue + ' (lastActive ' + [Math]::Round($cloudAgeHours, 1) + 'h ago)')
+        Write-Log ('swept stale ' + $ownerLane + ' claim lock for issue #' + $lockIssue + ' (lastActive ' + [Math]::Round($extAgeHours, 1) + 'h ago)')
       }
       continue
     }
@@ -1317,6 +1547,61 @@ function Get-LatestPrGateSummary {
   return [pscustomobject]@{
     path = $newest.FullName
     data = $data
+  }
+}
+
+function Get-LatestPrGateArtifacts {
+  param([int]$PrNumber)
+  $summaryPath = ''
+  $failuresPath = ''
+  if ($PrNumber -le 0 -or [string]::IsNullOrWhiteSpace($script:GateRootPath) -or (-not (Test-Path -LiteralPath $script:GateRootPath -PathType Container))) {
+    return [pscustomobject]@{ summaryPath = $summaryPath; failuresPath = $failuresPath }
+  }
+  $prefix = 'pr-' + $PrNumber + '-'
+  $dirs = @(Get-ChildItem -LiteralPath $script:GateRootPath -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+  if ($dirs.Count -eq 0) {
+    return [pscustomobject]@{ summaryPath = $summaryPath; failuresPath = $failuresPath }
+  }
+
+  $summaryFiles = New-Object Collections.Generic.List[object]
+  $failureFiles = New-Object Collections.Generic.List[object]
+  foreach ($dir in $dirs) {
+    $sumCand = Join-Path $dir.FullName 'summary.json'
+    if (Test-Path -LiteralPath $sumCand -PathType Leaf) {
+      $sumItem = Get-Item -LiteralPath $sumCand -ErrorAction SilentlyContinue
+      if ($null -ne $sumItem) { $null = $summaryFiles.Add($sumItem) }
+    }
+    $failCand = Join-Path $dir.FullName 'failures.md'
+    if (Test-Path -LiteralPath $failCand -PathType Leaf) {
+      $failItem = Get-Item -LiteralPath $failCand -ErrorAction SilentlyContinue
+      if ($null -ne $failItem) { $null = $failureFiles.Add($failItem) }
+    }
+  }
+
+  $sumArr = @($summaryFiles.ToArray())
+  if ($sumArr.Count -gt 0) {
+    $newestSum = @($sumArr | Sort-Object `
+      @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, `
+      @{ Expression = { $_.Directory.Name }; Descending = $true })[0]
+    $summaryPath = $newestSum.FullName
+    $siblingFail = Join-Path $newestSum.Directory.FullName 'failures.md'
+    if (Test-Path -LiteralPath $siblingFail -PathType Leaf) {
+      $failuresPath = $siblingFail
+    }
+  }
+  if ([string]::IsNullOrWhiteSpace($failuresPath)) {
+    $failArr = @($failureFiles.ToArray())
+    if ($failArr.Count -gt 0) {
+      $newestFail = @($failArr | Sort-Object `
+        @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, `
+        @{ Expression = { $_.Directory.Name }; Descending = $true })[0]
+      $failuresPath = $newestFail.FullName
+    }
+  }
+  return [pscustomobject]@{
+    summaryPath = $summaryPath
+    failuresPath = $failuresPath
   }
 }
 
@@ -1498,6 +1783,7 @@ try {
   Assert-CmdSafePath 'LaneDir' $script:LaneDir
 
   $script:GateRootPath = Get-AcceptancePath $GateRoot
+  $script:AutopilotParkedPath = Join-Path (Get-AcceptancePath $AutopilotRoot) 'parked.json'
   $script:RepoPath = Join-Path $script:LaneDir 'repo'
   $script:WorktreeRoot = Join-Path $script:LaneDir 'wt'
   $script:StateDir = Join-Path $script:LaneDir 'state'
@@ -1688,7 +1974,7 @@ try {
   }
 
   # Query all open PRs and open nyx-auto issues.
-  $prListRes = Invoke-Gh ('pr list -R ' + $Repo + ' --state open --limit 200 --json number,headRefName,headRefOid,body,labels,title')
+  $prListRes = Invoke-Gh ('pr list -R ' + $Repo + ' --state open --limit 200 --json number,headRefName,headRefOid,body,labels,title,mergeable')
   if ($prListRes.exitCode -ne 0) {
     Write-Log ('gh pr list failed: ' + (Get-ErrorSummary $prListRes))
     exit 0
@@ -1735,11 +2021,14 @@ try {
   }
 
   $progressParked = Read-AllLanesProgressParked
+  $autopilotParked = Read-AutopilotParkedFile -Path $script:AutopilotParkedPath
+  $issueLabelsCache = @{}
   $closingPattern = '(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*(?:' + [regex]::Escape($Repo) + ')?#([0-9]+)\b'
   $issuesWithOpenPr = @{}
   $allHydrogenPrsByIssue = @{}
   $allHydrogenPrsByNumber = @{}
   $activeHydrogenPrs = New-Object Collections.Generic.List[object]
+  $reworkableParkedPrs = New-Object Collections.Generic.List[object]
 
   foreach ($pr in $openPrs) {
     $prNum = 0
@@ -1748,6 +2037,8 @@ try {
     $headRef = [string](Get-JsonProp $pr 'headRefName')
     $headSha = ([string](Get-JsonProp $pr 'headRefOid')).Trim()
     $body = [string](Get-JsonProp $pr 'body')
+    $mergeableVal = ([string](Get-JsonProp $pr 'mergeable')).Trim()
+    $isConflicting = $mergeableVal.Equals('CONFLICTING', [StringComparison]::OrdinalIgnoreCase)
 
     $firstBodyLinkedIssue = 0
     if (-not [string]::IsNullOrWhiteSpace($body)) {
@@ -1761,59 +2052,117 @@ try {
       }
     }
 
-    $cloudBranchMatch = [regex]::Match($headRef, '^nyx/([0-9]+)-cloud-', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    if ($cloudBranchMatch.Success) {
-      $cloudIssue = [int]$cloudBranchMatch.Groups[1].Value
-      if ($cloudIssue -gt 0) { $issuesWithOpenPr[$cloudIssue] = $true }
-      continue
+    $isCloudBranch = Test-CloudHandoffBranch -Branch $headRef
+    $isDevinBranch = (-not $isCloudBranch) -and (Test-DevinBranch -Branch $headRef)
+    $isHandoffBranch = $isCloudBranch -or $isDevinBranch
+    $isHydrogenOwnBranch = $headRef.StartsWith('nyx/h-', [StringComparison]::Ordinal)
+    $branchIssue = Get-BranchIssueNumber -Branch $headRef
+    if ($isHandoffBranch -and $branchIssue -gt 0) {
+      $issuesWithOpenPr[$branchIssue] = $true
     }
 
-    if ($prNum -le 0 -or -not $headRef.StartsWith('nyx/h-', [StringComparison]::Ordinal)) {
+    if ($prNum -le 0 -or (-not $isHydrogenOwnBranch -and -not $isHandoffBranch)) {
       continue
     }
 
     $linkedIssue = 0
-    $branchMatch = [regex]::Match($headRef, '^nyx/h-([0-9]+)-')
-    if ($branchMatch.Success) {
-      $linkedIssue = [int]$branchMatch.Groups[1].Value
-      if ($linkedIssue -gt 0) { $issuesWithOpenPr[$linkedIssue] = $true }
+    $matchesIssueBranch = ($branchIssue -gt 0)
+    if ($matchesIssueBranch) {
+      $linkedIssue = $branchIssue
+      $issuesWithOpenPr[$linkedIssue] = $true
     } elseif ($firstBodyLinkedIssue -gt 0) {
       $linkedIssue = $firstBodyLinkedIssue
     }
 
-    $prLabels = @(Get-LabelNames (Get-JsonProp $pr 'labels'))
-    $isParked = $false
-    if (Test-HasAnyLabel -Labels $prLabels -Targets $script:ParkedPrLabels) {
-      $isParked = $true
+    $linkedLabels = @()
+    $fetchedLinkedLabels = $false
+    if ($isHandoffBranch) {
+      if ($linkedIssue -le 0) { continue }
+      $linkedLabels = @(Get-IssueLabelsForNumber -IssueNumber $linkedIssue -OpenIssueLabelsByNum $openIssueLabelsByNum -Cache $issueLabelsCache)
+      $fetchedLinkedLabels = $true
+      if ((-not (Test-HasAnyLabel -Labels $linkedLabels -Targets @('lane-hydrogen'))) -or
+          (Test-HasAnyLabel -Labels $linkedLabels -Targets @('lane-devin'))) {
+        continue
+      }
+    } elseif ($linkedIssue -gt 0) {
+      $linkedLabels = @(Get-IssueLabelsForNumber -IssueNumber $linkedIssue -OpenIssueLabelsByNum $openIssueLabelsByNum -Cache $issueLabelsCache)
+      $fetchedLinkedLabels = $true
     }
-    if (-not $isParked -and $progressParked.prs.ContainsKey($prNum)) {
+
+    $prLabels = @(Get-LabelNames (Get-JsonProp $pr 'labels'))
+
+    $apPrEntry = $null
+    if ($autopilotParked.byPr.ContainsKey($prNum)) {
+      $apPrEntry = $autopilotParked.byPr[$prNum]
+    }
+    $apIssueEntry = $null
+    if ($linkedIssue -gt 0 -and $autopilotParked.byIssue.ContainsKey($linkedIssue)) {
+      $apIssueEntry = $autopilotParked.byIssue[$linkedIssue]
+    }
+    $apEntry = if ($null -ne $apPrEntry) { $apPrEntry } else { $apIssueEntry }
+
+    $isApPermanent = (($null -ne $apPrEntry -and ([string]$apPrEntry.status).Equals('permanent', [StringComparison]::OrdinalIgnoreCase)) -or
+                      ($null -ne $apIssueEntry -and ([string]$apIssueEntry.status).Equals('permanent', [StringComparison]::OrdinalIgnoreCase)))
+    $hasPermanentPrLabel = Test-HasAnyLabel -Labels $prLabels -Targets @('parked')
+    $hasPermanentIssueLabel = ($linkedIssue -gt 0) -and (Test-HasAnyLabel -Labels $linkedLabels -Targets @('parked', 'needs-human', 'nyx-blocked'))
+    $isPermanentlyParked = $hasPermanentPrLabel -or $hasPermanentIssueLabel -or $isApPermanent
+    # Parked three times on different heads (first park plus two reworks): stop reworking it in place.
+    if (-not $isPermanentlyParked -and $progressParked.prs.ContainsKey($prNum) -and @($progressParked.prs[$prNum]).Count -ge 3) {
+      $isPermanentlyParked = $true
+    }
+
+    $hasAuditParkedPrLabel = Test-HasAnyLabel -Labels $prLabels -Targets @('audit-parked')
+    $isAuditParkedLabel = $hasAuditParkedPrLabel -or (($linkedIssue -gt 0) -and (Test-HasAnyLabel -Labels $linkedLabels -Targets @('audit-parked')))
+    $isAutopilotParked = ($null -ne $apEntry) -or $autopilotParked.prs.ContainsKey($prNum) -or ($linkedIssue -gt 0 -and $autopilotParked.issues.ContainsKey($linkedIssue))
+    $isProgressParked = $false
+    if ($progressParked.prs.ContainsKey($prNum)) {
       foreach ($parkedSha in $progressParked.prs[$prNum]) {
         if ([string]::IsNullOrWhiteSpace($parkedSha) -or $parkedSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {
-          $isParked = $true
+          $isProgressParked = $true
           break
         }
       }
     }
-    if (-not $isParked -and $linkedIssue -gt 0) {
-      if ($progressParked.issues.ContainsKey($linkedIssue)) {
-        $isParked = $true
-      } else {
-        $linkedLabels = @()
-        if ($openIssueLabelsByNum.ContainsKey($linkedIssue)) {
-          $linkedLabels = @($openIssueLabelsByNum[$linkedIssue])
-        } else {
-          $viewIss = Invoke-Gh ('issue view ' + $linkedIssue + ' -R ' + $Repo + ' --json labels')
-          if ($viewIss.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$viewIss.text)) {
-            try {
-              $viewObj = $viewIss.text | ConvertFrom-Json
-              $linkedLabels = @(Get-LabelNames (Get-JsonProp $viewObj 'labels'))
-            } catch { $linkedLabels = @() }
-          }
-        }
-        if (Test-HasAnyLabel -Labels $linkedLabels -Targets $script:ParkedIssueLabels) {
-          $isParked = $true
+    if (-not $isProgressParked -and $linkedIssue -gt 0 -and $progressParked.issues.ContainsKey($linkedIssue)) {
+      $isProgressParked = $true
+    }
+
+    $isReworkableParked = (-not $isPermanentlyParked) -and ($isAutopilotParked -or $isProgressParked -or $isAuditParkedLabel)
+    $isParked = $isPermanentlyParked -or $isReworkableParked
+
+    $parkedReason = ''
+    $reworkCount = 0
+    $parkedHeadSha = ''
+    if ($null -ne $apEntry) {
+      $reworkCount = [int]$apEntry.rework
+      if (-not [string]::IsNullOrWhiteSpace([string]$apEntry.reason)) {
+        $parkedReason = ([string]$apEntry.reason).Trim()
+      }
+      if (-not [string]::IsNullOrWhiteSpace([string]$apEntry.headSha)) {
+        $parkedHeadSha = ([string]$apEntry.headSha).Trim()
+      }
+    }
+    if ([string]::IsNullOrWhiteSpace($parkedHeadSha) -and $progressParked.prs.ContainsKey($prNum)) {
+      foreach ($pSha in $progressParked.prs[$prNum]) {
+        if (-not [string]::IsNullOrWhiteSpace($pSha)) {
+          $parkedHeadSha = $pSha.Trim()
         }
       }
+    }
+    if ([string]::IsNullOrWhiteSpace($parkedReason) -and $isProgressParked) {
+      if ($progressParked.prReasons.ContainsKey($prNum)) {
+        $parkedReason = [string]$progressParked.prReasons[$prNum]
+      } elseif ($linkedIssue -gt 0 -and $progressParked.issueReasons.ContainsKey($linkedIssue)) {
+        $parkedReason = [string]$progressParked.issueReasons[$linkedIssue]
+      } else {
+        $parkedReason = 'parked in progress-hydrogen.json'
+      }
+    }
+    if ([string]::IsNullOrWhiteSpace($parkedReason) -and $isAuditParkedLabel) {
+      $parkedReason = 'audit-parked label'
+    }
+    if ([string]::IsNullOrWhiteSpace($parkedReason) -and $isAutopilotParked) {
+      $parkedReason = 'parked in autopilot parked.json'
     }
 
     $prRecord = [pscustomobject]@{
@@ -1822,7 +2171,14 @@ try {
       branch = $headRef
       headSha = $headSha
       isParked = $isParked
-      matchesIssueBranch = $branchMatch.Success
+      isReworkable = $isReworkableParked
+      isConflicting = $isConflicting
+      hasAuditParkedLabel = $hasAuditParkedPrLabel
+      parkedReason = $parkedReason
+      parkedHeadSha = $parkedHeadSha
+      rework = $reworkCount
+      matchesIssueBranch = $matchesIssueBranch
+      isCloudHandoff = $isHandoffBranch
     }
     $allHydrogenPrsByNumber[$prNum] = $prRecord
     if ($linkedIssue -gt 0) {
@@ -1834,6 +2190,8 @@ try {
 
     if (-not $isParked) {
       $null = $activeHydrogenPrs.Add($prRecord)
+    } elseif ($isReworkableParked) {
+      $null = $reworkableParkedPrs.Add($prRecord)
     }
   }
 
@@ -1844,7 +2202,7 @@ try {
   $unlockedActivePrs = New-Object Collections.Generic.List[object]
   foreach ($hpr in @($activeHydrogenPrs.ToArray())) {
     if ($hpr.issue -le 0) {
-      Write-Log ('skipping open nyx/h- PR #' + $hpr.number + ' (' + $hpr.branch + ') because no linked issue number was found')
+      Write-Log ('skipping open Hydrogen PR #' + $hpr.number + ' (' + $hpr.branch + ') because no linked issue number was found')
       continue
     }
     $lock = Read-IssueLock -IssueNumber $hpr.issue
@@ -1861,17 +2219,49 @@ try {
   $ownedActivePrList = @($ownedActivePrs.ToArray())
   $unlockedActivePrList = @($unlockedActivePrs.ToArray())
 
-  # (a) Find any open non-parked nyx/h- PR owned by this lane (or unlocked legacy/stale PR to adopt) needing gate or nyx/audit fix.
+  $ownedReworkPrs = New-Object Collections.Generic.List[object]
+  $unlockedReworkPrs = New-Object Collections.Generic.List[object]
+  foreach ($rpr in @($reworkableParkedPrs.ToArray())) {
+    if ($rpr.issue -le 0) {
+      Write-Log ('skipping reworkable parked PR #' + $rpr.number + ' (' + $rpr.branch + ') because no linked issue number was found')
+      continue
+    }
+    $lock = Read-IssueLock -IssueNumber $rpr.issue
+    if ($null -eq $lock) {
+      $null = $unlockedReworkPrs.Add($rpr)
+    } elseif (Test-LockOwnedByLane -Lock $lock -LaneId $script:LaneId) {
+      if ($lock.pr -eq 0 -and $rpr.number -gt 0) {
+        $null = Update-IssueLock -IssueNumber $rpr.issue -PrNumber $rpr.number -TouchLastActive $false
+      }
+      $null = $ownedReworkPrs.Add($rpr)
+    }
+  }
+
+  $ownedReworkPrList = @($ownedReworkPrs.ToArray())
+  $unlockedReworkPrList = @($unlockedReworkPrs.ToArray())
+  $lastSessionPr = Get-LastSessionPrNumber -WorkerState $workerState
+
+  # Strict selection order:
+  # P1 own active PRs; P2 unlocked active PRs; P3 reworkable parked PRs (own then unlocked);
+  # P4 orphan lane-hydrogen issues; P5 new eligible nyx-auto issues (respecting MaxOpenPrs).
   $sessionKind = ''
   $targetPr = 0
   $targetIssue = 0
   $targetBranch = ''
   $targetHeadSha = ''
+  $targetIsCloudHandoff = $false
+  $targetIsParkedRework = $false
+  $targetParkedReason = ''
+  $targetParkedReworkCount = 0
+  $targetGateSummaryPath = ''
+  $targetGateFailuresPath = ''
   $sessionReason = ''
 
+  # P1 (owned) and P2 (unlocked) active PRs needing conflict resolution, gate, or nyx/audit fix.
   foreach ($phase in @('owned', 'unlocked')) {
     if (-not [string]::IsNullOrWhiteSpace($sessionKind)) { break }
-    $prCandidates = if ($phase -eq 'owned') { $ownedActivePrList } else { $unlockedActivePrList }
+    $prCandidates = @(if ($phase -eq 'owned') { $ownedActivePrList } else { $unlockedActivePrList })
+    $phaseCandidates = New-Object Collections.Generic.List[object]
     foreach ($hpr in $prCandidates) {
       $gateSummary = Get-LatestPrGateSummary -PrNumber $hpr.number
       $hasPassingGate = $false
@@ -1886,6 +2276,9 @@ try {
           $gatePendingActive = $true
         }
       }
+      if (-not $gatePendingActive -and (-not $hasPassingGate) -and (Test-GateTaskRunning -PrNumber $hpr.number)) {
+        $gatePendingActive = $true
+      }
 
       if ($gatePendingActive) {
         Write-Log ('PR #' + $hpr.number + ' has an active gate task running; skipping for now')
@@ -1893,7 +2286,9 @@ try {
       }
 
       $candidateReason = ''
-      if (-not $hasPassingGate) {
+      if ([bool]$hpr.isConflicting) {
+        $candidateReason = 'PR has merge conflicts with main (merge origin/main, resolve conflicts, push, and gate)'
+      } elseif (-not $hasPassingGate) {
         $candidateReason = 'current head lacks a passing gate summary'
       } else {
         $auditState = Get-AuditCommitStatus -HeadSha $hpr.headSha
@@ -1904,6 +2299,35 @@ try {
 
       if ([string]::IsNullOrWhiteSpace($candidateReason)) { continue }
 
+      $noGateSummary = ($null -eq $gateSummary) -or ([string]::IsNullOrWhiteSpace([string](Get-JsonProp $gateSummary 'path')))
+      $null = $phaseCandidates.Add([pscustomobject]@{
+        hpr = $hpr
+        reason = $candidateReason
+        noGateSummary = $noGateSummary
+        isConflicting = [bool]$hpr.isConflicting
+        number = [int]$hpr.number
+      })
+    }
+
+    if ($phaseCandidates.Count -eq 0) { continue }
+
+    $orderedCandidates = @($phaseCandidates.ToArray() | Sort-Object `
+      @{ Expression = { if ([bool]$_.noGateSummary) { 1 } else { 0 } }; Descending = $true }, `
+      @{ Expression = { if ([bool]$_.isConflicting) { 1 } else { 0 } }; Descending = $true }, `
+      @{ Expression = { [int]$_.number }; Descending = $false })
+
+    if ($orderedCandidates.Count -gt 1 -and $lastSessionPr -gt 0 -and ([int]$orderedCandidates[0].number) -eq $lastSessionPr) {
+      $reordered = New-Object Collections.Generic.List[object]
+      $null = $reordered.Add($orderedCandidates[1])
+      $null = $reordered.Add($orderedCandidates[0])
+      for ($ci = 2; $ci -lt $orderedCandidates.Count; $ci++) {
+        $null = $reordered.Add($orderedCandidates[$ci])
+      }
+      $orderedCandidates = @($reordered.ToArray())
+    }
+
+    foreach ($cand in $orderedCandidates) {
+      $hpr = $cand.hpr
       if ($phase -eq 'owned') {
         if (-not (Update-IssueLock -IssueNumber $hpr.issue -PrNumber $hpr.number -WorkerPid ([int]$PID) -TouchLastActive $true)) {
           Write-Log ('lost claim lock ownership for PR #' + $hpr.number + ' (issue #' + $hpr.issue + ') before launch; skipping')
@@ -1924,12 +2348,99 @@ try {
       $targetIssue = $hpr.issue
       $targetBranch = $hpr.branch
       $targetHeadSha = $hpr.headSha
-      $sessionReason = $candidateReason
+      $targetIsCloudHandoff = [bool]$hpr.isCloudHandoff
+      $sessionReason = $cand.reason
       break
     }
   }
 
-  # (a2) Resume a lane-hydrogen issue owned by this lane (or unlocked legacy/stale issue to adopt) whose session ended before a PR was opened; release it after 3 sessions.
+  # P3 reworkable parked PRs: own first then unlocked, ordered by rework asc then PR number asc.
+  if ([string]::IsNullOrWhiteSpace($sessionKind)) {
+    foreach ($reworkPhase in @('owned', 'unlocked')) {
+      if (-not [string]::IsNullOrWhiteSpace($sessionKind)) { break }
+      $rawReworkList = @(if ($reworkPhase -eq 'owned') { $ownedReworkPrList } else { $unlockedReworkPrList })
+      if ($rawReworkList.Count -eq 0) { continue }
+
+      $reworkCandidates = @($rawReworkList | Sort-Object `
+        @{ Expression = { [int]$_.rework }; Descending = $false }, `
+        @{ Expression = { [int]$_.number }; Descending = $false })
+
+      foreach ($rpr in $reworkCandidates) {
+        $rGateSummary = Get-LatestPrGateSummary -PrNumber $rpr.number
+        $rHasPassingGate = $false
+        $rGatePendingActive = $false
+        if ($null -ne $rGateSummary -and $null -ne $rGateSummary.data) {
+          $rVerdict = ([string](Get-JsonProp $rGateSummary.data 'verdict')).Trim().ToLowerInvariant()
+          $rGateSha = ([string](Get-JsonProp $rGateSummary.data 'headSha')).Trim()
+          if ($rVerdict -eq 'pass' -and $rGateSha.Equals($rpr.headSha, [StringComparison]::OrdinalIgnoreCase)) {
+            $rHasPassingGate = $true
+          } elseif ($rVerdict -eq 'pending' -and (Test-GateTaskRunning -PrNumber $rpr.number)) {
+            $rGatePendingActive = $true
+          }
+        }
+        if (-not $rGatePendingActive -and (Test-GateTaskRunning -PrNumber $rpr.number)) {
+          $rGatePendingActive = $true
+        }
+        if ($rGatePendingActive) {
+          Write-Log ('reworkable parked PR #' + $rpr.number + ' has an active gate task running; skipping for now')
+          continue
+        }
+
+        $alreadyReadyForMerge = $false
+        if ((-not [bool]$rpr.isConflicting) -and (-not [bool]$rpr.hasAuditParkedLabel) -and $rHasPassingGate) {
+          $hasNewHead = (-not [string]::IsNullOrWhiteSpace([string]$rpr.parkedHeadSha)) -and (-not ([string]$rpr.parkedHeadSha).Equals($rpr.headSha, [StringComparison]::OrdinalIgnoreCase))
+          $rAuditState = Get-AuditCommitStatus -HeadSha $rpr.headSha
+          if ($rAuditState -ne 'failure' -and $rAuditState -ne 'error') {
+            if ($hasNewHead -or $rAuditState -eq 'success') {
+              $alreadyReadyForMerge = $true
+            }
+          }
+        }
+        if ($alreadyReadyForMerge) {
+          Write-Log ('reworkable parked PR #' + $rpr.number + ' already has a passing gate on current head and is waiting on audit or auto-merge; skipping')
+          continue
+        }
+
+        if ($reworkPhase -eq 'owned') {
+          if (-not (Update-IssueLock -IssueNumber $rpr.issue -PrNumber $rpr.number -WorkerPid ([int]$PID) -TouchLastActive $true)) {
+            Write-Log ('lost claim lock ownership for reworkable parked PR #' + $rpr.number + ' (issue #' + $rpr.issue + ') before launch; skipping')
+            continue
+          }
+        } else {
+          if (-not (Try-AcquireIssueLock -IssueNumber $rpr.issue -PrNumber $rpr.number)) {
+            Write-Log ('reworkable parked PR #' + $rpr.number + ' (issue #' + $rpr.issue + ') was adopted by another lane; skipping')
+            continue
+          }
+          $targetIssue = $rpr.issue
+          $acquiredLockNow = $true
+          Write-Log ('lane ' + $script:LaneId + ' adopted unlocked reworkable parked PR #' + $rpr.number + ' (issue #' + $rpr.issue + ')')
+        }
+
+        $rArtifacts = Get-LatestPrGateArtifacts -PrNumber $rpr.number
+        $safeParkedReason = ConvertTo-SingleLine ([string]$rpr.parkedReason) 200
+        if ([string]::IsNullOrWhiteSpace($safeParkedReason)) { $safeParkedReason = 'parked' }
+
+        $sessionKind = 'continue'
+        $targetPr = $rpr.number
+        $targetIssue = $rpr.issue
+        $targetBranch = $rpr.branch
+        $targetHeadSha = $rpr.headSha
+        $targetIsCloudHandoff = [bool]$rpr.isCloudHandoff
+        $targetIsParkedRework = $true
+        $targetParkedReason = $safeParkedReason
+        $targetParkedReworkCount = [int]$rpr.rework
+        $targetGateSummaryPath = [string]$rArtifacts.summaryPath
+        $targetGateFailuresPath = [string]$rArtifacts.failuresPath
+        $sessionReason = 'parked-PR rework (rework #' + ([int]$rpr.rework + 1) + ', reason: ' + $safeParkedReason + ')'
+        if ([bool]$rpr.isConflicting) {
+          $sessionReason += '; PR has merge conflicts with main'
+        }
+        break
+      }
+    }
+  }
+
+  # P4 (a2) Resume a lane-hydrogen issue owned by this lane (or unlocked legacy/stale issue to adopt) whose session ended before a PR was opened; release it after 3 sessions.
   if ([string]::IsNullOrWhiteSpace($sessionKind)) {
     $ownedOrphanIssues = New-Object Collections.Generic.List[int]
     $unlockedOrphanIssues = New-Object Collections.Generic.List[int]
@@ -1940,9 +2451,10 @@ try {
       if ($orphanNum -le 0) { continue }
       $orphanLabels = @(Get-LabelNames (Get-JsonProp $iss 'labels'))
       if ($orphanLabels -notcontains 'lane-hydrogen') { continue }
-      if ($orphanLabels -contains 'parked' -or $orphanLabels -contains 'audit-parked' -or $orphanLabels -contains 'needs-human' -or $orphanLabels -contains 'lane-cloud') { continue }
+      if ($orphanLabels -contains 'parked' -or $orphanLabels -contains 'audit-parked' -or $orphanLabels -contains 'needs-human' -or $orphanLabels -contains 'nyx-blocked' -or $orphanLabels -contains 'lane-devin' -or $orphanLabels -contains 'lane-cloud') { continue }
       if ($issuesWithOpenPr.ContainsKey($orphanNum)) { continue }
       if ($progressParked.issues.ContainsKey($orphanNum)) { continue }
+      if ($autopilotParked.issues.ContainsKey($orphanNum)) { continue }
 
       $lock = Read-IssueLock -IssueNumber $orphanNum
       if ($null -eq $lock) {
@@ -1960,7 +2472,7 @@ try {
         }
         break
       }
-      $orphanCandidates = if ($phase -eq 'owned') { @($ownedOrphanIssues.ToArray()) } else { @($unlockedOrphanIssues.ToArray()) }
+      $orphanCandidates = @(if ($phase -eq 'owned') { @($ownedOrphanIssues.ToArray()) } else { @($unlockedOrphanIssues.ToArray()) })
       foreach ($orphanNum in $orphanCandidates) {
         if ($phase -eq 'unlocked') {
           if (-not (Try-AcquireIssueLock -IssueNumber $orphanNum -PrNumber 0)) {
@@ -2003,10 +2515,10 @@ try {
     }
   }
 
-  # (b) Else below this lane's open PR cap, atomically lock and claim the highest-numbered eligible nyx-auto issue.
+  # P5 (b) Else below this lane's open PR cap, atomically lock and claim the highest-numbered eligible nyx-auto issue.
   if ([string]::IsNullOrWhiteSpace($sessionKind)) {
     if ($ownedActivePrList.Count -ge $MaxOpenPrs) {
-      Write-Log ('lane ' + $script:LaneId + ' at open PR cap (' + $ownedActivePrList.Count + '/' + $MaxOpenPrs + '); all owned open nyx/h- PRs are waiting on audit or merge; exiting')
+      Write-Log ('lane ' + $script:LaneId + ' at open PR cap (' + $ownedActivePrList.Count + '/' + $MaxOpenPrs + '); all owned open Hydrogen PRs are waiting on audit or merge; exiting')
       exit 0
     }
 
@@ -2020,6 +2532,7 @@ try {
       if (Test-HasAnyLabel -Labels $issLabels -Targets $script:ExcludedIssueLabels) { continue }
       if ($issuesWithOpenPr.ContainsKey($issNum)) { continue }
       if ($progressParked.issues.ContainsKey($issNum)) { continue }
+      if ($autopilotParked.issues.ContainsKey($issNum)) { continue }
       $null = $eligible.Add([pscustomobject]@{
         number = $issNum
         title = [string](Get-JsonProp $iss 'title')
@@ -2095,9 +2608,33 @@ try {
     $sha7 = $targetHeadSha
     if ($sha7.Length -gt 7) { $sha7 = $sha7.Substring(0, 7) }
     $safeBranch = ConvertTo-SingleLine $targetBranch 120
+    $parkedReworkBrief = ''
+    if ($targetIsParkedRework) {
+      $safeReason = ConvertTo-SingleLine $targetParkedReason 200
+      if ([string]::IsNullOrWhiteSpace($safeReason)) { $safeReason = 'unspecified' }
+      $gateHint = ''
+      if (-not [string]::IsNullOrWhiteSpace($targetGateSummaryPath) -and -not [string]::IsNullOrWhiteSpace($targetGateFailuresPath)) {
+        $gateHint = ' Read the newest gate summary at ' + $targetGateSummaryPath + ' and failures at ' + $targetGateFailuresPath + '.'
+      } elseif (-not [string]::IsNullOrWhiteSpace($targetGateSummaryPath)) {
+        $gateHint = ' Read the newest gate summary at ' + $targetGateSummaryPath + '.'
+      } elseif (-not [string]::IsNullOrWhiteSpace($targetGateFailuresPath)) {
+        $gateHint = ' Read the newest gate failures at ' + $targetGateFailuresPath + '.'
+      }
+      $parkedReworkBrief = ' Parked-PR rework (prior reworks: ' + $targetParkedReworkCount + ', parked reason: ' + $safeReason + '):' +
+        ' this PR was previously parked and is being reworked to land it.' +
+        $gateHint +
+        ' Inspect the recorded failure and PR comments, remove any stale audit-parked label from the PR (gh pr edit ' + $targetPr + ' -R ' + $Repo + ' --remove-label audit-parked) before pushing, merge origin/main if behind or conflicting (never rebase or force-push), fix the root cause on existing branch ' + $safeBranch + ' (never open a second PR), push, and run Invoke-AutopilotGate.ps1 -PrNumber ' + $targetPr + '.'
+    }
+    $cloudFinishingBrief = ''
+    if ($targetIsCloudHandoff -or (Test-CloudHandoffBranch -Branch $targetBranch) -or (Test-DevinBranch -Branch $targetBranch)) {
+      $worktreePath = Join-Path $script:WorktreeRoot ([string]$targetIssue)
+      $cloudFinishingBrief = Get-CloudPrFinishingBrief -PrNumber $targetPr -IssueNumber $targetIssue -Branch $safeBranch -WorktreePath $worktreePath
+    }
     $promptText = 'Read and follow every instruction in ' + $resolvedPrompt +
       '. Session: continue PR #' + $targetPr +
       ' (issue #' + $targetIssue + ', branch ' + $safeBranch + ', head ' + $sha7 + ', reason: ' + $sessionReason + ').' +
+      $parkedReworkBrief +
+      $cloudFinishingBrief +
       $laneContext
   } else {
     $promptText = 'Read and follow every instruction in ' + $resolvedPrompt +

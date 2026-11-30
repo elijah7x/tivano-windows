@@ -169,6 +169,7 @@ const vMessage = vObject({
         ),
       ),
       detail: vOptional(vString),
+      paths: vOptional(vArray(vNonEmptyString(500), 64)),
       state: vEnum(["running", "completed", "failed", "declined"] as const),
     }),
   ),

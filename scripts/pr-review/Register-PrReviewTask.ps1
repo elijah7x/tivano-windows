@@ -10,7 +10,7 @@ param(
   [string]$StandardCredentialFile,
   [string]$TokenFile,
   [string]$Reference,
-  [string]$DevinModel = 'swe-2-high',
+  [string]$DevinModel = 'swe-2-1-max',
   [ValidateRange(1, 1440)][int]$IntervalMinutes = 10,
   [ValidateRange(1, 20)][int]$MaxPerRun = 1,
   [switch]$Unregister

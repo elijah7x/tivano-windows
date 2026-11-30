@@ -11,7 +11,7 @@ param(
   [string]$TokenFile,
   [string]$Reference,
   [string]$BaseCacheRoot = 'C:\tivano\dev-loop\autopilot\base-cache',
-  [string]$DevinModel = 'swe-2-high',
+  [string]$DevinModel = 'swe-2-1-max',
   [ValidateRange(1, 20)][int]$MaxPerRun = 1,
   [switch]$DryRun,
   [int]$PrNumber = 0,

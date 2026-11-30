@@ -11,7 +11,7 @@ The owner does **not** participate during development, review, or audit, and ent
 - **No human pauses or escalations:** the loop never stops to ask questions, wait for confirmation, consult a person, or wait on manual audit overrides. Only creating `<Root>\state\STOP` stops it.
 - **Automatic arbitration & non-blocking audit waits:** `nyx/audit` disputes are arbitrated automatically by the independent auditor (which never asks a person to intervene). While a PR's `nyx/audit` status is `pending` or `arbitration pending`, autopilot records it in `progress.json` (`awaitingAudit`) and works on another issue instead of idling.
 - **Daily merge cap auto-resume:** when the cap of 150 merges per local calendar day is reached, autopilot sleeps in 5-minute intervals (checking `STOP`) until the next local calendar day and resumes automatically.
-- **Queue priority:** open eligible `nyx-auto` issues (skipping permanently `parked` ones) are worked in strict order:
+- **Queue priority:** SWE2 drains all actionable open `nyx/` PRs first (`MERGEABLE` PRs smallest diff first, gating before merging `origin/main` when `<= 25` behind; then `CONFLICTING` and non-permanent parked PRs smallest diff first). Only when zero actionable open PRs remain across the entire repo does SWE2 claim a new open eligible `nyx-auto` issue (skipping permanently `parked` ones) in strict order:
   1. `audit-followup` issues (and `build-break` issues opened by the milestone), lowest number first;
   2. reopened issues (`state_reason == "reopened"`), lowest number first;
   3. remaining parity issues.
@@ -20,39 +20,40 @@ The owner does **not** participate during development, review, or audit, and ent
 
 | Role | Model | Responsibility |
 | --- | --- | --- |
-| Implementer (Devin lane) | Devin (SWE) | Claims `nyx-auto` issues with `lane-devin` (skipping `lane-hydrogen` issues and `nyx/h-` PRs), implements issues on `nyx/<n>-<slug>`, runs `npm run verify`, makes the first fix commit on gate or `nyx/audit` failure, reviews/commits/pushes Neon fixes, and manages its own PRs (never runs `gh pr merge`; the watchdog is the only merger). |
-| Implementer (Hydrogen lane) | Gemini 4 Hydrogen (`agy`) | Runs in parallel via `Start-HydrogenWorker.ps1` and `hydrogen.md`, claims non-`audit-followup` `nyx-auto` issues from the highest issue number down with `lane-hydrogen`, and uses `nyx/h-<n>-<slug>` branches (never runs `gh pr merge`; the watchdog is the only merger). |
-| Quality gate: auditor & second reviewer | GLM-5.4 | Runs the independent `nyx/audit` checks and serves as the read-only second reviewer inside `Invoke-AutopilotGate.ps1`. Never edits code or fixes. |
-| Quality gate: escalation fixer | Gemini 4 Neon (`agy`) | Fixes escalations via `Invoke-NeonFix.ps1` inside the PR worktree when an audit block survives Devin's fix round, when the gate fails after Devin's first fix round, or at the start of a parked-issue revisit. Never commits or pushes. |
+| Implementer (Devin lane) | Devin (`SWE-2.1 Max` / `swe-2-1-max`) | Owns eligible open `nyx/(?:h-)?<n>-*` PRs whose issue `#<n>` is open and labelled `nyx-auto` without `parked` (adopting `nyx/h-*` and `lane-hydrogen` PRs under `C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock` when `C:\tivano\dev-loop\hydrogen\STOP` exists, and skipping them while Hydrogen is active), drains all actionable `MERGEABLE` then `CONFLICTING`/parked PRs before claiming any new `nyx-auto` issue (with `lane-devin`), checks out and pushes directly to each PR's existing `headRefName` (never opening duplicate PRs), runs `npm run verify` and `Invoke-PrePrSelfCheck.ps1 -RunChecks`, makes the first fix commit on gate or `nyx/audit` failure, and reviews/commits/pushes Neon fixes (never runs `gh pr merge`; the watchdog is the only merger). |
+| Implementer (Hydrogen lane, optional) | Gemini 4 Hydrogen (`agy`) | Optional parallel lane via `Start-HydrogenWorker.ps1` and `hydrogen.md` (paused when `<Root>\hydrogen\STOP` exists). When active, claims non-`audit-followup` `nyx-auto` issues from the highest issue number down with `lane-hydrogen` on `nyx/h-<n>-<slug>` branches. When paused via `hydrogen\STOP`, SWE2 adopts and finishes open `nyx/h-*` and `lane-hydrogen` PRs under `hydrogen\claims\issue-<n>.lock` (never runs `gh pr merge`; the watchdog is the only merger). |
+| Quality gate: primary auditor & escalation fixer | Gemini 4 Neon (`agy`) | Primary independent `nyx/audit` auditor, and escalation fixer via `Invoke-NeonFix.ps1` inside the PR worktree when an audit block survives Devin's fix round, when the gate fails after Devin's first fix round, or at the start of a parked-issue revisit. Never commits or pushes. |
+| Quality gate: second reviewer (disabled by default) | GLM-5.4 | Disabled by default in both `nyx/audit` and `Invoke-AutopilotGate.ps1` (opt-in via `-EnableGlm`). When explicitly enabled on the gate, serves only as a read-only second reviewer and never edits code or fixes. |
 | Final arbiter | Claude Opus | Settles post-rebuttal `nyx/audit` disputes inside the independent auditor. |
 
-Both implementers run `Invoke-PrePrSelfCheck.ps1` (the trusted copy under `C:\tivano\audit\tool`) before every push: it checks conflicts with `origin/main`, guarded paths (including `docs/parity.md`), dependency changes, PR-body `Parity:` lines (never `done` or `deferred`, instead of editing `docs/parity.md` directly), missing zh-Hans strings, license headers, attribution, `Closes #<n>` and stray files, and with `-RunChecks` runs typecheck and the changed test files. It never changes the worktree; exit 0 means no `FAIL`, 1 means at least one `FAIL`, 2 means bad parameters.
+Implementers run `Invoke-PrePrSelfCheck.ps1` (the trusted copy under `C:\tivano\audit\tool`) before every push: it checks conflicts with `origin/main`, guarded paths (including `docs/parity.md`), dependency changes, PR-body `Parity:` lines (never `done` or `deferred`, instead of editing `docs/parity.md` directly), missing zh-Hans strings, license headers, attribution, `Closes #<n>` and stray files, and with `-RunChecks` runs typecheck and the changed test files. It never changes the worktree; exit 0 means no `FAIL`, 1 means at least one `FAIL`, 2 means bad parameters.
 
-The watchdog remains the only merger. Implementers are Devin (SWE) and Gemini 4 Hydrogen; quality gates are GLM-5.4 and Gemini 4 Neon; Claude Opus is the final arbiter for `nyx/audit` disputes.
+The watchdog remains the only merger. SWE2 (Devin) is the primary implementer owning the eligible `nyx/` PR backlog (Hydrogen is optional and paused via `hydrogen\STOP`); Gemini 4 Neon is the primary `nyx/audit` auditor and escalation fixer; GLM-5.4 is disabled by default in gate and audit; Claude Opus is the final arbiter for `nyx/audit` disputes.
 
 ## Hydrogen lane
 
-A second implementer lane powered by **Gemini 4 Hydrogen** via the Antigravity CLI (`Start-HydrogenWorker.ps1`, prompt `hydrogen.md`, scheduled task `\TivanoDevLoop\hydrogen` registered by `Register-HydrogenTask.ps1`) works `nyx-auto` issues in parallel with Devin:
+An optional second implementer lane powered by **Gemini 4 Hydrogen** via the Antigravity CLI (`Start-HydrogenWorker.ps1`, prompt `hydrogen.md`, scheduled task `\TivanoDevLoop\hydrogen` registered by `Register-HydrogenTask.ps1`) can work `nyx-auto` issues in parallel with Devin:
 
-- **Lane contract:** Hydrogen claims issues with label `lane-hydrogen`, works from the highest issue number down, and never takes `audit-followup` issues. Devin claims issues with `lane-devin` when starting them and skips `lane-hydrogen` issues and `nyx/h-` PRs.
-- **Branches and per-lane WIP cap:** Hydrogen uses `nyx/h-<issue>-<slug>` branches while Devin uses `nyx/<issue>-<slug>`. Devin's 3-PR hard WIP cap counts only Devin's own open non-parked `nyx/` PRs (branches not starting with `nyx/h-`), and Devin never works, fixes, or gates `nyx/h-` PRs.
+- **Paused via stop file:** when `C:\tivano\dev-loop\hydrogen\STOP` exists, the Hydrogen worker pauses cleanly without unregistering its task.
+- **SWE2 adopts `nyx/h-` PRs when paused:** when `C:\tivano\dev-loop\hydrogen\STOP` exists, SWE2 adopts eligible open `nyx/h-<issue>-<slug>` and `lane-hydrogen` PRs (coordinating via `C:\tivano\dev-loop\hydrogen\claims\issue-<issue>.lock` so any surviving worker PID or `cloud` lock is respected), checking out and pushing directly to each PR's existing `headRefName` and draining all actionable PRs before claiming new issues. When Hydrogen is active (`hydrogen\STOP` absent), Hydrogen claims non-`audit-followup` `nyx-auto` issues from the highest issue number down with `lane-hydrogen` on `nyx/h-<issue>-<slug>` branches and SWE2 skips `nyx/h-*` and `lane-hydrogen` work.
 - **Merging:** the watchdog remains the only merger once both the gate and `nyx/audit` pass on the exact head SHA.
 
 ## Cloud lane
 
-An optional Devin Cloud lane driven by `Start-DevinAutopilot.ps1` runs selected issues off-box and hands the resulting branch to the local Devin lane for Windows finishing and gating:
+An optional Devin Cloud lane driven by `Start-DevinAutopilot.ps1` runs selected issues off-box and hands the resulting branch to the local lane for Windows finishing and gating:
 
-- **Weekly cap and selection:** `-CloudWeeklyCap` defaults to `4` runs per week (`0` disables the cloud lane). Issues are chosen by the owner or the lead with label `lane-cloud`; every other lane skips `lane-cloud` issues until handoff.
-- **Branch-only push and watchdog handoff:** while a cloud run works on issue `<n>`, it holds `C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock` with `laneId` `cloud` and pushes only branch `nyx/<n>-cloud-<slug>`. The watchdog then opens the PR as the owner, labels the issue `lane-devin`, and deletes the claim lock.
-- **Local Devin finish:** the local Devin CLI lane finishes the `nyx/<n>-cloud-*` PR on Windows (merges `origin/main` if behind, completes the PR body if the cloud run produced none, runs `Invoke-PrePrSelfCheck.ps1 -RunChecks`, fixes Windows failures, pushes, and runs `Invoke-AutopilotGate.ps1`).
+- **Deferred while PR backlog remains:** new cloud runs are deferred while actionable open `nyx/` PRs remain so SWE2 drains the PR backlog before adding new PRs.
+- **Weekly cap and selection:** `-CloudWeeklyCap` defaults to `4` runs per week (`0` disables the cloud lane). Issues are chosen by the owner or the lead with label `lane-cloud`; local lanes skip claiming `lane-cloud` issues until handoff.
+- **Branch-only push and watchdog handoff:** while a cloud run works on issue `<n>`, it holds `C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock` with `laneId` `cloud` and pushes only branch `nyx/<n>-cloud-<slug>`. The watchdog then opens the PR as the owner, leaves `lane-cloud` on the issue, and deletes the claim lock.
+- **Local Windows finish:** SWE2 finishes open `nyx/<n>-cloud-*` PRs on Windows (whether labelled `lane-devin` or `lane-hydrogen`) as part of the unified PR backlog—completing the PR body if needed, running `Invoke-PrePrSelfCheck.ps1 -RunChecks`, fixing Windows failures, pushing to `headRefName`, and running `Invoke-AutopilotGate.ps1`.
 - **State files:** `<Root>\autopilot\cloud-state.json` and `<Root>\autopilot\cloud-runs\`.
 
 ## Parking and revisits
 
 Stuck work never blocks the queue or waits for a person:
 
-1. **Park and move on:** if the independent auditor's newest comment is `## Nyx audit - <sha7> - PARKED` for the PR's current head (the `audit-parked` label alone can be stale and is removed before each new push), or an issue still fails its own gate or `nyx/audit` after Devin's first fix round and up to 2 Gemini 4 Neon fix runs on that head lineage (or Neon returns `no-change`/`unavailable` with no valid rebuttal, or the gate stays unavailable), autopilot leaves the PR open, records `{issue, pr, reason, attempt}` in `<Root>\autopilot\parked.json`, and moves on to the next issue.
-2. **Revisit at most twice:** once no unparked open `nyx-auto` issues (or in-flight `awaitingAudit` PRs) remain, autopilot revisits each parked issue up to two times. On each revisit it closes the old PR with a one-line comment, starts a fresh branch (`nyx/<n>-<slug>-r<k>`) from current `origin/main`, runs `Invoke-NeonFix.ps1` first with the `PARKED` audit comment as failures (falling back to Devin's own implementation attempt if Neon returns `no-change` or `unavailable`), and opens a new PR.
+1. **Park and move on:** if the independent auditor's newest comment is `## Nyx audit - <sha7> - PARKED` for the PR's current head (the `audit-parked` label alone can be stale and is removed before each new push), or an issue still fails its own gate or `nyx/audit` after Devin's first fix round and up to 2 Gemini 4 Neon fix runs on that head lineage (or Neon returns `no-change`/`unavailable` with no valid rebuttal, or the gate stays unavailable), autopilot leaves the PR open, records `{issue, pr, reason, attempt}` in `<Root>\autopilot\parked.json`, and moves on to the next unit of work.
+2. **Rework before new issues (at most twice):** `CONFLICTING` open `nyx/` PRs (including `nyx/h-*`) and non-permanent entries in `parked.json` are reworked immediately after actionable `MERGEABLE` open `nyx/` PRs and before claiming any new `nyx-auto` issue, ordered smallest diff (`additions + deletions`) first. If `rework < 1`, changed lines under `src/` `<= 600`, and `git merge origin/main` resolves cleanly, SWE2 reworks in place on `headRefName`; otherwise it closes the old PR with a one-line comment, branches fresh (`nyx/<n>-<slug>-r<k>`) from current `origin/main` as a focused slice (starting with `Invoke-NeonFix.ps1` when appropriate), opens a new PR, and updates `parked.json`.
 3. **Permanent park:** if the second revisit attempt also fails (or an issue cannot be implemented without modifying a guarded path or `package.json` dependencies), autopilot labels the issue `parked`, leaves the open PR open, records the one-line reason in `parked.json`, and skips the issue for good.
 
 ## Hands-on testing milestone and continuous polling
@@ -75,7 +76,7 @@ Once no open `nyx-auto` issue remains outside permanently `parked` ones (and `or
 | Label | Meaning |
 | --- | --- |
 | `nyx-auto` (`-Label`) | Marks an open issue for the autonomous loop to pick up. |
-| `lane-cloud` | Chosen by the owner or the lead for the Devin Cloud lane; skipped by every other lane until the watchdog opens the PR and hands it to `lane-devin`. |
+| `lane-cloud` | Chosen by the owner or the lead for the Devin Cloud lane; skipped by every other lane until the watchdog opens the PR and hands it to `lane-devin` or `lane-hydrogen`. |
 | `audit-followup` | Post-merge audit finding; worked ahead of reopened and remaining parity issues. |
 | `build-break` | Opened by the milestone when `main` build, packaging, or packaged smoke fails; worked through the normal PR path. |
 | `audit-parked` | Set by the independent auditor on a PR it cannot pass; triggers parking in `parked.json`. |
@@ -95,16 +96,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\dev-loop\Invoke-
 ```
 
 - Reads the PR head SHA with `gh`, runs `scripts/pr-review/Invoke-PrReview.ps1` with `-Force` and comment posting enabled, and waits up to `-ReviewTimeoutMin` (default `240` minutes).
+- `-MaxBehindMain` defaults to `25`: a `MERGEABLE` PR up to 25 commits behind `origin/main` can be gated directly on its current `headRefOid` without forcing a merge commit that would invalidate a passing or pending `nyx/audit`.
 - If another review holds the reviewer lock, waits 60 seconds and retries up to 10 times.
 - Evaluates `gate.json` (`install`, `build`, `typecheck`, unit diff vs base, e2e vs base, reviewer verdict `merge` with empty `blocking`, `reviewOk` and `posted`, PR open on same head SHA without conflicts) and writes logs and failure lists under `<Root>\autopilot\gate\pr-<n>-<timestamp>\` (`-Root` defaults to `C:\tivano\dev-loop`).
 - Prints one compact JSON line to stdout (`{"pr":n,"headSha":"...","verdict":"pass|fail|unavailable","failures":["..."],"gatePath":"...","glm":{"status":"ok|unavailable|skipped","verdict":"pass|changes","blocking":<count>,"runDir":"..."},"notes":[...]}`) and exits `0` on `pass`, `1` on `fail`, or `2` on `unavailable`.
-- Never merges, labels, or comments itself beyond the review comments from `Invoke-PrReview.ps1` and `Invoke-GlmReview.ps1`.
+- Never merges, labels, or comments itself beyond the review comments from `Invoke-PrReview.ps1` (and `Invoke-GlmReview.ps1` when `-EnableGlm` is passed).
 
-### GLM-5.4 second reviewer
+### GLM-5.4 second reviewer (disabled by default)
 
-- **What it checks and what blocks:** `Invoke-AutopilotGate.ps1` runs `scripts/dev-loop/Invoke-GlmReview.ps1` (GLM-5.4) as an independent read-only second reviewer on the same PR head and posts its own PR comment. Blocking findings appear in `failures` prefixed with `GLM-5.4: ` and fail the gate; non-blocking, out-of-scope, or style-only points are advisory. If the two reviewers contradict each other, autopilot follows the issue text and `AGENTS.md`, takes the safer option, and explains why in the commit message and a short PR comment. If GLM-5.4 is `unavailable`, it never blocks the gate by itself. If GLM-5.4 fails, the gate falls back once to Gemini 4 Neon for that review, and its blocking items are prefixed with `Gemini 4 Neon (fallback): ` and handled exactly like `GLM-5.4: ` (including the second-reviewer advisory carve-out rule).
-- **Credentials and isolation:** GLM-5.4 runs through the ZCode CLI with an isolated `ZCODE_DATA_BASE_DIR` (`C:\tivano\zcode\home`) whose `provider_config` holds a BigModel Coding Plan API key. That directory sits outside the repository (never committed) and must be readable only by the runner account.
-- **Audit and review only:** GLM-5.4 never edits repository files or commits, and autopilot no longer runs GLM-5.4 consult for stuck gates; escalations go to Gemini 4 Neon (`Invoke-NeonFix.ps1`). Pass `-SkipGlm` to `Invoke-AutopilotGate.ps1` to skip the gate's GLM review (`glm.status` becomes `"skipped"`).
+- **Opt-in only (`-EnableGlm`):** `Invoke-AutopilotGate.ps1` skips GLM-5.4 by default (`glm.status` is `"skipped"`), running only the isolated Devin PR reviewer. Pass `-EnableGlm` to opt in to running `scripts/dev-loop/Invoke-GlmReview.ps1` (GLM-5.4) as an independent read-only second reviewer on the same PR head (posting its own PR comment; blocking items appear in `failures` prefixed with `GLM-5.4: `, non-blocking/out-of-scope/style-only items are advisory, `unavailable` never blocks by itself, and a GLM failure falls back once to Gemini 4 Neon prefixed `Gemini 4 Neon (fallback): `).
+- **Credentials and isolation:** when enabled, GLM-5.4 runs through the ZCode CLI with an isolated `ZCODE_DATA_BASE_DIR` (`C:\tivano\zcode\home`) whose `provider_config` holds a BigModel Coding Plan API key. That directory sits outside the repository (never committed) and must be readable only by the runner account.
+- **Disabled in audit and never edits code:** GLM-5.4 is also disabled by default in `nyx/audit` (Gemini 4 Neon is the primary `nyx/audit` auditor), never edits repository files or commits, and is never called for consults; escalations go to Gemini 4 Neon (`Invoke-NeonFix.ps1`).
 
 ### Gemini 4 Neon escalation fixer (`Invoke-NeonFix.ps1`)
 
