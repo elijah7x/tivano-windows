@@ -346,7 +346,7 @@ describe("P2-63 Hydra recovery check skips chats whose work is all merged", () =
     const leadCb1 = callbacks.get(lead.id)!;
     leadCb1.onChunk(
       1,
-      'Delegating:\n```hydra\n{"task":"part 1","prompt":"implement part 1"}\n```\n',
+      'Delegating:\n```hydra\n{"task":"part 1","prompt":"implement part 1","files":[]}\n```\n',
     );
     leadCb1.onDone();
 

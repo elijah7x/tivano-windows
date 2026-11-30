@@ -100,6 +100,7 @@ function fakeWorktrees(
   | "hydraLand"
   | "hydraCopyRemove"
   | "hydraReviewDiff"
+  | "hydraBackupDiff"
   | "autoWorktreeEligibility"
 > {
   const fail = { kind: "unavailable" as const, reason: "stub" };
@@ -134,6 +135,7 @@ function fakeWorktrees(
     hydraLand: async () => ({ kind: "landed" as const, files: [], conflicts: [] }),
     hydraCopyRemove: async () => ({ kind: "removed" as const }),
     hydraReviewDiff: async () => fail,
+    hydraBackupDiff: async () => fail,
   };
 }
 
@@ -731,5 +733,48 @@ describe("autoWorktreeEligibility — win32 simulation", () => {
 
   it("win32 canned runner covers the operation-in-progress outcome", async () => {
     await expectProbeOutcome("opInProgress", "unavailable", 4);
+  });
+
+  it("hydraBackupDiff runs bounded git diff --no-index with the frozen argv", async () => {
+    const dir = tmp("wtauto-wdiff-");
+    const before = join(dir, "before.txt");
+    const after = join(dir, "after.txt");
+    const calls: { args: string[]; maxBytes: number }[] = [];
+    const runner: GitRunner = {
+      run: (args, opts) => {
+        calls.push({ args: [...args], maxBytes: opts.maxBytes });
+        return handle(gitResult({ code: 1, stdout: "diff-output\n" }));
+      },
+      active: () => new Set(),
+    };
+    const r = winRig(dir, runner);
+    expect(await r.git.hydraBackupDiff(r.projectId, before, after)).toEqual({
+      kind: "ok",
+      output: "diff-output\n",
+      hitCap: false,
+    });
+    expect(calls).toEqual([
+      {
+        args: ["diff", "--no-index", "--no-ext-diff", "--", before, after],
+        maxBytes: 80_000,
+      },
+    ]);
+  });
+
+  it("hydraBackupDiff keeps an overflowed partial diff as capped output", async () => {
+    const dir = tmp("wtauto-wdiffcap-");
+    const runner: GitRunner = {
+      run: () =>
+        handle(
+          gitResult({ code: null, stdout: "partial-diff\n", overflowed: true }),
+        ),
+      active: () => new Set(),
+    };
+    const r = winRig(dir, runner);
+    expect(await r.git.hydraBackupDiff(r.projectId, join(dir, "a"), join(dir, "b"))).toEqual({
+      kind: "ok",
+      output: "partial-diff\n",
+      hitCap: true,
+    });
   });
 });
