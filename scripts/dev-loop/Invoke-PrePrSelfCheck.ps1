@@ -606,6 +606,7 @@ if ($e2eHits.Count -gt 0) {
 $script:TmpDir = Join-Path $env:TEMP ('preprcheck-' + $PID)
 $script:BaselineRoot = 'C:\tivano\dev-loop\autopilot\selfcheck-baseline'
 $script:BaselineMutexName = 'Global\TivanoSelfCheckBaseline'
+$script:UnitRunMutexName = 'Global\TivanoSelfCheckUnit'
 
 function Get-JsonProp {
   param($Obj, [string]$Name)
@@ -832,9 +833,16 @@ function Resolve-VitestRelPath {
 }
 
 function Invoke-VitestSuite {
-  # Runs the full vitest unit suite in $Dir with capped workers and returns
-  # @{ ok; code; tail; testFileCount; failureKeys }.
-  param([string]$Dir, [string]$Tag)
+  # Runs the vitest unit suite (or specific test files) in $Dir with capped workers
+  # under $script:UnitRunMutexName and returns @{ ok; code; tail; testFileCount; failureKeys }.
+  # Lock order invariant: callers holding $script:BaselineMutexName may call this function
+  # (Baseline -> Unit); nothing inside $script:UnitRunMutexName may take $script:BaselineMutexName.
+  param(
+    [string]$Dir,
+    [string]$Tag,
+    [string[]]$TestFiles = @(),
+    [int]$Workers = 0
+  )
   $vitestEntry = Join-Path $Dir 'node_modules\vitest\vitest.mjs'
   if (-not (Test-Path -LiteralPath $vitestEntry -PathType Leaf)) {
     return [pscustomobject]@{ ok = $false; code = 1; tail = 'node_modules\vitest\vitest.mjs missing'; testFileCount = 0; failureKeys = [string[]]@() }
@@ -844,8 +852,30 @@ function Invoke-VitestSuite {
   if (Test-Path -LiteralPath $jsonOut -PathType Leaf) {
     Remove-Item -LiteralPath $jsonOut -Force -ErrorAction SilentlyContinue
   }
-  $argList = '"node_modules\vitest\vitest.mjs" run --maxWorkers=' + $MaxWorkers + ' --reporter=default --reporter=json "--outputFile.json=' + $jsonOut + '"'
-  $run = Invoke-Capped $script:NodeExe $argList $Tag $Dir
+  $effectiveWorkers = if ($Workers -gt 0) { $Workers } else { $MaxWorkers }
+  $argList = '"node_modules\vitest\vitest.mjs" run --maxWorkers=' + $effectiveWorkers + ' --reporter=default --reporter=json "--outputFile.json=' + $jsonOut + '"'
+  foreach ($tf in @($TestFiles)) {
+    $trimmedTf = [string]$tf
+    if (-not [string]::IsNullOrWhiteSpace($trimmedTf)) {
+      $argList += ' "' + $trimmedTf.Replace('"', '\"') + '"'
+    }
+  }
+  try {
+    $mutexOut = @(Invoke-WithNamedMutex $script:UnitRunMutexName 5400000 {
+      return (Invoke-Capped $script:NodeExe $argList $Tag $Dir)
+    })
+  } catch {
+    $errMsg = [string]$_.Exception.Message
+    if ($errMsg -like 'timed out waiting for mutex*') {
+      return [pscustomobject]@{ ok = $false; code = 124; tail = 'waited 90m for another self-check unit run'; testFileCount = 0; failureKeys = [string[]]@() }
+    }
+    return [pscustomobject]@{ ok = $false; code = 1; tail = ('unit run error: ' + $errMsg); testFileCount = 0; failureKeys = [string[]]@() }
+  }
+  # Select exactly one run result object even if a helper wrote stray pipeline output.
+  $run = @($mutexOut | Where-Object { $null -ne $_ -and $_ -is [pscustomobject] -and $null -ne $_.PSObject.Properties['code'] -and $null -ne $_.PSObject.Properties['tail'] }) | Select-Object -Last 1
+  if ($null -eq $run) {
+    return [pscustomobject]@{ ok = $false; code = 1; tail = ('vitest run returned no result object (' + @($mutexOut).Count + ' pipeline item(s))'); testFileCount = 0; failureKeys = [string[]]@() }
+  }
   if (-not (Test-Path -LiteralPath $jsonOut -PathType Leaf)) {
     return [pscustomobject]@{ ok = $false; code = $run.code; tail = $run.tail; testFileCount = 0; failureKeys = [string[]]@() }
   }
@@ -904,7 +934,7 @@ function Get-UnitBaseline {
   if ($null -ne $cached) { return $cached }
 
   try {
-    $mutexOut = @(Invoke-WithNamedMutex $script:BaselineMutexName 3600000 {
+    $mutexOut = @(Invoke-WithNamedMutex $script:BaselineMutexName 7200000 {
       $cachedInside = Read-BaselineCache $cacheFile
       if ($null -ne $cachedInside) { return $cachedInside }
 
@@ -1018,10 +1048,65 @@ if ($RunChecks) {
           foreach ($k in $prKeys) {
             if ($unitBaseline.keys.Contains($k)) { $knownCount++ } else { $newFails.Add($k) }
           }
+          $flakyFails = New-Object 'System.Collections.Generic.List[string]'
+          if ($newFails.Count -gt 0) {
+            $keySep = ' > '
+            $rerunFileSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            $rerunFiles = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($k in $newFails) {
+              $sepIdx = $k.IndexOf($keySep, [StringComparison]::Ordinal)
+              if ($sepIdx -gt 0) {
+                $filePart = $k.Substring(0, $sepIdx).Trim()
+                if ($filePart -and $rerunFileSet.Add($filePart)) { $rerunFiles.Add($filePart) }
+              }
+            }
+            if ($rerunFiles.Count -gt 0) {
+              $sortedRerunFiles = [string[]]@($rerunFiles | Sort-Object)
+              $rerun = Invoke-VitestSuite -Dir $Worktree -Tag 'pr-unit-rerun' -TestFiles $sortedRerunFiles -Workers 1
+              $rerunValid = ($rerun.ok -and $rerun.code -ne 124 -and $rerun.testFileCount -ge $rerunFiles.Count -and -not ($rerun.code -ne 0 -and @($rerun.failureKeys).Count -eq 0))
+              if ($rerunValid) {
+                $rerunFailSet = New-Object 'System.Collections.Generic.HashSet[string]'
+                foreach ($rk in @($rerun.failureKeys)) {
+                  if ($rk) { $null = $rerunFailSet.Add($rk) }
+                }
+                $persistedFails = New-Object 'System.Collections.Generic.List[string]'
+                foreach ($k in $newFails) {
+                  $sepIdx = $k.IndexOf($keySep, [StringComparison]::Ordinal)
+                  $filePart = if ($sepIdx -gt 0) { $k.Substring(0, $sepIdx).Trim() } else { '' }
+                  if (-not $filePart) {
+                    $persistedFails.Add($k)
+                  } elseif ($rerunFailSet.Contains($k) -or $rerunFailSet.Contains($filePart + ' > (file failed)')) {
+                    $persistedFails.Add($k)
+                  } elseif ($k -eq ($filePart + ' > (file failed)')) {
+                    $hasNonBaseFileFail = $false
+                    $filePrefix = $filePart + $keySep
+                    foreach ($rk in $rerunFailSet) {
+                      if ($rk.StartsWith($filePrefix, [StringComparison]::OrdinalIgnoreCase) -and -not $unitBaseline.keys.Contains($rk)) {
+                        $hasNonBaseFileFail = $true
+                        break
+                      }
+                    }
+                    if ($hasNonBaseFileFail) { $persistedFails.Add($k) } else { $flakyFails.Add($k) }
+                  } else {
+                    $flakyFails.Add($k)
+                  }
+                }
+                # A rerun failure outside the baseline counts even if the first run did not report it.
+                foreach ($rk in $rerunFailSet) {
+                  if ($unitBaseline.keys.Contains($rk) -or $persistedFails.Contains($rk)) { continue }
+                  $persistedFails.Add($rk)
+                }
+                $newFails = $persistedFails
+              }
+            }
+          }
           if ($newFails.Count -gt 0) {
             Add-Check 'unit' 'FAIL' ([string]$newFails.Count + ' unit failure(s) not in ' + $Base + ' baseline: ' + (Join-Limited $newFails.ToArray() 30))
           } else {
             Add-Check 'unit' 'PASS' ('no unit failures beyond ' + $Base + ' baseline (maxWorkers=' + $MaxWorkers + ')')
+          }
+          if ($flakyFails.Count -gt 0) {
+            Add-Check 'unit-flaky' 'WARN' ([string]$flakyFails.Count + ' first-run unit failure(s) passed on --maxWorkers=1 rerun: ' + (Join-Limited $flakyFails.ToArray() 5))
           }
           if ($knownCount -gt 0) {
             Add-Check 'unit-baseline' 'WARN' ([string]$knownCount + ' unit failures also fail on ' + $Base + '; not caused by this change')
