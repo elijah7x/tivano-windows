@@ -100,6 +100,7 @@ function fakeWorktrees(
   | "hydraLand"
   | "hydraCopyRemove"
   | "hydraReviewDiff"
+  | "hydraBackupDiff"
   | "autoWorktreeEligibility"
 > {
   const fail = { kind: "unavailable" as const, reason: "stub" };
@@ -134,6 +135,7 @@ function fakeWorktrees(
     hydraLand: async () => ({ kind: "landed" as const, files: [], conflicts: [] }),
     hydraCopyRemove: async () => ({ kind: "removed" as const }),
     hydraReviewDiff: async () => fail,
+    hydraBackupDiff: async () => fail,
   };
 }
 
