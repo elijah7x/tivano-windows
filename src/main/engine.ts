@@ -2004,7 +2004,28 @@ export class Engine {
     // `<dataRoot>/task-workspaces/<ownerThreadId>`.
     let workspace: WorkspaceGrant | undefined;
     if (this.provider.descriptor.mode !== "mock") {
-      if (!thread.projectId) {
+      const homeCheckout =
+        thread.hydraHead?.homeCheckout === true
+          ? thread.hydraHead.targetCheckout
+          : undefined;
+      if (homeCheckout !== undefined && thread.worktreeDir === undefined) {
+        // Exact-home heads deliberately carry no project grant. Their
+        // canonical target was admitted by routeHydraHead's home and
+        // owned-file refusals; execute there, never in the lead's
+        // project or the standalone task workspace.
+        if (!this.paths?.dirLive(homeCheckout)) {
+          this.preProviderFail(
+            thread,
+            turn,
+            text,
+            opts,
+            "WORKSPACE_NOT_CONFIGURED: the head's checkout is missing or moved",
+            attached,
+          );
+          return turn;
+        }
+        workspace = { projectId: "", directory: homeCheckout };
+      } else if (!thread.projectId) {
         if (this.paths?.hasTaskWorkspaceRoot()) {
           try {
             workspace = this.paths.ensureTaskWorkspace(
@@ -2389,7 +2410,27 @@ export class Engine {
         // (verifyExec proves confinement under the project worktree root
         // AND live project grant); every other turn must equal the
         // registered grant.
-        if (!live.projectId) {
+        const homeCheckout =
+          live.hydraHead?.homeCheckout === true
+            ? live.hydraHead.targetCheckout
+            : undefined;
+        if (
+          homeCheckout !== undefined &&
+          live.worktreeDir === undefined &&
+          sameDirectoryPath(workspace.directory, homeCheckout)
+        ) {
+          // Exact-home routing is the one explicit checkout without a
+          // project grant. The route-time canonicalization and protected
+          // root refusals already admitted it; re-prove only that the
+          // recorded directory itself is still the same live canonical
+          // folder. A different directory falls through to the ordinary
+          // grant checks instead of widening this exception.
+          if (!this.paths!.dirLive(workspace.directory)) {
+            throw new Error(
+              "WORKSPACE_NOT_CONFIGURED: the head's checkout is missing or moved",
+            );
+          }
+        } else if (!live.projectId) {
           this.paths!.verifyTaskWorkspace(
             workspace,
             this.taskWorkspaceOwnerId(live),
@@ -7029,7 +7070,12 @@ export class Engine {
     if (!head || !info || info.backupPath === undefined) {
       return this.finishHydraLanding(headId);
     }
-    const projectId = head.projectId ?? undefined;
+    // Exact-home routing intentionally has no project binding. Even when
+    // the head row inherited the lead's project id for grouping, that id
+    // is not a grant for the home checkout and must not be the diff op's
+    // project identity.
+    const projectId =
+      info.homeCheckout === true ? undefined : (head.projectId ?? undefined);
     const empty = this.hydraEmptyDiffAnchor();
     try {
       const diff =
@@ -7040,7 +7086,6 @@ export class Engine {
               async (before, after) => {
                 if (
                   this.worktrees === undefined ||
-                  projectId === undefined ||
                   typeof this.worktrees.hydraBackupDiff !== "function"
                 ) {
                   return { failed: "Git is unavailable" };
@@ -7481,6 +7526,13 @@ export class Engine {
       // openUserDirectory wakes a shelved project its folder is re-added
       // to — a head routed there must see it too.
       if (project.isShelved) this.setProjectShelved(project.id, false);
+    } else if (exactHomeRoute) {
+      // The exact-home exception intentionally creates no sidebar project
+      // (and therefore no registered project grant). Record that explicit
+      // route decision so execution can use the already-refused canonical
+      // home checkout itself rather than the lead's project or task
+      // workspace.
+      info.homeCheckout = true;
     }
     // Frozen applyHydraRoute: a routed head retitles to
     // "Persona · task · folder" (+ " · profile" when routed to one) —

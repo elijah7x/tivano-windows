@@ -825,6 +825,7 @@ const vThreadHead = vObject({
         }),
       ),
       targetCheckout: vOptional(vMaxString(2000)),
+      homeCheckout: vOptional(vBoolean),
       isNonGitCheckout: vOptional(vBoolean),
       // P2-05: the head's owned file list and its in-place backup
       // record (frozen HydraHeadInfo files*/backup* fields).

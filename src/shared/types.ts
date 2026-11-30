@@ -892,6 +892,12 @@ export interface ChatThread {
      *  route resolved this head's working folder explicitly — it wins
      *  over the project directory everywhere the checkout is read. */
     targetCheckout?: string | undefined;
+    /** P2-05: the exact home-folder route deliberately has no sidebar
+     *  project or registered project grant. The checkout was already
+     *  canonicalized and refused through the home/owned-file safety
+     *  rules, so execution re-verifies this recorded directory itself
+     *  instead of silently falling back to the lead's workspace. */
+    homeCheckout?: boolean | undefined;
     /** P1-08 (frozen isNonGitCheckout): the routed folder is not a Git
      *  repository — the head changes files in place, never gets a copy
      *  and nothing merges on report. */

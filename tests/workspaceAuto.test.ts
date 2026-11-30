@@ -761,6 +761,29 @@ describe("autoWorktreeEligibility — win32 simulation", () => {
     ]);
   });
 
+  it("hydraBackupDiff runs projectless because no cwd grant applies to the no-index pair", async () => {
+    const dir = tmp("wtauto-wdiffless-");
+    const before = join(dir, "before.txt");
+    const after = join(dir, "after.txt");
+    const calls: string[][] = [];
+    const runner: GitRunner = {
+      run: (args) => {
+        calls.push([...args]);
+        return handle(gitResult({ code: 1, stdout: "projectless-diff\n" }));
+      },
+      active: () => new Set(),
+    };
+    const r = winRig(dir, runner);
+    expect(await r.git.hydraBackupDiff(undefined, before, after)).toEqual({
+      kind: "ok",
+      output: "projectless-diff\n",
+      hitCap: false,
+    });
+    expect(calls).toEqual([
+      ["diff", "--no-index", "--no-ext-diff", "--", before, after],
+    ]);
+  });
+
   it("hydraBackupDiff keeps an overflowed partial diff as capped output", async () => {
     const dir = tmp("wtauto-wdiffcap-");
     const runner: GitRunner = {

@@ -21,6 +21,7 @@ import {
   hydraOwnershipPath,
 } from "../src/main/hydraBackup";
 import { MockProvider } from "../src/main/mockProvider";
+import type { ProviderAdapter, TurnContext } from "../src/main/provider";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import { Store } from "../src/main/store";
 import { delegatedHeadPrompt, personaAt } from "../src/shared/hydraDelegation";
@@ -43,7 +44,27 @@ async function waitFor(cond: () => boolean, ms = 9_000): Promise<void> {
   }
 }
 
-function rig(tickMs = 1) {
+/** The mock fixture script wrapped in a non-mock descriptor: the engine
+ *  exercises its real-provider workspace gate while the adapter still
+ *  emits the deterministic Hydra delegation fixtures. */
+function nonMockFixtureProvider(tickMs: number, seen: TurnContext[]): ProviderAdapter {
+  const inner = new MockProvider({ tickMs });
+  return {
+    descriptor: {
+      id: "nonmock-fixture",
+      label: "Non-mock fixture",
+      mode: "codex",
+      synthetic: true,
+    },
+    start(ctx, cb) {
+      seen.push(ctx);
+      return inner.start(ctx, cb);
+    },
+    dispose: () => inner.dispose(),
+  };
+}
+
+function rig(tickMs = 1, provider?: ProviderAdapter) {
   const dataRoot = tmp("tivano-nongit-data-");
   const store = new Store(dataRoot);
   store.open();
@@ -54,7 +75,7 @@ function rig(tickMs = 1) {
   );
   const engine = new Engine(
     store,
-    new MockProvider({ tickMs }),
+    provider ?? new MockProvider({ tickMs }),
     dataRoot,
     "0.0.0-test",
     paths,
@@ -903,6 +924,46 @@ describe("P2-05 owned-files contract (frozen v2)", () => {
     expect(brief).toBeDefined();
   }, 20_000);
 
+  it("an exact-home head without a project binding runs in home and diffs without a project grant", async () => {
+    const seen: TurnContext[] = [];
+    const { engine, projectId } = rig(1, nonMockFixtureProvider(1, seen));
+    // A direct child of home keeps the route exactly at home (no deepest
+    // owned subfolder to narrow into), so routeHydraHead deliberately
+    // creates no sidebar project or registered grant for it.
+    const fileName = `tivano-nongit-direct-${process.pid}-${Date.now()}.txt`;
+    const filePath = join(homedir(), fileName);
+    try {
+      writeFileSync(filePath, "before\n", { flag: "wx" });
+    } catch {
+      return; // Cannot stage under this host's home — nothing to prove.
+    }
+    roots.push(filePath);
+    const stub = fakeWorktreesStub();
+    engine.attachWorktrees(stub as never);
+    const lead = engine.createThread(projectId, "lead");
+    engine.sendTurn(
+      lead.id,
+      `do it [mock:hydra-path-files]${homedir()}|${fileName}`,
+    );
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    const info = head.hydraHead!;
+    await waitFor(() => info.status !== "running");
+    expect(info.status).toBe("completed");
+    expect(realpathSync(info.targetCheckout!)).toBe(realpathSync(homedir()));
+    expect(info.homeCheckout).toBe(true);
+    const ctx = seen.find((c) => c.threadId === head.id);
+    expect(ctx).toBeDefined();
+    expect(realpathSync(ctx!.workspace!.directory)).toBe(realpathSync(homedir()));
+    // The report diff is cwd-less: even with no project id at all, the
+    // backup pair reaches the diff runner instead of failing the grant gate.
+    await waitFor(() => (info.summary ?? "").includes("worked in place in"));
+    expect(stub.diffProjects.length).toBeGreaterThan(0);
+    expect(stub.diffProjects.every((p) => p === undefined)).toBe(true);
+    expect(stub.diffs.length).toBeGreaterThan(0);
+    expect(readFileSync(filePath, "utf8")).toContain("mock touch");
+  }, 20_000);
+
   it("an owned path outside the home folder is refused", async () => {
     const { engine } = rig();
     const lead = engine.createThread(null, "lead");
@@ -1179,8 +1240,10 @@ describe("P2-05 hydraBackup module (frozen AppModel+HydraBackup)", () => {
 function fakeWorktreesStub() {
   const fail = { kind: "unavailable" as const, reason: "stub" };
   const diffs: [string, string][] = [];
+  const diffProjects: (string | undefined)[] = [];
   return {
     diffs,
+    diffProjects,
     autoWorktreeEligibility: async () => "nonGit" as const,
     worktreeCheck: async (_p: string, name: string) => ({ kind: "ok" as const, name }),
     worktreeAdd: async () => fail,
@@ -1195,7 +1258,8 @@ function fakeWorktreesStub() {
     hydraLand: async () => fail,
     hydraCopyRemove: async () => fail,
     hydraReviewDiff: async () => fail,
-    hydraBackupDiff: async (_p: string, before: string, after: string) => {
+    hydraBackupDiff: async (_p: string | undefined, before: string, after: string) => {
+      diffProjects.push(_p);
       diffs.push([before, after]);
       const left = existsSync(before) ? readFileSync(before, "utf8") : "";
       const right = existsSync(after) ? readFileSync(after, "utf8") : "";
