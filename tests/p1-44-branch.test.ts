@@ -699,28 +699,74 @@ describe("engine branchThread", () => {
     expect(prompts[0]).not.toContain("second prompt");
     expect(prompts[0]).toContain("edited first");
 
-    // Once a branch has bound its own Codex session, copied turns without providerTurnId
-    // still refuse rewind honestly, while new branch turns roll back via provider.rollback.
-    const branch2 = engine.branchThread(src.id, srcTurns[0]!, "through").thread;
-    const b2CopiedTurn = branch2.messages.find((m) => m.role === "user")!.turnId!;
-    engine.sendTurn(branch2.id, "live branch turn");
+    // Once a branch has bound its own Codex session, rewinding a copied turn
+    // crosses the provider boundary by rolling back the first provider turn in
+    // the removed suffix, then recapturing continuation from the copied turns
+    // that remain.
+    const branch2 = engine.branchThread(src.id, srcTurns[1]!, "through").thread;
+    const b2CopiedTurns = [
+      ...new Set(branch2.messages.map((m) => m.turnId).filter((x): x is string => !!x)),
+    ];
+    expect(b2CopiedTurns.length).toBe(2);
+    const b2LiveTurn = engine.sendTurn(branch2.id, "live branch turn");
     await waitFor(
       () => engine.snapshot().threads.find((t) => t.id === branch2.id)!.turn?.status === "done",
     );
-    await expect(engine.revertTurn(branch2.id, b2CopiedTurn)).rejects.toThrow(
-      /no Codex turn ID/,
+    const b2SecondLiveTurn = engine.sendTurn(branch2.id, "second live branch turn");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branch2.id)!.turn?.status === "done",
     );
-    const b2Turns = [
-      ...new Set(
-        engine
-          .snapshot()
-          .threads.find((t) => t.id === branch2.id)!
-          .messages.map((m) => m.turnId)
-          .filter((x): x is string => !!x),
-      ),
-    ];
-    await engine.revertTurn(branch2.id, b2Turns[b2Turns.length - 1]!);
-    expect(rollbackCalls.length).toBe(1);
+    const b2LiveProviderTurnId = engine
+      .snapshot()
+      .threads.find((t) => t.id === branch2.id)!
+      .messages.find((m) => m.turnId === b2LiveTurn.id)?.providerTurnId;
+    const b2SecondLiveProviderTurnId = engine
+      .snapshot()
+      .threads.find((t) => t.id === branch2.id)!
+      .messages.find((m) => m.turnId === b2SecondLiveTurn.id)?.providerTurnId;
+    expect(b2LiveProviderTurnId).toBeDefined();
+    expect(b2SecondLiveProviderTurnId).toBeDefined();
+    expect(b2SecondLiveProviderTurnId).not.toBe(b2LiveProviderTurnId);
+
+    await engine.revertTurn(branch2.id, b2CopiedTurns[1]!);
+    expect(rollbackCalls).toEqual([b2LiveProviderTurnId]);
+    const afterBoundaryRewind = engine.snapshot().threads.find((t) => t.id === branch2.id)!;
+    expect(afterBoundaryRewind.providerThread).toBeUndefined();
+    expect(afterBoundaryRewind.continuation?.sent).toBe(false);
+    expect(afterBoundaryRewind.continuation?.context).toContain("first prompt");
+    expect(afterBoundaryRewind.continuation?.context).not.toContain("second prompt");
+    expect(afterBoundaryRewind.messages.some((m) => m.turnId === b2CopiedTurns[0])).toBe(true);
+    expect(afterBoundaryRewind.messages.some((m) => m.turnId === b2CopiedTurns[1])).toBe(false);
+    expect(afterBoundaryRewind.messages.some((m) => m.turnId === b2LiveTurn.id)).toBe(false);
+    expect(afterBoundaryRewind.messages.some((m) => m.turnId === b2SecondLiveTurn.id)).toBe(false);
+
+    prompts.length = 0;
+    const afterBoundaryTurn = engine.sendTurn(branch2.id, "after boundary rewind");
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branch2.id)!.turn?.status === "done",
+    );
+    expect(prompts.length).toBe(1);
+    expect(prompts[0]).toContain("first prompt");
+    expect(prompts[0]).not.toContain("second prompt");
+    expect(prompts[0]).toContain("after boundary rewind");
+
+    const afterBoundaryProviderTurnId = engine
+      .snapshot()
+      .threads.find((t) => t.id === branch2.id)!
+      .messages.find((m) => m.turnId === afterBoundaryTurn.id)?.providerTurnId;
+    expect(afterBoundaryProviderTurnId).toBeDefined();
+    prompts.length = 0;
+    const editedCopiedTurnPromise = engine.resendTurn(branch2.id, b2CopiedTurns[0]!, "edited copied first");
+    await editedCopiedTurnPromise;
+    await waitFor(
+      () => engine.snapshot().threads.find((t) => t.id === branch2.id)!.turn?.status === "done",
+    );
+    expect(rollbackCalls).toEqual([b2LiveProviderTurnId, afterBoundaryProviderTurnId]);
+    expect(prompts.length).toBe(1);
+    expect(prompts[0]).not.toContain("BEGIN FORWARDED CONTEXT");
+    expect(prompts[0]).not.toContain("first prompt");
+    expect(prompts[0]).not.toContain("second prompt");
+    expect(prompts[0]).toContain("edited copied first");
 
     engine.shutdown();
     store.close();

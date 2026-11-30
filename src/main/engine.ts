@@ -8511,8 +8511,18 @@ export class Engine {
     this.revertingThreads.add(threadId);
     try {
       let targetProviderTurnId: string | undefined;
+      let firstRemovedProviderTurnId: string | undefined;
+      let hasProviderTurnOutsideRemoved = false;
       const turnHasNonError = new Map<string, boolean>();
       for (const m of thread.messages) {
+        const inRemoved = m.turnId !== undefined && removed.has(m.turnId);
+        if (m.providerTurnId) {
+          if (inRemoved && !firstRemovedProviderTurnId) {
+            firstRemovedProviderTurnId = m.providerTurnId;
+          } else if (!inRemoved) {
+            hasProviderTurnOutsideRemoved = true;
+          }
+        }
         if (!m.turnId || !removed.has(m.turnId)) continue;
         if (m.turnId === turnId && !targetProviderTurnId && m.providerTurnId) {
           targetProviderTurnId = m.providerTurnId;
@@ -8530,6 +8540,21 @@ export class Engine {
         thread.turn.providerTurnId
       ) {
         targetProviderTurnId = thread.turn.providerTurnId;
+      }
+      if (thread.turn?.providerTurnId) {
+        const inRemoved = removed.has(thread.turn.id);
+        if (inRemoved && !firstRemovedProviderTurnId) {
+          firstRemovedProviderTurnId = thread.turn.providerTurnId;
+        } else if (!inRemoved) {
+          hasProviderTurnOutsideRemoved = true;
+        }
+      }
+      if (
+        !targetProviderTurnId &&
+        thread.branchOrigin !== undefined &&
+        !hasProviderTurnOutsideRemoved
+      ) {
+        targetProviderTurnId = firstRemovedProviderTurnId;
       }
       if (thread.turn && removed.has(thread.turn.id)) {
         turnHasNonError.set(thread.turn.id, thread.turn.status !== "error");
