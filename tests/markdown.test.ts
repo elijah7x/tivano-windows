@@ -557,4 +557,41 @@ describe("P2-70 list continuation alignment and structure", () => {
     expect(ols.length).toBe(2);
     expect(ols[1]!.props.start).toBe(201);
   });
+
+  it("tracks per-item contentOffset for wider ordered markers and closes unindented child fences", () => {
+    const wider = [
+      ...Array.from({ length: 9 }, (_, idx) => `${idx + 1}. row ${idx + 1}`),
+      "10. Tenth",
+      "    ```ts",
+      "    const ten = 10;",
+      "    ```",
+      "    > quoted under ten",
+    ].join("\n");
+    const widerNodes = md(wider);
+    const lis = findAll(widerNodes, (el) => el.type === "li");
+    expect(lis).toHaveLength(10);
+    const tenth = lis[9]!;
+    const code = findAll(tenth, (el) => el.type === "code")[0]!;
+    expect(walk(code).text).toBe("const ten = 10;");
+    expect(findAll(tenth, (el) => el.type === "blockquote")).toHaveLength(1);
+
+    const unindentedClose = [
+      "- Item",
+      "  ```ts",
+      "  const x = 1;",
+      "",
+      "  const y = 2;",
+      "```",
+      "after",
+    ].join("\n");
+    const closedNodes = md(unindentedClose);
+    const uls = findAll(closedNodes, (el) => el.type === "ul");
+    const outerPs = closedNodes.filter(
+      (el) => isValidElement(el) && el.type === "p",
+    );
+    expect(uls).toHaveLength(1);
+    expect(findAll(uls[0]!, (el) => el.type === "code")).toHaveLength(1);
+    expect(outerPs).toHaveLength(1);
+    expect(walk(outerPs[0]!).text).toBe("after");
+  });
 });

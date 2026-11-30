@@ -438,9 +438,13 @@ function parseList(
   const items: ListItem[] = [];
   let hasItem = false;
   let itemNum: number | null = first.num;
+  let itemContentOffset = first.contentOffset;
   let currentText: string[] = [];
   let childLines: string[] = [];
   let childFence: { len: number } | null = null;
+
+  const isChildFenceClose = (l: string): boolean =>
+    childFence !== null && new RegExp(`^\\s*\`{${childFence.len},}\\s*$`).test(l);
 
   const flushItem = (): void => {
     if (!hasItem) return;
@@ -482,8 +486,7 @@ function parseList(
       const nextLine = lines[next]!;
       if (
         childFence !== null &&
-        (lineIndentation(nextLine) > first.indent ||
-          new RegExp(`^\\s*\`{${childFence.len},}\\s*$`).test(nextLine))
+        (lineIndentation(nextLine) > first.indent || isChildFenceClose(nextLine))
       ) {
         for (let b = i; b < next; b++) childLines.push("");
         i = next;
@@ -515,19 +518,24 @@ function parseList(
       flushItem();
       hasItem = true;
       itemNum = marker.num;
+      itemContentOffset = marker.contentOffset;
       currentText = [marker.text];
+      i++;
+      continue;
+    }
+
+    if (isChildFenceClose(line)) {
+      childLines.push(dropIndent(line, itemContentOffset));
+      childFence = null;
       i++;
       continue;
     }
 
     const indent = lineIndentation(line);
     if (indent > first.indent) {
-      const dropped = dropIndent(line, first.contentOffset);
+      const dropped = dropIndent(line, itemContentOffset);
       if (childFence !== null) {
         childLines.push(dropped);
-        if (new RegExp(`^\\s*\`{${childFence.len},}\\s*$`).test(dropped)) {
-          childFence = null;
-        }
         i++;
         continue;
       }
@@ -542,7 +550,7 @@ function parseList(
         (i + 1 < lines.length &&
           lineIndentation(lines[i + 1]!) > first.indent &&
           dropped.includes("|") &&
-          TABLE_DELIM.test(dropIndent(lines[i + 1]!, first.contentOffset)));
+          TABLE_DELIM.test(dropIndent(lines[i + 1]!, itemContentOffset)));
       if (startsChild) {
         childLines.push(dropped);
         if (fence) childFence = { len: fence[1]!.length };

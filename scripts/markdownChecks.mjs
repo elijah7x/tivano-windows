@@ -143,12 +143,16 @@ export async function runMarkdownChecks({
   // P2-70: continuation lines, nested lists, long markers, checkboxes, and
   // wrapped code align with item text rather than under the marker/checkbox,
   // without changing copying semantics or markdown source fidelity.
+  const prevTurnId = (await snap(page)).threads.find((y) => y.id === tid)?.turn?.id ?? null;
   const prevMsgCount = await page.locator(".msg.assistant").count();
   await page.locator(".composer textarea").fill("markdown-lists please");
   await page.keyboard.press("Enter");
   await waitSnapshot(
     page,
-    (x) => x.threads.find((y) => y.id === tid)?.turn?.status === "done",
+    (x) => {
+      const turn = x.threads.find((y) => y.id === tid)?.turn;
+      return Boolean(turn && turn.id !== prevTurnId && turn.status === "done");
+    },
   );
   await page.waitForFunction(
     (expected) => document.querySelectorAll(".msg.assistant").length > expected,
