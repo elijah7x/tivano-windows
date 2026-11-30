@@ -4151,8 +4151,12 @@ export class Engine {
       ...(source.hydraPairId !== undefined ? { hydraPairId: source.hydraPairId } : {}),
       ...(source.subagentMode !== undefined ? { subagentMode: source.subagentMode } : {}),
       // Same folder as the source: a shared worktree is only removed
-      // once no chat uses it (see deleteThread).
-      ...(source.worktreeDir !== undefined ? { worktreeDir: source.worktreeDir } : {}),
+      // once no chat uses it (see deleteThread). A hydraHead's
+      // worktreeDir is an ephemeral scratch copy deleted on landing, so
+      // branches from a head never share it.
+      ...(source.worktreeDir !== undefined && !source.hydraHead
+        ? { worktreeDir: source.worktreeDir }
+        : {}),
       ...(continuation ? { continuation } : {}),
       branchOrigin: {
         sourceThreadId: source.id,
@@ -4173,7 +4177,10 @@ export class Engine {
       if (srcTaskDir) {
         try {
           const destGrant = this.paths.ensureTaskWorkspace(thread.id);
-          cpSync(srcTaskDir, destGrant.directory, { recursive: true });
+          cpSync(srcTaskDir, destGrant.directory, {
+            recursive: true,
+            filter: (src) => !lstatSync(src).isSymbolicLink(),
+          });
         } catch {
           /* best-effort task workspace copy */
         }
@@ -7301,7 +7308,10 @@ export class Engine {
         (landing.files.length === 0 ||
           landing.patchPath !== undefined ||
           landing.error === undefined);
-      if (preserved) {
+      const sharedCopy = this.store.state.threads.some(
+        (t) => t.id !== head.id && t.worktreeDir === copy,
+      );
+      if (preserved && !sharedCopy) {
         const removed = await this.worktrees
           .hydraCopyRemove(head.projectId, copy)
           .catch(() => null);
@@ -8620,7 +8630,18 @@ export class Engine {
       );
       if (!hasRemaining) {
         delete thread.continuation;
+        delete thread.branchOrigin.lastCopiedMessageId;
       } else {
+        const anchorStillPresent =
+          thread.branchOrigin.lastCopiedMessageId !== undefined &&
+          thread.messages.some((m) => m.id === thread.branchOrigin!.lastCopiedMessageId);
+        if (!anchorStillPresent) {
+          const nextAnchor =
+            [...thread.messages].reverse().find((m) => m.turnId !== undefined) ??
+            thread.messages[thread.messages.length - 1];
+          if (nextAnchor) thread.branchOrigin.lastCopiedMessageId = nextAnchor.id;
+          else delete thread.branchOrigin.lastCopiedMessageId;
+        }
         const captured = captureContinuation(
           thread.messages,
           existing.sourceThreadId,

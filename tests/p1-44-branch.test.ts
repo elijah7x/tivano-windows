@@ -545,12 +545,16 @@ describe("engine branchThread", () => {
     ];
     expect(copiedTurns.length).toBe(2);
 
-    // Rewind the second copied turn before any send: continuation keeps only the first turn.
+    // Rewind the second copied turn before any send: continuation keeps only the first turn
+    // and lastCopiedMessageId moves to the remaining copied turn.
     await r.engine.revertTurn(branch.id, copiedTurns[1]!);
     const afterPartial = r.engine.snapshot().threads.find((t) => t.id === branch.id)!;
     expect(afterPartial.continuation?.sent).toBe(false);
     expect(afterPartial.continuation?.context).toContain("alpha question");
     expect(afterPartial.continuation?.context).not.toContain("beta question");
+    expect(afterPartial.branchOrigin?.lastCopiedMessageId).toBe(
+      afterPartial.messages.find((m) => m.turnId === copiedTurns[0] && m.role === "assistant")?.id,
+    );
 
     r.engine.sendTurn(branch.id, "after partial rewind");
     await waitFor(
@@ -571,6 +575,7 @@ describe("engine branchThread", () => {
     await r.engine.revertTurn(branchAll.id, allTurns[0]!);
     const afterFull = r.engine.snapshot().threads.find((t) => t.id === branchAll.id)!;
     expect(afterFull.continuation).toBeUndefined();
+    expect(afterFull.branchOrigin?.lastCopiedMessageId).toBeUndefined();
 
     r.engine.sendTurn(branchAll.id, "clean prompt");
     await waitFor(
@@ -714,6 +719,45 @@ describe("engine branchThread", () => {
     ];
     await engine.revertTurn(branch2.id, b2Turns[b2Turns.length - 1]!);
     expect(rollbackCalls.length).toBe(1);
+
+    engine.shutdown();
+    store.close();
+  });
+
+  it("branching from a hydraHead thread omits its ephemeral scratch worktreeDir", async () => {
+    const root = realpathSync(tmp("tivano-branch-hydra-"));
+    const repoDir = realpathSync(tmp("tivano-branch-hydra-repo-"));
+    const scratchDir = join(root, "worktrees", "p1", "hydra-copy");
+    mkdirSync(scratchDir, { recursive: true });
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test", paths);
+    const { project } = engine.openUserDirectory(repoDir);
+    const lead = engine.createThread(project.id, "Lead");
+    const head = engine.createThread(project.id, "Head");
+    store.update((d) => {
+      const h = d.threads.find((t) => t.id === head.id)!;
+      h.worktreeDir = scratchDir;
+      h.hydraHead = {
+        leadId: lead.id,
+        headIndex: 0,
+        batchId: "b-1",
+        name: "Worker",
+        task: "head task",
+        profile: "dev",
+        status: "completed",
+        spawnedAt: 0,
+      };
+      h.messages.push(
+        msg("user", "head task", "ht-1"),
+        msg("assistant", "head done", "ht-1"),
+      );
+    });
+
+    const branch = engine.branchThread(head.id, "ht-1", "through").thread;
+    expect(branch.worktreeDir).toBeUndefined();
+    expect(branch.projectId).toBe(project.id);
 
     engine.shutdown();
     store.close();

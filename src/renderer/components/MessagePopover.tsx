@@ -250,9 +250,7 @@ export function MessagePopover(props: {
                   );
                 }
               })
-              .catch((e) =>
-                clientStore.reportError(e instanceof Error ? e.message : String(e)),
-              );
+              .catch(() => {});
           }}
         >
           <span className="dl-icon" aria-hidden="true">⑂</span>
