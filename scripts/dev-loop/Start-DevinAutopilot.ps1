@@ -2420,6 +2420,7 @@ function Write-StalePrReport {
   }
   $nowUtc = [DateTime]::UtcNow
   $stale = New-Object Collections.Generic.List[object]
+  $backfill = New-Object Collections.Generic.List[object]
   foreach ($pr in @($OpenPrs)) {
     if ($null -eq $pr) { continue }
     $head = [string](Get-JsonProp $pr 'headRefName')
@@ -2444,6 +2445,10 @@ function Write-StalePrReport {
       }
       if ($pPr -le 0 -or $pPr -ne $num) { continue }
       $pSha = ([string](Get-JsonProp $pEntry 'headSha')).Trim()
+      if ([string]::IsNullOrWhiteSpace($pSha) -and -not [string]::IsNullOrWhiteSpace($headSha)) {
+        # Entry written without a head (e.g. by Devin): record the current head as the parked head.
+        $null = $backfill.Add([pscustomobject]@{ pr = $num; headSha = $headSha })
+      }
       if ([string]::IsNullOrWhiteSpace($pSha) -or
           (-not [string]::IsNullOrWhiteSpace($headSha) -and $pSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase))) {
         $skipParked = $true
@@ -2466,7 +2471,16 @@ function Write-StalePrReport {
           }
         }
       }
-      if ($reworkRuns -ge $StalePrGateRuns) { $forceStale = $true }
+      if ($reworkRuns -ge $StalePrGateRuns) {
+        $latestGate = Get-LatestPrGateSummary -PrNumber $num
+        $latestPass = $false
+        if ($null -ne $latestGate -and $null -ne $latestGate.data) {
+          $lgVerdict = ([string](Get-JsonProp $latestGate.data 'verdict')).Trim().ToLowerInvariant()
+          $lgSha = ([string](Get-JsonProp $latestGate.data 'headSha')).Trim()
+          $latestPass = ($lgVerdict -eq 'pass' -and $lgSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase))
+        }
+        if (-not $latestPass) { $forceStale = $true }
+      }
     }
     if ($skipParked) { continue }
     $lastCommit = $null
@@ -2487,10 +2501,9 @@ function Write-StalePrReport {
         }
       }
     }
-    if ($null -eq $lastCommit) {
-      $lastCommit = Parse-UtcTimestamp ([string](Get-JsonProp $pr 'createdAt'))
-    }
-    if ($null -eq $lastCommit) { continue }
+    # Without the head commit date (lookup failed) make no stale decision this tick.
+    if ($null -eq $lastCommit -and -not $forceStale) { continue }
+    if ($null -eq $lastCommit) { $lastCommit = $nowUtc }
     $ageHours = ($nowUtc - $lastCommit).TotalHours
     if ($ageHours -lt $StalePrHours -and -not $forceStale) { continue }
     $lane = 'devin'
@@ -2503,6 +2516,38 @@ function Write-StalePrReport {
       gateRuns = $runs
       lastCommitUtc = $lastCommit.ToString('o')
     })
+  }
+  if ($backfill.Count -gt 0) {
+    try {
+      $bfRead = Read-JsonFileChecked $parkedPath
+      if ($bfRead.ok -and $null -ne $bfRead.data -and (($bfRead.data -is [Array]) -or ($bfRead.data -is [pscustomobject]))) {
+        $bfList = New-Object Collections.Generic.List[object]
+        $bfChanged = 0
+        foreach ($be in @($bfRead.data)) {
+          if ($null -eq $be) { continue }
+          $bePr = 0
+          try { $bePr = [int](Get-JsonProp $be 'pr') } catch { $bePr = 0 }
+          $beSha = ([string](Get-JsonProp $be 'headSha')).Trim()
+          if ($bePr -gt 0 -and [string]::IsNullOrWhiteSpace($beSha)) {
+            foreach ($bf in $backfill.ToArray()) {
+              if ($bf.pr -eq $bePr) {
+                Add-Member -InputObject $be -MemberType NoteProperty -Name 'headSha' -Value $bf.headSha -Force
+                Add-Member -InputObject $be -MemberType NoteProperty -Name 'parkedAtUtc' -Value $nowUtc.ToString('o') -Force
+                $bfChanged++
+                break
+              }
+            }
+          }
+          $null = $bfList.Add($be)
+        }
+        if ($bfChanged -gt 0 -and $bfList.Count -gt 0) {
+          Save-JsonAtomic -Path $parkedPath -Object ([object[]]$bfList.ToArray()) -Depth 6
+          Write-Log ('parked.json: recorded the parked head for ' + $bfChanged + ' entry(s)')
+        }
+      }
+    } catch {
+      Write-Log ('parked.json head backfill failed: ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+    }
   }
   $report = [ordered]@{ generatedUtc = $nowUtc.ToString('o'); thresholdHours = $StalePrHours; thresholdGateRuns = $StalePrGateRuns; prs = $stale.ToArray() }
   Write-Text (Join-Path $script:AutopilotDir 'stale-prs.json') ((ConvertTo-Json -InputObject $report -Depth 4) + "`n")
@@ -3177,9 +3222,9 @@ function Invoke-AutoMerge {
             if (($pi -gt 0 -and $pi -eq $issueNum) -or ($pp -gt 0 -and $pp -eq $prNum)) {
               $entryStatus = ([string](Get-JsonProp $entry 'status')).Trim().ToLowerInvariant()
               $entryHeadSha = ([string](Get-JsonProp $entry 'headSha')).Trim()
-              if ($entryStatus -eq 'permanent' -or
-                  [string]::IsNullOrWhiteSpace($entryHeadSha) -or
-                  $entryHeadSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {
+              # A rework entry does not block: the gate pass on this exact head and nyx/audit success checked
+              # below decide. Only a permanent park blocks the merge.
+              if ($entryStatus -eq 'permanent') {
                 $parkedHit = $true
               }
             }

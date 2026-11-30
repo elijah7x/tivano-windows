@@ -303,7 +303,7 @@ Then:
       ```powershell
       gh pr close <oldPr> -R elijah7x/tivano-windows --comment "Closing to retry #<n> from current main as a smaller change informed by audit feedback."
       ```
-    - Remove the old worktree (`git -C C:\tivano\dev-loop\repo worktree remove --force <oldWorktree>`) and fetch `origin --prune`.
+    - Before removing the old worktree, run `git -C <oldWorktree> status --porcelain`; if it shows anything, commit it to the old branch and push it (or copy untracked files to `C:\tivano\dev-loop\autopilot\runs\<n>\`) so nothing is lost. Then remove it with `git -C C:\tivano\dev-loop\repo worktree remove <oldWorktree>` (no `--force`; if that refuses, stop and keep the worktree) and fetch `origin --prune`.
     - Branch fresh from current `origin/main` as a smaller slice of the same issue (declare `Parity: <ID> -> partial` with `Parity-Notes:` naming what is left in the PR body, without editing `docs/parity.md`):
       ```powershell
       git -C C:\tivano\dev-loop\repo worktree add -b nyx/<n>-<slug>-r<k> C:\tivano\dev-loop\work\<n>-<slug>-r<k> origin/main
