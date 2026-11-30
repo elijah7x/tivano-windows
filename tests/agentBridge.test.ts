@@ -234,6 +234,7 @@ describe("EphemeralAgentRunner", () => {
     expect(await first({ cwd: join(cwd, "missing"), prompt: "x" })).toMatchObject({ code: "bad_request" });
     expect(await first({ cwd, prompt: "x".repeat(900_001) })).toMatchObject({ code: "bad_request", message: "Prompt exceeds maximum size." });
     expect(await first({ cwd, prompt: "x", model: "claude/opus" })).toMatchObject({ code: "model_unavailable" });
+    expect(await first({ cwd, prompt: "x", model: "codex/missing-model" })).toMatchObject({ code: "model_unavailable" });
     expect(await first({ cwd, prompt: "x" })).toEqual({ type: "error", code: "internal", message: "boom [redacted]" });
     expect(f.calls.length).toBe(1);
     expect(await collect(new EphemeralAgentRunner(f.engine, () => null), { cwd, prompt: "x" })).toEqual([
@@ -288,17 +289,62 @@ describe("EphemeralAgentRunner", () => {
     expect(((await after)[0] as { session: string }).session).not.toBe(session);
   });
 
-  it("leaves no chat behind on a real engine", async () => {
+  it("leaves a busy session untouched when --session is reused with a mismatched cwd or model", async () => {
+    let releases: (() => void)[] = [];
+    const f = fakeAdapter((_ctx, cb) => {
+      releases.push(() => cb.onDone());
+    });
+    const runner = new EphemeralAgentRunner(f.engine, () => f.adapter);
+    const cwd1 = fresh();
+    const cwd2 = fresh();
+    const ev1: AgentEvent[] = [];
+    const first = runner.run({ cwd: cwd1, prompt: "first", model: "codex/gpt-a" }, (e) => ev1.push(e));
+    await new Promise((r) => setTimeout(r, 5));
+    const s1 = (ev1[0] as { session: string }).session;
+
+    const ev2: AgentEvent[] = [];
+    const second = runner.run({ cwd: cwd2, prompt: "second", model: "codex/gpt-a", session: s1 }, (e) => ev2.push(e));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(f.ended).toEqual([]);
+    const s2 = (ev2[0] as { session: string }).session;
+    expect(s2).not.toBe(s1);
+
+    releases.forEach((fn) => fn());
+    await Promise.all([first, second]);
+    expect(ev1.at(-1)).toEqual({ type: "done" });
+    expect(ev2.at(-1)).toEqual({ type: "done" });
+  });
+
+  it("leaves no chat behind on a real engine and completes declined MockProvider approvals", async () => {
     const root = fresh();
     const store = new Store(root);
     store.open();
     const mock = new MockProvider({ tickMs: 1 });
     const engine = new Engine(store, mock, root, "t");
     const before = engine.snapshot().threads.length;
-    const events = await collect(new EphemeralAgentRunner(engine, () => mock), { cwd: fresh(), prompt: "hello" });
+    const runner = new EphemeralAgentRunner(engine, () => mock);
+    const events = await collect(runner, { cwd: fresh(), prompt: "hello" });
     expect(events.at(-1)).toEqual({ type: "done" });
     expect(events.some((e) => e.type === "text")).toBe(true);
+    const declined = await collect(runner, { cwd: fresh(), prompt: "run [mock:approval]" });
+    expect(declined.at(-1)).toEqual({ type: "done" });
     expect(engine.snapshot().threads.length).toBe(before);
+  });
+
+  it("guards AgentBridgeService.start() and EphemeralAgentRunner against concurrent dispose", async () => {
+    const root = fresh();
+    const f = fakeAdapter((_ctx, cb) => cb.onDone());
+    const runner = new EphemeralAgentRunner(f.engine, () => f.adapter);
+    const svc = new AgentBridgeService(runner, root, "dev");
+    services.push(svc);
+    const startP = svc.start();
+    svc.dispose();
+    await startP;
+    expect(svc.listening).toBe(false);
+    expect(await runner.models()).toEqual({ version: 1, models: [] });
+    expect(await collect(runner, { cwd: fresh(), prompt: "after dispose" })).toEqual([
+      { type: "error", code: "app_unavailable", message: "Tivano is unavailable." },
+    ]);
   });
 });
 
@@ -401,6 +447,60 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
     engine = new Engine(store, codex, root, "t");
     return { engine, codex };
   };
+
+  it("lists Codex catalog models on cold start and returns empty when unconfigured or unsupported", async () => {
+    const { engine, codex } = mkCodexEngine();
+    try {
+      const runner = new EphemeralAgentRunner(engine, () => codex);
+      const listed = await runner.models();
+      expect(listed.version).toBe(1);
+      expect(listed.models.length).toBe(8);
+      expect(listed.models[0]).toEqual({
+        id: "codex/fixture-model",
+        label: "Fixture Model",
+        providerName: "Codex (offline fixture)",
+        isDefault: true,
+      });
+      expect(listed.models.filter((m) => m.isDefault)).toHaveLength(1);
+      expect(listed.models.some((m) => m.id === "codex/fixture-max")).toBe(true);
+      expect(listed.models.some((m) => m.id === "codex/fixture-hidden")).toBe(false);
+      // Real Engine.codexModels() unbound contract remains pending when no chat session exists.
+      expect((await engine.codexModels()).state).toBe("pending");
+    } finally {
+      await codex.dispose();
+    }
+
+    for (const mode of ["unconfigured", "real"] as const) {
+      const root = fresh();
+      const home = fresh();
+      const store = new Store(root);
+      store.open();
+      let eng!: Engine;
+      const unavailable = new CodexAppServerProvider({
+        config: {
+          mode,
+          ...(mode === "real" ? { executable: "C:\\missing\\codex.exe" } : {}),
+          codexHome: home,
+          codexHomeId: home,
+          args: ["app-server"],
+          env: { CODEX_HOME: home },
+          treeCapability: { supported: false, platform: process.platform, reason: "unsupported" },
+        },
+        lookupBinding: (tid) => eng.lookupProviderThread(tid),
+        bindThread: (tid, b) => eng.bindProviderThread(tid, b),
+      });
+      eng = new Engine(store, unavailable, root, "t");
+      try {
+        const runner = new EphemeralAgentRunner(eng, () => unavailable);
+        expect(await runner.models()).toEqual({ version: 1, models: [] });
+        expect(await collect(runner, { cwd: fresh(), prompt: "hi" })).toEqual([
+          { type: "error", code: "model_unavailable", message: `${unavailable.descriptor.label} is unavailable.` },
+        ]);
+      } finally {
+        await unavailable.dispose();
+      }
+    }
+  }, 20_000);
 
   it("runs and continues --session on Codex without ChatThread binding, and keeps sidebar empty", async () => {
     const { engine, codex } = mkCodexEngine();

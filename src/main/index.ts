@@ -387,7 +387,11 @@ let remoteMcp: RemoteMcpService | null = null;
 let agentBridge: AgentBridgeService | null = null;
 
 const coordinator = new CloseCoordinator({
-  blockNewWork: () => { bootstrapClosing = true; engine?.shutdown(); },
+  blockNewWork: () => {
+    bootstrapClosing = true;
+    engine?.shutdown();
+    agentBridge?.dispose();
+  },
   disposeChildren: async () => {
     await bootstrap;
     const result = adapter
@@ -836,7 +840,8 @@ bootstrap = app.whenReady().then(async () => {
   // P1-45 agent bridge: its own endpoint, listening whenever the app runs
   // regardless of the Local control switch; ephemeral turns, no chats.
   agentBridge = new AgentBridgeService(new EphemeralAgentRunner(eng, () => adapter), dataRoot, "dev");
-  void agentBridge.start().catch(() => {});
+  if (!bootstrapClosing) void agentBridge.start().catch(() => {});
+  else agentBridge.dispose();
   // P2-25 Remote MCP: loopback HTTP + OAuth 2.1 outside Alpha.
   remoteMcp = new RemoteMcpService({
     engine: eng,

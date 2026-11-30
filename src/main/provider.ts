@@ -314,6 +314,17 @@ export interface ProviderAdapter {
    */
   hasSession?(localThreadId: string): boolean;
   /**
+   * P1-45: report whether this adapter is currently configured and able to
+   * start turns (e.g. false when Codex is unconfigured or unsupported).
+   */
+  isAvailable?(): boolean;
+  /**
+   * P1-45: fetch the provider-owned model catalog for `tivano agent`,
+   * using a cached or lightweight one-shot probe when no chat session is
+   * bound yet. Leaves `modelCatalog()`'s unbound-null contract untouched.
+   */
+  agentModelCatalog?(): Promise<CodexModelOption[] | null>;
+  /**
    * Codex only: fetch the provider-owned model catalog via a live
    * session's model/list. Returns null when no session is bound yet —
    * the caller maps that to "pending", never to a fabricated list.

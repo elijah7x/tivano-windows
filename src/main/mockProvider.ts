@@ -511,6 +511,8 @@ export class MockProvider implements ProviderAdapter {
         driver.paused = false;
         if (!approved) {
           driver.queue.length = 0;
+          this.drivers.delete(driver);
+          cb.onDone();
           return;
         }
         pump();

@@ -3736,11 +3736,40 @@ export class CodexAppServerProvider implements ProviderAdapter {
     }
   }
 
+  isAvailable(): boolean {
+    return (
+      !this.cleanupUnproven &&
+      !this.disposed &&
+      this.config.mode !== "unconfigured" &&
+      !(this.config.mode === "real" && !this.config.treeCapability.supported)
+    );
+  }
+
   async modelCatalog(): Promise<CodexModelOption[] | null> {
     for (const s of this.sessions.values()) {
       if (s.phase === "ready") return s.fetchModelCatalog();
     }
     return null;
+  }
+
+  async agentModelCatalog(): Promise<CodexModelOption[] | null> {
+    if (!this.isAvailable()) return null;
+    for (const s of this.sessions.values()) {
+      if (s.phase === "ready") {
+        const models = await s.fetchModelCatalog();
+        this.cacheCatalog(models);
+        return models;
+      }
+    }
+    if (this.cachedCatalog && this.cachedCatalog.length > 0) {
+      return this.cachedCatalog;
+    }
+    try {
+      const models = await this.fetchModelCatalogOneShot(this.textGenWorkspaceDir());
+      return models.length > 0 ? models : null;
+    } catch {
+      return null;
+    }
   }
 
   async dispose(): Promise<AdapterDisposeResult> {

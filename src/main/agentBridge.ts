@@ -23,7 +23,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { join, posix, win32 } from "node:path";
 import type { Engine } from "./engine";
 import type { ProviderAdapter, ProviderTurnHandle, ToolActivity } from "./provider";
-import type { ApprovalRequest } from "../shared/types";
+import type { ApprovalRequest, CodexModelOption } from "../shared/types";
 
 export const AGENT_PROTOCOL_VERSION = 1;
 export const MAX_AGENT_PROMPT = 900_000;
@@ -153,6 +153,7 @@ interface Entry {
 /** One-shot turns on behalf of external readers — never a ChatThread. */
 export class EphemeralAgentRunner {
   private entries = new Map<string, Entry>();
+  private closed = false;
 
   constructor(
     private readonly engine: Pick<Engine, "providerDescriptor" | "codexModels">,
@@ -161,25 +162,37 @@ export class EphemeralAgentRunner {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async models(): Promise<{ version: 1; models: AgentModel[] }> {
-    const d = this.engine.providerDescriptor;
-    if (!this.adapter()) return { version: 1, models: [] };
-    const models: AgentModel[] = [];
-    if (d.mode === "codex") {
-      const cat = await this.engine.codexModels();
-      if (cat.state === "ready")
-        for (const m of cat.models)
-          models.push({
-            id: encodeAgentModel(d.mode, m.id),
-            label: m.name || m.id,
-            providerName: d.label,
-            isDefault: m.isDefault === true,
-          });
+  private async codexCatalog(adapter: ProviderAdapter): Promise<readonly CodexModelOption[] | null> {
+    const cat = await this.engine.codexModels();
+    if (cat.state === "ready") return cat.models;
+    if (cat.state === "pending" && adapter.agentModelCatalog) {
+      return await adapter.agentModelCatalog();
     }
-    if (models.length === 0)
-      models.push({ id: d.mode, label: d.label, providerName: d.label, isDefault: true });
-    if (!models.some((m) => m.isDefault)) models[0]!.isDefault = true;
-    return { version: 1, models };
+    return null;
+  }
+
+  async models(): Promise<{ version: 1; models: AgentModel[] }> {
+    const adapter = this.adapter();
+    if (this.closed || !adapter || (adapter.isAvailable && !adapter.isAvailable())) {
+      return { version: 1, models: [] };
+    }
+    const d = this.engine.providerDescriptor;
+    if (d.mode === "codex") {
+      const rawModels = await this.codexCatalog(adapter);
+      if (!rawModels || rawModels.length === 0) return { version: 1, models: [] };
+      const models: AgentModel[] = rawModels.map((m) => ({
+        id: encodeAgentModel(d.mode, m.id),
+        label: m.name || m.id,
+        providerName: d.label,
+        isDefault: m.isDefault === true,
+      }));
+      if (!models.some((m) => m.isDefault)) models[0]!.isDefault = true;
+      return { version: 1, models };
+    }
+    return {
+      version: 1,
+      models: [{ id: d.mode, label: d.label, providerName: d.label, isDefault: true }],
+    };
   }
 
   /** Release idle sessions' provider state (frozen 30-minute idle TTL). */
@@ -203,6 +216,7 @@ export class EphemeralAgentRunner {
   }
 
   shutdown(): void {
+    this.closed = true;
     for (const id of this.entries.keys()) this.adapter()?.endSession?.(id);
     this.entries.clear();
   }
@@ -212,7 +226,7 @@ export class EphemeralAgentRunner {
     this.sweep();
     const err = (code: AgentErrorCode, message: string) => emit({ type: "error", code, message });
     const adapter = this.adapter();
-    if (!adapter) return err("app_unavailable", "Tivano is unavailable.");
+    if (this.closed || !adapter) return err("app_unavailable", "Tivano is unavailable.");
     if (typeof req.prompt !== "string" || !req.prompt.trim())
       return err("bad_request", "Prompt must not be empty.");
     if (Buffer.byteLength(req.prompt, "utf8") > MAX_AGENT_PROMPT)
@@ -226,27 +240,40 @@ export class EphemeralAgentRunner {
     } catch {
       return err("bad_request", "Working directory does not exist or is not a directory.");
     }
+    if (this.closed) return err("app_unavailable", "Tivano is unavailable.");
     const d = this.engine.providerDescriptor;
+    if (adapter.isAvailable && !adapter.isAvailable()) {
+      return err("model_unavailable", `${d.label} is unavailable.`);
+    }
     const reused = req.session ? this.entries.get(req.session) : undefined;
     const requested = req.model ?? reused?.model;
     if (requested !== undefined) {
       const dec = decodeAgentModel(requested);
       if (dec.provider !== d.mode) return err("model_unavailable", "Unknown provider.");
-      if (dec.model && d.mode !== "codex")
-        return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
+      if (d.mode !== "codex") {
+        if (dec.model) return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
+      } else if (req.model !== undefined) {
+        const catalog = await this.codexCatalog(adapter);
+        if (!catalog || catalog.length === 0 || (dec.model && !catalog.some((m) => m.id === dec.model))) {
+          return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
+        }
+      }
     }
+    if (this.closed) return err("app_unavailable", "Tivano is unavailable.");
     const model = requested ?? d.mode;
     let sessionId: string;
-    const sessionLive =
-      reused !== undefined && (!adapter.hasSession || adapter.hasSession(req.session!));
-    if (reused && req.session && sessionLive && reused.model === model && reused.cwd === cwd) {
+    if (reused && req.session && reused.model === model && reused.cwd === cwd) {
       if (reused.busy) return err("bad_request", "session_busy");
-      sessionId = req.session;
-    } else {
-      if (reused && req.session) {
+      const sessionLive = !adapter.hasSession || adapter.hasSession(req.session);
+      if (sessionLive) {
+        sessionId = req.session;
+      } else {
         this.entries.delete(req.session);
         adapter.endSession?.(req.session);
+        this.evictIdleSessions(Math.max(0, MAX_IDLE_SESSIONS - 1));
+        sessionId = randomUUID();
       }
+    } else {
       this.evictIdleSessions(Math.max(0, MAX_IDLE_SESSIONS - 1));
       sessionId = randomUUID();
     }
@@ -379,6 +406,7 @@ export class AgentBridgeService {
   private conns = new Set<Socket>();
   private readonly isPipe: boolean;
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
+  private disposed = false;
   listening = false;
   listenError: string | undefined;
 
@@ -392,7 +420,7 @@ export class AgentBridgeService {
   }
 
   start(): Promise<void> {
-    if (this.server) return Promise.resolve();
+    if (this.disposed || this.server) return Promise.resolve();
     return new Promise((resolve) => {
       try {
         if (!this.isPipe) {
@@ -401,12 +429,20 @@ export class AgentBridgeService {
           chmodSync(dir, 0o700);
           if (existsSync(this.endpoint)) unlinkSync(this.endpoint);
         }
-      } catch {
+      } catch (err) {
+        this.listening = false;
+        this.listenError = err instanceof Error ? err.message : String(err);
+        console.warn(`[agentBridge] listen error on ${this.endpoint}: ${this.listenError}`);
+        resolve();
+        return;
+      }
+      if (this.disposed) {
         resolve();
         return;
       }
       const server = createServer({ allowHalfOpen: false }, (c) => this.accept(c));
       this.server = server;
+      server.once("close", () => resolve());
       server.on("error", (err) => {
         this.listening = false;
         this.listenError = err instanceof Error ? err.message : String(err);
@@ -415,6 +451,22 @@ export class AgentBridgeService {
         resolve();
       });
       server.listen(this.isPipe ? { path: this.endpoint, exclusive: true } : { path: this.endpoint }, () => {
+        if (this.disposed || this.server !== server) {
+          try {
+            server.close();
+          } catch {
+            /* already closed */
+          }
+          if (!this.isPipe) {
+            try {
+              if (existsSync(this.endpoint) && lstatSync(this.endpoint).isSocket()) unlinkSync(this.endpoint);
+            } catch {
+              /* leave a foreign file alone */
+            }
+          }
+          resolve();
+          return;
+        }
         if (!this.isPipe) {
           try {
             chmodSync(this.endpoint, 0o600);
@@ -431,7 +483,11 @@ export class AgentBridgeService {
   }
 
   dispose(): void {
-    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.disposed = true;
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = undefined;
+    }
     for (const c of this.conns) c.destroy();
     this.conns.clear();
     this.server?.close();
@@ -456,7 +512,7 @@ export class AgentBridgeService {
   }
 
   private accept(conn: Socket): void {
-    if (this.conns.size >= MAX_CONNECTIONS) {
+    if (this.disposed || this.conns.size >= MAX_CONNECTIONS) {
       conn.destroy();
       return;
     }
