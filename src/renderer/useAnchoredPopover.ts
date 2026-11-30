@@ -91,7 +91,12 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
   const stableRef = useRef<StablePopoverState | null>(null);
   const targetKeyRef = useRef<string | number | null | undefined>(undefined);
   const optsRef = useRef(options);
-  optsRef.current = options;
+
+  useLayoutEffect(() => {
+    // Commit-phase ref sync avoids render-time ref mutations under concurrent rendering
+    // while keeping syncPosition identity stable for ResizeObserver/scroll listeners.
+    optsRef.current = options;
+  });
 
   const [posState, setPosState] = useState<{
     targetKey: string | number | null | undefined;
