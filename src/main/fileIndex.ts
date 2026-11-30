@@ -8,7 +8,13 @@
 // frozen RecentCache contract.
 
 import { readdirSync, statSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
+import {
+  compileMentionIndex,
+  scoreMentionIndex,
+  type MentionIndex,
+} from "../shared/fileMention";
 
 export interface FileIndexDeps {
   /** `git rev-parse --is-inside-work-tree` inside the directory —
@@ -69,28 +75,79 @@ function enumerate(directory: string): string[] {
   return out;
 }
 
+async function enumerateAsync(directory: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > MAX_DEPTH || out.length >= WALK_CAP) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return; // unreadable directory contributes nothing, never fails
+    }
+    for (const e of entries) {
+      if (out.length >= WALK_CAP) return;
+      if (e.name.startsWith(".")) continue; // skipsHiddenFiles
+      const full = join(dir, e.name);
+      if (e.isDirectory()) {
+        if (SKIP_DIRS.has(e.name)) continue;
+        await walk(full, depth + 1);
+      } else if (e.isFile()) {
+        // POSIX-style relative paths — identical to ls-files output,
+        // and what @-mentions insert on either platform.
+        out.push(relative(directory, full).split("\\").join("/"));
+      }
+    }
+  };
+  await walk(directory, 0);
+  return out;
+}
+
 export class FileIndexService {
-  private readonly cache = new Map<string, { paths: string[]; builtAt: number }>();
+  private readonly cache = new Map<
+    string,
+    { paths: string[]; mentionIndex: MentionIndex; builtAt: number }
+  >();
 
   constructor(private readonly deps: FileIndexDeps) {}
 
-  /** The searchable paths for a directory — the cached index while it is
-   *  fresh (the frozen port serves a stale index only while a rebuild is
-   *  already running; this bounded version rebuilds inline instead). */
-  async list(directory: string): Promise<string[]> {
+  private async getEntry(directory: string): Promise<{
+    paths: string[];
+    mentionIndex: MentionIndex;
+    builtAt: number;
+  }> {
     const now = (this.deps.now ?? Date.now)();
     const freshMs = this.deps.freshMs ?? FRESH_MS;
     const cached = this.cache.get(directory);
-    if (cached && now - cached.builtAt < freshMs) return cached.paths;
+    if (cached && now - cached.builtAt < freshMs) return cached;
     const paths = await this.build(directory);
+    const entry = {
+      paths,
+      mentionIndex: compileMentionIndex(paths),
+      builtAt: now,
+    };
     this.cache.delete(directory); // refresh LRU position
-    this.cache.set(directory, { paths, builtAt: now });
+    this.cache.set(directory, entry);
     while (this.cache.size > MAX_INDEXES) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) break;
       this.cache.delete(oldest);
     }
-    return paths;
+    return entry;
+  }
+
+  /** The searchable paths for a directory — the cached index while it is
+   *  fresh (the frozen port serves a stale index only while a rebuild is
+   *  already running; this bounded version rebuilds inline instead). */
+  async list(directory: string): Promise<string[]> {
+    return (await this.getEntry(directory)).paths;
+  }
+
+  /** Score `query` against the directory's cached pre-compiled
+   *  MentionIndex without re-lowercasing or re-encoding every keystroke. */
+  async search(directory: string, query: string, limit = 8): Promise<string[]> {
+    const entry = await this.getEntry(directory);
+    return scoreMentionIndex(entry.mentionIndex, query, limit);
   }
 
   private async build(directory: string): Promise<string[]> {
@@ -103,7 +160,7 @@ export class FileIndexService {
       // A failed git read falls back to the walk, like the frozen
       // `try? await output(...)` yielding enumerate().
     }
-    return enumerate(directory);
+    return enumerateAsync(directory);
   }
 
   /** Test seam: the paths a directory would list without touching the
@@ -118,6 +175,14 @@ export class FileIndexService {
   static exists(directory: string): boolean {
     try {
       return statSync(directory).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
+  static async existsAsync(directory: string): Promise<boolean> {
+    try {
+      return (await stat(directory)).isDirectory();
     } catch {
       return false;
     }

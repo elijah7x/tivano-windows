@@ -1,10 +1,9 @@
 # Local control (protocol v1, edition `dev`)
 
 Local control drives **an already-running Tivano Windows**. It is off by
-default and listens only while **both** gates are on: Settings → Alpha and
-the separate Local control switch. Closing either gate stops the listener
-and drops every connection; accepted turns keep running — the gate never
-cancels work. Approvals and questions stay in the app: clients can observe
+default and listens only while the Local control switch in Settings ›
+Connections is on. Closing the gate stops the listener and drops every
+connection; accepted turns keep running — the gate never cancels work. Approvals and questions stay in the app: clients can observe
 waiting but cannot approve, answer, log in or grant permissions.
 
 This is a **same-account capability**, not protection against malicious
@@ -14,9 +13,12 @@ below as *bounded*.
 
 ## Socket and framing
 
-- Endpoint: `<dataRoot>/control/control.sock` — the directory is created
-  `0700`, the socket `0600`, a stale socket is unlinked before bind, and
-  only the socket this instance created is unlinked on stop.
+- Endpoint: `<dataRoot>/control/control.sock` on macOS/Linux (directory created
+  `0700`, socket `0600`, stale socket unlinked before bind, and only the socket
+  this instance created unlinked on stop) or a deterministic Windows named pipe
+  `\\.\pipe\tivano-control-<hash>` derived from `<dataRoot>` on Windows
+  (bounded: Node `net` uses the default Windows pipe DACL without a custom
+  security descriptor or accept-time peer check).
 - Frames are 4-byte big-endian lengths followed by JSON. The first frame
   is the `version`/`edition`/optional `expectedInstance` handshake; every
   later request also pins the negotiated `instance`.
@@ -94,5 +96,5 @@ Wire errors are `error.code` plus an optional `detail`:
 does not exist as a command), `bounds`, `busy`, `notFound`,
 `missingProject`, `unsupported`, `archived`, `continuationUnavailable`,
 `conflict`, `providerFailure`, `internalError` and the rest declared in
-`src/main/localControl.ts`. Only `textGeneration` and `showsSkylight` are writable through
-`settings set`.
+`src/main/localControl.ts`. Only `textGeneration` and `showsSkylight` are
+writable through `settings set`.

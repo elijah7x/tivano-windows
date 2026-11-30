@@ -1,10 +1,12 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-22.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
 
 import { createElement, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, Turn } from "../../shared/types";
+import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, Turn } from "../../shared/types";
+import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { INTERRUPTED_MARKER } from "../../shared/types";
 import { AttachChip } from "./AttachChip";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
@@ -26,25 +28,33 @@ import { visibleThreads } from "../../shared/threadOrder";
 import { api, callApi, clientStore } from "../client";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
+import { ChimeraCastingCard } from "./ChimeraCastingCard";
 import { CheckpointPreviewDialog } from "./CheckpointPreviewDialog";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { BranchMenu } from "./BranchMenu";
 import { HydraMark } from "./HydraMark";
 import { HydraPanel } from "./HydraPanel";
-import { OpenInMenu } from "./OpenInMenu";
+import { HelperPanel } from "./HelperPanel";
+import { OpenInItems } from "./OpenInMenu";
 import { ScriptsDialog } from "./ScriptsDialog";
 import { Composer } from "./Composer";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { ThreadChangesTab } from "./ThreadChangesTab";
+import { ToolboxPanel } from "./ToolboxPanel";
 import { HydraBriefPill } from "./HydraBriefPill";
 import { HydraStaveBar } from "./HydraStaveBar";
-import { WorkingSpinner } from "./SpinnerCells";
+import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
 import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
+import { watchSelectionResidue } from "../selectionRepaint";
 import { MessagePopover } from "./MessagePopover";
 import { NewThreadPrompt } from "./NewThreadPrompt";
+import { NoThreadView, WelcomeView } from "./WelcomeView";
+import type { SettingsPageId } from "./SettingsModal";
 import type { MessagePopoverState } from "./MessagePopover";
 import { peelQuotes, quoteExcerpt } from "../../shared/replyQuote";
+import { hydraPanelLayout } from "../../shared/hydra";
+import { helperPopLayout } from "../../shared/helperPopLayout";
 import {
   groupMessages,
   partitionGroup,
@@ -151,6 +161,167 @@ const delegationCard = (body: string, sent: boolean): React.ReactNode =>
 
 const EMPTY_MD_MAP: Map<string, StreamingMarkdownCoordinator> = new Map();
 
+/** P2-40 "One per sub-agent": automatic panels for running heads after
+ *  the first. The layer measures the chat pane and keeps the pure layout
+ *  outside the header and composer; panels themselves stay pointer-active
+ *  while the layer lets the timeline behind it receive the other events. */
+function AutoPopPanels(props: {
+  heads: ChatThread[];
+  parentTitle: string;
+  readOnly: boolean;
+  settings?: Settings | undefined;
+  popHeld: ReadonlySet<string>;
+  onHold: (id: string) => void;
+}): React.JSX.Element | null {
+  const layerRef = useRef<HTMLDivElement | null>(null);
+  const [metrics, setMetrics] = useState({
+    width: 0,
+    height: 0,
+    chromeTop: 0,
+    composerBottom: 0,
+  });
+
+  useEffect(() => {
+    const chat = layerRef.current?.parentElement;
+    if (!chat) return;
+    const read = () => {
+      const header = chat.querySelector<HTMLElement>(":scope > .chat-head");
+      const team = chat.querySelector<HTMLElement>(":scope > .hydra-panel:not(.floating)");
+      const composer = chat.querySelector<HTMLElement>(":scope > .composer");
+      const next = {
+        width: chat.clientWidth,
+        height: chat.clientHeight,
+        chromeTop: (header?.offsetHeight ?? 0) + (team?.offsetHeight ?? 0),
+        composerBottom: composer?.offsetHeight ?? 0,
+      };
+      setMetrics((prev) =>
+        prev.width === next.width &&
+        prev.height === next.height &&
+        prev.chromeTop === next.chromeTop &&
+        prev.composerBottom === next.composerBottom
+          ? prev
+          : next,
+      );
+    };
+    const ro =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
+    const observe = () => {
+      ro?.disconnect();
+      ro?.observe(chat);
+      const header = chat.querySelector<HTMLElement>(":scope > .chat-head");
+      const team = chat.querySelector<HTMLElement>(":scope > .hydra-panel:not(.floating)");
+      const composer = chat.querySelector<HTMLElement>(":scope > .composer");
+      if (header) ro?.observe(header);
+      if (team) ro?.observe(team);
+      if (composer) ro?.observe(composer);
+      read();
+    };
+    const mo =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => observe());
+    observe();
+    mo?.observe(chat, { childList: true });
+    window.addEventListener("resize", read);
+    return () => {
+      mo?.disconnect();
+      ro?.disconnect();
+      window.removeEventListener("resize", read);
+    };
+  }, []);
+
+  const runningHeads = useMemo(
+    () =>
+      props.heads.filter(
+        (h) => h.hydraHead?.status === "running" && !h.isArchived,
+      ),
+    [props.heads],
+  );
+  const layout = useMemo(
+    () =>
+      helperPopLayout({
+        paneWidth: metrics.width,
+        paneHeight: metrics.height,
+        chromeTop: metrics.chromeTop,
+        composerBottom: metrics.composerBottom,
+        runningHeads: runningHeads.length,
+        preferredSize: props.settings?.helperPanelSize,
+      }),
+    [metrics, runningHeads.length, props.settings?.helperPanelSize],
+  );
+  return (
+    <div
+      ref={layerRef}
+      className="helper-pop-layer"
+      style={metrics.width > 0 ? undefined : { visibility: "hidden" }}
+    >
+      {runningHeads.slice(1).map((h, i) => {
+        if (props.popHeld.has(h.id)) return null;
+        const placement = layout.placements[i];
+        return (
+          <HelperPanel
+            key={h.id}
+            thread={h}
+            parentTitle={props.parentTitle}
+            readOnly={props.readOnly}
+            settings={props.settings}
+            size={props.settings?.helperPanelSize}
+            initialCorner={placement?.corner ?? "tr"}
+            cascadeIndex={placement?.cascadeIndex ?? i}
+            placement={metrics.width > 0 ? placement : undefined}
+            chromeTop={metrics.chromeTop}
+            composerBottom={metrics.composerBottom}
+            overlay
+            onDock={() => {}}
+            onClose={() => props.onHold(h.id)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+export type HydraPanelEvent =
+  | "toggle"
+  | "pill"
+  | "dismiss"
+  | "auto-open"
+  | "disable-auto-open"
+  | "thread-change";
+
+export interface HydraPanelState {
+  hidden: boolean;
+  focusSeq: number;
+}
+
+/**
+ * Computes the next sub-agent panel visibility and toggle-focus sequence.
+ * Any hide, dismiss, auto-open, or thread-switch clears `focusSeq` to 0 so
+ * remounting on a subsequent head spawn never replays a stale toggle focus
+ * and steals focus from the composer.
+ */
+export function nextHydraPanelState(
+  prev: HydraPanelState,
+  event: HydraPanelEvent,
+  autoOpensPanels: boolean,
+): HydraPanelState {
+  switch (event) {
+    case "toggle": {
+      const hidden = !prev.hidden;
+      return { hidden, focusSeq: hidden ? 0 : prev.focusSeq + 1 };
+    }
+    case "pill":
+      return { hidden: false, focusSeq: prev.focusSeq + 1 };
+    case "dismiss":
+    case "disable-auto-open":
+      return { hidden: true, focusSeq: 0 };
+    case "auto-open":
+      return { hidden: false, focusSeq: 0 };
+    case "thread-change":
+      return { hidden: !autoOpensPanels, focusSeq: 0 };
+  }
+}
+
 export function ChatView(props: {
   thread: ChatThread | null;
   /** F22: every thread — the Hydra panel resolves a lead's heads and a
@@ -165,20 +336,33 @@ export function ChatView(props: {
   providerLabel: string;
   mode: "mock" | "synthetic-stdio" | "codex";
   codex?: CodexInfo;
+  info?: Pick<AppInfo, "mode" | "providerId" | "providerLabel" | "codex"> | undefined;
+  settingsOpen?: boolean | undefined;
   readOnly?: boolean;
   /** F15: the thread's working directory when provably available. */
   directory?: string | null;
   /** Which dock panel is open — terminal and Git share one slot. */
   dock?: "terminal" | "git" | null;
   onToggleDock?: (name: "terminal" | "git") => void;
+  /** P2-53: toggled by Cmd/Ctrl+D or Command Palette to open the top-bar changes popover. */
+  changesToggleSeq?: number;
+  /** P2-53: collapsed tray sidebar can be reopened from the top bar. */
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
   /** F20: scheduled auto-resume for a usage-limit wait, epoch ms. */
   limitResumeAt?: number;
   /** F01: snapshot settings — showReasoning gates the thinking blocks,
    *  showsWorkingCard picks the live working indicator's card/line
    *  form (frozen Conversation defaults). */
   settings?: Settings;
-  /** Hydra intro's "Set up in Settings" — the modal lives on the shell. */
-  onOpenSettings?: () => void;
+  /** P2-51: whether the chat header's More controls (…) are expanded; owned
+   *  by the shell so switching chats keeps the expanded state. */
+  topControlsExpanded?: boolean;
+  onSetTopControlsExpanded?: (
+    next: boolean | ((prev: boolean) => boolean),
+  ) => void;
+  /** Hydra intro's "Set up in Settings" & WelcomeView's Manage — the modal lives on the shell. */
+  onOpenSettings?: ((page?: SettingsPageId) => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
   const endRef = useRef<HTMLDivElement>(null);
@@ -193,9 +377,30 @@ export function ChatView(props: {
   const [previewTurn, setPreviewTurn] = useState<string | null>(null);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [scriptsOpen, setScriptsOpen] = useState(false);
+  const [localMoreOpen, setLocalMoreOpen] = useState(false);
+  const moreOpen = props.topControlsExpanded ?? localMoreOpen;
+  const setMoreOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    if (props.onSetTopControlsExpanded) props.onSetTopControlsExpanded(next);
+    else setLocalMoreOpen(next);
+  };
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const [moreAnchor, setMoreAnchor] = useState<AnchorRect | null>(null);
   const [msgMenu, setMsgMenu] = useState<MessagePopoverState | null>(null);
   const ckptGen = useRef(0);
   const threadId = thread?.id ?? null;
+  const { popRef: moreMenuRef, position: moreMenuPos } = useAnchoredPopover<HTMLDivElement>({
+    open: moreOpen && thread !== null,
+    targetKey: moreOpen ? "more-controls" : null,
+    initialAnchor: moreAnchor,
+    anchorRef: moreBtnRef,
+    estimatedSize: { width: 210, height: 200 },
+    preferredSide: "bottom",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 4,
+    layoutKey: `${threadId ?? ""}:${!!props.project}:${!!thread?.worktreeDir}`,
+  });
   // P1-26 (frozen TimelineWindow): the rendered tail — opens on firstPaint,
   // grows to initial a beat later, pages back while the reader scrolls up,
   // and collapses to initial when the live tail outgrows eagerLimit.
@@ -221,6 +426,58 @@ export function ChatView(props: {
     () => timelineSlice(timelineItems, timelineVisible),
     [timelineItems, timelineVisible],
   );
+  const mdLabels = useMemo<MarkdownLabels>(
+    () => ({
+      copy: t("Copy"),
+      copied: t("Copied"),
+      renderDelegation: delegationCard,
+    }),
+    [t],
+  );
+  const liveTurnId = thread?.turn?.id;
+  const foldedTurnMeta = useMemo(() => {
+    const map = new Map<
+      TurnGroup,
+      {
+        steps: Message[];
+        stepIds: Set<string>;
+        stateLabel: string;
+        stepCount: string;
+        staveStatus: "completed" | "failed" | "stopped";
+      }
+    >();
+    for (const item of windowedItems) {
+      if (item.kind !== "turn" || item.turnId === liveTurnId) continue;
+      const { steps, open } = partitionGroup(item);
+      if (steps.length === 0) continue;
+      const stepIds = new Set(steps.map((m) => m.id));
+      let status: Message["status"] | undefined;
+      for (let i = open.length - 1; i >= 0; i--) {
+        if (open[i]!.role === "assistant") {
+          status = open[i]!.status;
+          break;
+        }
+      }
+      const first = item.messages[0]!;
+      const last = item.messages[item.messages.length - 1]!;
+      const dur = formatDuration(first.ts, last.ts);
+      const stateLabel =
+        status === "error" ? t("Failed after %@", dur)
+        : status === "cancelled" || status === "denied" || status === "interrupted"
+          ? t("Stopped after %@", dur)
+          : t("Worked for %@", dur);
+      const stepCount =
+        steps.length === 1
+          ? t("1 step")
+          : t("%@ steps", String(steps.length));
+      const staveStatus =
+        status === "error" ? "failed"
+        : status === "cancelled" || status === "denied" || status === "interrupted" ? "stopped"
+        : "completed";
+      map.set(item, { steps, stepIds, stateLabel, stepCount, staveStatus });
+    }
+    return map;
+  }, [windowedItems, liveTurnId, t]);
   useEffect(() => {
     setCkpts([]);
     setPreviewTurn(null);
@@ -255,6 +512,19 @@ export function ChatView(props: {
     }, 40);
     return () => window.clearTimeout(t);
   }, [threadId]);
+
+  // P2-34: clearing a selection inside the timeline forces one full
+  // repaint — fractional line boxes strand a thin line under the first
+  // selected line otherwise (frozen LinkParagraphView needsDisplay on
+  // had→cleared).
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    return watchSelectionResidue(el);
+    // The timeline element only exists while a thread is open — the
+    // watcher must rebind when it mounts again (archived/deleted thread,
+    // first launch with no selection).
+  }, [thread != null]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
@@ -291,11 +561,51 @@ export function ChatView(props: {
   // auto-shows it (frozen AppModel+Hydra spawn parity).
   const heads = useMemo(
     () =>
-      (props.threads ?? []).filter((x) => x.hydraHead?.leadId === threadId),
+      (props.threads ?? [])
+        .filter((x) => x.hydraHead?.leadId === threadId && !x.isArchived)
+        .slice()
+        .sort((a, b) => a.hydraHead!.spawnedAt - b.hydraHead!.spawnedAt),
     [props.threads, threadId],
   );
-  const [hydraPanelHidden, setHydraPanelHidden] = useState(false);
+  // Frozen ThreadRuntime init: isHydraPanelHidden = !hydraAutoOpensPanels
+  // — under Off a fresh thread starts with the panel hidden (the working
+  // pill shows instead); Single/Independent open it.
+  const [panelState, setPanelState] = useState<HydraPanelState>(() => ({
+    hidden: props.settings?.hydraAutoOpensPanels === false,
+    focusSeq: 0,
+  }));
+  const hydraPanelHidden = panelState.hidden;
+  const panelFocusSeq = panelState.focusSeq;
+  const hydraMarkBtnRef = useRef<HTMLButtonElement>(null);
   const headCount = useRef(0);
+  // Frozen HelpersWorkingRow.hidden: this chat's children at work that
+  // no visible panel shows — heads while THEIR panel is hidden (Off, or
+  // dismissed mid-run under Single/Independent), plain helpers while
+  // isInPanel is false (Off, or closed while working). Newest first.
+  const hiddenWorking = useMemo(
+    () =>
+      (props.threads ?? [])
+        .filter(
+          (x) => x.parentThreadId === threadId || x.hydraHead?.leadId === threadId,
+        )
+        .filter((h) => {
+          if (h.isArchived) return false;
+          const running =
+            h.hydraHead?.status === "running" ||
+            (h.turn !== null &&
+              ["running", "waiting-approval", "stopping"].includes(h.turn.status));
+          if (!running) return false;
+          return h.hydraHead ? hydraPanelHidden : h.isInPanel !== true;
+        })
+        .sort((a, b) => b.createdAt - a.createdAt),
+    [props.threads, threadId, hydraPanelHidden],
+  );
+  // Frozen agentControls: under Off a plain helper working outside its
+  // panel also gets a small top-bar capsule that re-opens the panel.
+  const offTopHelper =
+    hydraPanelLayout(props.settings ?? {}) === "off"
+      ? hiddenWorking.find((h) => !h.hydraHead)
+      : undefined;
   // A84 (frozen StreamVeil): per-message veil bookkeeping — how much text
   // the latest flush added and the EMA of flush gaps that paces the fade.
   const veilRef = useRef(
@@ -326,8 +636,19 @@ export function ChatView(props: {
   const mdCoordFor = (id: string): StreamingMarkdownCoordinator =>
     mdCoordEntry(mdMap, id, () => mdBump());
   useEffect(() => {
-    setHydraPanelHidden(false);
-    headCount.current = 0;
+    setPanelState((s) =>
+      nextHydraPanelState(
+        s,
+        "thread-change",
+        props.settings?.hydraAutoOpensPanels !== false,
+      ),
+    );
+    // Seed with THIS thread's count — resetting to 0 would count the
+    // existing heads as "new" and reopen a panel the user dismissed
+    // when switching between same-count threads (frozen parity: only
+    // a genuinely new head opens the panel).
+    headCount.current = heads.length;
+    setPopHeld(new Set());
     veilRef.current.clear();
   }, [threadId]);
   // P2-32 (frozen noteShown/noteHidden): the client coalesces stream
@@ -337,6 +658,33 @@ export function ChatView(props: {
     clientStore.noteTimelineShown(threadId, true);
     return () => clientStore.noteTimelineShown(threadId, false);
   }, [threadId]);
+  // Frozen AppModel: turning the layout Off hides any open panel —
+  // turning it On only allows future auto-opens, nothing re-opens on
+  // the flip itself.
+  useEffect(() => {
+    if (props.settings?.hydraAutoOpensPanels === false) {
+      setPanelState((s) => nextHydraPanelState(s, "disable-auto-open", false));
+    }
+  }, [props.settings?.hydraAutoOpensPanels]);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const down = (e: MouseEvent): void => {
+      const target = e.target as Element | null;
+      if (target && (moreRef.current?.contains(target) || target.closest(".sidebar"))) {
+        return;
+      }
+      setMoreOpen(false);
+    };
+    const key = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    window.addEventListener("mousedown", down);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("mousedown", down);
+      window.removeEventListener("keydown", key);
+    };
+  }, [moreOpen]);
   useEffect(() => {
     return subscribeMemoryPressure(() => {
       veilRef.current.clear();
@@ -386,17 +734,62 @@ export function ChatView(props: {
     }, 60);
     return () => window.clearTimeout(timer);
   }, [threadId, props.threads?.length, props.projects?.length, t]);
+  // P2-40: panels open on their own only under the Single/Independent
+  // layouts (frozen hydraAutoOpensPanels); Off shows the working pill.
+  // Only a new head count may auto-open — the layout flip alone never
+  // re-opens a dismissed panel (frozen ThreadRuntime parity).
   useEffect(() => {
-    if (heads.length > headCount.current) setHydraPanelHidden(false);
+    if (heads.length > headCount.current && props.settings?.hydraAutoOpensPanels !== false) {
+      setPanelState((s) => nextHydraPanelState(s, "auto-open", true));
+    }
     headCount.current = heads.length;
   }, [heads.length]);
 
+  // P2-40 "One per sub-agent" (frozen hydraAutoPopsHeads +
+  // hydraAutoPopHeld): under Independent with the panels allowed to
+  // open, every head after the first pops its own floating panel.
+  // Dismissing one holds it closed until the team panel is dismissed;
+  // the head stays reachable in the team panel.
+  const [popHeld, setPopHeld] = useState<ReadonlySet<string>>(new Set());
+  const popsOn = hydraPanelLayout(props.settings ?? {}) === "independent";
+
   if (!thread) {
+    const isFirstLaunch =
+      (props.projects?.length ?? 0) === 0 && (props.threads?.length ?? 0) === 0;
+    const welcomeInfo = props.info ?? {
+      mode: props.mode,
+      providerId: props.mode,
+      providerLabel: props.providerLabel,
+      ...(props.codex ? { codex: props.codex } : {}),
+    };
     return (
       <main className="chat">
-        <div className="center-state">
-          <p>{t("Pick a thread or start a new one")}</p>
-        </div>
+        {props.sidebarCollapsed && props.onToggleSidebar && (
+          <header className="chat-head chat-head-empty">
+            <button
+              type="button"
+              className="head-action sidebar-reopen"
+              title={t("Toggle sidebar")}
+              aria-label={t("Toggle sidebar")}
+              onClick={props.onToggleSidebar}
+            >
+              ☰
+            </button>
+          </header>
+        )}
+        {isFirstLaunch ? (
+          <WelcomeView
+            info={welcomeInfo}
+            readOnly={props.readOnly === true}
+            settingsOpen={props.settingsOpen}
+            onOpenSettings={props.onOpenSettings}
+          />
+        ) : (
+          <NoThreadView
+            readOnly={props.readOnly === true}
+            settings={props.settings}
+          />
+        )}
       </main>
     );
   }
@@ -436,9 +829,22 @@ export function ChatView(props: {
           : t("Codex app-server — real launch not yet verified")
       : t("Synthetic provider — no real model, tools or commands");
 
+  const hasDirectory = props.directory !== undefined && props.directory !== null;
+
   return (
     <main className="chat">
       <header className="chat-head">
+        {props.sidebarCollapsed && props.onToggleSidebar && (
+          <button
+            type="button"
+            className="head-action sidebar-reopen"
+            title={t("Toggle sidebar")}
+            aria-label={t("Toggle sidebar")}
+            onClick={props.onToggleSidebar}
+          >
+            ☰
+          </button>
+        )}
         <h1>{thread.title}</h1>
         <span className="badge mock" title={badgeTitle}>
           {badgeText}
@@ -449,94 +855,184 @@ export function ChatView(props: {
             {!waiting && <span className="dots" aria-hidden="true" />}
           </span>
         )}
-        <HydraMark
-          thread={thread}
-          heads={heads}
-          readOnly={props.readOnly === true}
-          panelHidden={hydraPanelHidden}
-          onTogglePanel={() => setHydraPanelHidden((h) => !h)}
-          {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})}
-        />
-        {thread && (
-          <>
-            <button
-              className="head-action"
-              title={t("Forward to new thread")}
-              aria-label={t("Forward to new thread")}
-              disabled={props.readOnly === true}
-              onClick={() =>
-                void callApi("threads:forward", { threadId: thread.id }).catch(() => {})
-              }
-            >
-              {t("Forward")}
-            </button>
-            <OpenInMenu
+        <div className="chat-top-controls">
+          <HydraMark
+            thread={thread}
+            heads={heads}
+            settings={props.settings}
+            buttonRef={hydraMarkBtnRef}
+            readOnly={props.readOnly === true}
+            panelHidden={hydraPanelHidden}
+            onTogglePanel={() =>
+              setPanelState((s) =>
+                nextHydraPanelState(
+                  s,
+                  "toggle",
+                  props.settings?.hydraAutoOpensPanels !== false,
+                ),
+              )
+            }
+            {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})}
+          />
+          {offTopHelper && (
+            <div className="chrome-capsule">
+              <button
+                type="button"
+                className="helper-working-btn"
+                title={t("Show the sub-agent panel")}
+                aria-label={t("Show the sub-agent panel")}
+                aria-valuetext={t("Sub-agent working")}
+                disabled={props.readOnly === true}
+                onClick={() =>
+                  void callApi("threads:show-helper", { id: offTopHelper.id }).catch(() => {})
+                }
+              >
+                <span className="helper-working-glyph" aria-hidden="true">
+                  <span />
+                  <span />
+                </span>
+                <MiniSpinner />
+              </button>
+            </div>
+          )}
+          {hasDirectory && (
+            <BranchMenu
               threadId={thread.id}
-              hasDirectory={props.directory !== undefined && props.directory !== null}
+              worktree={thread.worktreeDir !== undefined}
+              running={turn?.status === "running" || turn?.status === "waiting-approval"}
               readOnly={props.readOnly === true}
             />
-            {(props.directory !== undefined && props.directory !== null) && (
-              <BranchMenu
-                threadId={thread.id}
-                worktree={thread.worktreeDir !== undefined}
-                running={turn?.status === "running" || turn?.status === "waiting-approval"}
-                readOnly={props.readOnly === true}
-              />
-            )}
-            <button
-              className="head-action"
-              title={
-                thread.worktreeDir
-                  ? `${t("Thread worktree")} — ${thread.worktreeDir}`
-                  : t("Run this thread in its own git worktree")
-              }
-              aria-label={t("Thread worktree")}
-              disabled={props.readOnly === true}
-              onClick={() => setWorktreeOpen(true)}
-            >
-              {thread.worktreeDir ? `⎇ ${t("Worktree")}` : t("Worktree")}
-            </button>
-            {props.project && (
+          )}
+          {props.onToggleDock && (
+            <div className="chrome-capsule">
               <button
-                className="head-action"
-                title={t("Run or edit project scripts")}
-                aria-label={t("Scripts")}
-                disabled={props.readOnly === true}
-                onClick={() => setScriptsOpen(true)}
+                className={`term-toggle ${props.dock === "terminal" ? "on" : ""}`}
+                onClick={() => props.onToggleDock!("terminal")}
+                aria-pressed={props.dock === "terminal"}
+                title={t("Terminal")}
               >
-                ▶ {t("Scripts")}
+                {t("Terminal")}
               </button>
+              <button
+                className={`term-toggle ${props.dock === "git" ? "on" : ""}`}
+                onClick={() => props.onToggleDock!("git")}
+                aria-pressed={props.dock === "git"}
+                title={t("Git")}
+              >
+                {t("Git")}
+              </button>
+            </div>
+          )}
+          <ThreadChangesTab threadId={thread.id} toggleSeq={props.changesToggleSeq} />
+          <div className="openin more-controls" ref={moreRef}>
+            <button
+              ref={moreBtnRef}
+              type="button"
+              className={`head-action more-controls-btn${moreOpen ? " active" : ""}`}
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              aria-label={t("More controls")}
+              title={t("More controls")}
+              disabled={props.readOnly === true}
+              onClick={(e) => {
+                if (!moreOpen) {
+                  setMoreAnchor(rectToAnchor(e.currentTarget.getBoundingClientRect()));
+                }
+                setMoreOpen((o) => !o);
+              }}
+            >
+              ⋯
+            </button>
+            {moreOpen && (
+              <div
+                ref={moreMenuRef}
+                className="openin-menu more-controls-menu"
+                role="menu"
+                aria-label={t("More controls")}
+                style={anchoredPopoverStyle(moreMenuPos)}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void callApi("threads:forward", { threadId: thread.id }).catch(() => {});
+                  }}
+                >
+                  {t("Forward to new thread")}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setWorktreeOpen(true);
+                  }}
+                >
+                  {thread.worktreeDir ? `⎇ ${t("Thread worktree")}` : t("Thread worktree")}
+                </button>
+                {props.project && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setScriptsOpen(true);
+                    }}
+                  >
+                    ▶ {t("Scripts")}
+                  </button>
+                )}
+                <div className="openin-divider" aria-hidden="true" />
+                <OpenInItems
+                  threadId={thread.id}
+                  hasDirectory={hasDirectory}
+                  open={moreOpen}
+                  onClose={() => setMoreOpen(false)}
+                  itemProps={{ "data-openin-item": "true" }}
+                />
+              </div>
             )}
-            {/* Copy path lives inside the Open-in menu (frozen OpenInMenu). */}
-          </>
-        )}
-        {props.onToggleDock && (
-          <>
-            <button
-              className={`term-toggle ${props.dock === "terminal" ? "on" : ""}`}
-              onClick={() => props.onToggleDock!("terminal")}
-              aria-pressed={props.dock === "terminal"}
-              title={t("Terminal")}
-            >
-              {t("Terminal")}
-            </button>
-            <button
-              className={`term-toggle ${props.dock === "git" ? "on" : ""}`}
-              onClick={() => props.onToggleDock!("git")}
-              aria-pressed={props.dock === "git"}
-              title={t("Git")}
-            >
-              {t("Git")}
-            </button>
-          </>
-        )}
+          </div>
+          <ToolboxPanel
+            threadId={thread.id}
+            refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}
+            readOnly={props.readOnly === true}
+          />
+        </div>
       </header>
       {thread && props.threads && (!hydraPanelHidden || !!thread.hydraHead) && (
         <HydraPanel
           thread={thread}
           threads={props.threads}
           readOnly={props.readOnly === true}
-          onDismiss={() => setHydraPanelHidden(true)}
+          focusSeq={panelFocusSeq}
+          onDismiss={() => {
+            // Frozen dismissHydraHeads: dismissing the team panel releases
+            // every automatic-pop hold, so the held heads pop again when
+            // the team panel returns.
+            setPopHeld(new Set());
+            setPanelState((s) =>
+              nextHydraPanelState(
+                s,
+                "dismiss",
+                props.settings?.hydraAutoOpensPanels !== false,
+              ),
+            );
+            requestAnimationFrame(() =>
+              hydraMarkBtnRef.current?.focus({ preventScroll: true }),
+            );
+          }}
+        />
+      )}
+      {thread && !thread.hydraHead && popsOn && !hydraPanelHidden && (
+        <AutoPopPanels
+          heads={heads}
+          parentTitle={thread.title}
+          readOnly={!!props.readOnly}
+          settings={props.settings}
+          popHeld={popHeld}
+          onHold={(id) => setPopHeld((s) => new Set(s).add(id))}
         />
       )}
       {props.readOnly && (
@@ -671,11 +1167,7 @@ export function ChatView(props: {
                   )}
                 </summary>
                 <div className="plan-body">
-                  {mdFor(m, m.content, {
-                    copy: t("Copy"),
-                    copied: t("Copied"),
-                    renderDelegation: delegationCard,
-                  }, veilFor(m))}
+                  {mdFor(m, m.content, mdLabels, veilFor(m))}
                 </div>
               </details>
             );
@@ -720,11 +1212,10 @@ export function ChatView(props: {
             if (turn?.status === "running" && m.turnId === turn.id) return null;
             return <ToolMsgRow key={m.id} m={m} />;
           }
-          // F04 (frozen MessagePopoverMenu): right-click opens the
-          // message's context menu at the pointer — Copy, Copy as
-          // markdown, the last fenced code block and Add to reply on
-          // replies. A link target stays with the link popover; the
-          // frozen "Edit from here" is revert, not in this build.
+          // F04 / P2-51 (v3.0.0 MessagePopoverMenu): right-click opens the
+          // message's context menu at the pointer — single Copy (for a
+          // selection) or Copy all (whole message as Markdown), plus Add
+          // to reply on replies or rewind rows on user prompts.
           const openMsgMenu = (e: React.MouseEvent) => {
             if (m.role !== "assistant" && m.role !== "user") return;
             const el = e.target as HTMLElement;
@@ -736,17 +1227,9 @@ export function ChatView(props: {
               sel && !sel.isCollapsed && article && article.contains(sel.anchorNode)
                 ? sel.toString()
                 : null;
-            const bodyEl = article?.querySelector(".msg-body");
-            const plain = bodyEl
-              ? Array.from(bodyEl.childNodes)
-                  .map((n) => n.textContent ?? "")
-                  .filter((s) => s !== "")
-                  .join("\n")
-              : m.content;
             setMsgMenu({
               text: m.content,
               selection: selection === "" ? null : selection,
-              plain,
               role: m.role,
               threadId: thread.id,
               messageId: m.id,
@@ -772,15 +1255,13 @@ export function ChatView(props: {
                 <div className="msg-body">
                   {mdFor(
                     m,
-                    m.content.replaceAll(
-                      `*${INTERRUPTED_MARKER}*`,
-                      `*[${t("interrupted by restart — not resumed")}]*`,
-                    ),
-                    {
-                      copy: t("Copy"),
-                      copied: t("Copied"),
-                      renderDelegation: delegationCard,
-                    },
+                    m.content.includes(INTERRUPTED_MARKER)
+                      ? m.content.replaceAll(
+                          `*${INTERRUPTED_MARKER}*`,
+                          `*[${t("interrupted by restart — not resumed")}]*`,
+                        )
+                      : m.content,
+                    mdLabels,
                     veilFor(m),
                   )}
                 </div>
@@ -876,26 +1357,10 @@ export function ChatView(props: {
           // page in on scroll-back (frozen TimelineWindow). The windowed
           // slice comes from the memoized items above.
           const renderTurnSteps = (g: TurnGroup): React.ReactNode => {
-            const { steps, open } = partitionGroup(g);
-            if (g.turnId === turn?.id || steps.length === 0)
+            const meta = foldedTurnMeta.get(g);
+            if (!meta)
               return g.messages.map(renderMessage);
-            const stepIds = new Set(steps.map((m) => m.id));
-            const lastAssistant = [...open]
-              .reverse()
-              .find((m) => m.role === "assistant");
-            const first = g.messages[0]!;
-            const last = g.messages[g.messages.length - 1]!;
-            const dur = formatDuration(first.ts, last.ts);
-            const status = lastAssistant?.status;
-            const stateLabel =
-              status === "error" ? t("Failed after %@", dur)
-              : status === "cancelled" || status === "denied" || status === "interrupted"
-                ? t("Stopped after %@", dur)
-                : t("Worked for %@", dur);
-            const stepCount =
-              steps.length === 1
-                ? t("1 step")
-                : t("%@ steps", String(steps.length));
+            const { steps, stepIds, stateLabel, stepCount, staveStatus } = meta;
             const fold = (
               <details
                 key={`fold-${g.turnId}`}
@@ -909,11 +1374,7 @@ export function ChatView(props: {
                     <HydraStaveBar
                       messages={g.messages}
                       tint="var(--accent)"
-                      status={
-                        status === "error" ? "failed"
-                        : status === "cancelled" || status === "denied" || status === "interrupted" ? "stopped"
-                        : "completed"
-                      }
+                      status={staveStatus}
                     />
                   </span>
                 </summary>
@@ -952,6 +1413,14 @@ export function ChatView(props: {
         )}
         {turn?.approval && <ApprovalCard threadId={thread.id} approval={turn.approval} />}
         {turn?.question && <QuestionCard threadId={thread.id} question={turn.question} />}
+        {thread.chimeraCasting && thread.chimeraCasting.rows.length > 0 && (
+          <ChimeraCastingCard
+            threadId={thread.id}
+            casting={thread.chimeraCasting}
+            mode={props.mode}
+            readOnly={props.readOnly}
+          />
+        )}
         {props.limitResumeAt !== undefined && (
           <LimitWaitRow threadId={thread.id} resumeAt={props.limitResumeAt} />
         )}
@@ -972,6 +1441,38 @@ export function ChatView(props: {
             </button>
           </div>
         )}
+        {/* P2-40/F25 (frozen HelpersWorkingRow): helpers at work with
+            no panel showing end the timeline as a pill — tapping opens
+            the hidden head panel or re-panels the folded helper. */}
+        {hiddenWorking.length > 0 &&
+          (() => {
+            const first = hiddenWorking[0]!;
+            return (
+              <button
+                type="button"
+                className="hydra-working-pill"
+                title={t("Show the panel")}
+                onClick={() => {
+                  if (first.hydraHead) {
+                    setPanelState((s) =>
+                      nextHydraPanelState(
+                        s,
+                        "pill",
+                        props.settings?.hydraAutoOpensPanels !== false,
+                      ),
+                    );
+                  } else
+                    void callApi("threads:show-helper", { id: first.id }).catch(
+                      () => {},
+                    );
+                }}
+              >
+                {hiddenWorking.length === 1
+                  ? t("%@ is working", first.hydraHead?.name ?? first.title)
+                  : t("%d sub-agents working", String(hiddenWorking.length))}
+              </button>
+            );
+          })()}
         <div ref={endRef} />
       </div>
       {/* F03: frozen TimelineMinimap — one tick per user message on the
@@ -1000,7 +1501,6 @@ export function ChatView(props: {
         }}
       />
       </div>
-      <ThreadChangesTab threadId={thread.id} />
       <Composer
         key={thread.id}
         thread={thread}
@@ -1008,7 +1508,11 @@ export function ChatView(props: {
         readOnly={!!props.readOnly}
       />
       {msgMenu && (
-        <MessagePopover state={msgMenu} onClose={() => setMsgMenu(null)} />
+        <MessagePopover
+          key={`${msgMenu.messageId}:${msgMenu.x}:${msgMenu.y}`}
+          state={msgMenu}
+          onClose={() => setMsgMenu(null)}
+        />
       )}
       {previewTurn && (
         <CheckpointPreviewDialog

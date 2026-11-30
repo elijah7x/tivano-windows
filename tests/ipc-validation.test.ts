@@ -32,7 +32,10 @@ describe("IPC request validators", () => {
     expect(
       requestValidators["approvals:resolve"]({ threadId: uuid, approvalId: uuid, optionId: "once" }),
     ).toBeTruthy();
-    expect(requestValidators["settings:set"]({ theme: "dark" }).theme).toBe("dark");
+    expect(requestValidators["settings:set"]({ theme: "nord" }).theme).toBe("nord");
+    expect(requestValidators["settings:set"]({ appearanceMode: "dark" }).appearanceMode).toBe("dark");
+    expect(() => requestValidators["settings:set"]({ theme: "dark" })).toThrow(ValidationError);
+    expect(() => requestValidators["settings:set"]({ appearanceMode: "sepia" })).toThrow(ValidationError);
     for (const lang of ["en", "zh-Hans", "zh-Hant", "ja", "ko", "fr"] as const) {
       expect(requestValidators["settings:set"]({ language: lang }).language).toBe(lang);
     }
@@ -202,6 +205,35 @@ describe("IPC request validators", () => {
         fastTier: null,
       }),
     ).toBeTruthy();
+    expect(
+      requestValidators["threads:set-model"]({
+        threadId: uuid,
+        model: "gpt-5",
+        effort: "high",
+        fastTier: null,
+        hydraPairId: "pair-1",
+      }),
+    ).toBeTruthy();
+    expect(
+      requestValidators["threads:set-model"]({
+        threadId: uuid,
+        model: "gpt-5",
+        effort: null,
+        fastTier: null,
+        hydraPairId: null,
+      }),
+    ).toBeTruthy();
+    expect(
+      requestValidators["settings:set"]({
+        lastNewChatModel: { provider: "codex", modelID: "gpt-5" },
+      }),
+    ).toBeTruthy();
+    expect(requestValidators["settings:set"]({ lastNewChatModel: null })).toBeTruthy();
+    expect(requestValidators["settings:set"]({ lastNewChatPairId: "pair-1" })).toBeTruthy();
+    expect(requestValidators["settings:set"]({ lastNewChatPairId: null })).toBeTruthy();
+    expect(() => requestValidators["settings:set"]({ lastNewChatPairId: "" })).toThrow(
+      ValidationError,
+    );
     for (const bad of [
       { threadId: uuid, model: 5, effort: null, fastTier: null },
       { threadId: uuid, model: "", effort: null, fastTier: null },
@@ -210,6 +242,8 @@ describe("IPC request validators", () => {
       { threadId: uuid, model: "m", effort: null, fastTier: "t".repeat(101) },
       { threadId: uuid, model: "m", effort: null, fastTier: "" },
       { threadId: uuid, model: "m", effort: null, fastTier: 5 },
+      { threadId: uuid, model: "m", effort: null, fastTier: null, hydraPairId: "" },
+      { threadId: uuid, model: "m", effort: null, fastTier: null, hydraPairId: "p".repeat(121) },
       { threadId: "not-a-uuid", model: "m", effort: null, fastTier: null },
       { threadId: uuid, model: "m", effort: null, fastTier: null, extra: 1 },
       { threadId: uuid },
@@ -500,5 +534,61 @@ describe("checkpoints:diff payload (F10/A32)", () => {
       expect(() => requestValidators["checkpoints:diff"](bad), JSON.stringify(bad)).toThrow(
         ValidationError,
       );
+  });
+});
+
+describe("threads:predict-next payload (P2-01)", () => {
+  const uuid = "123e4567-e89b-42d3-a456-426614174000";
+  it("accepts threadId with optional turnId", () => {
+    expect(requestValidators["threads:predict-next"]({ threadId: uuid }).threadId).toBe(uuid);
+    expect(
+      requestValidators["threads:predict-next"]({ threadId: uuid, turnId: uuid }).turnId,
+    ).toBe(uuid);
+  });
+  it("rejects malformed or extra fields", () => {
+    for (const bad of [{}, { threadId: "bad" }, { threadId: uuid, turnId: "bad" }, { threadId: uuid, extra: true }])
+      expect(() => requestValidators["threads:predict-next"](bad), JSON.stringify(bad)).toThrow(
+        ValidationError,
+      );
+  });
+});
+
+describe("hydra:confirm-casting payload (P2-76)", () => {
+  const uuid = "123e4567-e89b-42d3-a456-426614174000";
+  it("accepts threadId with model picks, skips (null), and Send none ({})", () => {
+    const empty = requestValidators["hydra:confirm-casting"]({ threadId: uuid, picks: {} });
+    expect(empty.threadId).toBe(uuid);
+    expect(empty.picks).toEqual({});
+
+    const populated = requestValidators["hydra:confirm-casting"]({
+      threadId: uuid,
+      picks: {
+        row1: { provider: "codex", model: "gpt-5", effort: "high" },
+        row2: null,
+        row3: {},
+      },
+    });
+    expect(populated.picks.row1).toEqual({ provider: "codex", model: "gpt-5", effort: "high" });
+    expect(populated.picks.row2).toBeNull();
+  });
+
+  it("rejects malformed threadId, non-object picks, or invalid pick values", () => {
+    for (const bad of [
+      {},
+      { threadId: "bad", picks: {} },
+      { threadId: uuid },
+      { threadId: uuid, picks: "none" },
+      { threadId: uuid, picks: { "": {} } },
+      { threadId: uuid, picks: JSON.parse('{"__proto__":{}}') },
+      { threadId: uuid, picks: { constructor: {} } },
+      { threadId: uuid, picks: { row1: { provider: 123 } } },
+      { threadId: uuid, picks: { row1: { model: 42 } } },
+      { threadId: uuid, picks: { row1: { extra: "nope" } } },
+      { threadId: uuid, picks: {}, extra: 1 },
+    ]) {
+      expect(() => requestValidators["hydra:confirm-casting"](bad), JSON.stringify(bad)).toThrow(
+        ValidationError,
+      );
+    }
   });
 });

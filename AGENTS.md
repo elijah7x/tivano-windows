@@ -10,8 +10,8 @@ Tivano Windows is an independent derivative of Tivano for macOS, currently imple
 
 ## Parity target and reference source
 
-- The target is **Tivano for macOS v3.0.0**, commit `15e03374f077343e500e8e5e3574c8c598162171`, recorded in [docs/source-baseline.json](docs/source-baseline.json). Do not substitute main, dev or another tag. v2.5.7, v2.2.34 and v2.0.0 are historical baselines.
-- The reference source is read-only. Fetch it from the GitHub tag `v3.0.0` ([release](https://github.com/elijah7x/tivano/releases/tag/v3.0.0)). Do not develop inside it or run its scripts.
+- The target is **Tivano for macOS v3.0.26**, commit `23ac46c6f2e922d62b1a388f3ead7c42260e2dd4`, recorded in [docs/source-baseline.json](docs/source-baseline.json). Do not substitute main, dev or another tag. v3.0.0, v2.5.7, v2.2.34 and v2.0.0 are historical baselines. Until the gated re-baseline PR (`Parity: retarget the checklist to macOS v3.0.26`) merges, `docs/source-baseline.json`, `docs/parity.md` and the About page still name v3.0.0; that PR moves them, and v3.0.26 is the target meanwhile.
+- The reference source is read-only. Fetch it from the GitHub tag `v3.0.26` ([release](https://github.com/elijah7x/tivano/releases/tag/v3.0.26)). Do not develop inside it or run its scripts.
 - Do not copy the whole Mac source tree. Do not copy images, fonts or brand assets whose licensing has not been verified.
 
 ## Verification reporting
@@ -31,3 +31,7 @@ Tivano Windows is an independent derivative of Tivano for macOS, currently imple
 - Mark this project clearly as a modified derivative version, with the modification date. Do not imply endorsement by the original authors.
 - Keep the attribution `Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app` in the About screen (or an equally visible place), in the README and in source-file copyright notices.
 - Keeping third-party notices does not mean the listed components are included. Check the license of every dependency, image, font and brand asset individually before introducing it.
+
+## Repositories
+
+Agents work only in this repository. Never create GitHub repositories, gists, forks, releases or Pages sites, and never push elsewhere. Keep evidence such as screenshots local and describe it in the pull request in words.

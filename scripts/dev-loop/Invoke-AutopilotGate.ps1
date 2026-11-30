@@ -1,4 +1,4 @@
-# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-23.
+# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-28.
 # Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 # Usage: .\Invoke-AutopilotGate.ps1 -PrNumber <n> -ReviewRoot <pr-review state root> -StandardCredentialFile <file> [-ReviewCheckout <clone>] [-ReviewTokenFile <file>] [-Reference <macOS baseline clone>] [-Repo <owner/name>] [-Root <state root>] [-DevinModel <model>] [-ReviewTimeoutMin <min>] [-GlmTimeoutMin <min>] [-SkipGlm]
 # Runs Invoke-PrReview.ps1 (with posting enabled and -Force) for one PR, evaluates gate.json with the dev-loop merge gate rules, optionally runs Invoke-GlmReview.ps1 -Mode review for a second review, and emits one compact JSON summary line to stdout.
@@ -11,7 +11,7 @@ param(
   [string]$ReviewCheckout = 'C:\tivano\tivano-windows',
   [string]$StandardCredentialFile = 'C:\tivano\secrets\tivano-std.credential.json',
   [string]$ReviewTokenFile,
-  [string]$Reference = 'C:\tivano\reference\tivano-v3.0.0',
+  [string]$Reference = 'C:\tivano\reference\tivano-v3.0.26',
   [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$DevinModel = 'swe-2-high',
   [ValidateRange(1, 720)][int]$ReviewTimeoutMin = 240,
   [ValidateRange(1, 240)][int]$GlmTimeoutMin = 20,
@@ -222,15 +222,23 @@ function Get-BranchStaleness {
 
 function Invoke-Gh {
   param([string]$Arguments)
-  $tmpBase = if ($script:RunDir) { $script:RunDir } else { $script:WorkRoot }
-  $out = Join-Path $tmpBase '.gh.out.tmp'
-  $err = Join-Path $tmpBase '.gh.err.tmp'
-  for ($try = 1; ; $try++) {
-    $code = Invoke-Tool $script:GhPath $Arguments $out $err $script:WorkRoot
-    $result = [pscustomobject]@{ exitCode = $code; text = (Read-Text $out); error = (Read-Text $err) }
-    if ($code -eq 0 -or $try -ge 4 -or -not (Test-NetworkFailure $result.error)) { return $result }
-    Write-Log ('gh network failure, retry ' + $try + '/3: ' + (ConvertTo-SingleLine ([string]$result.error) 160))
-    Start-Sleep -Seconds (20 * $try)
+  $useRunDir = -not [string]::IsNullOrWhiteSpace($script:RunDir)
+  $tmpBase = if ($useRunDir) { $script:RunDir } else { $script:WorkRoot }
+  $out = if ($useRunDir) { Join-Path $tmpBase '.gh.out.tmp' } else { Join-Path $tmpBase ('.gh.' + $PID + '.out.tmp') }
+  $err = if ($useRunDir) { Join-Path $tmpBase '.gh.err.tmp' } else { Join-Path $tmpBase ('.gh.' + $PID + '.err.tmp') }
+  try {
+    for ($try = 1; ; $try++) {
+      $code = Invoke-Tool $script:GhPath $Arguments $out $err $script:WorkRoot
+      $result = [pscustomobject]@{ exitCode = $code; text = (Read-Text $out); error = (Read-Text $err) }
+      if ($code -eq 0 -or $try -ge 4 -or -not (Test-NetworkFailure $result.error)) { return $result }
+      Write-Log ('gh network failure, retry ' + $try + '/3: ' + (ConvertTo-SingleLine ([string]$result.error) 160))
+      Start-Sleep -Seconds (20 * $try)
+    }
+  } finally {
+    if (-not $useRunDir) {
+      Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $err -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 
@@ -274,7 +282,16 @@ function Start-ReviewTask {
   $doneFile = Join-Path $RunDir ('review-' + $Tag + '.done')
   $cmdFile = Join-Path $RunDir ('review-' + $Tag + '.cmd')
   Remove-Item -LiteralPath $doneFile -Force -ErrorAction SilentlyContinue
-  Write-Text $cmdFile ('@echo off' + "`r`n" + 'cd /d ' + (Quote-Argument $script:WorkRoot) + "`r`n" + $inner + "`r`n" + 'echo %ERRORLEVEL%> ' + (Quote-Argument $doneFile) + "`r`n")
+  $envPrefix = ''
+  $rawSlots = $env:TIVANO_GATE_CHECK_SLOTS
+  if (-not [string]::IsNullOrWhiteSpace($rawSlots) -and $rawSlots.Trim() -match '^[12]$') {
+    $envPrefix += 'set "TIVANO_GATE_CHECK_SLOTS=' + $rawSlots.Trim() + '"' + "`r`n"
+  }
+  $rawWorkers = $env:TIVANO_GATE_VITEST_WORKERS
+  if (-not [string]::IsNullOrWhiteSpace($rawWorkers) -and $rawWorkers.Trim() -match '^[1-9][0-9]*$') {
+    $envPrefix += 'set "TIVANO_GATE_VITEST_WORKERS=' + $rawWorkers.Trim() + '"' + "`r`n"
+  }
+  Write-Text $cmdFile ('@echo off' + "`r`n" + $envPrefix + 'cd /d ' + (Quote-Argument $script:WorkRoot) + "`r`n" + $inner + "`r`n" + 'echo %ERRORLEVEL%> ' + (Quote-Argument $doneFile) + "`r`n")
   $taskName = 'gate-pr-' + $Pr + '-' + $Tag + '-' + $PID
   $action = New-ScheduledTaskAction -Execute $script:CmdExe -Argument ('/d /c "' + $cmdFile + '"') -WorkingDirectory $script:WorkRoot
   $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
@@ -297,30 +314,14 @@ function Start-ReviewTask {
   }
 }
 
-function Wait-ReviewTask {
-  param($Handle)
-  $Pr = [int]$Handle.pr
-  $Sha = [string]$Handle.sha
-  $outLog = [string]$Handle.outLog
-  $doneFile = [string]$Handle.doneFile
-  $taskName = [string]$Handle.taskName
-  $deadline = [DateTime]$Handle.deadlineUtc
-  try {
-    while (-not (Test-Path -LiteralPath $doneFile) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 10 }
-    if (-not (Test-Path -LiteralPath $doneFile)) {
-      Stop-ScheduledTask -TaskPath '\TivanoDevLoop\' -TaskName $taskName -ErrorAction SilentlyContinue
-      return [pscustomobject]@{ status = 'unavailable'; message = 'the review run timed out'; gate = $null; gatePath = $null }
-    }
-  } finally {
-    Unregister-ScheduledTask -TaskPath '\TivanoDevLoop\' -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-  }
-
+function Read-ReviewOutput {
+  param([int]$TargetPr, [string]$Sha, [string]$OutLog)
   $summary = $null
   try {
-    $tail = Get-Tail $outLog 1
+    $tail = Get-Tail $OutLog 1
     if (-not [string]::IsNullOrWhiteSpace($tail)) { $summary = $tail | ConvertFrom-Json }
   } catch { }
-  if (-not $summary) {
+  if (-not $summary -or $summary -isnot [pscustomobject]) {
     return [pscustomobject]@{ status = 'unavailable'; message = 'the review run printed no summary'; gate = $null; gatePath = $null }
   }
   $skippedRaw = Get-JsonProp $summary 'skipped'
@@ -345,14 +346,16 @@ function Wait-ReviewTask {
   foreach ($entry in $reviewedList) {
     $entryPr = Get-JsonProp $entry 'pr'
     $entryGatePath = Get-JsonProp $entry 'gatePath'
-    if ($null -ne $entryPr -and [int]$entryPr -eq $Pr -and $null -ne $entryGatePath) {
+    $entryPrNum = 0
+    if ($null -ne $entryPr -and [int]::TryParse([string]$entryPr, [ref]$entryPrNum) -and $entryPrNum -eq $TargetPr -and $null -ne $entryGatePath) {
       $gatePath = [string]$entryGatePath
     }
   }
   if (-not $gatePath) {
     foreach ($entry in $errorList) {
       $entryPr = Get-JsonProp $entry 'pr'
-      if ($null -ne $entryPr -and [int]$entryPr -ne $Pr) { continue }
+      $entryPrNum = 0
+      if ($null -ne $entryPr -and (-not [int]::TryParse([string]$entryPr, [ref]$entryPrNum) -or $entryPrNum -ne $TargetPr)) { continue }
       $message = [string](Get-JsonProp $entry 'error')
       $entryGatePath = Get-JsonProp $entry 'gatePath'
       if ($null -ne $entryPr -and $null -ne $entryGatePath) { $gatePath = [string]$entryGatePath }
@@ -361,16 +364,134 @@ function Wait-ReviewTask {
   if (-not $gatePath) {
     foreach ($skipped in $skippedList) {
       $skippedPr = Get-JsonProp $skipped 'pr'
-      if ($null -ne $skippedPr -and [int]$skippedPr -eq $Pr) { $message = [string](Get-JsonProp $skipped 'reason') }
+      $skippedPrNum = 0
+      if ($null -ne $skippedPr -and [int]::TryParse([string]$skippedPr, [ref]$skippedPrNum) -and $skippedPrNum -eq $TargetPr) { $message = [string](Get-JsonProp $skipped 'reason') }
     }
     if (-not $message) { $message = 'the review run reported no result for this PR' }
     return [pscustomobject]@{ status = 'unavailable'; message = $message; gate = $null; gatePath = $null }
   }
   $gate = Read-JsonFile $gatePath
-  if (-not $gate -or [string](Get-JsonProp $gate 'headSha') -ne $Sha) {
+  $gateHead = [string](Get-JsonProp $gate 'headSha')
+  if ($null -eq $gate -or $gate -isnot [pscustomobject] -or -not $gateHead.Equals($Sha, [StringComparison]::OrdinalIgnoreCase)) {
     return [pscustomobject]@{ status = 'unavailable'; message = 'gate.json is missing or is for another head'; gate = $null; gatePath = $null }
   }
   return [pscustomobject]@{ status = 'ok'; message = $message; gate = $gate; gatePath = $gatePath }
+}
+
+function Wait-ReviewTask {
+  param($Handle)
+  $Pr = [int]$Handle.pr
+  $Sha = [string]$Handle.sha
+  $outLog = [string]$Handle.outLog
+  $doneFile = [string]$Handle.doneFile
+  $taskName = [string]$Handle.taskName
+  $deadline = [DateTime]$Handle.deadlineUtc
+  try {
+    while (-not (Test-Path -LiteralPath $doneFile) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 10 }
+    if (-not (Test-Path -LiteralPath $doneFile)) {
+      Stop-ScheduledTask -TaskPath '\TivanoDevLoop\' -TaskName $taskName -ErrorAction SilentlyContinue
+      return [pscustomobject]@{ status = 'unavailable'; message = 'the review run timed out'; gate = $null; gatePath = $null }
+    }
+  } finally {
+    Unregister-ScheduledTask -TaskPath '\TivanoDevLoop\' -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+  }
+
+  return (Read-ReviewOutput -TargetPr $Pr -Sha $Sha -OutLog $outLog)
+}
+
+function New-GateRunDir {
+  param([string]$GateWorkRoot, [int]$TargetPr)
+  $stamp = [DateTime]::Now.ToString('yyyyMMddTHHmmss')
+  $candidate = Join-Path $GateWorkRoot ('autopilot\gate\pr-' + $TargetPr + '-' + $stamp)
+  if (Test-Path -LiteralPath $candidate) {
+    $candidate = $candidate + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 4)
+  }
+  [IO.Directory]::CreateDirectory($candidate) | Out-Null
+  return $candidate
+}
+
+function Find-ReusableGateDir {
+  param([string]$GateParent, [int]$TargetPr, [string]$Sha)
+  if ([string]::IsNullOrWhiteSpace($GateParent) -or -not (Test-Path -LiteralPath $GateParent -PathType Container)) {
+    return $null
+  }
+  if ($TargetPr -le 0 -or [string]::IsNullOrWhiteSpace($Sha)) {
+    return $null
+  }
+  $prefix = 'pr-' + $TargetPr + '-'
+  $dirs = @(Get-ChildItem -LiteralPath $GateParent -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+  if ($dirs.Count -eq 0) { return $null }
+
+  $orderedDirs = @($dirs | Sort-Object `
+    @{ Expression = { $_.CreationTimeUtc }; Descending = $true }, `
+    @{ Expression = { $_.Name }; Descending = $true })
+  $nowUtc = [DateTime]::UtcNow
+
+  foreach ($dir in $orderedDirs) {
+    if (($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+    $dirPath = $dir.FullName
+    if (Test-Path -LiteralPath (Join-Path $dirPath 'summary.json')) { continue }
+
+    $donePath = Join-Path $dirPath 'review-g0.done'
+    if (-not (Test-Path -LiteralPath $donePath -PathType Leaf)) { continue }
+    if (Test-Path -LiteralPath (Join-Path $dirPath 'reuse.claim')) { continue }
+    $doneItem = Get-Item -LiteralPath $donePath -ErrorAction SilentlyContinue
+    if ($null -eq $doneItem) { continue }
+    if (($nowUtc - $doneItem.LastWriteTimeUtc).TotalHours -ge 24) { continue }
+
+    $outLogPath = Join-Path $dirPath 'review-g0.out.log'
+    if (-not (Test-Path -LiteralPath $outLogPath -PathType Leaf)) { continue }
+
+    $tail = Get-Tail $outLogPath 1
+    if ([string]::IsNullOrWhiteSpace($tail)) { continue }
+    $parsed = $null
+    try { $parsed = $tail | ConvertFrom-Json } catch { continue }
+    if ($null -eq $parsed -or $parsed -isnot [pscustomobject]) { continue }
+
+    $okVal = Get-JsonProp $parsed 'ok'
+    if ($okVal -isnot [bool] -or -not $okVal) { continue }
+
+    $reviewedRaw = Get-JsonProp $parsed 'reviewed'
+    if ($null -eq $reviewedRaw) { continue }
+    $reviewedItems = @($reviewedRaw | Where-Object { $null -ne $_ })
+    $matchedEntry = $false
+    foreach ($entry in $reviewedItems) {
+      if ($entry -isnot [pscustomobject]) { continue }
+      $entryPrRaw = Get-JsonProp $entry 'pr'
+      $entryPrNum = 0
+      if ($null -eq $entryPrRaw -or -not [int]::TryParse([string]$entryPrRaw, [ref]$entryPrNum)) { continue }
+      if ($entryPrNum -ne $TargetPr) { continue }
+      $entrySha = [string](Get-JsonProp $entry 'sha')
+      if (-not [string]::IsNullOrWhiteSpace($entrySha) -and $entrySha.Equals($Sha, [StringComparison]::OrdinalIgnoreCase)) {
+        $matchedEntry = $true
+        break
+      }
+    }
+    if (-not $matchedEntry) { continue }
+
+    $reviewObj = Read-ReviewOutput -TargetPr $TargetPr -Sha $Sha -OutLog $outLogPath
+    if ($null -eq $reviewObj -or $reviewObj.status -ne 'ok') { continue }
+
+    # The run that owns this directory may still be alive (e.g. waiting on its GLM review): never share it.
+    $otherGate = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'Invoke-AutopilotGate\.ps1' -and [string]$_.CommandLine -match ('-PrNumber\s+' + $TargetPr + '(\s|$)') })
+    if ($otherGate.Count -gt 0) { continue }
+    # Claim it exclusively so two concurrent gate runs cannot both reuse it.
+    try {
+      $claimStream = [IO.File]::Open((Join-Path $dirPath 'reuse.claim'), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+      $claimStream.Dispose()
+    } catch {
+      continue
+    }
+
+    return [pscustomobject]@{
+      runDir = $dirPath
+      dirName = $dir.Name
+      review = $reviewObj
+    }
+  }
+  return $null
 }
 
 function Invoke-Review {
@@ -800,48 +921,232 @@ function Get-FlakeFailureInfo {
   }
 }
 
+function Test-PointCitesFile {
+  param([string]$Point, [string]$FilePath)
+  if ([string]::IsNullOrWhiteSpace($Point) -or [string]::IsNullOrWhiteSpace($FilePath)) { return $false }
+  if ($Point.IndexOf($FilePath, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+  $backPath = $FilePath.Replace('/', '\')
+  if ($Point.IndexOf($backPath, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+  $leaf = Split-Path -Leaf $FilePath
+  if (-not [string]::IsNullOrWhiteSpace($leaf)) {
+    $pattern = '(?i)(?:^|[^A-Za-z0-9_.-])' + [regex]::Escape($leaf) + '(?:$|[^A-Za-z0-9_.-])'
+    if ([regex]::IsMatch($Point, $pattern)) { return $true }
+  }
+  return $false
+}
+
 function Test-ReviewerBlockingOnlyFlake {
   param($Gate, [string[]]$FailingFiles, [string[]]$ChangedFiles)
   $verdict = Get-JsonProp $Gate 'verdict'
   if ($null -eq $verdict) { return $false }
-  $rec = ([string](Get-JsonProp $verdict 'recommendation')).Trim().ToLowerInvariant()
   $blocking = @(ConvertTo-StringList (Get-JsonProp $verdict 'blocking'))
-  if ($rec -eq 'merge' -and $blocking.Count -eq 0) { return $true }
-  if ($blocking.Count -eq 0) { return $false }
+  if ($blocking.Count -eq 0) { return $true }
 
-  $failingTokens = New-Object Collections.Generic.List[string]
-  foreach ($f in @($FailingFiles)) {
-    if ([string]::IsNullOrWhiteSpace($f)) { continue }
-    $null = $failingTokens.Add($f)
-    $null = $failingTokens.Add($f.Replace('/', '\'))
-    $leaf = Split-Path -Leaf $f
-    if ($leaf) { $null = $failingTokens.Add($leaf) }
-  }
-  $failingTokenArr = [string[]]$failingTokens.ToArray()
-
-  $changedTokens = New-Object Collections.Generic.List[string]
-  foreach ($c in @($ChangedFiles)) {
-    $null = $changedTokens.Add($c)
-    $null = $changedTokens.Add($c.Replace('/', '\'))
-  }
-  $changedTokenArr = [string[]]$changedTokens.ToArray()
-
+  # Only refuse the flake rerun when a blocking point ties a PR-changed file (full path or basename)
+  # to a failing test file (import mapping is not present here, so unrelated blocking points keep the rerun eligible).
   foreach ($point in $blocking) {
-    foreach ($ct in $changedTokenArr) {
-      if ($ct -and $point.IndexOf($ct, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-        return $false
-      }
-    }
-    $matchesFlake = $false
-    foreach ($ft in $failingTokenArr) {
-      if ($ft -and $point.IndexOf($ft, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-        $matchesFlake = $true
+    $citesChanged = $false
+    foreach ($c in @($ChangedFiles)) {
+      if (Test-PointCitesFile $point $c) {
+        $citesChanged = $true
         break
       }
     }
-    if (-not $matchesFlake) { return $false }
+    $citesFailing = $false
+    foreach ($f in @($FailingFiles)) {
+      if (Test-PointCitesFile $point $f) {
+        $citesFailing = $true
+        break
+      }
+    }
+    if ($citesChanged -and $citesFailing) {
+      return $false
+    }
   }
   return $true
+}
+
+function Test-BlockingPointIsOnlyFlake {
+  param([string]$Point, [string[]]$FailingFiles, [object[]]$FailingTests, [string[]]$ChangedFiles)
+  if ([string]::IsNullOrWhiteSpace($Point)) { return $false }
+  foreach ($c in @($ChangedFiles)) {
+    if (Test-PointCitesFile $Point $c) { return $false }
+  }
+  $citesRetried = $false
+  $remainder = $Point
+  foreach ($f in @($FailingFiles)) {
+    if ([string]::IsNullOrWhiteSpace($f)) { continue }
+    if (Test-PointCitesFile $Point $f) {
+      $citesRetried = $true
+      $remainder = [regex]::Replace($remainder, [regex]::Escape($f), ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+      $remainder = [regex]::Replace($remainder, [regex]::Escape($f.Replace('/', '\')), ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+      $leaf = Split-Path -Leaf $f
+      if (-not [string]::IsNullOrWhiteSpace($leaf)) {
+        $leafPattern = '(?i)(?:(?<=^)|(?<=[^A-Za-z0-9_.-]))' + [regex]::Escape($leaf) + '(?:(?=$)|(?=[^A-Za-z0-9_.-]))'
+        $remainder = [regex]::Replace($remainder, $leafPattern, ' ')
+      }
+    }
+  }
+  foreach ($t in @($FailingTests)) {
+    if ($null -eq $t) { continue }
+    $fullName = ([string](Get-JsonProp $t 'fullName')).Trim()
+    if ($fullName.Length -ge 8 -and $Point.IndexOf($fullName, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+      $citesRetried = $true
+      $remainder = [regex]::Replace($remainder, [regex]::Escape($fullName), ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+  }
+  if (-not $citesRetried) { return $false }
+
+  # Keep blocking if the point also cites any file outside the retried failing test set
+  # (ignoring check-report artifacts such as checks-summary.md and vitest.json).
+  $otherFileMatches = [regex]::Matches($remainder, '(?i)(?:[A-Za-z0-9_.-]+[/\\])*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|ps1|cmd|md|css|html|yml|yaml)')
+  foreach ($m in $otherFileMatches) {
+    $token = $m.Value.Replace('\', '/')
+    $tokenLeaf = (Split-Path -Leaf $token).ToLowerInvariant()
+    if ($tokenLeaf -eq 'checks-summary.md' -or $tokenLeaf -eq 'vitest.json' -or $tokenLeaf -eq 'steps.json' -or $tokenLeaf -eq 'unit.log') {
+      continue
+    }
+    return $false
+  }
+
+  # Keep blocking if the remaining text mentions another check failure or non-flake review issue.
+  if ($remainder -match '(?i)(?:\b(?:install|build|typecheck|tsc|e2e|playwright|electron|i18n|zh-hans|translation|localiz(?:e|ation)|license|attribution|secret|credential|screenshot|parity)\b|;\s*also\b|\band\s+also\b|\badditionally\b|\bseparately\b|\bin\s+addition\b)') {
+    return $false
+  }
+  # Conservative: drop the point only when what remains, after removing the retried tests, is just
+  # a short statement about that test failing. Any longer description may name another defect
+  # in prose, so the point stays blocking.
+  $flakeWords = @('the','a','an','this','that','these','it','its','is','are','was','were','be','been','in','on','at','of','to','for','with','by','and','or','due','when','under','from','test','tests','case','cases','spec','suite','file','unit','vitest','fail','fails','failed','failing','failure','failures','flaky','flake','flakes','intermittent','intermittently','timeout','timeouts','timed','out','times','rerun','retry','passes','pass','passed','pr','gate','run','runs','ci','windows','assertion','assertions','expected','received','error','errors','still','now','again','currently','because','so','must','should','fix','fixed','green','red','not','no')
+  $otherWords = 0
+  foreach ($wm in [regex]::Matches($remainder, '[A-Za-z][A-Za-z\-]{2,}')) {
+    if ($flakeWords -notcontains $wm.Value.ToLowerInvariant()) { $otherWords++ }
+  }
+  if ($otherWords -gt 6) { return $false }
+  return $true
+}
+
+function Get-RemainingReviewerContent {
+  param($Gate, [string[]]$FailingFiles, [object[]]$FailingTests, [string[]]$ChangedFiles)
+  $remaining = New-Object Collections.Generic.List[string]
+  $verdict = Get-JsonProp $Gate 'verdict'
+  if ($null -eq $verdict) { return [string[]]@() }
+  $blocking = @(ConvertTo-StringList (Get-JsonProp $verdict 'blocking'))
+  $recommendation = ([string](Get-JsonProp $verdict 'recommendation')).Trim().ToLowerInvariant()
+  if ($blocking.Count -eq 0) {
+    if ($recommendation -ne 'merge') { $null = $remaining.Add('the reviewer recommends changes') }
+    return [string[]]$remaining.ToArray()
+  }
+  $keptBlocking = New-Object Collections.Generic.List[string]
+  foreach ($point in $blocking) {
+    if (-not (Test-BlockingPointIsOnlyFlake -Point $point -FailingFiles $FailingFiles -FailingTests $FailingTests -ChangedFiles $ChangedFiles)) {
+      $null = $keptBlocking.Add($point)
+    }
+  }
+  if ($keptBlocking.Count -eq 0) {
+    return [string[]]@()
+  }
+  if ($recommendation -ne 'merge') { $null = $remaining.Add('the reviewer recommends changes') }
+  else { $null = $remaining.Add('the reviewer says merge but lists blocking points') }
+  $shown = 0
+  foreach ($point in $keptBlocking) {
+    if ($shown -ge 20) { break }
+    $null = $remaining.Add('blocking: ' + $point)
+    $shown++
+  }
+  return [string[]]$remaining.ToArray()
+}
+
+function Invoke-WithGitLock {
+  param([scriptblock]$Action)
+  $mutex = New-Object System.Threading.Mutex($false, 'Global\TivanoPrReviewGit')
+  $acquired = $false
+  try {
+    try {
+      $acquired = $mutex.WaitOne(120000)
+    } catch [System.Threading.AbandonedMutexException] {
+      # Previous holder terminated abnormally; ownership now belongs to this process.
+      $acquired = $true
+    }
+    if (-not $acquired) {
+      throw 'Timed out waiting for mutex Global\TivanoPrReviewGit after 120s.'
+    }
+    return (& $Action)
+  } finally {
+    if ($acquired) {
+      try { $mutex.ReleaseMutex() } catch { }
+    }
+    $mutex.Dispose()
+  }
+}
+
+function Invoke-WithCheckSlot {
+  param([scriptblock]$Action, [int]$TimeoutMs = 7200000)
+  # One slot by default: concurrent untrusted checks share one standard account and could tamper with each other.
+  $slotCount = 1
+  $rawSlots = $env:TIVANO_GATE_CHECK_SLOTS
+  if (-not [string]::IsNullOrWhiteSpace($rawSlots)) {
+    $parsedSlots = 0
+    if ([int]::TryParse($rawSlots.Trim(), [ref]$parsedSlots) -and ($parsedSlots -eq 1 -or $parsedSlots -eq 2)) {
+      $slotCount = $parsedSlots
+    }
+  }
+  $mutexes = New-Object Collections.Generic.List[System.Threading.Mutex]
+  $acquiredIndex = -1
+  try {
+    for ($slot = 1; $slot -le $slotCount; $slot++) {
+      $null = $mutexes.Add((New-Object System.Threading.Mutex($false, ('Global\TivanoUntrustedChecks-' + $slot))))
+    }
+    for ($i = 0; $i -lt $mutexes.Count; $i++) {
+      try {
+        if ($mutexes[$i].WaitOne(0)) {
+          $acquiredIndex = $i
+          break
+        }
+      } catch [System.Threading.AbandonedMutexException] {
+        # Previous holder terminated abnormally; ownership now belongs to this process.
+        $acquiredIndex = $i
+        break
+      }
+    }
+    if ($acquiredIndex -lt 0) {
+      [System.Threading.WaitHandle[]]$handles = $mutexes.ToArray()
+      try {
+        $waitIndex = [System.Threading.WaitHandle]::WaitAny($handles, $TimeoutMs)
+        if ($waitIndex -ne [System.Threading.WaitHandle]::WaitTimeout -and $waitIndex -ge 0 -and $waitIndex -lt $handles.Length) {
+          $acquiredIndex = $waitIndex
+        }
+      } catch [System.Threading.AbandonedMutexException] {
+        # Previous holder terminated abnormally; ownership of the abandoned slot now belongs to this process.
+        $abandoned = $_.Exception
+        while ($null -ne $abandoned -and $abandoned -isnot [System.Threading.AbandonedMutexException]) {
+          $abandoned = $abandoned.InnerException
+        }
+        if ($null -ne $abandoned -and $abandoned.MutexIndex -ge 0 -and $abandoned.MutexIndex -lt $handles.Length) {
+          $acquiredIndex = $abandoned.MutexIndex
+        } elseif ($null -ne $abandoned -and $null -ne $abandoned.Mutex) {
+          for ($j = 0; $j -lt $handles.Length; $j++) {
+            if ([object]::ReferenceEquals($handles[$j], $abandoned.Mutex)) {
+              $acquiredIndex = $j
+              break
+            }
+          }
+        }
+      }
+    }
+    if ($acquiredIndex -lt 0) {
+      throw ('Timed out waiting for a check slot (slots=' + $slotCount + ') after ' + [string]([int]($TimeoutMs / 1000)) + 's.')
+    }
+    return (& $Action)
+  } finally {
+    if ($acquiredIndex -ge 0 -and $acquiredIndex -lt $mutexes.Count) {
+      try { $mutexes[$acquiredIndex].ReleaseMutex() } catch { }
+    }
+    foreach ($m in $mutexes) {
+      if ($null -ne $m) {
+        try { $m.Dispose() } catch { }
+      }
+    }
+  }
 }
 
 function Invoke-FlakeRerun {
@@ -868,7 +1173,7 @@ function Invoke-FlakeRerun {
     $null = $fileArgParts.Add((Quote-Argument $relFile))
   }
   $fileArgsJoined = $fileArgParts.ToArray() -join ' '
-  $vitestCmdLine = 'node.exe ".\node_modules\vitest\vitest.mjs" run --reporter=default --reporter=json "--outputFile.json=%RES%\vitest.json" ' + $fileArgsJoined
+  $vitestCmdLine = 'node.exe ".\node_modules\vitest\vitest.mjs" run --maxWorkers=%TIVANO_GATE_VITEST_WORKERS% --reporter=default --reporter=json "--outputFile.json=%RES%\vitest.json" ' + $fileArgsJoined
 
   $treeCreated = $false
   try {
@@ -881,12 +1186,18 @@ function Invoke-FlakeRerun {
     $standardScriptPath = Get-AcceptancePath $script:StandardScript
     Assert-CmdSafePath 'Invoke-AsStandardUser.ps1' $standardScriptPath
 
-    $verifyHead = Invoke-Git $script:ReviewCheckoutPath ('rev-parse --verify --quiet ' + $HeadSha + '^{commit}')
-    if ($verifyHead.exitCode -ne 0) {
-      $fetchRes = Invoke-Git $script:ReviewCheckoutPath ('fetch --no-tags origin main +refs/pull/' + $PrNumber + '/head:refs/remotes/origin/pr-' + $PrNumber)
-      if ($fetchRes.exitCode -ne 0) {
-        return [pscustomobject]@{ passed = $false; reason = ('git fetch failed: ' + (Get-ErrorSummary $fetchRes)); command = $vitestCmdLine; unitLogPath = ''; vitestJsonPath = '' }
+    $fetchErr = Invoke-WithGitLock {
+      $verifyHead = Invoke-Git $script:ReviewCheckoutPath ('rev-parse --verify --quiet ' + $HeadSha + '^{commit}')
+      if ($verifyHead.exitCode -ne 0) {
+        $fetchRes = Invoke-Git $script:ReviewCheckoutPath ('fetch --no-tags origin main +refs/pull/' + $PrNumber + '/head:refs/remotes/origin/pr-' + $PrNumber)
+        if ($fetchRes.exitCode -ne 0) {
+          return ('git fetch failed: ' + (Get-ErrorSummary $fetchRes))
+        }
       }
+      return $null
+    }
+    if ($fetchErr) {
+      return [pscustomobject]@{ passed = $false; reason = $fetchErr; command = $vitestCmdLine; unitLogPath = ''; vitestJsonPath = '' }
     }
 
     [IO.Directory]::CreateDirectory($flakeDir) | Out-Null
@@ -894,7 +1205,9 @@ function Invoke-FlakeRerun {
     [IO.Directory]::CreateDirectory($sandbox) | Out-Null
 
     $treeCreated = $true
-    $wtAdd = Invoke-Git $script:ReviewCheckoutPath ('worktree add --detach ' + (Quote-Argument $prTree) + ' ' + $HeadSha)
+    $wtAdd = Invoke-WithGitLock {
+      Invoke-Git $script:ReviewCheckoutPath ('worktree add --detach ' + (Quote-Argument $prTree) + ' ' + $HeadSha)
+    }
     if ($wtAdd.exitCode -ne 0) {
       return [pscustomobject]@{ passed = $false; reason = ('git worktree add failed: ' + (Get-ErrorSummary $wtAdd)); command = $vitestCmdLine; unitLogPath = ''; vitestJsonPath = '' }
     }
@@ -918,6 +1231,12 @@ function Invoke-FlakeRerun {
     $null = $cmdLines.Add('if not exist "%WT%\" exit /b 2')
     $null = $cmdLines.Add('if not exist "%RES%\" mkdir "%RES%"')
     $null = $cmdLines.Add('if not exist "%RES%\" exit /b 2')
+    $rawWorkers = $env:TIVANO_GATE_VITEST_WORKERS
+    if (-not [string]::IsNullOrWhiteSpace($rawWorkers) -and $rawWorkers.Trim() -match '^[1-9][0-9]*$') {
+      $null = $cmdLines.Add('set "TIVANO_GATE_VITEST_WORKERS=' + $rawWorkers.Trim() + '"')
+    }
+    $null = $cmdLines.Add('if not defined TIVANO_GATE_VITEST_WORKERS set "TIVANO_GATE_VITEST_WORKERS=4"')
+    $null = $cmdLines.Add('if "%TIVANO_GATE_VITEST_WORKERS%"=="" set "TIVANO_GATE_VITEST_WORKERS=4"')
     $null = $cmdLines.Add('set "STEP_INSTALL=null"')
     $null = $cmdLines.Add('set "STEP_BUILD=null"')
     $null = $cmdLines.Add('set "STEP_UNIT=null"')
@@ -968,7 +1287,7 @@ function Invoke-FlakeRerun {
 
     $wrapperPath = Join-Path $flakeDir 'standard-flake.ps1'
     $wrapperLines = New-Object Collections.Generic.List[string]
-    $null = $wrapperLines.Add('# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-23.')
+    $null = $wrapperLines.Add('# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-28.')
     $null = $wrapperLines.Add('# Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app')
     $null = $wrapperLines.Add('# Generated for one flake rerun by Invoke-AutopilotGate.ps1.')
     $null = $wrapperLines.Add('$ErrorActionPreference = ''Stop''')
@@ -1067,13 +1386,19 @@ function Invoke-FlakeRerun {
     if ($treeCreated) {
       Stop-TreeProcesses $prTree
       if ($script:GitPath -and $script:ReviewCheckoutPath) {
-        if (Test-Path -LiteralPath $prTree) {
-          $null = Invoke-Git $script:ReviewCheckoutPath ('worktree remove --force ' + (Quote-Argument $prTree))
+        try {
+          $null = Invoke-WithGitLock {
+            if (Test-Path -LiteralPath $prTree) {
+              $null = Invoke-Git $script:ReviewCheckoutPath ('worktree remove --force ' + (Quote-Argument $prTree))
+            }
+            if (Test-Path -LiteralPath $prTree) {
+              $null = Invoke-Tool $script:CmdExe ('/d /c rmdir /s /q ' + (Quote-Argument $prTree)) (Join-Path $flakeDir '.rmdir.out.tmp') (Join-Path $flakeDir '.rmdir.err.tmp') $script:WorkRoot
+            }
+            $null = Invoke-Git $script:ReviewCheckoutPath 'worktree prune'
+          }
+        } catch {
+          Write-Log ('flake rerun worktree cleanup failed: ' + (ConvertTo-SingleLine $_.Exception.Message 200))
         }
-        if (Test-Path -LiteralPath $prTree) {
-          $null = Invoke-Tool $script:CmdExe ('/d /c rmdir /s /q ' + (Quote-Argument $prTree)) (Join-Path $flakeDir '.rmdir.out.tmp') (Join-Path $flakeDir '.rmdir.err.tmp') $script:WorkRoot
-        }
-        $null = Invoke-Git $script:ReviewCheckoutPath 'worktree prune'
       }
     }
   }
@@ -1095,12 +1420,12 @@ function Invoke-FlakeRetryIfEligible {
   $failureInfo = Get-FlakeFailureInfo -NewFailures @($Evaluation.newFailures) -ReviewDir $reviewDir
   if (-not $failureInfo.ok) {
     Write-Log ('flake retry skipped: ' + $failureInfo.reason)
-    return [pscustomobject]@{ attempted = $false; passed = $false; reason = $failureInfo.reason; files = [string[]]@(); firstFailures = [object[]]@(); command = ''; unitLogPath = ''; vitestJsonPath = '' }
+    return [pscustomobject]@{ attempted = $false; passed = $false; reason = $failureInfo.reason; files = [string[]]@(); tests = [string[]]@(); failingTests = [object[]]@(); changedFiles = [string[]]@(); firstFailures = [object[]]@(); command = ''; unitLogPath = ''; vitestJsonPath = '' }
   }
   $changedInfo = Get-PrChangedFiles -Gate $Gate -ReviewDir $reviewDir -HeadSha $HeadSha
   if (-not $changedInfo.ok) {
     Write-Log 'flake retry skipped: could not determine PR changed files'
-    return [pscustomobject]@{ attempted = $false; passed = $false; reason = 'could not determine PR changed files'; files = [string[]]@(); firstFailures = [object[]]@(); command = ''; unitLogPath = ''; vitestJsonPath = '' }
+    return [pscustomobject]@{ attempted = $false; passed = $false; reason = 'could not determine PR changed files'; files = [string[]]@(); tests = [string[]]@(); failingTests = [object[]]@(); changedFiles = [string[]]@(); firstFailures = [object[]]@(); command = ''; unitLogPath = ''; vitestJsonPath = '' }
   }
   $changedSet = @{}
   foreach ($cf in @($changedInfo.files)) {
@@ -1115,29 +1440,31 @@ function Invoke-FlakeRetryIfEligible {
   if ($overlap.Count -gt 0) {
     $msg = 'failing test file(s) are part of the PR diff: ' + ($overlap.ToArray() -join ', ')
     Write-Log ('flake retry skipped: ' + $msg)
-    return [pscustomobject]@{ attempted = $false; passed = $false; reason = $msg; files = [string[]]@(); firstFailures = [object[]]@(); command = ''; unitLogPath = ''; vitestJsonPath = '' }
+    return [pscustomobject]@{ attempted = $false; passed = $false; reason = $msg; files = [string[]]@(); tests = [string[]]@(); failingTests = [object[]]@(); changedFiles = [string[]]@(); firstFailures = [object[]]@(); command = ''; unitLogPath = ''; vitestJsonPath = '' }
   }
   if (-not (Test-ReviewerBlockingOnlyFlake -Gate $Gate -FailingFiles @($failureInfo.files) -ChangedFiles @($changedInfo.files))) {
-    Write-Log 'flake retry skipped: reviewer verdict has blocking points beyond the unrelated failing unit tests'
-    return [pscustomobject]@{ attempted = $false; passed = $false; reason = 'reviewer verdict has non-flake blocking points'; files = [string[]]@(); firstFailures = [object[]]@(); command = ''; unitLogPath = ''; vitestJsonPath = '' }
+    Write-Log 'flake retry skipped: reviewer verdict links PR changes to the failing unit test file(s)'
+    return [pscustomobject]@{ attempted = $false; passed = $false; reason = 'reviewer verdict links PR changes to failing unit test file(s)'; files = [string[]]@(); tests = [string[]]@(); failingTests = [object[]]@(); changedFiles = [string[]]@(); firstFailures = [object[]]@(); command = ''; unitLogPath = ''; vitestJsonPath = '' }
   }
 
-  # PR code runs under one shared standard account, so the rerun waits for any other PR's checks (same lock as Invoke-PrReview.ps1).
-  $checksMutex = New-Object System.Threading.Mutex($false, 'Global\TivanoUntrustedChecks')
-  $checksLocked = $false
-  try {
-    try { $checksLocked = $checksMutex.WaitOne(7200000) } catch [System.Threading.AbandonedMutexException] { $checksLocked = $true }
-    if (-not $checksLocked) { throw 'Timed out waiting for the untrusted-checks lock.' }
-    $rerun = Invoke-FlakeRerun -PrNumber $PrNumber -HeadSha $HeadSha -FailingFiles @($failureInfo.files) -FailingTests @($failureInfo.tests) -RunDir $RunDir
-  } finally {
-    if ($checksLocked) { try { $checksMutex.ReleaseMutex() } catch { } }
-    $checksMutex.Dispose()
+  $testNames = New-Object Collections.Generic.List[string]
+  foreach ($t in @($failureInfo.tests)) {
+    if ($null -eq $t) { continue }
+    $null = $testNames.Add(([string]$t.file) + ' > ' + ([string]$t.fullName).Trim())
+  }
+
+  # Cap concurrent untrusted check runs via named slot mutexes (same helper contract as Invoke-PrReview.ps1).
+  $rerun = Invoke-WithCheckSlot -TimeoutMs 7200000 -Action {
+    Invoke-FlakeRerun -PrNumber $PrNumber -HeadSha $HeadSha -FailingFiles @($failureInfo.files) -FailingTests @($failureInfo.tests) -RunDir $RunDir
   }
   return [pscustomobject]@{
     attempted = $true
     passed = [bool]$rerun.passed
     reason = [string]$rerun.reason
     files = [string[]]$failureInfo.files
+    tests = [string[]]$testNames.ToArray()
+    failingTests = [object[]]$failureInfo.tests
+    changedFiles = [string[]]$changedInfo.files
     firstFailures = [object[]]$failureInfo.firstFailures
     command = [string]$rerun.command
     unitLogPath = [string]$rerun.unitLogPath
@@ -1236,6 +1563,39 @@ function Start-GlmSecondReview {
   }
 }
 
+function Read-GlmReviewOutput {
+  param([string]$OutLog, [string]$ErrLog, [string]$Sha)
+  $tail = Get-Tail $OutLog 1
+  if ([string]::IsNullOrWhiteSpace($tail)) {
+    $errTail = ConvertTo-SingleLine ([string](Get-Tail $ErrLog 5)) 200
+    $msg = 'GLM-5.4 produced no summary'
+    if ($errTail) { $msg = 'GLM-5.4 produced no summary: ' + $errTail }
+    return [pscustomobject]@{ status = 'unavailable'; model = 'GLM-5.4'; fallbackReason = ''; verdict = ''; blocking = @(); runDir = ''; message = $msg }
+  }
+  $glmData = $null
+  try { $glmData = $tail | ConvertFrom-Json } catch { }
+  if ($glmData -isnot [pscustomobject]) {
+    return [pscustomobject]@{ status = 'unavailable'; model = 'GLM-5.4'; fallbackReason = ''; verdict = ''; blocking = @(); runDir = ''; message = 'GLM-5.4 summary was not valid JSON' }
+  }
+  $glmModel = [string](Get-JsonProp $glmData 'model')
+  if ([string]::IsNullOrWhiteSpace($glmModel)) { $glmModel = 'GLM-5.4' }
+  $glmFallbackReason = [string](Get-JsonProp $glmData 'fallbackReason')
+  $glmRunDir = [string](Get-JsonProp $glmData 'runDir')
+  $glmHead = [string](Get-JsonProp $glmData 'headSha')
+  if ($glmHead -and -not $glmHead.Equals($Sha, [StringComparison]::OrdinalIgnoreCase)) {
+    return [pscustomobject]@{ status = 'unavailable'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = ''; blocking = @(); runDir = $glmRunDir; message = ('PR head moved before ' + $glmModel + ' review completed') }
+  }
+  $glmStatus = [string](Get-JsonProp $glmData 'status')
+  if ($glmStatus -ne 'ok') {
+    $msg = [string](Get-JsonProp $glmData 'message')
+    if ([string]::IsNullOrWhiteSpace($msg)) { $msg = $glmModel + ' review unavailable' }
+    return [pscustomobject]@{ status = 'unavailable'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = ''; blocking = @(); runDir = $glmRunDir; message = $msg }
+  }
+  $glmVerdict = [string](Get-JsonProp $glmData 'verdict')
+  $glmBlocking = @(ConvertTo-StringList (Get-JsonProp $glmData 'blocking'))
+  return [pscustomobject]@{ status = 'ok'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = $glmVerdict; blocking = $glmBlocking; runDir = $glmRunDir; message = '' }
+}
+
 function Wait-GlmSecondReview {
   param($Handle)
   if ($null -eq $Handle) {
@@ -1268,35 +1628,7 @@ function Wait-GlmSecondReview {
     try { $process.Dispose() } catch { }
   }
 
-  $tail = Get-Tail $glmOutLog 1
-  if ([string]::IsNullOrWhiteSpace($tail)) {
-    $errTail = ConvertTo-SingleLine ([string](Get-Tail $glmErrLog 5)) 200
-    $msg = 'GLM-5.4 produced no summary'
-    if ($errTail) { $msg = 'GLM-5.4 produced no summary: ' + $errTail }
-    return [pscustomobject]@{ status = 'unavailable'; model = 'GLM-5.4'; fallbackReason = ''; verdict = ''; blocking = @(); runDir = ''; message = $msg }
-  }
-  $glmData = $null
-  try { $glmData = $tail | ConvertFrom-Json } catch { }
-  if ($glmData -isnot [pscustomobject]) {
-    return [pscustomobject]@{ status = 'unavailable'; model = 'GLM-5.4'; fallbackReason = ''; verdict = ''; blocking = @(); runDir = ''; message = 'GLM-5.4 summary was not valid JSON' }
-  }
-  $glmModel = [string](Get-JsonProp $glmData 'model')
-  if ([string]::IsNullOrWhiteSpace($glmModel)) { $glmModel = 'GLM-5.4' }
-  $glmFallbackReason = [string](Get-JsonProp $glmData 'fallbackReason')
-  $glmRunDir = [string](Get-JsonProp $glmData 'runDir')
-  $glmHead = [string](Get-JsonProp $glmData 'headSha')
-  if ($glmHead -and $glmHead -ne $sha) {
-    return [pscustomobject]@{ status = 'unavailable'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = ''; blocking = @(); runDir = $glmRunDir; message = ('PR head moved before ' + $glmModel + ' review completed') }
-  }
-  $glmStatus = [string](Get-JsonProp $glmData 'status')
-  if ($glmStatus -ne 'ok') {
-    $msg = [string](Get-JsonProp $glmData 'message')
-    if ([string]::IsNullOrWhiteSpace($msg)) { $msg = $glmModel + ' review unavailable' }
-    return [pscustomobject]@{ status = 'unavailable'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = ''; blocking = @(); runDir = $glmRunDir; message = $msg }
-  }
-  $glmVerdict = [string](Get-JsonProp $glmData 'verdict')
-  $glmBlocking = @(ConvertTo-StringList (Get-JsonProp $glmData 'blocking'))
-  return [pscustomobject]@{ status = 'ok'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = $glmVerdict; blocking = $glmBlocking; runDir = $glmRunDir; message = '' }
+  return (Read-GlmReviewOutput -OutLog $glmOutLog -ErrLog $glmErrLog -Sha $sha)
 }
 
 function Invoke-GlmSecondReview {
@@ -1334,15 +1666,6 @@ try {
   Assert-CmdSafePath '-Root' $WorkRoot
   [IO.Directory]::CreateDirectory($WorkRoot) | Out-Null
   $script:WorkRoot = $WorkRoot
-
-  $stamp = [DateTime]::Now.ToString('yyyyMMddTHHmmss')
-  $runDirCandidate = Join-Path $WorkRoot ('autopilot\gate\pr-' + $PrNumber + '-' + $stamp)
-  if (Test-Path -LiteralPath $runDirCandidate) {
-    $runDirCandidate = $runDirCandidate + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 4)
-  }
-  $script:RunDir = $runDirCandidate
-  [IO.Directory]::CreateDirectory($script:RunDir) | Out-Null
-  $script:LogPath = Join-Path $script:RunDir 'gate.log'
 
   $script:ReviewRootPath = Get-AcceptancePath $ReviewRoot
   Assert-CmdSafePath '-ReviewRoot' $script:ReviewRootPath
@@ -1395,15 +1718,21 @@ try {
 
   $info = Get-PrInfo $PrNumber
   if (-not $info -or [string]::IsNullOrWhiteSpace($info.headSha)) {
+    $script:RunDir = New-GateRunDir -GateWorkRoot $WorkRoot -TargetPr $PrNumber
+    $script:LogPath = Join-Path $script:RunDir 'gate.log'
     $null = $failuresOut.Add('cannot read PR #' + $PrNumber)
     Write-Log ('cannot read PR #' + $PrNumber)
   } elseif ($info.state -ne 'OPEN') {
+    $script:RunDir = New-GateRunDir -GateWorkRoot $WorkRoot -TargetPr $PrNumber
+    $script:LogPath = Join-Path $script:RunDir 'gate.log'
     $headShaOut = $info.headSha
     $msg = 'PR #' + $PrNumber + ' is not open (state ' + $info.state + ')'
     $null = $failuresOut.Add($msg)
     Write-Log $msg
   } elseif ($null -ne ($staleMsg = Get-BranchStaleness $info)) {
     # Checks and reviews of an out-of-date head fail for reasons unrelated to the PR and cost a full gate run.
+    $script:RunDir = New-GateRunDir -GateWorkRoot $WorkRoot -TargetPr $PrNumber
+    $script:LogPath = Join-Path $script:RunDir 'gate.log'
     $headShaOut = $info.headSha
     $verdictOut = 'fail'
     $exitCode = 1
@@ -1414,19 +1743,46 @@ try {
     $review = $null
     $glmHandle = $null
     $glmResult = $null
+    $gateParent = Join-Path $WorkRoot 'autopilot\gate'
+    $reused = Find-ReusableGateDir -GateParent $gateParent -TargetPr $PrNumber -Sha $headShaOut
+    if ($null -ne $reused) {
+      $script:RunDir = $reused.runDir
+      $script:LogPath = Join-Path $script:RunDir 'gate.log'
+      $review = $reused.review
+      Write-Log ('reusing finished review from ' + $reused.dirName)
+    } else {
+      $script:RunDir = New-GateRunDir -GateWorkRoot $WorkRoot -TargetPr $PrNumber
+      $script:LogPath = Join-Path $script:RunDir 'gate.log'
+    }
     try {
-      for ($lockTry = 0; $lockTry -le 10; $lockTry++) {
-        $tag = 'g0'
-        if ($lockTry -gt 0) { $tag = 'g' + $lockTry }
-        $reviewHandle = Start-ReviewTask -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir -NoPost $false -Tag $tag
-        if ($lockTry -eq 0 -and -not $SkipGlm) {
-          $glmHandle = Start-GlmSecondReview -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir
+      if ($null -ne $reused) {
+        if (-not $SkipGlm) {
+          $existingGlmOutLog = Join-Path $script:RunDir 'glm-review.out.log'
+          $existingGlmErrLog = Join-Path $script:RunDir 'glm-review.err.log'
+          if (Test-Path -LiteralPath $existingGlmOutLog -PathType Leaf) {
+            $candidateGlm = Read-GlmReviewOutput -OutLog $existingGlmOutLog -ErrLog $existingGlmErrLog -Sha $headShaOut
+            if ($null -ne $candidateGlm -and $candidateGlm.status -eq 'ok') {
+              $glmResult = $candidateGlm
+            }
+          }
+          if ($null -eq $glmResult) {
+            $glmHandle = Start-GlmSecondReview -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir
+          }
         }
-        $review = Wait-ReviewTask -Handle $reviewHandle
-        if ($review.status -ne 'busy') { break }
-        if ($lockTry -lt 10) {
-          Write-Log ('reviewer lock busy; waiting 60s before retry ' + ($lockTry + 1) + '/10')
-          Start-Sleep -Seconds 60
+      } else {
+        for ($lockTry = 0; $lockTry -le 10; $lockTry++) {
+          $tag = 'g0'
+          if ($lockTry -gt 0) { $tag = 'g' + $lockTry }
+          $reviewHandle = Start-ReviewTask -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir -NoPost $false -Tag $tag
+          if ($lockTry -eq 0 -and -not $SkipGlm) {
+            $glmHandle = Start-GlmSecondReview -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir
+          }
+          $review = Wait-ReviewTask -Handle $reviewHandle
+          if ($review.status -ne 'busy') { break }
+          if ($lockTry -lt 10) {
+            Write-Log ('reviewer lock busy; waiting 60s before retry ' + ($lockTry + 1) + '/10')
+            Start-Sleep -Seconds 60
+          }
         }
       }
       if ($null -ne $glmHandle) {
@@ -1451,6 +1807,12 @@ try {
       Write-Log ('review unavailable: ' + $msg)
     } else {
       $gatePathOut = [string]$review.gatePath
+      $prStepsGate = Get-JsonProp $review.gate 'pr'
+      if ((Get-JsonProp $review.gate 'e2eSkipped') -eq $true -or (Get-JsonProp $prStepsGate 'e2eSkipped') -eq $true) {
+        $e2eSkipNote = 'e2e skipped (docs/tests-only change)'
+        $null = $notesOut.Add($e2eSkipNote)
+        Write-Log $e2eSkipNote
+      }
       $evaluation = Test-GateResult $review.gate $true
       $extra = @()
       if ($info.mergeable -eq 'CONFLICTING') {
@@ -1463,28 +1825,28 @@ try {
         foreach ($item in $evaluation.infra) { $null = $failuresOut.Add($item) }
         Write-Log ('gate infra unavailable: ' + ($evaluation.infra -join '; '))
       } else {
-        $flakePassed = $false
         if ($evaluation.content.Count -gt 0 -and $extra.Count -eq 0 -and $evaluation.flakeCandidate) {
           # Any error in the optional flake retry falls back to the ordinary gate failure.
-          $flakeRetry = [pscustomobject]@{ passed = $false }
+          $flakeRetry = [pscustomobject]@{ attempted = $false; passed = $false; reason = '' }
           try {
             $flakeRetry = Invoke-FlakeRetryIfEligible -Gate $review.gate -GatePath $gatePathOut -Evaluation $evaluation -HeadSha $headShaOut -PrNumber $PrNumber -RunDir $script:RunDir
           } catch {
             Write-Log ('flake retry failed, keeping the gate failure: ' + $_.Exception.Message)
-            $flakeRetry = [pscustomobject]@{ passed = $false }
+            $flakeRetry = [pscustomobject]@{ attempted = $false; passed = $false; reason = '' }
           }
           if ($flakeRetry.passed) {
-            $flakePassed = $true
             $flakeRetriedOut = [ordered]@{
               files = [string[]]$flakeRetry.files
+              tests = [string[]]$flakeRetry.tests
               firstFailures = [object[]]$flakeRetry.firstFailures
               command = [string]$flakeRetry.command
               rerunVitestJson = [string]$flakeRetry.vitestJsonPath
               rerunUnitLog = [string]$flakeRetry.unitLogPath
             }
+            $remainingContent = @(Get-RemainingReviewerContent -Gate $review.gate -FailingFiles @($flakeRetry.files) -FailingTests @($flakeRetry.failingTests) -ChangedFiles @($flakeRetry.changedFiles))
             $evaluation = [pscustomobject]@{
               infra = [string[]]@()
-              content = [string[]]@()
+              content = [string[]]$remainingContent
               newFailures = [string[]]@()
               flakeCandidate = $false
             }
@@ -1501,7 +1863,7 @@ try {
           }
         }
 
-        if (-not $flakePassed -and ($evaluation.content.Count -gt 0 -or $extra.Count -gt 0)) {
+        if ($evaluation.content.Count -gt 0 -or $extra.Count -gt 0) {
           $verdictOut = 'fail'
           $exitCode = 1
           foreach ($item in @($extra) + @($evaluation.content)) {

@@ -100,6 +100,8 @@ function shallowHarness() {
     console,
     URL,
     URLSearchParams,
+    TextEncoder,
+    TextDecoder,
     performance,
     window: windowMock,
     document: documentMock,

@@ -21,7 +21,7 @@ import {
   ValidationError,
   type Validator,
 } from "./validate";
-import { LANGUAGE_IDS, THEME_IDS } from "./types";
+import { APPEARANCE_MODES, LANGUAGE_IDS, THEME_IDS, WEATHER_WINDOW_MODES } from "./types";
 import { SHORTCUT_COMMANDS, type KeyChord } from "./shortcuts";
 import type { ModelPreference } from "./modelList";
 
@@ -56,6 +56,29 @@ const vChimeraPick = vObject({
   model: vOptional(vNonEmptyString(200)),
   effort: vOptional(vNonEmptyString(100)),
 });
+const vChimeraCastingPicks: Validator<Record<string, import("./chimera").ChimeraPick | null>> = (v) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new ValidationError("expected object");
+  const entries = Object.entries(v as Record<string, unknown>);
+  if (entries.length > 32) throw new ValidationError("too many casting picks");
+  const out = Object.create(null) as Record<
+    string,
+    import("./chimera").ChimeraPick | null
+  >;
+  for (const [key, val] of entries) {
+    if (
+      !key ||
+      key.length > 120 ||
+      key === "__proto__" ||
+      key === "constructor" ||
+      key === "prototype"
+    ) {
+      throw new ValidationError("bad casting row id");
+    }
+    out[key] = val === null ? null : vChimeraPick(val);
+  }
+  return out;
+};
 const vChimeraPreset = vObject({
   id: vNonEmptyString(120),
   name: vOptional(vMaxString(200)),
@@ -188,6 +211,7 @@ export const REQUEST_CHANNELS = [
   "threads:select",
   "threads:spawn-helper",
   "threads:close-helper",
+  "threads:show-helper",
   "threads:rename",
   "threads:delete",
   "threads:delete-archived",
@@ -214,6 +238,9 @@ export const REQUEST_CHANNELS = [
   "downloads:list",
   "downloads:attach",
   "downloads:reveal",
+  "artifacts:list",
+  "artifacts:open",
+  "artifacts:reveal",
   "threads:reorder",
   "threads:move-affiliation",
   "projects:reorder",
@@ -226,6 +253,7 @@ export const REQUEST_CHANNELS = [
   "turns:send",
   "turns:cancel",
   "turns:continue",
+  "threads:predict-next",
   "approvals:resolve",
   "settings:set",
   "links:open-external",
@@ -279,6 +307,7 @@ export const REQUEST_CHANNELS = [
   "hydra:catalog",
   "hydra:stop",
   "hydra:continue",
+  "hydra:confirm-casting",
   "threads:set-model",
   "questions:answer",
   "followUps:enqueue",
@@ -374,6 +403,7 @@ export const requestValidators = {
     prompt: vNonEmptyString(8000),
   }),
   "threads:close-helper": vObject({ id: vId }),
+  "threads:show-helper": vObject({ id: vId }),
   "threads:rename": vObject({ id: vId, title: vNonEmptyString(200) }),
   "threads:delete": vObject({ id: vId }),
   // F02: frozen deleteArchivedThreads(ids:) — the renderer sends the set
@@ -439,6 +469,11 @@ export const requestValidators = {
     ids: vArray(vNonEmptyString(60), 15),
   }),
   "downloads:reveal": vObject({}),
+  // P1-41 Toolbox outputs: main lists files the thread named and acts on
+  // opaque ids from that listing only.
+  "artifacts:list": vObject({ threadId: vId }),
+  "artifacts:open": vObject({ threadId: vId, id: vNonEmptyString(60) }),
+  "artifacts:reveal": vObject({ threadId: vId, id: vNonEmptyString(60) }),
   "threads:reorder": vObject({ id: vId, targetId: vId, placeAfter: vBoolean }),
   "threads:move-affiliation": vObject({ id: vId, projectId: vNullable(vId) }),
   "projects:reorder": vObject({ id: vId, targetId: vId, placeAfter: vBoolean }),
@@ -462,9 +497,13 @@ export const requestValidators = {
   // P1-35: continue a failed or stopped turn — opaque id only (frozen
   // sendContinuation; the engine picks the canned resume prompt).
   "turns:continue": vObject({ threadId: vId }),
+  // P2-01: composer next-prompt prediction — opaque thread id + optional
+  // completed turnId so stale or mid-turn requests return null cleanly.
+  "threads:predict-next": vObject({ threadId: vId, turnId: vOptional(vId) }),
   "approvals:resolve": vObject({ threadId: vId, approvalId: vId, optionId: vString }),
   "settings:set": vObject({
     theme: vOptional(vTheme),
+    appearanceMode: vOptional(vEnum(APPEARANCE_MODES)),
     language: vOptional(vLanguage),
     // F28: frozen chimeWhenFinished (default on) — a soft chime when a
     // turn finishes, whether or not the thread is in view.
@@ -483,13 +522,16 @@ export const requestValidators = {
     defaultWorkspaceMode: vOptional(vEnum(["local", "worktree", "auto"] as const)),
     showReasoning: vOptional(vBoolean),
     showsWorkingCard: vOptional(vBoolean),
-    // F26: sidebar weather hero (frozen showsSkylight, default true).
+    // P2-47: Weather window mode (porthole / full / off) + legacy showsSkylight alias.
+    weatherWindowMode: vOptional(vEnum(WEATHER_WINDOW_MODES)),
     showsSkylight: vOptional(vBoolean),
     // F33: CLI install receipt (frozen cliInstallationTarget) — the shim
     // target path; the settings:set patch clears it with null.
     cliInstallationTarget: vOptional(vNullable(vNonEmptyString(4000))),
     taskSleepMode: vOptional(vEnum(["off", "system", "display"] as const)),
-    textGeneration: vOptional(vEnum(["automatic", "off"] as const)),
+    textGeneration: vOptional(vEnum(["automatic", "codex", "off"] as const)),
+    textGenerationModelID: vOptional(vNullable(vNonEmptyString(200))),
+    textGenerationEffort: vOptional(vNullable(vNonEmptyString(64))),
     threadTitles: vOptional(vEnum(["once", "updated"] as const)),
     autoShelveDays: vOptional(vInt(0, 14)),
     quickChatEnabled: vOptional(vBoolean),
@@ -497,7 +539,8 @@ export const requestValidators = {
     // F27: whole overrides map (id → chord|null); structural shape only —
     // the refusal/conflict rules live in the recorder + shortcut model.
     shortcuts: vOptional(vShortcuts),
-    // F33: double gate — both must be true before the socket listens.
+    // P2-23: local control follows externalControlEnabled alone;
+    // alphaEnabled is kept for backward compatibility.
     alphaEnabled: vOptional(vBoolean),
     externalControlEnabled: vOptional(vBoolean),
     remoteMCPEnabled: vOptional(vBoolean),
@@ -522,6 +565,7 @@ export const requestValidators = {
     hydraAutoMerge: vOptional(vBoolean),
     hydraArchivesCodexHeads: vOptional(vBoolean),
     hydraShowsHeadDetails: vOptional(vBoolean),
+    hydraAutoOpensPanels: vOptional(vBoolean),
     hydraAutoPopsHeads: vOptional(vBoolean),
     hydraTempersHeadEffort: vOptional(vBoolean),
     hasSeenHydraIntro: vOptional(vBoolean),
@@ -539,6 +583,8 @@ export const requestValidators = {
     hydraReviewFirst: vOptional(vNullable(vHydraReviewChoice)),
     hydraReviewSecond: vOptional(vNullable(vHydraReviewChoice)),
     lastHydraPairId: vOptional(vNullable(vNonEmptyString(120))),
+    lastNewChatPairId: vOptional(vNullable(vNonEmptyString(120))),
+    lastNewChatModel: vOptional(vNullable(vModelPin)),
     // F17: frozen modelList / modelSections / collapsedModelSections /
     // modelPreferences — whole-array writes (layout ops are computed
     // renderer-side via shared/modelList.ts, then persisted wholesale).
@@ -729,11 +775,17 @@ export const requestValidators = {
   // P1-35: continue a failed or stopped head in its own session/copy
   // (frozen continueFailedHydraHead).
   "hydra:continue": vObject({ threadId: vId }),
+  // P2-76: confirm or skip adaptive roles waiting for model assignment.
+  "hydra:confirm-casting": vObject({
+    threadId: vId,
+    picks: vChimeraCastingPicks,
+  }),
   "threads:set-model": vObject({
     threadId: vId,
     model: vNullable(vNonEmptyString(200)),
     effort: vNullable(vNonEmptyString(100)),
     fastTier: vNullable(vNonEmptyString(100)),
+    hydraPairId: vOptional(vNullable(vNonEmptyString(120))),
   }),
   // Codex question card. The renderer names only the opaque providerKey
   // it was SHOWN plus bounded answer strings — never raw RPC content,
@@ -848,6 +900,13 @@ type AppEventPayload =
       notify: "done" | "stopped" | "failed" | null;
       silent: boolean;
     }
+  | {
+      /** P2-76 / frozen AppModel.threadNeedsAttention: emitted when a thread
+       *  enters user attention (approval, question, or adaptive casting). */
+      type: "attention-signal";
+      threadId: string;
+      reason: "approval" | "question" | "casting";
+    }
   | { type: "sleep-prevention-changed"; active: boolean }
   | {
       /** F01: a worktree the default-workspace rule kicked off failed —
@@ -863,4 +922,6 @@ type AppEventPayload =
     }
   | { type: "window-activity"; active: boolean }
   | { type: "memory-pressure"; critical: boolean }
-  | { type: "remote-mcp-changed"; status: import("./types").RemoteMcpStatus };
+  | { type: "system-accent-changed"; accentColor: string | null }
+  | { type: "remote-mcp-changed"; status: import("./types").RemoteMcpStatus }
+  | { type: "local-control-changed"; status: import("./types").LocalControlStatus };

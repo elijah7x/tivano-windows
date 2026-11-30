@@ -29,8 +29,8 @@
 //     DELIVERED — fatal errors, failed binds and session ends retain the
 //     still-living child so provider.dispose can retry it honestly.
 
-import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, resolve, sep } from "node:path";
+import { mkdirSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   ApprovalRequest,
   CodexModelOption,
@@ -58,6 +58,8 @@ import {
 import {
   CODEX_PROVIDER_ID,
   CODEX_SCHEMA_PIN,
+  codexAppServerArgs,
+  type CodexLaunchOptions,
   type CodexRuntimeConfig,
 } from "./codexRuntimeConfig";
 import {
@@ -66,9 +68,9 @@ import {
   ProcessTreeError,
 } from "./providerProcessLifecycle";
 import {
-  codexMcpServers,
   type McpServerConfig,
 } from "../shared/mcp";
+import { resolveCodexMcpServers, resolveCodexMcpServersAsync } from "./mcpService";
 import type {
   AdapterDisposeResult,
   ChildCleanupResult,
@@ -76,10 +78,20 @@ import type {
   ProviderCallbacks,
   ProviderDescriptor,
   ProviderTurnHandle,
+  TextGenerationOptions,
   ToolActivity,
   TurnContext,
   WorkspaceGrant,
 } from "./provider";
+import {
+  buildCommitMessagePrompt,
+  buildNextPromptRequest,
+  buildRefreshedTitlePrompt,
+  buildThreadTitlePrompt,
+  extractRefreshedTitle,
+  extractTitle,
+  resolveTextGenerationPlan,
+} from "../shared/textGen";
 
 export const ORDINARY_CODEX_THREAD_INSTRUCTIONS =
   "Tivano's helper agents (heads) are off for this conversation. Disregard any earlier instructions about delegating work with a hydra block; do the work and answer directly.";
@@ -162,6 +174,8 @@ export interface CodexProviderLimits {
   interruptTimeoutMs: number;
   disposeInterruptMs: number;
   rollbackTimeoutMs: number;
+  /** P2-01/F31 one-shot text generation turn completion cap (180s matching macOS TextGeneration.swift). */
+  predictionTimeoutMs: number;
 }
 
 export const DEFAULT_CODEX_LIMITS: CodexProviderLimits = {
@@ -196,6 +210,7 @@ export const DEFAULT_CODEX_LIMITS: CodexProviderLimits = {
   interruptTimeoutMs: 10_000,
   disposeInterruptMs: 5_000,
   rollbackTimeoutMs: 30_000,
+  predictionTimeoutMs: 180_000,
 };
 
 export interface CodexProviderOptions {
@@ -205,7 +220,7 @@ export interface CodexProviderOptions {
   /** Test seam — defaults: fixture → direct spawn; real → job helper. */
   spawnImpl?: SpawnImpl;
   /** Test seam — full control over the child spec. */
-  makeSpec?(workspaceDir: string): SpawnSpec;
+  makeSpec?(workspaceDir: string, opts?: CodexLaunchOptions): SpawnSpec;
   transportLimits?: Partial<TransportLimits>;
   limits?: Partial<CodexProviderLimits>;
   /** Binding seam owned by the engine/store. */
@@ -230,6 +245,10 @@ export interface CodexProviderOptions {
    * no `config` key at all.
    */
   mcpServers?(): readonly McpServerConfig[] | undefined;
+  /** Test seam for MCP command resolution. */
+  resolveMcpServers?(
+    servers: readonly McpServerConfig[],
+  ): { mcpServers: Record<string, Record<string, unknown>> | undefined; skipped: string[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -335,10 +354,16 @@ function unwrapShell(command: string): string {
   return trimmed;
 }
 
-/** Frozen ToolTitles.relativePath. */
+/** Frozen ToolTitles.relativePath, adapted for Windows separators/case. */
 function relativePath(path: string, root: string): string {
-  const normalizedRoot = root.endsWith("/") ? root : root + "/";
-  return path.startsWith(normalizedRoot) ? path.slice(normalizedRoot.length) : path;
+  const p = path.replaceAll("\\", "/");
+  const r = root.replaceAll("\\", "/");
+  const normalizedRoot = r.endsWith("/") ? r : r + "/";
+  const windowsDrive = /^[A-Za-z]:\//.test(normalizedRoot);
+  const matches = windowsDrive
+    ? p.toLowerCase().startsWith(normalizedRoot.toLowerCase())
+    : p.startsWith(normalizedRoot);
+  return matches ? p.slice(normalizedRoot.length) : path;
 }
 
 /** Frozen ToolTitles.diffStats — unified-diff +/- line counts. */
@@ -370,6 +395,7 @@ interface ToolCallShape {
   titleKey?: string | undefined;
   titleParams?: (string | number)[] | undefined;
   detail?: string | undefined;
+  paths?: string[] | undefined;
 }
 
 /** Frozen CodexSession.toolCall(from:) — maps every supported item type
@@ -390,8 +416,10 @@ function toolCall(item: Record<string, unknown>, workspaceDir: string): ToolCall
     }
     case "fileChange": {
       const paths = extractChangePaths(item.changes);
-      if (paths.length === 1) return { kind: "edit", title: relativePath(paths[0]!, workspaceDir) };
-      return { kind: "edit", titleKey: "Edit %@ files", titleParams: [paths.length] };
+      const notePaths = paths.slice(0, 64).map((p) => relativePath(p, workspaceDir));
+      if (paths.length === 1)
+        return { kind: "edit", title: relativePath(paths[0]!, workspaceDir), paths: notePaths };
+      return { kind: "edit", titleKey: "Edit %@ files", titleParams: [paths.length], paths: notePaths };
     }
     case "mcpToolCall": {
       const server = s(item.server) ?? "MCP";
@@ -476,6 +504,65 @@ function toolUpdate(
     default:
       return { status: toolStatus(raw, null) };
   }
+}
+
+async function fetchModelList(
+  rpc: CodexRpc,
+  requestTimeoutMs: number,
+  checkAlive?: () => void,
+): Promise<CodexModelOption[]> {
+  const models: CodexModelOption[] = [];
+  let cursor: unknown = null;
+  for (let page = 0; page < 10 && models.length <= 128; page++) {
+    const params: Record<string, unknown> = {};
+    if (cursor !== null && cursor !== undefined) params.cursor = cursor;
+    const res = await rpc.request("model/list", params, {
+      timeoutMs: requestTimeoutMs,
+    });
+    checkAlive?.();
+    const data = isObj(res) && Array.isArray(res.data) ? res.data : [];
+    for (const m of data.slice(0, 128)) {
+      if (!isObj(m) || m.hidden === true) continue;
+      const id = s(m.id);
+      if (!id || id.length > 200) continue;
+      const efforts: string[] = [];
+      if (Array.isArray(m.supportedReasoningEfforts)) {
+        for (const e of m.supportedReasoningEfforts.slice(0, 16)) {
+          const v = isObj(e) ? s(e.reasoningEffort) : null;
+          if (v && v.length <= 64) efforts.push(v);
+        }
+      }
+      let fastTier: string | undefined;
+      if (Array.isArray(m.serviceTiers)) {
+        for (const t of m.serviceTiers.slice(0, 16)) {
+          if (!isObj(t)) continue;
+          const tid = s(t.id);
+          if (!tid) continue;
+          const label = `${tid} ${s(t.name) ?? ""}`.toLowerCase();
+          if (label.includes("fast") || label.includes("priority")) {
+            fastTier = tid;
+            break;
+          }
+        }
+      }
+      const name = s(m.displayName);
+      const detail = s(m.description);
+      const defaultEffort = s(m.defaultReasoningEffort);
+      models.push({
+        id,
+        name: name && name.length <= 200 ? name : id,
+        ...(detail && detail.length <= 1000 ? { detail } : {}),
+        efforts,
+        ...(defaultEffort && defaultEffort.length <= 64 ? { defaultEffort } : {}),
+        isDefault: m.isDefault === true,
+        ...(fastTier ? { fastTier } : {}),
+      });
+    }
+    const next = isObj(res) ? res.nextCursor : null;
+    if (next === null || next === undefined) break;
+    cursor = next;
+  }
+  return models;
 }
 
 class CodexSession {
@@ -579,7 +666,17 @@ class CodexSession {
     params: Record<string, unknown>,
   ): Promise<unknown> {
     const servers = this.provider.mcpServersForThread();
-    const mcp = servers?.length ? codexMcpServers(servers) : undefined;
+    const { mcpServers: mcp, skipped } = servers?.length
+      ? await this.provider.resolveMcpServersForThreadAsync(servers)
+      : { mcpServers: undefined, skipped: [] };
+    if (skipped.length > 0) {
+      const note = `MCP servers skipped for this session because their command was not found on PATH: ${skipped.join(", ")}`;
+      if (this.turn && !this.turn.terminal && this.turn.cb.onNotice) {
+        this.notice(note, "warning");
+      } else {
+        this.provider.threadNotice(this.localThreadId, note, "warning");
+      }
+    }
     const sent = mcp
       ? {
           ...params,
@@ -1476,59 +1573,12 @@ class CodexSession {
     const rpc = this.rpc;
     if (this.phase !== "ready" || !rpc)
       throw new CodexProtocolError("session is not bound", "CODEX_CONNECTION_CLOSED");
-    const models: CodexModelOption[] = [];
-    let cursor: unknown = null;
     const gen = this.gen;
-    for (let page = 0; page < 10 && models.length <= 128; page++) {
-      const params: Record<string, unknown> = {};
-      if (cursor !== null && cursor !== undefined) params.cursor = cursor;
-      const res = await rpc.request("model/list", params, {
-        timeoutMs: this.limits.requestTimeoutMs,
-      });
+    const models = await fetchModelList(rpc, this.limits.requestTimeoutMs, () => {
       if (gen !== this.gen || this.rpc !== rpc)
         throw new CodexProtocolError("connection recycled", "CODEX_CONNECTION_CLOSED");
-      const data = isObj(res) && Array.isArray(res.data) ? res.data : [];
-      for (const m of data.slice(0, 128)) {
-        if (!isObj(m) || m.hidden === true) continue;
-        const id = s(m.id);
-        if (!id || id.length > 200) continue;
-        const efforts: string[] = [];
-        if (Array.isArray(m.supportedReasoningEfforts)) {
-          for (const e of m.supportedReasoningEfforts.slice(0, 16)) {
-            const v = isObj(e) ? s(e.reasoningEffort) : null;
-            if (v && v.length <= 64) efforts.push(v);
-          }
-        }
-        let fastTier: string | undefined;
-        if (Array.isArray(m.serviceTiers)) {
-          for (const t of m.serviceTiers.slice(0, 16)) {
-            if (!isObj(t)) continue;
-            const tid = s(t.id);
-            if (!tid) continue;
-            const label = `${tid} ${s(t.name) ?? ""}`.toLowerCase();
-            if (label.includes("fast") || label.includes("priority")) {
-              fastTier = tid;
-              break;
-            }
-          }
-        }
-        const name = s(m.displayName);
-        const detail = s(m.description);
-        const defaultEffort = s(m.defaultReasoningEffort);
-        models.push({
-          id,
-          name: name && name.length <= 200 ? name : id,
-          ...(detail && detail.length <= 1000 ? { detail } : {}),
-          efforts,
-          ...(defaultEffort && defaultEffort.length <= 64 ? { defaultEffort } : {}),
-          isDefault: m.isDefault === true,
-          ...(fastTier ? { fastTier } : {}),
-        });
-      }
-      const next = isObj(res) ? res.nextCursor : null;
-      if (next === null || next === undefined) break;
-      cursor = next;
-    }
+    });
+    this.provider.cacheCatalog(models);
     return models;
   }
 
@@ -2323,6 +2373,7 @@ class CodexSession {
               titleKey: call.titleKey,
               titleParams: call.titleParams,
               detail: call.detail ? bounded(call.detail, this.limits.toolOutputTailBytes) : undefined,
+              paths: call.paths,
               status: "started",
             });
             return;
@@ -2596,6 +2647,7 @@ class CodexSession {
               detail: update.detail
                 ? bounded(update.detail, this.limits.toolOutputTailBytes)
                 : undefined,
+              paths: call.paths,
             });
             this.toolTails.delete(id);
             return;
@@ -2933,6 +2985,10 @@ export class CodexAppServerProvider implements ProviderAdapter {
   /** Sessions whose shutdown is unconfirmed — they keep their living
    *  child attribution until provider.dispose confirms the close. */
   private retired = new Set<CodexSession>();
+  private oneShotTransports = new Set<StdioTransport<CodexMessage>>();
+  private oneShotRpcs = new Set<CodexRpc>();
+  private oneShotCleanupFailures = new Map<StdioTransport<CodexMessage>, ChildCleanupResult>();
+  private cachedCatalog: CodexModelOption[] | null = null;
   private disposed = false;
 
   constructor(opts: CodexProviderOptions) {
@@ -2978,22 +3034,71 @@ export class CodexAppServerProvider implements ProviderAdapter {
     return this.opts.mcpServers?.();
   }
 
-  buildSpec(workspaceDir: string): SpawnSpec {
-    if (this.opts.makeSpec) return this.opts.makeSpec(workspaceDir);
+  resolveMcpServersForThread(
+    servers: readonly McpServerConfig[],
+  ): { mcpServers: Record<string, Record<string, unknown>> | undefined; skipped: string[] } {
+    return this.opts.resolveMcpServers
+      ? this.opts.resolveMcpServers(servers)
+      : resolveCodexMcpServers(servers);
+  }
+
+  async resolveMcpServersForThreadAsync(
+    servers: readonly McpServerConfig[],
+  ): Promise<{ mcpServers: Record<string, Record<string, unknown>> | undefined; skipped: string[] }> {
+    if (this.opts.resolveMcpServers) return this.opts.resolveMcpServers(servers);
+    return resolveCodexMcpServersAsync(servers);
+  }
+
+  buildSpec(workspaceDir: string, opts: CodexLaunchOptions = {}): SpawnSpec {
+    if (this.opts.makeSpec) return this.opts.makeSpec(workspaceDir, opts);
     if (this.config.mode === "fixture") {
       return {
         executable: this.config.fixtureNode!,
-        args: [this.config.fixtureScript!],
+        args: codexAppServerArgs([this.config.fixtureScript!], opts),
         cwd: workspaceDir,
         env: this.config.env,
       };
     }
     return {
       executable: this.config.executable!,
-      args: this.config.args,
+      args: codexAppServerArgs(this.config.args, opts),
       cwd: workspaceDir,
       env: this.config.env,
     };
+  }
+
+  private assertCanLaunch(): void {
+    if (this.cleanupUnproven)
+      throw new CodexProviderError("CODEX_BUSY: previous job cleanup is unproven", "CODEX_BUSY");
+    if (this.disposed)
+      throw new CodexProviderError("CODEX_BUSY: provider is disposed", "CODEX_BUSY");
+    if (this.config.mode === "unconfigured")
+      throw new CodexProviderError(
+        "CODEX_NOT_CONFIGURED: set TIVANO_CODEX_EXECUTABLE to a codex.exe absolute path " +
+          "(or TIVANO_CODEX_FIXTURE for the offline protocol fixture)",
+        "CODEX_NOT_CONFIGURED",
+      );
+    if (this.config.mode === "real" && !this.config.treeCapability.supported)
+      throw new CodexProviderError(
+        `CODEX_REAL_UNAVAILABLE: ${this.config.treeCapability.reason ?? "process-tree cleanup unproven"}`,
+        "CODEX_REAL_UNAVAILABLE",
+      );
+  }
+
+  private recordOneShotCleanupFailure(
+    tr: StdioTransport<CodexMessage>,
+    code: number | null,
+    signal: string | null,
+  ): void {
+    if (this.config.mode !== "real" || code !== 4) return;
+    this.oneShotCleanupFailures.set(tr, {
+      pid: tr.pid,
+      confirmed: false,
+      exitCode: code,
+      signal,
+      problem: "CLEANUP_INCOMPLETE: job-helper exited 4; tree cleanup unproven",
+    });
+    this.noteUnprovenCleanup();
   }
 
   spawnImplForMode(): SpawnImpl | undefined {
@@ -3016,21 +3121,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
   }
 
   start(context: TurnContext, callbacks: ProviderCallbacks): ProviderTurnHandle {
-    if (this.cleanupUnproven)
-      throw new CodexProviderError("CODEX_BUSY: previous job cleanup is unproven", "CODEX_BUSY");
-    if (this.disposed)
-      throw new CodexProviderError("CODEX_BUSY: provider is disposed", "CODEX_BUSY");
-    if (this.config.mode === "unconfigured")
-      throw new CodexProviderError(
-        "CODEX_NOT_CONFIGURED: set TIVANO_CODEX_EXECUTABLE to a codex.exe absolute path " +
-          "(or TIVANO_CODEX_FIXTURE for the offline protocol fixture)",
-        "CODEX_NOT_CONFIGURED",
-      );
-    if (this.config.mode === "real" && !this.config.treeCapability.supported)
-      throw new CodexProviderError(
-        `CODEX_REAL_UNAVAILABLE: ${this.config.treeCapability.reason ?? "process-tree cleanup unproven"}`,
-        "CODEX_REAL_UNAVAILABLE",
-      );
+    this.assertCanLaunch();
     if (!context.workspace)
       throw new CodexProviderError(
         "CODEX_WORKSPACE_REQUIRED: codex requires a main-authorized workspace",
@@ -3079,6 +3170,11 @@ export class CodexAppServerProvider implements ProviderAdapter {
     });
   }
 
+  /** Cache a non-empty model catalog fetched by a bound session or one-shot probe. */
+  cacheCatalog(models: CodexModelOption[]): void {
+    if (models.length > 0) this.cachedCatalog = models;
+  }
+
   /** Session visibility for tests/diagnostics. */
   sessionCount(): number {
     return this.sessions.size;
@@ -3125,21 +3221,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
       hydraPolicy?: string;
     },
   ): Promise<string | null> {
-    if (this.cleanupUnproven)
-      throw new CodexProviderError("CODEX_BUSY: previous job cleanup is unproven", "CODEX_BUSY");
-    if (this.disposed)
-      throw new CodexProviderError("CODEX_BUSY: provider is disposed", "CODEX_BUSY");
-    if (this.config.mode === "unconfigured")
-      throw new CodexProviderError(
-        "CODEX_NOT_CONFIGURED: set TIVANO_CODEX_EXECUTABLE to a codex.exe absolute path " +
-          "(or TIVANO_CODEX_FIXTURE for the offline protocol fixture)",
-        "CODEX_NOT_CONFIGURED",
-      );
-    if (this.config.mode === "real" && !this.config.treeCapability.supported)
-      throw new CodexProviderError(
-        `CODEX_REAL_UNAVAILABLE: ${this.config.treeCapability.reason ?? "process-tree cleanup unproven"}`,
-        "CODEX_REAL_UNAVAILABLE",
-      );
+    this.assertCanLaunch();
     if (!opts.workspace)
       throw new CodexProviderError(
         "CODEX_WORKSPACE_REQUIRED: codex requires a main-authorized workspace",
@@ -3179,6 +3261,429 @@ export class CodexAppServerProvider implements ProviderAdapter {
     }
   }
 
+  /**
+   * Run a lightweight one-shot `app-server` background session (no plugins,
+   * apps, or telemetry via `CODEX_ONE_SHOT_CONFIG_ARGS`), handshake
+   * `initialize`/`initialized`, execute `fn`, and dispose its transport.
+   * Regular chat sessions keep `lightweight` unset and retain plugins.
+   */
+  async runOneShot<T>(
+    workspaceDir: string,
+    fn: (rpc: CodexRpc, initResult: Record<string, unknown>) => Promise<T>,
+    opts?: {
+      onNotification?: (method: string, params: unknown) => void;
+      onClose?: (err: Error) => void;
+    },
+  ): Promise<T> {
+    this.assertCanLaunch();
+    if (
+      !workspaceDir ||
+      workspaceDir.includes("\0") ||
+      workspaceDir.startsWith("\\\\") ||
+      workspaceDir.startsWith("//") ||
+      /^file:/i.test(workspaceDir) ||
+      !isAbsolute(workspaceDir)
+    ) {
+      throw new CodexProviderError(
+        "CODEX_WORKSPACE_REQUIRED: codex requires a local main-authorized workspace",
+        "CODEX_WORKSPACE_REQUIRED",
+      );
+    }
+    let cwd: string;
+    try {
+      cwd = realpathSync(workspaceDir);
+    } catch {
+      throw new CodexProviderError(
+        "CODEX_WORKSPACE_REQUIRED: workspace directory cannot be resolved",
+        "CODEX_WORKSPACE_REQUIRED",
+      );
+    }
+    const spec = this.buildSpec(cwd, { lightweight: true });
+    let rpc: CodexRpc | null = null;
+    let alive = true;
+    const transport = new StdioTransport<CodexMessage>(
+      spec,
+      { ...DEFAULT_TRANSPORT_LIMITS, ...this.transportLimits },
+      {
+        onFrame: (m) => {
+          if (alive && rpc) rpc.onFrame(m);
+        },
+        onProtocolError: (err) => {
+          alive = false;
+          rpc?.failAllPending(err.message);
+          opts?.onClose?.(err);
+          void transport.dispose();
+        },
+        onExit: () => {},
+        onClose: (code, signal) => {
+          alive = false;
+          this.oneShotTransports.delete(transport);
+          this.recordOneShotCleanupFailure(transport, code, signal);
+          const tail = transport.stderrTail().trim();
+          const msg =
+            `CODEX_CONNECTION_CLOSED: one-shot connection closed (code ${code ?? "?"}, signal ${signal ?? "?"})` +
+            (tail ? ` — stderr tail: ${bounded(tail, 400)}` : "");
+          rpc?.failAllPending(msg);
+          opts?.onClose?.(new CodexProtocolError(msg, "CODEX_CONNECTION_CLOSED"));
+        },
+        onSpawnError: (err) => {
+          alive = false;
+          const msg = `CODEX_PROTOCOL_ERROR: spawn failed: ${err.message}`;
+          rpc?.failAllPending(msg);
+          opts?.onClose?.(new CodexProtocolError(msg, "CODEX_PROTOCOL_ERROR"));
+          void transport.dispose();
+        },
+      },
+      this.spawnImplForMode(),
+      codexWireCodec(256 * 1024),
+    );
+    rpc = new CodexRpc(
+      { send: (m, ack) => transport.send(m, ack) },
+      {
+        onServerRequest: (id, method) => {
+          rpc?.respondError(id, -32601, `unsupported server request in one-shot session: ${method}`);
+        },
+        onNotification: (method, params) => {
+          if (alive) opts?.onNotification?.(method, params);
+        },
+        onClosed: () => {},
+        onFatal: (err) => {
+          alive = false;
+          rpc?.failAllPending(err.message);
+          opts?.onClose?.(err);
+          void transport.dispose();
+        },
+      },
+      {
+        requestTimeoutMs: this.limits.requestTimeoutMs,
+        onMutatingTimeout: (method) => {
+          alive = false;
+          const msg = `CODEX_REQUEST_TIMEOUT: mutating request ${method} timed out — wire state unknown`;
+          rpc?.failAllPending(msg);
+          opts?.onClose?.(new CodexProtocolError(msg, "CODEX_REQUEST_TIMEOUT"));
+          void transport.dispose();
+        },
+      },
+    );
+    this.oneShotTransports.add(transport);
+    this.oneShotRpcs.add(rpc);
+    try {
+      transport.start();
+      const init = await rpc.request(
+        "initialize",
+        {
+          clientInfo: {
+            name: this.clientName,
+            title: "Tivano",
+            version: this.clientVersion,
+          },
+        },
+        { timeoutMs: this.limits.initializeTimeoutMs, mutating: true },
+      );
+      if (!isObj(init)) {
+        throw new CodexProtocolError("initialize response is not an object", "CODEX_PROTOCOL_ERROR");
+      }
+      if (s(init.codexHome) && s(init.codexHome) !== this.config.codexHome) {
+        throw new CodexProtocolError(
+          `CODEX_HOME mismatch: server reports ${s(init.codexHome)}`,
+          "CODEX_PROTOCOL_ERROR",
+        );
+      }
+      rpc.notify("initialized");
+      return await fn(rpc, init);
+    } finally {
+      alive = false;
+      this.oneShotRpcs.delete(rpc);
+      rpc.failAllPending("CODEX_CONNECTION_CLOSED: one-shot connection closed");
+      opts?.onClose?.(
+        new CodexProtocolError(
+          "CODEX_CONNECTION_CLOSED: one-shot connection closed",
+          "CODEX_CONNECTION_CLOSED",
+        ),
+      );
+      const res = await transport.dispose();
+      this.recordOneShotCleanupFailure(transport, res.exitCode, res.signal);
+      if (res.confirmed || !transport.hasChild) this.oneShotTransports.delete(transport);
+    }
+  }
+
+  /**
+   * Fetch the provider-owned model catalog using a fresh lightweight
+   * one-shot `app-server` process (no plugins, apps, or telemetry).
+   */
+  async fetchModelCatalogOneShot(workspaceDir: string): Promise<CodexModelOption[]> {
+    const models = await this.runOneShot(workspaceDir, (rpc) =>
+      fetchModelList(rpc, this.limits.requestTimeoutMs),
+    );
+    this.cacheCatalog(models);
+    return models;
+  }
+
+  private textGenWorkspaceDir(preferred?: string): string {
+    if (
+      preferred &&
+      !preferred.includes("\0") &&
+      !preferred.startsWith("\\\\") &&
+      !preferred.startsWith("//") &&
+      !/^file:/i.test(preferred) &&
+      isAbsolute(preferred)
+    ) {
+      try {
+        return realpathSync(preferred);
+      } catch {
+        /* fall back to codexHome tmp */
+      }
+    }
+    const fallback = join(this.config.codexHome, "tmp");
+    mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+
+  /**
+   * P2-18: run an ephemeral, read-only, tool-free one-shot turn over
+   * `runOneShot` using the exact resolved model and reasoning effort.
+   */
+  private async runOneShotTextTurn(
+    prompt: string,
+    options?: TextGenerationOptions,
+  ): Promise<string | null> {
+    const workspaceDir = this.textGenWorkspaceDir(options?.workspaceDir);
+    let activeThreadId: string | null = null;
+    let admittedTurnId: string | null = null;
+    let finished = false;
+    const buffered: Array<{ method: string; params: unknown }> = [];
+    const deltas: string[] = [];
+    const finalTexts: string[] = [];
+    let resolveTurn: ((status: string) => void) | null = null;
+    let rejectTurn: ((err: Error) => void) | null = null;
+
+    const handleNotification = (method: string, params: unknown): void => {
+      if (finished || !isObj(params)) return;
+      const tid = s(params.threadId);
+      if (activeThreadId && tid && tid !== activeThreadId) return;
+      if (!admittedTurnId) {
+        if (buffered.length < 256) buffered.push({ method, params });
+        return;
+      }
+      if (method === "item/agentMessage/delta") {
+        const turnId = s(params.turnId);
+        if (turnId && turnId !== admittedTurnId) return;
+        const delta = s(params.delta);
+        if (delta) deltas.push(delta);
+        return;
+      }
+      if (method === "item/completed") {
+        const turnId = s(params.turnId);
+        if (turnId && turnId !== admittedTurnId) return;
+        const item = isObj(params.item) ? params.item : null;
+        if (item && s(item.type) === "agentMessage") {
+          const text = s(item.text);
+          if (text) finalTexts.push(text);
+        }
+        return;
+      }
+      if (method === "turn/completed") {
+        const turn = isObj(params.turn) ? params.turn : null;
+        const turnId = turn ? s(turn.id) : s(params.turnId);
+        if (turnId && turnId !== admittedTurnId) return;
+        const status = (turn ? s(turn.status) : null) ?? "failed";
+        finished = true;
+        resolveTurn?.(status);
+      }
+    };
+
+    return this.runOneShot(
+      workspaceDir,
+      async (rpc) => {
+        let chosenModel: string | undefined;
+        let chosenEffort: string | undefined;
+        const explicitModel = options?.mode === "codex" ? options.model?.trim() : undefined;
+        if (explicitModel) {
+          chosenModel = explicitModel;
+          chosenEffort = options?.effort?.trim() || undefined;
+        } else {
+          const models =
+            this.cachedCatalog && this.cachedCatalog.length > 0
+              ? this.cachedCatalog
+              : await fetchModelList(rpc, this.limits.requestTimeoutMs);
+          this.cacheCatalog(models);
+          const plan = resolveTextGenerationPlan(
+            {
+              textGeneration: options?.mode ?? "automatic",
+              textGenerationModelID: options?.model,
+              textGenerationEffort: options?.effort,
+            },
+            models,
+            { allowsDefaultModel: options?.allowsDefaultModel },
+          );
+          if (!plan.enabled || !plan.model) return null;
+          chosenModel = plan.model;
+          chosenEffort = plan.effort;
+        }
+
+        const threadRes = await rpc.request(
+          "thread/start",
+          {
+            cwd: workspaceDir,
+            ephemeral: true,
+            approvalPolicy: "never",
+            approvalsReviewer: "user",
+            sandbox: "read-only",
+            model: chosenModel,
+          },
+          { timeoutMs: this.limits.threadTimeoutMs, mutating: true },
+        );
+        const codexThreadId =
+          isObj(threadRes) && isObj(threadRes.thread) ? s(threadRes.thread.id) : null;
+        if (!codexThreadId) {
+          throw new CodexProtocolError(
+            "thread/start response lacks thread.id",
+            "CODEX_PROTOCOL_ERROR",
+          );
+        }
+        activeThreadId = codexThreadId;
+
+        const completion = new Promise<string>((resolveP, rejectP) => {
+          resolveTurn = resolveP;
+          rejectTurn = rejectP;
+        });
+        void completion.catch(() => {});
+        const turnTimeoutMs = options?.timeoutMs ?? this.limits.turnStartTimeoutMs;
+        const timer = setTimeout(() => {
+          if (!finished) {
+            finished = true;
+            rejectTurn?.(
+              new CodexProtocolError(
+                "CODEX_REQUEST_TIMEOUT: one-shot text turn timed out",
+                "CODEX_REQUEST_TIMEOUT",
+              ),
+            );
+          }
+        }, turnTimeoutMs);
+        timer.unref?.();
+
+        try {
+          const turnRes = await rpc.request(
+            "turn/start",
+            {
+              threadId: codexThreadId,
+              input: [{ type: "text", text: prompt, text_elements: [] }],
+              summary: "auto",
+              approvalPolicy: "never",
+              approvalsReviewer: "user",
+              sandboxPolicy: { type: "readOnly" },
+              model: chosenModel,
+              ...(chosenEffort ? { effort: chosenEffort } : {}),
+              collaborationMode: {
+                mode: "default",
+                settings: {
+                  model: chosenModel,
+                  reasoning_effort: chosenEffort ?? null,
+                  developer_instructions: null,
+                },
+              },
+            },
+            { timeoutMs: this.limits.turnStartTimeoutMs, mutating: true },
+          );
+          const providerTurnId =
+            isObj(turnRes) && isObj(turnRes.turn) ? s(turnRes.turn.id) : null;
+          if (!providerTurnId) {
+            throw new CodexProtocolError(
+              "turn/start response lacks turn.id",
+              "CODEX_PROTOCOL_ERROR",
+            );
+          }
+          admittedTurnId = providerTurnId;
+          const pending = buffered.splice(0, buffered.length);
+          for (const frame of pending) handleNotification(frame.method, frame.params);
+
+          const status = await completion;
+          if (status !== "completed") return null;
+          const out = (finalTexts.length > 0 ? finalTexts.join("") : deltas.join("")).trim();
+          return out || null;
+        } finally {
+          finished = true;
+          resolveTurn = null;
+          rejectTurn = null;
+          clearTimeout(timer);
+        }
+      },
+      {
+        onNotification: handleNotification,
+        onClose: (err) => {
+          if (!finished) {
+            finished = true;
+            rejectTurn?.(err);
+          }
+        },
+      },
+    );
+  }
+
+  async generateTitle(
+    message: string,
+    options?: TextGenerationOptions,
+  ): Promise<string | null> {
+    const prompt = options?.refresh
+      ? buildRefreshedTitlePrompt(options.refresh.currentTitle, options.refresh.context)
+      : buildThreadTitlePrompt(message);
+    try {
+      const raw = await this.runOneShotTextTurn(prompt, options);
+      if (!raw) return null;
+      if (options?.refresh) {
+        return extractRefreshedTitle(options.refresh.currentTitle, raw);
+      }
+      return extractTitle(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  async generateCommitMessage(
+    summary: string,
+    patch: string,
+    instructions: string,
+    options?: TextGenerationOptions,
+  ): Promise<string | null> {
+    const prompt = buildCommitMessagePrompt(summary, patch, instructions);
+    const raw = await this.runOneShotTextTurn(prompt, options);
+    if (!raw) return null;
+    const cleaned = raw.replace(/```/g, "").trim();
+    return cleaned || null;
+  }
+
+  /**
+   * P2-01 / P2-18: one-shot composer next-prompt prediction over a lightweight
+   * ephemeral `app-server` turn (`allowsDefaultModel: false`, `predictionTimeoutMs`).
+   */
+  async generateNextPrompt(
+    context: string,
+    options?: TextGenerationOptions,
+  ): Promise<string | null> {
+    const effectiveOpts: TextGenerationOptions = {
+      ...options,
+      allowsDefaultModel: false,
+      timeoutMs: options?.timeoutMs ?? this.limits.predictionTimeoutMs,
+    };
+    if (this.cachedCatalog && this.cachedCatalog.length > 0 && effectiveOpts.mode !== "codex") {
+      const plan = resolveTextGenerationPlan(
+        {
+          textGeneration: effectiveOpts.mode ?? "automatic",
+          textGenerationModelID: effectiveOpts.model,
+          textGenerationEffort: effectiveOpts.effort,
+        },
+        this.cachedCatalog,
+        { allowsDefaultModel: false },
+      );
+      if (!plan.enabled || !plan.model) return null;
+    }
+    try {
+      return await this.runOneShotTextTurn(buildNextPromptRequest(context), effectiveOpts);
+    } catch {
+      return null;
+    }
+  }
+
   async modelCatalog(): Promise<CodexModelOption[] | null> {
     for (const s of this.sessions.values()) {
       if (s.phase === "ready") return s.fetchModelCatalog();
@@ -3190,6 +3695,18 @@ export class CodexAppServerProvider implements ProviderAdapter {
     this.disposed = true;
     const children: ChildCleanupResult[] = [];
     let orphaned = 0;
+    for (const r of [...this.oneShotRpcs]) {
+      orphaned += r.pendingCount;
+      r.failAllPending("CODEX_CONNECTION_CLOSED: provider disposed");
+      this.oneShotRpcs.delete(r);
+    }
+    for (const tr of [...this.oneShotTransports]) {
+      const result = await tr.dispose();
+      this.recordOneShotCleanupFailure(tr, result.exitCode, result.signal);
+      children.push(result);
+      if (result.confirmed || !tr.hasChild) this.oneShotTransports.delete(tr);
+    }
+    children.push(...this.oneShotCleanupFailures.values());
     for (const s of [...this.sessions.values(), ...this.retired]) {
       const { children: c, orphaned: o } = await s.shutdown();
       children.push(...c);

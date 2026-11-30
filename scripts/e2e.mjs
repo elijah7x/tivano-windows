@@ -58,6 +58,14 @@ import { runSleepChecks } from "./sleepChecks.mjs";
 import { runFontSizeChecks } from "./fontSizeChecks.mjs";
 import { runLocalControlChecks } from "./localControlChecks.mjs";
 import { runHydraChecks } from "./hydraChecks.mjs";
+import {
+  runOffHelperInteractionChecks,
+  runOffHelperInteractionStandalone,
+} from "./offHelperInteractionChecks.mjs";
+import {
+  runP279ChimeraChecks,
+  runP279ChimeraStandalone,
+} from "./p279ChimeraChecks.mjs";
 import { runTurnGroupChecks } from "./turnGroupChecks.mjs";
 import { runMoveChecks } from "./moveChecks.mjs";
 import { runCodexApprovalChecks } from "./codexApprovalChecks.mjs";
@@ -84,6 +92,23 @@ import { runGeneralSettingsChecks } from "./generalSettingsChecks.mjs";
 import { runWorkingIndicatorChecks } from "./workingIndicatorChecks.mjs";
 import { runLayoutChecks, runShelfChecks, runQuickChecks } from "./layoutChecks.mjs";
 import { runRemoteMcpChecks } from "./remoteMcpChecks.mjs";
+import { runWelcomeChecks } from "./welcomeChecks.mjs";
+import { runP253ChromeChecks } from "./p253ChromeChecks.mjs";
+import { runPredictionChecks } from "./predictionChecks.mjs";
+import { runProjectDeleteChecks } from "./projectDeleteChecks.mjs";
+import { runP271PopoverStabilityChecks } from "./p271PopoverStabilityChecks.mjs";
+
+const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
+if (onlySuite) {
+  if (onlySuite === "offhelper") {
+    process.exit(await runOffHelperInteractionStandalone());
+  }
+  if (onlySuite === "p279") {
+    process.exit(await runP279ChimeraStandalone());
+  }
+  console.error(`unknown --only suite: ${onlySuite}`);
+  process.exit(2);
+}
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(join(root, "package.json"));
@@ -132,6 +157,29 @@ async function launch(envOverrides = {}, label = "instance") {
   app.on("window", attach);
   for (const page of app.windows()) attach(page);
   return { app, proc, ledger: entry };
+}
+
+/** Launch with a fresh isolated empty dataRoot (cleaned by caller after exit). */
+async function launchFresh(envOverrides = {}, label = "instance") {
+  const freshDataRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-fresh-"));
+  const app = await electron.launch({
+    executablePath: electronBin,
+    args: [root, `--data-root=${freshDataRoot}`],
+    env: { ...env, ...envOverrides },
+    timeout: 30000,
+  });
+  let proc = null;
+  try {
+    proc = app.process();
+  } catch {
+    proc = null;
+  }
+  const entry = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+  instanceLedger.push(entry);
+  const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
+  app.on("window", attach);
+  for (const page of app.windows()) attach(page);
+  return { app, proc, ledger: entry, freshDataRoot };
 }
 
 /** state:get via the page bridge — real ids and states, not DOM guesses. */
@@ -268,6 +316,7 @@ try {
   // settings: theme + About attribution
   await page.getByRole("button", { name: "Settings" }).click();
   await page.waitForSelector(".modal");
+  await page.locator('[data-settings-page="about"]').click();
   const about = await page.locator(".modal .about").last().innerText();
   check(
     "About carries upstream attribution",
@@ -279,9 +328,31 @@ try {
     "About is honest about the mock provider",
     /Mock Provider|模拟提供方/.test(about) && /synthetic|合成/.test(about),
   );
+  const creditsSection = page.locator(".modal .credits-section");
+  const creditsText = await creditsSection.innerText();
+  check(
+    "About Credits shows attribution and compact project list including Synara",
+    creditsText.includes("Droppy Code by Jordy Spruit") &&
+      creditsText.includes("getdroppycode.app") &&
+      creditsText.includes("AGPL-3.0") &&
+      creditsText.includes("T3 Code") &&
+      creditsText.includes("Synara") &&
+      creditsText.includes("Zeron") &&
+      creditsText.includes("xterm.js") &&
+      creditsText.includes("node-pty") &&
+      creditsText.includes("nlohmann/json") &&
+      creditsText.includes("mugen-markdown") &&
+      !creditsText.includes("anti-slop") &&
+      !creditsText.includes("MonoCode"),
+  );
+  check(
+    "About Credits contains no link buttons or anchors",
+    (await creditsSection.locator("a, button").count()) === 0,
+  );
   await page.screenshot({ path: join(outDir, "04-settings-about.png") });
 
   // switch to zh-Hans and confirm localization lands
+  await page.locator('[data-settings-page="appearance"]').click();
   await page.getByRole("radio", { name: "简体中文" }).click();
   await page.waitForFunction(() => document.body.innerText.includes("对话列表"), null, {
     timeout: 5000,
@@ -916,8 +987,9 @@ try {
   // Deleting the bound project revokes the grant but keeps user files.
   const deleteProject = page.getByRole("button", { name: `Delete project: ${pOpened.name}`, exact: true });
   await deleteProject.click();
+  await page.waitForSelector("#project-delete-popover", { timeout: 8000 });
   check("project delete requires confirmation", (await snap(page)).projects.some((p) => p.id === pidOpened));
-  await deleteProject.click();
+  await page.locator("#project-delete-popover").getByRole("button", { name: "Remove project", exact: true }).click();
   await waitSnapshot(page, (s) => !s.projects.some((p) => p.id === pidOpened));
   check(
     "delete revokes grant but preserves the user directory",
@@ -1720,6 +1792,30 @@ try {
     outDir,
   });
 
+  // P2-40 audit follow-up: Off capsule + automatic-pop hold interactions.
+  // This module also has a targeted `--only=offhelper` mode so its desktop
+  // evidence can be produced while the older POSIX-bound suites are being
+  // made Windows-native.
+  await runOffHelperInteractionChecks({
+    launch,
+    instances,
+    snap,
+    check,
+    closeInstance: boundedClose,
+    outDir,
+  });
+
+  // P2-79: Chimera mark, live running count, panel toggle/focus, and
+  // auto-open focus safety (also runnable via `--only=p279`).
+  await runP279ChimeraChecks({
+    launch,
+    instances,
+    snap,
+    check,
+    closeInstance: boundedClose,
+    outDir,
+  });
+
   // ---- A44: F03 conversation-outline minimap (local state) --------------
   await runMinimapChecks({
     launch,
@@ -2069,6 +2165,59 @@ try {
     launch,
     instances,
     snap,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 33: P2-50 First-launch WelcomeView + NoThreadView ----------
+  await runWelcomeChecks({
+    launchFresh,
+    instances,
+    snap,
+    codexFixture,
+    outDir,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 34: P2-53 Window chrome simplification ---------------------
+  await runP253ChromeChecks({
+    launch,
+    instances,
+    snap,
+    dataRoot,
+    workspaceRoot,
+    codexFixture,
+    outDir,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 35: P2-01 Composer predictions ------------------------------
+  await runPredictionChecks({
+    launch,
+    instances,
+    snap,
+    outDir,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 36: P2-78 Remove-this-project confirmation popover --------
+  await runProjectDeleteChecks({
+    launch,
+    instances,
+    snap,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 37: P2-71 Popover anchor stability -----------------------
+  await runP271PopoverStabilityChecks({
+    launch,
+    instances,
+    codexFixture,
+    workspaceRoot,
     check,
     boundedClose,
   });

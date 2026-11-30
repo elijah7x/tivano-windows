@@ -11,7 +11,7 @@ param(
   [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$Model = 'gemini-4-neon-high',
   [ValidateRange(1, 240)][int]$TimeoutMinutes = 45,
   [string]$RunRoot = 'C:\tivano\dev-loop\autopilot\neon',
-  [string]$ReferenceRoot = 'C:\tivano\reference\tivano-v3.0.0',
+  [string]$ReferenceRoot = 'C:\tivano\reference\tivano-v3.0.26',
   [string]$AgyPath = '',
   [ValidateRange(1, 1440)][int]$ShortCooldownMinutes = 30
 )
@@ -38,7 +38,8 @@ $script:GuardedFiles = @(
   'license',
   'third_party_notices.md',
   'trademark.md',
-  'docs/source-baseline.json'
+  'docs/source-baseline.json',
+  'docs/parity.md'
 )
 $script:DependencySections = @(
   'dependencies',
@@ -50,7 +51,6 @@ $script:DependencySections = @(
   'overrides'
 )
 $script:AllowedTrackedFiles = @(
-  'docs/parity.md',
   'index.html',
   'tsconfig.json',
   'vitest.config.ts',

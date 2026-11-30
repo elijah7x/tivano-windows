@@ -31,35 +31,41 @@ const NOTIFY_BODY = {
  *  off-screen timeline publishes accumulated stream deltas. */
 export const OFFSCREEN_FLUSH_MS = 1000;
 
-function maybeNotifyDone(
-  store: ClientStore,
-  thread: ChatThread,
-  kind: keyof typeof NOTIFY_BODY,
-  silent: boolean,
-): void {
-  if (thread.hydraHead) return;
+function isThreadUnseen(store: ClientStore, thread: ChatThread): boolean {
   const s = store.snapshot;
-  if (!s) return;
+  if (!s) return false;
   const isOpenPanel =
     thread.isInPanel === true && thread.parentThreadId === s.selectedThreadId;
-  const isOnScreen = s.selectedThreadId === thread.id || isOpenPanel;
+  const isHeadOnScreen =
+    thread.hydraHead !== undefined && thread.hydraHead.leadId === s.selectedThreadId;
+  const isOnScreen = s.selectedThreadId === thread.id || isOpenPanel || isHeadOnScreen;
   const focused =
     typeof document !== "undefined" && typeof document.hasFocus === "function"
       ? document.hasFocus()
       : false;
-  const unseen = !isOnScreen || !focused;
-  if (!unseen) return;
+  return !isOnScreen || !focused;
+}
+
+function postThreadNotification(
+  store: ClientStore,
+  thread: ChatThread,
+  opts: { body: string; tag: string; silent: boolean },
+): void {
+  const s = store.snapshot;
+  if (!s) return;
+  if (!isThreadUnseen(store, thread)) return;
   if (typeof Notification === "undefined") return;
+  const targetId = thread.hydraHead ? thread.hydraHead.leadId : thread.id;
   const fire = () => {
     try {
       // Clicking the notification selects that thread.
       const n = new Notification(thread.title || "Tivano", {
-        body: translate(s.settings.language, NOTIFY_BODY[kind]),
-        tag: `tivano-turn-${thread.id}`,
-        silent,
+        body: translate(s.settings.language, opts.body),
+        tag: opts.tag,
+        silent: opts.silent,
       });
       n.onclick = () => {
-        void api().invoke("threads:select", { id: thread.id });
+        void api().invoke("threads:select", { id: targetId });
       };
     } catch {
       // Notification unavailable in this context — stay silent.
@@ -75,6 +81,30 @@ function maybeNotifyDone(
   }
 }
 
+function maybeNotifyDone(
+  store: ClientStore,
+  thread: ChatThread,
+  kind: keyof typeof NOTIFY_BODY,
+  silent: boolean,
+): void {
+  if (thread.hydraHead) return;
+  postThreadNotification(store, thread, {
+    body: NOTIFY_BODY[kind],
+    tag: `tivano-turn-${thread.id}`,
+    silent,
+  });
+}
+
+/** P2-76 / frozen AppModel.threadNeedsAttention: unseen approval, question,
+ *  or adaptive casting waits surface a sounding OS notification. */
+function maybeNotifyAttention(store: ClientStore, thread: ChatThread): void {
+  postThreadNotification(store, thread, {
+    body: "Waiting for your decision.",
+    tag: `tivano-attention-${thread.id}`,
+    silent: false,
+  });
+}
+
 export interface TivanoApi {
   invoke(channel: RequestChannel, payload: unknown): Promise<unknown>;
   onEvent(listener: (event: AppEvent) => void): () => void;
@@ -88,10 +118,18 @@ declare global {
   }
 }
 
+export type WeatherFlashStatus = "done" | "error" | "interrupted";
+
+/** How long a finish-signal weather flash stays visible in the live snapshot
+ *  so Porthole (8s hold) and Full window (7.3s pulse) catch on-screen turns. */
+export const WEATHER_FLASH_MS = 1000;
+
 export interface ClientView {
   snapshot: Snapshot | null;
   /** Last surfaced invoke/apply error; shown in the global error banner. */
   lastError: string | null;
+  /** Transient finish flashes for threads whose turn ended on screen. */
+  weatherFlashes?: Readonly<Record<string, WeatherFlashStatus>>;
 }
 
 interface Draft {
@@ -115,7 +153,7 @@ export class ClientStore {
   snapshot: Snapshot | null = null;
   lastError: string | null = null;
   /** Cached subscription view — useSyncExternalStore re-reads by reference. */
-  view: ClientView = { snapshot: null, lastError: null };
+  view: ClientView = { snapshot: null, lastError: null, weatherFlashes: {} };
   private listeners = new Set<() => void>();
   /** Events received before the snapshot lands — filtered by rev at hydrate. */
   private buffered: AppEvent[] = [];
@@ -145,6 +183,14 @@ export class ClientStore {
   private unseenTimer: ReturnType<typeof setTimeout> | null = null;
   /** P2-63: paced notification timers for shown-but-not-selected panels. */
   private pacedNotifyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** P2-47: transient weather flashes for on-screen turn completions. */
+  private flashTimers = new Map<string, { status: WeatherFlashStatus; timer: ReturnType<typeof setTimeout> }>();
+  private cachedWeatherFlashes: Readonly<Record<string, WeatherFlashStatus>> = {};
+  /** P2-51: latest OS system-accent update observed before/after hydrate. */
+  private pendingSystemAccentColor: string | null | undefined = undefined;
+  /** P2-01: per-thread next-prompt predictions + sequence tokens to drop stale replies. */
+  private predictions = new Map<string, string>();
+  private predictionSeq = new Map<string, number>();
   private readonly invoke: InvokeFn;
 
   constructor(invoke?: InvokeFn) {
@@ -157,7 +203,11 @@ export class ClientStore {
   }
 
   private publish(): void {
-    this.view = { snapshot: this.snapshot, lastError: this.lastError };
+    this.view = {
+      snapshot: this.snapshot,
+      lastError: this.lastError,
+      weatherFlashes: this.cachedWeatherFlashes,
+    };
   }
 
   private notify(): void {
@@ -207,6 +257,7 @@ export class ClientStore {
   beginHydration(): number {
     this.buffered = [];
     this.snapshotRev = -1;
+    this.pendingSystemAccentColor = undefined;
     return ++this.hydrateGen;
   }
 
@@ -221,6 +272,17 @@ export class ClientStore {
     if (e.type === "memory-pressure") {
       clearMarkdownCache();
       emitMemoryPressure(e.critical);
+      return;
+    }
+    if (e.type === "system-accent-changed") {
+      this.pendingSystemAccentColor = e.accentColor;
+      if (this.snapshot) {
+        this.snapshot = {
+          ...this.snapshot,
+          info: { ...this.snapshot.info, systemAccentColor: e.accentColor },
+        };
+        this.notify();
+      }
       return;
     }
     if (this.snapshotRev < 0) {
@@ -242,7 +304,12 @@ export class ClientStore {
       this.unseenTimer = null;
     }
     this.unseenDirty = false;
-    this.snapshot = s;
+    this.clearAllWeatherFlashes();
+    this.clearAllPredictions();
+    this.snapshot =
+      this.pendingSystemAccentColor !== undefined
+        ? { ...s, info: { ...s.info, systemAccentColor: this.pendingSystemAccentColor } }
+        : s;
     this.snapshotRev = s.rev;
     this.limitResumes = { ...(s.limitResumesAt ?? {}) };
     for (const e of this.buffered) {
@@ -263,7 +330,92 @@ export class ClientStore {
     this.notify();
   }
 
-  // ---- per-thread drafts ------------------------------------------------
+  // ---- per-thread drafts & predictions -----------------------------------
+
+  prediction(threadId: string): string | undefined {
+    return this.predictions.get(threadId);
+  }
+
+  dismissPrediction(threadId: string): void {
+    this.clearPrediction(threadId, true);
+  }
+
+  acceptPrediction(threadId: string): boolean {
+    const pred = this.predictions.get(threadId);
+    if (!pred) return false;
+    this.clearPrediction(threadId, false);
+    this.setDraft(threadId, pred);
+    return true;
+  }
+
+  private clearPrediction(threadId: string, notifyAfter: boolean): void {
+    this.predictionSeq.set(threadId, (this.predictionSeq.get(threadId) ?? 0) + 1);
+    const had = this.predictions.delete(threadId);
+    if (had && notifyAfter) this.notify();
+  }
+
+  private clearAllPredictions(): void {
+    this.predictions.clear();
+    for (const id of this.predictionSeq.keys()) {
+      this.predictionSeq.set(id, (this.predictionSeq.get(id) ?? 0) + 1);
+    }
+    for (const t of this.snapshot?.threads ?? []) {
+      this.predictionSeq.set(t.id, (this.predictionSeq.get(t.id) ?? 0) + 1);
+    }
+  }
+
+  private canShowPrediction(threadId: string, turnId: string): boolean {
+    const s = this.snapshot;
+    if (!s || s.readOnly || s.settings.textGeneration === "off") return false;
+    const t = this.thread(threadId);
+    if (!t || t.isArchived || t.hydraHead || t.isInPanel) return false;
+    if (t.turn?.id !== turnId || t.turn.status !== "done") return false;
+    if ((t.followUps?.length ?? 0) > 0) return false;
+    if (this.limitResumes[threadId] !== undefined) return false;
+    if (this.pendingSends.has(threadId) || this.editTargets.has(threadId)) return false;
+    const leadBusy = s.threads.some(
+      (x) =>
+        x.hydraHead?.leadId === threadId &&
+        (x.hydraHead.status === "running" || x.hydraHead.landingPending === true),
+    );
+    if (leadBusy) return false;
+    const d = this.drafts.get(threadId);
+    if (
+      d &&
+      (d.text !== "" ||
+        d.command !== undefined ||
+        (d.attachments?.length ?? 0) > 0 ||
+        (d.quotes?.length ?? 0) > 0)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private schedulePrediction(threadId: string, turnId: string): void {
+    const seq = this.predictionSeq.get(threadId) ?? 0;
+    queueMicrotask(() => {
+      if ((this.predictionSeq.get(threadId) ?? 0) !== seq) return;
+      if (!this.canShowPrediction(threadId, turnId)) return;
+      try {
+        void this.invoke("threads:predict-next", { threadId, turnId })
+          .then((res) => {
+            const pred =
+              typeof res === "object" && res !== null
+                ? (res as { prediction?: unknown }).prediction
+                : undefined;
+            if (typeof pred !== "string" || !pred) return;
+            if ((this.predictionSeq.get(threadId) ?? 0) !== seq) return;
+            if (!this.canShowPrediction(threadId, turnId)) return;
+            this.predictions.set(threadId, pred);
+            this.notify();
+          })
+          .catch(() => {});
+      } catch {
+        /* ignore synchronous invoke faults */
+      }
+    });
+  }
 
   draft(threadId: string): string {
     return this.drafts.get(threadId)?.text ?? "";
@@ -276,6 +428,7 @@ export class ClientStore {
   setDraftCommand(threadId: string, command: DraftCommand | undefined): void {
     const prev = this.drafts.get(threadId);
     if (command) {
+      this.clearPrediction(threadId, false);
       // Frozen pick(): the typed "/query" is replaced by the chip.
       this.drafts.set(threadId, {
         text: "",
@@ -285,6 +438,7 @@ export class ClientStore {
         ...(prev?.quotes ? { quotes: prev.quotes } : {}),
       });
     } else if (prev?.command) {
+      this.clearPrediction(threadId, false);
       this.drafts.set(threadId, {
         text: prev.text,
         version: prev.version + 1,
@@ -310,6 +464,7 @@ export class ClientStore {
   addDraftQuote(threadId: string, text: string): void {
     const prev = this.drafts.get(threadId);
     if (prev?.quotes?.some((q) => q.text === text)) return;
+    this.clearPrediction(threadId, false);
     this.drafts.set(threadId, {
       text: prev?.text ?? "",
       version: (prev?.version ?? 0) + 1,
@@ -348,6 +503,7 @@ export class ClientStore {
       };
       const prev = this.drafts.get(threadId);
       if (r.attached.length > 0) {
+        this.clearPrediction(threadId, false);
         this.drafts.set(threadId, {
           text: prev?.text ?? "",
           version: (prev?.version ?? 0) + 1,
@@ -377,6 +533,7 @@ export class ClientStore {
       };
       const prev = this.drafts.get(threadId);
       if (r.attached.length > 0) {
+        this.clearPrediction(threadId, false);
         this.drafts.set(threadId, {
           text: prev?.text ?? "",
           version: (prev?.version ?? 0) + 1,
@@ -408,6 +565,7 @@ export class ClientStore {
       };
       const prev = this.drafts.get(threadId);
       if (r.attached.length > 0) {
+        this.clearPrediction(threadId, false);
         this.drafts.set(threadId, {
           text: prev?.text ?? "",
           version: (prev?.version ?? 0) + 1,
@@ -450,6 +608,7 @@ export class ClientStore {
   setDraft(threadId: string, text: string): void {
     const prev = this.drafts.get(threadId);
     if (prev?.text === text) return;
+    this.clearPrediction(threadId, false);
     this.drafts.set(threadId, {
       text,
       version: (prev?.version ?? 0) + 1,
@@ -479,6 +638,7 @@ export class ClientStore {
     // F05: an attachment-carried draft is sendable with no typed text
     // (frozen draft.isEmpty counts attachments).
     if ((!text && !(d?.attachments?.length)) || this.pendingSends.has(threadId)) return;
+    this.clearPrediction(threadId, false);
     const version = d!.version;
     this.pendingSends.add(threadId);
     this.sentVersions.set(threadId, version);
@@ -531,6 +691,7 @@ export class ClientStore {
     const d = this.drafts.get(threadId);
     const text = d ? this.outgoingText(d) : "";
     if (!text || this.pendingSends.has(threadId)) return;
+    this.clearPrediction(threadId, false);
     const version = d!.version;
     this.pendingSends.add(threadId);
     this.notify();
@@ -574,10 +735,44 @@ export class ClientStore {
 
   private dropThreadState(threadId: string): void {
     this.clearPacedTimer(threadId);
+    this.clearWeatherFlash(threadId, false);
+    this.clearPrediction(threadId, false);
     this.drafts.delete(threadId);
     this.editTargets.delete(threadId);
     this.pendingSends.delete(threadId);
     this.shownThreads.delete(threadId);
+  }
+
+  private rebuildWeatherFlashes(): void {
+    const next: Record<string, WeatherFlashStatus> = {};
+    for (const [id, entry] of this.flashTimers) next[id] = entry.status;
+    this.cachedWeatherFlashes = next;
+  }
+
+  private setWeatherFlash(threadId: string, status: WeatherFlashStatus): void {
+    const prev = this.flashTimers.get(threadId);
+    if (prev) clearTimeout(prev.timer);
+    const timer = setTimeout(() => {
+      this.clearWeatherFlash(threadId, true);
+    }, WEATHER_FLASH_MS);
+    this.flashTimers.set(threadId, { status, timer });
+    this.rebuildWeatherFlashes();
+  }
+
+  private clearWeatherFlash(threadId: string, notifyAfter: boolean): void {
+    const prev = this.flashTimers.get(threadId);
+    if (!prev) return;
+    clearTimeout(prev.timer);
+    this.flashTimers.delete(threadId);
+    this.rebuildWeatherFlashes();
+    if (notifyAfter) this.notify();
+  }
+
+  private clearAllWeatherFlashes(): void {
+    if (this.flashTimers.size === 0) return;
+    for (const entry of this.flashTimers.values()) clearTimeout(entry.timer);
+    this.flashTimers.clear();
+    this.cachedWeatherFlashes = {};
   }
 
   // ---- event application ------------------------------------------------
@@ -591,6 +786,8 @@ export class ClientStore {
     }
     switch (event.type) {
       case "snapshot":
+        this.clearAllWeatherFlashes();
+        this.clearAllPredictions();
         this.snapshot = event.snapshot;
         this.snapshotRev = event.snapshot.rev;
         this.notify();
@@ -614,6 +811,17 @@ export class ClientStore {
         s.threads = [...s.threads.filter((t) => t.id !== event.thread.id), event.thread];
         break;
       case "thread-updated":
+        if (event.thread.isArchived || event.thread.turn?.status !== "done") {
+          this.clearPrediction(event.thread.id, false);
+        }
+        if (
+          event.thread.hasUnread ||
+          event.thread.isArchived ||
+          event.thread.turn?.status === "running" ||
+          event.thread.turn?.status === "waiting-approval"
+        ) {
+          this.clearWeatherFlash(event.thread.id, false);
+        }
         s.threads = s.threads.map((t) => (t.id === event.thread.id ? event.thread : t));
         break;
       case "thread-removed":
@@ -622,10 +830,14 @@ export class ClientStore {
         break;
       case "thread-selected":
         s.selectedThreadId = event.threadId;
-        if (event.threadId) this.clearPacedTimer(event.threadId);
+        if (event.threadId) {
+          this.clearPacedTimer(event.threadId);
+          this.clearWeatherFlash(event.threadId, false);
+        }
         break;
       case "settings-changed":
         s.settings = event.settings;
+        if (event.settings.textGeneration === "off") this.clearAllPredictions();
         break;
       case "app-state":
         if (event.readOnly) s.readOnly = true;
@@ -671,6 +883,10 @@ export class ClientStore {
       }
       case "turn-status": {
         this.clearPacedTimer(event.threadId);
+        this.clearPrediction(event.threadId, false);
+        if (event.status === "running" || event.status === "waiting-approval") {
+          this.clearWeatherFlash(event.threadId, false);
+        }
         const t = this.thread(event.threadId);
         const turn = t?.turn;
         if (!t || !turn || turn.id !== event.turnId) return;
@@ -679,14 +895,31 @@ export class ClientStore {
         const m = t.messages.find((x) => x.id === turn.assistantMessageId);
         if (m && m.status === "streaming" && event.status !== "running" && event.status !== "waiting-approval")
           m.status = event.status === "done" ? "done" : event.status;
+        if (event.status === "done") this.schedulePrediction(event.threadId, event.turnId);
         break;
       }
       case "finish-signal": {
         // F28 frozen turnFinished — the engine applied the
         // stillWorking/userStopped gates; here remains the on-screen check.
+        // P2-47: also pulse a transient finish flash so the currently viewed
+        // thread brings sun on finish / rain on failure without persisting unread.
         if (event.chime) playFinishChime();
         const t = this.thread(event.threadId);
         if (event.notify && t) maybeNotifyDone(this, t, event.notify, event.silent);
+        if (event.notify && t && !t.hydraHead && !t.hasUnread) {
+          const flashStatus: WeatherFlashStatus =
+            event.notify === "failed"
+              ? "error"
+              : event.notify === "stopped"
+                ? "interrupted"
+                : "done";
+          this.setWeatherFlash(t.id, flashStatus);
+        }
+        break;
+      }
+      case "attention-signal": {
+        const t = this.thread(event.threadId);
+        if (t) maybeNotifyAttention(this, t);
         break;
       }
       case "quick-draft": {

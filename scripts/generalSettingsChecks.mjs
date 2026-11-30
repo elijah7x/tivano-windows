@@ -94,6 +94,7 @@ export async function runGeneralSettingsChecks({
       await page.locator(".sidebar-foot button.row").click();
       await page.waitForSelector(".modal", { timeout: 8000 });
     }
+    await page.locator('[data-settings-page="conversation"]').click();
   };
 
   // ---- GEN-01: the two frozen sections render with their controls -------
@@ -118,7 +119,10 @@ export async function runGeneralSettingsChecks({
     .innerText();
   verify(
     "GEN-01c Permissions defaults to Full access (frozen)",
-    permActive.trim() === "Full access",
+    permActive.trim() === "Full access" &&
+      (await page
+        .locator('div[aria-label="Permissions"] .choice.active [data-icon="exclamationmark.shield"]')
+        .count()) === 1,
     permActive,
   );
   const wlActive = await page

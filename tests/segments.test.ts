@@ -1,4 +1,5 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F30 segmented turn storage (frozen StoredTurnFile port): the head
 // holds metadata only; turns/<id>.json holds messages + the latest turn.
 // Covers the legacy-monolith migration, hydration, quarantine on a
@@ -17,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/main/store";
 import { SCHEMA_VERSION } from "../src/shared/types";
 
@@ -246,5 +247,145 @@ describe("segmented turn storage (F30)", () => {
     const { result } = openStore(root);
     expect(result.recoveredFrom).toBeTruthy();
     expect(existsSync(result.recoveredFrom!)).toBe(true);
+  });
+
+  it("corrupt-head recovery preserves existing turn segments across flushes and restarts", () => {
+    const root = freshRoot();
+    const tid = randomUUID();
+    {
+      const { store } = openStore(root);
+      store.update((d) => {
+        d.threads.push(
+          baseThread(tid, [msg("u1", "user", "keep me"), msg("a1", "assistant", "important")]) as never,
+        );
+      });
+      store.flushNow();
+      store.close();
+    }
+    const segPath = join(root, "turns", `${tid}.json`);
+    const originalSegBytes = readFileSync(segPath, "utf8");
+
+    // Corrupt store.json (both invalid JSON and validation-failing unknown key).
+    writeFileSync(join(root, "store.json"), "{not json");
+    const { store: s1, result: r1 } = openStore(root);
+    expect(r1.recoveredFrom).toBeTruthy();
+    expect(existsSync(r1.recoveredFrom!)).toBe(true);
+    // Flushing and closing after recovery must not delete the preserved turn segment.
+    const newTid = randomUUID();
+    s1.update((d) => {
+      d.threads.push(baseThread(newTid, [msg("n1", "user", "fresh")]) as never);
+    });
+    s1.flushNow();
+    s1.close();
+
+    // A subsequent open + flush must also leave the preserved segments intact.
+    const { store: s2, result: r2 } = openStore(root);
+    expect(r2.recoveredFrom).toBeUndefined();
+    expect(r2.data.threads.map((t) => t.id)).toEqual([newTid]);
+    s2.flushNow();
+    s2.close();
+
+    const backupDirs = readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"));
+    expect(backupDirs.length).toBe(1);
+    const preservedPath = join(root, backupDirs[0]!, `${tid}.json`);
+    expect(existsSync(preservedPath)).toBe(true);
+    expect(readFileSync(preservedPath, "utf8")).toBe(originalSegBytes);
+    expect(existsSync(join(root, "turns", `${newTid}.json`))).toBe(true);
+  });
+
+  it("preserves turn segments across CorruptStoreError recovery, flushes, and restarts", () => {
+    const root = freshRoot();
+    const tid = randomUUID();
+    {
+      const { store } = openStore(root);
+      store.update((d) => {
+        d.threads.push(baseThread(tid, [msg("u1", "user", "saved turn")]) as never);
+      });
+      store.flushNow();
+      store.close();
+    }
+    const segBytes = readFileSync(join(root, "turns", `${tid}.json`), "utf8");
+    const head = JSON.parse(readFileSync(join(root, "store.json"), "utf8")) as {
+      settings: Record<string, unknown>;
+    };
+    head.settings.bogusUnknownKey = true;
+    writeFileSync(join(root, "store.json"), JSON.stringify(head));
+
+    const { store: s1, result: r1 } = openStore(root);
+    expect(r1.recoveredFrom).toBeTruthy();
+    expect(existsSync(r1.recoveredFrom!)).toBe(true);
+    const newTid = randomUUID();
+    s1.update((d) => {
+      d.threads.push(baseThread(newTid, [msg("n1", "user", "after corrupt key")]) as never);
+    });
+    s1.flushNow();
+    s1.close();
+
+    // Reopen and flush again as a normal post-recovery launch: preserved segments must stay intact.
+    const { store: s2, result: r2 } = openStore(root);
+    expect(r2.recoveredFrom).toBeUndefined();
+    expect(r2.data.threads.map((t) => t.id)).toEqual([newTid]);
+    s2.flushNow();
+    s2.close();
+
+    const backupDirs = readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"));
+    expect(backupDirs.length).toBe(1);
+    expect(readFileSync(join(root, backupDirs[0]!, `${tid}.json`), "utf8")).toBe(segBytes);
+    expect(existsSync(join(root, "turns", `${newTid}.json`))).toBe(true);
+  });
+
+  it("handles turns.corrupt-* backup name collisions across flushes and restarts", () => {
+    const root = freshRoot();
+    const tid = randomUUID();
+    {
+      const { store } = openStore(root);
+      store.update((d) => {
+        d.threads.push(baseThread(tid, [msg("u1", "user", "collision turn")]) as never);
+      });
+      store.flushNow();
+      store.close();
+    }
+    const segBytes = readFileSync(join(root, "turns", `${tid}.json`), "utf8");
+    const fixedIso = "2026-11-26T00:00:00.000Z";
+    const stamp = fixedIso.replace(/[:.]/g, "-");
+    const existingBackupDir = join(root, `turns.corrupt-${stamp}`);
+    mkdirSync(existingBackupDir, { recursive: true });
+    writeFileSync(join(existingBackupDir, "sentinel.txt"), "existing-backup");
+
+    const head = JSON.parse(readFileSync(join(root, "store.json"), "utf8")) as {
+      settings: Record<string, unknown>;
+    };
+    head.settings.bogusUnknownKey = true;
+    writeFileSync(join(root, "store.json"), JSON.stringify(head));
+
+    const isoSpy = vi.spyOn(Date.prototype, "toISOString").mockReturnValue(fixedIso);
+    let r1: ReturnType<Store["open"]>;
+    let s1: Store;
+    try {
+      ({ store: s1, result: r1 } = openStore(root));
+    } finally {
+      isoSpy.mockRestore();
+    }
+    expect(r1.recoveredFrom).toBeTruthy();
+    const newTid = randomUUID();
+    s1.update((d) => {
+      d.threads.push(baseThread(newTid, [msg("n1", "user", "post collision")]) as never);
+    });
+    s1.flushNow();
+    s1.close();
+
+    const { store: s2, result: r2 } = openStore(root);
+    expect(r2.recoveredFrom).toBeUndefined();
+    expect(r2.data.threads.map((t) => t.id)).toEqual([newTid]);
+    s2.flushNow();
+    s2.close();
+
+    const backupDirs = readdirSync(root).filter((f) => f.startsWith(`turns.corrupt-${stamp}`));
+    expect(backupDirs.length).toBe(2);
+    const suffixedDir = backupDirs.find((d) => d !== `turns.corrupt-${stamp}`);
+    expect(suffixedDir).toMatch(new RegExp(`^turns\\.corrupt-${stamp}-[0-9a-f]{8}$`));
+    expect(readFileSync(join(existingBackupDir, "sentinel.txt"), "utf8")).toBe("existing-backup");
+    expect(readFileSync(join(root, suffixedDir!, `${tid}.json`), "utf8")).toBe(segBytes);
+    expect(existsSync(join(root, "turns", `${newTid}.json`))).toBe(true);
   });
 });

@@ -1,18 +1,19 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
-// F33 local control — real Unix-socket round trips: the frozen double
-// gate, hello/welcome handshake, read queries, the write trio with the
-// ticket ledger (dedupe/conflict/stale), and refusal surface.
+// F33 / P2-23 local control — real Unix-socket / Windows named-pipe round trips: the
+// externalControlEnabled gate (migrated out of Alpha), hello/welcome
+// handshake, read queries, the write trio with the ticket ledger
+// (dedupe/conflict/stale), and refusal surface.
 
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, createServer, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { Store } from "../src/main/store";
+import { Store, emptyStore } from "../src/main/store";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
-import { LocalControlService } from "../src/main/localControl";
+import { LocalControlService, localControlEndpoint } from "../src/main/localControl";
 
 const dirs: string[] = [];
 function freshRoot(): string {
@@ -21,14 +22,14 @@ function freshRoot(): string {
   return d;
 }
 const services: LocalControlService[] = [];
-function rig(): { engine: Engine; store: Store; svc: LocalControlService; sock: string } {
+function rig(): { engine: Engine; store: Store; svc: LocalControlService; sock: string; root: string } {
   const root = freshRoot();
   const store = new Store(root);
   store.open();
   const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "t");
   const svc = new LocalControlService(engine, root, "dev");
   services.push(svc);
-  return { engine, store, svc, sock: join(root, "control", "control.sock") };
+  return { engine, store, svc, sock: svc.endpoint, root };
 }
 afterEach(() => {
   for (const s of services) s.dispose();
@@ -97,49 +98,219 @@ function hello(sock: string, h: unknown): Promise<Record<string, unknown>> {
   });
 }
 
-/** Some sandboxes deny filesystem/named-pipe listeners outright — the
- *  F34 socket cases probe once and skip there instead of failing on the
- *  environment; tests/localControlDispatch.test.ts covers the same ops
- *  without a socket and always runs. */
-const socketBindable = await new Promise<boolean>((resolve) => {
-  const probe = join(tmpdir(), `tivano-lc-probe-${randomUUID()}.sock`);
-  const s = createServer(() => {});
-  s.on("error", () => resolve(false));
-  s.listen(probe, () => s.close(() => resolve(true)));
-});
-
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const enabled = (e: Engine) =>
-  e.setSettings({ alphaEnabled: true, externalControlEnabled: true });
+  e.setSettings({ externalControlEnabled: true });
 const ticket = (svc: LocalControlService) =>
   `${svc.instance}/${randomUUID()}/${Date.now()}`;
 
 describe("local control (F33)", () => {
-  it("stays silent until BOTH gates are on, and stops when a gate closes", async () => {
+  it("listens solely on externalControlEnabled; alphaEnabled no longer gates it", async () => {
     const { engine, svc, sock } = rig();
-    svc.refreshListening();
+    await svc.refreshListening();
     expect(svc.listening).toBe(false);
     expect(existsSync(sock)).toBe(false);
     engine.setSettings({ alphaEnabled: true });
-    svc.refreshListening();
-    expect(svc.listening).toBe(false);
-    enabled(engine);
-    svc.refreshListening();
-    expect(svc.listening).toBe(true);
-    await wait(30);
-    expect(existsSync(sock)).toBe(true);
-    engine.setSettings({ externalControlEnabled: false });
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     expect(svc.listening).toBe(false);
     expect(existsSync(sock)).toBe(false);
+    engine.setSettings({ alphaEnabled: false, externalControlEnabled: true });
+    await svc.refreshListening();
+    expect(svc.listening).toBe(true);
+    expect(svc.listenFailure).toBeUndefined();
+    expect(existsSync(sock)).toBe(true);
+    // Toggling Alpha while externalControlEnabled is on does not stop listening.
+    engine.setSettings({ alphaEnabled: true });
+    await svc.refreshListening();
+    expect(svc.listening).toBe(true);
+    engine.setSettings({ alphaEnabled: false });
+    await svc.refreshListening();
+    expect(svc.listening).toBe(true);
+    // Turning externalControlEnabled off closes the listener and removes the endpoint.
+    engine.setSettings({ externalControlEnabled: false });
+    await svc.refreshListening();
+    expect(svc.listening).toBe(false);
+    expect(existsSync(sock)).toBe(false);
+  });
+
+  it("reports honest status on async listen failure and recovers on retry", async () => {
+    const { engine, root } = rig();
+    enabled(engine);
+    const events: Array<{ enabled: boolean; listening: boolean; failure: string | null }> = [];
+    const svc = new LocalControlService(engine, root, "dev", (st) => events.push(st));
+    services.push(svc);
+
+    // Hold the endpoint exclusively (named pipe on win32) or block <root>/control (POSIX)
+    // so LocalControlService.start() fails cleanly and reports the real failure.
+    let blocker: ReturnType<typeof createServer> | undefined;
+    if (process.platform === "win32") {
+      blocker = createServer(() => {});
+      await new Promise<void>((res, rej) => {
+        blocker!.on("error", rej);
+        blocker!.listen({ path: svc.endpoint, exclusive: true }, () => res());
+      });
+    } else {
+      writeFileSync(join(root, "control"), "not-a-dir");
+    }
+
+    await svc.refreshListening();
+    expect(svc.listening).toBe(false);
+    expect(svc.listenFailure).toBeTruthy();
+    expect(svc.status()).toEqual({
+      enabled: true,
+      listening: false,
+      failure: svc.listenFailure,
+    });
+    expect(events.at(-1)).toEqual(svc.status());
+    await expect(svc.handleExternal("info", {}, "local")).rejects.toMatchObject({
+      code: "disabled",
+    });
+
+    // Clear the blocker and retry via refreshListening() (mirrors control:retry).
+    if (blocker) {
+      await new Promise<void>((res) => blocker!.close(() => res()));
+    } else {
+      rmSync(join(root, "control"), { force: true });
+    }
+    await svc.refreshListening();
+    expect(svc.listening).toBe(true);
+    expect(svc.listenFailure).toBeUndefined();
+    expect(svc.status()).toEqual({ enabled: true, listening: true, failure: null });
+    const res = await call(svc.endpoint, svc.instance, "info");
+    expect((res.result as Record<string, unknown>).info).toBeTruthy();
+
+    // Disabling mid-bind never leaves listening=true.
+    const { engine: eng3, svc: svc3, sock: sock3 } = rig();
+    enabled(eng3);
+    const pendingBind = svc3.refreshListening();
+    // Let the queued refreshListening() microtask enter start() and call server.listen()
+    // before Node's nextTick "listening" callback fires.
+    await Promise.resolve();
+    expect((svc3 as unknown as { server?: unknown }).server).toBeDefined();
+    expect(svc3.listening).toBe(false);
+    eng3.setSettings({ externalControlEnabled: false });
+    const pendingStop = svc3.refreshListening();
+    await Promise.all([pendingBind, pendingStop]);
+    expect(svc3.listening).toBe(false);
+    expect(existsSync(sock3)).toBe(false);
+
+    // Calling stop() while server.listen() is in flight cancels the bind in the
+    // listening-callback guard and never transitions listening=true.
+    const { engine: eng4, root: root4 } = rig();
+    enabled(eng4);
+    const events4: Array<{ enabled: boolean; listening: boolean; failure: string | null }> = [];
+    const svc4 = new LocalControlService(eng4, root4, "dev", (st) => events4.push(st));
+    services.push(svc4);
+    const pendingStopBind = svc4.refreshListening();
+    await Promise.resolve();
+    expect((svc4 as unknown as { server?: unknown }).server).toBeDefined();
+    expect(svc4.listening).toBe(false);
+    svc4.stop();
+    await pendingStopBind;
+    expect(svc4.listening).toBe(false);
+    expect(events4.some((e) => e.listening)).toBe(false);
+    expect(existsSync(svc4.endpoint)).toBe(false);
+
+    // Endpoint helper maps win32 to deterministic named pipes and POSIX to control.sock.
+    expect(localControlEndpoint("C:\\Users\\Synthetic\\AppData\\Tivano", "win32")).toBe(
+      localControlEndpoint("c:\\users\\synthetic\\appdata\\tivano\\", "win32"),
+    );
+    expect(localControlEndpoint("C:\\Users\\Synthetic\\AppData\\Tivano", "win32")).toMatch(
+      /^\\\\\.\\pipe\\tivano-control-[0-9a-f]{32}$/,
+    );
+    expect(localControlEndpoint("/tmp/tivano-data", "darwin")).toBe(
+      "/tmp/tivano-data/control/control.sock",
+    );
+  });
+
+  it("migrates older stores once by keeping (alphaEnabled && externalControlEnabled)", async () => {
+    const cases: Array<{
+      name: string;
+      alphaEnabled?: boolean;
+      externalControlEnabled?: boolean;
+      expected: boolean;
+    }> = [
+      { name: "alpha off + control on -> off", alphaEnabled: false, externalControlEnabled: true, expected: false },
+      { name: "alpha absent + control on -> off", externalControlEnabled: true, expected: false },
+      { name: "alpha on + control on -> on", alphaEnabled: true, externalControlEnabled: true, expected: true },
+      { name: "alpha on + control off -> off", alphaEnabled: true, externalControlEnabled: false, expected: false },
+      { name: "alpha off + control off -> off", alphaEnabled: false, externalControlEnabled: false, expected: false },
+      { name: "both absent -> off", expected: false },
+    ];
+
+    for (const c of cases) {
+      const root = freshRoot();
+      const doc = emptyStore() as unknown as {
+        schemaVersion: number;
+        projects: unknown[];
+        threads: unknown[];
+        settings: Record<string, unknown>;
+        ui: { selectedThreadId: null };
+      };
+      delete doc.settings.controlLeftAlpha;
+      if (c.alphaEnabled !== undefined) doc.settings.alphaEnabled = c.alphaEnabled;
+      if (c.externalControlEnabled !== undefined)
+        doc.settings.externalControlEnabled = c.externalControlEnabled;
+      writeFileSync(join(root, "store.json"), JSON.stringify(doc));
+
+      const store = new Store(root);
+      store.open();
+      const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "t");
+      const svc = new LocalControlService(engine, root, "dev");
+      services.push(svc);
+      const sock = svc.endpoint;
+      await svc.refreshListening();
+
+      expect(store.state.settings.externalControlEnabled, c.name).toBe(c.expected);
+      expect(store.state.settings.controlLeftAlpha, c.name).toBe(true);
+      if (c.expected) {
+        expect(svc.listening, c.name).toBe(true);
+        expect(existsSync(sock), c.name).toBe(true);
+      } else {
+        expect(svc.listening, c.name).toBe(false);
+        expect(existsSync(sock), c.name).toBe(false);
+      }
+
+      // Persisting and reopening never re-runs the migration even if Alpha is off.
+      svc.dispose();
+      store.close();
+      const persisted = JSON.parse(readFileSync(join(root, "store.json"), "utf8")) as {
+        settings: Record<string, unknown>;
+      };
+      expect(persisted.settings.controlLeftAlpha, c.name).toBe(true);
+      expect(persisted.settings.externalControlEnabled, c.name).toBe(c.expected);
+
+      const store2 = new Store(root);
+      store2.open();
+      expect(store2.state.settings.externalControlEnabled, c.name).toBe(c.expected);
+      store2.close();
+    }
+
+    // Already-migrated store (controlLeftAlpha: true) keeps externalControlEnabled on when Alpha is off.
+    const root = freshRoot();
+    const doc = emptyStore();
+    doc.settings.alphaEnabled = false;
+    doc.settings.externalControlEnabled = true;
+    doc.settings.controlLeftAlpha = true;
+    writeFileSync(join(root, "store.json"), JSON.stringify(doc));
+
+    const store = new Store(root);
+    store.open();
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "t");
+    const svc = new LocalControlService(engine, root, "dev");
+    services.push(svc);
+    await svc.refreshListening();
+    expect(store.state.settings.externalControlEnabled).toBe(true);
+    expect(svc.listening).toBe(true);
+    expect(existsSync(svc.endpoint)).toBe(true);
+    svc.dispose();
+    store.close();
   });
 
   it("handshake enforces version, edition and instance", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const ok = await hello(sock, { version: 1, edition: "dev" });
     const welcome = (ok.result as Record<string, unknown>).welcome as Record<string, unknown>;
     expect(welcome.version).toBe(1);
@@ -165,8 +336,7 @@ describe("local control (F33)", () => {
     engine.sendTurn(t.id, "hello");
     await wait(50);
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const info = await call(sock, svc.instance, "info");
     expect((info.result as Record<string, unknown>).info).toBeTruthy();
     const projects = await call(sock, svc.instance, "projects", { limit: 10 });
@@ -194,8 +364,7 @@ describe("local control (F33)", () => {
   it("rejects instance-mismatched and unknown-method requests", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const wrong = await call(sock, randomUUID(), "info");
     expect((wrong.error as Record<string, unknown>).code).toBe("instanceMismatch");
     const unknown = await call(sock, svc.instance, "approve");
@@ -207,8 +376,7 @@ describe("local control (F33)", () => {
   it("creates a local thread and refuses worktree + missing project", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const p = engine.createProject("p2");
     const created = await call(sock, svc.instance, "create", {
       ticket: ticket(svc),
@@ -239,8 +407,7 @@ describe("local control (F33)", () => {
     const { engine, svc, sock } = rig();
     const t = engine.createThread(null, "subj");
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const tk = ticket(svc);
     const sent = await call(sock, svc.instance, "submit", {
       ticket: tk,
@@ -301,12 +468,11 @@ describe("local control (F33)", () => {
     const engine = new Engine(store, new MockProvider({ tickMs: 400 }), root, "t");
     const svc = new LocalControlService(engine, root, "dev");
     services.push(svc);
-    const sock = join(root, "control", "control.sock");
+    const sock = svc.endpoint;
     const t = engine.createThread(null);
     const turn = engine.sendTurn(t.id, "slow work please");
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const res = await call(sock, svc.instance, "interrupt", {
       ticket: ticket(svc),
       threadId: t.id,
@@ -326,8 +492,7 @@ describe("local control (F33)", () => {
   it("settings get/set honor the bounded key set", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const got = await call(sock, svc.instance, "settingsGet");
     const list = (got.result as Record<string, unknown>).settings as { key: string }[];
     expect(list.map((s) => s.key)).toEqual(["textGeneration", "showsSkylight"]);
@@ -363,8 +528,7 @@ describe("local control (F33)", () => {
   it("a stale ticket is unknown and never executed", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const stale = `${svc.instance}/${randomUUID()}/${Date.now() - 60_000}`;
     const res = await call(sock, svc.instance, "submit", {
       ticket: stale,
@@ -374,12 +538,11 @@ describe("local control (F33)", () => {
     expect((res.error as Record<string, unknown>).code).toBe("unknown");
   });
 
-  describe.runIf(socketBindable)("F34 socket-level hydra control", () => {
+  describe("F34 socket-level hydra control", () => {
   it("create --hydra on needs the app-wide switch and a saved pair", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     // Non-boolean hydra is a bad request.
     const bad = await call(sock, svc.instance, "create", {
       ticket: ticket(svc), workspace: "local", hydra: "yes",
@@ -413,8 +576,7 @@ describe("local control (F33)", () => {
   it("F34: --hydra on binds the saved pair; absent or off never inherits", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     // The UI's own defaults exist — external create must not touch them.
     engine.setSettings({
       hydraEnabled: true,
@@ -484,10 +646,9 @@ describe("local control (F33)", () => {
     const engine = new Engine(store, new MockProvider({ tickMs: 300 }), root, "t");
     const svc = new LocalControlService(engine, root, "dev");
     services.push(svc);
-    const sock = join(root, "control", "control.sock");
+    const sock = svc.endpoint;
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     const lead = engine.createThread(null, "lead");
     // A synthetic running head under the lead — no provider involved.
     const head = engine.createThread(null, "head");
@@ -592,8 +753,7 @@ describe("local control (F33)", () => {
   it("F34: failure kinds are stable across UI languages", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);
-    svc.refreshListening();
-    await wait(30);
+    await svc.refreshListening();
     // The wire carries constant codes — the main process never
     // localizes provider/control failures. Same calls under zh-Hans
     // must return the identical kinds as under English.

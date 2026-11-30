@@ -11,6 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/main/engine";
+import type { GitService } from "../src/main/gitService";
 import { MockProvider } from "../src/main/mockProvider";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import { Store } from "../src/main/store";
@@ -53,6 +54,55 @@ function rig(tickMs = 1) {
   const leadDir = tmp("tivano-lead-");
   const { project } = engine.openUserDirectory(leadDir);
   return { engine, paths, projectId: project.id, dataRoot };
+}
+
+type WorktreeSlice = Pick<
+  GitService,
+  | "worktreeCheck"
+  | "worktreeAdd"
+  | "worktreeRemove"
+  | "branches"
+  | "switchBranch"
+  | "createBranch"
+  | "renameBranch"
+  | "hydraCapture"
+  | "hydraCopyAdd"
+  | "hydraEndTree"
+  | "hydraLand"
+  | "hydraCopyRemove"
+  | "hydraReviewDiff"
+  | "autoWorktreeEligibility"
+>;
+
+/** Worktree seam double: enough of GitService for the engine's isolated-head
+ *  path, without depending on direct Git availability on the host. */
+function hydraWorktreeDouble(dataRoot: string): WorktreeSlice {
+  const fail = { kind: "unavailable" as const, reason: "unused in this suite" };
+  return {
+    worktreeCheck: async (_p, name) => ({ kind: "ok" as const, name }),
+    worktreeAdd: async () => fail,
+    worktreeRemove: async () => fail,
+    branches: async () => fail,
+    switchBranch: async () => fail,
+    createBranch: async () => fail,
+    renameBranch: async () => fail,
+    autoWorktreeEligibility: async () => "unavailable",
+    hydraCapture: async () => ({
+      kind: "captured" as const,
+      tree: "0".repeat(40),
+      commit: "1".repeat(40),
+    }),
+    hydraCopyAdd: async (projectId, slug) => {
+      const parent = join(dataRoot, "worktrees", projectId);
+      mkdirSync(parent, { recursive: true });
+      const dir = mkdtempSync(join(parent, `head-${slug}-`));
+      return { kind: "created" as const, directory: realpathSync(dir), branch: "" };
+    },
+    hydraEndTree: async () => fail,
+    hydraLand: async () => fail,
+    hydraCopyRemove: async () => fail,
+    hydraReviewDiff: async () => fail,
+  };
 }
 
 const heads = (engine: Engine, leadId: string) =>
@@ -143,10 +193,11 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     expect(head.hydraHead!.summary).toContain("is a system folder");
   });
 
-  it("a leading ~ expands to the home folder before routing", async () => {
+  it("a leading ~ expands to the home folder before routing and preserves typed ref in display", async () => {
     const { engine } = rig();
     // The expanded route must behave exactly like spelling the home
-    // folder out — an unexpanded ~ would fail "no project named".
+    // folder out — an unexpanded ~ would fail "no project named", and
+    // the refusal notice must display what the lead typed ("~").
     const lead = engine.createThread(null, "lead");
     engine.sendTurn(lead.id, "do it [mock:hydra-path]~");
     const lead2 = engine.createThread(null, "lead2");
@@ -157,11 +208,42 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     const twin = heads(engine, lead2.id)[0]!;
     await waitFor(() => head.hydraHead!.status !== "running");
     await waitFor(() => twin.hydraHead!.status !== "running");
+    expect(head.hydraHead!.status).toBe("failed");
     expect(head.hydraHead!.status).toBe(twin.hydraHead!.status);
+    expect(head.hydraHead!.summary).toContain("Hydra: ~ is a system folder");
+    expect(head.hydraHead!.summary).not.toContain(homedir());
+    expect(
+      notices(engine, lead.id).some((n) => n.includes("Hydra: ~ is a system folder")),
+    ).toBe(true);
     expect(head.hydraHead!.summary).not.toContain("no project named");
     expect(head.hydraHead!.targetCheckout).toBe(
       twin.hydraHead!.targetCheckout,
     );
+
+    // Missing parent under ~ also preserves the typed ~/... reference.
+    const lead3 = engine.createThread(null, "lead3");
+    const typedMissing = "~/tivano-missing-parent-test/kid";
+    engine.sendTurn(lead3.id, `do it [mock:hydra-path]${typedMissing}`);
+    await waitFor(() => heads(engine, lead3.id).length === 1);
+    const head3 = heads(engine, lead3.id)[0]!;
+    await waitFor(() => head3.hydraHead!.status !== "running");
+    expect(head3.hydraHead!.status).toBe("failed");
+    expect(head3.hydraHead!.summary).toContain(`Hydra: ${typedMissing} is not a folder`);
+    expect(head3.hydraHead!.summary).not.toContain(homedir());
+  });
+
+  it("a positive tilde-rooted route under the home folder expands and routes", async () => {
+    const { engine } = rig();
+    const folder = mkdtempSync(join(homedir(), "tivano-tilde-route-"));
+    roots.push(folder);
+    const leaf = folder.replace(/\\/g, "/").split("/").pop()!;
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, `do it [mock:hydra-path]~/${leaf}`);
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    await waitFor(() => head.hydraHead!.status !== "running");
+    expect(head.hydraHead!.status).toBe("completed");
+    expect(head.hydraHead!.targetCheckout).toBe(realpathSync(folder));
   });
 
   it("a quoted path with a space routes whole", async () => {
@@ -206,15 +288,14 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     expect(existsSync("PhysicalDrive0")).toBe(false);
   });
 
-  it("a missing leaf under a junction into a protected root is refused", async () => {
+  it("a missing leaf under a junction into a protected root is refused", async (ctx) => {
     const { engine, dataRoot } = rig();
     const base = tmp("tivano-junction-");
     const junction = join(base, "junc");
     try {
       symlinkSync(dataRoot, junction, "junction");
     } catch {
-      // Host cannot make junctions — nothing to prove here.
-      return;
+      ctx.skip("host cannot create junctions");
     }
     const leaf = join(junction, "newleaf");
     const lead = engine.createThread(null, "lead");
@@ -321,6 +402,28 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     expect(head.projectId).toBe(bound!.id);
   });
 
+  it("a routed Git head uses an isolated copy when worktrees are attached", async () => {
+    const { engine, dataRoot } = rig();
+    engine.attachWorktrees(hydraWorktreeDouble(dataRoot));
+    engine.setSettings({ hydraIsolateHeads: true });
+    const repo = join(tmp("tivano-routed-copy-"), "repo");
+    const sub = join(repo, "sub");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+    mkdirSync(sub, { recursive: true });
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, `do it [mock:hydra-path]${sub}`);
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    await waitFor(() => head.worktreeDir !== undefined);
+    await waitFor(() => head.hydraHead!.status !== "running");
+    expect(head.hydraHead!.status).toBe("completed");
+    expect(head.hydraHead!.isNonGitCheckout).toBe(false);
+    expect(head.hydraHead!.baseTree).toBe("0".repeat(40));
+    expect(head.hydraHead!.landingCheckout).toBe(realpathSync(repo));
+    expect(head.worktreeDir!.replace(/\\/g, "/")).toContain("/worktrees/");
+  });
+
   it("a routed folder whose repo top is protected is still refused", async () => {
     const { engine, dataRoot } = rig();
     // The named folder sits inside the exempt task-workspaces tree, but
@@ -366,5 +469,92 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
       "D:\\repo",
     );
     expect(gitPrompt).not.toContain("not a Git repository");
+  });
+
+  it.skipIf(process.platform !== "win32")("different-case path route to an existing non-Git project preserves its grant and available status", async () => {
+    const { engine, paths } = rig();
+    const folder = join(tmp("tivano-case-"), "MixedCaseFolder");
+    mkdirSync(folder, { recursive: true });
+    const { project } = engine.openUserDirectory(folder);
+    const storedDir = project.directory!;
+    const flipped = storedDir.replace(/[A-Za-z]/g, (c) =>
+      c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase(),
+    );
+    expect(flipped).not.toBe(storedDir);
+
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, `do it [mock:hydra-path]${flipped}`);
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    await waitFor(() => head.hydraHead!.status !== "running");
+
+    expect(head.hydraHead!.status).toBe("completed");
+    expect(head.projectId).toBe(project.id);
+    expect(head.hydraHead!.targetCheckout).toBe(storedDir);
+    expect(paths.lookup(project.id)?.directory).toBe(storedDir);
+    const updated = engine.snapshot().projects.find((p) => p.id === project.id)!;
+    expect(updated.directoryStatus).toBe("available");
+    expect(engine.threadDirectory(head.id)).toBe(storedDir);
+    // No duplicate sidebar project was created.
+    expect(engine.snapshot().projects.filter((p) => p.id === project.id)).toHaveLength(1);
+    expect(engine.snapshot().projects).toHaveLength(2);
+  });
+
+  it.skipIf(process.platform !== "win32")("different-case subfolder route to an existing Git project preserves grant and availability", async () => {
+    const { engine, paths } = rig();
+    const repo = join(tmp("tivano-case-repo-"), "CaseRepo");
+    const sub = join(repo, "SubDir");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+    mkdirSync(sub, { recursive: true });
+    const { project } = engine.openUserDirectory(repo);
+    const storedDir = project.directory!;
+    const flippedSub = sub.replace(/[A-Za-z]/g, (c) =>
+      c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase(),
+    );
+
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, `do it [mock:hydra-path]${flippedSub}`);
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    await waitFor(() => head.hydraHead!.status !== "running");
+
+    expect(head.hydraHead!.status).toBe("completed");
+    expect(head.hydraHead!.isNonGitCheckout).toBe(false);
+    expect(head.projectId).toBe(project.id);
+    expect(head.hydraHead!.targetCheckout).toBe(storedDir);
+    expect(paths.lookup(project.id)?.directory).toBe(storedDir);
+    expect(
+      engine.snapshot().projects.find((p) => p.id === project.id)?.directoryStatus,
+    ).toBe("available");
+    expect(engine.threadDirectory(head.id)).toBe(storedDir);
+  });
+
+  it.skipIf(process.platform !== "win32")("re-attaching a listed project whose grant was lost preserves stored directory case", async () => {
+    const { engine, paths } = rig();
+    const folder = join(tmp("tivano-reattach-"), "StoredCase");
+    mkdirSync(folder, { recursive: true });
+    const { project } = engine.openUserDirectory(folder);
+    const storedDir = project.directory!;
+    paths.revoke(project.id);
+    expect(
+      engine.snapshot().projects.find((p) => p.id === project.id)?.directoryStatus,
+    ).toBe("unavailable");
+
+    const flipped = storedDir.replace(/[A-Za-z]/g, (c) =>
+      c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase(),
+    );
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, `do it [mock:hydra-path]${flipped}`);
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    await waitFor(() => head.hydraHead!.status !== "running");
+
+    expect(head.hydraHead!.status).toBe("completed");
+    expect(head.projectId).toBe(project.id);
+    expect(paths.lookup(project.id)?.directory).toBe(storedDir);
+    expect(
+      engine.snapshot().projects.find((p) => p.id === project.id)?.directoryStatus,
+    ).toBe("available");
   });
 });

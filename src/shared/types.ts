@@ -23,39 +23,114 @@ export const SCHEMA_VERSION = 1;
  *  renderer localizes it for display; stored content stays stable. */
 export const INTERRUPTED_MARKER = "[interrupted by restart — not resumed]";
 
-/** F26: the full frozen AppTheme catalog (raw case values, allCases order). */
+/** P2-51: the 12 named v3.0.0 accent families (AppTheme.swift raw case values, allCases order). */
 export const THEME_IDS = [
-  "breeze",
-  "breezeLight",
-  "breezeDark",
   "system",
+  "breeze",
+  "everforest",
+  "matrix",
+  "nord",
+  "github",
+  "nightOwl",
+  "catppuccin",
+  "rosePine",
+  "monokai",
+  "claude",
+  "ayu",
+] as const;
+export type ThemeId = (typeof THEME_IDS)[number];
+
+/** P2-51: appearance mode (AppearanceMode.swift), paired with the 12 named accent colors. */
+export const APPEARANCE_MODES = ["system", "light", "dark"] as const;
+export type AppearanceMode = (typeof APPEARANCE_MODES)[number];
+
+/** P2-47: v3.0.0 Weather window mode (AppSettings.swift WeatherWindowMode). */
+export const WEATHER_WINDOW_MODES = ["porthole", "full", "off"] as const;
+export type WeatherWindowMode = (typeof WEATHER_WINDOW_MODES)[number];
+
+const LEGACY_THEME_MAP: Record<string, ThemeId> = {
+  breezeLight: "breeze",
+  breezeDark: "breeze",
+  light: "system",
+  dark: "system",
+  catppuccinMocha: "catppuccin",
+  catppuccinLatte: "catppuccin",
+  dracula: "catppuccin",
+  codex: "catppuccin",
+  tokyoNight: "nightOwl",
+  kanagawa: "nightOwl",
+  cursor: "nord",
+  oneDark: "github",
+  githubDark: "github",
+  githubLight: "github",
+  solarized: "github",
+  solarizedDark: "github",
+  solarizedLight: "github",
+  claudeLight: "claude",
+  gruvbox: "claude",
+  gruvboxLight: "claude",
+  creation: "claude",
+};
+
+const LEGACY_LIGHT_THEMES = new Set([
+  "breezeLight",
   "light",
+  "catppuccinLatte",
+  "gruvboxLight",
+  "solarizedLight",
+  "githubLight",
+  "claudeLight",
+]);
+
+const LEGACY_DARK_THEMES = new Set([
+  "breezeDark",
   "dark",
   "catppuccinMocha",
-  "catppuccinLatte",
   "dracula",
   "tokyoNight",
   "nord",
   "gruvbox",
-  "gruvboxLight",
   "oneDark",
   "everforest",
   "kanagawa",
   "rosePine",
   "solarizedDark",
-  "solarizedLight",
   "githubDark",
-  "githubLight",
   "ayu",
   "nightOwl",
   "monokai",
   "claude",
-  "claudeLight",
   "codex",
   "cursor",
   "matrix",
-] as const;
-export type ThemeId = (typeof THEME_IDS)[number];
+]);
+
+/** Map current and retired v2.x theme ids onto the 12 v3.0.0 accent families. */
+export function migrateLegacyTheme(raw: string): ThemeId | null {
+  if ((THEME_IDS as readonly string[]).includes(raw)) return raw as ThemeId;
+  return LEGACY_THEME_MAP[raw] ?? null;
+}
+
+/** Return the fixed appearance a retired v2.x theme implied, or null for follow-OS / unknown. */
+export function legacyAppearanceOfTheme(raw: string): AppearanceMode | null {
+  if (LEGACY_LIGHT_THEMES.has(raw)) return "light";
+  if (LEGACY_DARK_THEMES.has(raw)) return "dark";
+  return null;
+}
+
+/** P2-51: normalize an OS accent color string (Electron `systemPreferences.getAccentColor()`
+ *  8-char RGBA hex like `"0078d4ff"`, or 6-char RGB hex) into a 6-char uppercase RGB hex,
+ *  returning null when absent, malformed, or fully transparent (`alpha === "00"`). */
+export function normalizeOsAccentHex(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toUpperCase();
+  if (/^[0-9a-fA-F]{8}$/.test(trimmed)) {
+    if (trimmed.slice(6, 8) === "00") return null;
+    return trimmed.slice(0, 6).toUpperCase();
+  }
+  return null;
+}
 export const LANGUAGE_IDS = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "fr"] as const;
 export type LanguageId = (typeof LANGUAGE_IDS)[number];
 
@@ -68,8 +143,12 @@ export const LANGUAGE_LABELS: Record<LanguageId, string> = {
   fr: "Français",
 };
 
+export type TextGenerationChoice = "automatic" | "codex" | "off";
+
 export interface Settings {
   theme: ThemeId;
+  /** P2-51: light / dark / match-system appearance mode (absent = "system"). */
+  appearanceMode?: AppearanceMode;
   language: LanguageId;
   /** Mock-scope "always allow" grants, keyed by synthetic action kind. */
   alwaysAllow: string[];
@@ -125,9 +204,11 @@ export interface Settings {
    */
   showsWorkingCard?: boolean;
   /**
-   * F26: frozen showsSkylight (default true) — the sidebar's weather hero.
-   * Absent on old stores = on.
+   * P2-47: v3.0.0 Weather window mode (default "porthole").
+   * Legacy showsSkylight is kept for pre-P2-47 stores and localControl bool alias.
    */
+  weatherWindowMode?: WeatherWindowMode;
+  lastWeatherWindowMode?: "porthole" | "full";
   showsSkylight?: boolean;
   /**
    * F33: receipt for the CLI command shim installed on request — the
@@ -155,13 +236,16 @@ export interface Settings {
    */
   taskSleepMode?: TaskSleepMode;
   /**
-   * F31: provider-generated thread titles. "automatic" uses the thread's
-   * own provider when the adapter supports it; "off" keeps the
-   * prompt-derived fallback. Claude/Codex-specific picks are deferred —
-   * they need a signed-in provider CLI, which this build does not have.
-   * Absent on old stores = automatic (frozen default).
+   * P2-18: background text generation (thread titles, commit messages,
+   * composer predictions). "automatic" selects `CODEX_AUTOMATIC_TEXT_MODEL`
+   * (or else the first `\bmini\b` catalog match by id/name) at low effort;
+   * "codex" uses the chosen textGenerationModelID / textGenerationEffort;
+   * "off" disables all background text generation. Absent on old stores =
+   * "automatic".
    */
-  textGeneration?: "automatic" | "off";
+  textGeneration?: TextGenerationChoice;
+  textGenerationModelID?: string;
+  textGenerationEffort?: string;
   /**
    * v2.2.34 Settings › Text generation › Thread titles. "once" names a
    * chat from its first turn and leaves it (today's behavior); "updated"
@@ -197,13 +281,15 @@ export interface Settings {
    */
   shortcuts?: Record<string, KeyChord | null>;
   /**
-   * F33: the frozen double gate — alpha master switch AND the separate
-   * local-control switch must both be on before the control socket
-   * listens (frozen `isExternalControlEnabled = alpha && external`).
-   * Absent on old stores = both off (secure default).
+   * P2-23: local control now follows `externalControlEnabled` alone (absent =
+   * off). `alphaEnabled` is retained for older stores and callers, and
+   * `controlLeftAlpha` marks that the one-time conjunction migration
+   * (`externalControlEnabled = alphaEnabled && externalControlEnabled`) has
+   * already run on load.
    */
   alphaEnabled?: boolean;
   externalControlEnabled?: boolean;
+  controlLeftAlpha?: boolean;
   /** P2-25: Remote MCP (outside Alpha, under Settings > Connections). */
   remoteMCPEnabled?: boolean;
   remoteMCPFullAccess?: boolean;
@@ -249,6 +335,11 @@ export interface Settings {
   /** A head's panel shows its whole conversation instead of the progress
    *  bar (frozen default false). */
   hydraShowsHeadDetails?: boolean;
+  /** Floating panels open automatically when heads run (frozen
+   *  settings.hydraAutoOpensPanels, default true). Off keeps heads
+   *  running with a top-bar indicator + a working pill that opens the
+   *  panel on demand. */
+  hydraAutoOpensPanels?: boolean;
   /** Each head after the first gets a panel of its own (frozen default
    *  false — one panel lists every head). */
   hydraAutoPopsHeads?: boolean;
@@ -261,6 +352,10 @@ export interface Settings {
   hydraPairs?: HydraPair[];
   /** The pair the model picker last put a chat on. */
   lastHydraPairId?: string;
+  /** P2-03: the pair the picker last selected locally (kept for the Recent row). */
+  lastNewChatPairId?: string;
+  /** P2-03: the model the picker last selected locally. */
+  lastNewChatModel?: ModelPin;
   /** P1-36: the sub-agent mode new chats seed from (frozen picker
    *  default); absent = derived per chat. */
   subagentModeDefault?: SubagentMode;
@@ -470,6 +565,8 @@ export interface ToolNote {
   titleParams?: (string | number)[];
   /** Bounded output tail / change summary. */
   detail?: string;
+  /** Structured fileChange paths, workspace-relative when known. */
+  paths?: string[];
   state: "running" | "completed" | "failed" | "declined";
 }
 
@@ -634,6 +731,21 @@ export interface HydraJobSummary {
   isOpen: boolean;
   ending?: "completed" | "stopped" | "failed";
   merge?: "merged" | "nothing" | "failed" | "skipped";
+}
+
+/** P2-76 (frozen ChimeraCastingRow): one adaptive role waiting for model
+ *  assignment before its sub-agent starts. */
+export interface ChimeraCastingRow {
+  id: string;
+  role: string;
+  task: string;
+  prefill?: import("./chimera").ChimeraPick | undefined;
+}
+
+/** P2-76 (frozen ChimeraCasting): pending model-assignment batch on a lead. */
+export interface ChimeraCasting {
+  batchId: string;
+  rows: ChimeraCastingRow[];
 }
 
 export interface ChatThread {
@@ -801,6 +913,9 @@ export interface ChatThread {
   /** P1-38: this lead's independent-review cards, newest last (frozen
    *  job.reviewEngine/reviewFindings + verdict counts). */
   hydraReviews?: import("./hydraReview").HydraReview[];
+  /** P2-76 (frozen ChimeraCasting): adaptive sub-agent roles waiting for
+   *  model assignment before starting. Runtime-only; stripped on store flush. */
+  chimeraCasting?: ChimeraCasting | undefined;
   /**
    * F01: manual position inside the thread's affiliation (frozen
    * ChatThread.sortOrder, ascending). Absent = never reordered — the
@@ -1098,6 +1213,9 @@ export interface AppInfo {
   /** P2-55: release notes since the previous installed version, read from
    *  CHANGELOG.md in main for en + zh-Hans. */
   whatsNew?: WhatsNewInfo;
+  /** P2-51: current OS system accent color as 6-char uppercase RGB hex,
+   *  or null when unavailable on the host platform. */
+  systemAccentColor?: string | null;
 }
 
 /** Per-turn checkpoint record as the renderer may see it — ledger
@@ -1387,4 +1505,10 @@ export interface RemoteMcpStatus {
   failure: string | null;
   pendingApprovals: RemoteMcpApprovalRequest[];
   grants: RemoteMcpGrantView[];
+}
+
+export interface LocalControlStatus {
+  enabled: boolean;
+  listening: boolean;
+  failure: string | null;
 }
