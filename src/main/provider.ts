@@ -64,6 +64,13 @@ export interface ToolActivity {
   status: "started" | "completed" | "failed" | "declined";
   /** Bounded output tail / change summary (may grow between updates). */
   detail?: string | undefined;
+  /**
+   * Trusted structured paths declared by a fileChange edit, workspace-
+   * relative whenever the adapter can make them so. Persisted verbatim on
+   * the tool note so artifact collection never depends on checkpoint
+   * ledgers or reparses a localized row title.
+   */
+  paths?: readonly string[] | undefined;
 }
 
 /**

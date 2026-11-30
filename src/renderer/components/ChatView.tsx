@@ -1,16 +1,19 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
 
 import { createElement, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, Turn } from "../../shared/types";
+import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, ThreadBranchOrigin, Turn } from "../../shared/types";
+import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { INTERRUPTED_MARKER } from "../../shared/types";
 import { AttachChip } from "./AttachChip";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
 import { useT } from "../locale";
 import { translateError, translateNotice } from "../i18n";
 import {
+  invalidateMarkdownCache,
   prewarmMarkdown,
   renderMarkdown,
   StreamingMarkdownCoordinator,
@@ -21,6 +24,7 @@ import { visibleThreads } from "../../shared/threadOrder";
 import { api, callApi, clientStore } from "../client";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
+import { ChimeraCastingCard } from "./ChimeraCastingCard";
 import { CheckpointPreviewDialog } from "./CheckpointPreviewDialog";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { BranchMenu } from "./BranchMenu";
@@ -32,12 +36,14 @@ import { ScriptsDialog } from "./ScriptsDialog";
 import { Composer } from "./Composer";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { ThreadChangesTab } from "./ThreadChangesTab";
+import { ToolboxPanel } from "./ToolboxPanel";
 import { HydraBriefPill } from "./HydraBriefPill";
 import { HydraStaveBar } from "./HydraStaveBar";
 import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
 import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
 import { watchSelectionResidue } from "../selectionRepaint";
+import { auditAndHealTimeline } from "../replyPaintHeal";
 import { MessagePopover } from "./MessagePopover";
 import { NewThreadPrompt } from "./NewThreadPrompt";
 import { NoThreadView, WelcomeView } from "./WelcomeView";
@@ -270,6 +276,47 @@ function AutoPopPanels(props: {
   );
 }
 
+export type HydraPanelEvent =
+  | "toggle"
+  | "pill"
+  | "dismiss"
+  | "auto-open"
+  | "disable-auto-open"
+  | "thread-change";
+
+export interface HydraPanelState {
+  hidden: boolean;
+  focusSeq: number;
+}
+
+/**
+ * Computes the next sub-agent panel visibility and toggle-focus sequence.
+ * Any hide, dismiss, auto-open, or thread-switch clears `focusSeq` to 0 so
+ * remounting on a subsequent head spawn never replays a stale toggle focus
+ * and steals focus from the composer.
+ */
+export function nextHydraPanelState(
+  prev: HydraPanelState,
+  event: HydraPanelEvent,
+  autoOpensPanels: boolean,
+): HydraPanelState {
+  switch (event) {
+    case "toggle": {
+      const hidden = !prev.hidden;
+      return { hidden, focusSeq: hidden ? 0 : prev.focusSeq + 1 };
+    }
+    case "pill":
+      return { hidden: false, focusSeq: prev.focusSeq + 1 };
+    case "dismiss":
+    case "disable-auto-open":
+      return { hidden: true, focusSeq: 0 };
+    case "auto-open":
+      return { hidden: false, focusSeq: 0 };
+    case "thread-change":
+      return { hidden: !autoOpensPanels, focusSeq: 0 };
+  }
+}
+
 export function ChatView(props: {
   thread: ChatThread | null;
   /** F22: every thread — the Hydra panel resolves a lead's heads and a
@@ -332,9 +379,23 @@ export function ChatView(props: {
     else setLocalMoreOpen(next);
   };
   const moreRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const [moreAnchor, setMoreAnchor] = useState<AnchorRect | null>(null);
   const [msgMenu, setMsgMenu] = useState<MessagePopoverState | null>(null);
   const ckptGen = useRef(0);
   const threadId = thread?.id ?? null;
+  const { popRef: moreMenuRef, position: moreMenuPos } = useAnchoredPopover<HTMLDivElement>({
+    open: moreOpen && thread !== null,
+    targetKey: moreOpen ? "more-controls" : null,
+    initialAnchor: moreAnchor,
+    anchorRef: moreBtnRef,
+    estimatedSize: { width: 210, height: 200 },
+    preferredSide: "bottom",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 4,
+    layoutKey: `${threadId ?? ""}:${!!props.project}:${!!thread?.worktreeDir}`,
+  });
   // P1-26 (frozen TimelineWindow): the rendered tail — opens on firstPaint,
   // grows to initial a beat later, pages back while the reader scrolls up,
   // and collapses to initial when the live tail outgrows eagerLimit.
@@ -360,6 +421,69 @@ export function ChatView(props: {
     () => timelineSlice(timelineItems, timelineVisible),
     [timelineItems, timelineVisible],
   );
+  const mdLabels = useMemo<MarkdownLabels>(
+    () => ({
+      copy: t("Copy"),
+      copied: t("Copied"),
+      renderDelegation: delegationCard,
+    }),
+    [t],
+  );
+  const liveTurnId = thread?.turn?.id;
+  const foldedTurnMeta = useMemo(() => {
+    const map = new Map<
+      TurnGroup,
+      {
+        steps: Message[];
+        stepIds: Set<string>;
+        stateLabel: string;
+        stepCount: string;
+        staveStatus: "completed" | "failed" | "stopped";
+      }
+    >();
+    for (const item of windowedItems) {
+      if (item.kind !== "turn" || item.turnId === liveTurnId) continue;
+      const { steps, open } = partitionGroup(item);
+      if (steps.length === 0) continue;
+      const stepIds = new Set(steps.map((m) => m.id));
+      let status: Message["status"] | undefined;
+      for (let i = open.length - 1; i >= 0; i--) {
+        if (open[i]!.role === "assistant") {
+          status = open[i]!.status;
+          break;
+        }
+      }
+      const first = item.messages[0]!;
+      const last = item.messages[item.messages.length - 1]!;
+      const dur = formatDuration(first.ts, last.ts);
+      const stateLabel =
+        status === "error" ? t("Failed after %@", dur)
+        : status === "cancelled" || status === "denied" || status === "interrupted"
+          ? t("Stopped after %@", dur)
+          : t("Worked for %@", dur);
+      const stepCount =
+        steps.length === 1
+          ? t("1 step")
+          : t("%@ steps", String(steps.length));
+      const staveStatus =
+        status === "error" ? "failed"
+        : status === "cancelled" || status === "denied" || status === "interrupted" ? "stopped"
+        : "completed";
+      map.set(item, { steps, stepIds, stateLabel, stepCount, staveStatus });
+    }
+    return map;
+  }, [windowedItems, liveTurnId, t]);
+  const [healEpochs, setHealEpochs] = useState<Record<string, number>>({});
+  const healAttemptsRef = useRef(new Map<string, { sig: string; count: number }>());
+  const healScrollRef = useRef<{ scrollTop: number; wasAtBottom: boolean } | null>(null);
+  const healTimersRef = useRef<{
+    raf?: number | undefined;
+    watch1?: number | undefined;
+    watch2?: number | undefined;
+  }>({});
+  const appPaused = useAppPaused();
+  const wasPausedRef = useRef(appPaused);
+
   useEffect(() => {
     setCkpts([]);
     setPreviewTurn(null);
@@ -444,7 +568,7 @@ export function ChatView(props: {
   const heads = useMemo(
     () =>
       (props.threads ?? [])
-        .filter((x) => x.hydraHead?.leadId === threadId)
+        .filter((x) => x.hydraHead?.leadId === threadId && !x.isArchived)
         .slice()
         .sort((a, b) => a.hydraHead!.spawnedAt - b.hydraHead!.spawnedAt),
     [props.threads, threadId],
@@ -452,9 +576,13 @@ export function ChatView(props: {
   // Frozen ThreadRuntime init: isHydraPanelHidden = !hydraAutoOpensPanels
   // — under Off a fresh thread starts with the panel hidden (the working
   // pill shows instead); Single/Independent open it.
-  const [hydraPanelHidden, setHydraPanelHidden] = useState(
-    () => props.settings?.hydraAutoOpensPanels === false,
-  );
+  const [panelState, setPanelState] = useState<HydraPanelState>(() => ({
+    hidden: props.settings?.hydraAutoOpensPanels === false,
+    focusSeq: 0,
+  }));
+  const hydraPanelHidden = panelState.hidden;
+  const panelFocusSeq = panelState.focusSeq;
+  const hydraMarkBtnRef = useRef<HTMLButtonElement>(null);
   const headCount = useRef(0);
   // Frozen HelpersWorkingRow.hidden: this chat's children at work that
   // no visible panel shows — heads while THEIR panel is hidden (Off, or
@@ -514,7 +642,13 @@ export function ChatView(props: {
     return c;
   };
   useEffect(() => {
-    setHydraPanelHidden(props.settings?.hydraAutoOpensPanels === false);
+    setPanelState((s) =>
+      nextHydraPanelState(
+        s,
+        "thread-change",
+        props.settings?.hydraAutoOpensPanels !== false,
+      ),
+    );
     // Seed with THIS thread's count — resetting to 0 would count the
     // existing heads as "new" and reopen a panel the user dismissed
     // when switching between same-count threads (frozen parity: only
@@ -524,13 +658,17 @@ export function ChatView(props: {
     veilRef.current.clear();
     mdCoordRef.current.forEach((c) => c.dispose());
     mdCoordRef.current.clear();
+    healAttemptsRef.current.clear();
+    healScrollRef.current = null;
+    setHealEpochs({});
   }, [threadId]);
   // Frozen AppModel: turning the layout Off hides any open panel —
   // turning it On only allows future auto-opens, nothing re-opens on
   // the flip itself.
   useEffect(() => {
-    if (props.settings?.hydraAutoOpensPanels === false)
-      setHydraPanelHidden(true);
+    if (props.settings?.hydraAutoOpensPanels === false) {
+      setPanelState((s) => nextHydraPanelState(s, "disable-auto-open", false));
+    }
   }, [props.settings?.hydraAutoOpensPanels]);
   useEffect(() => {
     if (!moreOpen) return;
@@ -606,8 +744,9 @@ export function ChatView(props: {
   // Only a new head count may auto-open — the layout flip alone never
   // re-opens a dismissed panel (frozen ThreadRuntime parity).
   useEffect(() => {
-    if (heads.length > headCount.current && props.settings?.hydraAutoOpensPanels !== false)
-      setHydraPanelHidden(false);
+    if (heads.length > headCount.current && props.settings?.hydraAutoOpensPanels !== false) {
+      setPanelState((s) => nextHydraPanelState(s, "auto-open", true));
+    }
     headCount.current = heads.length;
   }, [heads.length]);
 
@@ -618,6 +757,199 @@ export function ChatView(props: {
   // the head stays reachable in the team panel.
   const [popHeld, setPopHeld] = useState<ReadonlySet<string>>(new Set());
   const popsOn = hydraPanelLayout(props.settings ?? {}) === "independent";
+
+  // P2-69 blank-reply watchdog & repaint healing: detect terminal assistant
+  // replies that remain blank or unpainted after sub-agent dispatch,
+  // Worked-for folds, or window/visibility restores, and heal them via
+  // composited repaint or bounded remount without losing scroll position.
+  const threadRef = useRef(thread);
+  const mdLabelsRef = useRef(mdLabels);
+  const tRef = useRef(t);
+  threadRef.current = thread;
+  mdLabelsRef.current = mdLabels;
+  tRef.current = t;
+
+  const foldedTurnKey = useMemo(
+    () => Array.from(foldedTurnMeta.keys()).map((g) => g.turnId).join(","),
+    [foldedTurnMeta],
+  );
+  let terminalAssistantsKey = "";
+  for (const item of windowedItems) {
+    if (item.kind === "lone") {
+      const m = item.message;
+      if (m.role === "assistant" && m.status !== "streaming") {
+        terminalAssistantsKey += `${m.id}:${m.status}:${m.content.length}|`;
+      }
+    } else {
+      for (const m of item.messages) {
+        if (m.role === "assistant" && m.status !== "streaming") {
+          terminalAssistantsKey += `${m.id}:${m.status}:${m.content.length}|`;
+        }
+      }
+    }
+  }
+  const headsLayoutKey = `${heads.length}:${heads.filter((h) => h.hydraHead?.status === "running").length}:${hydraPanelHidden ? 1 : 0}:${popsOn ? 1 : 0}`;
+
+  const runReplyHealRef = useRef<(repaintVisible: boolean) => void>(() => {});
+  runReplyHealRef.current = (repaintVisible: boolean) => {
+    const el = timelineRef.current;
+    if (!el) return;
+    const curThread = threadRef.current;
+    const curLabels = mdLabelsRef.current;
+    const tr = tRef.current;
+    auditAndHealTimeline(el, {
+      repaintVisible,
+      canHeal: (messageId, sourceLen, status) => {
+        const sig = `${status}:${sourceLen}`;
+        const prev = healAttemptsRef.current.get(messageId);
+        const count = prev && prev.sig === sig ? prev.count : 0;
+        return count < 2;
+      },
+      onHeal: (messageIds) => {
+        const dist = el.scrollHeight - el.clientHeight - el.scrollTop;
+        healScrollRef.current = {
+          scrollTop: el.scrollTop,
+          wasAtBottom: dist <= 2,
+        };
+        const articles = el.querySelectorAll<HTMLElement>(
+          "article.msg.assistant[data-mid]",
+        );
+        for (const id of messageIds) {
+          const msg = curThread?.messages.find((x) => x.id === id);
+          if (msg) {
+            const displaySource = msg.content.includes(INTERRUPTED_MARKER)
+              ? msg.content.replaceAll(
+                  `*${INTERRUPTED_MARKER}*`,
+                  `*[${tr("interrupted by restart — not resumed")}]*`,
+                )
+              : msg.content;
+            invalidateMarkdownCache(displaySource, curLabels);
+          }
+          let articleEl: HTMLElement | null = null;
+          for (let i = 0; i < articles.length; i++) {
+            if (articles[i]!.dataset.mid === id) {
+              articleEl = articles[i]!;
+              break;
+            }
+          }
+          const bodyEl = articleEl?.querySelector<HTMLElement>(".msg-body");
+          const sourceLen = Number(
+            bodyEl?.dataset?.mdSourceLen ?? String(msg?.content.trim().length ?? 0),
+          );
+          const status = articleEl?.dataset?.msgStatus ?? msg?.status ?? "";
+          const sig = `${status}:${sourceLen}`;
+          const prev = healAttemptsRef.current.get(id);
+          const nextCount = (prev && prev.sig === sig ? prev.count : 0) + 1;
+          healAttemptsRef.current.set(id, { sig, count: nextCount });
+        }
+        setHealEpochs((prev) => {
+          const next = { ...prev };
+          for (const id of messageIds) next[id] = (next[id] ?? 0) + 1;
+          return next;
+        });
+      },
+    });
+  };
+
+  const scheduleReplyHealRef = useRef<
+    (repaintVisible: boolean, armWatchdog: boolean) => void
+  >(() => {});
+  scheduleReplyHealRef.current = (repaintVisible: boolean, armWatchdog: boolean) => {
+    const tm = healTimersRef.current;
+    if (tm.raf !== undefined) window.cancelAnimationFrame(tm.raf);
+    tm.raf = window.requestAnimationFrame(() => {
+      tm.raf = undefined;
+      runReplyHealRef.current(repaintVisible);
+    });
+    if (armWatchdog) {
+      if (tm.watch1 !== undefined) window.clearTimeout(tm.watch1);
+      if (tm.watch2 !== undefined) window.clearTimeout(tm.watch2);
+      tm.watch1 = window.setTimeout(() => {
+        tm.watch1 = undefined;
+        runReplyHealRef.current(false);
+      }, 300);
+      tm.watch2 = window.setTimeout(() => {
+        tm.watch2 = undefined;
+        runReplyHealRef.current(false);
+      }, 900);
+    }
+  };
+
+  useLayoutEffect(() => {
+    const saved = healScrollRef.current;
+    const el = timelineRef.current;
+    if (!saved || !el) return;
+    healScrollRef.current = null;
+    if (saved.wasAtBottom) {
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    } else {
+      el.scrollTop = saved.scrollTop;
+    }
+    auditAndHealTimeline(el, { repaintVisible: true });
+  }, [healEpochs]);
+
+  useEffect(() => {
+    if (!threadId) return;
+    scheduleReplyHealRef.current(true, true);
+  }, [threadId, terminalAssistantsKey, headsLayoutKey, foldedTurnKey, timelineVisible]);
+
+  useEffect(() => {
+    const wasPaused = wasPausedRef.current;
+    wasPausedRef.current = appPaused;
+    if (wasPaused && !appPaused && threadId) {
+      scheduleReplyHealRef.current(true, true);
+    }
+  }, [appPaused, threadId]);
+
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    let lastW = el.clientWidth;
+    let lastH = el.clientHeight;
+    const onToggle = () => scheduleReplyHealRef.current(true, true);
+    const onFocus = () => scheduleReplyHealRef.current(true, true);
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden") {
+        scheduleReplyHealRef.current(true, true);
+      }
+    };
+    el.addEventListener("toggle", onToggle, true);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            const w = el.clientWidth;
+            const h = el.clientHeight;
+            if (w <= 0 || h <= 0) return;
+            if (w !== lastW || h !== lastH) {
+              lastW = w;
+              lastH = h;
+              scheduleReplyHealRef.current(true, true);
+            }
+          });
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("toggle", onToggle, true);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      ro?.disconnect();
+      const tm = healTimersRef.current;
+      if (tm.raf !== undefined) {
+        window.cancelAnimationFrame(tm.raf);
+        tm.raf = undefined;
+      }
+      if (tm.watch1 !== undefined) {
+        window.clearTimeout(tm.watch1);
+        tm.watch1 = undefined;
+      }
+      if (tm.watch2 !== undefined) {
+        window.clearTimeout(tm.watch2);
+        tm.watch2 = undefined;
+      }
+    };
+  }, [thread != null, threadId]);
 
   if (!thread) {
     const isFirstLaunch =
@@ -725,9 +1057,19 @@ export function ChatView(props: {
           <HydraMark
             thread={thread}
             heads={heads}
+            settings={props.settings}
+            buttonRef={hydraMarkBtnRef}
             readOnly={props.readOnly === true}
             panelHidden={hydraPanelHidden}
-            onTogglePanel={() => setHydraPanelHidden((h) => !h)}
+            onTogglePanel={() =>
+              setPanelState((s) =>
+                nextHydraPanelState(
+                  s,
+                  "toggle",
+                  props.settings?.hydraAutoOpensPanels !== false,
+                ),
+              )
+            }
             {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})}
           />
           {offTopHelper && (
@@ -782,6 +1124,7 @@ export function ChatView(props: {
           <ThreadChangesTab threadId={thread.id} toggleSeq={props.changesToggleSeq} />
           <div className="openin more-controls" ref={moreRef}>
             <button
+              ref={moreBtnRef}
               type="button"
               className={`head-action more-controls-btn${moreOpen ? " active" : ""}`}
               aria-haspopup="menu"
@@ -789,12 +1132,23 @@ export function ChatView(props: {
               aria-label={t("More controls")}
               title={t("More controls")}
               disabled={props.readOnly === true}
-              onClick={() => setMoreOpen((o) => !o)}
+              onClick={(e) => {
+                if (!moreOpen) {
+                  setMoreAnchor(rectToAnchor(e.currentTarget.getBoundingClientRect()));
+                }
+                setMoreOpen((o) => !o);
+              }}
             >
               ⋯
             </button>
             {moreOpen && (
-              <div className="openin-menu more-controls-menu" role="menu" aria-label={t("More controls")}>
+              <div
+                ref={moreMenuRef}
+                className="openin-menu more-controls-menu"
+                role="menu"
+                aria-label={t("More controls")}
+                style={anchoredPopoverStyle(moreMenuPos)}
+              >
                 <button
                   type="button"
                   role="menuitem"
@@ -838,6 +1192,11 @@ export function ChatView(props: {
               </div>
             )}
           </div>
+          <ToolboxPanel
+            threadId={thread.id}
+            refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}
+            readOnly={props.readOnly === true}
+          />
         </div>
       </header>
       {thread && props.threads && (!hydraPanelHidden || !!thread.hydraHead) && (
@@ -845,12 +1204,22 @@ export function ChatView(props: {
           thread={thread}
           threads={props.threads}
           readOnly={props.readOnly === true}
+          focusSeq={panelFocusSeq}
           onDismiss={() => {
             // Frozen dismissHydraHeads: dismissing the team panel releases
             // every automatic-pop hold, so the held heads pop again when
             // the team panel returns.
             setPopHeld(new Set());
-            setHydraPanelHidden(true);
+            setPanelState((s) =>
+              nextHydraPanelState(
+                s,
+                "dismiss",
+                props.settings?.hydraAutoOpensPanels !== false,
+              ),
+            );
+            requestAnimationFrame(() =>
+              hydraMarkBtnRef.current?.focus({ preventScroll: true }),
+            );
           }}
         />
       )}
@@ -907,7 +1276,7 @@ export function ChatView(props: {
           setTimelineVisible((v) => timelinePagedBack(v));
         }}
       >
-        {thread.messages.length === 0 && (
+        {thread.messages.length === 0 && !thread.branchOrigin && (
           <NewThreadPrompt
             thread={thread}
             project={props.project ?? null}
@@ -996,11 +1365,7 @@ export function ChatView(props: {
                   )}
                 </summary>
                 <div className="plan-body">
-                  {mdFor(m, m.content, {
-                    copy: t("Copy"),
-                    copied: t("Copied"),
-                    renderDelegation: delegationCard,
-                  }, veilFor(m))}
+                  {mdFor(m, m.content, mdLabels, veilFor(m))}
                 </div>
               </details>
             );
@@ -1051,6 +1416,7 @@ export function ChatView(props: {
           // to reply on replies or rewind rows on user prompts.
           const openMsgMenu = (e: React.MouseEvent) => {
             if (m.role !== "assistant" && m.role !== "user") return;
+            if (m.hydraBrief === true || m.hydraHeads !== undefined) return;
             const el = e.target as HTMLElement;
             if (el.closest("a[data-md-link]")) return;
             e.preventDefault();
@@ -1060,12 +1426,18 @@ export function ChatView(props: {
               sel && !sel.isCollapsed && article && article.contains(sel.anchorNode)
                 ? sel.toString()
                 : null;
+            const canBranch =
+              m.turnId !== undefined &&
+              props.readOnly !== true &&
+              turn?.status !== "running" &&
+              turn?.status !== "waiting-approval";
             setMsgMenu({
               text: m.content,
               selection: selection === "" ? null : selection,
               role: m.role,
               threadId: thread.id,
               messageId: m.id,
+              canBranch,
               // F09: rewind rows only show for messages that belong to
               // a turn (system notes in this list carry no turnId).
               ...(m.turnId !== undefined ? { turnId: m.turnId } : {}),
@@ -1074,10 +1446,21 @@ export function ChatView(props: {
             });
           };
           const peeled = m.role === "user" ? peelQuotes(m.content) : null;
+          const displaySource =
+            m.role === "assistant"
+              ? m.content.includes(INTERRUPTED_MARKER)
+                ? m.content.replaceAll(
+                    `*${INTERRUPTED_MARKER}*`,
+                    `*[${t("interrupted by restart — not resumed")}]*`,
+                  )
+                : m.content
+              : "";
+          const healEpoch = healEpochs[m.id] ?? 0;
           return (
             <article
               key={m.id}
               data-mid={m.id}
+              {...(m.role === "assistant" ? { "data-msg-status": m.status } : {})}
               className={`msg ${m.role} ${m.status}`}
               onContextMenu={openMsgMenu}
             >
@@ -1085,20 +1468,13 @@ export function ChatView(props: {
                 <MsgCopyButton text={m.content} />
               )}
               {m.role === "assistant" ? (
-                <div className="msg-body">
-                  {mdFor(
-                    m,
-                    m.content.replaceAll(
-                      `*${INTERRUPTED_MARKER}*`,
-                      `*[${t("interrupted by restart — not resumed")}]*`,
-                    ),
-                    {
-                      copy: t("Copy"),
-                      copied: t("Copied"),
-                      renderDelegation: delegationCard,
-                    },
-                    veilFor(m),
-                  )}
+                <div
+                  key={healEpoch > 0 ? `body-h${healEpoch}` : "body"}
+                  className="msg-body"
+                  data-md-source-len={String(displaySource.trim().length)}
+                  {...(healEpoch > 0 ? { "data-heal-epoch": String(healEpoch) } : {})}
+                >
+                  {mdFor(m, displaySource, mdLabels, veilFor(m))}
                 </div>
               ) : m.hydraBrief === true ? (
                 // Frozen HydraBriefRow: the lead's brief arrives on the
@@ -1192,26 +1568,10 @@ export function ChatView(props: {
           // page in on scroll-back (frozen TimelineWindow). The windowed
           // slice comes from the memoized items above.
           const renderTurnSteps = (g: TurnGroup): React.ReactNode => {
-            const { steps, open } = partitionGroup(g);
-            if (g.turnId === turn?.id || steps.length === 0)
+            const meta = foldedTurnMeta.get(g);
+            if (!meta)
               return g.messages.map(renderMessage);
-            const stepIds = new Set(steps.map((m) => m.id));
-            const lastAssistant = [...open]
-              .reverse()
-              .find((m) => m.role === "assistant");
-            const first = g.messages[0]!;
-            const last = g.messages[g.messages.length - 1]!;
-            const dur = formatDuration(first.ts, last.ts);
-            const status = lastAssistant?.status;
-            const stateLabel =
-              status === "error" ? t("Failed after %@", dur)
-              : status === "cancelled" || status === "denied" || status === "interrupted"
-                ? t("Stopped after %@", dur)
-                : t("Worked for %@", dur);
-            const stepCount =
-              steps.length === 1
-                ? t("1 step")
-                : t("%@ steps", String(steps.length));
+            const { steps, stepIds, stateLabel, stepCount, staveStatus } = meta;
             const fold = (
               <details
                 key={`fold-${g.turnId}`}
@@ -1225,11 +1585,7 @@ export function ChatView(props: {
                     <HydraStaveBar
                       messages={g.messages}
                       tint="var(--accent)"
-                      status={
-                        status === "error" ? "failed"
-                        : status === "cancelled" || status === "denied" || status === "interrupted" ? "stopped"
-                        : "completed"
-                      }
+                      status={staveStatus}
                     />
                   </span>
                 </summary>
@@ -1250,9 +1606,40 @@ export function ChatView(props: {
             }
             return out;
           };
-          return windowedItems.map((item: TimelineItem) =>
-            item.kind === "lone" ? renderMessage(item.message) : renderTurnSteps(item),
-          );
+          // P1-44: the provenance row sits under the copied history, or at the
+          // top when empty or rewound past the copied anchor.
+          const origin = thread.branchOrigin;
+          const originRow = origin ? (
+            <BranchOriginRow
+              key="branch-origin"
+              origin={origin}
+              sourceExists={(props.threads ?? []).some((x) => x.id === origin.sourceThreadId)}
+            />
+          ) : null;
+          const anchor = origin?.lastCopiedMessageId;
+          let placedOrigin = false;
+          const rows = windowedItems.flatMap((item: TimelineItem) => {
+            const row =
+              item.kind === "lone" ? renderMessage(item.message) : renderTurnSteps(item);
+            const anchored =
+              originRow !== null &&
+              anchor !== undefined &&
+              (item.kind === "lone"
+                ? item.message.id === anchor
+                : item.messages.some((m) => m.id === anchor));
+            if (anchored && row !== null) {
+              placedOrigin = true;
+              return [row, originRow];
+            }
+            return [row];
+          });
+          const anchorInHiddenWindow =
+            anchor !== undefined &&
+            windowedHidden > 0 &&
+            thread.messages.some((m) => m.id === anchor);
+          return originRow && !placedOrigin && !anchorInHiddenWindow
+            ? [originRow, ...rows]
+            : rows;
         })()}
         {/* F03: frozen WorkingIndicator — the live working line at the
             timeline's tail while the turn runs. showsWorkingCard picks
@@ -1268,6 +1655,14 @@ export function ChatView(props: {
         )}
         {turn?.approval && <ApprovalCard threadId={thread.id} approval={turn.approval} />}
         {turn?.question && <QuestionCard threadId={thread.id} question={turn.question} />}
+        {thread.chimeraCasting && thread.chimeraCasting.rows.length > 0 && (
+          <ChimeraCastingCard
+            threadId={thread.id}
+            casting={thread.chimeraCasting}
+            mode={props.mode}
+            readOnly={props.readOnly}
+          />
+        )}
         {props.limitResumeAt !== undefined && (
           <LimitWaitRow threadId={thread.id} resumeAt={props.limitResumeAt} />
         )}
@@ -1300,8 +1695,15 @@ export function ChatView(props: {
                 className="hydra-working-pill"
                 title={t("Show the panel")}
                 onClick={() => {
-                  if (first.hydraHead) setHydraPanelHidden(false);
-                  else
+                  if (first.hydraHead) {
+                    setPanelState((s) =>
+                      nextHydraPanelState(
+                        s,
+                        "pill",
+                        props.settings?.hydraAutoOpensPanels !== false,
+                      ),
+                    );
+                  } else
                     void callApi("threads:show-helper", { id: first.id }).catch(
                       () => {},
                     );
@@ -1373,5 +1775,34 @@ export function ChatView(props: {
         />
       )}
     </main>
+  );
+}
+
+/** P1-44 provenance line under a branch's copied history (v3.0.26
+ *  ThreadTimeline branch divider): opens the original chat while it
+ *  still exists. */
+function BranchOriginRow(props: { origin: ThreadBranchOrigin; sourceExists: boolean }) {
+  const t = useT();
+  return (
+    <div className="branch-origin-row" role="note">
+      <span className="branch-origin-line" aria-hidden="true" />
+      <span className="branch-origin-label">
+        {t("Branched from %@", props.origin.sourceTitle)}
+      </span>
+      {props.sourceExists && (
+        <button
+          type="button"
+          className="branch-origin-open"
+          onClick={() =>
+            void callApi("threads:select", { id: props.origin.sourceThreadId }).catch(
+              () => {},
+            )
+          }
+        >
+          {t("Open original chat")}
+        </button>
+      )}
+      <span className="branch-origin-line" aria-hidden="true" />
+    </div>
   );
 }

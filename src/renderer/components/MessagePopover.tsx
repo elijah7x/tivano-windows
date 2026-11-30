@@ -6,7 +6,8 @@
 // selection, or "Copy all" copying the whole message as Markdown (code
 // blocks keep their own copy button). Assistant replies also carry Add
 // to reply; user prompts carry the F09 rewind rows ("Edit from here" /
-// "Rewind to this turn", file changes kept).
+// "Rewind to this turn", file changes kept). Both carry P1-44 Branch
+// from here.
 //
 // Transient like the frozen NSPopover(.transient): outside mousedown,
 // Escape and scroll all close it; the rows take no focus. Action rows
@@ -14,8 +15,9 @@
 // before the menu closes; the rewind row needs a second click.
 
 import { useEffect, useRef, useState } from "react";
+import type { AttachmentRef } from "../../shared/types";
 import { useT } from "../locale";
-import { api, clientStore, tryCall } from "../client";
+import { api, callApi, clientStore, tryCall } from "../client";
 
 /** Port of v3.0.0 `MessageText.markdown`: returns the markdown source
  *  without Hydra delegation fences (which render as cards), trimmed. */
@@ -52,6 +54,8 @@ export interface MessagePopoverState {
   /** F09: message id + owning turn — present when the rewind rows show. */
   messageId: string;
   turnId?: string | undefined;
+  /** P1-44: false when the thread is busy/read-only (defaults true). */
+  canBranch?: boolean;
   /** Viewport point the menu's top-left anchors at (the pointer). */
   x: number;
   y: number;
@@ -211,6 +215,46 @@ export function MessagePopover(props: {
           <span className="suggest-name">
             {confirmed === "rewind" ? confirmLabel : t("Rewind to this turn")}
           </span>
+        </button>
+      )}
+      {state.turnId !== undefined && state.canBranch !== false && (
+        <button
+          role="menuitem"
+          className="suggest-row msg-row"
+          onMouseDown={(e) => e.preventDefault()}
+          disabled={confirmed !== null}
+          onClick={() => {
+            // P1-44: a reply keeps everything through it; a prompt keeps
+            // what came before and returns to the new chat's composer.
+            const point = state.role === "assistant" ? "through" : "before";
+            onClose();
+            void callApi("threads:branch", {
+              threadId: state.threadId,
+              turnId: state.turnId,
+              point,
+            })
+              .then((r) => {
+                const made = r as {
+                  id: string;
+                  draft?: string;
+                  draftAttachments?: AttachmentRef[];
+                };
+                if (
+                  made.draft !== undefined ||
+                  (made.draftAttachments && made.draftAttachments.length > 0)
+                ) {
+                  clientStore.restoreBranchDraft(
+                    made.id,
+                    made.draft ?? "",
+                    made.draftAttachments,
+                  );
+                }
+              })
+              .catch(() => {});
+          }}
+        >
+          <span className="dl-icon" aria-hidden="true">⑂</span>
+          <span className="suggest-name">{t("Branch from here")}</span>
         </button>
       )}
     </div>

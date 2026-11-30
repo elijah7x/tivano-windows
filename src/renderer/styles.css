@@ -538,6 +538,21 @@ button.primary:hover {
   background: var(--warning);
 }
 
+.dot.question {
+  background: #80718f;
+}
+
+.attention-group {
+  margin-bottom: 4px;
+}
+
+.sidebar-section-header {
+  padding: 6px 8px 2px;
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 600;
+  color: var(--text-2);
+}
+
 .dot.error,
 .dot.denied {
   background: var(--danger);
@@ -591,6 +606,8 @@ button.primary:hover {
 .row-menu {
   position: fixed;
   min-width: 190px;
+  box-sizing: border-box;
+  overflow-y: auto;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -600,9 +617,6 @@ button.primary:hover {
   gap: 1px;
   z-index: 60;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
-}
-.row-menu.align-end {
-  transform: translateX(-100%);
 }
 .row-menu [role="menuitem"] {
   text-align: left;
@@ -616,6 +630,68 @@ button.primary:hover {
 }
 .row-menu [role="menuitem"]:hover:not(:disabled) { background: var(--surface-3); }
 .row-menu [role="menuitem"].danger { color: var(--danger); }
+
+/* P2-78 Remove-this-project confirmation popover anchored beside the selected project row. */
+.group-row .icon-btn.active {
+  background: var(--hover);
+  color: var(--text);
+}
+.proj-delete-pop {
+  position: fixed;
+  width: 280px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  z-index: 65;
+  overflow-y: auto;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+}
+.proj-delete-title {
+  padding: 6px 8px 3px;
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 600;
+  color: var(--text-2);
+}
+.proj-delete-note {
+  padding: 5px 8px;
+  font-size: calc(12.5px + var(--fs-ui-off));
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.proj-delete-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 5px 8px;
+}
+.proj-delete-btn {
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(12.5px + var(--fs-ui-off));
+  cursor: pointer;
+}
+.proj-delete-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+.proj-delete-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.proj-delete-btn.danger {
+  color: var(--danger);
+}
+.proj-delete-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 
 .sidebar-foot {
   border-top: 1px solid var(--border);
@@ -854,6 +930,8 @@ button.primary:hover {
   right: 0;
   left: auto;
   min-width: 196px;
+  box-sizing: border-box;
+  overflow-y: auto;
 }
 
 .badge {
@@ -1232,6 +1310,52 @@ button.primary:hover {
 
 .approval.question .qother {
   margin-top: 6px;
+}
+
+.approval.casting .casting-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.approval.casting .casting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.approval.casting .casting-row.skipped {
+  opacity: 0.55;
+}
+
+.approval.casting .casting-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.approval.casting .casting-role {
+  font-weight: 600;
+  font-size: calc(12.5px + var(--fs-content-off));
+}
+
+.approval.casting .casting-task {
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-content-off));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.approval.casting .casting-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 
 /* composer */
@@ -1953,6 +2077,8 @@ select.runtime-mode:disabled {
   left: 0;
   width: 390px;
   max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  overflow-y: auto;
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -2746,6 +2872,23 @@ select.runtime-mode:disabled {
   font-size: calc(12.5px + var(--fs-ui-off));
   font-weight: 500;
   line-height: 1;
+}
+
+/* The theme picker, appearance picker, shortcut chord and full-width
+   model-group action keep their own shapes, but use the same 28px regular
+   control height. */
+.settings-modal .theme-btn,
+.settings-modal .appearance-btn,
+.settings-modal .shortcut-chord,
+.settings-modal .shortcut-recording,
+.settings-modal .ml-newgroup-rail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .settings-modal .fs-step {
@@ -3664,6 +3807,32 @@ select.runtime-mode:disabled {
 .limit-wait button:hover { background: var(--surface-2); }
 
 /* P1-35 failed/stopped-turn Continue row (frozen Continue affordance). */
+/* P1-44 branch provenance — a hairline divider under copied history. */
+.branch-origin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: calc(12px + var(--fs-ui-off));
+  color: var(--text-2);
+}
+.branch-origin-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.branch-origin-open {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+.branch-origin-open:hover {
+  background: none;
+  text-decoration: underline;
+}
 .continue-row {
   margin-top: 8px;
   display: flex;
@@ -4023,7 +4192,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .wt-input.invalid { border-color: var(--danger, #e5534b); }
 .script-check { display: flex; align-items: center; gap: 6px; font-size: calc(12px + var(--fs-ui-off)); color: var(--muted, #9a9aa0); cursor: pointer; }
 
-/* F13 commit flow (frozen GitActionsMenu + CommitSheet); F15 OpenInMenu
+/* F13 commit flow (frozen GitActionsMenu + CommitSheet); F15 Open-in menu items
    shares the same chrome with its own class names. */
 .git-actions, .openin { position: relative; }
 .git-menu-btn, .openin-btn {
@@ -4991,14 +5160,20 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .ml-provider { color: var(--accent); font-size: 10px; width: 16px; text-align: center; }
 .ml-name { color: var(--text); font-size: calc(13px + var(--fs-ui-off)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-summary { margin-left: auto; color: var(--text-2); font-size: calc(11px + var(--fs-ui-off)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ml-tune, .ml-remove, .ml-add {
+/* Dense Models-row icon actions intentionally stay square rather than
+   becoming pills; their explicit compact size is the same 24px secondary
+   control size used elsewhere in Settings. */
+.ml-tune, .ml-remove, .ml-add, .ml-icobtn {
   flex: none;
   border: 0;
   background: transparent;
   color: var(--text-2);
   font-size: 13px;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
   border-radius: 6px;
   cursor: pointer;
 }
@@ -5020,7 +5195,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .ml-group-head:hover .ml-group-actions { opacity: 1; }
 .ml-icobtn {
   border: 0; background: transparent; color: var(--text-2);
-  width: 22px; height: 22px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  border-radius: 6px; cursor: pointer; font-size: 12px;
 }
 .ml-icobtn:hover { background: var(--hover); color: var(--text); }
 .ml-rename {
@@ -5045,7 +5220,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   user-select: none;
 }
 /* Frozen EffortSliderCard. */
-.effort-pop { min-width: 260px; max-width: 330px; gap: 2px; }
+.effort-pop { min-width: 260px; max-width: 330px; gap: 2px; box-sizing: border-box; overflow-y: auto; }
 .effort-title { padding: 6px 10px; font-weight: 600; font-size: calc(13px + var(--fs-ui-off)); }
 .effort-pop .msg-row.chosen { color: var(--accent); }
 .effort-fast {
@@ -5340,6 +5515,8 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   flex: none;
 }
 .hydra-panel { align-items: flex-start; position: relative; }
+.hydra-panel:focus { outline: none; }
+.hydra-panel:focus-visible { outline: 2px solid var(--accent, #4c8dff); outline-offset: -2px; }
 .hydra-panel ul {
   display: flex;
   flex-wrap: wrap;
@@ -5456,6 +5633,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   border-radius: 50%;
   border: 1px solid var(--line);
   background: var(--card, #1c2230);
+  color: var(--text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5464,6 +5642,8 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 }
 .hydra-mark:hover { background: var(--hover); }
 .hydra-mark.off .hydra-mark-dots { opacity: 0.35; }
+.chimera-mark { display: inline-flex; align-items: center; justify-content: center; color: var(--text); }
+.chimera-mark-icon { display: block; }
 .hydra-mark-dots { display: inline-flex; }
 .hydra-mark-dots .hydra-dot { width: 6px; height: 6px; margin-left: -2px; }
 .hydra-mark-dots .hydra-dot:first-child { margin-left: 0; }
@@ -6637,4 +6817,146 @@ html[data-paused="1"] .welcome-strip-chev {
   font-size: calc(11.5px + var(--fs-ui-off));
   color: var(--text-2);
   line-height: 1.4;
+}
+
+/* P1-41 Toolbox: fixed-size floating outputs panel anchored under the top
+   bar; it overlays the chat so the timeline never shifts. */
+.toolbox {
+  position: relative;
+  display: flex;
+}
+.toolbox-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(540px, calc(100vw - 24px));
+  height: min(490px, calc(100vh - 80px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  z-index: 40;
+  overflow: hidden;
+}
+.toolbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 600;
+}
+.toolbox-outputs {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.toolbox-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+}
+.toolbox-filter {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  padding: 2px 10px;
+  font-size: calc(12px + var(--fs-ui-off));
+  cursor: pointer;
+}
+.toolbox-filter.on {
+  background: var(--accent-soft, rgba(127, 127, 127, 0.18));
+  font-weight: 600;
+}
+.toolbox-count {
+  opacity: 0.6;
+}
+.toolbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 8px;
+  overflow: auto;
+  flex: 1;
+}
+.toolbox-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+}
+.toolbox-row:hover {
+  background: rgba(127, 127, 127, 0.1);
+}
+.toolbox-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.toolbox-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.toolbox-name,
+.toolbox-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.toolbox-sub {
+  font-size: calc(11px + var(--fs-ui-off));
+  opacity: 0.65;
+}
+.toolbox-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  opacity: 0.75;
+}
+.toolbox-error {
+  margin: 0 12px 6px;
+  font-size: calc(12px + var(--fs-ui-off));
+  color: var(--danger, #d64545);
+}
+
+/* P2-73: distinct full-access (exclamationmark.shield) and review (checkmark.seal) icons */
+.runtime-mode-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.status-icon {
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.hydra-review-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-modal .choice {
+  gap: 6px;
 }

@@ -71,7 +71,7 @@ import {
 import {
   type McpServerConfig,
 } from "../shared/mcp";
-import { resolveCodexMcpServers } from "./mcpService";
+import { resolveCodexMcpServers, resolveCodexMcpServersAsync } from "./mcpService";
 import type {
   AdapterDisposeResult,
   ChildCleanupResult,
@@ -360,10 +360,16 @@ function unwrapShell(command: string): string {
   return trimmed;
 }
 
-/** Frozen ToolTitles.relativePath. */
+/** Frozen ToolTitles.relativePath, adapted for Windows separators/case. */
 function relativePath(path: string, root: string): string {
-  const normalizedRoot = root.endsWith("/") ? root : root + "/";
-  return path.startsWith(normalizedRoot) ? path.slice(normalizedRoot.length) : path;
+  const p = path.replaceAll("\\", "/");
+  const r = root.replaceAll("\\", "/");
+  const normalizedRoot = r.endsWith("/") ? r : r + "/";
+  const windowsDrive = /^[A-Za-z]:\//.test(normalizedRoot);
+  const matches = windowsDrive
+    ? p.toLowerCase().startsWith(normalizedRoot.toLowerCase())
+    : p.startsWith(normalizedRoot);
+  return matches ? p.slice(normalizedRoot.length) : path;
 }
 
 /** Frozen ToolTitles.diffStats — unified-diff +/- line counts. */
@@ -395,6 +401,7 @@ interface ToolCallShape {
   titleKey?: string | undefined;
   titleParams?: (string | number)[] | undefined;
   detail?: string | undefined;
+  paths?: string[] | undefined;
 }
 
 /** Frozen CodexSession.toolCall(from:) — maps every supported item type
@@ -415,8 +422,10 @@ function toolCall(item: Record<string, unknown>, workspaceDir: string): ToolCall
     }
     case "fileChange": {
       const paths = extractChangePaths(item.changes);
-      if (paths.length === 1) return { kind: "edit", title: relativePath(paths[0]!, workspaceDir) };
-      return { kind: "edit", titleKey: "Edit %@ files", titleParams: [paths.length] };
+      const notePaths = paths.slice(0, 64).map((p) => relativePath(p, workspaceDir));
+      if (paths.length === 1)
+        return { kind: "edit", title: relativePath(paths[0]!, workspaceDir), paths: notePaths };
+      return { kind: "edit", titleKey: "Edit %@ files", titleParams: [paths.length], paths: notePaths };
     }
     case "mcpToolCall": {
       const server = s(item.server) ?? "MCP";
@@ -664,7 +673,7 @@ class CodexSession {
   ): Promise<unknown> {
     const servers = this.provider.mcpServersForThread();
     const { mcpServers: mcp, skipped } = servers?.length
-      ? this.provider.resolveMcpServersForThread(servers)
+      ? await this.provider.resolveMcpServersForThreadAsync(servers)
       : { mcpServers: undefined, skipped: [] };
     if (skipped.length > 0) {
       const note = `MCP servers skipped for this session because their command was not found on PATH: ${skipped.join(", ")}`;
@@ -2370,6 +2379,7 @@ class CodexSession {
               titleKey: call.titleKey,
               titleParams: call.titleParams,
               detail: call.detail ? bounded(call.detail, this.limits.toolOutputTailBytes) : undefined,
+              paths: call.paths,
               status: "started",
             });
             return;
@@ -2643,6 +2653,7 @@ class CodexSession {
               detail: update.detail
                 ? bounded(update.detail, this.limits.toolOutputTailBytes)
                 : undefined,
+              paths: call.paths,
             });
             this.toolTails.delete(id);
             return;
@@ -3039,6 +3050,13 @@ export class CodexAppServerProvider implements ProviderAdapter {
     return this.opts.resolveMcpServers
       ? this.opts.resolveMcpServers(servers)
       : resolveCodexMcpServers(servers);
+  }
+
+  async resolveMcpServersForThreadAsync(
+    servers: readonly McpServerConfig[],
+  ): Promise<{ mcpServers: Record<string, Record<string, unknown>> | undefined; skipped: string[] }> {
+    if (this.opts.resolveMcpServers) return this.opts.resolveMcpServers(servers);
+    return resolveCodexMcpServersAsync(servers);
   }
 
   buildSpec(workspaceDir: string, opts: CodexLaunchOptions = {}): SpawnSpec {

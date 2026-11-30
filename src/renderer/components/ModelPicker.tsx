@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Per-thread Codex model/effort picker (P2-56 / F17). The catalog is
 // provider-owned state fetched via models:list through the provider's
@@ -7,8 +7,17 @@
 // popover when user groups exist. Selections persist on the thread and
 // apply to the NEXT turn only; a running turn is never retargeted.
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import type { ChatThread, CodexModelCatalog, CodexModelOption } from "../../shared/types";
+import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import {
   pairCustomName,
   pairHeadsProvider,
@@ -38,24 +47,47 @@ import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { api, callApi, tryCall, clientStore } from "../client";
 
+/** Canonical effort key normalizing casing and Extra High aliases. */
+function canonicalEffortKey(effort: string): string {
+  const lower = effort.trim().toLowerCase();
+  if (
+    lower === "xhigh" ||
+    lower === "x-high" ||
+    lower === "extra-high" ||
+    lower === "extra_high" ||
+    lower === "extra high"
+  ) {
+    return "xhigh";
+  }
+  return lower;
+}
+
+const EFFORT_RANKS = new Map<string, number>([
+  ["none", 0],
+  ["minimal", 1],
+  ["low", 2],
+  ["medium", 3],
+  ["high", 4],
+  ["xhigh", 5],
+  ["max", 6],
+  ["ultra", 6],
+]);
+
 /** Frozen Provider.swift effortRank — low to high ordering whatever
  *  order the agent lists levels in; unknown levels keep their place. */
 function effortRank(effort: string): number | undefined {
-  return (
-    {
-      none: 0,
-      minimal: 1,
-      low: 2,
-      medium: 3,
-      high: 4,
-      xhigh: 5,
-      "extra-high": 5,
-      extra_high: 5,
-      "extra high": 5,
-      max: 6,
-      ultra: 6,
-    } as Record<string, number>
-  )[effort.toLowerCase()];
+  return EFFORT_RANKS.get(canonicalEffortKey(effort));
+}
+function findEffortIndex(
+  efforts: readonly string[],
+  candidate: string | undefined | null,
+): number {
+  if (!candidate) return -1;
+  const exact = efforts.indexOf(candidate);
+  if (exact >= 0) return exact;
+  const canonical = canonicalEffortKey(candidate);
+  if (canonical === "") return -1;
+  return efforts.findIndex((e) => canonicalEffortKey(e) === canonical);
 }
 function orderedEfforts(values: string[]): string[] {
   const ranked = values.map((v, i) => ({ i, v, r: effortRank(v) }));
@@ -67,16 +99,14 @@ function orderedEfforts(values: string[]): string[] {
     .map((x) => x.v);
 }
 function effortTitle(effort: string): string {
-  const lower = effort.toLowerCase();
-  if (
-    lower === "xhigh" ||
-    lower === "extra-high" ||
-    lower === "extra_high" ||
-    lower === "extra high"
-  ) {
+  const canonical = canonicalEffortKey(effort);
+  if (canonical === "xhigh") {
     return "Extra High";
   }
-  if (effort === "") return "Default";
+  if (canonical === "") return "Default";
+  if (effortRank(canonical) !== undefined) {
+    return canonical.charAt(0).toUpperCase() + canonical.slice(1);
+  }
   return effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
@@ -111,12 +141,16 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const [selectedCategory, setSelectedCategory] = useState<PickerCategory | null>(null);
   const [activeLeftKey, setActiveLeftKey] = useState<string | null>(null);
   const [activeRightKey, setActiveRightKey] = useState<string | null>(null);
+  const [popTrigger, setPopTrigger] = useState<"model" | "effort">("model");
+  const [openAnchor, setOpenAnchor] = useState<AnchorRect | null>(null);
   const gen = useRef(0);
   const popRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const lastTriggerRef = useRef<"model" | "effort">("model");
-  const prevExpandedRef = useRef(modelsExpanded);
+  const prevOpenExpandedRef = useRef(
+    (props.initialOpen ?? false) &&
+      (props.initialModelsExpanded ?? ((props.initialOpen ?? false) ? true : false)),
+  );
   const searchRef = useRef<HTMLInputElement | null>(null);
   const leftColRef = useRef<HTMLDivElement | null>(null);
   const rightColRef = useRef<HTMLDivElement | null>(null);
@@ -136,7 +170,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   };
 
   const focusTrigger = () =>
-    (lastTriggerRef.current === "effort" ? effortTriggerRef.current : triggerRef.current)?.focus();
+    (popTrigger === "effort" ? effortTriggerRef.current : triggerRef.current)?.focus();
 
   // First fetch on mount/thread switch; the dropdown ALSO refreshes on
   // open so an unavailable or empty catalog can self-heal.
@@ -162,14 +196,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
     };
-  }, [popOpen]);
-
-  useEffect(() => {
-    if (popOpen && modelsExpanded && !prevExpandedRef.current) {
-      searchRef.current?.focus();
-    }
-    prevExpandedRef.current = modelsExpanded;
-  }, [popOpen, modelsExpanded]);
+  }, [popOpen, popTrigger]);
 
   const models: CodexModelOption[] =
     catalog?.state === "ready" ? catalog.models : EMPTY_MODELS;
@@ -246,6 +273,39 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   });
   const activeCategory =
     resolvePickerCategory(selectedCategory, partition, { hasPairs: showsPairs }) ?? initialCat;
+
+  const activeTriggerRef = popTrigger === "effort" ? effortTriggerRef : triggerRef;
+  const pickerEstimatedSize = useMemo(
+    () =>
+      !modelsExpanded
+        ? { width: 310, height: 140 }
+        : hasUserGroups
+          ? { width: 390, height: 400 }
+          : twoColumns
+            ? { width: 520, height: 420 }
+            : { width: 320, height: 400 },
+    [modelsExpanded, hasUserGroups, twoColumns],
+  );
+  const { popRef: dialogRef, position: dialogPos } = useAnchoredPopover<HTMLDivElement>({
+    open: popOpen,
+    targetKey: popOpen ? `${thread.id}:${popTrigger}` : null,
+    initialAnchor: openAnchor,
+    anchorRef: activeTriggerRef,
+    estimatedSize: pickerEstimatedSize,
+    preferredSide: "top",
+    align: "start",
+    constrainSideHeight: true,
+    gap: 6,
+    layoutKey: `${modelsExpanded}:${hasUserGroups}:${twoColumns}:${models.length}:${pairs.length}:${pickerQuery}:${pickerCategoryKey(activeCategory)}:${catalog?.state ?? "null"}`,
+  });
+
+  const isOpenExpanded = popOpen && modelsExpanded;
+  useLayoutEffect(() => {
+    if (isOpenExpanded && !prevOpenExpandedRef.current) {
+      searchRef.current?.focus({ preventScroll: true });
+    }
+    prevOpenExpandedRef.current = isOpenExpanded;
+  }, [isOpenExpanded]);
   const currentGroupMatch = partition.groups.find((g) =>
     g.items.some((i) => i.modelId === selected),
   );
@@ -280,7 +340,11 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     }
     const effortParts: string[] = [];
     if (pair.orchestratorEffort) effortParts.push(t(effortTitle(pair.orchestratorEffort)));
-    if (pair.workerEffort && pair.workerEffort !== pair.orchestratorEffort) {
+    if (
+      pair.workerEffort &&
+      (!pair.orchestratorEffort ||
+        canonicalEffortKey(pair.workerEffort) !== canonicalEffortKey(pair.orchestratorEffort))
+    ) {
       effortParts.push(t(effortTitle(pair.workerEffort)));
     }
     if (effortParts.length > 0) parts.push(effortParts.join(" / "));
@@ -297,17 +361,13 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const selectedModel = models.find((m) => m.id === selected);
   const efforts = orderedEfforts(selectedModel?.efforts ?? []);
   const selectedEffort = thread.codexEffort ?? "";
+  const selectedEffortIndex = findEffortIndex(efforts, selectedEffort);
+  const defaultEffortIndex = findEffortIndex(efforts, selectedModel?.defaultEffort);
   const resolvedIndex = (() => {
     if (efforts.length === 0) return -1;
-    if (selectedEffort !== "") {
-      const idx = efforts.indexOf(selectedEffort);
-      if (idx >= 0) return idx;
-    }
-    if (selectedModel?.defaultEffort) {
-      const idx = efforts.indexOf(selectedModel.defaultEffort);
-      if (idx >= 0) return idx;
-    }
-    const medIdx = efforts.indexOf("medium");
+    if (selectedEffortIndex >= 0) return selectedEffortIndex;
+    if (defaultEffortIndex >= 0) return defaultEffortIndex;
+    const medIdx = findEffortIndex(efforts, "medium");
     return medIdx >= 0 ? medIdx : 0;
   })();
   const resolvedEffort =
@@ -316,6 +376,8 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       : selectedEffort !== ""
         ? selectedEffort
         : "";
+  const selectEffortValue =
+    selectedEffortIndex >= 0 ? efforts[selectedEffortIndex]! : selectedEffort;
   const reasoningLabel =
     resolvedEffort !== ""
       ? t(effortTitle(resolvedEffort))
@@ -983,7 +1045,9 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         : t("Default (provider decides)");
 
   const openPopover = (expanded: boolean, source: "model" | "effort") => {
-    lastTriggerRef.current = source;
+    const triggerEl = source === "effort" ? effortTriggerRef.current : triggerRef.current;
+    setPopTrigger(source);
+    setOpenAnchor(triggerEl ? rectToAnchor(triggerEl.getBoundingClientRect()) : null);
     refresh();
     setPickerQuery("");
     setActiveLeftKey(null);
@@ -1084,6 +1148,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
 
         {popOpen && (
           <div
+            ref={dialogRef}
             className={`model-picker-pop${
               !modelsExpanded
                 ? " effort-only"
@@ -1093,6 +1158,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                     ? " two-col"
                     : " single-col"
             }`}
+            style={anchoredPopoverStyle(dialogPos)}
             role="dialog"
             aria-label={modelsExpanded ? popTriggerAria : t("Reasoning effort")}
             onKeyDown={onPopKeyDown}
@@ -1237,7 +1303,6 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                 placeholder={t("Search models")}
                 aria-label={t("Search models")}
                 value={pickerQuery}
-                autoFocus
                 onChange={(e) => setPickerQuery(e.target.value)}
               />
               {pickerQuery !== "" && (
@@ -1248,7 +1313,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                   title={t("Clear search")}
                   onClick={() => {
                     setPickerQuery("");
-                    searchRef.current?.focus();
+                    searchRef.current?.focus({ preventScroll: true });
                   }}
                 >
                   ×
@@ -1379,7 +1444,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         className="effort-select"
         aria-label={t("Effort")}
         title={t("Reasoning effort — applies to the next turn")}
-        value={selectedEffort}
+        value={selectEffortValue}
         disabled={!!props.readOnly || (efforts.length === 0 && selectedEffort === "")}
         onChange={(e) =>
           set(
@@ -1390,13 +1455,13 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         }
       >
         <option value="">{t("Default effort")}</option>
-        {selectedEffort !== "" && !efforts.includes(selectedEffort) && (
+        {selectedEffort !== "" && selectedEffortIndex < 0 && (
           <option value={selectedEffort}>{`${t(effortTitle(selectedEffort))} (${t("saved")})`}</option>
         )}
-        {efforts.map((e) => (
+        {efforts.map((e, idx) => (
           <option key={e} value={e}>
             {t(effortTitle(e))}
-            {selectedModel?.defaultEffort === e ? ` (${t("model default")})` : ""}
+            {idx === defaultEffortIndex ? ` (${t("model default")})` : ""}
           </option>
         ))}
       </select>

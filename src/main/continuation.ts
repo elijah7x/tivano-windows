@@ -68,6 +68,11 @@ export function captureContinuation(
       context: previous.context,
       isTruncated: previous.isTruncated,
       sent: false,
+      // The whole context is inherited preamble — future re-branches and
+      // rewind recaptures must chain it, or the forwarded origin is lost.
+      ...(previous.context.length > 0
+        ? { inheritedContext: previous.context, inheritedIsTruncated: previous.isTruncated }
+        : {}),
     };
   }
 
@@ -120,6 +125,12 @@ export function captureContinuation(
     context: parts.join("\n\n"),
     isTruncated: truncated,
     sent: false,
+    // The inherited portion is exactly the previous context — it predates
+    // this capture's own messages. Re-branches/rewinds chain only this part,
+    // so neither the forwarded preamble is lost nor copied turns duplicated.
+    ...(previous && previous.context.length > 0
+      ? { inheritedContext: previous.context, inheritedIsTruncated: previous.isTruncated }
+      : {}),
   };
 }
 

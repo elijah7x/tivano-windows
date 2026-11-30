@@ -1,4 +1,4 @@
-# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-25.
+﻿# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-25.
 # Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 # Usage: .\Start-DevinAutopilot.ps1 (-Kickoff | -Watch | -Register | -Unregister) [-Root <state root>] [-Workspace <repo checkout>] [-Repo <owner/name>] [-Label <label>] [-IdleMinutes <min>] [-ApprovalMinutes <min>] [-ApprovalRecoveryAttempts <n>] [-StalePrHours <h>] [-StalePrGateRuns <n>] [-AutoParkStale <0|1>] [-HydrogenLaneRoot <dir>] [-UserIdleSeconds <sec>] [-IntervalMinutes <min>] [-SessionIdleRotateMinutes <min>] [-SessionMaxMinutes <min>] [-StrayApps <names>] [-OrphanMinutes <min>] [-ReapOrphanedTestApps <0|1>] [-SyncSource <audit tool clone>] [-SyncTarget <pr-bot scripts dir>]
 # Launches and watches a single Devin Desktop autopilot chat following autopilot.md.
@@ -27,7 +27,15 @@ param(
   [ValidateRange(1, 10080)][int]$OrphanMinutes = 120,
   [ValidateSet(0, 1)][int]$ReapOrphanedTestApps = 1,
   [string]$SyncSource = 'C:\tivano\audit\tool',
-  [string]$SyncTarget = 'C:\tivano\pr-bot\tool\scripts'
+  [string]$SyncTarget = 'C:\tivano\pr-bot\tool\scripts',
+  [ValidateSet('desktop', 'cli')][string]$DevinMode = 'desktop',
+  [string]$DevinCliPath = '',
+  [ValidatePattern('^[A-Za-z0-9._-]+$')][string]$DevinModel = 'swe-2-1-max',
+  [ValidateRange(15, 480)][int]$CliMaxRunMinutes = 150,
+  [string]$CliMissionPath = '',
+  [int]$CloudWeeklyCap = 4,
+  [ValidateRange(15, 720)][int]$CloudMaxRunMinutes = 240,
+  [string]$CloudMissionPath = ''
 )
 
 Set-StrictMode -Version Latest
@@ -55,7 +63,7 @@ $script:DevinPath = $null
 $script:Redactions = @()
 $script:GuiTypesLoaded = $false
 $script:LastFreshSessionDeferred = $false
-$script:AutoMergeDailyCap = 40
+$script:AutoMergeDailyCap = 150
 $script:IdentifiedTaskPattern = 'Invoke-AutopilotGate|Invoke-PrReview|Invoke-GlmReview|package-windows|packaged-smoke'
 $script:AttributionLinePattern = '(?i)co-authored-by|generated (with|by) \[?devin|devin\.ai'
 
@@ -68,6 +76,26 @@ function Read-Text {
   param([string]$Path)
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
   return [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+}
+
+function Read-TextShared {
+  param([string]$Path)
+  if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+  try {
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+      $sr = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8, $true)
+      try {
+        return $sr.ReadToEnd()
+      } finally {
+        $sr.Dispose()
+      }
+    } finally {
+      $fs.Dispose()
+    }
+  } catch {
+    return $null
+  }
 }
 
 function Quote-Argument {
@@ -188,6 +216,15 @@ function Protect-PublicText {
 
 function Test-Stop {
   return ($null -ne $script:StopPath -and (Test-Path -LiteralPath $script:StopPath))
+}
+
+function Test-HydrogenPaused {
+  $hLane = $HydrogenLaneRoot
+  if ([string]::IsNullOrWhiteSpace($hLane)) {
+    if ([string]::IsNullOrWhiteSpace($script:WorkRoot)) { return $false }
+    $hLane = Join-Path $script:WorkRoot 'hydrogen'
+  }
+  return (Test-Path -LiteralPath (Join-Path $hLane 'STOP') -PathType Leaf)
 }
 
 # Raw-byte redirection: gh writes UTF-8, which PowerShell 5.1 would otherwise decode with the console code page.
@@ -952,12 +989,13 @@ function Get-AutopilotMessage {
   $soloState = Read-JsonFile $soloStatePath
   $soloPhase = ''
   if ($soloState) { $soloPhase = ([string](Get-JsonProp $soloState 'phase')).Trim().ToLowerInvariant() }
+  $hPausedNote = 'skip nyx/h- PRs and lane-hydrogen issues while Hydrogen is active (adopt them under C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock when C:\tivano\dev-loop\hydrogen\STOP exists)'
   if ($soloState -and (Test-Path -LiteralPath $soloPlan) -and $soloPhase -ne 'done') {
-    $message = 'Continue the mission: first re-read ' + $soloPlan + ' and ' + $script:PromptPath + ', then check open nyx/ PRs on GitHub, ' + $script:ProgressPath + ', and ' + $soloStatePath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Keep working through every phase, milestone, and polling cycle without waiting for a person. Do not end your turn with a checkpoint while work remains. With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
+    $message = 'Continue the mission: first re-read ' + $soloPlan + ' and ' + $script:PromptPath + ', then check open nyx/ PRs on GitHub, ' + $script:ProgressPath + ', and ' + $soloStatePath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Keep working through every phase, milestone, and polling cycle without waiting for a person. Do not end your turn with a checkpoint while work remains. Drain all actionable open nyx/(h-)?<n>-* PRs whose issue #<n> is open and labelled ' + $Label + ' without parked (' + $hPausedNote + '; treat gate-passed PRs with nyx/audit success, pending, absent, or arbitration pending as waiting) before starting any new issue; label a new issue lane-devin when you start it.'
   } elseif ($Nudge) {
-    $message = 'Continue the autopilot task: first re-read ' + $script:PromptPath + ', then check open nyx/ PRs on GitHub and ' + $script:ProgressPath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Keep going (queue, parked revisits, hands-on milestone, and 30-minute polling). With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
+    $message = 'Continue the autopilot task: first re-read ' + $script:PromptPath + ', then check open nyx/ PRs on GitHub and ' + $script:ProgressPath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Keep going (queue, parked revisits, hands-on milestone, and 30-minute polling). Drain all actionable open nyx/(h-)?<n>-* PRs whose issue #<n> is open and labelled ' + $Label + ' without parked (' + $hPausedNote + '; treat gate-passed PRs with nyx/audit success, pending, absent, or arbitration pending as waiting) before starting any new issue; label a new issue lane-devin when you start it.'
   } else {
-    $message = 'First re-read ' + $script:PromptPath + ' and carry it out exactly as written. Then check open nyx/ PRs on GitHub and ' + $script:ProgressPath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Any of your own open nyx/ PRs (not nyx/h-) whose current head has no passing gate needs Invoke-AutopilotGate.ps1 run on that head before any new issue starts. Work through the whole queue, parked revisits, hands-on milestone, and 30-minute polling loop without asking questions or waiting for a person. Re-read ' + $script:PromptPath + ' after every issue. Use these values wherever the file names its defaults: repository ' + $Repo + ', label ' + $Label + ', root folder ' + $script:WorkRoot + ' (progress.json and parked.json in its autopilot subfolder, STOP in its state subfolder). With 3 or more of Devin''s own open non-parked nyx/ PRs (branches not starting with nyx/h-), start no new issue: fix, gate and finish the open ones first. Skip issues labelled lane-hydrogen and nyx/h- PRs; label an issue lane-devin when you start it.'
+    $message = 'First re-read ' + $script:PromptPath + ' and carry it out exactly as written. Then check open nyx/ PRs on GitHub and ' + $script:ProgressPath + '. Never merge PRs yourself: the watchdog merges any PR whose gate passed and nyx/audit is success on the exact head. Work through the whole queue, parked revisits, hands-on milestone, and 30-minute polling loop without asking questions or waiting for a person. Re-read ' + $script:PromptPath + ' after every issue. Use these values wherever the file names its defaults: repository ' + $Repo + ', label ' + $Label + ', root folder ' + $script:WorkRoot + ' (progress.json and parked.json in its autopilot subfolder, STOP in its state subfolder). Drain all actionable open nyx/(h-)?<n>-* PRs whose issue #<n> is open and labelled ' + $Label + ' without parked (' + $hPausedNote + '; treat gate-passed PRs with nyx/audit success, pending, absent, or arbitration pending as waiting) before starting any new issue; label a new issue lane-devin when you start it.'
   }
   if ($FreshSession) {
     $message = $message + ' This is a fresh session started by the watchdog to keep Devin Desktop responsive. The previous session may have left uncommitted edits in ' + $script:WorkspacePath + ' on the current branch: inspect git status and git diff first, then finish or discard them deliberately.'
@@ -1295,10 +1333,15 @@ function Set-KickoffOutcome {
 
 function Get-DevinDesktopProcesses {
   # Select only Devin Desktop's own root processes; exclude the Devin CLI (bin\devin.exe) used by
-  # the PR reviewer and the audit arbiter, and exclude Electron child/helper processes.
-  return @(Get-CimInstance Win32_Process -Filter "Name='Devin.exe'" -ErrorAction SilentlyContinue | Where-Object {
+  # the PR reviewer, the audit arbiter and the cloud lane, and exclude Electron child/helper processes.
+  $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+  $cloudIds = Get-CloudProcessTreeIds $allProcs
+  return @($allProcs | Where-Object {
+    [string]$_.Name -ieq 'Devin.exe' -and
+    (-not $cloudIds.Contains([int]$_.ProcessId)) -and
     $_.ExecutablePath -and
     $_.ExecutablePath -notmatch '\\bin\\devin\.exe$' -and
+    [string]$_.CommandLine -notmatch '(?i)(?:^|\s)--cloud(?:\s|$)' -and
     [string]$_.CommandLine -notmatch '--type=' -and
     [string]$_.CommandLine -notmatch '--require='
   })
@@ -1306,16 +1349,21 @@ function Get-DevinDesktopProcesses {
 
 function Stop-DevinDesktop {
   # Stop only Devin Desktop's own process trees; the Devin CLI (bin\devin.exe) used by the
-  # PR reviewer and the audit arbiter must keep running.
+  # PR reviewer, the audit arbiter and the cloud lane must keep running.
+  $cloudIds = Get-CloudProcessTreeIds
   $procs = @(Get-DevinDesktopProcesses)
+  $stopped = 0
   foreach ($desk in $procs) {
-    $null = & taskkill.exe /T /F /PID ([int]$desk.ProcessId) 2>&1
+    $deskPid = [int]$desk.ProcessId
+    if ($deskPid -le 0 -or $cloudIds.Contains($deskPid)) { continue }
+    $null = & taskkill.exe /T /F /PID $deskPid 2>&1
+    $stopped++
   }
-  if ($procs.Count -gt 0) {
-    Write-Log ('stopped ' + $procs.Count + ' Devin Desktop process tree(s)')
+  if ($stopped -gt 0) {
+    Write-Log ('stopped ' + $stopped + ' Devin Desktop process tree(s)')
     Start-Sleep -Seconds 3
   }
-  return $procs.Count
+  return $stopped
 }
 
 function Stop-StrayApps {
@@ -1324,6 +1372,7 @@ function Stop-StrayApps {
   if ($strayNames.Count -eq 0) { return }
   $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
   if ($allProcs.Count -eq 0) { return }
+  $protectedIds = Get-ProtectedProcessIds $allProcs
   foreach ($rawName in $strayNames) {
     if ([string]::IsNullOrWhiteSpace([string]$rawName)) { continue }
     $baseName = ([string]$rawName).Trim()
@@ -1370,7 +1419,7 @@ function Stop-StrayApps {
       $wsBytes = 0.0
       foreach ($cp in $allProcs) {
         if (-not $treeIds.Contains([int]$cp.ProcessId)) { continue }
-        if ([string]$cp.CommandLine -match '(?i)C:\\tivano\\' -or [string]$cp.Name -ieq 'msedgewebview2.exe') {
+        if ($protectedIds.Contains([int]$cp.ProcessId) -or [string]$cp.CommandLine -match '(?i)C:\\tivano\\' -or [string]$cp.Name -ieq 'msedgewebview2.exe') {
           $protected = $true
           break
         }
@@ -1406,6 +1455,27 @@ function Get-ProtectedProcessIds {
     } else {
       break
     }
+  }
+  # Live headless Devin CLI and cloud runs (wrapper, devin.exe and everything under them) outlive
+  # the tick that started them; they must never be reaped as orphans or killed by stray cleanup.
+  $trackedRoots = New-Object Collections.Generic.List[int]
+  foreach ($r in @(Get-CliTrackedPids)) {
+    if ([int]$r -gt 0) { $null = $trackedRoots.Add([int]$r) }
+  }
+  foreach ($r in @(Get-CloudTrackedPids)) {
+    if ([int]$r -gt 0) { $null = $trackedRoots.Add([int]$r) }
+  }
+  if ($trackedRoots.Count -gt 0) {
+    $trackedSet = New-Object 'Collections.Generic.HashSet[int]'
+    foreach ($r in $trackedRoots.ToArray()) { if ($parentByPid.ContainsKey([int]$r)) { $null = $trackedSet.Add([int]$r) } }
+    $grew = $true
+    while ($grew) {
+      $grew = $false
+      foreach ($k in @($parentByPid.Keys)) {
+        if (-not $trackedSet.Contains([int]$k) -and $trackedSet.Contains([int]$parentByPid[$k])) { $null = $trackedSet.Add([int]$k); $grew = $true }
+      }
+    }
+    foreach ($id in $trackedSet) { $null = $protectedIds.Add([int]$id) }
   }
   return ,$protectedIds
 }
@@ -1457,8 +1527,18 @@ function Get-OrphanedLoopRoots {
     }
     if (-not $isTarget) { continue }
 
-    if ($cmd.IndexOf('C:\tivano', [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
-        $exe.IndexOf('C:\tivano', [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+    $inLoopPath = (
+      $cmd.IndexOf('C:\tivano', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+      $exe.IndexOf('C:\tivano', [StringComparison]::OrdinalIgnoreCase) -ge 0
+    )
+    if (-not $inLoopPath -and -not [string]::IsNullOrWhiteSpace($HydrogenLaneRoot)) {
+      $hRootClean = $HydrogenLaneRoot.TrimEnd('\')
+      $inLoopPath = (
+        $cmd.IndexOf($hRootClean, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+        $exe.IndexOf($hRootClean, [StringComparison]::OrdinalIgnoreCase) -ge 0
+      )
+    }
+    if (-not $inLoopPath) { continue }
     # An identified task (gate, reviews, packaging, smoke) keeps its busy protection even after its
     # launcher exits, so its tree is never treated as orphaned while it runs.
     if ($cmd -match $script:IdentifiedTaskPattern) { continue }
@@ -1960,8 +2040,8 @@ function Get-LatestPrGateSummary {
 
 function Get-TodayMergedNyxPrCount {
   $today = [DateTime]::Now.ToString('yyyy-MM-dd')
-  $sinceDate = [DateTime]::UtcNow.AddDays(-2).ToString('yyyy-MM-dd')
-  $res = Invoke-Gh ('pr list -R ' + $Repo + ' --state merged --search ' + (Quote-Argument ('merged:>=' + $sinceDate)) + ' --limit 100 --json number,headRefName,mergedAt')
+  $sinceUtc = ([DateTime]::Today).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+  $res = Invoke-Gh ('pr list -R ' + $Repo + ' --state merged --search ' + (Quote-Argument ('merged:>=' + $sinceUtc)) + ' --limit 500 --json number,headRefName,mergedAt')
   if ($res.exitCode -ne 0) {
     Write-Log ('auto-merge: gh pr list --state merged failed: ' + (ConvertTo-SingleLine (Get-ErrorSummary $res) 200))
     return $null
@@ -1981,6 +2061,7 @@ function Get-TodayMergedNyxPrCount {
   foreach ($item in $items) {
     $headRef = [string](Get-JsonProp $item 'headRefName')
     if (-not $headRef.StartsWith('nyx/', [StringComparison]::Ordinal)) { continue }
+    if ($headRef -like 'nyx/parity-sync-*') { continue }
     $mergedAt = [string](Get-JsonProp $item 'mergedAt')
     if ([string]::IsNullOrWhiteSpace($mergedAt)) { continue }
     $parsedDto = [DateTimeOffset]::MinValue
@@ -2322,31 +2403,181 @@ function Send-AutoParkTrackingComment {
   }
 }
 
+function Resolve-HydrogenProgressPath {
+  param(
+    [string]$HydrogenRoot,
+    [int]$IssueNumber,
+    [string]$Branch = ''
+  )
+  $legacyPath = Join-Path (Join-Path $HydrogenRoot 'state') 'progress-hydrogen.json'
+  $lockIssueNum = $IssueNumber
+  if ($lockIssueNum -le 0 -and -not [string]::IsNullOrWhiteSpace($Branch)) {
+    $bm = [regex]::Match($Branch, '^nyx/h-([0-9]+)-')
+    if ($bm.Success) {
+      try { $lockIssueNum = [int]$bm.Groups[1].Value } catch { $lockIssueNum = 0 }
+    }
+  }
+  if ($lockIssueNum -le 0) { return $legacyPath }
+
+  $lockPath = Join-Path (Join-Path $HydrogenRoot 'claims') ('issue-' + $lockIssueNum + '.lock')
+  if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
+    return $legacyPath
+  }
+  $lockRead = Read-JsonFileChecked $lockPath
+  if (-not $lockRead.ok -or $null -eq $lockRead.data) {
+    return $legacyPath
+  }
+  $laneId = ([string](Get-JsonProp $lockRead.data 'laneId')).Trim()
+  if ([string]::IsNullOrWhiteSpace($laneId) -or $laneId -cnotmatch '^[a-z0-9][a-z0-9_-]{0,15}$') {
+    return $legacyPath
+  }
+  return (Join-Path (Join-Path (Join-Path (Join-Path $HydrogenRoot 'lanes') $laneId) 'state') 'progress-hydrogen.json')
+}
+
 function Write-StalePrReport {
-  # Lists open nyx/ PRs that have been open for at least $StalePrHours hours and have used at least
-  # $StalePrGateRuns gate runs, in <autopilot>\stale-prs.json, and returns the list for
+  # Lists open nyx/ PRs whose head commit is at least $StalePrHours hours old and that have used
+  # at least $StalePrGateRuns gate runs, in <autopilot>\stale-prs.json, and returns the list for
   # Invoke-AutoParkStale; the report itself changes nothing.
   param($OpenPrs)
   $gateRoot = Join-Path $script:AutopilotDir 'gate'
+  $parkedPath = Join-Path $script:AutopilotDir 'parked.json'
+  $parkedEntries = @()
+  if (Test-Path -LiteralPath $parkedPath -PathType Leaf) {
+    $parkedRead = Read-JsonFileChecked $parkedPath
+    if ($parkedRead.ok -and $null -ne $parkedRead.data) {
+      $parkedEntries = @($parkedRead.data)
+    }
+  }
   $nowUtc = [DateTime]::UtcNow
   $stale = New-Object Collections.Generic.List[object]
+  $backfill = New-Object Collections.Generic.List[object]
   foreach ($pr in @($OpenPrs)) {
+    if ($null -eq $pr) { continue }
     $head = [string](Get-JsonProp $pr 'headRefName')
     if (-not $head.StartsWith('nyx/')) { continue }
+    if ($head -like 'nyx/parity-sync-*') { continue }
     $num = [int](Get-JsonProp $pr 'number')
-    $created = Parse-UtcTimestamp ([string](Get-JsonProp $pr 'createdAt'))
-    if ($null -eq $created) { continue }
-    $ageHours = ($nowUtc - $created).TotalHours
-    if ($ageHours -lt $StalePrHours) { continue }
     $runs = 0
     if (Test-Path -LiteralPath $gateRoot -PathType Container) {
       $runs = @(Get-ChildItem -LiteralPath $gateRoot -Directory -Filter ('pr-' + $num + '-*') -ErrorAction SilentlyContinue |
           Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'summary.json') -PathType Leaf }).Count
     }
     if ($runs -lt $StalePrGateRuns) { continue }
+    $headSha = ([string](Get-JsonProp $pr 'headRefOid')).Trim()
+    $skipParked = $false
+    $forceStale = $false
+    foreach ($pEntry in $parkedEntries) {
+      if ($null -eq $pEntry) { continue }
+      $pPr = 0
+      $rawPPr = Get-JsonProp $pEntry 'pr'
+      if ($null -ne $rawPPr) {
+        try { $pPr = [int]$rawPPr } catch { $pPr = 0 }
+      }
+      if ($pPr -le 0 -or $pPr -ne $num) { continue }
+      $pSha = ([string](Get-JsonProp $pEntry 'headSha')).Trim()
+      if ([string]::IsNullOrWhiteSpace($pSha) -and -not [string]::IsNullOrWhiteSpace($headSha)) {
+        # Entry written without a head (e.g. by Devin): record the current head as the parked head.
+        $null = $backfill.Add([pscustomobject]@{ pr = $num; headSha = $headSha })
+      }
+      if ([string]::IsNullOrWhiteSpace($pSha) -or
+          (-not [string]::IsNullOrWhiteSpace($headSha) -and $pSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase))) {
+        $skipParked = $true
+        break
+      }
+      # Reworked parked PR (new head): stale again once it has used $StalePrGateRuns gate runs since it was parked,
+      # whatever its commit age, so a PR that keeps getting pushed cannot be reworked forever.
+      $parkedAt = Parse-UtcTimestamp ([string](Get-JsonProp $pEntry 'parkedAtUtc'))
+      $reworkRuns = 0
+      foreach ($rd in @(Get-ChildItem -LiteralPath $gateRoot -Directory -Filter ('pr-' + $num + '-*') -ErrorAction SilentlyContinue)) {
+        $rs = Join-Path $rd.FullName 'summary.json'
+        if (-not (Test-Path -LiteralPath $rs -PathType Leaf)) { continue }
+        if ($null -ne $parkedAt) {
+          if ((Get-Item -LiteralPath $rs).LastWriteTimeUtc -gt $parkedAt) { $reworkRuns++ }
+        } else {
+          $rsRead = Read-JsonFileChecked $rs
+          if ($rsRead.ok -and $null -ne $rsRead.data) {
+            $rsSha = ([string](Get-JsonProp $rsRead.data 'headSha')).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($rsSha) -and -not $rsSha.Equals($pSha, [StringComparison]::OrdinalIgnoreCase)) { $reworkRuns++ }
+          }
+        }
+      }
+      if ($reworkRuns -ge $StalePrGateRuns) {
+        $latestGate = Get-LatestPrGateSummary -PrNumber $num
+        $latestPass = $false
+        if ($null -ne $latestGate -and $null -ne $latestGate.data) {
+          $lgVerdict = ([string](Get-JsonProp $latestGate.data 'verdict')).Trim().ToLowerInvariant()
+          $lgSha = ([string](Get-JsonProp $latestGate.data 'headSha')).Trim()
+          $latestPass = ($lgVerdict -eq 'pass' -and $lgSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase))
+        }
+        if (-not $latestPass) { $forceStale = $true }
+      }
+    }
+    if ($skipParked) { continue }
+    $lastCommit = $null
+    if (-not [string]::IsNullOrWhiteSpace($headSha)) {
+      $commitRes = Invoke-Gh ('api repos/' + $Repo + '/commits/' + $headSha)
+      if ($commitRes.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$commitRes.text)) {
+        try {
+          $commitObj = $commitRes.text | ConvertFrom-Json
+          $commitInner = Get-JsonProp $commitObj 'commit'
+          $committerObj = Get-JsonProp $commitInner 'committer'
+          $lastCommit = Parse-UtcTimestamp ([string](Get-JsonProp $committerObj 'date'))
+          if ($null -eq $lastCommit) {
+            $authorObj = Get-JsonProp $commitInner 'author'
+            $lastCommit = Parse-UtcTimestamp ([string](Get-JsonProp $authorObj 'date'))
+          }
+        } catch {
+          $lastCommit = $null
+        }
+      }
+    }
+    # Without the head commit date (lookup failed) make no stale decision this tick.
+    if ($null -eq $lastCommit -and -not $forceStale) { continue }
+    if ($null -eq $lastCommit) { $lastCommit = $nowUtc }
+    $ageHours = ($nowUtc - $lastCommit).TotalHours
+    if ($ageHours -lt $StalePrHours -and -not $forceStale) { continue }
     $lane = 'devin'
     if ($head.StartsWith('nyx/h-')) { $lane = 'hydrogen' }
-    $null = $stale.Add([ordered]@{ pr = $num; branch = $head; lane = $lane; ageHours = [Math]::Round($ageHours, 1); gateRuns = $runs })
+    $null = $stale.Add([ordered]@{
+      pr = $num
+      branch = $head
+      lane = $lane
+      ageHours = [Math]::Round($ageHours, 1)
+      gateRuns = $runs
+      lastCommitUtc = $lastCommit.ToString('o')
+    })
+  }
+  if ($backfill.Count -gt 0) {
+    try {
+      $bfRead = Read-JsonFileChecked $parkedPath
+      if ($bfRead.ok -and $null -ne $bfRead.data -and (($bfRead.data -is [Array]) -or ($bfRead.data -is [pscustomobject]))) {
+        $bfList = New-Object Collections.Generic.List[object]
+        $bfChanged = 0
+        foreach ($be in @($bfRead.data)) {
+          if ($null -eq $be) { continue }
+          $bePr = 0
+          try { $bePr = [int](Get-JsonProp $be 'pr') } catch { $bePr = 0 }
+          $beSha = ([string](Get-JsonProp $be 'headSha')).Trim()
+          if ($bePr -gt 0 -and [string]::IsNullOrWhiteSpace($beSha)) {
+            foreach ($bf in $backfill.ToArray()) {
+              if ($bf.pr -eq $bePr) {
+                Add-Member -InputObject $be -MemberType NoteProperty -Name 'headSha' -Value $bf.headSha -Force
+                Add-Member -InputObject $be -MemberType NoteProperty -Name 'parkedAtUtc' -Value $nowUtc.ToString('o') -Force
+                $bfChanged++
+                break
+              }
+            }
+          }
+          $null = $bfList.Add($be)
+        }
+        if ($bfChanged -gt 0 -and $bfList.Count -gt 0) {
+          Save-JsonAtomic -Path $parkedPath -Object ([object[]]$bfList.ToArray()) -Depth 6
+          Write-Log ('parked.json: recorded the parked head for ' + $bfChanged + ' entry(s)')
+        }
+      }
+    } catch {
+      Write-Log ('parked.json head backfill failed: ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+    }
   }
   $report = [ordered]@{ generatedUtc = $nowUtc.ToString('o'); thresholdHours = $StalePrHours; thresholdGateRuns = $StalePrGateRuns; prs = $stale.ToArray() }
   Write-Text (Join-Path $script:AutopilotDir 'stale-prs.json') ((ConvertTo-Json -InputObject $report -Depth 4) + "`n")
@@ -2380,7 +2611,7 @@ function Invoke-AutoParkStale {
   $parkedPath = Join-Path $script:AutopilotDir 'parked.json'
   $hLane = $HydrogenLaneRoot
   if ([string]::IsNullOrWhiteSpace($hLane)) { $hLane = Join-Path $script:WorkRoot 'hydrogen' }
-  $hydrogenProgressPath = Join-Path (Join-Path $hLane 'state') 'progress-hydrogen.json'
+  $hydrogenPaused = Test-HydrogenPaused
   $maxPerTick = 5
   $parkedThisTick = 0
 
@@ -2401,10 +2632,15 @@ function Invoke-AutoParkStale {
     }
     $branch = [string](Get-JsonProp $staleItem 'branch')
     if ($prNum -le 0 -or [string]::IsNullOrWhiteSpace($branch)) { continue }
+    if ($branch -like 'nyx/parity-sync-*') { continue }
 
     $isHydrogen = $branch.StartsWith('nyx/h-', [StringComparison]::Ordinal)
     $isDevin = $branch.StartsWith('nyx/', [StringComparison]::Ordinal) -and (-not $isHydrogen)
     if (-not $isDevin -and -not $isHydrogen) { continue }
+    if ($hydrogenPaused -and $isHydrogen) {
+      $isDevin = $true
+      $isHydrogen = $false
+    }
 
     $hoursInt = 0
     $rawHours = Get-JsonProp $staleItem 'ageHours'
@@ -2429,17 +2665,35 @@ function Invoke-AutoParkStale {
         $prLabels = @(Get-LabelNames (Get-JsonProp $prObj 'labels'))
       }
 
-      if ($isHydrogen) {
-        if ($prLabels -contains 'parked' -or $prLabels -contains 'audit-parked') { continue }
-      }
-
       $issueNum = Get-StalePrLinkedIssue -PrNumber $prNum -PrBody $prBody -Branch $branch
       if ($issueNum -le 0) {
         Write-Log ('auto-park PR #' + $prNum + ': skipped (no linked issue found)')
         continue
       }
 
-      $reason = 'long-running PR: open ' + $hoursInt + 'h with ' + $runsInt + ' gate runs; restart from main as a smaller change'
+      # A cloud handoff PR belongs to the lane named by its issue's lane label, not to its branch prefix.
+      # When Hydrogen is paused, route lane-hydrogen cloud PRs to Devin as well so SWE2 reworks them.
+      if ($branch -match '^nyx/[0-9]+-cloud-' -and (-not $hydrogenPaused)) {
+        $cloudLblRes = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json labels')
+        $cloudLabels = $null
+        if ($cloudLblRes.exitCode -eq 0) {
+          try { $cloudLabels = @(Get-LabelNames (Get-JsonProp ($cloudLblRes.text | ConvertFrom-Json) 'labels')) } catch { $cloudLabels = $null }
+        }
+        if ($null -eq $cloudLabels) {
+          Write-Log ('auto-park PR #' + $prNum + ' (issue #' + $issueNum + '): skipped (issue labels unavailable)')
+          continue
+        }
+        if ($cloudLabels -contains 'lane-hydrogen' -and -not ($cloudLabels -contains 'lane-devin')) {
+          $isHydrogen = $true
+          $isDevin = $false
+        }
+      }
+
+      if ($isHydrogen) {
+        if ($prLabels -contains 'parked' -or $prLabels -contains 'audit-parked') { continue }
+      }
+
+      $reason = 'stale PR: no new head commit for ' + $hoursInt + 'h with ' + $runsInt + ' gate runs; rework in place or restart from main as a smaller change'
 
       if ($isDevin) {
         $preRead = Read-JsonFileChecked $parkedPath
@@ -2453,27 +2707,90 @@ function Invoke-AutoParkStale {
         }
         $existingEntry = Get-DevinParkedEntry -ParkedData $preRead.data -IssueNumber $issueNum
         $newAttempt = 0
+        $newRework = 0
+        $newStatus = 'rework'
+        $isReworkUpdate = $false
         if ($null -ne $existingEntry) {
           $existingPr = 0
           try { $existingPr = [int](Get-JsonProp $existingEntry 'pr') } catch { $existingPr = 0 }
           if ($existingPr -eq $prNum) {
-            # Already parked for this PR: retry any step that failed on an earlier tick.
-            Remove-IssueFromProgressAwaitingAudit -IssueNumber $issueNum -PrNumber $prNum
-            if ([string](Get-JsonProp $existingEntry 'notified') -eq 'False') {
-              $retryIssue = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json title')
-              $retryTitle = ''
-              if ($retryIssue.exitCode -eq 0) { try { $retryTitle = [string](Get-JsonProp ($retryIssue.text | ConvertFrom-Json) 'title') } catch { } }
-              if (Send-AutoParkTrackingComment -Watchdog $Watchdog -IssueNumber $issueNum -IssueTitle $retryTitle -PrNumber $prNum -AgeHours $hoursInt -GateRuns $runsInt) {
-                Set-DevinParkedNotified -ParkedPath $parkedPath -IssueNumber $issueNum
+            $existingSha = ([string](Get-JsonProp $existingEntry 'headSha')).Trim()
+            $existingStatus = ([string](Get-JsonProp $existingEntry 'status')).Trim().ToLowerInvariant()
+            if ([string]::IsNullOrWhiteSpace($existingStatus)) { $existingStatus = 'rework' }
+            if ([string]::IsNullOrWhiteSpace($existingSha)) {
+              if (-not [string]::IsNullOrWhiteSpace($headSha)) {
+                $patchRead = Read-JsonFileChecked $parkedPath
+                if ($patchRead.ok -and $null -ne $patchRead.data) {
+                  $patchedList = New-Object Collections.Generic.List[object]
+                  foreach ($pe in @($patchRead.data)) {
+                    if ($null -eq $pe) { continue }
+                    $pei = 0; $pep = 0
+                    try { $pei = [int](Get-JsonProp $pe 'issue') } catch { $pei = 0 }
+                    try { $pep = [int](Get-JsonProp $pe 'pr') } catch { $pep = 0 }
+                    if ($pei -eq $issueNum -and $pep -eq $prNum) {
+                      Add-Member -InputObject $pe -MemberType NoteProperty -Name 'headSha' -Value $headSha -Force
+                    }
+                    $null = $patchedList.Add($pe)
+                  }
+                  Save-JsonAtomic -Path $parkedPath -Object ([object[]]$patchedList.ToArray()) -Depth 6
+                }
               }
+              # Already parked for this PR: retry any step that failed on an earlier tick.
+              Remove-IssueFromProgressAwaitingAudit -IssueNumber $issueNum -PrNumber $prNum
+              if ([string](Get-JsonProp $existingEntry 'notified') -eq 'False') {
+                $retryIssue = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json title')
+                $retryTitle = ''
+                if ($retryIssue.exitCode -eq 0) {
+                  try {
+                    $retryObj = $retryIssue.text | ConvertFrom-Json
+                    $retryTitle = [string](Get-JsonProp $retryObj 'title')
+                  } catch { }
+                }
+                if (Send-AutoParkTrackingComment -Watchdog $Watchdog -IssueNumber $issueNum -IssueTitle $retryTitle -PrNumber $prNum -AgeHours $hoursInt -GateRuns $runsInt) {
+                  Set-DevinParkedNotified -ParkedPath $parkedPath -IssueNumber $issueNum
+                }
+              }
+              continue
             }
-            continue
+            if ($existingStatus -eq 'permanent' -or
+                [string]::IsNullOrWhiteSpace($headSha) -or
+                $existingSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {
+              # Already parked for this PR head (or permanently): retry any step that failed on an earlier tick.
+              Remove-IssueFromProgressAwaitingAudit -IssueNumber $issueNum -PrNumber $prNum
+              if ([string](Get-JsonProp $existingEntry 'notified') -eq 'False') {
+                $retryIssue = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json title')
+                $retryTitle = ''
+                if ($retryIssue.exitCode -eq 0) {
+                  try {
+                    $retryObj = $retryIssue.text | ConvertFrom-Json
+                    $retryTitle = [string](Get-JsonProp $retryObj 'title')
+                  } catch { }
+                }
+                if (Send-AutoParkTrackingComment -Watchdog $Watchdog -IssueNumber $issueNum -IssueTitle $retryTitle -PrNumber $prNum -AgeHours $hoursInt -GateRuns $runsInt) {
+                  Set-DevinParkedNotified -ParkedPath $parkedPath -IssueNumber $issueNum
+                }
+              }
+              continue
+            }
+            # Same PR was reworked (new headSha) and went stale again.
+            $existingRework = 0
+            $rawRework = Get-JsonProp $existingEntry 'rework'
+            if ($null -ne $rawRework) {
+              try { $existingRework = [int]$rawRework } catch { $existingRework = 0 }
+            }
+            try { $newAttempt = [int](Get-JsonProp $existingEntry 'attempt') } catch { $newAttempt = 0 }
+            $newRework = $existingRework + 1
+            $reason = 'stale again after rework ' + $newRework + ': no new head commit for ' + $hoursInt + 'h with ' + $runsInt + ' gate runs'
+            if ($newRework -ge 2) { $newStatus = 'permanent' }
+            $isReworkUpdate = $true
+          } else {
+            # A revisit PR (different from the recorded one) went stale: count it as a failed revisit.
+            $oldAttempt = 0
+            try { $oldAttempt = [int](Get-JsonProp $existingEntry 'attempt') } catch { $oldAttempt = 0 }
+            if ($oldAttempt -ge 2) { continue }
+            $newAttempt = $oldAttempt + 1
+            if ($newAttempt -ge 2) { $newStatus = 'permanent' }
           }
-          # A revisit PR (different from the recorded one) went stale: count it as a failed revisit.
-          $oldAttempt = 0
-          try { $oldAttempt = [int](Get-JsonProp $existingEntry 'attempt') } catch { $oldAttempt = 0 }
-          if ($oldAttempt -ge 2) { continue }
-          $newAttempt = $oldAttempt + 1
         }
 
         $issueRes = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json number,title,labels')
@@ -2489,7 +2806,7 @@ function Invoke-AutoParkStale {
           continue
         }
         $issueLabels = @(Get-LabelNames (Get-JsonProp $issueObj 'labels'))
-        if ($issueLabels -contains 'parked') { continue }
+        if ($issueLabels -contains 'parked' -or $issueLabels -contains 'needs-human') { continue }
         $issueTitle = [string](Get-JsonProp $issueObj 'title')
 
         # Read-modify-write right before saving to keep the race window with Devin small.
@@ -2511,7 +2828,15 @@ function Invoke-AutoParkStale {
             if ($ei -eq $issueNum) {
               $ep = 0
               try { $ep = [int](Get-JsonProp $existing 'pr') } catch { $ep = 0 }
-              if ($ep -eq $prNum) { $parkedList = $null; break }
+              if ($ep -eq $prNum) {
+                if (-not $isReworkUpdate) { $parkedList = $null; break }
+                $curSha = ([string](Get-JsonProp $existing 'headSha')).Trim()
+                $curStatus = ([string](Get-JsonProp $existing 'status')).Trim().ToLowerInvariant()
+                if ($curStatus -eq 'permanent' -or (-not [string]::IsNullOrWhiteSpace($headSha) -and $curSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase))) {
+                  $parkedList = $null
+                  break
+                }
+              }
               continue
             }
             $null = $parkedList.Add($existing)
@@ -2524,9 +2849,13 @@ function Invoke-AutoParkStale {
           reason = $reason
           attempt = $newAttempt
           notified = $false
+          headSha = $headSha
+          rework = $newRework
+          status = $newStatus
+          parkedAtUtc = [DateTime]::UtcNow.ToString('o')
         })
         Save-JsonAtomic -Path $parkedPath -Object ([object[]]$parkedList.ToArray()) -Depth 6
-        if ($newAttempt -ge 2) {
+        if ($newAttempt -ge 2 -or $newStatus -eq 'permanent') {
           $labelRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label parked')
           if ($labelRes.exitCode -ne 0) { Write-Log ('auto-park PR #' + $prNum + ' (issue #' + $issueNum + '): could not add parked label: ' + (ConvertTo-SingleLine (Get-ErrorSummary $labelRes) 160)) }
         }
@@ -2535,9 +2864,10 @@ function Invoke-AutoParkStale {
         if (Send-AutoParkTrackingComment -Watchdog $Watchdog -IssueNumber $issueNum -IssueTitle $issueTitle -PrNumber $prNum -AgeHours $hoursInt -GateRuns $runsInt -Attempt $newAttempt) {
           Set-DevinParkedNotified -ParkedPath $parkedPath -IssueNumber $issueNum
         }
-        Write-Log ('auto-parked PR #' + $prNum + ' (issue #' + $issueNum + ', attempt ' + $newAttempt + '): ' + $hoursInt + 'h, ' + $runsInt + ' gate runs')
+        Write-Log ('auto-parked PR #' + $prNum + ' (issue #' + $issueNum + ', attempt ' + $newAttempt + ', rework ' + $newRework + ', status ' + $newStatus + '): ' + $hoursInt + 'h, ' + $runsInt + ' gate runs')
         $parkedThisTick++
       } elseif ($isHydrogen) {
+        $hydrogenProgressPath = Resolve-HydrogenProgressPath -HydrogenRoot $hLane -IssueNumber $issueNum -Branch $branch
         if (-not (Test-Path -LiteralPath $hydrogenProgressPath -PathType Leaf)) {
           Write-Log ('auto-park PR #' + $prNum + ' (issue #' + $issueNum + '): skipped (no Hydrogen progress file under the lane root; set -HydrogenLaneRoot)')
           continue
@@ -2614,6 +2944,145 @@ function Invoke-AutoParkStale {
     } catch {
       Write-Log ('auto-park PR #' + $prNum + ': skipped (unexpected error: ' + (ConvertTo-SingleLine $_.Exception.Message 180) + ')')
     }
+  }
+}
+
+function Normalize-ParityPendingStatus {
+  param([AllowEmptyString()][string]$Status)
+  $trimmed = ([string]$Status).Trim()
+  if ($trimmed -match '(?i)^partial$') { return 'partial' }
+  if ($trimmed -match '(?i)^not\s+started$') { return 'not started' }
+  $bm = [regex]::Match($trimmed, '(?i)^blocked\s*(\([^)\r\n]+\))$')
+  if ($bm.Success) { return ('blocked ' + $bm.Groups[1].Value.Trim()) }
+  $nm = [regex]::Match($trimmed, '(?i)^n/a\s*(\([^)\r\n]+\))$')
+  if ($nm.Success) { return ('n/a ' + $nm.Groups[1].Value.Trim()) }
+  return $trimmed
+}
+
+function Get-ParityPendingEntriesFromPrBody {
+  param(
+    [AllowEmptyString()][string]$PrBody,
+    [int]$PrNumber,
+    [AllowEmptyString()][string]$MergeSha
+  )
+  $entries = New-Object Collections.Generic.List[object]
+  if ([string]::IsNullOrWhiteSpace($PrBody)) { return @() }
+  $allowedPattern = '(?i)^Parity:\s*(P\d+-\d+|W-\d+)\s*->\s*(partial|not started|blocked\s*\([^)\r\n]+\)|n/a\s*\([^)\r\n]+\))\s*$'
+  $anyParityPattern = '(?i)^Parity:\s*(P\d+-\d+|W-\d+)\s*->\s*(.+?)\s*$'
+  $notesPattern = '(?i)^Parity-Notes:\s*(.+?)\s*$'
+  $mergedAtUtc = [DateTime]::UtcNow.ToString('o')
+  $lastEntry = $null
+
+  foreach ($rawLine in ($PrBody -split "`r?`n")) {
+    $line = $rawLine.TrimEnd("`r")
+    $anyMatch = [regex]::Match($line, $anyParityPattern)
+    if ($anyMatch.Success) {
+      $id = $anyMatch.Groups[1].Value.Trim().ToUpperInvariant()
+      $rawStatus = $anyMatch.Groups[2].Value.Trim()
+      if ($rawStatus -match '(?i)^(?:done|deferred)\b') {
+        Write-Log ('auto-merge PR #' + $PrNumber + ': warning: rejecting Parity line for ' + $id + ' with disallowed status "' + (ConvertTo-SingleLine $rawStatus 80) + '"')
+        $lastEntry = $null
+        continue
+      }
+      $okMatch = [regex]::Match($line, $allowedPattern)
+      if (-not $okMatch.Success) {
+        Write-Log ('auto-merge PR #' + $PrNumber + ': warning: ignoring Parity line for ' + $id + ' with unsupported status "' + (ConvertTo-SingleLine $rawStatus 80) + '"')
+        $lastEntry = $null
+        continue
+      }
+      $normStatus = Normalize-ParityPendingStatus $okMatch.Groups[2].Value
+      $entry = [ordered]@{
+        pr = $PrNumber
+        sha = ([string]$MergeSha).Trim()
+        id = $id
+        status = $normStatus
+        notes = ''
+        mergedAtUtc = $mergedAtUtc
+      }
+      $null = $entries.Add($entry)
+      $lastEntry = $entry
+      continue
+    }
+
+    $notesMatch = [regex]::Match($line, $notesPattern)
+    if ($notesMatch.Success -and $null -ne $lastEntry) {
+      $noteText = $notesMatch.Groups[1].Value.Trim()
+      if (-not [string]::IsNullOrWhiteSpace($noteText)) {
+        if ([string]::IsNullOrWhiteSpace([string]$lastEntry['notes'])) {
+          $lastEntry['notes'] = $noteText
+        } else {
+          $lastEntry['notes'] = ([string]$lastEntry['notes']) + ' ' + $noteText
+        }
+      }
+    }
+  }
+
+  return @($entries.ToArray())
+}
+
+function Add-ParityPendingEntries {
+  param($Entries)
+  $toAdd = @($Entries | Where-Object { $null -ne $_ })
+  if ($toAdd.Count -eq 0) { return }
+  $pendingPath = Join-Path $script:AutopilotDir 'parity-pending.json'
+  $read = Read-JsonFileChecked $pendingPath
+  if ($read.exists -and -not $read.ok) {
+    Write-Log ('auto-merge: warning: unreadable parity-pending.json; cannot append entries: ' + (ConvertTo-SingleLine $read.error 160))
+    return
+  }
+  $list = New-Object Collections.Generic.List[object]
+  $seen = @{}
+  if ($null -ne $read.data) {
+    foreach ($existing in @($read.data | Where-Object { $null -ne $_ })) {
+      $null = $list.Add($existing)
+      $ePr = 0
+      try { $ePr = [int](Get-JsonProp $existing 'pr') } catch { $ePr = 0 }
+      $eId = ([string](Get-JsonProp $existing 'id')).Trim().ToUpperInvariant()
+      if ($ePr -gt 0 -and -not [string]::IsNullOrWhiteSpace($eId)) {
+        $seen[($ePr.ToString() + '|' + $eId)] = $true
+      }
+    }
+  }
+  foreach ($item in $toAdd) {
+    $nPr = [int](Get-JsonProp $item 'pr')
+    $nId = ([string](Get-JsonProp $item 'id')).Trim().ToUpperInvariant()
+    $dedupeKey = $nPr.ToString() + '|' + $nId
+    if ($nPr -gt 0 -and -not [string]::IsNullOrWhiteSpace($nId) -and $seen.ContainsKey($dedupeKey)) {
+      continue
+    }
+    $seen[$dedupeKey] = $true
+    $null = $list.Add($item)
+  }
+  Save-JsonAtomic -Path $pendingPath -Object ([object[]]$list.ToArray()) -Depth 6
+}
+
+function Remove-ParityPendingEntriesBySyncPr {
+  param([int]$SyncPr)
+  if ($SyncPr -le 0) { return }
+  $pendingPath = Join-Path $script:AutopilotDir 'parity-pending.json'
+  $read = Read-JsonFileChecked $pendingPath
+  if (-not $read.exists -or $null -eq $read.data) { return }
+  if (-not $read.ok) {
+    Write-Log ('auto-merge: warning: unreadable parity-pending.json; cannot prune syncPr #' + $SyncPr + ': ' + (ConvertTo-SingleLine $read.error 160))
+    return
+  }
+  $kept = New-Object Collections.Generic.List[object]
+  $removed = 0
+  foreach ($existing in @($read.data | Where-Object { $null -ne $_ })) {
+    $sp = 0
+    $rawSp = Get-JsonProp $existing 'syncPr'
+    if ($null -ne $rawSp) {
+      try { $sp = [int]$rawSp } catch { $sp = 0 }
+    }
+    if ($sp -eq $SyncPr) {
+      $removed++
+      continue
+    }
+    $null = $kept.Add($existing)
+  }
+  if ($removed -gt 0) {
+    Save-JsonAtomic -Path $pendingPath -Object ([object[]]$kept.ToArray()) -Depth 6
+    Write-Log ('auto-merge PR #' + $SyncPr + ': removed ' + $removed + ' synced entry(s) from parity-pending.json')
   }
 }
 
@@ -2706,7 +3175,12 @@ function Invoke-AutoMerge {
       $sha7 = $headSha
       if ($sha7.Length -gt 7) { $sha7 = $sha7.Substring(0, 7) }
 
+      $isRebaselinePr = ($headRef -like 'nyx/rebaseline-v*')
+      $isParitySyncPr = ($headRef -like 'nyx/parity-sync-*')
+
       # (a) Newest gate summary.json has verdict 'pass' and headSha equal to live headRefOid.
+      # Parity-sync PRs edit only docs/parity.md and skip the gate-summary check.
+      if (-not $isParitySyncPr) {
       $gateSummary = Get-LatestPrGateSummary -PrNumber $prNum
       if ($null -eq $gateSummary) {
         Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (no gate summary.json found)')
@@ -2731,15 +3205,15 @@ function Invoke-AutoMerge {
         Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (gate headSha ' + $gateSha7 + ' does not match live head ' + $sha7 + ')')
         continue
       }
+      }
 
       # (c) PR body contains a closing keyword for the issue number parsed from nyx/<n>-...
-      # A parity re-baseline PR (nyx/rebaseline-v*, solo-v3.md) has no linked issue: the gate and
-      # audit apply their guarded-file exemption only to that branch, so it skips the issue checks.
+      # Parity re-baseline PRs (nyx/rebaseline-v*) and parity-sync PRs (nyx/parity-sync-*)
+      # have no linked issue and skip the linked-issue checks.
       $prBody = [string](Get-JsonProp $pr 'body')
       $issueNum = 0
       $closingPattern = ''
-      $isRebaselinePr = ($headRef -like 'nyx/rebaseline-v*')
-      if (-not $isRebaselinePr) {
+      if (-not $isRebaselinePr -and -not $isParitySyncPr) {
       $branchMatch = [regex]::Match($headRef, '^nyx/(?:h-)?([0-9]+)-')
       if (-not $branchMatch.Success) {
         Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (branch ' + $headRef + ' does not match nyx/<issue>-...)')
@@ -2774,12 +3248,23 @@ function Invoke-AutoMerge {
       $parkedPath = Join-Path $script:AutopilotDir 'parked.json'
       $parkedHit = $false
       if (Test-Path -LiteralPath $parkedPath -PathType Leaf) {
-        $parkedData = Read-JsonFile $parkedPath
-        foreach ($entry in @($parkedData | Where-Object { $null -ne $_ })) {
-          $pi = 0; $pp = 0
-          try { $pi = [int](Get-JsonProp $entry 'issue') } catch { }
-          try { $pp = [int](Get-JsonProp $entry 'pr') } catch { }
-          if (($pi -gt 0 -and $pi -eq $issueNum) -or ($pp -gt 0 -and $pp -eq $prNum)) { $parkedHit = $true }
+        $parkedRead = Read-JsonFileChecked $parkedPath
+        if ($parkedRead.ok -and $null -ne $parkedRead.data) {
+          foreach ($entry in @($parkedRead.data)) {
+            if ($null -eq $entry) { continue }
+            $pi = 0; $pp = 0
+            try { $pi = [int](Get-JsonProp $entry 'issue') } catch { }
+            try { $pp = [int](Get-JsonProp $entry 'pr') } catch { }
+            if (($pi -gt 0 -and $pi -eq $issueNum) -or ($pp -gt 0 -and $pp -eq $prNum)) {
+              $entryStatus = ([string](Get-JsonProp $entry 'status')).Trim().ToLowerInvariant()
+              $entryHeadSha = ([string](Get-JsonProp $entry 'headSha')).Trim()
+              # A rework entry does not block: the gate pass on this exact head and nyx/audit success checked
+              # below decide. Only a permanent park blocks the merge.
+              if ($entryStatus -eq 'permanent') {
+                $parkedHit = $true
+              }
+            }
+          }
         }
       }
       if ($parkedHit) {
@@ -2820,8 +3305,10 @@ function Invoke-AutoMerge {
         continue
       }
 
-      # (d) mergeable is MERGEABLE and mergeStateStatus is not DIRTY.
-      $viewRes = Invoke-Gh ('pr view ' + $prNum + ' -R ' + $Repo + ' --json mergeable,mergeStateStatus')
+      # (d) mergeable is MERGEABLE and mergeStateStatus is not DIRTY (plus files == @('docs/parity.md') for parity-sync).
+      $viewFields = 'mergeable,mergeStateStatus'
+      if ($isParitySyncPr) { $viewFields = 'mergeable,mergeStateStatus,files' }
+      $viewRes = Invoke-Gh ('pr view ' + $prNum + ' -R ' + $Repo + ' --json ' + $viewFields)
       if ($viewRes.exitCode -ne 0 -or [string]::IsNullOrWhiteSpace([string]$viewRes.text)) {
         Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (gh pr view failed: ' + (ConvertTo-SingleLine (Get-ErrorSummary $viewRes) 180) + ')')
         continue
@@ -2847,19 +3334,32 @@ function Invoke-AutoMerge {
         Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (mergeStateStatus is DIRTY)')
         continue
       }
+      if ($isParitySyncPr) {
+        $filesRaw = Get-JsonProp $viewObj 'files'
+        $changedPaths = @()
+        if ($null -ne $filesRaw) {
+          $changedPaths = @($filesRaw | Where-Object { $null -ne $_ } | ForEach-Object { ([string](Get-JsonProp $_ 'path')).Replace('\', '/').Trim() } | Where-Object { $_ })
+        }
+        if ($changedPaths.Count -ne 1 -or $changedPaths[0] -cne 'docs/parity.md') {
+          Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (parity-sync PR changed files must be exactly docs/parity.md; got: ' + ($changedPaths -join ', ') + ')')
+          continue
+        }
+      }
 
-      # (e) Today's merges are under the daily cap (40).
-      if (-not $mergedTodayLoaded) {
-        $mergedToday = Get-TodayMergedNyxPrCount
-        $mergedTodayLoaded = $true
-      }
-      if ($null -eq $mergedToday) {
-        Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (could not count today merged nyx/ PRs)')
-        continue
-      }
-      if ($mergedToday -ge $script:AutoMergeDailyCap) {
-        Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (daily merge cap reached: ' + $mergedToday + '/' + $script:AutoMergeDailyCap + ')')
-        continue
+      # (e) Today's merges are under the daily cap (150); parity-sync PRs are excluded from the daily cap.
+      if (-not $isParitySyncPr) {
+        if (-not $mergedTodayLoaded) {
+          $mergedToday = Get-TodayMergedNyxPrCount
+          $mergedTodayLoaded = $true
+        }
+        if ($null -eq $mergedToday) {
+          Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (could not count today merged nyx/ PRs)')
+          continue
+        }
+        if ($mergedToday -ge $script:AutoMergeDailyCap) {
+          Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): skipped (daily merge cap reached: ' + $mergedToday + '/' + $script:AutoMergeDailyCap + ')')
+          continue
+        }
       }
 
       $prTitle = [regex]::Replace(([string](Get-JsonProp $pr 'title')), '[\r\n]+', ' ').Trim()
@@ -2897,7 +3397,9 @@ function Invoke-AutoMerge {
         continue
       }
 
-      $mergedToday++
+      if (-not $isParitySyncPr) {
+        $mergedToday++
+      }
 
       # Verify the merge commit message on main contains no agent attribution line.
       $mergeSha = ''
@@ -2944,9 +3446,55 @@ function Invoke-AutoMerge {
         Write-Log ('auto-merge PR #' + $prNum + ': warning: merge_commit_sha unavailable after merge; could not verify commit message on main')
       }
 
-      Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): merged (issue #' + $issueNum + ', mergeCommit ' + $mergeSha7 + ', today ' + $mergedToday + '/' + $script:AutoMergeDailyCap + ')')
+      if ($isParitySyncPr) {
+        Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): merged (parity-sync, mergeCommit ' + $mergeSha7 + ')')
+        try {
+          Remove-ParityPendingEntriesBySyncPr -SyncPr $prNum
+        } catch {
+          Write-Log ('auto-merge PR #' + $prNum + ': warning: failed to prune parity-pending.json: ' + (ConvertTo-SingleLine $_.Exception.Message 180))
+        }
+      } else {
+        Write-Log ('auto-merge PR #' + $prNum + ' (' + $sha7 + '): merged (issue #' + $issueNum + ', mergeCommit ' + $mergeSha7 + ', today ' + $mergedToday + '/' + $script:AutoMergeDailyCap + ')')
+        try {
+          $parityEntries = @(Get-ParityPendingEntriesFromPrBody -PrBody $prBody -PrNumber $prNum -MergeSha $mergeSha)
+          if ($parityEntries.Count -gt 0) {
+            Add-ParityPendingEntries -Entries $parityEntries
+            Write-Log ('auto-merge PR #' + $prNum + ': recorded ' + $parityEntries.Count + ' parity pending entry(s)')
+          }
+        } catch {
+          Write-Log ('auto-merge PR #' + $prNum + ': warning: failed to record parity pending entries: ' + (ConvertTo-SingleLine $_.Exception.Message 180))
+        }
+        try {
+          $mergedParkedPath = Join-Path $script:AutopilotDir 'parked.json'
+          if (Test-Path -LiteralPath $mergedParkedPath -PathType Leaf) {
+            $mergedParkedRead = Read-JsonFileChecked $mergedParkedPath
+            if ($mergedParkedRead.ok -and $null -ne $mergedParkedRead.data -and
+                (($mergedParkedRead.data -is [Array]) -or ($mergedParkedRead.data -is [pscustomobject]))) {
+              $keptParked = New-Object Collections.Generic.List[object]
+              $removedParked = 0
+              foreach ($mpEntry in @($mergedParkedRead.data)) {
+                if ($null -eq $mpEntry) { continue }
+                $mpi = 0; $mpp = 0
+                try { $mpi = [int](Get-JsonProp $mpEntry 'issue') } catch { }
+                try { $mpp = [int](Get-JsonProp $mpEntry 'pr') } catch { }
+                if (($mpp -gt 0 -and $mpp -eq $prNum) -or ($issueNum -gt 0 -and $mpi -gt 0 -and $mpi -eq $issueNum)) {
+                  $removedParked++
+                  continue
+                }
+                $null = $keptParked.Add($mpEntry)
+              }
+              if ($removedParked -gt 0) {
+                Save-JsonAtomic -Path $mergedParkedPath -Object ([object[]]$keptParked.ToArray()) -Depth 6
+                Write-Log ('auto-merge PR #' + $prNum + ': removed ' + $removedParked + ' entry(s) from parked.json')
+              }
+            }
+          }
+        } catch {
+          Write-Log ('auto-merge PR #' + $prNum + ': warning: failed to prune parked.json: ' + (ConvertTo-SingleLine $_.Exception.Message 180))
+        }
+      }
 
-      # Close the linked issue with a comment if it is still open (re-baseline PRs have none).
+      # Close the linked issue with a comment if it is still open (re-baseline and parity-sync PRs have none).
       if ($issueNum -le 0) { continue }
       $issueViewRes = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json state')
       if ($issueViewRes.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$issueViewRes.text)) {
@@ -2971,6 +3519,1586 @@ function Invoke-AutoMerge {
       Write-Log ('auto-merge PR #' + $prNum + ': skipped (unexpected error: ' + (ConvertTo-SingleLine $_.Exception.Message 180) + ')')
     }
   }
+}
+
+function Get-CliStatePath { return (Join-Path $script:AutopilotDir 'cli-state.json') }
+
+function Read-CliState {
+  $state = [ordered]@{
+    runDir = ''; wrapperPid = 0; wrapperStartUtc = ''; devinPid = 0; startedAtUtc = ''
+    finalized = $true; endReason = ''; lastActivityUtc = ''; runs = 0; consecutiveFastExits = 0
+    backoffUntilUtc = ''; desktopStopped = $false
+  }
+  if ($null -eq $script:AutopilotDir) { return $state }
+  $data = Read-JsonFile (Get-CliStatePath)
+  if (-not $data) { return $state }
+  foreach ($key in @('runDir', 'wrapperStartUtc', 'startedAtUtc', 'endReason', 'lastActivityUtc', 'backoffUntilUtc')) {
+    $val = Get-JsonProp $data $key
+    if ($null -ne $val) { $state[$key] = [string]$val }
+  }
+  foreach ($key in @('wrapperPid', 'devinPid', 'runs', 'consecutiveFastExits')) {
+    $val = Get-JsonProp $data $key
+    if ($null -ne $val) { try { $state[$key] = [int]$val } catch { } }
+  }
+  foreach ($key in @('finalized', 'desktopStopped')) {
+    $val = Get-JsonProp $data $key
+    if ($null -ne $val) { $state[$key] = [bool]$val }
+  }
+  return $state
+}
+
+function Save-CliState {
+  param($State)
+  $path = Get-CliStatePath
+  $tmp = $path + '.' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
+  Write-Text $tmp ((ConvertTo-Json -InputObject $State -Depth 4) + "`n")
+  if (Test-Path -LiteralPath $path -PathType Leaf) {
+    [IO.File]::Replace($tmp, $path, [NullString]::Value)
+  } else {
+    [IO.File]::Move($tmp, $path)
+  }
+}
+
+function Get-CliTrackedPids {
+  try {
+    $st = Read-CliState
+    if ([bool]$st['finalized']) { return @() }
+    $ids = @()
+    if ([int]$st['wrapperPid'] -gt 0) { $ids += [int]$st['wrapperPid'] }
+    if ([int]$st['devinPid'] -gt 0) { $ids += [int]$st['devinPid'] }
+    return $ids
+  } catch { return @() }
+}
+
+function Resolve-DevinCliPath {
+  if (-not [string]::IsNullOrWhiteSpace($DevinCliPath)) {
+    if (Test-Path -LiteralPath $DevinCliPath -PathType Leaf) { return $DevinCliPath }
+    throw '-DevinCliPath does not exist'
+  }
+  $candidate = Join-Path $env:LOCALAPPDATA 'Programs\Devin\resources\app\extensions\windsurf\devin\bin\devin.exe'
+  if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+  $cmd = Get-Command -Name 'devin' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($cmd) { return $cmd.Source }
+  throw 'Devin CLI (devin.exe) was not found.'
+}
+
+function Test-CliRunAlive {
+  param($State)
+  $wp = [int]$State['wrapperPid']
+  if ($wp -le 0) { return $false }
+  $proc = Get-Process -Id $wp -ErrorAction SilentlyContinue
+  if ($null -eq $proc) { return $false }
+  $expected = Parse-UtcTimestamp ([string]$State['wrapperStartUtc'])
+  if ($null -ne $expected) {
+    try {
+      $actual = $proc.StartTime.ToUniversalTime()
+      if ([Math]::Abs(($actual - $expected).TotalSeconds) -gt 5) { return $false }
+    } catch { }
+  }
+  return $true
+}
+
+function Get-CliRunActivityUtc {
+  param($State)
+  $newest = Parse-UtcTimestamp ([string]$State['startedAtUtc'])
+  $candidates = @()
+  $runDir = [string]$State['runDir']
+  if ($runDir -and (Test-Path -LiteralPath $runDir -PathType Container)) {
+    $candidates += @(Get-ChildItem -LiteralPath $runDir -File -ErrorAction SilentlyContinue)
+  }
+  foreach ($c in $candidates) {
+    $t = $c.LastWriteTimeUtc
+    if ($null -eq $newest -or $t -gt $newest) { $newest = $t }
+  }
+  # The agent works in a child 'devin.exe acp' process with its own log. NTFS updates an open
+  # file's directory timestamp lazily, so read the timestamp of the last log line instead.
+  $dp = [int]$State['devinPid']
+  if ($dp -gt 0 -and $env:APPDATA) {
+    $logDir = Join-Path $env:APPDATA 'Devin\cli\logs'
+    $pids = @($dp)
+    try {
+      $pids += @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $dp) -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.ProcessId })
+    } catch { }
+    foreach ($id in $pids) {
+      foreach ($log in @(Get-ChildItem -LiteralPath $logDir -Filter ('devin_*_' + $id + '.log') -File -ErrorAction SilentlyContinue)) {
+        $t = Get-LogTailTimestampUtc $log.FullName
+        if ($null -ne $t -and ($null -eq $newest -or $t -gt $newest)) { $newest = $t }
+      }
+    }
+  }
+  return $newest
+}
+
+function Get-LogTailTimestampUtc {
+  param([string]$Path)
+  try {
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+      $len = $fs.Length
+      if ($len -le 0) { return $null }
+      $take = [int][Math]::Min([long]8192, $len)
+      $null = $fs.Seek($len - $take, [IO.SeekOrigin]::Begin)
+      $buf = New-Object byte[] $take
+      $read = $fs.Read($buf, 0, [int]$take)
+      $text = [Text.Encoding]::UTF8.GetString($buf, 0, $read)
+    } finally { $fs.Dispose() }
+    $m = [regex]::Matches($text, '(?m)^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)')
+    if ($m.Count -eq 0) { return $null }
+    return (Parse-UtcTimestamp $m[$m.Count - 1].Groups[1].Value)
+  } catch { return $null }
+}
+
+function Complete-CliRun {
+  param($State, [string]$Reason)
+  $runDir = [string]$State['runDir']
+  $exitCode = ''
+  $minutes = 0
+  try {
+    $started = Parse-UtcTimestamp ([string]$State['startedAtUtc'])
+    if ($null -ne $started) { $minutes = [Math]::Round(([DateTime]::UtcNow - $started).TotalMinutes, 1) }
+  } catch { $minutes = 0 }
+  $tail = ''
+  try {
+    if ($runDir) {
+      $ex = Read-JsonFile (Join-Path $runDir 'exit.json')
+      if ($ex) { $exitCode = [string](Get-JsonProp $ex 'exitCode') }
+      $outText = Read-TextShared (Join-Path $runDir 'stdout.log')
+      if ($outText) {
+        $m = [regex]::Matches($outText, '(?m)^RESULT:.*$')
+        if ($m.Count -gt 0) { $tail = $m[$m.Count - 1].Value } else { $tail = $outText.Substring([Math]::Max(0, $outText.Length - 200)) }
+      }
+    }
+    Write-Log ('devin cli run ended (' + $Reason + ', exit ' + $exitCode + ', ' + $minutes + ' min): ' + (ConvertTo-SingleLine (Protect-PublicText $tail) 200))
+  } catch {
+    try { Write-Log ('devin cli run ended (' + $Reason + ', ' + $minutes + ' min, finalize read error: ' + (ConvertTo-SingleLine $_.Exception.Message 160) + ')') } catch { }
+  }
+  $State['finalized'] = $true
+  $State['endReason'] = $Reason
+  if ($minutes -lt 3) {
+    $State['consecutiveFastExits'] = [int]$State['consecutiveFastExits'] + 1
+    if ([int]$State['consecutiveFastExits'] -ge 3) {
+      $State['backoffUntilUtc'] = [DateTime]::UtcNow.AddMinutes(30).ToString('o')
+      Write-Log ('devin cli: ' + $State['consecutiveFastExits'] + ' runs in a row ended within 3 minutes; backing off 30 minutes')
+    }
+  } else {
+    $State['consecutiveFastExits'] = 0
+  }
+  $workDir = Join-Path $script:WorkRoot 'work'
+  try {
+    $allCliProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $cloudIds = Get-CloudProcessTreeIds $allCliProcs
+    $alivePids = New-Object 'Collections.Generic.HashSet[int]'
+    $procByPid = @{}
+    foreach ($cp in $allCliProcs) {
+      if ($null -ne $cp -and $null -ne $cp.ProcessId) {
+        $cpId = [int]$cp.ProcessId
+        if ($cpId -gt 0) {
+          $null = $alivePids.Add($cpId)
+          $procByPid[$cpId] = $cp
+        }
+      }
+    }
+    $metaStartedUtc = $null
+    if ($runDir) {
+      $metaObj = Read-JsonFile (Join-Path $runDir 'meta.json')
+      if ($metaObj) {
+        $metaStartedUtc = Parse-UtcTimestamp ([string](Get-JsonProp $metaObj 'startedAtUtc'))
+      }
+    }
+    $stateStartedUtc = Parse-UtcTimestamp ([string]$State['startedAtUtc'])
+    $wrapperExpectedUtc = Parse-UtcTimestamp ([string]$State['wrapperStartUtc'])
+    $devinExpectedUtc = if ($null -ne $metaStartedUtc) { $metaStartedUtc } else { $stateStartedUtc }
+    $killedPids = New-Object 'Collections.Generic.HashSet[int]'
+    foreach ($pidKey in @('wrapperPid', 'devinPid')) {
+      $tp = 0
+      if ($State.Contains($pidKey) -and $null -ne $State[$pidKey]) {
+        try { $tp = [int]$State[$pidKey] } catch { $tp = 0 }
+      }
+      if ($tp -le 0 -or $tp -eq $PID -or (-not $procByPid.ContainsKey($tp)) -or $cloudIds.Contains($tp) -or $killedPids.Contains($tp)) {
+        continue
+      }
+      $targetProc = $procByPid[$tp]
+      $targetName = [string]$targetProc.Name
+      $targetCmd = [string]$targetProc.CommandLine
+      $actualCreatedUtc = $null
+      if ($targetProc.CreationDate) {
+        try {
+          $actualCreatedUtc = [Management.ManagementDateTimeConverter]::ToDateTime([string]$targetProc.CreationDate).ToUniversalTime()
+        } catch { $actualCreatedUtc = $null }
+      }
+      $identityMatches = $false
+      if ($pidKey -eq 'wrapperPid') {
+        $nameOk = ($targetName -match '^(?i)(powershell|pwsh)\.exe$')
+        $cmdOk = ([string]::IsNullOrWhiteSpace($runDir) -or ($targetCmd.IndexOf($runDir, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        $timeOk = ($null -eq $wrapperExpectedUtc -or ($null -ne $actualCreatedUtc -and [Math]::Abs(($actualCreatedUtc - $wrapperExpectedUtc).TotalSeconds) -le 15))
+        $identityMatches = ($nameOk -and $cmdOk -and $timeOk)
+      } else {
+        $nameOk = ($targetName -match '^(?i)devin\.exe$')
+        $cmdOk = ([string]::IsNullOrWhiteSpace($runDir) -or ($targetCmd.IndexOf($runDir, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        $timeOk = ($null -eq $devinExpectedUtc -or ($null -ne $actualCreatedUtc -and ($actualCreatedUtc - $devinExpectedUtc).TotalSeconds -ge -15 -and $actualCreatedUtc -le [DateTime]::UtcNow.AddSeconds(15)))
+        $identityMatches = ($nameOk -and $cmdOk -and $timeOk)
+      }
+      if ($identityMatches -and $killedPids.Add($tp)) {
+        $null = & taskkill.exe /T /F /PID $tp 2>&1
+      }
+    }
+    foreach ($leftover in $allCliProcs) {
+      if ($null -eq $leftover -or $null -eq $leftover.ProcessId) { continue }
+      $lpId = [int]$leftover.ProcessId
+      if ($lpId -le 0 -or $lpId -eq $PID -or $cloudIds.Contains($lpId) -or $killedPids.Contains($lpId)) { continue }
+      $cmd = [string]$leftover.CommandLine
+      if ([string]::IsNullOrWhiteSpace($cmd)) { continue }
+      if ($cmd -match $script:IdentifiedTaskPattern) { continue }
+      $isWorkLeftover = ($cmd.IndexOf($workDir, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+      $isOrphanTempNode = $false
+      if (-not $isWorkLeftover -and $leftover.Name -and ([string]$leftover.Name).Equals('node.exe', [StringComparison]::OrdinalIgnoreCase)) {
+        $ppid = 0
+        if ($null -ne $leftover.ParentProcessId) {
+          try { $ppid = [int]$leftover.ParentProcessId } catch { $ppid = 0 }
+        }
+        $parentDead = ($ppid -le 0 -or (-not $alivePids.Contains($ppid)))
+        if ($parentDead -and ($cmd -match '(?i)\\Temp\\tivano-')) {
+          $isOrphanTempNode = $true
+        }
+      }
+      if ($isWorkLeftover -or $isOrphanTempNode) {
+        $null = $killedPids.Add($lpId)
+        $null = & taskkill.exe /T /F /PID $lpId 2>&1
+      }
+    }
+  } catch { }
+}
+
+function ConvertTo-PsLiteral {
+  param([AllowEmptyString()][string]$Value)
+  return ("'" + ([string]$Value).Replace("'", "''") + "'")
+}
+
+function Start-CliRun {
+  param($State)
+  $cli = Resolve-DevinCliPath
+  $mission = $CliMissionPath
+  if ([string]::IsNullOrWhiteSpace($mission)) { $mission = Join-Path $PSScriptRoot 'devin-cli-mission.md' }
+  if (-not (Test-Path -LiteralPath $mission -PathType Leaf)) { throw 'devin-cli-mission.md is missing next to this script.' }
+  $runsRoot = Join-Path $script:AutopilotDir 'cli-runs'
+  $stamp = [DateTime]::Now.ToString('yyyyMMddTHHmmss')
+  $runDir = Join-Path $runsRoot $stamp
+  [IO.Directory]::CreateDirectory($runDir) | Out-Null
+  $promptPath = Join-Path $runDir 'prompt.md'
+  $header = '# Devin lane run ' + $stamp + "`n`n" +
+    'You are the Devin lane on a Windows test machine, running headless with no human present. ' +
+    'This is one bounded run (at most ' + $CliMaxRunMinutes + ' minutes): do one unit of work as the mission below describes, then end.' + "`n`n"
+  Write-Text $promptPath ($header + (Read-Text $mission))
+  $exportPath = Join-Path $runDir 'export.json'
+  $lines = New-Object Collections.Generic.List[string]
+  $null = $lines.Add('$ErrorActionPreference = ' + (ConvertTo-PsLiteral 'Continue'))
+  $null = $lines.Add('$env:GIT_TERMINAL_PROMPT = ' + (ConvertTo-PsLiteral '0') + '; $env:GH_PROMPT_DISABLED = ' + (ConvertTo-PsLiteral '1') + '; $env:GIT_EDITOR = ' + (ConvertTo-PsLiteral 'true') + '; $env:CI = ' + (ConvertTo-PsLiteral '1') + '; $env:npm_config_yes = ' + (ConvertTo-PsLiteral 'true'))
+  $null = $lines.Add('$runDir = ' + (ConvertTo-PsLiteral $runDir))
+  $null = $lines.Add('$argsList = @(' + ((@('-p', '--prompt-file', ('"' + $promptPath + '"'), '--permission-mode', 'dangerous', '--respect-workspace-trust', 'false', '--model', $DevinModel, '--export', ('"' + $exportPath + '"')) | ForEach-Object { ConvertTo-PsLiteral $_ }) -join ', ') + ')')
+  $null = $lines.Add('$p = Start-Process -FilePath ' + (ConvertTo-PsLiteral $cli) + ' -ArgumentList $argsList -WorkingDirectory ' + (ConvertTo-PsLiteral $script:WorkspacePath) + ' -RedirectStandardOutput (Join-Path $runDir ' + (ConvertTo-PsLiteral 'stdout.log') + ') -RedirectStandardError (Join-Path $runDir ' + (ConvertTo-PsLiteral 'stderr.log') + ') -WindowStyle Hidden -PassThru')
+  $null = $lines.Add('$null = $p.Handle')
+  $null = $lines.Add('[IO.File]::WriteAllText((Join-Path $runDir ' + (ConvertTo-PsLiteral 'meta.json') + '), (ConvertTo-Json @{ devinPid = $p.Id; startedAtUtc = [DateTime]::UtcNow.ToString(' + (ConvertTo-PsLiteral 'o') + ') }))')
+  $null = $lines.Add('$p.WaitForExit()')
+  $null = $lines.Add('[IO.File]::WriteAllText((Join-Path $runDir ' + (ConvertTo-PsLiteral 'exit.json') + '), (ConvertTo-Json @{ exitCode = $p.ExitCode; endedAtUtc = [DateTime]::UtcNow.ToString(' + (ConvertTo-PsLiteral 'o') + ') }))')
+  $null = $lines.Add('try { Start-ScheduledTask -TaskPath ' + (ConvertTo-PsLiteral '\TivanoDevLoop\') + ' -TaskName ' + (ConvertTo-PsLiteral 'autopilot') + ' -ErrorAction SilentlyContinue } catch { }')
+  $wrapperPath = Join-Path $runDir 'wrapper.ps1'
+  Write-Text $wrapperPath (($lines.ToArray() -join "`r`n") + "`r`n")
+  $proc = Start-Process -FilePath $script:PowerShellExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $wrapperPath + '"')) -WorkingDirectory $script:WorkspacePath -WindowStyle Hidden -PassThru
+  $State['runDir'] = $runDir
+  $State['wrapperPid'] = [int]$proc.Id
+  $wStart = [DateTime]::UtcNow
+  try { $wStart = $proc.StartTime.ToUniversalTime() } catch { }
+  $State['wrapperStartUtc'] = $wStart.ToString('o')
+  $State['devinPid'] = 0
+  $State['startedAtUtc'] = [DateTime]::UtcNow.ToString('o')
+  $State['lastActivityUtc'] = $State['startedAtUtc']
+  $State['finalized'] = $false
+  $State['endReason'] = ''
+  $State['runs'] = [int]$State['runs'] + 1
+  Write-Log ('devin cli run started: ' + $stamp + ' model=' + $DevinModel + ' wrapperPid=' + $proc.Id)
+}
+
+function Invoke-CliTick {
+  $state = Read-CliState
+  if (-not [bool]$state['desktopStopped']) {
+    try { $null = Stop-DevinDesktop } catch { Write-Log ('devin cli: could not stop Devin Desktop: ' + (ConvertTo-SingleLine $_.Exception.Message 160)) }
+    $state['desktopStopped'] = $true
+    Save-CliState $state
+  }
+  $nowUtc = [DateTime]::UtcNow
+  if (-not [bool]$state['finalized']) {
+    if ([int]$state['devinPid'] -le 0 -and $state['runDir']) {
+      $meta = Read-JsonFile (Join-Path ([string]$state['runDir']) 'meta.json')
+      if ($meta) { try { $state['devinPid'] = [int](Get-JsonProp $meta 'devinPid') } catch { } }
+    }
+    if (Test-CliRunAlive $state) {
+      $activity = Get-CliRunActivityUtc $state
+      if ($null -ne $activity) { $state['lastActivityUtc'] = $activity.ToString('o') }
+      $started = Parse-UtcTimestamp ([string]$state['startedAtUtc'])
+      $ageMin = 0
+      if ($null -ne $started) { $ageMin = ($nowUtc - $started).TotalMinutes }
+      $idleMin = 0
+      if ($null -ne $activity) { $idleMin = ($nowUtc - $activity).TotalMinutes }
+      $reason = ''
+      if ($ageMin -ge $CliMaxRunMinutes) {
+        $reason = 'timeout'
+      } elseif ($idleMin -ge $IdleMinutes -and @(Get-BusyAutopilotProcesses).Count -eq 0) {
+        $reason = 'idle'
+      }
+      if (-not $reason) {
+        Save-CliState $state
+        return
+      }
+      $cloudIds = Get-CloudProcessTreeIds
+      $killWrapperPid = [int]$state['wrapperPid']
+      if ($killWrapperPid -gt 0 -and (-not $cloudIds.Contains($killWrapperPid))) {
+        $null = & taskkill.exe /T /F /PID $killWrapperPid 2>&1
+      }
+      Start-Sleep -Seconds 2
+      Complete-CliRun -State $state -Reason $reason
+    } else {
+      Complete-CliRun -State $state -Reason 'exited'
+    }
+    Save-CliState $state
+  }
+  if (Test-Stop) { return }
+  $backoff = Parse-UtcTimestamp ([string]$state['backoffUntilUtc'])
+  if ($null -ne $backoff -and $backoff -gt $nowUtc) { return }
+  $merged = Get-TodayMergedNyxPrCount
+  if ($null -ne $merged -and $merged -ge $script:AutoMergeDailyCap) {
+    Write-Log ('devin cli: daily merge cap reached (' + $merged + '); not starting a run')
+    return
+  }
+  Start-CliRun -State $state
+  Save-CliState $state
+}
+
+function Get-CloudStatePath { return (Join-Path $script:AutopilotDir 'cloud-state.json') }
+
+function Read-CloudState {
+  $state = [ordered]@{
+    runs = @()
+  }
+  if ($null -eq $script:AutopilotDir) { return $state }
+  $data = Read-JsonFile (Get-CloudStatePath)
+  if (-not $data) { return $state }
+  $rawRuns = Get-JsonProp $data 'runs'
+  if ($null -eq $rawRuns) { return $state }
+  $list = New-Object Collections.Generic.List[object]
+  foreach ($item in @($rawRuns)) {
+    if ($null -eq $item) { continue }
+    $issVal = 0
+    $rawIss = Get-JsonProp $item 'issue'
+    if ($null -ne $rawIss) { try { $issVal = [int]$rawIss } catch { $issVal = 0 } }
+    $pidVal = 0
+    $rawPid = Get-JsonProp $item 'pid'
+    if ($null -ne $rawPid) { try { $pidVal = [int]$rawPid } catch { $pidVal = 0 } }
+    $prVal = 0
+    $rawPr = Get-JsonProp $item 'prNumber'
+    if ($null -ne $rawPr) { try { $prVal = [int]$rawPr } catch { $prVal = 0 } }
+    $exitVal = $null
+    $rawExit = Get-JsonProp $item 'exitCode'
+    if ($null -ne $rawExit -and -not [string]::IsNullOrWhiteSpace([string]$rawExit)) {
+      try { $exitVal = [int]$rawExit } catch { $exitVal = $null }
+    }
+    $null = $list.Add([ordered]@{
+      issue = $issVal
+      branch = [string](Get-JsonProp $item 'branch')
+      runDir = [string](Get-JsonProp $item 'runDir')
+      pid = $pidVal
+      startedUtc = [string](Get-JsonProp $item 'startedUtc')
+      endedUtc = [string](Get-JsonProp $item 'endedUtc')
+      exitCode = $exitVal
+      result = [string](Get-JsonProp $item 'result')
+      prNumber = $prVal
+    })
+  }
+  $state['runs'] = [object[]]$list.ToArray()
+  return $state
+}
+
+function Save-CloudState {
+  param($State)
+  $path = Get-CloudStatePath
+  Save-JsonAtomic -Path $path -Object $State -Depth 6
+}
+
+function Get-CloudWrapperMetaPath {
+  param([AllowEmptyString()][string]$RunDir)
+  if ([string]::IsNullOrWhiteSpace($RunDir)) { return '' }
+  return (Join-Path $RunDir 'wrapper-meta.json')
+}
+
+function Get-CloudTrackedPids {
+  try {
+    $st = Read-CloudState
+    $ids = New-Object Collections.Generic.List[int]
+    foreach ($run in @($st['runs'])) {
+      if ($null -eq $run) { continue }
+      $ended = ([string]$run['endedUtc']).Trim()
+      $dp = 0
+      try { $dp = [int]$run['pid'] } catch { $dp = 0 }
+      $isActive = [string]::IsNullOrWhiteSpace($ended)
+      if (-not $isActive -and $dp -gt 0) {
+        if (Test-CloudRunAlive $run) { $isActive = $true }
+      }
+      if (-not $isActive) { continue }
+      if ($dp -gt 0) { $null = $ids.Add($dp) }
+      $runDir = [string]$run['runDir']
+      if (-not [string]::IsNullOrWhiteSpace($runDir)) {
+        $meta = Read-JsonFile (Join-Path $runDir 'meta.json')
+        if ($null -ne $meta) {
+          $mp = 0
+          try { $mp = [int](Get-JsonProp $meta 'devinPid') } catch { $mp = 0 }
+          if ($mp -gt 0 -and (-not $ids.Contains($mp))) { $null = $ids.Add($mp) }
+        }
+        $wmeta = Read-JsonFile (Get-CloudWrapperMetaPath $runDir)
+        if ($null -ne $wmeta) {
+          $wp = 0
+          try { $wp = [int](Get-JsonProp $wmeta 'wrapperPid') } catch { $wp = 0 }
+          if ($wp -gt 0 -and (-not $ids.Contains($wp))) { $null = $ids.Add($wp) }
+        }
+      }
+    }
+    return [int[]]$ids.ToArray()
+  } catch { return @() }
+}
+
+function Get-CloudProcessTreeIds {
+  param($AllProcs = $null)
+  $treeIds = New-Object 'Collections.Generic.HashSet[int]'
+  $roots = @(Get-CloudTrackedPids)
+  if ($roots.Count -eq 0) { return ,$treeIds }
+  if ($null -eq $AllProcs) {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+  } else {
+    $all = @($AllProcs)
+  }
+  $parentByPid = @{}
+  foreach ($p in $all) {
+    if ($null -eq $p -or $null -eq $p.ProcessId) { continue }
+    $id = [int]$p.ProcessId
+    if ($id -gt 0) {
+      $ppid = 0
+      if ($null -ne $p.ParentProcessId) { $ppid = [int]$p.ParentProcessId }
+      $parentByPid[$id] = $ppid
+    }
+  }
+  foreach ($r in $roots) {
+    $rid = [int]$r
+    if ($rid -gt 0) { $null = $treeIds.Add($rid) }
+  }
+  $grew = $true
+  while ($grew) {
+    $grew = $false
+    foreach ($k in @($parentByPid.Keys)) {
+      $kid = [int]$k
+      if (-not $treeIds.Contains($kid) -and $treeIds.Contains([int]$parentByPid[$kid])) {
+        $null = $treeIds.Add($kid)
+        $grew = $true
+      }
+    }
+  }
+  return ,$treeIds
+}
+
+function Get-CloudClaimsDir {
+  $hLane = $HydrogenLaneRoot
+  if ([string]::IsNullOrWhiteSpace($hLane)) { $hLane = Join-Path $script:WorkRoot 'hydrogen' }
+  return (Join-Path $hLane 'claims')
+}
+
+function Get-CloudClaimLockPath {
+  param([int]$IssueNumber)
+  return (Join-Path (Get-CloudClaimsDir) ('issue-' + $IssueNumber + '.lock'))
+}
+
+function Read-CloudClaimLock {
+  param(
+    [string]$Path = '',
+    [int]$IssueNumber = 0
+  )
+  $lockPath = $Path
+  if ([string]::IsNullOrWhiteSpace($lockPath)) {
+    if ($IssueNumber -le 0) { return $null }
+    $lockPath = Get-CloudClaimLockPath -IssueNumber $IssueNumber
+  }
+  if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) { return $null }
+  $text = $null
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
+    try {
+      $text = [IO.File]::ReadAllText($lockPath, [Text.Encoding]::UTF8)
+      break
+    } catch [IO.FileNotFoundException] {
+      return $null
+    } catch [IO.DirectoryNotFoundException] {
+      return $null
+    } catch [IO.IOException] {
+      if ($attempt -lt 4) { Start-Sleep -Milliseconds 50 }
+    }
+  }
+  if ([string]::IsNullOrWhiteSpace($text)) {
+    return [pscustomobject]@{
+      path = $lockPath
+      valid = $false
+      laneId = ''
+      issue = $IssueNumber
+      pr = 0
+      claimedAtUtc = ''
+      lastActiveUtc = ''
+      workerPid = 0
+    }
+  }
+  try {
+    $obj = $text.TrimStart([char]0xFEFF) | ConvertFrom-Json
+    $laneVal = ([string](Get-JsonProp $obj 'laneId')).Trim()
+    $issVal = 0
+    $rawIss = Get-JsonProp $obj 'issue'
+    if ($null -ne $rawIss) { try { $issVal = [int]$rawIss } catch { $issVal = 0 } }
+    $prVal = 0
+    $rawPr = Get-JsonProp $obj 'pr'
+    if ($null -ne $rawPr) { try { $prVal = [int]$rawPr } catch { $prVal = 0 } }
+    $wpidVal = 0
+    $rawWpid = Get-JsonProp $obj 'workerPid'
+    if ($null -ne $rawWpid) { try { $wpidVal = [int]$rawWpid } catch { $wpidVal = 0 } }
+    return [pscustomobject]@{
+      path = $lockPath
+      valid = (-not [string]::IsNullOrWhiteSpace($laneVal))
+      laneId = $laneVal
+      issue = $issVal
+      pr = $prVal
+      claimedAtUtc = ([string](Get-JsonProp $obj 'claimedAtUtc')).Trim()
+      lastActiveUtc = ([string](Get-JsonProp $obj 'lastActiveUtc')).Trim()
+      workerPid = $wpidVal
+    }
+  } catch {
+    return [pscustomobject]@{
+      path = $lockPath
+      valid = $false
+      laneId = ''
+      issue = $IssueNumber
+      pr = 0
+      claimedAtUtc = ''
+      lastActiveUtc = ''
+      workerPid = 0
+    }
+  }
+}
+
+function Remove-CloudClaimLockIfUnchanged {
+  param(
+    [string]$Path,
+    [string]$ExpectedLaneId,
+    [string]$ExpectedClaimedAt,
+    [string]$ExpectedLastActive
+  )
+  $cur = Read-CloudClaimLock -Path $Path
+  if ($null -eq $cur) { return $false }
+  if ([bool]$cur.valid) {
+    if (-not $cur.laneId.Equals($ExpectedLaneId, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if ($cur.claimedAtUtc -ne $ExpectedClaimedAt -or $cur.lastActiveUtc -ne $ExpectedLastActive) { return $false }
+  }
+  try {
+    [IO.File]::Delete($Path)
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Test-CloudClaimLockLive {
+  # Mirrors Start-HydrogenWorker.ps1 Sweep-ClaimLocks stale rules (4h threshold, open non-parked PR
+  # and live owner-lane process protection) and sweeps stale locks so a fresh claim can succeed.
+  param(
+    [int]$IssueNumber,
+    $OpenPrs = @()
+  )
+  if ($IssueNumber -le 0) { return $false }
+  $lockPath = Get-CloudClaimLockPath -IssueNumber $IssueNumber
+  if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) { return $false }
+  $fileInfo = Get-Item -LiteralPath $lockPath -ErrorAction SilentlyContinue
+  if ($null -eq $fileInfo) { return $false }
+  $lock = Read-CloudClaimLock -Path $lockPath -IssueNumber $IssueNumber
+  if ($null -eq $lock) { return $false }
+
+  $nowUtc = [DateTime]::UtcNow
+  if (-not [bool]$lock.valid) {
+    $corruptAgeHours = ($nowUtc - $fileInfo.LastWriteTimeUtc).TotalHours
+    if ($corruptAgeHours -le 4.0) { return $true }
+    try {
+      [IO.File]::Delete($lockPath)
+      Write-Log ('cloud lane: swept corrupt claim lock ' + $fileInfo.Name + ' (age ' + [Math]::Round($corruptAgeHours, 1) + 'h)')
+    } catch { return $true }
+    return $false
+  }
+
+  $lastActiveDt = Parse-UtcTimestamp $lock.lastActiveUtc
+  if ($null -eq $lastActiveDt) { $lastActiveDt = Parse-UtcTimestamp $lock.claimedAtUtc }
+  if ($null -eq $lastActiveDt) { $lastActiveDt = $fileInfo.LastWriteTimeUtc }
+  $ageHours = ($nowUtc - $lastActiveDt).TotalHours
+  if ($ageHours -le 4.0) { return $true }
+
+  $issueBranchPattern = '^nyx/(?:h-)?' + $IssueNumber + '-'
+  foreach ($pr in @($OpenPrs)) {
+    if ($null -eq $pr) { continue }
+    $prNum = 0
+    try { $prNum = [int](Get-JsonProp $pr 'number') } catch { $prNum = 0 }
+    $headRef = [string](Get-JsonProp $pr 'headRefName')
+    $prLabels = @(Get-LabelNames (Get-JsonProp $pr 'labels'))
+    $isParked = ($prLabels -contains 'parked' -or $prLabels -contains 'audit-parked')
+    if ($isParked) { continue }
+    if (($lock.pr -gt 0 -and $prNum -eq $lock.pr) -or ($headRef -match $issueBranchPattern)) {
+      return $true
+    }
+  }
+
+  $ownerLane = [string]$lock.laneId
+  if ($ownerLane.Equals('cloud', [StringComparison]::OrdinalIgnoreCase)) {
+    if ($lock.workerPid -gt 0) {
+      $cProc = Get-Process -Id $lock.workerPid -ErrorAction SilentlyContinue
+      if ($null -ne $cProc) {
+        $cExited = $false
+        try { $cExited = [bool]$cProc.HasExited } catch { $cExited = $false }
+        if (-not $cExited -and ([string]$cProc.ProcessName -ieq 'devin')) { return $true }
+      }
+    }
+  } elseif ($ownerLane -match '^[a-z0-9][a-z0-9_-]{0,15}$') {
+    $hLane = $HydrogenLaneRoot
+    if ([string]::IsNullOrWhiteSpace($hLane)) { $hLane = Join-Path $script:WorkRoot 'hydrogen' }
+    $ownerWorkerPath = Join-Path (Join-Path (Join-Path (Join-Path $hLane 'lanes') $ownerLane) 'state') 'worker.json'
+    if (Test-Path -LiteralPath $ownerWorkerPath -PathType Leaf) {
+      $wData = Read-JsonFile $ownerWorkerPath
+      $sess = Get-JsonProp $wData 'activeSession'
+      if ($null -ne $sess -and (-not [bool](Get-JsonProp $sess 'finalized'))) {
+        $sessIssue = 0
+        try { $sessIssue = [int](Get-JsonProp $sess 'issue') } catch { $sessIssue = 0 }
+        $sessPr = 0
+        try { $sessPr = [int](Get-JsonProp $sess 'pr') } catch { $sessPr = 0 }
+        if (($sessIssue -eq $IssueNumber) -or ($lock.pr -gt 0 -and $sessPr -eq $lock.pr)) {
+          $sessPid = 0
+          try { $sessPid = [int](Get-JsonProp $sess 'pid') } catch { $sessPid = 0 }
+          if ($sessPid -gt 0) {
+            $hProc = Get-Process -Id $sessPid -ErrorAction SilentlyContinue
+            if ($null -ne $hProc) {
+              $hExited = $false
+              try { $hExited = [bool]$hProc.HasExited } catch { $hExited = $false }
+              if (-not $hExited) {
+                $expDt = Parse-UtcTimestamp ([string](Get-JsonProp $sess 'processStartUtc'))
+                if ($null -ne $expDt) {
+                  try {
+                    if ([Math]::Abs(($hProc.StartTime.ToUniversalTime() - $expDt).TotalSeconds) -le 5.0) { return $true }
+                  } catch {
+                    if ([string]$hProc.ProcessName -match '(?i)^agy') { return $true }
+                  }
+                } elseif ([string]$hProc.ProcessName -match '(?i)^agy') {
+                  return $true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (Remove-CloudClaimLockIfUnchanged -Path $lockPath -ExpectedLaneId $ownerLane -ExpectedClaimedAt $lock.claimedAtUtc -ExpectedLastActive $lock.lastActiveUtc) {
+    Write-Log ('cloud lane: swept stale claim lock for issue #' + $IssueNumber + ' (owner ' + $ownerLane + ', lastActive ' + [Math]::Round($ageHours, 1) + 'h ago)')
+    return $false
+  }
+  return $true
+}
+
+function Try-AcquireCloudClaimLock {
+  param(
+    [int]$IssueNumber,
+    [int]$WorkerPid = 0
+  )
+  if ($IssueNumber -le 0) { return $false }
+  $claimsDir = Get-CloudClaimsDir
+  [IO.Directory]::CreateDirectory($claimsDir) | Out-Null
+  $lockPath = Get-CloudClaimLockPath -IssueNumber $IssueNumber
+  $nowIso = [DateTime]::UtcNow.ToString('o')
+  $wp = $WorkerPid
+  if ($wp -le 0) { $wp = [int]$PID }
+  $payload = [ordered]@{
+    laneId = 'cloud'
+    issue = [int]$IssueNumber
+    pr = 0
+    claimedAtUtc = $nowIso
+    lastActiveUtc = $nowIso
+    workerPid = [int]$wp
+  }
+  $jsonText = (ConvertTo-Json -InputObject $payload -Depth 4) + "`n"
+  $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($jsonText)
+  $fs = $null
+  $created = $false
+  try {
+    $fs = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    $created = $true
+    $fs.Write($bytes, 0, $bytes.Length)
+    $fs.Flush()
+    return $true
+  } catch [IO.IOException] {
+    if ($created) {
+      if ($null -ne $fs) {
+        try { $fs.Dispose() } catch { }
+        $fs = $null
+      }
+      try { [IO.File]::Delete($lockPath) } catch { }
+    }
+    return $false
+  } finally {
+    if ($null -ne $fs) {
+      try { $fs.Dispose() } catch { }
+    }
+  }
+}
+
+function Update-CloudClaimLock {
+  param(
+    [int]$IssueNumber,
+    [int]$WorkerPid = 0,
+    [int]$PrNumber = 0
+  )
+  if ($IssueNumber -le 0) { return $false }
+  $claimsDir = Get-CloudClaimsDir
+  [IO.Directory]::CreateDirectory($claimsDir) | Out-Null
+  $lockPath = Get-CloudClaimLockPath -IssueNumber $IssueNumber
+  $existing = Read-CloudClaimLock -Path $lockPath -IssueNumber $IssueNumber
+  if ($null -ne $existing -and [bool]$existing.valid -and (-not $existing.laneId.Equals('cloud', [StringComparison]::OrdinalIgnoreCase))) {
+    return $false
+  }
+  $nowIso = [DateTime]::UtcNow.ToString('o')
+  $claimedAt = $nowIso
+  $resolvedPr = 0
+  $resolvedPid = 0
+  if ($null -ne $existing -and [bool]$existing.valid) {
+    if (-not [string]::IsNullOrWhiteSpace($existing.claimedAtUtc)) { $claimedAt = $existing.claimedAtUtc }
+    $resolvedPr = [int]$existing.pr
+    $resolvedPid = [int]$existing.workerPid
+  }
+  if ($PrNumber -gt 0) { $resolvedPr = $PrNumber }
+  if ($WorkerPid -gt 0) { $resolvedPid = $WorkerPid }
+  $payload = [ordered]@{
+    laneId = 'cloud'
+    issue = [int]$IssueNumber
+    pr = [int]$resolvedPr
+    claimedAtUtc = $claimedAt
+    lastActiveUtc = $nowIso
+    workerPid = [int]$resolvedPid
+  }
+  try {
+    Save-JsonAtomic -Path $lockPath -Object $payload -Depth 4
+    return $true
+  } catch {
+    Write-Log ('cloud lane: failed to update claim lock for issue #' + $IssueNumber + ': ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+    return $false
+  }
+}
+
+function Remove-CloudClaimLock {
+  param([int]$IssueNumber)
+  if ($IssueNumber -le 0) { return }
+  $lockPath = Get-CloudClaimLockPath -IssueNumber $IssueNumber
+  if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) { return }
+  $existing = Read-CloudClaimLock -Path $lockPath -IssueNumber $IssueNumber
+  if ($null -ne $existing -and [bool]$existing.valid -and (-not $existing.laneId.Equals('cloud', [StringComparison]::OrdinalIgnoreCase))) {
+    return
+  }
+  try { [IO.File]::Delete($lockPath) } catch { }
+}
+
+function ConvertTo-CloudBranchSlug {
+  param([AllowEmptyString()][string]$Title)
+  $s = ([string]$Title).ToLowerInvariant()
+  $s = [regex]::Replace($s, '[^a-z0-9]+', '-')
+  $s = $s.Trim('-')
+  if ($s.Length -gt 40) { $s = $s.Substring(0, 40).TrimEnd('-') }
+  if ([string]::IsNullOrWhiteSpace($s)) { $s = 'work' }
+  return $s
+}
+
+function Get-CurrentWeekStartLocal {
+  $today = [DateTime]::Today
+  $daysSinceMonday = (([int]$today.DayOfWeek) + 6) % 7
+  return $today.AddDays(-$daysSinceMonday)
+}
+
+function Test-CloudWrapperAlive {
+  param($Run)
+  if ($null -eq $Run) { return $false }
+  $wmetaPath = Get-CloudWrapperMetaPath ([string]$Run['runDir'])
+  if ([string]::IsNullOrWhiteSpace($wmetaPath)) { return $false }
+  $wmeta = Read-JsonFile $wmetaPath
+  if ($null -eq $wmeta) { return $false }
+  $wp = 0
+  try { $wp = [int](Get-JsonProp $wmeta 'wrapperPid') } catch { $wp = 0 }
+  if ($wp -le 0) { return $false }
+  $proc = Get-Process -Id $wp -ErrorAction SilentlyContinue
+  if ($null -eq $proc) { return $false }
+  try {
+    if ($proc.HasExited) { return $false }
+  } catch { }
+  $expected = Parse-UtcTimestamp ([string](Get-JsonProp $wmeta 'wrapperStartUtc'))
+  if ($null -ne $expected) {
+    try {
+      if ([Math]::Abs(($proc.StartTime.ToUniversalTime() - $expected).TotalSeconds) -gt 5) { return $false }
+    } catch { }
+  }
+  return $true
+}
+
+function Test-CloudRunAlive {
+  param($Run)
+  if ($null -eq $Run) { return $false }
+  $dp = 0
+  try { $dp = [int]$Run['pid'] } catch { $dp = 0 }
+  if ($dp -le 0) { return $false }
+  $proc = Get-Process -Id $dp -ErrorAction SilentlyContinue
+  if ($null -eq $proc) { return $false }
+  try {
+    if ($proc.HasExited) { return $false }
+  } catch { }
+  if ([string]$proc.ProcessName -ine 'devin') { return $false }
+  $expected = $null
+  $runDir = [string]$Run['runDir']
+  if (-not [string]::IsNullOrWhiteSpace($runDir)) {
+    $meta = Read-JsonFile (Join-Path $runDir 'meta.json')
+    if ($null -ne $meta) {
+      $expected = Parse-UtcTimestamp ([string](Get-JsonProp $meta 'startedAtUtc'))
+    }
+  }
+  if ($null -eq $expected) {
+    $expected = Parse-UtcTimestamp ([string]$Run['startedUtc'])
+  }
+  if ($null -ne $expected) {
+    try {
+      if ([Math]::Abs(($proc.StartTime.ToUniversalTime() - $expected).TotalSeconds) -gt 120) { return $false }
+    } catch { }
+  }
+  return $true
+}
+
+function Build-CloudFallbackPrBody {
+  param([int]$IssueNumber)
+  $lines = @(
+    '## Summary',
+    '',
+    'Cloud run produced no PR body; the Devin lane must complete it before the gate.',
+    '',
+    '## Related',
+    '',
+    ('Closes #' + $IssueNumber),
+    '',
+    '## Verification',
+    '',
+    'Report each category separately with the result, or `NOT RUN`. One category never substitutes for another. Do not paste real credentials or production data.',
+    '',
+    '- [x] Synthetic replay: NOT RUN (agent self-tested; the assigned lane must verify before the gate)',
+    '- [x] Real Windows: NOT RUN',
+    '- [x] Real provider: NOT RUN',
+    '- [x] Desktop interaction: NOT RUN',
+    '- [x] Install/update: NOT RUN',
+    '',
+    'Tick a box once you have written its result, including `NOT RUN`. Results here are contributor self-tested until a Windows maintainer has reviewed them.',
+    '',
+    '## Screenshots',
+    '',
+    'None attached; cloud run produced no PR body and the assigned lane must complete verification before the gate.',
+    '',
+    '## Coding agent use',
+    '',
+    '- [ ] No coding agent was used.',
+    '- [x] A coding agent was used and followed AGENTS.md.',
+    '',
+    'Implemented on the cloud lane; no person has reviewed it yet.',
+    '',
+    '## Product design (optional)',
+    '',
+    '- [ ] This PR changes user-visible product design beyond platform adaptation (product owner input requested).',
+    '',
+    '## Checklist',
+    '',
+    '- [ ] I included a "Parity: <ID> -> <status>" line under Related (or this change has no parity row) and did not edit docs/parity.md.',
+    '- [ ] New user-visible strings have English and Simplified Chinese.',
+    '- [ ] New dependencies, images, fonts or other assets have had their licenses checked, or there are none.'
+  )
+  return ($lines -join "`n")
+}
+
+function Ensure-CloudToolPaths {
+  if (-not $script:GhPath) {
+    $ghCmd = Get-Command -Name 'gh' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ghCmd) { $script:GhPath = $ghCmd.Source }
+  }
+  if (-not $script:GitPath) {
+    $gitCmd = Get-Command -Name 'git' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($gitCmd) { $script:GitPath = $gitCmd.Source }
+  }
+  return ($null -ne $script:GhPath -and $null -ne $script:GitPath)
+}
+
+function Send-CloudIssueComment {
+  param(
+    [int]$IssueNumber,
+    [string]$BodyText
+  )
+  if ($IssueNumber -le 0 -or [string]::IsNullOrWhiteSpace($BodyText)) { return $false }
+  $commentPath = Join-Path $script:AutopilotDir ('cloud-comment-' + $IssueNumber + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.md')
+  try {
+    Write-Text $commentPath ($BodyText.TrimEnd() + "`n")
+    $res = Invoke-Gh ('issue comment ' + $IssueNumber + ' -R ' + $Repo + ' --body-file ' + (Quote-Argument $commentPath))
+    if ($res.exitCode -ne 0) {
+      Write-Log ('cloud lane: failed to comment on issue #' + $IssueNumber + ': ' + (ConvertTo-SingleLine (Get-ErrorSummary $res) 180))
+      return $false
+    }
+    return $true
+  } finally {
+    Remove-Item -LiteralPath $commentPath -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Complete-CloudRun {
+  param(
+    $Run,
+    [switch]$TimedOut
+  )
+  if (-not (Ensure-CloudToolPaths)) {
+    Write-Log 'cloud lane: deferring run finalization (gh or git not found on PATH)'
+    return $false
+  }
+
+  $issueNum = [int]$Run['issue']
+  $branch = [string]$Run['branch']
+  $runDir = [string]$Run['runDir']
+
+  # Wait briefly if the wrapper is still flushing exit.json after devin.exe exited.
+  for ($w = 0; $w -lt 10; $w++) {
+    if (-not (Test-CloudWrapperAlive $Run)) { break }
+    if (-not [string]::IsNullOrWhiteSpace($runDir) -and (Test-Path -LiteralPath (Join-Path $runDir 'exit.json') -PathType Leaf)) { break }
+    Start-Sleep -Milliseconds 500
+  }
+
+  $exitCode = $null
+  $endedUtc = [DateTime]::UtcNow.ToString('o')
+  if (-not [string]::IsNullOrWhiteSpace($runDir)) {
+    $ex = Read-JsonFile (Join-Path $runDir 'exit.json')
+    if ($null -ne $ex) {
+      $rawExit = Get-JsonProp $ex 'exitCode'
+      if ($null -ne $rawExit -and -not [string]::IsNullOrWhiteSpace([string]$rawExit)) {
+        try { $exitCode = [int]$rawExit } catch { $exitCode = $null }
+      }
+      $rawEnded = ([string](Get-JsonProp $ex 'endedAtUtc')).Trim()
+      if (-not [string]::IsNullOrWhiteSpace($rawEnded)) { $endedUtc = $rawEnded }
+    }
+  }
+
+  $outText = ''
+  if (-not [string]::IsNullOrWhiteSpace($runDir)) {
+    $rawOut = Read-TextShared (Join-Path $runDir 'stdout.log')
+    if ($null -ne $rawOut) { $outText = $rawOut }
+  }
+
+  $prBodyPath = ''
+  if (-not [string]::IsNullOrWhiteSpace($runDir)) {
+    [IO.Directory]::CreateDirectory($runDir) | Out-Null
+    $prBodyPath = Join-Path $runDir 'pr-body.md'
+  }
+  $extractedBody = ''
+  if (-not [string]::IsNullOrWhiteSpace($outText)) {
+    $bm = [regex]::Matches($outText, '(?ms)^[ \t]*===PR-BODY-BEGIN===[ \t]*\r?\n(.*?)\r?\n[ \t]*===PR-BODY-END===[ \t]*$')
+    if ($bm.Count -gt 0) {
+      $extractedBody = Remove-AttributionLines ($bm[$bm.Count - 1].Groups[1].Value.Trim())
+      if (-not [string]::IsNullOrWhiteSpace($extractedBody) -and -not [string]::IsNullOrWhiteSpace($prBodyPath)) {
+        Write-Text $prBodyPath ($extractedBody + "`n")
+      }
+    }
+  }
+
+  $resultLine = ''
+  if ($TimedOut -or ([string]$Run['result'] -eq 'timeout')) {
+    $resultLine = 'timeout'
+  } else {
+    if (-not [string]::IsNullOrWhiteSpace($outText)) {
+      $rm = [regex]::Matches($outText, '(?m)^[ \t]*RESULT:.*$')
+      if ($rm.Count -gt 0) {
+        $resultLine = $rm[$rm.Count - 1].Value.Trim()
+      }
+    }
+    if ([string]::IsNullOrWhiteSpace($resultLine)) {
+      if ($null -ne $exitCode) {
+        $resultLine = 'exit ' + $exitCode
+      } else {
+        $resultLine = 'no RESULT line'
+      }
+    }
+  }
+
+  $lsRes = Invoke-Git ('-C ' + (Quote-Argument $script:WorkspacePath) + ' ls-remote origin ' + (Quote-Argument ('refs/heads/' + $branch)))
+  if ($lsRes.exitCode -ne 0) {
+    Write-Log ('cloud lane: git ls-remote failed for ' + $branch + ' (will retry next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $lsRes) 180))
+    return $false
+  }
+  $branchExists = (-not [string]::IsNullOrWhiteSpace([string]$lsRes.text)) -and ([string]$lsRes.text -match ('refs/heads/' + [regex]::Escape($branch) + '(?:\s|$)'))
+
+  $noCommitsAhead = $false
+  if ($branchExists) {
+    $prListRes = Invoke-Gh ('pr list -R ' + $Repo + ' --head ' + (Quote-Argument $branch) + ' --state all --limit 5 --json number,state')
+    if ($prListRes.exitCode -ne 0) {
+      Write-Log ('cloud lane: gh pr list failed for ' + $branch + ' (will retry next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $prListRes) 180))
+      return $false
+    }
+    $prNumber = 0
+    if (-not [string]::IsNullOrWhiteSpace([string]$prListRes.text)) {
+      try {
+        $existingPrs = @($prListRes.text | ConvertFrom-Json | Where-Object { $null -ne $_ -and ([string](Get-JsonProp $_ 'state')).Equals('OPEN', [StringComparison]::OrdinalIgnoreCase) })
+        if ($existingPrs.Count -gt 0) {
+          $prNumber = [int](Get-JsonProp $existingPrs[0] 'number')
+        }
+      } catch {
+        Write-Log ('cloud lane: could not parse gh pr list JSON for ' + $branch + ': ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+        return $false
+      }
+    }
+
+    $issueTitle = 'Issue #' + $issueNum
+    $issueLabels = @()
+    $issueLabelsOk = $false
+    $issRes = Invoke-Gh ('issue view ' + $issueNum + ' -R ' + $Repo + ' --json title,labels')
+    if ($issRes.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$issRes.text)) {
+      try {
+        $issObj = $issRes.text | ConvertFrom-Json
+        $t = [regex]::Replace(([string](Get-JsonProp $issObj 'title')), '[\r\n]+', ' ').Trim()
+        if (-not [string]::IsNullOrWhiteSpace($t)) { $issueTitle = $t }
+        $issueLabels = @(Get-LabelNames (Get-JsonProp $issObj 'labels'))
+        $issueLabelsOk = $true
+      } catch { $issueLabelsOk = $false }
+    }
+    if (-not $issueLabelsOk) {
+      Write-Log ('cloud lane: could not read labels of issue #' + $issueNum + ' (handoff retried next tick)')
+      return $false
+    }
+
+    $createdPr = $false
+    if ($prNumber -le 0) {
+      $finalBody = ''
+      if (-not [string]::IsNullOrWhiteSpace($prBodyPath) -and (Test-Path -LiteralPath $prBodyPath -PathType Leaf)) {
+        $diskBody = Read-Text $prBodyPath
+        if (-not [string]::IsNullOrWhiteSpace($diskBody) -and ($diskBody -match '(?m)^Parity:\s*\S+')) {
+          $finalBody = Remove-AttributionLines $diskBody
+          $closingPattern = '(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*(?:' + [regex]::Escape($Repo) + ')?#' + $issueNum + '\b'
+          if ($finalBody -notmatch $closingPattern) {
+            $finalBody = $finalBody + "`n`nCloses #" + $issueNum
+          }
+        }
+      }
+      if ([string]::IsNullOrWhiteSpace($finalBody)) {
+        $finalBody = Build-CloudFallbackPrBody -IssueNumber $issueNum
+      }
+      $finalBody = Remove-AttributionLines $finalBody
+      if ([string]::IsNullOrWhiteSpace($prBodyPath)) {
+        $prBodyPath = Join-Path $script:AutopilotDir ('cloud-pr-body-' + $issueNum + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.md')
+      }
+      Write-Text $prBodyPath ($finalBody + "`n")
+
+      $prTitle = $issueTitle + ' (#' + $issueNum + ')'
+      $createRes = Invoke-Gh ('pr create -R ' + $Repo + ' --base main --head ' + (Quote-Argument $branch) + ' --title ' + (Quote-Win32Argument $prTitle) + ' --body-file ' + (Quote-Argument $prBodyPath))
+      if ($createRes.exitCode -ne 0) {
+        $createErr = Get-ErrorSummary $createRes
+        if ($createErr -match '(?i)No commits between') {
+          Write-Log ('cloud lane: branch ' + $branch + ' has no commits ahead of main; treating as no branch')
+          $noCommitsAhead = $true
+          $resultLine = 'no commits ahead of main'
+        } else {
+          Write-Log ('cloud lane: gh pr create failed for ' + $branch + ' (will retry next tick): ' + (ConvertTo-SingleLine $createErr 200))
+          return $false
+        }
+      } else {
+        $urlMatch = [regex]::Match([string]$createRes.text, '/pull/([0-9]+)')
+        if ($urlMatch.Success) {
+          $prNumber = [int]$urlMatch.Groups[1].Value
+        } else {
+          $recheckPr = Invoke-Gh ('pr list -R ' + $Repo + ' --head ' + (Quote-Argument $branch) + ' --state all --limit 1 --json number')
+          if ($recheckPr.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$recheckPr.text)) {
+            try {
+              $rePrs = @($recheckPr.text | ConvertFrom-Json | Where-Object { $null -ne $_ })
+              if ($rePrs.Count -gt 0) { $prNumber = [int](Get-JsonProp $rePrs[0] 'number') }
+            } catch { }
+          }
+        }
+        $createdPr = $true
+      }
+    }
+
+    if (-not $noCommitsAhead) {
+      $hasDevinLabel = ($issueLabels -contains 'lane-devin')
+      $hasHydrogenLabel = ($issueLabels -contains 'lane-hydrogen')
+      $alreadyHandedOff = ($hasDevinLabel -or $hasHydrogenLabel)
+      $handoffLabel = ''
+      if ($hasDevinLabel) {
+        $handoffLabel = 'lane-devin'
+      } elseif ($hasHydrogenLabel) {
+        $handoffLabel = 'lane-hydrogen'
+      } elseif (Test-HydrogenPaused) {
+        $handoffLabel = 'lane-devin'
+      } else {
+        $openPrsRes = Invoke-Gh ('pr list -R ' + $Repo + ' --state open --limit 200 --json number,headRefName')
+        if ($openPrsRes.exitCode -ne 0) {
+          Write-Log ('cloud lane: failed to list open PRs for handoff routing on issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $openPrsRes) 160))
+          return $false
+        }
+        $openPrItems = @()
+        if (-not [string]::IsNullOrWhiteSpace([string]$openPrsRes.text)) {
+          try {
+            $parsedOpenPrs = $openPrsRes.text | ConvertFrom-Json
+            if ($null -ne $parsedOpenPrs) {
+              $openPrItems = @($parsedOpenPrs | Where-Object { $null -ne $_ })
+            }
+          } catch {
+            Write-Log ('cloud lane: could not parse open PR list JSON for handoff routing on issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+            return $false
+          }
+        }
+        $devinCloudPrCount = 0
+        $checkedCloudIssues = @{}
+        foreach ($openPr in $openPrItems) {
+          $openPrNum = 0
+          try { $openPrNum = [int](Get-JsonProp $openPr 'number') } catch { $openPrNum = 0 }
+          $openHead = [string](Get-JsonProp $openPr 'headRefName')
+          if ($prNumber -gt 0 -and $openPrNum -eq $prNumber) { continue }
+          if ($openHead.Equals($branch, [StringComparison]::OrdinalIgnoreCase)) { continue }
+          $cloudMatch = [regex]::Match($openHead, '^nyx/([0-9]+)-cloud-')
+          if (-not $cloudMatch.Success) { continue }
+          $otherIssueNum = [int]$cloudMatch.Groups[1].Value
+          if (-not $checkedCloudIssues.ContainsKey($otherIssueNum)) {
+            $otherIssRes = Invoke-Gh ('issue view ' + $otherIssueNum + ' -R ' + $Repo + ' --json labels')
+            if ($otherIssRes.exitCode -ne 0 -or [string]::IsNullOrWhiteSpace([string]$otherIssRes.text)) {
+              Write-Log ('cloud lane: failed to check labels on issue #' + $otherIssueNum + ' for handoff routing (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $otherIssRes) 160))
+              return $false
+            }
+            try {
+              $otherIssObj = $otherIssRes.text | ConvertFrom-Json
+              $otherLabels = @(Get-LabelNames (Get-JsonProp $otherIssObj 'labels'))
+              $checkedCloudIssues[$otherIssueNum] = ($otherLabels -contains 'lane-devin')
+            } catch {
+              Write-Log ('cloud lane: could not parse labels JSON for issue #' + $otherIssueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+              return $false
+            }
+          }
+          if ($checkedCloudIssues[$otherIssueNum]) {
+            $devinCloudPrCount++
+          }
+        }
+        if ($devinCloudPrCount -eq 0) {
+          $handoffLabel = 'lane-devin'
+        } else {
+          $handoffLabel = 'lane-hydrogen'
+        }
+      }
+      if ($handoffLabel -eq 'lane-hydrogen') {
+        $handoffColor = '1D76DB'
+        $handoffDesc = 'Claimed by Gemini Hydrogen lane'
+        $handoffLaneName = 'Hydrogen'
+      } else {
+        $handoffColor = '0E8A16'
+        $handoffDesc = 'Owned by local Devin lane'
+        $handoffLaneName = 'local Devin'
+      }
+      $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label ' + $handoffLabel)
+      if ($addLblRes.exitCode -ne 0) {
+        $null = Invoke-Gh ('label create ' + $handoffLabel + ' -R ' + $Repo + ' --color ' + $handoffColor + ' --description ' + (Quote-Argument $handoffDesc))
+        $addLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --add-label ' + $handoffLabel)
+        if ($addLblRes.exitCode -ne 0) {
+          Write-Log ('cloud lane: failed to add ' + $handoffLabel + ' to issue #' + $issueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $addLblRes) 160))
+          return $false
+        }
+      }
+      if ($createdPr -or (-not $alreadyHandedOff)) {
+        $handoffMsg = 'Cloud lane pushed ' + $branch + ', PR #' + $prNumber + ' opened; the ' + $handoffLaneName + ' lane runs the self-check and gate.'
+        $null = Send-CloudIssueComment -IssueNumber $issueNum -BodyText $handoffMsg
+      }
+      Remove-CloudClaimLock -IssueNumber $issueNum
+      $Run['endedUtc'] = $endedUtc
+      $Run['exitCode'] = $exitCode
+      $Run['result'] = $resultLine
+      $Run['prNumber'] = [int]$prNumber
+      Write-Log ('cloud lane run finalized: issue #' + $issueNum + ' branch=' + $branch + ' PR #' + $prNumber + ' handoff=' + $handoffLabel + ' exit=' + [string]$exitCode + ' result=' + (ConvertTo-SingleLine (Protect-PublicText $resultLine) 180))
+      return $true
+    }
+  }
+
+  # Branch does not exist (or had no commits ahead of main).
+  Remove-CloudClaimLock -IssueNumber $issueNum
+  $rmLblRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --remove-label lane-cloud')
+  if ($rmLblRes.exitCode -ne 0) {
+    Write-Log ('cloud lane: warning: failed to remove lane-cloud from issue #' + $issueNum + ': ' + (ConvertTo-SingleLine (Get-ErrorSummary $rmLblRes) 160))
+  }
+  $safeResult = ConvertTo-SingleLine (Protect-PublicText $resultLine) 300
+  if ([string]::IsNullOrWhiteSpace($safeResult)) { $safeResult = 'unknown' }
+  $null = Send-CloudIssueComment -IssueNumber $issueNum -BodyText ('Cloud run ended without a branch: ' + $safeResult)
+  $Run['endedUtc'] = $endedUtc
+  $Run['exitCode'] = $exitCode
+  $Run['result'] = $resultLine
+  $Run['prNumber'] = 0
+  Write-Log ('cloud lane run ended without branch: issue #' + $issueNum + ' exit=' + [string]$exitCode + ' result=' + $safeResult)
+  return $true
+}
+
+function Start-CloudRun {
+  param(
+    [int]$IssueNumber,
+    [string]$Branch,
+    [string]$RunDir
+  )
+  $cli = Resolve-DevinCliPath
+  $mission = $CloudMissionPath
+  if ([string]::IsNullOrWhiteSpace($mission)) { $mission = Join-Path $PSScriptRoot 'devin-cloud-mission.md' }
+  if (-not (Test-Path -LiteralPath $mission -PathType Leaf)) { throw 'devin-cloud-mission.md is missing next to this script.' }
+
+  $runDir = $RunDir
+  if ([string]::IsNullOrWhiteSpace($runDir)) {
+    $runDir = Join-Path (Join-Path $script:AutopilotDir 'cloud-runs') ([DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + $IssueNumber)
+  }
+  $stamp = Split-Path -Leaf $runDir
+  [IO.Directory]::CreateDirectory($runDir) | Out-Null
+
+  $templateText = Read-Text $mission
+  $promptText = $templateText.Replace('{{ISSUE}}', [string]$IssueNumber).Replace('{{BRANCH}}', $Branch).Replace('{{REPO}}', $Repo)
+  $promptPath = Join-Path $runDir 'prompt.md'
+  Write-Text $promptPath $promptText
+
+  $lines = New-Object Collections.Generic.List[string]
+  $null = $lines.Add('$ErrorActionPreference = ' + (ConvertTo-PsLiteral 'Continue'))
+  $null = $lines.Add('$env:GIT_TERMINAL_PROMPT = ' + (ConvertTo-PsLiteral '0') + '; $env:GH_PROMPT_DISABLED = ' + (ConvertTo-PsLiteral '1') + '; $env:GIT_EDITOR = ' + (ConvertTo-PsLiteral 'true') + '; $env:CI = ' + (ConvertTo-PsLiteral '1') + '; $env:npm_config_yes = ' + (ConvertTo-PsLiteral 'true'))
+  $null = $lines.Add('$runDir = ' + (ConvertTo-PsLiteral $runDir))
+  $null = $lines.Add('$argsList = @(' + ((@('-p', '--cloud', '--prompt-file', ('"' + $promptPath + '"'), '--permission-mode', 'dangerous') | ForEach-Object { ConvertTo-PsLiteral $_ }) -join ', ') + ')')
+  $null = $lines.Add('$p = Start-Process -FilePath ' + (ConvertTo-PsLiteral $cli) + ' -ArgumentList $argsList -WorkingDirectory ' + (ConvertTo-PsLiteral $script:WorkRoot) + ' -RedirectStandardOutput (Join-Path $runDir ' + (ConvertTo-PsLiteral 'stdout.log') + ') -RedirectStandardError (Join-Path $runDir ' + (ConvertTo-PsLiteral 'stderr.log') + ') -WindowStyle Hidden -PassThru')
+  $null = $lines.Add('$null = $p.Handle')
+  $null = $lines.Add('[IO.File]::WriteAllText((Join-Path $runDir ' + (ConvertTo-PsLiteral 'meta.json') + '), (ConvertTo-Json @{ devinPid = $p.Id; startedAtUtc = [DateTime]::UtcNow.ToString(' + (ConvertTo-PsLiteral 'o') + ') }))')
+  $null = $lines.Add('$p.WaitForExit()')
+  $null = $lines.Add('[IO.File]::WriteAllText((Join-Path $runDir ' + (ConvertTo-PsLiteral 'exit.json') + '), (ConvertTo-Json @{ exitCode = $p.ExitCode; endedAtUtc = [DateTime]::UtcNow.ToString(' + (ConvertTo-PsLiteral 'o') + ') }))')
+  $wrapperPath = Join-Path $runDir 'wrapper.ps1'
+  Write-Text $wrapperPath (($lines.ToArray() -join "`r`n") + "`r`n")
+
+  $startedUtc = [DateTime]::UtcNow.ToString('o')
+  $proc = Start-Process -FilePath $script:PowerShellExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $wrapperPath + '"')) -WorkingDirectory $script:WorkRoot -WindowStyle Hidden -PassThru
+  $wStart = [DateTime]::UtcNow
+  try { $wStart = $proc.StartTime.ToUniversalTime() } catch { }
+  Save-JsonAtomic -Path (Get-CloudWrapperMetaPath $runDir) -Object ([ordered]@{
+    wrapperPid = [int]$proc.Id
+    wrapperStartUtc = $wStart.ToString('o')
+  }) -Depth 4
+
+  # Wait briefly for wrapper.ps1 to write meta.json so we record the real devin.exe PID right away.
+  $devinPid = 0
+  $metaPath = Join-Path $runDir 'meta.json'
+  $exitPath = Join-Path $runDir 'exit.json'
+  for ($i = 0; $i -lt 40; $i++) {
+    if (Test-Path -LiteralPath $metaPath -PathType Leaf) {
+      $meta = Read-JsonFile $metaPath
+      if ($null -ne $meta) {
+        try { $devinPid = [int](Get-JsonProp $meta 'devinPid') } catch { $devinPid = 0 }
+        if ($devinPid -gt 0) { break }
+      }
+    }
+    if (Test-Path -LiteralPath $exitPath -PathType Leaf) { break }
+    try { if ($proc.HasExited) { break } } catch { }
+    Start-Sleep -Milliseconds 250
+  }
+
+  $lockPid = $devinPid
+  if ($lockPid -le 0) { $lockPid = [int]$proc.Id }
+  $null = Update-CloudClaimLock -IssueNumber $IssueNumber -WorkerPid $lockPid
+
+  Write-Log ('cloud lane run started: issue #' + $IssueNumber + ' branch=' + $Branch + ' devinPid=' + $devinPid + ' wrapperPid=' + $proc.Id + ' runDir=' + $stamp)
+  return [ordered]@{
+    issue = [int]$IssueNumber
+    branch = $Branch
+    runDir = $runDir
+    pid = [int]$devinPid
+    startedUtc = $startedUtc
+    endedUtc = ''
+    exitCode = $null
+    result = ''
+    prNumber = 0
+  }
+}
+
+function Invoke-CloudTick {
+  # (a) Respect STOP. A disabled weekly cap only stops new launches; existing runs are still monitored below.
+  if (Test-Stop) { return }
+
+  $state = Read-CloudState
+  $runs = @($state['runs'])
+  $nowUtc = [DateTime]::UtcNow
+
+  # (b) Check if any un-ended cloud run is still alive.
+  foreach ($run in $runs) {
+    if ($null -eq $run) { continue }
+    if (-not [string]::IsNullOrWhiteSpace([string]$run['endedUtc'])) { continue }
+
+    $runDir = [string]$run['runDir']
+    if ([int]$run['pid'] -le 0 -and (-not [string]::IsNullOrWhiteSpace($runDir))) {
+      $meta = Read-JsonFile (Join-Path $runDir 'meta.json')
+      if ($null -ne $meta) {
+        $mp = 0
+        try { $mp = [int](Get-JsonProp $meta 'devinPid') } catch { $mp = 0 }
+        if ($mp -gt 0) {
+          $run['pid'] = $mp
+          $null = Update-CloudClaimLock -IssueNumber ([int]$run['issue']) -WorkerPid $mp
+          Save-CloudState $state
+        }
+      }
+    }
+
+    $isAlive = (Test-CloudRunAlive $run)
+    $isStarting = (-not $isAlive) -and ([int]$run['pid'] -le 0) -and (Test-CloudWrapperAlive $run)
+    if ($isAlive -or $isStarting) {
+      $null = Update-CloudClaimLock -IssueNumber ([int]$run['issue']) -WorkerPid ([int]$run['pid'])
+      $started = Parse-UtcTimestamp ([string]$run['startedUtc'])
+      $ageMin = 0.0
+      if ($null -ne $started) { $ageMin = ($nowUtc - $started).TotalMinutes }
+      if ($ageMin -ge $CloudMaxRunMinutes) {
+        Write-Log ('cloud lane: issue #' + [int]$run['issue'] + ' pid=' + [int]$run['pid'] + ' exceeded ' + $CloudMaxRunMinutes + 'm (' + [Math]::Round($ageMin, 1) + 'm); killing process tree')
+        if ([int]$run['pid'] -gt 0) {
+          $null = & taskkill.exe /T /F /PID ([int]$run['pid']) 2>&1
+        }
+        $wmeta = Read-JsonFile (Get-CloudWrapperMetaPath $runDir)
+        if ($null -ne $wmeta) {
+          $wp = 0
+          try { $wp = [int](Get-JsonProp $wmeta 'wrapperPid') } catch { $wp = 0 }
+          if ($wp -gt 0 -and (Test-CloudWrapperAlive $run)) {
+            $null = & taskkill.exe /T /F /PID $wp 2>&1
+          }
+        }
+        Start-Sleep -Seconds 2
+        $run['result'] = 'timeout'
+        Save-CloudState $state
+        $null = Complete-CloudRun -Run $run -TimedOut
+        Save-CloudState $state
+      }
+      return
+    }
+  }
+
+  # (c) Finalize any exited run that has no endedUtc yet.
+  $anyDeferred = $false
+  $stateChanged = $false
+  foreach ($run in $runs) {
+    if ($null -eq $run) { continue }
+    if (-not [string]::IsNullOrWhiteSpace([string]$run['endedUtc'])) { continue }
+    $ok = Complete-CloudRun -Run $run
+    $stateChanged = $true
+    if (-not $ok) { $anyDeferred = $true }
+  }
+  if ($stateChanged) { Save-CloudState $state }
+  if ($anyDeferred) { return }
+
+  # (d) Enforce weekly quota (Monday 00:00 local time).
+  $weekStartLocal = Get-CurrentWeekStartLocal
+  $weekCount = 0
+  foreach ($run in $runs) {
+    if ($null -eq $run) { continue }
+    $stDt = Parse-UtcTimestamp ([string]$run['startedUtc'])
+    if ($null -ne $stDt -and $stDt.ToLocalTime() -ge $weekStartLocal) {
+      $weekCount++
+    }
+  }
+  if ($CloudWeeklyCap -le 0 -or $weekCount -ge $CloudWeeklyCap) { return }
+
+  if (-not (Ensure-CloudToolPaths)) {
+    Write-Log 'cloud lane: skipped (gh or git not found on PATH)'
+    return
+  }
+
+  # (e) Pick the oldest open eligible issue labelled lane-cloud.
+  $issListRes = Invoke-Gh ('issue list -R ' + $Repo + ' --state open --label lane-cloud --label ' + $Label + ' --limit 100 --json number,title,labels,createdAt')
+  if ($issListRes.exitCode -ne 0) {
+    Write-Log ('cloud lane: gh issue list failed: ' + (ConvertTo-SingleLine (Get-ErrorSummary $issListRes) 180))
+    return
+  }
+  if ([string]::IsNullOrWhiteSpace([string]$issListRes.text)) { return }
+  $cloudIssues = @()
+  try {
+    $parsedIss = $issListRes.text | ConvertFrom-Json
+    if ($null -ne $parsedIss) {
+      $cloudIssues = @($parsedIss | Where-Object { $null -ne $_ } | Sort-Object `
+        @{ Expression = { [string](Get-JsonProp $_ 'createdAt') } }, `
+        @{ Expression = { [int](Get-JsonProp $_ 'number') } })
+    }
+  } catch {
+    Write-Log ('cloud lane: could not parse gh issue list JSON: ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+    return
+  }
+  if ($cloudIssues.Count -eq 0) { return }
+
+  $prListRes = Invoke-Gh ('pr list -R ' + $Repo + ' --state open --limit 200 --json number,headRefName,labels,body')
+  if ($prListRes.exitCode -ne 0) {
+    Write-Log ('cloud lane: gh pr list failed: ' + (ConvertTo-SingleLine (Get-ErrorSummary $prListRes) 180))
+    return
+  }
+  $openPrs = @()
+  if (-not [string]::IsNullOrWhiteSpace([string]$prListRes.text)) {
+    try {
+      $parsedPrs = $prListRes.text | ConvertFrom-Json
+      if ($null -ne $parsedPrs) {
+        $openPrs = @($parsedPrs | Where-Object { $null -ne $_ })
+      }
+    } catch {
+      Write-Log ('cloud lane: could not parse gh pr list JSON: ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+      return
+    }
+  }
+
+  $backlogCandidates = New-Object Collections.Generic.List[object]
+  foreach ($pr in $openPrs) {
+    $headRef = [string](Get-JsonProp $pr 'headRefName')
+    if (-not $headRef.StartsWith('nyx/', [StringComparison]::OrdinalIgnoreCase)) { continue }
+    if ($headRef -like 'nyx/parity-sync-*') { continue }
+    $null = $backlogCandidates.Add($pr)
+  }
+  if ($backlogCandidates.Count -gt 0) {
+    $eligibleIssueNums = New-Object 'Collections.Generic.HashSet[int]'
+    $eligRes = Invoke-Gh ('issue list -R ' + $Repo + ' --state open --label ' + (Quote-Argument $Label) + ' --limit 200 --json number,labels')
+    if ($eligRes.exitCode -ne 0) {
+      Write-Log ('cloud lane: gh issue list (' + $Label + ') failed; deferring launch while ' + $backlogCandidates.Count + ' open nyx/ PR(s) exist: ' + (ConvertTo-SingleLine (Get-ErrorSummary $eligRes) 160))
+      return
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$eligRes.text)) {
+      try {
+        $parsedElig = $eligRes.text | ConvertFrom-Json
+        if ($null -ne $parsedElig) {
+          foreach ($ei in @($parsedElig | Where-Object { $null -ne $_ })) {
+            $eNum = 0
+            try { $eNum = [int](Get-JsonProp $ei 'number') } catch { $eNum = 0 }
+            $eLabels = @(Get-LabelNames (Get-JsonProp $ei 'labels'))
+            if ($eNum -gt 0 -and ($eLabels -notcontains 'parked')) {
+              $null = $eligibleIssueNums.Add($eNum)
+            }
+          }
+        }
+      } catch {
+        Write-Log ('cloud lane: could not parse eligible issue list JSON; deferring launch: ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+        return
+      }
+    }
+    $activeBacklog = New-Object Collections.Generic.List[string]
+    foreach ($pr in $backlogCandidates) {
+      $headRef = [string](Get-JsonProp $pr 'headRefName')
+      if ($headRef -like 'nyx/rebaseline-v*') { continue }
+      $bm = [regex]::Match($headRef, '^nyx/(?:h-)?([0-9]+)-')
+      if (-not $bm.Success) { continue }
+      $linkedIssue = [int]$bm.Groups[1].Value
+      if ($linkedIssue -le 0 -or (-not $eligibleIssueNums.Contains($linkedIssue))) { continue }
+      $prNumStr = [string](Get-JsonProp $pr 'number')
+      $null = $activeBacklog.Add('#' + $prNumStr)
+    }
+    if ($activeBacklog.Count -gt 0) {
+      Write-Log ('cloud lane: launch deferred while open nyx/ PR backlog is being drained (' + $activeBacklog.Count + ' open PR(s): ' + (($activeBacklog.ToArray() | Select-Object -First 10) -join ', ') + ')')
+      return
+    }
+  }
+
+  $remoteRes = Invoke-Git ('-C ' + (Quote-Argument $script:WorkspacePath) + ' ls-remote --heads origin')
+  if ($remoteRes.exitCode -ne 0) {
+    Write-Log ('cloud lane: git ls-remote --heads origin failed: ' + (ConvertTo-SingleLine (Get-ErrorSummary $remoteRes) 180))
+    return
+  }
+  $remoteHeads = New-Object Collections.Generic.List[string]
+  if (-not [string]::IsNullOrWhiteSpace([string]$remoteRes.text)) {
+    foreach ($line in ([string]$remoteRes.text -split "`r?`n")) {
+      $m = [regex]::Match($line, '\trefs/heads/(.+)$')
+      if ($m.Success) { $null = $remoteHeads.Add($m.Groups[1].Value.Trim()) }
+    }
+  }
+  $remoteHeadArr = [string[]]$remoteHeads.ToArray()
+
+  $excludedLabels = @('lane-devin', 'lane-hydrogen', 'parked', 'nyx-blocked', 'needs-human', 'audit-parked')
+  $selectedIssue = $null
+  foreach ($iss in $cloudIssues) {
+    $candNum = 0
+    try { $candNum = [int](Get-JsonProp $iss 'number') } catch { $candNum = 0 }
+    if ($candNum -le 0) { continue }
+    $candLabels = @(Get-LabelNames (Get-JsonProp $iss 'labels'))
+    $skipLabel = $false
+    foreach ($lbl in $candLabels) {
+      foreach ($ex in $excludedLabels) {
+        if ($lbl.Equals($ex, [StringComparison]::OrdinalIgnoreCase)) { $skipLabel = $true; break }
+      }
+      if ($skipLabel) { break }
+    }
+    if ($skipLabel) { continue }
+
+    $devinPrefix = 'nyx/' + $candNum + '-'
+    $hydroPrefix = 'nyx/h-' + $candNum + '-'
+    $hasOpenPr = $false
+    foreach ($pr in $openPrs) {
+      $headRef = [string](Get-JsonProp $pr 'headRefName')
+      if ($headRef.StartsWith($devinPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+          $headRef.StartsWith($hydroPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $hasOpenPr = $true
+        break
+      }
+    }
+    if ($hasOpenPr) { continue }
+
+    $cloudPrefix = 'nyx/' + $candNum + '-cloud-'
+    $hasCloudBranch = $false
+    foreach ($rh in $remoteHeadArr) {
+      if ($rh.StartsWith($cloudPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $hasCloudBranch = $true
+        break
+      }
+    }
+    if ($hasCloudBranch) { continue }
+
+    if (Test-CloudClaimLockLive -IssueNumber $candNum -OpenPrs $openPrs) { continue }
+    if (-not (Try-AcquireCloudClaimLock -IssueNumber $candNum -WorkerPid ([int]$PID))) { continue }
+
+    $selectedIssue = $iss
+    break
+  }
+
+  if ($null -eq $selectedIssue) { return }
+
+  # (f)-(g) Launch the cloud run and record it.
+  $selNum = [int](Get-JsonProp $selectedIssue 'number')
+  $selTitle = [string](Get-JsonProp $selectedIssue 'title')
+  $slug = ConvertTo-CloudBranchSlug $selTitle
+  $branch = 'nyx/' + $selNum + '-cloud-' + $slug
+  # Persist a recoverable launch record before the process starts, so a watchdog exit in between
+  # still leaves a run that counts toward the weekly cap and is monitored (via runDir\meta.json) and finalized.
+  $runDir = Join-Path (Join-Path $script:AutopilotDir 'cloud-runs') ([DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + $selNum)
+  $launchRun = [ordered]@{
+    issue = [int]$selNum
+    branch = $branch
+    runDir = $runDir
+    pid = 0
+    startedUtc = [DateTime]::UtcNow.ToString('o')
+    endedUtc = ''
+    exitCode = $null
+    result = ''
+    prNumber = 0
+  }
+  $updatedRuns = New-Object Collections.Generic.List[object]
+  foreach ($r in $runs) {
+    if ($null -ne $r) { $null = $updatedRuns.Add($r) }
+  }
+  $null = $updatedRuns.Add($launchRun)
+  $state['runs'] = [object[]]$updatedRuns.ToArray()
+  Save-CloudState $state
+
+  try {
+    $newRun = Start-CloudRun -IssueNumber $selNum -Branch $branch -RunDir $runDir
+  } catch {
+    $launchRun['endedUtc'] = [DateTime]::UtcNow.ToString('o')
+    $launchRun['result'] = 'launch failed: ' + (ConvertTo-SingleLine (Protect-PublicText ([string]$_.Exception.Message)) 160)
+    Save-CloudState $state
+    Remove-CloudClaimLock -IssueNumber $selNum
+    throw
+  }
+  $launchRun['pid'] = [int]$newRun['pid']
+  Save-CloudState $state
 }
 
 function Invoke-WatchTick {
@@ -3009,12 +5137,40 @@ function Invoke-WatchTick {
   Invoke-SelfSync $watchdog
 
   $gh = Get-Command -Name 'gh' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($gh) {
-    $script:GhPath = $gh.Source
+  if ($gh) { $script:GhPath = $gh.Source }
+  try {
+    Invoke-CloudTick
+  } catch {
+    Write-Log ('cloud lane error: ' + (ConvertTo-SingleLine $_.Exception.Message 200))
+  }
+  if ($script:GhPath) {
     try {
       Invoke-AutoMerge -Watchdog $watchdog
     } catch {
       Write-Log ('auto-merge error: ' + (ConvertTo-SingleLine $_.Exception.Message 200))
+    }
+    if (-not (Test-Stop)) {
+      $syncScript = Join-Path $PSScriptRoot 'Sync-ParityChecklist.ps1'
+      if (Test-Path -LiteralPath $syncScript -PathType Leaf) {
+        try {
+          $syncOut = Join-Path $script:AutopilotDir '.parity-sync.out.tmp'
+          $syncErr = Join-Path $script:AutopilotDir '.parity-sync.err.tmp'
+          $syncArgs = '-NoProfile -ExecutionPolicy Bypass -File ' + (Quote-Argument $syncScript) +
+            ' -Repo ' + (Quote-Argument $Repo) +
+            ' -Root ' + (Quote-Argument $script:WorkRoot)
+          $syncCode = Invoke-Tool $script:PowerShellExe $syncArgs $syncOut $syncErr $script:WorkRoot
+          if ($syncCode -ne 0) {
+            $syncErrText = ConvertTo-SingleLine (Get-ErrorSummary ([pscustomobject]@{ text = (Read-Text $syncOut); error = (Read-Text $syncErr) })) 200
+            if ([string]::IsNullOrWhiteSpace($syncErrText)) {
+              Write-Log ('parity-sync exited with code ' + $syncCode)
+            } else {
+              Write-Log ('parity-sync exited with code ' + $syncCode + ': ' + $syncErrText)
+            }
+          }
+        } catch {
+          Write-Log ('parity-sync error: ' + (ConvertTo-SingleLine $_.Exception.Message 200))
+        }
+      }
     }
   } else {
     Write-Log 'auto-merge: skipped (gh was not found on PATH)'
@@ -3023,6 +5179,12 @@ function Invoke-WatchTick {
   if (-not (Test-Path -LiteralPath $script:PromptPath -PathType Leaf)) { throw 'autopilot.md is missing next to this script.' }
   if (-not (Test-Path -LiteralPath $script:WorkspacePath -PathType Container)) { throw '-Workspace does not exist.' }
   if (-not $script:GhPath) { throw 'GitHub CLI (gh) was not found on PATH.' }
+
+  if ($DevinMode -eq 'cli') {
+    Save-WatchdogState $watchdog
+    Invoke-CliTick
+    return
+  }
 
   $nowUtc = [DateTime]::UtcNow
   $sinceUtc = Parse-UtcTimestamp ([string]$watchdog['lastKickoffUtc'])
@@ -3349,6 +5511,13 @@ function Invoke-RegisterTask {
   )
 
   if (-not [string]::IsNullOrWhiteSpace($HydrogenLaneRoot)) { $watchArgs += @('-HydrogenLaneRoot', (Quote-Argument $HydrogenLaneRoot)) }
+  if ($DevinMode -eq 'cli') {
+    $watchArgs += @('-DevinMode', 'cli', '-DevinModel', (Quote-Argument $DevinModel), '-CliMaxRunMinutes', [string]$CliMaxRunMinutes)
+    if (-not [string]::IsNullOrWhiteSpace($CliMissionPath)) { $watchArgs += @('-CliMissionPath', (Quote-Argument $CliMissionPath)) }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($DevinCliPath)) { $watchArgs += @('-DevinCliPath', (Quote-Argument $DevinCliPath)) }
+  $watchArgs += @('-CloudWeeklyCap', [string]$CloudWeeklyCap, '-CloudMaxRunMinutes', [string]$CloudMaxRunMinutes)
+  if (-not [string]::IsNullOrWhiteSpace($CloudMissionPath)) { $watchArgs += @('-CloudMissionPath', (Quote-Argument $CloudMissionPath)) }
   Initialize-TaskFolder
   $action = New-ScheduledTaskAction -Execute $script:PowerShellExe -WorkingDirectory $script:WorkRoot -Argument ($watchArgs -join ' ')
   $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) `
@@ -3437,6 +5606,10 @@ try {
 
   if ($Register) {
     Invoke-RegisterTask
+    exit 0
+  }
+  if ($Kickoff -and $DevinMode -eq 'cli') {
+    Invoke-CliTick
     exit 0
   }
   if ($Kickoff) {

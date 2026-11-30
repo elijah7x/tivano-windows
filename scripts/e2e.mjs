@@ -62,6 +62,10 @@ import {
   runOffHelperInteractionChecks,
   runOffHelperInteractionStandalone,
 } from "./offHelperInteractionChecks.mjs";
+import {
+  runP279ChimeraChecks,
+  runP279ChimeraStandalone,
+} from "./p279ChimeraChecks.mjs";
 import { runTurnGroupChecks } from "./turnGroupChecks.mjs";
 import { runMoveChecks } from "./moveChecks.mjs";
 import { runCodexApprovalChecks } from "./codexApprovalChecks.mjs";
@@ -91,14 +95,26 @@ import { runRemoteMcpChecks } from "./remoteMcpChecks.mjs";
 import { runWelcomeChecks } from "./welcomeChecks.mjs";
 import { runP253ChromeChecks } from "./p253ChromeChecks.mjs";
 import { runPredictionChecks } from "./predictionChecks.mjs";
+import { runProjectDeleteChecks } from "./projectDeleteChecks.mjs";
+import { runP271PopoverStabilityChecks } from "./p271PopoverStabilityChecks.mjs";
+import {
+  runP269ReplyHealChecks,
+  runP269ReplyHealStandalone,
+} from "./p269ReplyHealChecks.mjs";
 
 const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
 if (onlySuite) {
-  if (onlySuite !== "offhelper") {
-    console.error(`unknown --only suite: ${onlySuite}`);
-    process.exit(2);
+  if (onlySuite === "offhelper") {
+    process.exit(await runOffHelperInteractionStandalone());
   }
-  process.exit(await runOffHelperInteractionStandalone());
+  if (onlySuite === "p279") {
+    process.exit(await runP279ChimeraStandalone());
+  }
+  if (onlySuite === "p269") {
+    process.exit(await runP269ReplyHealStandalone());
+  }
+  console.error(`unknown --only suite: ${onlySuite}`);
+  process.exit(2);
 }
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -978,8 +994,9 @@ try {
   // Deleting the bound project revokes the grant but keeps user files.
   const deleteProject = page.getByRole("button", { name: `Delete project: ${pOpened.name}`, exact: true });
   await deleteProject.click();
+  await page.waitForSelector("#project-delete-popover", { timeout: 8000 });
   check("project delete requires confirmation", (await snap(page)).projects.some((p) => p.id === pidOpened));
-  await deleteProject.click();
+  await page.locator("#project-delete-popover").getByRole("button", { name: "Remove project", exact: true }).click();
   await waitSnapshot(page, (s) => !s.projects.some((p) => p.id === pidOpened));
   check(
     "delete revokes grant but preserves the user directory",
@@ -1795,6 +1812,17 @@ try {
     outDir,
   });
 
+  // P2-79: Chimera mark, live running count, panel toggle/focus, and
+  // auto-open focus safety (also runnable via `--only=p279`).
+  await runP279ChimeraChecks({
+    launch,
+    instances,
+    snap,
+    check,
+    closeInstance: boundedClose,
+    outDir,
+  });
+
   // ---- A44: F03 conversation-outline minimap (local state) --------------
   await runMinimapChecks({
     launch,
@@ -2177,6 +2205,37 @@ try {
     launch,
     instances,
     snap,
+    outDir,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 36: P2-78 Remove-this-project confirmation popover --------
+  await runProjectDeleteChecks({
+    launch,
+    instances,
+    snap,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 37: P2-71 Popover anchor stability -----------------------
+  await runP271PopoverStabilityChecks({
+    launch,
+    instances,
+    codexFixture,
+    workspaceRoot,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 38: P2-69 Blank-reply watchdog & repaint healing ----------
+  await runP269ReplyHealChecks({
+    launch,
+    instances,
+    snap,
+    codexFixture,
+    workspaceRoot,
     outDir,
     check,
     boundedClose,

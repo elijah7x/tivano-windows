@@ -58,7 +58,7 @@ export function emptyStore(): StoreFile {
 }
 
 export function defaultSettings(): Settings {
-  return { theme: "breeze", language: "en", alwaysAllow: [], controlLeftAlpha: true };
+  return { theme: "breeze", appearanceMode: "system", language: "en", alwaysAllow: [], controlLeftAlpha: true };
 }
 
 /** Canonicalize the data root and refuse anything that is not a real directory. */
@@ -791,7 +791,12 @@ export class Store {
       ...this.data,
       turnStorage: "segments" as const,
       threads: this.data.threads.map((t) => {
-        const { messages: _messages, turn: _turn, ...rest } = t;
+        const {
+          messages: _messages,
+          turn: _turn,
+          chimeraCasting: _chimeraCasting,
+          ...rest
+        } = t;
         return rest;
       }),
     };

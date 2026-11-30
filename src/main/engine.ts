@@ -6,7 +6,16 @@
 // events can never contaminate a session.
 
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import type { Store } from "./store";
@@ -62,9 +71,14 @@ import {
 } from "../shared/hydraDelegation";
 import {
   chimeraAdaptivePolicy,
+  chimeraBriefName,
   chimeraEffectivePrompt,
+  chimeraPickProviderResolution,
   chimeraPresetAt,
+  chimeraRoleKey,
+  type ChimeraPick,
 } from "../shared/chimera";
+import { threadNeedsAttention } from "../shared/skylight";
 import {
   countReviewFindings,
   HYDRA_REVIEW_DEFAULT_FIRST,
@@ -93,6 +107,8 @@ import {
   formatReset as limitFormatReset,
 } from "./usageLimit";
 import { limitHandoffText } from "./limitHandoff";
+import { AttachmentService } from "./attachmentService";
+import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
 import { threadsInAffiliation } from "../shared/threadOrder";
@@ -100,7 +116,10 @@ import { buildPredictionContext, extractNextPrompt, extractTitle } from "../shar
 import type {
   AppInfo,
   ApprovalRequest,
+  AttachmentRef,
   ChatThread,
+  ChimeraCasting,
+  ChimeraCastingRow,
   CodexInfo,
   CodexModelCatalog,
   CodexQuestionRequest,
@@ -115,6 +134,7 @@ import type {
   Snapshot,
   SubagentMode,
   TextGenerationChoice,
+  ThreadContinuation,
   TodoStep,
   Turn,
   WorktreeResult,
@@ -169,6 +189,8 @@ export interface SleepBlocker {
 export class Engine {
   private listeners = new Set<(e: AppEvent) => void>();
   private handles = new Map<string, ProviderTurnHandle>();
+  /** Turn IDs that injected an unsent continuation prompt at provider.start. */
+  private readonly continuationSentTurns = new Set<string>();
   /** Distinct tool-activity store ids seen per live turn (bounded). */
   private toolItemsSeen = new Map<string, Set<string>>();
   /** Codex approvals whose answer is being written to the wire — the
@@ -261,6 +283,7 @@ export class Engine {
   private readonly hydraParsers = new Map<string, HydraDelegationStreamParser>();
   private readonly hydraTexts = new Map<string, string>();
   private readonly hydraSent = new Map<string, number>();
+  private readonly hydraCastHeld = new Map<string, number>();
   private readonly hydraRounds = new Map<string, number>();
   /** P1-36 frozen HydraDelegationBudget: refunds already handed back
    *  per lead (≤ MAX_REFUNDED_ROUNDS), the budget generation per lead
@@ -322,6 +345,9 @@ export class Engine {
   /** P2-58: threads currently running an async provider rewind (frozen
    *  ThreadRuntime.isReverting). Prevents concurrent sends or rewinds. */
   private readonly revertingThreads = new Set<string>();
+  /** P1-44: worktree directories currently being removed by removeThreadWorktree
+   *  so branchThread cannot bind a sibling to a checkout mid-removal. */
+  private readonly removingWorktreeDirs = new Set<string>();
   /** P2-01: per-thread generation token for next-prompt predictions (bumped
    *  on new sends, rewinds, archive/delete, or textGeneration=off) and
    *  external local-control turns that should not trigger predictions. */
@@ -366,7 +392,17 @@ export class Engine {
   private readonly threadAccessOrder = new Map<string, number>();
   private accessTick = 0;
 
-  private readonly changelogText: string | undefined;
+  private changelogText: string | undefined;
+  private changelogPromise: Promise<void> | null = null;
+  private readonly deferStartupReads: boolean;
+  private whatsNewCache:
+    | {
+        text: string | undefined;
+        version: string;
+        prev: string | undefined;
+        info: ReturnType<typeof buildWhatsNewInfo>;
+      }
+    | null = null;
 
   constructor(
     private readonly store: Store,
@@ -375,12 +411,50 @@ export class Engine {
     private readonly appVersion: string = "0.1.0",
     private readonly paths?: ProjectRuntimePaths,
     changelogMarkdown?: string,
+    opts?: { deferStartupReads?: boolean },
   ) {
-    this.tokenLedger = new TokenLedger(this.dataRoot);
+    this.deferStartupReads = opts?.deferStartupReads === true;
+    this.tokenLedger = new TokenLedger(this.dataRoot, {
+      deferLoad: this.deferStartupReads,
+    });
     this.changelogText =
-      changelogMarkdown !== undefined ? changelogMarkdown : readBundledChangelog();
+      changelogMarkdown !== undefined
+        ? changelogMarkdown
+        : this.deferStartupReads
+          ? undefined
+          : readBundledChangelog();
     this.initWhatsNewLaunch();
     this.armShelveSweep();
+  }
+
+  /** P2-74: load CHANGELOG.md and token ledger off the critical pre-window path. */
+  startDeferredReads(changelogPath?: string): Promise<void> {
+    const tokenTask = this.tokenLedger.loadAsync();
+    const changelogTask =
+      this.changelogText !== undefined
+        ? Promise.resolve()
+        : (this.changelogPromise ??= (async () => {
+            try {
+              const { readFile } = await import("node:fs/promises");
+              const target = changelogPath ?? join(__dirname, "..", "..", "CHANGELOG.md");
+              this.changelogText = await readFile(target, "utf8");
+              this.whatsNewCache = null;
+            } catch {
+              /* missing CHANGELOG.md degrades to no whatsNew section */
+            }
+          })());
+    return Promise.all([tokenTask, changelogTask]).then(() => {});
+  }
+
+  /** Resolves once deferred startup reads (token ledger, changelog) have settled. */
+  whenReady(): Promise<void> {
+    if (this.deferStartupReads && !this.changelogPromise && this.changelogText === undefined) {
+      return this.startDeferredReads();
+    }
+    return Promise.all([
+      this.tokenLedger.whenLoaded(),
+      this.changelogPromise ?? Promise.resolve(),
+    ]).then(() => {});
   }
 
   private initWhatsNewLaunch(): void {
@@ -598,17 +672,61 @@ export class Engine {
   /** F28: dock/taskbar badge — injected OS hook (app.setBadgeCount on
    *  platforms that support it, a no-op shim elsewhere). */
   private badgeUpdater?: (count: number) => void;
+  private lastBadgeCount: number | null = null;
   attachBadgeUpdater(u: (count: number) => void): void {
     this.badgeUpdater = u;
+    this.lastBadgeCount = null;
     this.syncBadge();
+  }
+
+  /** P2-76: taskbar/Dock attention hook — injected OS hook (flashFrame on
+   *  Windows, a no-op shim in tests). */
+  private attentionHook?: (active: boolean) => void;
+  private lastAttentionActive = false;
+  attachAttentionHook(u: (active: boolean) => void): void {
+    this.attentionHook = u;
+    this.syncAttentionHook(true);
+  }
+
+  private hasAnyThreadNeedingAttention(): boolean {
+    const shelved = new Set(
+      this.store.state.projects.filter((p) => p.isShelved).map((p) => p.id),
+    );
+    return this.store.state.threads.some(
+      (t) =>
+        !t.isArchived &&
+        (!t.projectId || !shelved.has(t.projectId)) &&
+        threadNeedsAttention(t),
+    );
+  }
+
+  private syncAttentionHook(force = false): void {
+    const active = this.hasAnyThreadNeedingAttention();
+    if (!force && active === this.lastAttentionActive) return;
+    this.lastAttentionActive = active;
+    this.attentionHook?.(active);
+  }
+
+  private notifyThreadNeedsAttention(
+    thread: ChatThread,
+    reason: "approval" | "question" | "casting",
+  ): void {
+    this.syncAttentionHook(true);
+    if (thread.isArchived) return;
+    this.emit({ type: "attention-signal", threadId: thread.id, reason });
   }
 
   /** Frozen AppModel.updateDockBadge: count unread non-archived
    *  threads; the Mac "panel" exclusion has no single-window analogue. */
   syncBadge(): void {
-    this.badgeUpdater?.(
-      this.store.state.threads.filter((t) => t.hasUnread && !t.isArchived).length,
-    );
+    if (!this.badgeUpdater) return;
+    let count = 0;
+    for (const t of this.store.state.threads) {
+      if (t.hasUnread && !t.isArchived) count += 1;
+    }
+    if (count === this.lastBadgeCount) return;
+    this.lastBadgeCount = count;
+    this.badgeUpdater(count);
   }
 
   /** v2.2.34 quick chat expand: the draft rides a stamped event into
@@ -622,8 +740,8 @@ export class Engine {
     for (const fn of this.listeners) fn(stamped);
     // Unread state only ever changes through an emitted mutation, so one
     // central resync can never miss a site (selectThread, endTurn,
-    // archive, delete, move — all covered).
-    this.syncBadge();
+    // archive, delete, move — all covered); turn-chunk never alters unread.
+    if (e.type !== "turn-chunk") this.syncBadge();
   }
 
   /** Record a recovered-from-corruption backup path so it surfaces in info. */
@@ -645,11 +763,24 @@ export class Engine {
 
   get info(): AppInfo {
     const desc = this.provider.descriptor;
-    const whatsNew = buildWhatsNewInfo(
-      this.changelogText,
-      this.appVersion,
-      this.store.state.settings.whatsNewPreviousVersion,
-    );
+    const prev = this.store.state.settings.whatsNewPreviousVersion;
+    let whatsNew: ReturnType<typeof buildWhatsNewInfo>;
+    if (
+      this.whatsNewCache &&
+      this.whatsNewCache.text === this.changelogText &&
+      this.whatsNewCache.version === this.appVersion &&
+      this.whatsNewCache.prev === prev
+    ) {
+      whatsNew = this.whatsNewCache.info;
+    } else {
+      whatsNew = buildWhatsNewInfo(this.changelogText, this.appVersion, prev);
+      this.whatsNewCache = {
+        text: this.changelogText,
+        version: this.appVersion,
+        prev,
+        info: whatsNew,
+      };
+    }
     return {
       appVersion: this.appVersion,
       baselineTag: "v3.0.26",
@@ -708,6 +839,7 @@ export class Engine {
     const now = Date.now();
     const { stoppedHeads } = this.interruptInFlightThreads(now, true);
     this.flagLeadsForStoppedHeads(stoppedHeads);
+    this.syncAttentionHook();
     this.updateSleepGuard();
   }
 
@@ -765,6 +897,10 @@ export class Engine {
         error: "the app closed before the landing finished",
       };
       t.hydraHead.copyKept = t.worktreeDir !== undefined;
+      changed = true;
+    }
+    if (t.chimeraCasting !== undefined) {
+      delete t.chimeraCasting;
       changed = true;
     }
     const turn = t.turn;
@@ -892,6 +1028,7 @@ export class Engine {
       if (selectedThread?.parentThreadId === t.id) return true;
       if (t.parentThreadId !== undefined && t.parentThreadId === selectedId) return true;
       if (this.threadBusy(t)) return true;
+      if (threadNeedsAttention(t)) return true;
       if (this.pendingSends.has(t.id)) return true;
       if ((t.followUps?.length ?? 0) > 0) return true;
       if (this.limitWaits.has(t.id)) return true;
@@ -955,6 +1092,7 @@ export class Engine {
         this.hydraParsers.delete(key);
         this.hydraTexts.delete(key);
         this.hydraSent.delete(key);
+        this.hydraCastHeld.delete(key);
       }
     }
 
@@ -1170,7 +1308,9 @@ export class Engine {
       this.threadAccessOrder.delete(tid);
       this.handles.get(tid)?.cancel();
       this.provider.endSession?.(tid);
+      this.cleanupRemovedLeadHydraState(tid);
     }
+    this.syncAttentionHook();
     this.emit({ type: "project-removed", projectId: id });
   }
 
@@ -1365,6 +1505,7 @@ export class Engine {
         project.shelvedAt = Date.now();
       }
     });
+    this.syncAttentionHook();
     this.emit({ type: "project-updated", project: this.withDirectoryStatus(project) });
   }
 
@@ -1407,6 +1548,7 @@ export class Engine {
         (t) =>
           t.id === open ||
           t.hasUnread ||
+          threadNeedsAttention(t) ||
           (t.turn !== null &&
             ["running", "waiting-approval", "stopping"].includes(t.turn.status)),
       );
@@ -1474,6 +1616,8 @@ export class Engine {
     thread.isPinned = false;
     thread.updatedAt = Date.now();
     this.clearLimitWait(id);
+    this.clearQueuedHydraHeads(id);
+    this.syncAttentionHook();
     let selectionChanged = false;
     let nextThread: ChatThread | undefined;
     let clearedUnread = false;
@@ -1527,6 +1671,37 @@ export class Engine {
     this.pendingAttachments.delete(id);
     // F22: a deleted lead's runtime Hydra state dies with it — queued
     // delegations never spawn into a removed checkout.
+    this.cleanupRemovedLeadHydraState(id);
+    // F11: an app-created worktree leaves the thread — best-effort
+    // removal; a dirty checkout keeps its directory honestly (git's
+    // plain remove refuses, we never force). A head's own copy is the
+    // exception: it is app-managed scratch, removed forcefully once the
+    // thread record is gone.
+    const del = this.mustThread(id);
+    const wt = del.worktreeDir;
+    const sharedWorktree =
+      wt !== undefined &&
+      this.store.state.threads.some((t) => t.id !== id && t.worktreeDir === wt);
+    if (wt !== undefined && this.worktrees && !sharedWorktree) {
+      const projectId = del.projectId;
+      if (projectId) {
+        if (del.hydraHead)
+          void this.worktrees.hydraCopyRemove(projectId, wt).catch(() => {});
+        else void this.worktrees.worktreeRemove(projectId, wt).catch(() => {});
+      }
+    }
+    // Upstream `AppModel.delete` / `Storage.deleteDocuments` removes only the
+    // thread records and leaves `<dataRoot>/task-workspaces/<id>` intact so
+    // files created during Just chat are never silently lost on deletion.
+    this.store.update((d) => {
+      d.threads = d.threads.filter((t) => t.id !== id);
+      if (d.ui.selectedThreadId === id) d.ui.selectedThreadId = null;
+    });
+    this.syncAttentionHook();
+    this.emit({ type: "thread-removed", threadId: id });
+  }
+
+  private cleanupRemovedLeadHydraState(id: string): void {
     for (const q of this.hydraWaiting.get(id) ?? []) {
       this.hydraBatchRequest.delete(q.batchId);
       this.hydraBatchGen.delete(q.batchId);
@@ -1544,6 +1719,14 @@ export class Engine {
     this.hydraReviewPending.delete(id);
     this.hydraReviewAwaiting.delete(id);
     this.hydraReviewRunning.delete(id);
+    for (const k of [...this.hydraParsers.keys()]) {
+      if (k.startsWith(id + ":")) {
+        this.hydraParsers.delete(k);
+        this.hydraTexts.delete(k);
+        this.hydraSent.delete(k);
+        this.hydraCastHeld.delete(k);
+      }
+    }
     for (const k of [...this.hydraTouched.keys()])
       if (k.startsWith(id + "")) this.hydraTouched.delete(k);
     for (const k of [...this.hydraFallbackNoted])
@@ -1555,31 +1738,9 @@ export class Engine {
       if (k.startsWith(id + ":")) this.hydraRounds.delete(k);
     this.hydraRefunds.delete(id);
     this.hydraBudgetGen.delete(id);
+    this.chimeraLastPicks.delete(id);
     for (const k of [...this.hydraCaptures.keys()])
       if (k.startsWith(id + ":")) this.hydraCaptures.delete(k);
-    // F11: an app-created worktree leaves the thread — best-effort
-    // removal; a dirty checkout keeps its directory honestly (git's
-    // plain remove refuses, we never force). A head's own copy is the
-    // exception: it is app-managed scratch, removed forcefully once the
-    // thread record is gone.
-    const del = this.mustThread(id);
-    const wt = del.worktreeDir;
-    if (wt !== undefined && this.worktrees) {
-      const projectId = del.projectId;
-      if (projectId) {
-        if (del.hydraHead)
-          void this.worktrees.hydraCopyRemove(projectId, wt).catch(() => {});
-        else void this.worktrees.worktreeRemove(projectId, wt).catch(() => {});
-      }
-    }
-    // Upstream `AppModel.delete` / `Storage.deleteDocuments` removes only the
-    // thread records and leaves `<dataRoot>/task-workspaces/<id>` intact so
-    // files created during Just chat are never silently lost on deletion.
-    this.store.update((d) => {
-      d.threads = d.threads.filter((t) => t.id !== id);
-      if (d.ui.selectedThreadId === id) d.ui.selectedThreadId = null;
-    });
-    this.emit({ type: "thread-removed", threadId: id });
   }
 
   /**
@@ -1782,6 +1943,7 @@ export class Engine {
     };
     const needsTitle = thread.title === "New thread";
     this.store.update(() => {
+      if (opts?.authored !== false) this.clearPendingChimeraCasting(thread);
       thread.messages.push(userMsg, assistantMsg);
       thread.turn = turn;
       thread.updatedAt = now;
@@ -1792,6 +1954,7 @@ export class Engine {
     // continuation that really starts) never leaves a superseded wait
     // pinning the checkout until the old reset timer fires.
     this.clearLimitWait(threadId);
+    this.syncAttentionHook();
     this.emit({ type: "thread-updated", thread });
     this.emit({ type: "turn-status", threadId, turnId: turn.id, status: "running" });
     this.updateSleepGuard();
@@ -2321,6 +2484,7 @@ export class Engine {
         });
       }
       if (pendingContinuation) {
+        this.continuationSentTurns.add(turn.id);
         this.store.update(() => {
           const t = this.store.state.threads.find((x) => x.id === threadId);
           if (t?.continuation && !t.continuation.sent)
@@ -2546,7 +2710,12 @@ export class Engine {
       // Frozen exemptions (watchQuiet guard): head threads run their own
       // watchdog; anything waiting on the user or on delegated heads is
       // awake by definition, not silent.
-      if (turn.approval?.status === "pending" || turn.question?.status === "pending") continue;
+      if (
+        turn.approval?.status === "pending" ||
+        turn.question?.status === "pending" ||
+        (thread.chimeraCasting?.rows.length ?? 0) > 0
+      )
+        continue;
       if (this.limitWaits.has(thread.id)) continue;
       if (
         this.store.state.threads.some(
@@ -2901,7 +3070,12 @@ export class Engine {
    *  non-authored turn so it cannot restart the delegation budget
    *  (frozen refuse-turn semantics). */
   private drainFollowUps(thread: ChatThread): void {
-    if (this.threadBusy(thread) || this.drainingFollowUps.has(thread.id)) return;
+    if (
+      this.threadBusy(thread) ||
+      this.drainingFollowUps.has(thread.id) ||
+      (thread.chimeraCasting?.rows.length ?? 0) > 0
+    )
+      return;
     if (!thread.followUps?.length) return;
     this.drainingFollowUps.add(thread.id);
     try {
@@ -3003,6 +3177,7 @@ export class Engine {
 
     if (approved) {
       turn.status = "running";
+      this.syncAttentionHook();
       this.emit({ type: "turn-status", threadId, turnId: turn.id, status: "running" });
       this.updateSleepGuard();
       this.handles.get(threadId)?.resume(true, optionId);
@@ -3094,6 +3269,8 @@ export class Engine {
     this.store.update((d) => {
       if (patch.theme) d.settings.theme = patch.theme;
       if (patch.appearanceMode !== undefined) d.settings.appearanceMode = patch.appearanceMode;
+      else if (patch.theme && d.settings.appearanceMode === undefined)
+        d.settings.appearanceMode = "system";
       if (patch.language) d.settings.language = patch.language;
       if (patch.chimeWhenFinished !== undefined)
         d.settings.chimeWhenFinished = patch.chimeWhenFinished;
@@ -3502,6 +3679,31 @@ export class Engine {
   }
 
   /**
+   * Frozen executionDirectory(for:) for read-only artifact collection. In
+   * addition to threadDirectory's project/worktree rules, a standalone task
+   * resolves its app-owned task workspace (or the nearest standalone
+   * parent's), never creating it and never falling back to another root.
+   */
+  threadExecutionDirectory(threadId: string): string | null {
+    let cur = this.mustThread(threadId);
+    const visited = new Set<string>([cur.id]);
+    for (;;) {
+      const direct = this.threadDirectory(cur.id);
+      if (direct !== null) return direct;
+      if (cur.projectId) return null;
+      if (!cur.parentThreadId) {
+        if (!this.paths?.hasTaskWorkspaceRoot()) return null;
+        return this.paths.taskWorkspaceIfExists(cur.id);
+      }
+      if (visited.has(cur.parentThreadId)) throw new EngineError("This task's parent is unavailable.");
+      visited.add(cur.parentThreadId);
+      const parent = this.store.state.threads.find((t) => t.id === cur.parentThreadId);
+      if (!parent) throw new EngineError("This task's parent is unavailable.");
+      cur = parent;
+    }
+  }
+
+  /**
    * F15 sidebar reveal: the project row's bound directory, or the
    * worktree-bound thread's own worktree directory (frozen condition —
    * only shown when the thread HAS a recorded worktree). Both report
@@ -3679,10 +3881,21 @@ export class Engine {
     this.ensureThreadLoaded(threadId);
     if (!this.worktrees) return { kind: "unavailable", reason: "worktrees-unavailable" };
     if (!thread.projectId) return { kind: "unavailable", reason: "thread-has-no-project" };
-    if (!thread.worktreeDir) return { kind: "unavailable", reason: "no-worktree" };
+    const worktreeDir = thread.worktreeDir;
+    if (!worktreeDir) return { kind: "unavailable", reason: "no-worktree" };
     if (thread.turn && (thread.turn.status === "running" || thread.turn.status === "waiting-approval"))
       return { kind: "unavailable", reason: "turn-active" };
-    const res = await this.worktrees.worktreeRemove(thread.projectId, thread.worktreeDir);
+    if (this.store.state.threads.some((t) => t.id !== threadId && t.worktreeDir === worktreeDir))
+      return { kind: "unavailable", reason: "worktree-shared" };
+    if (this.removingWorktreeDirs.has(worktreeDir))
+      return { kind: "unavailable", reason: "worktree-removing" };
+    this.removingWorktreeDirs.add(worktreeDir);
+    let res: WorktreeResult;
+    try {
+      res = await this.worktrees.worktreeRemove(thread.projectId, worktreeDir);
+    } finally {
+      this.removingWorktreeDirs.delete(worktreeDir);
+    }
     if (res.kind !== "removed") return res;
     this.store.update((d) => {
       const t = d.threads.find((x) => x.id === threadId);
@@ -3690,8 +3903,8 @@ export class Engine {
       delete t.worktreeDir;
       t.updatedAt = Date.now();
     });
-    const updated = this.mustThread(threadId);
-    this.emit({ type: "thread-updated", thread: updated });
+    const updated = this.store.state.threads.find((x) => x.id === threadId);
+    if (updated) this.emit({ type: "thread-updated", thread: updated });
     return res;
   }
 
@@ -3867,6 +4080,180 @@ export class Engine {
   }
 
   /**
+   * P1-44 Branch from here (v3.0.26 AppModel.branchThread): a new chat in
+   * the same project carrying the source's copied history up to the
+   * chosen point, the source's chat settings and its folder. The branch
+   * has no provider session of its own yet, so its first send carries
+   * the copied history once as forwarded context (the transcript-provider
+   * path upstream). A "before" branch returns the user message as the
+   * composer draft. The source chat is never touched.
+   */
+  branchThread(
+    sourceId: string,
+    turnId: string,
+    point: ThreadBranchPoint,
+  ): { thread: ChatThread; draft?: string; draftAttachments?: AttachmentRef[] } {
+    this.assertMutable();
+    const source = this.mustThread(sourceId);
+    this.ensureThreadLoaded(sourceId);
+    const live = source.turn;
+    if (
+      (live && (live.status === "running" || live.status === "waiting-approval")) ||
+      this.revertingThreads.has(sourceId)
+    )
+      throw new EngineError(
+        "Could not branch chat: Wait for the current reply to finish before branching.",
+      );
+    if (source.worktreeDir !== undefined && this.removingWorktreeDirs.has(source.worktreeDir))
+      throw new EngineError(
+        "Could not branch chat: Wait for worktree removal to finish before branching.",
+      );
+    const slice = sliceThreadForBranch(source.messages, live, turnId, point);
+    if (!slice)
+      throw new EngineError(
+        "Could not branch chat: This message can no longer be branched from.",
+      );
+    const hasHistory = slice.messages.some(
+      (m) => (m.role === "user" || m.role === "assistant") && m.content.trim() !== "",
+    );
+    // A branched chat already carries its copied turns in `slice.messages`,
+    // so chaining its full `source.continuation` on re-branch would duplicate
+    // copied history. But chaining nothing loses the forwarded preamble a
+    // branch of a forwarded chat inherited. The middle path: chain only the
+    // `inheritedContext` preamble portion (recorded at capture time).
+    let inheritedContinuation: ThreadContinuation | undefined;
+    if (source.continuation) {
+      if (!source.branchOrigin) {
+        inheritedContinuation = source.continuation;
+      } else if (source.continuation.inheritedContext) {
+        inheritedContinuation = {
+          sourceThreadId: source.continuation.sourceThreadId,
+          sourceTitle: source.continuation.sourceTitle,
+          createdAt: source.continuation.createdAt,
+          context: source.continuation.inheritedContext!,
+          isTruncated: source.continuation.inheritedIsTruncated ?? source.continuation.isTruncated,
+          sent: false,
+        };
+      }
+    }
+    const continuation =
+      hasHistory || inheritedContinuation
+        ? captureContinuation(
+            slice.messages,
+            source.id,
+            source.title,
+            inheritedContinuation,
+          )
+        : undefined;
+    const now = Date.now();
+    const thread: ChatThread = {
+      id: randomUUID(),
+      projectId: source.projectId,
+      title: branchTitle(source.title, this.store.state.settings.language),
+      titleUserSet: true,
+      createdAt: now,
+      updatedAt: now,
+      messages: slice.messages,
+      turn: null,
+      sessionGrants: [],
+      hasStartedTurn: slice.lastCopiedMessageId !== undefined,
+      ...(source.codexModel !== undefined ? { codexModel: source.codexModel } : {}),
+      ...(source.codexEffort !== undefined ? { codexEffort: source.codexEffort } : {}),
+      ...(source.codexServiceTier !== undefined
+        ? { codexServiceTier: source.codexServiceTier }
+        : {}),
+      runtimeMode:
+        source.runtimeMode ?? this.store.state.settings.defaultRuntimeMode ?? "fullAccess",
+      ...(source.interactionMode !== undefined
+        ? { interactionMode: source.interactionMode }
+        : {}),
+      ...(source.hydraEnabled !== undefined ? { hydraEnabled: source.hydraEnabled } : {}),
+      ...(source.hydraPairId !== undefined ? { hydraPairId: source.hydraPairId } : {}),
+      ...(source.subagentMode !== undefined ? { subagentMode: source.subagentMode } : {}),
+      // Same folder as the source: a shared worktree is only removed
+      // once no chat uses it (see deleteThread). A hydraHead's
+      // worktreeDir is an ephemeral scratch copy deleted on landing, so
+      // branches from a head never share it.
+      ...(source.worktreeDir !== undefined && !source.hydraHead
+        ? { worktreeDir: source.worktreeDir }
+        : {}),
+      ...(continuation ? { continuation } : {}),
+      branchOrigin: {
+        sourceThreadId: source.id,
+        sourceTitle: source.title,
+        ...(slice.lastCopiedMessageId !== undefined
+          ? { lastCopiedMessageId: slice.lastCopiedMessageId }
+          : {}),
+      },
+    };
+    // Standalone chats work in an app-owned task workspace folder; copy
+    // it best-effort so files referenced in the copied history stay there.
+    if (
+      source.projectId === null &&
+      !source.parentThreadId &&
+      this.paths?.hasTaskWorkspaceRoot()
+    ) {
+      const srcTaskDir = this.paths.taskWorkspaceIfExists(source.id);
+      if (srcTaskDir) {
+        try {
+          const destGrant = this.paths.ensureTaskWorkspace(thread.id);
+          cpSync(srcTaskDir, destGrant.directory, {
+            recursive: true,
+            filter: (src) => !lstatSync(src).isSymbolicLink(),
+          });
+        } catch {
+          /* best-effort task workspace copy */
+        }
+      }
+    }
+    // Restage "before" user-message attachments into fresh library copies so
+    // the new branch owns its pending draft chips independently of source.
+    const stagedDraft: { id: string; name: string; size: number; path: string }[] = [];
+    if (slice.draftAttachments.length > 0) {
+      const attachmentsRoot = join(this.dataRoot, "attachments");
+      for (const a of slice.draftAttachments.slice(0, Engine.ATTACHMENT_LIMIT)) {
+        if (!a.id || a.id === "." || a.id === ".." || /[\\/]/.test(a.id)) continue;
+        const safeName = AttachmentService.copyName(a.name);
+        const srcPath = join(attachmentsRoot, a.id, safeName);
+        if (!existsSync(srcPath)) continue;
+        try {
+          const newId = randomUUID();
+          const destDir = join(attachmentsRoot, newId);
+          const destPath = join(destDir, safeName);
+          mkdirSync(destDir, { recursive: true });
+          copyFileSync(srcPath, destPath);
+          stagedDraft.push({ id: newId, name: a.name, size: a.size, path: destPath });
+        } catch {
+          /* skip unreadable library copy */
+        }
+      }
+      if (stagedDraft.length > 0) {
+        this.pendingAttachments.set(thread.id, stagedDraft);
+      }
+    }
+    this.store.update((d) => {
+      d.threads.push(thread);
+      d.ui.selectedThreadId = thread.id;
+    });
+    this.touchThreadAccess(thread.id);
+    this.emit({ type: "thread-added", thread });
+    this.emit({ type: "thread-selected", threadId: thread.id });
+    return {
+      thread,
+      ...(slice.draft !== undefined ? { draft: slice.draft } : {}),
+      ...(stagedDraft.length > 0
+        ? {
+            draftAttachments: stagedDraft.map(({ id, name, size }) => ({
+              id,
+              name,
+              size,
+            })),
+          }
+        : {}),
+    };
+  }
+
+  /**
    * F01/F02: reorder a thread inside its own affiliation (frozen
    * `moveThread(id,to:placeAfter:)`). The dragged thread takes the
    * target's pin state; the whole section is renumbered 0..n-1.
@@ -3919,7 +4306,13 @@ export class Engine {
       thread.turn !== null ||
       thread.hasStartedTurn === true ||
       this.readThreadMessages(id).some((m) => m.role === "user");
-    if (thread.isArchived || started || this.limitWaits.has(id)) return false;
+    if (
+      thread.isArchived ||
+      started ||
+      thread.branchOrigin !== undefined ||
+      this.limitWaits.has(id)
+    )
+      return false;
     // applyThreadAffiliation: stop the session, drop queued sends, clear
     // the provider identity — terminals are closed by the IPC layer
     // (terminals live outside the engine, same as deleteThread).
@@ -3929,6 +4322,7 @@ export class Engine {
     this.provider.endSession?.(id);
     this.store.update(() => {
       thread.projectId = target;
+      delete thread.worktreeDir;
       delete thread.providerThread;
       delete thread.sortOrder;
       if (target) {
@@ -4047,7 +4441,8 @@ export class Engine {
     if (
       (mode === "adaptive" || leavingAdaptive) &&
       (this.hydraLeadBusy(threadId) ||
-        (this.hydraWaiting.get(threadId)?.length ?? 0) > 0)
+        (this.hydraWaiting.get(threadId)?.length ?? 0) > 0 ||
+        (thread.chimeraCasting?.rows.length ?? 0) > 0)
     )
       throw new EngineError("switch modes when no sub-agents are at work");
     if (
@@ -4260,8 +4655,10 @@ export class Engine {
         this.handles.get(threadId)?.resume(true);
       }
     }
-    if (approval.status === "pending" && !wasWaiting)
-      this.noteHeadWaiting(thread);
+    if (approval.status === "pending") {
+      if (!wasWaiting) this.noteHeadWaiting(thread);
+      this.notifyThreadNeedsAttention(thread, "approval");
+    }
   }
 
   private finishTurn(threadId: string, turnId: string, status: "done"): void {
@@ -4328,6 +4725,7 @@ export class Engine {
     this.store.update(() => {});
     this.emit({ type: "thread-updated", thread });
     if (!wasWaiting) this.noteHeadWaiting(thread);
+    this.notifyThreadNeedsAttention(thread, "question");
   }
 
   /** Codex only: the answer bytes were CONFIRMED on the wire — NOW the
@@ -4340,6 +4738,7 @@ export class Engine {
     if (question.status !== "pending" || question.providerKey !== providerKey) return;
     question.status = "answered";
     this.store.update(() => {});
+    this.syncAttentionHook();
     this.emit({ type: "thread-updated", thread });
   }
 
@@ -4354,6 +4753,7 @@ export class Engine {
     if (question.status !== "pending" || question.providerKey !== providerKey) return;
     question.status = "expired";
     this.store.update(() => {});
+    this.syncAttentionHook();
     this.emit({ type: "thread-updated", thread });
   }
 
@@ -4383,6 +4783,7 @@ export class Engine {
     this.store.update(() => {});
     this.emit({ type: "approval-resolved", threadId, turnId, approval });
     this.emit({ type: "turn-status", threadId, turnId, status: "running" });
+    this.syncAttentionHook();
     this.updateSleepGuard();
   }
 
@@ -4410,6 +4811,7 @@ export class Engine {
       this.emit({ type: "turn-status", threadId, turnId, status: "running" });
       this.updateSleepGuard();
     }
+    this.syncAttentionHook();
   }
 
   /**
@@ -4485,6 +4887,7 @@ export class Engine {
       ...(a.titleKey !== undefined ? { titleKey: a.titleKey.slice(0, 120) } : {}),
       ...(a.titleParams ? { titleParams: a.titleParams.slice(0, 8) } : {}),
       ...(a.detail ? { detail: a.detail.slice(0, 32 * 1024) } : {}),
+      ...(a.paths ? { paths: a.paths.slice(0, 64).map((p) => p.slice(0, 500)) } : {}),
       state,
     };
     let msg = thread.messages.find((m) => m.id === id);
@@ -4656,6 +5059,11 @@ export class Engine {
     // request forever — evict the oldest beyond 64 keys.
     if (this.hydraTouched.size > 64)
       this.hydraTouched.delete(this.hydraTouched.keys().next().value!);
+  }
+
+  /** P1-41 Toolbox outputs: one OWNED thread's timeline (read-only). */
+  threadMessages(threadId: string): readonly Message[] {
+    return this.mustThread(threadId).messages;
   }
 
   /** Per-turn checkpoint records for one OWNED thread (IPC). */
@@ -5094,11 +5502,23 @@ export class Engine {
       turn.question.status = "expired";
     }
     if (turn.approval) this.inflightDecisions.delete(turn.approval.id);
+    if (status !== "done") this.clearPendingChimeraCasting(thread);
     thread.updatedAt = Date.now();
     this.handles.delete(thread.id);
     this.toolItemsSeen.delete(turn.id);
     this.checkpoints?.turnEnded(thread.id, turn.id, status);
+    const carriedContinuation = this.continuationSentTurns.delete(turn.id);
+    if (
+      carriedContinuation &&
+      status !== "done" &&
+      thread.continuation?.sent === true &&
+      !turn.providerTurnId &&
+      !thread.messages.some((m) => m.providerTurnId !== undefined)
+    ) {
+      thread.continuation.sent = false;
+    }
     this.store.update(() => {});
+    this.syncAttentionHook();
     this.emit({ type: "thread-updated", thread });
     this.emit({
       type: "turn-status",
@@ -5127,12 +5547,13 @@ export class Engine {
     // chime, notify, or mark unread (frozen AppModel.turnFinished).
     const isHead = thread.hydraHead !== undefined;
     if (!isHead && this.hydraWaiting.has(thread.id) && this.hydraLaunchFor(thread) === undefined) {
-      this.hydraWaiting.delete(thread.id);
+      this.clearQueuedHydraHeads(thread.id);
     }
     const leadHeadsBusy =
       !isHead &&
       (this.hydraLeadBusy(thread.id) ||
-        (this.hydraWaiting.get(thread.id)?.length ?? 0) > 0);
+        (this.hydraWaiting.get(thread.id)?.length ?? 0) > 0 ||
+        (thread.chimeraCasting?.rows.length ?? 0) > 0);
     const pending = this.pendingSends.get(thread.id);
     const continues =
       pending !== undefined ||
@@ -5215,7 +5636,7 @@ export class Engine {
         this.store.update(() => {});
         this.emit({ type: "thread-updated", thread });
       }
-    } else if (status === "done") {
+    } else if (status === "done" && (thread.chimeraCasting?.rows.length ?? 0) === 0) {
       this.drainFollowUps(thread);
     }
     this.endTurnHydra(thread, turn, status);
@@ -5266,8 +5687,10 @@ export class Engine {
     parser: HydraDelegationStreamParser,
   ): void {
     if (this.readOnly) return;
+    const wasCasting = (thread.chimeraCasting?.rows.length ?? 0) > 0;
     const sent = this.hydraSent.get(key) ?? 0;
     const news = parser.delegations.slice(sent);
+    let addedCasting = false;
     if (news.length) {
       this.hydraSent.set(key, sent + news.length);
       // A ```hydra-sent block records heads that already went out —
@@ -5281,9 +5704,18 @@ export class Engine {
             this.refuseDelegation(thread, `a delegation block holds at most ${MAX_DELEGATED_TASKS} tasks`);
             return;
           }
-          this.dispatchDelegation(thread, d);
+          if (this.dispatchDelegation(thread, d)) {
+            addedCasting = true;
+            this.hydraCastHeld.set(key, (this.hydraCastHeld.get(key) ?? 0) + 1);
+          }
         });
       }
+    }
+    if (addedCasting) {
+      this.store.update(() => {});
+      if (!wasCasting) this.notifyThreadNeedsAttention(thread, "casting");
+      else this.syncAttentionHook();
+      this.emit({ type: "thread-updated", thread });
     }
     if (parser.isComplete && !parser.isSentBlock) {
       this.noteQueuedHeads(thread, [thread.turn?.id ?? "batch"]);
@@ -5409,7 +5841,10 @@ export class Engine {
     // Frozen v2QueuedHeadsNote: while the cap holds delegations back,
     // every lead prompt opens with the queue state so the lead never
     // re-sends them.
-    const queued = this.hydraWaiting.get(lead.id)?.length ?? 0;
+    const queued =
+      (lead.chimeraCasting?.rows.length ?? 0) === 0
+        ? (this.hydraWaiting.get(lead.id)?.length ?? 0)
+        : 0;
     const queuedNote =
       queued > 0
         ? hydraQueuedHeadsNote(
@@ -5481,7 +5916,17 @@ export class Engine {
       /** P1-12: a "continue" entry carries the head it reworks
        *  (frozen continueHeadID) instead of spawning a new one. */
       continueThreadId?: string;
+      /** P2-76: adaptive casting row id, resolved preset prompt, and
+       *  user-confirmed pick when held for model assignment. */
+      castId?: string;
+      rolePrompt?: string;
+      castPick?: ChimeraPick;
     }[]
+  >();
+  /** P2-76: per-thread remembered explicit picks keyed by normalized role. */
+  private readonly chimeraLastPicks = new Map<
+    string,
+    Record<string, ChimeraPick>
   >();
   /** Pairs whose heads-provider note this lead already heard once per
    *  job (frozen hydraFallbackNoted, per lead+pair). */
@@ -5507,6 +5952,7 @@ export class Engine {
    *  lead's chat when tasks wait on the concurrency cap. */
   private noteQueuedHeads(lead: ChatThread, batchIds: Iterable<string>): void {
     if (lead.hydraHead) return;
+    if ((lead.chimeraCasting?.rows.length ?? 0) > 0) return;
     const launch = this.hydraLaunchFor(lead);
     if (!launch) return;
     const queue = this.hydraWaiting.get(lead.id);
@@ -5540,6 +5986,7 @@ export class Engine {
   private spawnWaitingHeads(leadId: string): void {
     const lead = this.store.state.threads.find((t) => t.id === leadId);
     if (!lead || lead.hydraHead || this.readOnly) return;
+    if ((lead.chimeraCasting?.rows.length ?? 0) > 0) return;
     const queue = this.hydraWaiting.get(leadId);
     if (!queue?.length) return;
     const launch = this.hydraLaunchFor(lead);
@@ -5557,7 +6004,18 @@ export class Engine {
       if (next.continueThreadId) {
         this.sendBackHydraHead(lead, next.d, next.batchId, next.continueThreadId);
       } else {
-        this.spawnHydraHead(lead, next.d, next.batchId);
+        this.spawnHydraHead(
+          lead,
+          next.d,
+          next.batchId,
+          launch,
+          next.castId !== undefined
+            ? {
+                ...(next.rolePrompt !== undefined ? { rolePrompt: next.rolePrompt } : {}),
+                ...(next.castPick !== undefined ? { pick: next.castPick } : {}),
+              }
+            : undefined,
+        );
       }
     }
     if (!queue.length) this.hydraWaiting.delete(leadId);
@@ -5623,14 +6081,21 @@ export class Engine {
     }
   }
 
-  private dispatchDelegation(lead: ChatThread, d: HydraDelegation): void {
+  private dispatchDelegation(lead: ChatThread, d: HydraDelegation): boolean {
     // Heads never delegate — tell the head plainly via its own queue.
-    if (lead.hydraHead) return this.refuseDelegation(lead, "heads cannot delegate");
+    if (lead.hydraHead) {
+      this.refuseDelegation(lead, "heads cannot delegate");
+      return false;
+    }
     const s = this.store.state.settings;
-    if (s.hydraEnabled === false)
-      return this.refuseDelegation(lead, "Hydra is off");
-    if (lead.hydraEnabled === false)
-      return this.refuseDelegation(lead, "this chat has Hydra off");
+    if (s.hydraEnabled === false) {
+      this.refuseDelegation(lead, "Hydra is off");
+      return false;
+    }
+    if (lead.hydraEnabled === false) {
+      this.refuseDelegation(lead, "this chat has Hydra off");
+      return false;
+    }
     // Frozen maxDelegationRounds: one round per lead TURN that actually
     // dispatches heads (bounded slice — per-turn, stricter than the
     // frozen per-block accounting). Frozen chargeRound covers the whole
@@ -5641,10 +6106,11 @@ export class Engine {
     if (roundKey && !this.hydraRounds.has(roundKey)) {
       const rounds = this.hydraRounds.get(lead.id) ?? 0;
       if (rounds >= MAX_DELEGATION_ROUNDS) {
-        return this.refuseDelegation(
+        this.refuseDelegation(
           lead,
           `this request used all ${MAX_DELEGATION_ROUNDS} of its rounds of heads`,
         );
+        return false;
       }
       this.hydraRounds.set(lead.id, rounds + 1);
       this.hydraRounds.set(roundKey, 1);
@@ -5693,12 +6159,13 @@ export class Engine {
             t.hydraHead!.status !== "running" &&
             this.hydraBatchJob.get(t.hydraHead!.batchId) !== jobGen,
         );
-        return this.refuseDelegation(
+        this.refuseDelegation(
           lead,
           earlier
             ? `${d.continue} was not sent back: it belongs to an earlier request`
             : `${d.continue} was not sent back: no head of that name`,
         );
+        return false;
       }
       const info = target.hydraHead!;
       const reason =
@@ -5712,10 +6179,11 @@ export class Engine {
               ? "it is already queued for continuation"
               : undefined;
       if (reason) {
-        return this.refuseDelegation(
+        this.refuseDelegation(
           lead,
           `${d.continue} was not sent back: ${reason}`,
         );
+        return false;
       }
       const queue = this.hydraWaiting.get(lead.id) ?? [];
       queue.push({
@@ -5726,24 +6194,191 @@ export class Engine {
       });
       this.hydraWaiting.set(lead.id, queue);
       this.spawnWaitingHeads(lead.id);
-      return;
+      return false;
     }
     const team = this.store.state.threads.filter(
       (t) => t.hydraHead?.leadId === lead.id,
     );
     const running = team.filter((t) => t.hydraHead?.status === "running").length;
     const launch = this.hydraLaunchFor(lead);
+    // P2-76 (frozen ThreadRuntime.swift Chimera casting): adaptive roles wait
+    // for explicit model assignment before starting whenever auto-dispatch is off.
+    if (
+      this.subagentModeFor(lead) === "adaptive" &&
+      launch !== undefined &&
+      s.chimeraAutoDispatch !== true
+    ) {
+      const mode = this.provider.descriptor.mode;
+      const identityPreset = chimeraPresetAt(s.chimeraPresets, d.identity);
+      const rolePrompt = identityPreset
+        ? chimeraEffectivePrompt(identityPreset)
+        : undefined;
+      const role =
+        d.role || (identityPreset ? chimeraBriefName(identityPreset) : "") || d.task;
+      const rememberedRaw = this.chimeraLastPicks.get(lead.id)?.[chimeraRoleKey(role)];
+      const remembered =
+        rememberedRaw &&
+        chimeraPickProviderResolution(rememberedRaw, mode).kind !== "unavailable"
+          ? rememberedRaw
+          : undefined;
+      const presetPickRaw = identityPreset?.pick;
+      const presetPick =
+        presetPickRaw &&
+        chimeraPickProviderResolution(presetPickRaw, mode).kind !== "unavailable"
+          ? presetPickRaw
+          : undefined;
+      const leadPick: ChimeraPick | undefined = lead.codexModel
+        ? {
+            provider: mode,
+            model: lead.codexModel,
+            ...(lead.codexEffort ? { effort: lead.codexEffort } : {}),
+          }
+        : undefined;
+      const prefill = remembered ?? presetPick ?? leadPick;
+      const castId = randomUUID();
+      const queue = this.hydraWaiting.get(lead.id) ?? [];
+      queue.push({
+        d,
+        batchId,
+        queuedAt: Date.now(),
+        castId,
+        ...(rolePrompt !== undefined ? { rolePrompt } : {}),
+      });
+      this.hydraWaiting.set(lead.id, queue);
+      this.recordHydraJobOpen(lead, batchId);
+      const row: ChimeraCastingRow = {
+        id: castId,
+        role,
+        task: d.task,
+        ...(prefill !== undefined ? { prefill } : {}),
+      };
+      lead.chimeraCasting = {
+        batchId: lead.chimeraCasting?.batchId ?? batchId,
+        rows: [...(lead.chimeraCasting?.rows ?? []), row],
+      };
+      return true;
+    }
     const cap = launch?.maxHeads ?? HYDRA_UNCAPPED_CONCURRENCY;
     // The pair's cap paces the rest through hydraWaiting (frozen
     // parity): over-cap entries wait for room, they are never refused.
-    if (running >= cap) {
+    if (running >= cap || (lead.chimeraCasting?.rows.length ?? 0) > 0) {
       const queue = this.hydraWaiting.get(lead.id) ?? [];
       queue.push({ d, batchId, queuedAt: Date.now() });
       this.hydraWaiting.set(lead.id, queue);
       this.recordHydraJobOpen(lead, batchId);
-      return;
+      return false;
     }
     this.spawnHydraHead(lead, d, batchId, launch);
+    return false;
+  }
+
+  /** P2-76 (frozen confirmChimeraCasting / cancelChimeraCasting): apply user
+   *  model picks for waiting adaptive roles, skip omitted/null rows, clear the
+   *  casting attention episode, and dispatch confirmed heads. */
+  confirmChimeraCasting(
+    threadId: string,
+    picks: Record<string, ChimeraPick | null>,
+  ): void {
+    this.assertMutable();
+    const thread = this.mustThread(threadId);
+    this.ensureThreadLoaded(threadId);
+    const casting = thread.chimeraCasting;
+    if (!casting || casting.rows.length === 0) return;
+
+    const queue = this.hydraWaiting.get(threadId) ?? [];
+    const mode = this.provider.descriptor.mode;
+    const batches: string[] = [];
+    const skippedByBatch = new Map<string, string[]>();
+    const remembered = { ...(this.chimeraLastPicks.get(threadId) ?? {}) };
+    let rememberedChanged = false;
+    let confirmedCount = 0;
+
+    const samePick = (a: ChimeraPick | undefined, b: ChimeraPick | undefined): boolean =>
+      (a?.provider ?? undefined) === (b?.provider ?? undefined) &&
+      (a?.model ?? undefined) === (b?.model ?? undefined) &&
+      (a?.effort ?? undefined) === (b?.effort ?? undefined);
+
+    for (const row of casting.rows) {
+      const idx = queue.findIndex((q) => q.castId === row.id);
+      if (idx < 0) continue;
+      const item = queue[idx]!;
+      if (!batches.includes(item.batchId)) batches.push(item.batchId);
+      const rawPick = Object.prototype.hasOwnProperty.call(picks, row.id)
+        ? picks[row.id]
+        : null;
+      const canRun =
+        rawPick !== null &&
+        rawPick !== undefined &&
+        chimeraPickProviderResolution(rawPick, mode).kind !== "unavailable";
+      if (canRun) {
+        const cleanPick: ChimeraPick = {
+          ...(rawPick.provider ? { provider: rawPick.provider } : {}),
+          ...(rawPick.model?.trim() ? { model: rawPick.model.trim() } : {}),
+          ...(rawPick.effort?.trim() ? { effort: rawPick.effort.trim() } : {}),
+        };
+        item.castPick = cleanPick;
+        confirmedCount++;
+        if (!samePick(cleanPick, row.prefill)) {
+          remembered[chimeraRoleKey(row.role)] = cleanPick;
+          rememberedChanged = true;
+        }
+      } else {
+        queue.splice(idx, 1);
+        skippedByBatch.set(item.batchId, [
+          ...(skippedByBatch.get(item.batchId) ?? []),
+          row.role,
+        ]);
+      }
+    }
+
+    if (rememberedChanged) this.chimeraLastPicks.set(threadId, remembered);
+    if (queue.length === 0) this.hydraWaiting.delete(threadId);
+    delete thread.chimeraCasting;
+    this.store.update(() => {});
+    this.syncAttentionHook();
+    this.emit({ type: "thread-updated", thread });
+
+    const allSkipped = batches.flatMap((b) => skippedByBatch.get(b) ?? []);
+    if (allSkipped.length > 0) {
+      this.appendNotice(
+        thread,
+        `Skipped sub-agent roles: ${allSkipped.join(", ")}`,
+        "info",
+      );
+    }
+
+    const jobsChanged = this.closeEmptyHydraBatches(thread, batches);
+    if (jobsChanged) {
+      this.store.update(() => {});
+      this.emit({ type: "thread-updated", thread });
+    }
+
+    if (confirmedCount === 0 && batches.length > 0 && queue.length === 0) {
+      const refusal =
+        "[Hydra] The user skipped every helper in that Chimera casting. Do the work yourself or ask again.";
+      const busy =
+        (thread.turn &&
+          (thread.turn.status === "running" || thread.turn.status === "waiting-approval")) ||
+        this.pendingSends.has(threadId);
+      if (busy) {
+        try {
+          this.enqueueFollowUp(threadId, refusal, { unauthored: true });
+        } catch {
+          this.appendNotice(thread, "Every sub-agent role was skipped.", "info");
+        }
+      } else {
+        try {
+          this.sendTurn(threadId, refusal, { authored: false });
+        } catch {
+          this.appendNotice(thread, "Every sub-agent role was skipped.", "info");
+        }
+      }
+    }
+
+    this.spawnWaitingHeads(threadId);
+    this.noteQueuedHeads(thread, batches);
+    this.flushHydraReports(threadId);
+    this.flushFollowUpsIfIdle(thread);
   }
 
   private recordHydraJobOpen(lead: ChatThread, batchId: string): void {
@@ -5762,6 +6397,7 @@ export class Engine {
     d: HydraDelegation,
     batchId: string,
     launch?: ResolvedHydraLaunch | undefined,
+    castOverride?: { rolePrompt?: string; pick?: ChimeraPick },
   ): void {
     this.recordHydraJobOpen(lead, batchId);
     const s = this.store.state.settings;
@@ -5800,14 +6436,19 @@ export class Engine {
       this.subagentModeFor(lead) === "adaptive"
         ? chimeraPresetAt(s.chimeraPresets, d.identity)
         : undefined;
-    const identityPrompt = identityPreset
-      ? chimeraEffectivePrompt(identityPreset)
-      : undefined;
+    const identityPrompt =
+      castOverride?.rolePrompt ??
+      (identityPreset ? chimeraEffectivePrompt(identityPreset) : undefined);
     const identityPick =
-      identityPreset?.pick?.provider === undefined ||
-      identityPreset?.pick?.provider === mode
-        ? identityPreset?.pick
-        : undefined;
+      castOverride?.pick !== undefined
+        ? castOverride.pick.provider === undefined ||
+          castOverride.pick.provider === mode
+          ? castOverride.pick
+          : undefined
+        : identityPreset?.pick?.provider === undefined ||
+            identityPreset?.pick?.provider === mode
+          ? identityPreset?.pick
+          : undefined;
 
     const team = this.store.state.threads.filter(
       (t) => t.hydraHead?.leadId === lead.id,
@@ -5846,13 +6487,18 @@ export class Engine {
       head.hydraHead!.profile = routed.name;
       head.title += ` · ${routed.name}`;
     }
-    // The head's model/effort (frozen): routed profile's, else the pair's
-    // worker fields when it keeps them, else the chat's own. Codex-only
-    // fields — adapters without per-thread models ignore them.
+    // The head's model/effort (frozen): cast pick when confirmed, else routed
+    // profile's, else the pair's worker fields when it keeps them, else the
+    // chat's own. Codex-only fields — adapters without per-thread models
+    // ignore them.
     const headModel =
-      identityPick?.model ?? routed?.model ?? launch?.workerModel ?? lead.codexModel;
+      castOverride?.pick !== undefined
+        ? (identityPick?.model ?? lead.codexModel)
+        : (identityPick?.model ?? routed?.model ?? launch?.workerModel ?? lead.codexModel);
     const headEffort =
-      identityPick?.effort ?? routed?.effort ?? launch?.workerEffort ?? lead.codexEffort;
+      castOverride?.pick !== undefined
+        ? (identityPick?.model ? identityPick.effort : lead.codexEffort)
+        : (identityPick?.effort ?? routed?.effort ?? launch?.workerEffort ?? lead.codexEffort);
     if (headModel) head.codexModel = headModel;
     if (headEffort) head.codexEffort = headEffort;
     // Frozen hydraRouteReference + routeHydraHead: a "project" naming a
@@ -6694,7 +7340,10 @@ export class Engine {
         (landing.files.length === 0 ||
           landing.patchPath !== undefined ||
           landing.error === undefined);
-      if (preserved) {
+      const sharedCopy = this.store.state.threads.some(
+        (t) => t.id !== head.id && t.worktreeDir === copy,
+      );
+      if (preserved && !sharedCopy) {
         const removed = await this.worktrees
           .hydraCopyRemove(head.projectId, copy)
           .catch(() => null);
@@ -6966,33 +7615,26 @@ export class Engine {
     );
   }
 
-  /** Frozen ThreadRuntime.clearQueuedHydraHeads: dropping unspawned
-   *  cap-held entries is batch bookkeeping too, not just a queue delete.
-   *  A batch with a head still out (or a report already waiting) keeps
-   *  its bookkeeping until that real work settles; a batch whose only
-   *  work was queued is settled here so it cannot hold an open job or
-   *  poison a later adaptive-mode switch. */
-  private clearQueuedHydraHeads(leadId: string): void {
-    const queued = this.hydraWaiting.get(leadId) ?? [];
-    if (!queued.length) return;
-    this.hydraWaiting.delete(leadId);
-    const batchIds = [...new Set(queued.map((q) => q.batchId))];
-    const pendingReports = this.hydraPendingReports.get(leadId) ?? [];
+  /** Close any open Hydra batch bookkeeping for `batchIds` that has no remaining
+   *  waiting items, active heads, or pending reports. */
+  private closeEmptyHydraBatches(lead: ChatThread | undefined, batchIds: string[]): boolean {
+    if (!lead || batchIds.length === 0) return false;
+    const queue = this.hydraWaiting.get(lead.id) ?? [];
+    const pendingReports = this.hydraPendingReports.get(lead.id) ?? [];
     let jobsChanged = false;
     for (const batchId of batchIds) {
+      if (queue.some((q) => q.batchId === batchId)) continue;
       const hasActiveHead = this.store.state.threads.some(
         (t) =>
-          t.hydraHead?.leadId === leadId &&
+          t.hydraHead?.leadId === lead.id &&
           t.hydraHead.batchId === batchId &&
           (t.hydraHead.status === "running" || t.hydraHead.landingPending === true),
       );
-      const hasPendingReport = pendingReports.some((r) => r.batchId === batchId);
-      if (hasActiveHead || hasPendingReport) continue;
+      if (hasActiveHead || pendingReports.some((r) => r.batchId === batchId)) continue;
       this.hydraBatchRequest.delete(batchId);
       this.hydraBatchGen.delete(batchId);
       this.hydraBatchJob.delete(batchId);
-      const lead = this.store.state.threads.find((t) => t.id === leadId);
-      const job = lead?.hydraJobs?.find((j) => j.id === batchId && j.isOpen);
+      const job = lead.hydraJobs?.find((j) => j.id === batchId && j.isOpen);
       if (job) {
         job.isOpen = false;
         job.ending = "stopped";
@@ -7000,7 +7642,61 @@ export class Engine {
         jobsChanged = true;
       }
     }
-    if (jobsChanged) this.store.update(() => {});
+    return jobsChanged;
+  }
+
+  /** Clear pending `chimeraCasting` and its matching `castId` entries in `hydraWaiting`
+   *  (e.g. on turn cancellation/failure or a new user-authored turn). */
+  private clearPendingChimeraCasting(thread: ChatThread): boolean {
+    const casting = thread.chimeraCasting;
+    if (!casting) return false;
+    const castIds = new Set(casting.rows.map((r) => r.id));
+    delete thread.chimeraCasting;
+    const queue = this.hydraWaiting.get(thread.id);
+    if (queue && queue.length > 0) {
+      const removedBatches: string[] = [];
+      for (let i = queue.length - 1; i >= 0; i--) {
+        const item = queue[i]!;
+        if (item.castId !== undefined && castIds.has(item.castId)) {
+          if (!removedBatches.includes(item.batchId)) removedBatches.push(item.batchId);
+          queue.splice(i, 1);
+        }
+      }
+      if (queue.length === 0) this.hydraWaiting.delete(thread.id);
+      this.closeEmptyHydraBatches(thread, removedBatches);
+    }
+    return true;
+  }
+
+  /** Frozen ThreadRuntime.clearQueuedHydraHeads: dropping unspawned
+   *  cap-held entries is batch bookkeeping too, not just a queue delete.
+   *  A batch with a head still out (or a report already waiting) keeps
+   *  its bookkeeping until that real work settles; a batch whose only
+   *  work was queued is settled here so it cannot hold an open job or
+   *  poison a later adaptive-mode switch. */
+  private clearQueuedHydraHeads(leadId: string): void {
+    const lead = this.store.state.threads.find((t) => t.id === leadId);
+    const hadCasting = lead?.chimeraCasting !== undefined;
+    if (lead && hadCasting) {
+      delete lead.chimeraCasting;
+    }
+    const queued = this.hydraWaiting.get(leadId) ?? [];
+    if (!queued.length) {
+      if (hadCasting && lead) {
+        this.store.update(() => {});
+        this.syncAttentionHook();
+        this.emit({ type: "thread-updated", thread: lead });
+      }
+      return;
+    }
+    this.hydraWaiting.delete(leadId);
+    const batchIds = [...new Set(queued.map((q) => q.batchId))];
+    const jobsChanged = this.closeEmptyHydraBatches(lead, batchIds);
+    if (jobsChanged || hadCasting) this.store.update(() => {});
+    if (hadCasting && lead) {
+      this.syncAttentionHook();
+      this.emit({ type: "thread-updated", thread: lead });
+    }
   }
 
   /** Frozen pendingReports: a batch's reports flush together once every
@@ -7239,8 +7935,10 @@ export class Engine {
   private endTurnHydra(thread: ChatThread, turn: Turn, status: Turn["status"]): void {
     const key = `${thread.id}:${turn.id}`;
     const sent = this.hydraSent.get(key) ?? 0;
+    const castHeld = this.hydraCastHeld.get(key) ?? 0;
     this.hydraParsers.delete(key);
     this.hydraSent.delete(key);
+    this.hydraCastHeld.delete(key);
     this.hydraTexts.delete(key);
     if (thread.hydraHead) {
       const w = this.hydraWatchdogs.get(thread.id);
@@ -7268,7 +7966,13 @@ export class Engine {
       const msg = thread.messages.find((m) => m.id === turn.assistantMessageId);
       if (msg) {
         const stripped = withoutDelegationBlock(msg.content);
-        const note = `Hydra sent ${sent === 1 ? "one head" : `${sent} heads`} before the turn ${status === "interrupted" || status === "cancelled" ? "was stopped" : "failed"}; the rest of the block never went out.`;
+        const dispatched = Math.max(0, sent - castHeld);
+        const verb =
+          status === "interrupted" || status === "cancelled" ? "was stopped" : "failed";
+        const note =
+          dispatched > 0
+            ? `Hydra sent ${dispatched === 1 ? "one head" : `${dispatched} heads`} before the turn ${verb}; the rest of the block never went out.`
+            : `Hydra dropped the pending sub-agent block because the turn ${verb}.`;
         msg.content = stripped ? `${stripped}\n\n*${note}*` : `*${note}*`;
         this.store.update(() => {});
         this.emit({ type: "thread-updated", thread });
@@ -7797,7 +8501,18 @@ export class Engine {
       throw new EngineError("Stop the running agents before reverting this conversation.");
     const removed = this.removedTurnSet(thread, turnId);
     this.bumpPredictionGen(threadId);
-    if (!this.provider.rollback) {
+    // P1-44 (v3.0.26 ThreadRuntime.revert): an unsent branch (or a branch
+    // whose provider session has no remaining provider turns) carries its
+    // copied turns only in continuation, so rewinding it bypasses provider
+    // rollback and updates continuation instead of failing on missing
+    // providerTurnId.
+    const hasProviderTurns =
+      thread.messages.some((m) => m.providerTurnId !== undefined) ||
+      thread.turn?.providerTurnId !== undefined;
+    const pendingBranchContinuation =
+      thread.branchOrigin !== undefined &&
+      (thread.providerThread === undefined || !hasProviderTurns);
+    if (!this.provider.rollback || pendingBranchContinuation) {
       this.provider.endSession?.(threadId);
       delete thread.providerThread;
       this.applyRewind(thread, removed);
@@ -7815,8 +8530,18 @@ export class Engine {
     this.revertingThreads.add(threadId);
     try {
       let targetProviderTurnId: string | undefined;
+      let firstRemovedProviderTurnId: string | undefined;
+      let hasProviderTurnOutsideRemoved = false;
       const turnHasNonError = new Map<string, boolean>();
       for (const m of thread.messages) {
+        const inRemoved = m.turnId !== undefined && removed.has(m.turnId);
+        if (m.providerTurnId) {
+          if (inRemoved && !firstRemovedProviderTurnId) {
+            firstRemovedProviderTurnId = m.providerTurnId;
+          } else if (!inRemoved) {
+            hasProviderTurnOutsideRemoved = true;
+          }
+        }
         if (!m.turnId || !removed.has(m.turnId)) continue;
         if (m.turnId === turnId && !targetProviderTurnId && m.providerTurnId) {
           targetProviderTurnId = m.providerTurnId;
@@ -7834,6 +8559,21 @@ export class Engine {
         thread.turn.providerTurnId
       ) {
         targetProviderTurnId = thread.turn.providerTurnId;
+      }
+      if (thread.turn?.providerTurnId) {
+        const inRemoved = removed.has(thread.turn.id);
+        if (inRemoved && !firstRemovedProviderTurnId) {
+          firstRemovedProviderTurnId = thread.turn.providerTurnId;
+        } else if (!inRemoved) {
+          hasProviderTurnOutsideRemoved = true;
+        }
+      }
+      if (
+        !targetProviderTurnId &&
+        thread.branchOrigin !== undefined &&
+        !hasProviderTurnOutsideRemoved
+      ) {
+        targetProviderTurnId = firstRemovedProviderTurnId;
       }
       if (thread.turn && removed.has(thread.turn.id)) {
         turnHasNonError.set(thread.turn.id, thread.turn.status !== "error");
@@ -7860,8 +8600,18 @@ export class Engine {
         this.assertMutable();
         const cur = this.mustThread(threadId);
         this.ensureThreadLoaded(threadId);
-        if (nextThreadId === null) {
+        const hasRemainingProviderTurns =
+          cur.messages.some(
+            (m) =>
+              m.providerTurnId !== undefined &&
+              !(m.turnId !== undefined && removed.has(m.turnId)),
+          ) ||
+          (cur.turn !== null &&
+            cur.turn.providerTurnId !== undefined &&
+            !removed.has(cur.turn.id));
+        if (nextThreadId === null || (cur.branchOrigin !== undefined && !hasRemainingProviderTurns)) {
           delete cur.providerThread;
+          this.provider.endSession?.(threadId);
         } else if (
           cur.providerThread &&
           nextThreadId !== cur.providerThread.codexThreadId
@@ -7943,12 +8693,81 @@ export class Engine {
     // Thread records keep only the LATEST turn — if it was rewound away
     // there is no live record left (done history lives in messages).
     if (live && removed.has(live.id)) thread.turn = null;
+    if (thread.branchOrigin !== undefined && thread.continuation && thread.providerThread === undefined) {
+      const existing = thread.continuation;
+      const hadCopiedAnchor = thread.branchOrigin.lastCopiedMessageId !== undefined;
+      const hasRemaining = thread.messages.some(
+        (m) => (m.role === "user" || m.role === "assistant") && m.content.trim() !== "",
+      );
+      if (!hasRemaining) {
+        if (hadCopiedAnchor) {
+          delete thread.branchOrigin.lastCopiedMessageId;
+          if (existing.inheritedContext) {
+            // All copied turns rewound away — but the inherited forwarded
+            // preamble is no copied content and was never the user's to drop.
+            thread.continuation = captureContinuation(
+              [],
+              existing.sourceThreadId,
+              existing.sourceTitle,
+              {
+                sourceThreadId: existing.sourceThreadId,
+                sourceTitle: existing.sourceTitle,
+                createdAt: existing.createdAt,
+                context: existing.inheritedContext,
+                isTruncated: existing.inheritedIsTruncated ?? existing.isTruncated,
+                sent: false,
+              },
+            );
+          } else {
+            delete thread.continuation;
+          }
+        } else {
+          thread.continuation = { ...existing, sent: false };
+        }
+      } else {
+        const anchorStillPresent =
+          hadCopiedAnchor &&
+          thread.messages.some((m) => m.id === thread.branchOrigin!.lastCopiedMessageId);
+        if (!anchorStillPresent) {
+          const nextAnchor =
+            [...thread.messages].reverse().find((m) => m.turnId !== undefined) ??
+            thread.messages[thread.messages.length - 1];
+          if (nextAnchor) thread.branchOrigin.lastCopiedMessageId = nextAnchor.id;
+          else delete thread.branchOrigin.lastCopiedMessageId;
+        }
+        // Recapture chains ONLY the inherited preamble — the full existing
+        // context contains the pre-rewind copied messages and would duplicate
+        // or resurrect them; chaining nothing loses the forwarded preamble.
+        const captured = captureContinuation(
+          thread.messages,
+          existing.sourceThreadId,
+          existing.sourceTitle,
+          existing.inheritedContext
+            ? {
+                sourceThreadId: existing.sourceThreadId,
+                sourceTitle: existing.sourceTitle,
+                createdAt: existing.createdAt,
+                context: existing.inheritedContext,
+                isTruncated: existing.inheritedIsTruncated ?? existing.isTruncated,
+                sent: false,
+              }
+            : undefined,
+        );
+        if (captured.context.trim() === "") {
+          delete thread.continuation;
+        } else {
+          thread.continuation = captured;
+        }
+      }
+    }
     thread.followUps = [];
+    this.clearPendingChimeraCasting(thread);
     this.handles.get(thread.id)?.cancel();
     this.handles.delete(thread.id);
     thread.hasUnread = false;
     delete thread.unreadStatus;
     thread.updatedAt = Date.now();
+    this.syncAttentionHook();
     this.appendNotice(
       thread,
       "Conversation rewound to before this turn. File changes were kept — restoring files isn't available in this build.",

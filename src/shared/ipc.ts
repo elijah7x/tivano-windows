@@ -56,6 +56,29 @@ const vChimeraPick = vObject({
   model: vOptional(vNonEmptyString(200)),
   effort: vOptional(vNonEmptyString(100)),
 });
+const vChimeraCastingPicks: Validator<Record<string, import("./chimera").ChimeraPick | null>> = (v) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new ValidationError("expected object");
+  const entries = Object.entries(v as Record<string, unknown>);
+  if (entries.length > 32) throw new ValidationError("too many casting picks");
+  const out = Object.create(null) as Record<
+    string,
+    import("./chimera").ChimeraPick | null
+  >;
+  for (const [key, val] of entries) {
+    if (
+      !key ||
+      key.length > 120 ||
+      key === "__proto__" ||
+      key === "constructor" ||
+      key === "prototype"
+    ) {
+      throw new ValidationError("bad casting row id");
+    }
+    out[key] = val === null ? null : vChimeraPick(val);
+  }
+  return out;
+};
 const vChimeraPreset = vObject({
   id: vNonEmptyString(120),
   name: vOptional(vMaxString(200)),
@@ -200,6 +223,7 @@ export const REQUEST_CHANNELS = [
   "threads:set-subagent-mode",
   "threads:set-interaction-mode",
   "threads:forward",
+  "threads:branch",
   "threads:revert",
   "threads:revert-preview",
   "threads:resend",
@@ -215,6 +239,9 @@ export const REQUEST_CHANNELS = [
   "downloads:list",
   "downloads:attach",
   "downloads:reveal",
+  "artifacts:list",
+  "artifacts:open",
+  "artifacts:reveal",
   "threads:reorder",
   "threads:move-affiliation",
   "projects:reorder",
@@ -281,6 +308,7 @@ export const REQUEST_CHANNELS = [
   "hydra:catalog",
   "hydra:stop",
   "hydra:continue",
+  "hydra:confirm-casting",
   "threads:set-model",
   "questions:answer",
   "followUps:enqueue",
@@ -400,6 +428,13 @@ export const requestValidators = {
     mode: vEnum(["build", "plan"] as const),
   }),
   "threads:forward": vObject({ threadId: vId }),
+  // P1-44 Branch from here: "through" keeps the chosen reply's turn,
+  // "before" keeps what came before a user message.
+  "threads:branch": vObject({
+    threadId: vId,
+    turnId: vId,
+    point: vEnum(["before", "through"] as const),
+  }),
   // F09 (frozen ThreadRuntime.revert/resend, bounded): rewind the
   // conversation to before a turn — files are kept (in-place checkpoint
   // restore stays disabled), the provider history restarts fresh.
@@ -442,6 +477,11 @@ export const requestValidators = {
     ids: vArray(vNonEmptyString(60), 15),
   }),
   "downloads:reveal": vObject({}),
+  // P1-41 Toolbox outputs: main lists files the thread named and acts on
+  // opaque ids from that listing only.
+  "artifacts:list": vObject({ threadId: vId }),
+  "artifacts:open": vObject({ threadId: vId, id: vNonEmptyString(60) }),
+  "artifacts:reveal": vObject({ threadId: vId, id: vNonEmptyString(60) }),
   "threads:reorder": vObject({ id: vId, targetId: vId, placeAfter: vBoolean }),
   "threads:move-affiliation": vObject({ id: vId, projectId: vNullable(vId) }),
   "projects:reorder": vObject({ id: vId, targetId: vId, placeAfter: vBoolean }),
@@ -744,6 +784,11 @@ export const requestValidators = {
   // P1-35: continue a failed or stopped head in its own session/copy
   // (frozen continueFailedHydraHead).
   "hydra:continue": vObject({ threadId: vId }),
+  // P2-76: confirm or skip adaptive roles waiting for model assignment.
+  "hydra:confirm-casting": vObject({
+    threadId: vId,
+    picks: vChimeraCastingPicks,
+  }),
   "threads:set-model": vObject({
     threadId: vId,
     model: vNullable(vNonEmptyString(200)),
@@ -863,6 +908,13 @@ type AppEventPayload =
       chime: boolean;
       notify: "done" | "stopped" | "failed" | null;
       silent: boolean;
+    }
+  | {
+      /** P2-76 / frozen AppModel.threadNeedsAttention: emitted when a thread
+       *  enters user attention (approval, question, or adaptive casting). */
+      type: "attention-signal";
+      threadId: string;
+      reason: "approval" | "question" | "casting";
     }
   | { type: "sleep-prevention-changed"; active: boolean }
   | {

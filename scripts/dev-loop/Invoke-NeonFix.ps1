@@ -38,7 +38,8 @@ $script:GuardedFiles = @(
   'license',
   'third_party_notices.md',
   'trademark.md',
-  'docs/source-baseline.json'
+  'docs/source-baseline.json',
+  'docs/parity.md'
 )
 $script:DependencySections = @(
   'dependencies',
@@ -50,7 +51,6 @@ $script:DependencySections = @(
   'overrides'
 )
 $script:AllowedTrackedFiles = @(
-  'docs/parity.md',
   'index.html',
   'tsconfig.json',
   'vitest.config.ts',
@@ -983,22 +983,76 @@ try {
         ' --output-format text' +
         ' --log-file ' + (Quote-Argument $agyLogPath)
 
-      $env:GIT_TERMINAL_PROMPT = '0'
-      $env:GH_PROMPT_DISABLED = '1'
-      $env:CI = '1'
+      $hadCiEnv = Test-Path Env:\CI
+      $prevCiEnv = $null
+      if ($hadCiEnv) { $prevCiEnv = $env:CI }
+      $hadBrowserEnv = Test-Path Env:\BROWSER
+      $prevBrowserEnv = $null
+      if ($hadBrowserEnv) { $prevBrowserEnv = $env:BROWSER }
 
-      Write-Log ('invoking agy: ' + $agyExePath)
-      $process = Start-Process -FilePath $agyExePath -ArgumentList $agyArgs `
-        -RedirectStandardOutput $agyOutPath -RedirectStandardError $agyErrPath `
-        -WorkingDirectory $worktreePath -WindowStyle Hidden -PassThru
+      $process = $null
+      $agyMutex = $null
+      $agyMutexHeld = $false
+      try {
+        $env:GIT_TERMINAL_PROMPT = '0'
+        $env:GH_PROMPT_DISABLED = '1'
+        $env:CI = '1'
+        $env:BROWSER = 'echo'
+
+        try {
+          $agyMutex = New-Object System.Threading.Mutex($false, 'Global\TivanoAgyStartup')
+          try {
+            $agyMutexHeld = $agyMutex.WaitOne(120000)
+          } catch [System.Threading.AbandonedMutexException] {
+            $agyMutexHeld = $true
+          }
+          if (-not $agyMutexHeld) {
+            Write-Log 'agy startup mutex wait timed out after 120000ms; proceeding to launch agy'
+          }
+        } catch {
+          Write-Log ('agy startup mutex unavailable; proceeding without mutex: ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+        }
+
+        Write-Log ('invoking agy: ' + $agyExePath)
+        $process = Start-Process -FilePath $agyExePath -ArgumentList $agyArgs `
+          -RedirectStandardOutput $agyOutPath -RedirectStandardError $agyErrPath `
+          -WorkingDirectory $worktreePath -WindowStyle Hidden -PassThru
+        if ($process) {
+          # Windows PowerShell 5.1 only populates ExitCode when Handle is accessed before exit.
+          $null = $process.Handle
+          if ($agyMutexHeld) {
+            $holdDeadline = [DateTime]::UtcNow.AddSeconds(15)
+            while (-not $process.HasExited -and [DateTime]::UtcNow -lt $holdDeadline) {
+              $null = $process.WaitForExit(250)
+            }
+          }
+        }
+      } finally {
+        if ($agyMutexHeld -and $null -ne $agyMutex) {
+          try { $agyMutex.ReleaseMutex() } catch { }
+          $agyMutexHeld = $false
+        }
+        if ($null -ne $agyMutex) {
+          try { $agyMutex.Dispose() } catch { }
+          $agyMutex = $null
+        }
+        if ($hadCiEnv) {
+          $env:CI = $prevCiEnv
+        } else {
+          Remove-Item Env:\CI -ErrorAction SilentlyContinue
+        }
+        if ($hadBrowserEnv) {
+          $env:BROWSER = $prevBrowserEnv
+        } else {
+          Remove-Item Env:\BROWSER -ErrorAction SilentlyContinue
+        }
+      }
       if (-not $process) {
         $statusOut = 'unavailable'
         $errorOut = 'Could not start agy.exe.'
         $retryableOut = $true
         $exitCode = 2
       } else {
-        # Windows PowerShell 5.1 only populates ExitCode when Handle is accessed before exit.
-        $null = $process.Handle
         $timedOut = -not $process.WaitForExit($TimeoutMinutes * 60000)
         if ($timedOut) {
           Write-Log ('agy timed out after ' + $TimeoutMinutes + ' minutes; killing process tree pid=' + $process.Id)

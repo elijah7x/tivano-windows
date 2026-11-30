@@ -1121,6 +1121,32 @@ function Invoke-AuditGlmModel {
   }
 }
 
+function Write-AuditAgyAuthCooldown {
+  param(
+    [string]$CooldownPath,
+    [AllowEmptyString()][string]$StderrText,
+    [AllowEmptyString()][string]$StdoutText
+  )
+  if ([string]::IsNullOrWhiteSpace($CooldownPath)) { return }
+  $authPattern = '(?i)Authentication required|authentication timed out|consumerOAuth'
+  if (($StderrText -match $authPattern) -or ($StdoutText -match $authPattern)) {
+    try {
+      $parentDir = [IO.Path]::GetDirectoryName($CooldownPath)
+      if (-not [string]::IsNullOrWhiteSpace($parentDir)) {
+        [IO.Directory]::CreateDirectory($parentDir) | Out-Null
+      }
+      $payload = [ordered]@{
+        cooldownUntilUtc = [DateTime]::UtcNow.AddMinutes(30).ToString('o')
+        reason = 'interactive OAuth / keyring timeout'
+      }
+      $jsonText = ConvertTo-Json -InputObject $payload -Depth 5
+      Write-AuditText -Path $CooldownPath -Text $jsonText
+    } catch {
+      # Best-effort cooldown persistence; never mask the underlying model error.
+    }
+  }
+}
+
 function Invoke-AuditNeonFallback {
   param(
     $Config,
@@ -1139,8 +1165,58 @@ function Invoke-AuditNeonFallback {
   $hadGhPrompt = Test-Path Env:\GH_PROMPT_DISABLED
   $prevGhPrompt = $null
   if ($hadGhPrompt) { $prevGhPrompt = $env:GH_PROMPT_DISABLED }
+  $hadCi = Test-Path Env:\CI
+  $prevCi = $null
+  if ($hadCi) { $prevCi = $env:CI }
+  $hadBrowser = Test-Path Env:\BROWSER
+  $prevBrowser = $null
+  if ($hadBrowser) { $prevBrowser = $env:BROWSER }
 
   try {
+    $cooldownPath = ''
+    $cfgWorkRoot = Get-AuditProp $Config 'workRoot'
+    if ($null -ne $cfgWorkRoot -and -not [string]::IsNullOrWhiteSpace([string]$cfgWorkRoot)) {
+      $cooldownPath = Join-Path (Join-Path ([string]$cfgWorkRoot).Trim() 'state') 'agy-auth-cooldown.json'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($cooldownPath) -and (Test-Path -LiteralPath $cooldownPath -PathType Leaf)) {
+      try {
+        $cooldownText = Read-AuditText $cooldownPath
+        if (-not [string]::IsNullOrWhiteSpace($cooldownText)) {
+          $cooldownObj = $cooldownText.TrimStart([char]0xFEFF) | ConvertFrom-Json
+          $rawUntil = Get-AuditProp $cooldownObj 'cooldownUntilUtc'
+          if ($null -ne $rawUntil) {
+            $parsedUntil = [DateTime]::MinValue
+            $isParsed = $false
+            $cooldownUntilUtc = ''
+            if ($rawUntil -is [DateTime]) {
+              $parsedUntil = $rawUntil.ToUniversalTime()
+              $isParsed = $true
+              $cooldownUntilUtc = $parsedUntil.ToString('o')
+            } else {
+              $cooldownUntilUtc = ([string]$rawUntil).Trim()
+              if (-not [string]::IsNullOrWhiteSpace($cooldownUntilUtc)) {
+                $dtOffset = [DateTimeOffset]::MinValue
+                if ([DateTimeOffset]::TryParse($cooldownUntilUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dtOffset)) {
+                  $parsedUntil = $dtOffset.UtcDateTime
+                  $isParsed = $true
+                }
+              }
+            }
+            if ($isParsed -and $parsedUntil -gt [DateTime]::UtcNow) {
+              return @{
+                ok = $false
+                parsed = $null
+                raw = $fallbackOutPath
+                error = ('Gemini 4 Neon auth cooldown active until ' + $cooldownUntilUtc)
+              }
+            }
+          }
+        }
+      } catch {
+        # Ignore malformed cooldown file and proceed.
+      }
+    }
+
     $cleanWorkDir = Get-AuditCleanDirPath $WorkDir
     $cleanRunDir = Get-AuditCleanDirPath $RunDir
 
@@ -1230,10 +1306,47 @@ function Invoke-AuditNeonFallback {
 
     $env:GIT_TERMINAL_PROMPT = '0'
     $env:GH_PROMPT_DISABLED = '1'
+    $env:CI = '1'
+    $env:BROWSER = 'echo'
 
-    $process = Start-Process -FilePath $agyExe -ArgumentList $agyArgs `
-      -RedirectStandardOutput $fallbackOutPath -RedirectStandardError $fallbackErrPath `
-      -WorkingDirectory $cleanWorkDir -WindowStyle Hidden -PassThru
+    $process = $null
+    $startupMutex = $null
+    $startupMutexAcquired = $false
+    try {
+      try {
+        $startupMutex = New-Object System.Threading.Mutex($false, 'Global\TivanoAgyStartup')
+        try {
+          $startupMutexAcquired = $startupMutex.WaitOne(120000)
+        } catch [System.Threading.AbandonedMutexException] {
+          $startupMutexAcquired = $true
+        }
+      } catch {
+        $startupMutexAcquired = $false
+      }
+
+      $process = Start-Process -FilePath $agyExe -ArgumentList $agyArgs `
+        -RedirectStandardOutput $fallbackOutPath -RedirectStandardError $fallbackErrPath `
+        -WorkingDirectory $cleanWorkDir -WindowStyle Hidden -PassThru
+      if ($process) {
+        # Windows PowerShell 5.1 only fills ExitCode for a -PassThru process whose handle was opened before it exited.
+        $null = $process.Handle
+        if ($startupMutexAcquired) {
+          # Hold the startup mutex briefly so agy.exe completes its ~5s Windows Keyring read without colliding with another cold-starting instance.
+          for ($startupStep = 0; $startupStep -lt 30; $startupStep++) {
+            if ($process.HasExited) { break }
+            Start-Sleep -Milliseconds 500
+          }
+        }
+      }
+    } finally {
+      if ($null -ne $startupMutex) {
+        if ($startupMutexAcquired) {
+          try { $startupMutex.ReleaseMutex() } catch { }
+        }
+        try { $startupMutex.Dispose() } catch { }
+      }
+    }
+
     if (-not $process) {
       return @{
         ok = $false
@@ -1242,8 +1355,6 @@ function Invoke-AuditNeonFallback {
         error = 'Could not start Antigravity CLI (agy.exe).'
       }
     }
-    # Windows PowerShell 5.1 only fills ExitCode for a -PassThru process whose handle was opened before it exited.
-    $null = $process.Handle
 
     $timeoutMs = [int][Math]::Min(([long]$TimeoutMinutes * 60000L), [long][int]::MaxValue)
     $timedOut = -not $process.WaitForExit($timeoutMs)
@@ -1272,7 +1383,13 @@ function Invoke-AuditNeonFallback {
       }
     }
 
+    $fallbackErrText = Read-AuditText $fallbackErrPath
+    if ($null -eq $fallbackErrText) { $fallbackErrText = '' }
+    $fallbackOutText = Read-AuditText $fallbackOutPath
+    if ($null -eq $fallbackOutText) { $fallbackOutText = '' }
+
     if ($timedOut) {
+      Write-AuditAgyAuthCooldown -CooldownPath $cooldownPath -StderrText $fallbackErrText -StdoutText $fallbackOutText
       return @{
         ok = $false
         parsed = $null
@@ -1281,13 +1398,9 @@ function Invoke-AuditNeonFallback {
       }
     }
 
-    $fallbackErrText = Read-AuditText $fallbackErrPath
-    if ($null -eq $fallbackErrText) { $fallbackErrText = '' }
-    $fallbackOutText = Read-AuditText $fallbackOutPath
-    if ($null -eq $fallbackOutText) { $fallbackOutText = '' }
-
     $agyErrInfo = Parse-AuditAgyError -StderrText $fallbackErrText -StdoutText $fallbackOutText
     if ($null -ne $agyErrInfo) {
+      Write-AuditAgyAuthCooldown -CooldownPath $cooldownPath -StderrText $fallbackErrText -StdoutText $fallbackOutText
       return @{
         ok = $false
         parsed = $null
@@ -1297,6 +1410,7 @@ function Invoke-AuditNeonFallback {
     }
 
     if ($null -ne $neonExitCode -and $neonExitCode -ne 0) {
+      Write-AuditAgyAuthCooldown -CooldownPath $cooldownPath -StderrText $fallbackErrText -StdoutText $fallbackOutText
       $errTail = ConvertTo-AuditSingleLine ([string](Get-AuditTail $fallbackErrPath 10)) 240
       if ([string]::IsNullOrWhiteSpace($errTail)) {
         $errTail = ConvertTo-AuditSingleLine ([string](Get-AuditTail $fallbackOutPath 10)) 240
@@ -1312,6 +1426,7 @@ function Invoke-AuditNeonFallback {
     }
 
     if ([string]::IsNullOrWhiteSpace($fallbackOutText)) {
+      Write-AuditAgyAuthCooldown -CooldownPath $cooldownPath -StderrText $fallbackErrText -StdoutText $fallbackOutText
       return @{
         ok = $false
         parsed = $null
@@ -1322,6 +1437,7 @@ function Invoke-AuditNeonFallback {
 
     $validation = Test-AuditModelOutput -StdoutText $fallbackOutText
     if (-not $validation.ok) {
+      Write-AuditAgyAuthCooldown -CooldownPath $cooldownPath -StderrText $fallbackErrText -StdoutText $fallbackOutText
       return @{
         ok = $false
         parsed = $null
@@ -1353,6 +1469,16 @@ function Invoke-AuditNeonFallback {
       $env:GH_PROMPT_DISABLED = $prevGhPrompt
     } else {
       Remove-Item Env:\GH_PROMPT_DISABLED -ErrorAction SilentlyContinue
+    }
+    if ($hadCi) {
+      $env:CI = $prevCi
+    } else {
+      Remove-Item Env:\CI -ErrorAction SilentlyContinue
+    }
+    if ($hadBrowser) {
+      $env:BROWSER = $prevBrowser
+    } else {
+      Remove-Item Env:\BROWSER -ErrorAction SilentlyContinue
     }
   }
 }
@@ -1421,6 +1547,45 @@ function Invoke-AuditModel {
       $parsedMin = 0
       if ([int]::TryParse([string]$cfgTimeout, [ref]$parsedMin) -and $parsedMin -gt 0) {
         $timeoutMinutes = $parsedMin
+      }
+    }
+
+    $enableGlm = $false
+    $cfgEnableGlm = Get-AuditProp $Config 'enableGlm'
+    if ($cfgEnableGlm -is [bool]) {
+      $enableGlm = $cfgEnableGlm
+    } elseif ($null -ne $cfgEnableGlm -and ([string]$cfgEnableGlm).Trim().ToLowerInvariant() -eq 'true') {
+      $enableGlm = $true
+    }
+
+    if (-not $enableGlm) {
+      $neonRes = Invoke-AuditNeonFallback `
+        -Config $Config `
+        -PromptBody $promptBody `
+        -WorkDir $WorkDir `
+        -ExtraDirs $extraDirsArray `
+        -RunDir $RunDir `
+        -TimeoutMinutes $timeoutMinutes
+
+      $neonRaw = [string]$neonRes.raw
+      if ($neonRes.ok) {
+        return @{
+          status = 'ok'
+          result = $neonRes.parsed
+          raw = $neonRaw
+          error = ''
+          model = 'Gemini 4 Neon'
+          fallbackReason = ''
+        }
+      }
+
+      return @{
+        status = 'unavailable'
+        result = $null
+        raw = $neonRaw
+        error = ('Gemini 4 Neon unavailable: ' + [string]$neonRes.error)
+        model = ''
+        fallbackReason = ''
       }
     }
 
