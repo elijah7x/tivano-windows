@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createElement } from "react";
+import { createElement, StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultSettings } from "../src/main/store";
@@ -16,7 +16,11 @@ import { ModelListSettings } from "../src/renderer/components/ModelListSettings"
 import { ModelPicker } from "../src/renderer/components/ModelPicker";
 import { Sidebar } from "../src/renderer/components/Sidebar";
 import { LanguageContext } from "../src/renderer/locale";
-import { anchoredPopoverStyle, readViewportBounds } from "../src/renderer/useAnchoredPopover";
+import {
+  anchoredPopoverStyle,
+  readViewportBounds,
+  useAnchoredPopover,
+} from "../src/renderer/useAnchoredPopover";
 import {
   anchorPopover,
   pointToAnchor,
@@ -275,6 +279,44 @@ describe("P2-71 hook helpers and SSR rendering", () => {
       maxHeight: 300,
       transform: "none",
     });
+  });
+
+  it("renders useAnchoredPopover cleanly under StrictMode without render-time ref mutations", () => {
+    (globalThis as { window?: unknown }).window = { innerWidth: 1000, innerHeight: 700 };
+    function Harness(props: { open: boolean; targetKey: string }): ReturnType<typeof createElement> {
+      const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
+        open: props.open,
+        targetKey: props.targetKey,
+        initialAnchor: { left: 100, right: 140, top: 80, bottom: 104, width: 40, height: 24 },
+        estimatedSize: { width: 200, height: 150 },
+        preferredSide: "bottom",
+        align: "start",
+        gap: 4,
+      });
+      return createElement("div", {
+        ref: popRef,
+        "data-side": position?.side ?? "none",
+        style: anchoredPopoverStyle(position),
+      });
+    }
+
+    const openHtml = renderToStaticMarkup(
+      createElement(StrictMode, null, createElement(Harness, { open: true, targetKey: "t1" })),
+    );
+    expect(openHtml).toContain('data-side="bottom"');
+    expect(openHtml).toContain("left:100px");
+    expect(openHtml).toContain("top:108px");
+
+    const closedHtml = renderToStaticMarkup(
+      createElement(StrictMode, null, createElement(Harness, { open: false, targetKey: "t1" })),
+    );
+    expect(closedHtml).toContain('data-side="none"');
+
+    const hookSrc = readFileSync(resolve(process.cwd(), "src/renderer/useAnchoredPopover.ts"), "utf8");
+    const refSyncIdx = hookSrc.indexOf("optsRef.current = options;");
+    expect(refSyncIdx).toBeGreaterThan(-1);
+    const precedingContext = hookSrc.slice(Math.max(0, refSyncIdx - 220), refSyncIdx);
+    expect(precedingContext).toContain("useLayoutEffect(");
   });
 
   it("renders popover-hosting components cleanly in SSR without window dimensions", () => {
