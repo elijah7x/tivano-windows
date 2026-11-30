@@ -368,6 +368,60 @@ describe("engine branchThread", () => {
     r.store.close();
   });
 
+  it("re-branching and rewinding a forwarded chat's branch keeps the inherited forwarded preamble", async () => {
+    const r = await seeded(tmp("tivano-fwbranch-"));
+    // Forward the source chat: the forwarded thread carries the original
+    // history as continuation preamble, then receives its own first turn.
+    const fwd = r.engine.forwardThread(r.src.id);
+    expect(fwd.continuation?.context).toContain("alpha question");
+    r.engine.sendTurn(fwd.id, "post-forward question");
+    await waitFor(
+      () => r.engine.snapshot().threads.find((t) => t.id === fwd.id)!.turn?.status === "done",
+    );
+    const fwdMsgs = r.engine.snapshot().threads.find((t) => t.id === fwd.id)!.messages;
+    const fwdTurns = [...new Set(fwdMsgs.map((m) => m.turnId).filter((x): x is string => !!x))];
+
+    // Branch the forwarded chat: preamble + copied post-forward turn.
+    const b1 = r.engine.branchThread(fwd.id, fwdTurns[0]!, "through").thread;
+    expect(b1.continuation?.context).toContain("alpha question");
+    expect(b1.continuation?.context).toContain("post-forward question");
+    expect(b1.continuation?.inheritedContext).toContain("alpha question");
+    expect(b1.continuation?.inheritedContext).not.toContain("post-forward question");
+
+    // Re-branch the branch: the preamble must survive exactly once, the
+    // copied post-forward turn must not be duplicated.
+    const b1Turns = [
+      ...new Set(b1.messages.map((m) => m.turnId).filter((x): x is string => !!x)),
+    ];
+    const b2 = r.engine.branchThread(b1.id, b1Turns[0]!, "through").thread;
+    // Mock answers echo their prompt, so occurrence counts are fragile —
+    // the exact duplication test is context equality with the first branch:
+    // same slice content + same preamble must yield the same capture.
+    const b1Context = b1.continuation?.context ?? "";
+    const b2Context = b2.continuation?.context ?? "";
+    expect(b2Context).toContain("alpha question");
+    expect(b2Context).toContain("post-forward question");
+    expect(b2Context).toBe(b1Context);
+    expect(b2.continuation?.inheritedContext).toBe(b1.continuation?.inheritedContext);
+
+    // Rewind the copied turn on the unsent branch: recapture must keep the
+    // forwarded preamble instead of silently dropping it.
+    await r.engine.revertTurn(b1.id, b1Turns[0]!);
+    const afterRewind = r.engine.snapshot().threads.find((t) => t.id === b1.id)!;
+    expect(afterRewind.messages.some((m) => m.content.includes("post-forward question"))).toBe(false);
+    expect(afterRewind.continuation?.context).toContain("alpha question");
+    expect(afterRewind.continuation?.context).not.toContain("post-forward question");
+    expect(afterRewind.continuation?.sent).toBe(false);
+
+    // Resend on the rewound branch: the provider receives the preamble again.
+    r.engine.sendTurn(b1.id, "after rewind");
+    await waitFor(
+      () => r.engine.snapshot().threads.find((t) => t.id === b1.id)!.turn?.status === "done",
+    );
+    r.engine.shutdown();
+    r.store.close();
+  });
+
   it("sets hasStartedTurn on copied branches, blocks moving branches, and copies standalone task workspaces", async () => {
     const root = tmp("tivano-branch-ws-");
     const store = new Store(root);

@@ -299,6 +299,13 @@ const vThread = vObject({
       },
       isTruncated: vBoolean,
       sent: vBoolean,
+      inheritedContext: vOptional((x) => {
+        const t = vString(x);
+        if (t.length > 200_000)
+          throw new ValidationError("string length out of range");
+        return t;
+      }),
+      inheritedIsTruncated: vOptional(vBoolean),
     })(v);
     return o as ThreadContinuation;
   }),
@@ -786,6 +793,13 @@ const vThreadHead = vObject({
       },
       isTruncated: vBoolean,
       sent: vBoolean,
+      inheritedContext: vOptional((x) => {
+        const t = vString(x);
+        if (t.length > 200_000)
+          throw new ValidationError("string length out of range");
+        return t;
+      }),
+      inheritedIsTruncated: vOptional(vBoolean),
     })(v);
     return o as ThreadContinuation;
   }),

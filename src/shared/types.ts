@@ -1040,6 +1040,12 @@ export interface ThreadContinuation {
   context: string;
   isTruncated: boolean;
   sent: boolean;
+  /** P1-44: portion of `context` inherited from an earlier continuation,
+   *  before this capture's own messages were appended. Re-branching and
+   *  rewind recapture chain ONLY this preamble — the full `context` already
+   *  contains the copied branch messages and would duplicate them. */
+  inheritedContext?: string;
+  inheritedIsTruncated?: boolean;
 }
 
 /** One queued follow-up. `bundleId` groups items that go out as ONE

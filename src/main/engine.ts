@@ -134,6 +134,7 @@ import type {
   Snapshot,
   SubagentMode,
   TextGenerationChoice,
+  ThreadContinuation,
   TodoStep,
   Turn,
   WorktreeResult,
@@ -4114,11 +4115,25 @@ export class Engine {
       (m) => (m.role === "user" || m.role === "assistant") && m.content.trim() !== "",
     );
     // A branched chat already carries its copied turns in `slice.messages`,
-    // so its own `source.continuation` must not be chained on re-branch
-    // (doing so duplicates copied history and leaks it into empty before
-    // branches). Only an unbranched forwarded chat's continuation precedes
-    // its messages.
-    const inheritedContinuation = source.branchOrigin ? undefined : source.continuation;
+    // so chaining its full `source.continuation` on re-branch would duplicate
+    // copied history. But chaining nothing loses the forwarded preamble a
+    // branch of a forwarded chat inherited. The middle path: chain only the
+    // `inheritedContext` preamble portion (recorded at capture time).
+    let inheritedContinuation: ThreadContinuation | undefined;
+    if (source.continuation) {
+      if (!source.branchOrigin) {
+        inheritedContinuation = source.continuation;
+      } else if (source.continuation.inheritedContext) {
+        inheritedContinuation = {
+          sourceThreadId: source.continuation.sourceThreadId,
+          sourceTitle: source.continuation.sourceTitle,
+          createdAt: source.continuation.createdAt,
+          context: source.continuation.inheritedContext!,
+          isTruncated: source.continuation.inheritedIsTruncated ?? source.continuation.isTruncated,
+          sent: false,
+        };
+      }
+    }
     const continuation =
       hasHistory || inheritedContinuation
         ? captureContinuation(
@@ -8682,8 +8697,26 @@ export class Engine {
       );
       if (!hasRemaining) {
         if (hadCopiedAnchor) {
-          delete thread.continuation;
           delete thread.branchOrigin.lastCopiedMessageId;
+          if (existing.inheritedContext) {
+            // All copied turns rewound away — but the inherited forwarded
+            // preamble is no copied content and was never the user's to drop.
+            thread.continuation = captureContinuation(
+              [],
+              existing.sourceThreadId,
+              existing.sourceTitle,
+              {
+                sourceThreadId: existing.sourceThreadId,
+                sourceTitle: existing.sourceTitle,
+                createdAt: existing.createdAt,
+                context: existing.inheritedContext,
+                isTruncated: existing.inheritedIsTruncated ?? existing.isTruncated,
+                sent: false,
+              },
+            );
+          } else {
+            delete thread.continuation;
+          }
         } else {
           thread.continuation = { ...existing, sent: false };
         }
@@ -8698,10 +8731,23 @@ export class Engine {
           if (nextAnchor) thread.branchOrigin.lastCopiedMessageId = nextAnchor.id;
           else delete thread.branchOrigin.lastCopiedMessageId;
         }
+        // Recapture chains ONLY the inherited preamble — the full existing
+        // context contains the pre-rewind copied messages and would duplicate
+        // or resurrect them; chaining nothing loses the forwarded preamble.
         const captured = captureContinuation(
           thread.messages,
           existing.sourceThreadId,
           existing.sourceTitle,
+          existing.inheritedContext
+            ? {
+                sourceThreadId: existing.sourceThreadId,
+                sourceTitle: existing.sourceTitle,
+                createdAt: existing.createdAt,
+                context: existing.inheritedContext,
+                isTruncated: existing.inheritedIsTruncated ?? existing.isTruncated,
+                sent: false,
+              }
+            : undefined,
         );
         if (captured.context.trim() === "") {
           delete thread.continuation;
