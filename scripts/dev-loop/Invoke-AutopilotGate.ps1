@@ -222,15 +222,23 @@ function Get-BranchStaleness {
 
 function Invoke-Gh {
   param([string]$Arguments)
-  $tmpBase = if ($script:RunDir) { $script:RunDir } else { $script:WorkRoot }
-  $out = Join-Path $tmpBase '.gh.out.tmp'
-  $err = Join-Path $tmpBase '.gh.err.tmp'
-  for ($try = 1; ; $try++) {
-    $code = Invoke-Tool $script:GhPath $Arguments $out $err $script:WorkRoot
-    $result = [pscustomobject]@{ exitCode = $code; text = (Read-Text $out); error = (Read-Text $err) }
-    if ($code -eq 0 -or $try -ge 4 -or -not (Test-NetworkFailure $result.error)) { return $result }
-    Write-Log ('gh network failure, retry ' + $try + '/3: ' + (ConvertTo-SingleLine ([string]$result.error) 160))
-    Start-Sleep -Seconds (20 * $try)
+  $useRunDir = -not [string]::IsNullOrWhiteSpace($script:RunDir)
+  $tmpBase = if ($useRunDir) { $script:RunDir } else { $script:WorkRoot }
+  $out = if ($useRunDir) { Join-Path $tmpBase '.gh.out.tmp' } else { Join-Path $tmpBase ('.gh.' + $PID + '.out.tmp') }
+  $err = if ($useRunDir) { Join-Path $tmpBase '.gh.err.tmp' } else { Join-Path $tmpBase ('.gh.' + $PID + '.err.tmp') }
+  try {
+    for ($try = 1; ; $try++) {
+      $code = Invoke-Tool $script:GhPath $Arguments $out $err $script:WorkRoot
+      $result = [pscustomobject]@{ exitCode = $code; text = (Read-Text $out); error = (Read-Text $err) }
+      if ($code -eq 0 -or $try -ge 4 -or -not (Test-NetworkFailure $result.error)) { return $result }
+      Write-Log ('gh network failure, retry ' + $try + '/3: ' + (ConvertTo-SingleLine ([string]$result.error) 160))
+      Start-Sleep -Seconds (20 * $try)
+    }
+  } finally {
+    if (-not $useRunDir) {
+      Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $err -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 
@@ -306,30 +314,14 @@ function Start-ReviewTask {
   }
 }
 
-function Wait-ReviewTask {
-  param($Handle)
-  $Pr = [int]$Handle.pr
-  $Sha = [string]$Handle.sha
-  $outLog = [string]$Handle.outLog
-  $doneFile = [string]$Handle.doneFile
-  $taskName = [string]$Handle.taskName
-  $deadline = [DateTime]$Handle.deadlineUtc
-  try {
-    while (-not (Test-Path -LiteralPath $doneFile) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 10 }
-    if (-not (Test-Path -LiteralPath $doneFile)) {
-      Stop-ScheduledTask -TaskPath '\TivanoDevLoop\' -TaskName $taskName -ErrorAction SilentlyContinue
-      return [pscustomobject]@{ status = 'unavailable'; message = 'the review run timed out'; gate = $null; gatePath = $null }
-    }
-  } finally {
-    Unregister-ScheduledTask -TaskPath '\TivanoDevLoop\' -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-  }
-
+function Read-ReviewOutput {
+  param([int]$TargetPr, [string]$Sha, [string]$OutLog)
   $summary = $null
   try {
-    $tail = Get-Tail $outLog 1
+    $tail = Get-Tail $OutLog 1
     if (-not [string]::IsNullOrWhiteSpace($tail)) { $summary = $tail | ConvertFrom-Json }
   } catch { }
-  if (-not $summary) {
+  if (-not $summary -or $summary -isnot [pscustomobject]) {
     return [pscustomobject]@{ status = 'unavailable'; message = 'the review run printed no summary'; gate = $null; gatePath = $null }
   }
   $skippedRaw = Get-JsonProp $summary 'skipped'
@@ -354,14 +346,16 @@ function Wait-ReviewTask {
   foreach ($entry in $reviewedList) {
     $entryPr = Get-JsonProp $entry 'pr'
     $entryGatePath = Get-JsonProp $entry 'gatePath'
-    if ($null -ne $entryPr -and [int]$entryPr -eq $Pr -and $null -ne $entryGatePath) {
+    $entryPrNum = 0
+    if ($null -ne $entryPr -and [int]::TryParse([string]$entryPr, [ref]$entryPrNum) -and $entryPrNum -eq $TargetPr -and $null -ne $entryGatePath) {
       $gatePath = [string]$entryGatePath
     }
   }
   if (-not $gatePath) {
     foreach ($entry in $errorList) {
       $entryPr = Get-JsonProp $entry 'pr'
-      if ($null -ne $entryPr -and [int]$entryPr -ne $Pr) { continue }
+      $entryPrNum = 0
+      if ($null -ne $entryPr -and (-not [int]::TryParse([string]$entryPr, [ref]$entryPrNum) -or $entryPrNum -ne $TargetPr)) { continue }
       $message = [string](Get-JsonProp $entry 'error')
       $entryGatePath = Get-JsonProp $entry 'gatePath'
       if ($null -ne $entryPr -and $null -ne $entryGatePath) { $gatePath = [string]$entryGatePath }
@@ -370,16 +364,134 @@ function Wait-ReviewTask {
   if (-not $gatePath) {
     foreach ($skipped in $skippedList) {
       $skippedPr = Get-JsonProp $skipped 'pr'
-      if ($null -ne $skippedPr -and [int]$skippedPr -eq $Pr) { $message = [string](Get-JsonProp $skipped 'reason') }
+      $skippedPrNum = 0
+      if ($null -ne $skippedPr -and [int]::TryParse([string]$skippedPr, [ref]$skippedPrNum) -and $skippedPrNum -eq $TargetPr) { $message = [string](Get-JsonProp $skipped 'reason') }
     }
     if (-not $message) { $message = 'the review run reported no result for this PR' }
     return [pscustomobject]@{ status = 'unavailable'; message = $message; gate = $null; gatePath = $null }
   }
   $gate = Read-JsonFile $gatePath
-  if (-not $gate -or [string](Get-JsonProp $gate 'headSha') -ne $Sha) {
+  $gateHead = [string](Get-JsonProp $gate 'headSha')
+  if ($null -eq $gate -or $gate -isnot [pscustomobject] -or -not $gateHead.Equals($Sha, [StringComparison]::OrdinalIgnoreCase)) {
     return [pscustomobject]@{ status = 'unavailable'; message = 'gate.json is missing or is for another head'; gate = $null; gatePath = $null }
   }
   return [pscustomobject]@{ status = 'ok'; message = $message; gate = $gate; gatePath = $gatePath }
+}
+
+function Wait-ReviewTask {
+  param($Handle)
+  $Pr = [int]$Handle.pr
+  $Sha = [string]$Handle.sha
+  $outLog = [string]$Handle.outLog
+  $doneFile = [string]$Handle.doneFile
+  $taskName = [string]$Handle.taskName
+  $deadline = [DateTime]$Handle.deadlineUtc
+  try {
+    while (-not (Test-Path -LiteralPath $doneFile) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 10 }
+    if (-not (Test-Path -LiteralPath $doneFile)) {
+      Stop-ScheduledTask -TaskPath '\TivanoDevLoop\' -TaskName $taskName -ErrorAction SilentlyContinue
+      return [pscustomobject]@{ status = 'unavailable'; message = 'the review run timed out'; gate = $null; gatePath = $null }
+    }
+  } finally {
+    Unregister-ScheduledTask -TaskPath '\TivanoDevLoop\' -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+  }
+
+  return (Read-ReviewOutput -TargetPr $Pr -Sha $Sha -OutLog $outLog)
+}
+
+function New-GateRunDir {
+  param([string]$GateWorkRoot, [int]$TargetPr)
+  $stamp = [DateTime]::Now.ToString('yyyyMMddTHHmmss')
+  $candidate = Join-Path $GateWorkRoot ('autopilot\gate\pr-' + $TargetPr + '-' + $stamp)
+  if (Test-Path -LiteralPath $candidate) {
+    $candidate = $candidate + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 4)
+  }
+  [IO.Directory]::CreateDirectory($candidate) | Out-Null
+  return $candidate
+}
+
+function Find-ReusableGateDir {
+  param([string]$GateParent, [int]$TargetPr, [string]$Sha)
+  if ([string]::IsNullOrWhiteSpace($GateParent) -or -not (Test-Path -LiteralPath $GateParent -PathType Container)) {
+    return $null
+  }
+  if ($TargetPr -le 0 -or [string]::IsNullOrWhiteSpace($Sha)) {
+    return $null
+  }
+  $prefix = 'pr-' + $TargetPr + '-'
+  $dirs = @(Get-ChildItem -LiteralPath $GateParent -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+  if ($dirs.Count -eq 0) { return $null }
+
+  $orderedDirs = @($dirs | Sort-Object `
+    @{ Expression = { $_.CreationTimeUtc }; Descending = $true }, `
+    @{ Expression = { $_.Name }; Descending = $true })
+  $nowUtc = [DateTime]::UtcNow
+
+  foreach ($dir in $orderedDirs) {
+    if (($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+    $dirPath = $dir.FullName
+    if (Test-Path -LiteralPath (Join-Path $dirPath 'summary.json')) { continue }
+
+    $donePath = Join-Path $dirPath 'review-g0.done'
+    if (-not (Test-Path -LiteralPath $donePath -PathType Leaf)) { continue }
+    if (Test-Path -LiteralPath (Join-Path $dirPath 'reuse.claim')) { continue }
+    $doneItem = Get-Item -LiteralPath $donePath -ErrorAction SilentlyContinue
+    if ($null -eq $doneItem) { continue }
+    if (($nowUtc - $doneItem.LastWriteTimeUtc).TotalHours -ge 24) { continue }
+
+    $outLogPath = Join-Path $dirPath 'review-g0.out.log'
+    if (-not (Test-Path -LiteralPath $outLogPath -PathType Leaf)) { continue }
+
+    $tail = Get-Tail $outLogPath 1
+    if ([string]::IsNullOrWhiteSpace($tail)) { continue }
+    $parsed = $null
+    try { $parsed = $tail | ConvertFrom-Json } catch { continue }
+    if ($null -eq $parsed -or $parsed -isnot [pscustomobject]) { continue }
+
+    $okVal = Get-JsonProp $parsed 'ok'
+    if ($okVal -isnot [bool] -or -not $okVal) { continue }
+
+    $reviewedRaw = Get-JsonProp $parsed 'reviewed'
+    if ($null -eq $reviewedRaw) { continue }
+    $reviewedItems = @($reviewedRaw | Where-Object { $null -ne $_ })
+    $matchedEntry = $false
+    foreach ($entry in $reviewedItems) {
+      if ($entry -isnot [pscustomobject]) { continue }
+      $entryPrRaw = Get-JsonProp $entry 'pr'
+      $entryPrNum = 0
+      if ($null -eq $entryPrRaw -or -not [int]::TryParse([string]$entryPrRaw, [ref]$entryPrNum)) { continue }
+      if ($entryPrNum -ne $TargetPr) { continue }
+      $entrySha = [string](Get-JsonProp $entry 'sha')
+      if (-not [string]::IsNullOrWhiteSpace($entrySha) -and $entrySha.Equals($Sha, [StringComparison]::OrdinalIgnoreCase)) {
+        $matchedEntry = $true
+        break
+      }
+    }
+    if (-not $matchedEntry) { continue }
+
+    $reviewObj = Read-ReviewOutput -TargetPr $TargetPr -Sha $Sha -OutLog $outLogPath
+    if ($null -eq $reviewObj -or $reviewObj.status -ne 'ok') { continue }
+
+    # The run that owns this directory may still be alive (e.g. waiting on its GLM review): never share it.
+    $otherGate = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'Invoke-AutopilotGate\.ps1' -and [string]$_.CommandLine -match ('-PrNumber\s+' + $TargetPr + '(\s|$)') })
+    if ($otherGate.Count -gt 0) { continue }
+    # Claim it exclusively so two concurrent gate runs cannot both reuse it.
+    try {
+      $claimStream = [IO.File]::Open((Join-Path $dirPath 'reuse.claim'), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+      $claimStream.Dispose()
+    } catch {
+      continue
+    }
+
+    return [pscustomobject]@{
+      runDir = $dirPath
+      dirName = $dir.Name
+      review = $reviewObj
+    }
+  }
+  return $null
 }
 
 function Invoke-Review {
@@ -1451,6 +1563,39 @@ function Start-GlmSecondReview {
   }
 }
 
+function Read-GlmReviewOutput {
+  param([string]$OutLog, [string]$ErrLog, [string]$Sha)
+  $tail = Get-Tail $OutLog 1
+  if ([string]::IsNullOrWhiteSpace($tail)) {
+    $errTail = ConvertTo-SingleLine ([string](Get-Tail $ErrLog 5)) 200
+    $msg = 'GLM-5.4 produced no summary'
+    if ($errTail) { $msg = 'GLM-5.4 produced no summary: ' + $errTail }
+    return [pscustomobject]@{ status = 'unavailable'; model = 'GLM-5.4'; fallbackReason = ''; verdict = ''; blocking = @(); runDir = ''; message = $msg }
+  }
+  $glmData = $null
+  try { $glmData = $tail | ConvertFrom-Json } catch { }
+  if ($glmData -isnot [pscustomobject]) {
+    return [pscustomobject]@{ status = 'unavailable'; model = 'GLM-5.4'; fallbackReason = ''; verdict = ''; blocking = @(); runDir = ''; message = 'GLM-5.4 summary was not valid JSON' }
+  }
+  $glmModel = [string](Get-JsonProp $glmData 'model')
+  if ([string]::IsNullOrWhiteSpace($glmModel)) { $glmModel = 'GLM-5.4' }
+  $glmFallbackReason = [string](Get-JsonProp $glmData 'fallbackReason')
+  $glmRunDir = [string](Get-JsonProp $glmData 'runDir')
+  $glmHead = [string](Get-JsonProp $glmData 'headSha')
+  if ($glmHead -and -not $glmHead.Equals($Sha, [StringComparison]::OrdinalIgnoreCase)) {
+    return [pscustomobject]@{ status = 'unavailable'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = ''; blocking = @(); runDir = $glmRunDir; message = ('PR head moved before ' + $glmModel + ' review completed') }
+  }
+  $glmStatus = [string](Get-JsonProp $glmData 'status')
+  if ($glmStatus -ne 'ok') {
+    $msg = [string](Get-JsonProp $glmData 'message')
+    if ([string]::IsNullOrWhiteSpace($msg)) { $msg = $glmModel + ' review unavailable' }
+    return [pscustomobject]@{ status = 'unavailable'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = ''; blocking = @(); runDir = $glmRunDir; message = $msg }
+  }
+  $glmVerdict = [string](Get-JsonProp $glmData 'verdict')
+  $glmBlocking = @(ConvertTo-StringList (Get-JsonProp $glmData 'blocking'))
+  return [pscustomobject]@{ status = 'ok'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = $glmVerdict; blocking = $glmBlocking; runDir = $glmRunDir; message = '' }
+}
+
 function Wait-GlmSecondReview {
   param($Handle)
   if ($null -eq $Handle) {
@@ -1483,35 +1628,7 @@ function Wait-GlmSecondReview {
     try { $process.Dispose() } catch { }
   }
 
-  $tail = Get-Tail $glmOutLog 1
-  if ([string]::IsNullOrWhiteSpace($tail)) {
-    $errTail = ConvertTo-SingleLine ([string](Get-Tail $glmErrLog 5)) 200
-    $msg = 'GLM-5.4 produced no summary'
-    if ($errTail) { $msg = 'GLM-5.4 produced no summary: ' + $errTail }
-    return [pscustomobject]@{ status = 'unavailable'; model = 'GLM-5.4'; fallbackReason = ''; verdict = ''; blocking = @(); runDir = ''; message = $msg }
-  }
-  $glmData = $null
-  try { $glmData = $tail | ConvertFrom-Json } catch { }
-  if ($glmData -isnot [pscustomobject]) {
-    return [pscustomobject]@{ status = 'unavailable'; model = 'GLM-5.4'; fallbackReason = ''; verdict = ''; blocking = @(); runDir = ''; message = 'GLM-5.4 summary was not valid JSON' }
-  }
-  $glmModel = [string](Get-JsonProp $glmData 'model')
-  if ([string]::IsNullOrWhiteSpace($glmModel)) { $glmModel = 'GLM-5.4' }
-  $glmFallbackReason = [string](Get-JsonProp $glmData 'fallbackReason')
-  $glmRunDir = [string](Get-JsonProp $glmData 'runDir')
-  $glmHead = [string](Get-JsonProp $glmData 'headSha')
-  if ($glmHead -and $glmHead -ne $sha) {
-    return [pscustomobject]@{ status = 'unavailable'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = ''; blocking = @(); runDir = $glmRunDir; message = ('PR head moved before ' + $glmModel + ' review completed') }
-  }
-  $glmStatus = [string](Get-JsonProp $glmData 'status')
-  if ($glmStatus -ne 'ok') {
-    $msg = [string](Get-JsonProp $glmData 'message')
-    if ([string]::IsNullOrWhiteSpace($msg)) { $msg = $glmModel + ' review unavailable' }
-    return [pscustomobject]@{ status = 'unavailable'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = ''; blocking = @(); runDir = $glmRunDir; message = $msg }
-  }
-  $glmVerdict = [string](Get-JsonProp $glmData 'verdict')
-  $glmBlocking = @(ConvertTo-StringList (Get-JsonProp $glmData 'blocking'))
-  return [pscustomobject]@{ status = 'ok'; model = $glmModel; fallbackReason = $glmFallbackReason; verdict = $glmVerdict; blocking = $glmBlocking; runDir = $glmRunDir; message = '' }
+  return (Read-GlmReviewOutput -OutLog $glmOutLog -ErrLog $glmErrLog -Sha $sha)
 }
 
 function Invoke-GlmSecondReview {
@@ -1549,15 +1666,6 @@ try {
   Assert-CmdSafePath '-Root' $WorkRoot
   [IO.Directory]::CreateDirectory($WorkRoot) | Out-Null
   $script:WorkRoot = $WorkRoot
-
-  $stamp = [DateTime]::Now.ToString('yyyyMMddTHHmmss')
-  $runDirCandidate = Join-Path $WorkRoot ('autopilot\gate\pr-' + $PrNumber + '-' + $stamp)
-  if (Test-Path -LiteralPath $runDirCandidate) {
-    $runDirCandidate = $runDirCandidate + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 4)
-  }
-  $script:RunDir = $runDirCandidate
-  [IO.Directory]::CreateDirectory($script:RunDir) | Out-Null
-  $script:LogPath = Join-Path $script:RunDir 'gate.log'
 
   $script:ReviewRootPath = Get-AcceptancePath $ReviewRoot
   Assert-CmdSafePath '-ReviewRoot' $script:ReviewRootPath
@@ -1610,15 +1718,21 @@ try {
 
   $info = Get-PrInfo $PrNumber
   if (-not $info -or [string]::IsNullOrWhiteSpace($info.headSha)) {
+    $script:RunDir = New-GateRunDir -GateWorkRoot $WorkRoot -TargetPr $PrNumber
+    $script:LogPath = Join-Path $script:RunDir 'gate.log'
     $null = $failuresOut.Add('cannot read PR #' + $PrNumber)
     Write-Log ('cannot read PR #' + $PrNumber)
   } elseif ($info.state -ne 'OPEN') {
+    $script:RunDir = New-GateRunDir -GateWorkRoot $WorkRoot -TargetPr $PrNumber
+    $script:LogPath = Join-Path $script:RunDir 'gate.log'
     $headShaOut = $info.headSha
     $msg = 'PR #' + $PrNumber + ' is not open (state ' + $info.state + ')'
     $null = $failuresOut.Add($msg)
     Write-Log $msg
   } elseif ($null -ne ($staleMsg = Get-BranchStaleness $info)) {
     # Checks and reviews of an out-of-date head fail for reasons unrelated to the PR and cost a full gate run.
+    $script:RunDir = New-GateRunDir -GateWorkRoot $WorkRoot -TargetPr $PrNumber
+    $script:LogPath = Join-Path $script:RunDir 'gate.log'
     $headShaOut = $info.headSha
     $verdictOut = 'fail'
     $exitCode = 1
@@ -1629,19 +1743,46 @@ try {
     $review = $null
     $glmHandle = $null
     $glmResult = $null
+    $gateParent = Join-Path $WorkRoot 'autopilot\gate'
+    $reused = Find-ReusableGateDir -GateParent $gateParent -TargetPr $PrNumber -Sha $headShaOut
+    if ($null -ne $reused) {
+      $script:RunDir = $reused.runDir
+      $script:LogPath = Join-Path $script:RunDir 'gate.log'
+      $review = $reused.review
+      Write-Log ('reusing finished review from ' + $reused.dirName)
+    } else {
+      $script:RunDir = New-GateRunDir -GateWorkRoot $WorkRoot -TargetPr $PrNumber
+      $script:LogPath = Join-Path $script:RunDir 'gate.log'
+    }
     try {
-      for ($lockTry = 0; $lockTry -le 10; $lockTry++) {
-        $tag = 'g0'
-        if ($lockTry -gt 0) { $tag = 'g' + $lockTry }
-        $reviewHandle = Start-ReviewTask -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir -NoPost $false -Tag $tag
-        if ($lockTry -eq 0 -and -not $SkipGlm) {
-          $glmHandle = Start-GlmSecondReview -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir
+      if ($null -ne $reused) {
+        if (-not $SkipGlm) {
+          $existingGlmOutLog = Join-Path $script:RunDir 'glm-review.out.log'
+          $existingGlmErrLog = Join-Path $script:RunDir 'glm-review.err.log'
+          if (Test-Path -LiteralPath $existingGlmOutLog -PathType Leaf) {
+            $candidateGlm = Read-GlmReviewOutput -OutLog $existingGlmOutLog -ErrLog $existingGlmErrLog -Sha $headShaOut
+            if ($null -ne $candidateGlm -and $candidateGlm.status -eq 'ok') {
+              $glmResult = $candidateGlm
+            }
+          }
+          if ($null -eq $glmResult) {
+            $glmHandle = Start-GlmSecondReview -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir
+          }
         }
-        $review = Wait-ReviewTask -Handle $reviewHandle
-        if ($review.status -ne 'busy') { break }
-        if ($lockTry -lt 10) {
-          Write-Log ('reviewer lock busy; waiting 60s before retry ' + ($lockTry + 1) + '/10')
-          Start-Sleep -Seconds 60
+      } else {
+        for ($lockTry = 0; $lockTry -le 10; $lockTry++) {
+          $tag = 'g0'
+          if ($lockTry -gt 0) { $tag = 'g' + $lockTry }
+          $reviewHandle = Start-ReviewTask -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir -NoPost $false -Tag $tag
+          if ($lockTry -eq 0 -and -not $SkipGlm) {
+            $glmHandle = Start-GlmSecondReview -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir
+          }
+          $review = Wait-ReviewTask -Handle $reviewHandle
+          if ($review.status -ne 'busy') { break }
+          if ($lockTry -lt 10) {
+            Write-Log ('reviewer lock busy; waiting 60s before retry ' + ($lockTry + 1) + '/10')
+            Start-Sleep -Seconds 60
+          }
         }
       }
       if ($null -ne $glmHandle) {

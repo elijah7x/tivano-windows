@@ -1,6 +1,6 @@
 # Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-23.
 # Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-# Usage: .\Register-HydrogenTask.ps1 [-ScriptDir <synced dev-loop dir>] [-LaneRoot <dir>] [-Lanes h1,h2,h3] [-GateRoot <dir>] [-ReferenceRoot <dir>] [-Repo <owner/name>] [-Model <id>] [-Label <label>] [-IntervalMinutes 15] [-MaxOpenPrs 2] [-DailyMergeCap 150] [-PrintTimeoutMinutes 150] [-HardKillMinutes 170] [-CooldownHours 6] [-AgyPath <exe>] [-Unregister]
+# Usage: .\Register-HydrogenTask.ps1 [-ScriptDir <synced dev-loop dir>] [-LaneRoot <dir>] [-Lanes h1,h2,h3] [-GateRoot <dir>] [-ReferenceRoot <dir>] [-Repo <owner/name>] [-Model <id>] [-Label <label>] [-IntervalMinutes 15] [-MaxOpenPrs 2] [-DailyMergeCap 150] [-PrintTimeoutMinutes 240] [-HardKillMinutes 260] [-CooldownHours 6] [-AgyPath <exe>] [-Unregister]
 # Registers or removes the scheduled tasks \TivanoDevLoop\hydrogen-<lane> under the current user with an Interactive principal.
 
 param(
@@ -16,8 +16,8 @@ param(
   [ValidateRange(5, 240)][int]$ExecutionLimitMinutes = 30,
   [ValidateRange(1, 10)][int]$MaxOpenPrs = 2,
   [ValidateRange(1, 500)][int]$DailyMergeCap = 150,
-  [ValidateRange(5, 480)][int]$PrintTimeoutMinutes = 150,
-  [ValidateRange(10, 600)][int]$HardKillMinutes = 170,
+  [ValidateRange(5, 480)][int]$PrintTimeoutMinutes = 240,
+  [ValidateRange(10, 600)][int]$HardKillMinutes = 260,
   [ValidateRange(1, 48)][int]$CooldownHours = 6,
   [string]$AgyPath = '',
   [switch]$Unregister
