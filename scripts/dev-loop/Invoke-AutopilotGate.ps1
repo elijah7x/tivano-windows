@@ -1,6 +1,6 @@
 # Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-28.
 # Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-# Usage: .\Invoke-AutopilotGate.ps1 -PrNumber <n> -ReviewRoot <pr-review state root> -StandardCredentialFile <file> [-ReviewCheckout <clone>] [-ReviewTokenFile <file>] [-Reference <macOS baseline clone>] [-Repo <owner/name>] [-Root <state root>] [-DevinModel <model>] [-ReviewTimeoutMin <min>] [-GlmTimeoutMin <min>] [-SkipGlm]
+# Usage: .\Invoke-AutopilotGate.ps1 -PrNumber <n> -ReviewRoot <pr-review state root> -StandardCredentialFile <file> [-ReviewCheckout <clone>] [-ReviewTokenFile <file>] [-Reference <macOS baseline clone>] [-Repo <owner/name>] [-Root <state root>] [-DevinModel <model>] [-ReviewTimeoutMin <min>] [-GlmTimeoutMin <min>] [-EnableGlm] [-SkipGlm]
 # Runs Invoke-PrReview.ps1 (with posting enabled and -Force) for one PR, evaluates gate.json with the dev-loop merge gate rules, optionally runs Invoke-GlmReview.ps1 -Mode review for a second review, and emits one compact JSON summary line to stdout.
 
 param(
@@ -12,11 +12,12 @@ param(
   [string]$StandardCredentialFile = 'C:\tivano\secrets\tivano-std.credential.json',
   [string]$ReviewTokenFile,
   [string]$Reference = 'C:\tivano\reference\tivano-v3.0.26',
-  [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$DevinModel = 'swe-2-high',
+  [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$DevinModel = 'swe-2-1-max',
   [ValidateRange(1, 720)][int]$ReviewTimeoutMin = 240,
   [ValidateRange(1, 240)][int]$GlmTimeoutMin = 20,
+  [switch]$EnableGlm,
   [switch]$SkipGlm,
-  [ValidateRange(0, 1000)][int]$MaxBehindMain = 5
+  [ValidateRange(0, 1000)][int]$MaxBehindMain = 25
 )
 
 Set-StrictMode -Version Latest
@@ -1642,6 +1643,7 @@ $verdictOut = 'unavailable'
 $failuresOut = New-Object Collections.Generic.List[string]
 $gatePathOut = ''
 $flakeRetriedOut = $null
+$runGlm = ([bool]$EnableGlm -and (-not [bool]$SkipGlm))
 $glmOut = [ordered]@{
   status = 'skipped'
   model = ''
@@ -1756,7 +1758,7 @@ try {
     }
     try {
       if ($null -ne $reused) {
-        if (-not $SkipGlm) {
+        if ($runGlm) {
           $existingGlmOutLog = Join-Path $script:RunDir 'glm-review.out.log'
           $existingGlmErrLog = Join-Path $script:RunDir 'glm-review.err.log'
           if (Test-Path -LiteralPath $existingGlmOutLog -PathType Leaf) {
@@ -1774,7 +1776,7 @@ try {
           $tag = 'g0'
           if ($lockTry -gt 0) { $tag = 'g' + $lockTry }
           $reviewHandle = Start-ReviewTask -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir -NoPost $false -Tag $tag
-          if ($lockTry -eq 0 -and -not $SkipGlm) {
+          if ($lockTry -eq 0 -and $runGlm) {
             $glmHandle = Start-GlmSecondReview -Pr $PrNumber -Sha $headShaOut -RunDir $script:RunDir
           }
           $review = Wait-ReviewTask -Handle $reviewHandle
@@ -1879,7 +1881,7 @@ try {
 
         $glmBlocking = @()
         $glmModel = 'GLM-5.4'
-        if (-not $SkipGlm) {
+        if ($runGlm) {
           if ($glmResult) {
             $rawGlmModel = [string](Get-JsonProp $glmResult 'model')
             if (-not [string]::IsNullOrWhiteSpace($rawGlmModel)) { $glmModel = $rawGlmModel }

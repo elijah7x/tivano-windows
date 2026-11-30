@@ -1433,14 +1433,20 @@ function Sweep-ClaimLocks {
     if ($lock.issue -gt 0) { $lockIssue = [int]$lock.issue }
     $ownerLane = [string]$lock.laneId
 
-    if ($ownerLane.Equals('cloud', [StringComparison]::OrdinalIgnoreCase)) {
-      $cloudLastActiveDt = Parse-UtcTimestamp $lock.lastActiveUtc
-      if ($null -eq $cloudLastActiveDt) { $cloudLastActiveDt = Parse-UtcTimestamp $lock.claimedAtUtc }
-      if ($null -eq $cloudLastActiveDt) { $cloudLastActiveDt = $file.LastWriteTimeUtc }
-      $cloudAgeHours = ([DateTime]::UtcNow - $cloudLastActiveDt).TotalHours
-      if ($cloudAgeHours -le 4.0) { continue }
+    if ($ownerLane.Equals('cloud', [StringComparison]::OrdinalIgnoreCase) -or
+        $ownerLane.Equals('devin', [StringComparison]::OrdinalIgnoreCase)) {
+      $extLastActiveDt = Parse-UtcTimestamp $lock.lastActiveUtc
+      if ($null -eq $extLastActiveDt) { $extLastActiveDt = Parse-UtcTimestamp $lock.claimedAtUtc }
+      if ($null -eq $extLastActiveDt) { $extLastActiveDt = $file.LastWriteTimeUtc }
+      $extAgeHours = ([DateTime]::UtcNow - $extLastActiveDt).TotalHours
+      $extLive = $false
+      if ([int]$lock.workerPid -gt 0) {
+        $extProc = Get-Process -Id ([int]$lock.workerPid) -ErrorAction SilentlyContinue
+        if ($null -ne $extProc) { $extLive = $true }
+      }
+      if ($extLive -or $extAgeHours -le 4.0) { continue }
       if (Remove-LockIfUnchanged -Path $file.FullName -ExpectedLaneId $ownerLane -ExpectedClaimedAt $lock.claimedAtUtc -ExpectedLastActive $lock.lastActiveUtc) {
-        Write-Log ('swept stale cloud claim lock for issue #' + $lockIssue + ' (lastActive ' + [Math]::Round($cloudAgeHours, 1) + 'h ago)')
+        Write-Log ('swept stale ' + $ownerLane + ' claim lock for issue #' + $lockIssue + ' (lastActive ' + [Math]::Round($extAgeHours, 1) + 'h ago)')
       }
       continue
     }

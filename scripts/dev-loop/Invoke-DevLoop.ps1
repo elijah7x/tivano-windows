@@ -12,7 +12,7 @@ param(
   [string]$StandardCredentialFile,
   [string]$ReviewTokenFile,
   [string]$Reference,
-  [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$DevinModel = 'swe-2-high',
+  [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$DevinModel = 'swe-2-1-max',
   [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Label = 'nyx-auto',
   [ValidateRange(1, 200)][int]$MaxIssuesPerRun = 50,
   [ValidateRange(1, 200)][int]$MaxMergesPerDay = 150,
