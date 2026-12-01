@@ -3258,6 +3258,9 @@ export class Engine {
       | Record<string, import("../shared/modelList").ModelPreference>
       | undefined;
     hideOutdatedModels?: boolean | undefined;
+    hiddenProviders?: string[] | undefined;
+    checksCLIUpdates?: boolean | undefined;
+    showsProviderBinaryPaths?: boolean | undefined;
     mcpServers?: import("../shared/mcp").McpServerConfig[] | undefined;
     backdropOpacity?: number | undefined;
     helperPanelSize?: { width: number; height: number } | undefined;
@@ -3475,6 +3478,14 @@ export class Engine {
       }
       if (patch.hideOutdatedModels !== undefined)
         d.settings.hideOutdatedModels = patch.hideOutdatedModels;
+      if (patch.hiddenProviders !== undefined) {
+        if (patch.hiddenProviders.length === 0) delete d.settings.hiddenProviders;
+        else d.settings.hiddenProviders = [...new Set(patch.hiddenProviders)];
+      }
+      if (patch.checksCLIUpdates !== undefined)
+        d.settings.checksCLIUpdates = patch.checksCLIUpdates;
+      if (patch.showsProviderBinaryPaths !== undefined)
+        d.settings.showsProviderBinaryPaths = patch.showsProviderBinaryPaths;
       // F18: whole-array write; empty clears (frozen absent = none).
       if (patch.mcpServers !== undefined) {
         if (patch.mcpServers.length === 0) delete d.settings.mcpServers;

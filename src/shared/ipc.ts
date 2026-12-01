@@ -600,6 +600,10 @@ export const requestValidators = {
     modelSections: vOptional(vArray(vModelSection, 60)),
     // P1-25: frozen hidesOutdatedModels (default ON — absent = on).
     hideOutdatedModels: vOptional(vBoolean),
+    // P2-39: Settings > Providers visibility + default-off card switches.
+    hiddenProviders: vOptional(vArray(vNonEmptyString(80), 40)),
+    checksCLIUpdates: vOptional(vBoolean),
+    showsProviderBinaryPaths: vOptional(vBoolean),
     collapsedModelSections: vOptional(vArray(vNonEmptyString(40), 60)),
     modelPreferences: vOptional(vModelPreferences),
     // F18: local MCP server registry (stdio slice only).
