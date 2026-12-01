@@ -1413,6 +1413,7 @@ function Stop-StrayApps {
   $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
   if ($allProcs.Count -eq 0) { return }
   $protectedIds = Get-ProtectedProcessIds $allProcs
+  $nowLocal = [DateTime]::Now
   foreach ($rawName in $strayNames) {
     if ([string]::IsNullOrWhiteSpace([string]$rawName)) { continue }
     $baseName = ([string]$rawName).Trim()
@@ -1432,14 +1433,43 @@ function Stop-StrayApps {
     if ($sameNamePids.Count -eq 0) { continue }
 
     $roots = @($allProcs | Where-Object {
-      [string]$_.Name -ieq $exeName -and
-      [string]$_.CommandLine -notmatch '--type=' -and
-      [string]$_.CommandLine -notmatch '(?i)zcode\.cjs' -and
-      -not $sameNamePids.Contains([int]$_.ParentProcessId) -and
-      (
-        ($baseName -ieq 'ZCode' -and [string]$_.CommandLine -match '(?i)--updated') -or
-        ($baseName -ieq 'msedge' -and [string]$_.CommandLine -match '(?i)--no-startup-window')
+      $cmd = [string]$_.CommandLine
+      $isRoot = (
+        [string]$_.Name -ieq $exeName -and
+        $cmd -notmatch '--type=' -and
+        $cmd -notmatch '(?i)zcode\.cjs' -and
+        -not $sameNamePids.Contains([int]$_.ParentProcessId)
       )
+      if (-not $isRoot) {
+        $false
+      } elseif ($baseName -ieq 'ZCode') {
+        $cmd -match '(?i)--updated'
+      } elseif ($baseName -ieq 'msedge') {
+        if ($cmd -match '(?i)--no-startup-window') {
+          $true
+        } else {
+          $createdProp = $_.PSObject.Properties['CreationDate']
+          $created = if ($null -ne $createdProp) { $createdProp.Value } else { $null }
+          $createdDt = $null
+          if ($created -is [DateTime]) {
+            $createdDt = [DateTime]$created
+          } elseif ($null -ne $created -and -not [string]::IsNullOrWhiteSpace([string]$created)) {
+            try {
+              $createdDt = [Management.ManagementDateTimeConverter]::ToDateTime([string]$created)
+            } catch {
+              $createdDt = $null
+            }
+          }
+          if ($null -ne $createdDt) {
+            if ($createdDt.Kind -eq [DateTimeKind]::Utc) { $createdDt = $createdDt.ToLocalTime() }
+            (($nowLocal - $createdDt).TotalMinutes -ge [double]$OrphanMinutes)
+          } else {
+            $false
+          }
+        }
+      } else {
+        $false
+      }
     })
     foreach ($root in $roots) {
       $rootId = [int]$root.ProcessId
@@ -1466,12 +1496,56 @@ function Stop-StrayApps {
         if ($null -ne $cp.WorkingSetSize) { $wsBytes += [double]$cp.WorkingSetSize }
       }
       if ($protected) { continue }
+      if ($baseName -ieq 'msedge' -and [string]$root.CommandLine -notmatch '(?i)--no-startup-window') {
+        $hasVisibleWindow = $false
+        try {
+          $treePidList = [int[]]@($treeIds)
+          foreach ($lp in @(Get-Process -Id $treePidList -ErrorAction SilentlyContinue)) {
+            if ($null -eq $lp) { continue }
+            $h = $lp.MainWindowHandle
+            if ($null -ne $h) {
+              $hVal = if ($h -is [IntPtr]) { $h.ToInt64() } else { [int64]$h }
+              if ($hVal -ne 0) {
+                $hasVisibleWindow = $true
+                break
+              }
+            }
+          }
+        } catch {
+          $hasVisibleWindow = $true
+        }
+        if ($hasVisibleWindow) { continue }
+      }
       $mb = [int][Math]::Round($wsBytes / 1048576.0)
       $null = & taskkill.exe /T /F /PID $rootId 2>&1
       if ($LASTEXITCODE -eq 0) {
         Write-Log ('stray app closed: ' + $baseName + ' (' + $mb + ' MB)')
       }
     }
+  }
+}
+
+function Invoke-StrayAppCleanupIfIdle {
+  $userIdleSec = $null
+  try {
+    Initialize-GuiTypes
+    $userIdleSec = [DevLoopWindows]::GetUserIdleSeconds()
+  } catch {
+    return
+  }
+  if ($null -eq $userIdleSec -or $userIdleSec -lt 600) { return }
+  try {
+    Stop-StrayApps
+  } catch {
+    $strayErr = Protect-PublicText ([string]$_.Exception.Message)
+    $strayErr = [regex]::Replace($strayErr, '(?i)[A-Za-z]:\\Users\\[^\\\s''"]+', '<user-path>')
+    if (-not [string]::IsNullOrWhiteSpace($env:USERNAME)) {
+      $strayErr = [regex]::Replace($strayErr, [regex]::Escape($env:USERNAME), '<user>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:COMPUTERNAME)) {
+      $strayErr = [regex]::Replace($strayErr, [regex]::Escape($env:COMPUTERNAME), '<host>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+    Write-Log ('stray-app cleanup error: ' + (ConvertTo-SingleLine $strayErr 160))
   }
 }
 
@@ -5236,6 +5310,10 @@ function Invoke-WatchTick {
   if (-not (Test-Path -LiteralPath $script:WorkspacePath -PathType Container)) { throw '-Workspace does not exist.' }
   if (-not $script:GhPath) { throw 'GitHub CLI (gh) was not found on PATH.' }
 
+  if (-not (Test-Stop)) {
+    Invoke-StrayAppCleanupIfIdle
+  }
+
   if ($DevinMode -eq 'cli') {
     Save-WatchdogState $watchdog
     Invoke-CliTick
@@ -5275,22 +5353,6 @@ function Invoke-WatchTick {
     return
   }
   if (Test-Stop) { return }
-
-  if ($userIdleSec -ge 600) {
-    try {
-      Stop-StrayApps
-    } catch {
-      $strayErr = Protect-PublicText ([string]$_.Exception.Message)
-      $strayErr = [regex]::Replace($strayErr, '(?i)[A-Za-z]:\\Users\\[^\\\s''"]+', '<user-path>')
-      if (-not [string]::IsNullOrWhiteSpace($env:USERNAME)) {
-        $strayErr = [regex]::Replace($strayErr, [regex]::Escape($env:USERNAME), '<user>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-      }
-      if (-not [string]::IsNullOrWhiteSpace($env:COMPUTERNAME)) {
-        $strayErr = [regex]::Replace($strayErr, [regex]::Escape($env:COMPUTERNAME), '<host>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-      }
-      Write-Log ('stray-app cleanup error: ' + (ConvertTo-SingleLine $strayErr 160))
-    }
-  }
 
   if ([int]$watchdog['hungStreak'] -ge 2) {
     $busyHang = @(Get-BusyAutopilotProcesses)
