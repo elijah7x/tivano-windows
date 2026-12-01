@@ -191,6 +191,25 @@ describe("EphemeralAgentRunner", () => {
     expect(await new EphemeralAgentRunner(f.engine, () => null).models()).toEqual({ version: 1, models: [] });
   });
 
+  it("uses the agent catalog fallback when the engine catalog is unavailable", async () => {
+    const f = fakeAdapter(() => {});
+    let fallbackCalls = 0;
+    f.adapter.agentModelCatalog = async () => {
+      fallbackCalls++;
+      return [{ id: "gpt-c", name: "Model C", efforts: [], isDefault: true }];
+    };
+    const unavailableEngine = {
+      providerDescriptor: f.adapter.descriptor,
+      codexModels: async () => ({ state: "unavailable" as const, reason: "ready-session model/list failed" }),
+    } as never;
+    const listed = await new EphemeralAgentRunner(unavailableEngine, () => f.adapter).models();
+    expect(fallbackCalls).toBe(1);
+    expect(listed).toEqual({
+      version: 1,
+      models: [{ id: "codex/gpt-c", label: "Model C", providerName: "Codex", isDefault: true }],
+    });
+  });
+
   it("refuses concurrent --session --model runs with session_busy across async catalog awaits", async () => {
     let release: (() => void) | undefined;
     let autoDone = true;
@@ -541,7 +560,7 @@ describe("tivano agent CLI over the agent endpoint", () => {
 });
 
 describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
-  const mkCodexEngine = (maxSessions = 8) => {
+  const mkCodexEngine = (maxSessions = 8, fixtureEnv: Record<string, string> = {}) => {
     const root = fresh();
     const home = fresh();
     const store = new Store(root);
@@ -555,7 +574,7 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
         codexHome: home,
         codexHomeId: home,
         args: ["app-server"],
-        env: { CODEX_HOME: home },
+        env: { CODEX_HOME: home, ...fixtureEnv },
         treeCapability: { supported: false, platform: process.platform, reason: "test" },
       },
       limits: { maxSessions },
@@ -635,6 +654,32 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
       expect(ev2[0]).toEqual({ type: "session", session });
       expect(ev2.at(-1)).toEqual({ type: "done" });
       expect(engine.snapshot().threads.length).toBe(0);
+    } finally {
+      await codex.dispose();
+    }
+  }, 20_000);
+
+  it("shares teardown when the runner closes during an active Codex turn", async () => {
+    const { engine, codex } = mkCodexEngine(8, { TIVANO_CODEX_FIXTURE_INTERRUPT_DELAY_MS: "150" });
+    try {
+      const ws = fresh();
+      const runner = new EphemeralAgentRunner(engine, () => codex);
+      const events: AgentEvent[] = [];
+      const ac = new AbortController();
+      const runPromise = runner.run({ cwd: ws, prompt: "sleep" }, (e) => events.push(e), ac.signal);
+      await waitUntil(() => events.some((e) => e.type === "session"), 10_000);
+      const session = (events.find((e) => e.type === "session") as { session: string }).session;
+      const internal = codex as unknown as {
+        sessions: Map<string, { turn: { providerTurnId: string | null } | null }>;
+      };
+      await waitUntil(() => internal.sessions.get(session)?.turn?.providerTurnId != null, 10_000);
+
+      runner.shutdown();
+      ac.abort();
+      const disposed = await codex.dispose();
+      await runPromise;
+      expect(disposed.orphanedPending).toBe(0);
+      expect(disposed.children.every((c) => c.confirmed)).toBe(true);
     } finally {
       await codex.dispose();
     }

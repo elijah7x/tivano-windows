@@ -629,6 +629,7 @@ class CodexSession {
   private finalError: string | null = null;
   dropped = 0;
   private disposed = false;
+  private shutdownPromise: Promise<{ children: ChildCleanupResult[]; orphaned: number }> | null = null;
   /** Physical workspace path — resolved once at construction; a later
    *  turn context carrying a DIFFERENT workspace may not reuse us. */
   readonly workspaceDirectory: string;
@@ -2857,8 +2858,15 @@ class CodexSession {
 
   /** endSession/dispose: no callbacks — the engine owns shutdown marking.
    *  Retains the transport references until real close so retries report
-   *  the same still-living child instead of vanishing it. */
+   *  the same still-living child instead of vanishing it. Concurrent
+   *  endSession + provider dispose share one teardown: a second entry must
+   *  never count the first entry's interrupt request as orphaned user work. */
   async shutdown(): Promise<{ children: ChildCleanupResult[]; orphaned: number }> {
+    if (!this.shutdownPromise) this.shutdownPromise = this.shutdownOnce();
+    return this.shutdownPromise;
+  }
+
+  private async shutdownOnce(): Promise<{ children: ChildCleanupResult[]; orphaned: number }> {
     this.disposed = true;
     this.gen++;
     const rpc = this.rpc;

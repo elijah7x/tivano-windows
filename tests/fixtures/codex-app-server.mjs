@@ -44,6 +44,7 @@ import { join } from "node:path";
 
 const PLATFORM_FAMILY = process.platform === "win32" ? "windows" : "unix";
 const WATCHDOG_MS = Number(process.env.TIVANO_CODEX_FIXTURE_WATCHDOG_MS ?? "120000");
+const INTERRUPT_DELAY_MS = Number(process.env.TIVANO_CODEX_FIXTURE_INTERRUPT_DELAY_MS ?? "0");
 
 // Cross-instance synthetic identity: the fixture keeps ONE FILE PER
 // thread inside the isolated CODEX_HOME — a restarted app gets a NEW
@@ -1032,8 +1033,12 @@ rl.on("line", (line) => {
       break;
     }
     case "turn/interrupt": {
-      respond(id, {});
-      if (activeTurn) completeTurn("interrupted");
+      const answer = () => {
+        respond(id, {});
+        if (activeTurn) completeTurn("interrupted");
+      };
+      if (INTERRUPT_DELAY_MS > 0) setTimeout(answer, INTERRUPT_DELAY_MS);
+      else answer();
       break;
     }
     default:

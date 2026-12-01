@@ -165,7 +165,7 @@ export class EphemeralAgentRunner {
   private async codexCatalog(adapter: ProviderAdapter): Promise<readonly CodexModelOption[] | null> {
     const cat = await this.engine.codexModels();
     if (cat.state === "ready") return cat.models;
-    if (cat.state === "pending" && adapter.agentModelCatalog) {
+    if ((cat.state === "pending" || cat.state === "unavailable") && adapter.agentModelCatalog) {
       return await adapter.agentModelCatalog();
     }
     return null;
