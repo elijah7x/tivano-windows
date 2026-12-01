@@ -363,6 +363,8 @@ const zhHans: Record<string, string> = {
   "Show in Finder": "在 Finder 中显示",
   "Show in File Explorer": "在文件资源管理器中显示",
   "Choose Files…": "选择文件…",
+  "File mention: %@": "文件提及：%@",
+  "Folder mention: %@": "文件夹提及：%@",
   "Turn plan mode on or off": "开启或关闭计划模式",
   "Summarize the conversation to free up context": "总结对话以释放上下文",
   "Finished": "已完成",

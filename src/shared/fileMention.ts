@@ -385,3 +385,533 @@ export function scoreMentionPaths(
   }
   return best.map((b) => b.path);
 }
+
+// ---- P2-44 inline composer file-mention chips -------------------------------
+
+/** Maximum spaces a resolved relative path may contain ("Docs/My Notes.md"). */
+export const MAX_MENTION_PATH_SPACES = 6;
+/** Cap on unique candidates extracted for a single mention:resolve IPC call. */
+export const MAX_MENTION_RESOLVE_CANDIDATES = 64;
+
+export interface FileMentionToken {
+  readonly start: number;
+  readonly end: number;
+  readonly path: string;
+}
+
+export interface FileMentionLabel {
+  readonly name: string;
+  readonly detail: string | null;
+}
+
+export type MentionIconKind = "folder" | "code" | "doc-text" | "doc";
+
+export type MentionSegment =
+  | { readonly kind: "text"; readonly text: string; readonly start: number; readonly end: number }
+  | {
+      readonly kind: "chip";
+      readonly path: string;
+      readonly isDirectory: boolean;
+      readonly start: number;
+      readonly end: number;
+    };
+
+export interface MentionHistoryEntry {
+  readonly text: string;
+  readonly caret: number;
+}
+
+export interface MentionHistoryState {
+  readonly undo: readonly MentionHistoryEntry[];
+  readonly redo: readonly MentionHistoryEntry[];
+}
+
+export const EMPTY_MENTION_HISTORY: MentionHistoryState = { undo: [], redo: [] };
+const MAX_MENTION_HISTORY = 100;
+
+function isWhitespaceChar(ch: string): boolean {
+  return /\s/.test(ch);
+}
+
+/** Validate and normalize a relative mention path candidate. Absolute paths
+ *  (POSIX `/...`, Windows `\...`, drive-letter `C:...`, UNC `\\...`), NUL
+ *  bytes, and `..` traversal segments are rejected and return `null`. */
+export function normalizeMentionCandidate(raw: string): string | null {
+  if (!raw || raw.includes("\0")) return null;
+  if (raw.startsWith("/") || raw.startsWith("\\")) return null;
+  if (/^[A-Za-z]:/.test(raw)) return null;
+  const normalized = raw.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!normalized) return null;
+  const parts = normalized.split("/");
+  for (const part of parts) {
+    if (part === "..") return null;
+  }
+  return normalized;
+}
+
+/** Scan `text` for `@path` tokens that begin at a whitespace boundary and
+ *  resolve through `resolve` (returning `true` for directory, `false` for
+ *  file, or `null` when not a project path). Mirrors upstream FileMentions.tokens:
+ *  single-space path segments up to MAX_MENTION_PATH_SPACES are probed and the
+ *  longest resolving path wins. */
+const TRAILING_MENTION_PUNCT = new Set([",", ";", ":", ")", "]", "}", ">", "!", "?", "."]);
+
+function trimTrailingMentionEnd(text: string, start: number, end: number): number {
+  let trimmed = end;
+  while (trimmed > start && TRAILING_MENTION_PUNCT.has(text[trimmed - 1]!)) {
+    trimmed -= 1;
+  }
+  return trimmed;
+}
+
+export function extractMentionTokens(
+  text: string,
+  resolve: (path: string) => boolean | null,
+): FileMentionToken[] {
+  const results: FileMentionToken[] = [];
+  const len = text.length;
+  let i = 0;
+  let atBoundary = true;
+
+  const tryMatchEnd = (pathStart: number, end: number): number | null => {
+    if (end <= pathStart) return null;
+    if (resolve(text.slice(pathStart, end)) !== null) return end;
+    const trimmed = trimTrailingMentionEnd(text, pathStart, end);
+    if (trimmed > pathStart && trimmed < end && resolve(text.slice(pathStart, trimmed)) !== null) {
+      return trimmed;
+    }
+    return null;
+  };
+
+  while (i < len) {
+    const ch = text[i]!;
+    if (ch === "@" && atBoundary) {
+      const tokenStart = i;
+      const pathStart = i + 1;
+      let cursor = pathStart;
+      while (cursor < len && !isWhitespaceChar(text[cursor]!)) {
+        cursor += 1;
+      }
+      if (cursor > pathStart) {
+        let matchedEnd: number | null = tryMatchEnd(pathStart, cursor);
+        let probe = cursor;
+        for (let spaces = 0; spaces < MAX_MENTION_PATH_SPACES; spaces += 1) {
+          if (probe >= len || text[probe] !== " ") break;
+          let next = probe + 1;
+          if (next >= len || isWhitespaceChar(text[next]!)) break;
+          while (next < len && !isWhitespaceChar(text[next]!)) {
+            next += 1;
+          }
+          const m = tryMatchEnd(pathStart, next);
+          if (m !== null) {
+            matchedEnd = m;
+          }
+          probe = next;
+        }
+        if (matchedEnd !== null) {
+          results.push({
+            start: tokenStart,
+            end: matchedEnd,
+            path: text.slice(pathStart, matchedEnd),
+          });
+          i = matchedEnd;
+          atBoundary = false;
+          continue;
+        }
+      }
+      i = cursor;
+      atBoundary = false;
+      continue;
+    }
+
+    atBoundary = isWhitespaceChar(ch);
+    i += 1;
+  }
+
+  return results;
+}
+
+/** Collect unique candidate relative paths following boundary `@` markers so
+ *  the renderer can batch-resolve them against main's workspace directory. */
+export function collectMentionCandidates(
+  text: string,
+  limit = MAX_MENTION_RESOLVE_CANDIDATES,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (candidate: string): boolean => {
+    if (out.length >= limit) return false;
+    if (normalizeMentionCandidate(candidate) === null) return true;
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      out.push(candidate);
+    }
+    return out.length < limit;
+  };
+  const addSpan = (pathStart: number, end: number): boolean => {
+    if (!add(text.slice(pathStart, end))) return false;
+    const trimmed = trimTrailingMentionEnd(text, pathStart, end);
+    if (trimmed > pathStart && trimmed < end) {
+      if (!add(text.slice(pathStart, trimmed))) return false;
+    }
+    return true;
+  };
+
+  const len = text.length;
+  let i = 0;
+  let atBoundary = true;
+  while (i < len && out.length < limit) {
+    const ch = text[i]!;
+    if (ch === "@" && atBoundary) {
+      const pathStart = i + 1;
+      let cursor = pathStart;
+      while (cursor < len && !isWhitespaceChar(text[cursor]!)) {
+        cursor += 1;
+      }
+      if (cursor > pathStart) {
+        if (!addSpan(pathStart, cursor)) break;
+        let probe = cursor;
+        for (let spaces = 0; spaces < MAX_MENTION_PATH_SPACES; spaces += 1) {
+          if (probe >= len || text[probe] !== " ") break;
+          let next = probe + 1;
+          if (next >= len || isWhitespaceChar(text[next]!)) break;
+          while (next < len && !isWhitespaceChar(text[next]!)) {
+            next += 1;
+          }
+          if (!addSpan(pathStart, next)) break;
+          probe = next;
+        }
+      }
+      i = cursor;
+      atBoundary = false;
+      continue;
+    }
+    atBoundary = isWhitespaceChar(ch);
+    i += 1;
+  }
+  return out;
+}
+
+function splitPathComponents(path: string): { name: string; parents: string[] } {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  if (!trimmed) return { name: path, parents: [] };
+  const parts = trimmed.split(/[\\/]/).filter((p) => p.length > 0);
+  if (parts.length === 0) return { name: trimmed, parents: [] };
+  return { name: parts[parts.length - 1]!, parents: parts.slice(0, -1) };
+}
+
+/** Disambiguate chip labels when multiple mentioned paths share a filename.
+ *  Mirrors upstream FileMentions.labels(for:). */
+export function disambiguateMentionLabels(
+  paths: readonly string[],
+): Record<string, FileMentionLabel> {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const p of paths) {
+    if (!seen.has(p)) {
+      seen.add(p);
+      unique.push(p);
+    }
+  }
+
+  interface Entry {
+    path: string;
+    name: string;
+    parents: string[];
+  }
+
+  const groups = new Map<string, Entry[]>();
+  for (const path of unique) {
+    const { name, parents } = splitPathComponents(path);
+    const list = groups.get(name);
+    if (list) list.push({ path, name, parents });
+    else groups.set(name, [{ path, name, parents }]);
+  }
+
+  const result: Record<string, FileMentionLabel> = {};
+  for (const [name, entries] of groups) {
+    if (entries.length === 1) {
+      result[entries[0]!.path] = { name, detail: null };
+      continue;
+    }
+    const depths: number[] = entries.map((e) => (e.parents.length === 0 ? 0 : 1));
+    while (true) {
+      const buckets = new Map<string, number[]>();
+      for (let idx = 0; idx < entries.length; idx += 1) {
+        const d = depths[idx]!;
+        const key = d === 0 ? "" : entries[idx]!.parents.slice(-d).join("/");
+        const list = buckets.get(key);
+        if (list) list.push(idx);
+        else buckets.set(key, [idx]);
+      }
+      let grew = false;
+      for (const indices of buckets.values()) {
+        if (indices.length <= 1) continue;
+        for (const idx of indices) {
+          if (depths[idx]! < entries[idx]!.parents.length) {
+            depths[idx] = depths[idx]! + 1;
+            grew = true;
+          }
+        }
+      }
+      if (!grew) {
+        for (let idx = 0; idx < entries.length; idx += 1) {
+          const d = depths[idx]!;
+          const detail = d === 0 ? null : entries[idx]!.parents.slice(-d).join("/");
+          result[entries[idx]!.path] = { name, detail };
+        }
+        break;
+      }
+    }
+  }
+
+  return result;
+}
+
+const DOC_TEXT_EXTS = new Set(["md", "markdown", "txt", "rst", "adoc", "log"]);
+const CODE_EXTS = new Set([
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "swift",
+  "rs",
+  "py",
+  "go",
+  "c",
+  "cc",
+  "cpp",
+  "h",
+  "hpp",
+  "cs",
+  "java",
+  "kt",
+  "rb",
+  "php",
+  "sh",
+  "bash",
+  "zsh",
+  "ps1",
+  "css",
+  "scss",
+  "less",
+  "html",
+  "htm",
+  "json",
+  "yaml",
+  "yml",
+  "toml",
+  "xml",
+  "sql",
+]);
+
+/** Choose an icon category for a mention chip. */
+export function mentionIconKind(path: string, isDirectory = false): MentionIconKind {
+  if (isDirectory) return "folder";
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const base = path.slice(slash + 1);
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return "doc";
+  const ext = base.slice(dot + 1).toLowerCase();
+  if (DOC_TEXT_EXTS.has(ext)) return "doc-text";
+  if (CODE_EXTS.has(ext)) return "code";
+  return "doc";
+}
+
+/** Split plain draft `text` into contiguous text and inline chip segments
+ *  using the resolved project path map (`path -> isDirectory`). */
+export function splitMentionSegments(
+  text: string,
+  resolved: ReadonlyMap<string, boolean>,
+): MentionSegment[] {
+  const tokens = extractMentionTokens(text, (p) =>
+    resolved.has(p) ? resolved.get(p)! : null,
+  );
+  if (tokens.length === 0) {
+    return text.length > 0 ? [{ kind: "text", text, start: 0, end: text.length }] : [];
+  }
+  const segments: MentionSegment[] = [];
+  let cursor = 0;
+  for (const tok of tokens) {
+    if (tok.start > cursor) {
+      segments.push({
+        kind: "text",
+        text: text.slice(cursor, tok.start),
+        start: cursor,
+        end: tok.start,
+      });
+    }
+    segments.push({
+      kind: "chip",
+      path: tok.path,
+      isDirectory: resolved.get(tok.path) ?? false,
+      start: tok.start,
+      end: tok.end,
+    });
+    cursor = tok.end;
+  }
+  if (cursor < text.length) {
+    segments.push({
+      kind: "text",
+      text: text.slice(cursor),
+      start: cursor,
+      end: text.length,
+    });
+  }
+  return segments;
+}
+
+/** Serialize segments back into plain text (`@path` for every chip). */
+export function serializeMentionSegments(segments: readonly MentionSegment[]): string {
+  let out = "";
+  for (const seg of segments) {
+    out += seg.kind === "chip" ? `@${seg.path}` : seg.text;
+  }
+  return out;
+}
+
+/** True when a resolved mention chip ends exactly at `caret` so the `@`
+ *  suggestion menu does not reopen for an already-picked chip. */
+export function mentionEndsAt(
+  text: string,
+  caret: number,
+  resolved: ReadonlyMap<string, boolean>,
+): boolean {
+  if (caret <= 0 || resolved.size === 0) return false;
+  const tokens = extractMentionTokens(text, (p) =>
+    resolved.has(p) ? resolved.get(p)! : null,
+  );
+  return tokens.some((tok) => tok.end === caret);
+}
+
+/** Remove a whole mention chip on Backspace when the caret is immediately
+ *  after a chip (or when a selection intersects a chip). Returns `null` when
+ *  ordinary character backspace should proceed. */
+export function applyMentionBackspace(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  resolved: ReadonlyMap<string, boolean>,
+): { text: string; caret: number; removedChip: string } | null {
+  if (resolved.size === 0) return null;
+  const tokens = extractMentionTokens(text, (p) =>
+    resolved.has(p) ? resolved.get(p)! : null,
+  );
+  if (tokens.length === 0) return null;
+  const start = Math.max(0, Math.min(selStart, selEnd));
+  const end = Math.max(start, Math.max(selStart, selEnd));
+  if (start === end) {
+    const hit = tokens.find((tok) => tok.end === start || (tok.start < start && start <= tok.end));
+    if (!hit) return null;
+    return {
+      text: text.slice(0, hit.start) + text.slice(hit.end),
+      caret: hit.start,
+      removedChip: hit.path,
+    };
+  }
+  let removeStart = start;
+  let removeEnd = end;
+  let removedChip: string | null = null;
+  for (const tok of tokens) {
+    if (tok.end > start && tok.start < end) {
+      if (tok.start < removeStart) removeStart = tok.start;
+      if (tok.end > removeEnd) removeEnd = tok.end;
+      removedChip ??= tok.path;
+    }
+  }
+  if (removedChip === null) return null;
+  return {
+    text: text.slice(0, removeStart) + text.slice(removeEnd),
+    caret: removeStart,
+    removedChip,
+  };
+}
+
+/** Remove a whole mention chip on forward Delete when the caret is
+ *  immediately before a chip (or when a selection intersects a chip). */
+export function applyMentionDelete(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  resolved: ReadonlyMap<string, boolean>,
+): { text: string; caret: number; removedChip: string } | null {
+  if (resolved.size === 0) return null;
+  const tokens = extractMentionTokens(text, (p) =>
+    resolved.has(p) ? resolved.get(p)! : null,
+  );
+  if (tokens.length === 0) return null;
+  const start = Math.max(0, Math.min(selStart, selEnd));
+  const end = Math.max(start, Math.max(selStart, selEnd));
+  if (start === end) {
+    const hit = tokens.find((tok) => tok.start === start || (tok.start <= start && start < tok.end));
+    if (!hit) return null;
+    return {
+      text: text.slice(0, hit.start) + text.slice(hit.end),
+      caret: hit.start,
+      removedChip: hit.path,
+    };
+  }
+  return applyMentionBackspace(text, start, end, resolved);
+}
+
+/** Insert pasted plain text at `[selStart, selEnd]`, snapping any partial
+ *  selection boundary that lands inside a chip to the chip edge. */
+export function applyMentionPaste(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  pasted: string,
+): { text: string; caret: number } {
+  const start = Math.max(0, Math.min(selStart, text.length));
+  const end = Math.max(start, Math.min(selEnd, text.length));
+  const next = text.slice(0, start) + pasted + text.slice(end);
+  return { text: next, caret: start + pasted.length };
+}
+
+/** Push a pre-edit snapshot onto the composer's atomic undo stack. */
+export function pushMentionHistory(
+  history: MentionHistoryState,
+  entry: MentionHistoryEntry,
+): MentionHistoryState {
+  const last = history.undo[history.undo.length - 1];
+  if (last && last.text === entry.text && last.caret === entry.caret) {
+    return history;
+  }
+  const nextUndo = [...history.undo, entry];
+  if (nextUndo.length > MAX_MENTION_HISTORY) {
+    nextUndo.splice(0, nextUndo.length - MAX_MENTION_HISTORY);
+  }
+  return { undo: nextUndo, redo: [] };
+}
+
+/** Pop the previous snapshot for Undo, recording `current` on Redo. */
+export function undoMentionHistory(
+  history: MentionHistoryState,
+  current: MentionHistoryEntry,
+): { history: MentionHistoryState; entry: MentionHistoryEntry } | null {
+  if (history.undo.length === 0) return null;
+  const entry = history.undo[history.undo.length - 1]!;
+  const nextUndo = history.undo.slice(0, -1);
+  const nextRedo = [...history.redo, current];
+  if (nextRedo.length > MAX_MENTION_HISTORY) {
+    nextRedo.splice(0, nextRedo.length - MAX_MENTION_HISTORY);
+  }
+  return { history: { undo: nextUndo, redo: nextRedo }, entry };
+}
+
+/** Pop the next snapshot for Redo, recording `current` on Undo. */
+export function redoMentionHistory(
+  history: MentionHistoryState,
+  current: MentionHistoryEntry,
+): { history: MentionHistoryState; entry: MentionHistoryEntry } | null {
+  if (history.redo.length === 0) return null;
+  const entry = history.redo[history.redo.length - 1]!;
+  const nextRedo = history.redo.slice(0, -1);
+  const nextUndo = [...history.undo, current];
+  if (nextUndo.length > MAX_MENTION_HISTORY) {
+    nextUndo.splice(0, nextUndo.length - MAX_MENTION_HISTORY);
+  }
+  return { history: { undo: nextUndo, redo: nextRedo }, entry };
+}

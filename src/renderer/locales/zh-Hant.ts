@@ -319,6 +319,8 @@ export const zhHant: Record<string, string> = {
   "Show in Finder": "在 Finder 中顯示",
   "Show in File Explorer": "在檔案總管中顯示",
   "Choose Files…": "選擇檔案…",
+  "File mention: %@": "檔案提及：%@",
+  "Folder mention: %@": "資料夾提及：%@",
   "Turn plan mode on or off": "開啟或關閉計畫模式",
   "Summarize the conversation to free up context": "摘要整理對話以釋放上下文",
   "Finished": "已完成",

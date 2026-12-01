@@ -319,6 +319,8 @@ export const ja: Record<string, string> = {
   "Show in Finder": "Finder で表示",
   "Show in File Explorer": "エクスプローラーで表示",
   "Choose Files…": "ファイルを選択…",
+  "File mention: %@": "ファイルメンション: %@",
+  "Folder mention: %@": "フォルダメンション: %@",
   "Turn plan mode on or off": "プランモードのオン／オフを切り替え",
   "Summarize the conversation to free up context": "会話を要約してコンテキストを解放",
   "Finished": "完了",

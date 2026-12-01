@@ -319,6 +319,8 @@ export const fr: Record<string, string> = {
   "Show in Finder": "Afficher dans le Finder",
   "Show in File Explorer": "Afficher dans l’Explorateur de fichiers",
   "Choose Files…": "Choisir des fichiers…",
+  "File mention: %@": "Mention de fichier : %@",
+  "Folder mention: %@": "Mention de dossier : %@",
   "Turn plan mode on or off": "Activer ou désactiver le mode plan",
   "Summarize the conversation to free up context": "Résumer la conversation pour libérer du contexte",
   "Finished": "Terminé",

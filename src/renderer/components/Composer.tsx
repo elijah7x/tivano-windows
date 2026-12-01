@@ -14,12 +14,26 @@ import {
   slashSuggestions,
   type SlashCommand,
 } from "../../shared/slashCommands";
-import { mentionQueryAt } from "../../shared/fileMention";
+import {
+  EMPTY_MENTION_HISTORY,
+  applyMentionBackspace,
+  applyMentionDelete,
+  applyMentionPaste,
+  collectMentionCandidates,
+  mentionEndsAt,
+  mentionQueryAt,
+  pushMentionHistory,
+  redoMentionHistory,
+  splitMentionSegments,
+  undoMentionHistory,
+  type MentionHistoryState,
+} from "../../shared/fileMention";
 import { quoteExcerpt } from "../../shared/replyQuote";
 import { useT } from "../locale";
 import { api, clientStore, tryCall } from "../client";
 import { chordLabel, effectiveChord } from "../../shared/shortcuts";
 import { AttachChip } from "./AttachChip";
+import { MentionEditor, setMentionModelSelection } from "./MentionEditor";
 import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
@@ -100,10 +114,21 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
   );
 }
 
+function toMentionMap(
+  init?: ReadonlyMap<string, boolean> | Record<string, boolean>,
+): Map<string, boolean> {
+  if (!init) return new Map();
+  if (init instanceof Map) return new Map(init);
+  return new Map(Object.entries(init));
+}
+
 export function Composer(props: {
   thread: ChatThread;
   mode?: "mock" | "synthetic-stdio" | "codex";
   readOnly?: boolean;
+  /** Optional pre-resolved mention paths (`path -> isDirectory`), used by
+   *  component tests for SSR without an IPC round-trip. */
+  initialResolvedMentions?: ReadonlyMap<string, boolean> | Record<string, boolean>;
 }): React.JSX.Element {
   const t = useT();
   const { thread } = props;
@@ -189,11 +214,108 @@ export function Composer(props: {
   // caret opens the draft with "/" or begins with "@". Escape hides the
   // menu until the text changes.
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const richRef = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState(0);
   const [selIdx, setSelIdx] = useState(0);
   const [dismissedText, setDismissedText] = useState<string | null>(null);
+
+  // P2-44 inline file-mention chips: map of resolved project paths
+  // (`path -> isDirectory`), atomic undo/redo stack, and external-draft
+  // sync so pasted or reloaded project `@path` tokens become chips.
+  const [resolvedMentions, setResolvedMentions] = useState<Map<string, boolean>>(() =>
+    toMentionMap(props.initialResolvedMentions),
+  );
+  const historyRef = useRef<MentionHistoryState>(EMPTY_MENTION_HISTORY);
+  const lastThreadIdRef = useRef<string>(thread.id);
+  const localTextRef = useRef<string>(text);
+
+  useEffect(() => {
+    if (lastThreadIdRef.current !== thread.id) {
+      lastThreadIdRef.current = thread.id;
+      historyRef.current = EMPTY_MENTION_HISTORY;
+      setResolvedMentions(toMentionMap(props.initialResolvedMentions));
+    }
+  }, [thread.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Resolve `@path` candidates whenever the draft changes externally
+  // (thread switch, Toolbox reference, failed-send rollback) or on mount.
+  useEffect(() => {
+    const externalChange = text !== localTextRef.current;
+    localTextRef.current = text;
+    if (!externalChange && resolvedMentions.size > 0) return;
+    if (!text.includes("@")) return;
+    const candidates = collectMentionCandidates(text).filter(
+      (c) => !resolvedMentions.has(c),
+    );
+    if (candidates.length === 0) return;
+    let live = true;
+    void api()
+      .invoke("mention:resolve", { threadId: thread.id, candidates })
+      .then((r) => {
+        if (!live) return;
+        const found = (r as { resolved?: Record<string, boolean> })?.resolved;
+        if (!found) return;
+        const entries = Object.entries(found);
+        if (entries.length === 0) return;
+        setResolvedMentions((prev) => {
+          const next = new Map(prev);
+          let changed = false;
+          for (const [k, v] of entries) {
+            if (next.get(k) !== v) {
+              next.set(k, v);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [text, thread.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const segments = splitMentionSegments(text, resolvedMentions);
+  const hasChips = segments.some((s) => s.kind === "chip");
+
+  const focusEditorAt = (pos: number, willHaveChips: boolean) => {
+    requestAnimationFrame(() => {
+      if (willHaveChips && richRef.current) {
+        richRef.current.focus();
+        setMentionModelSelection(richRef.current, pos, pos);
+      } else if (taRef.current) {
+        taRef.current.focus();
+        taRef.current.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
+  const applyDraftChange = (
+    nextText: string,
+    nextCaret: number,
+    opts?: { recordUndoFrom?: { text: string; caret: number }; nextResolved?: Map<string, boolean> },
+  ) => {
+    if (opts?.recordUndoFrom) {
+      historyRef.current = pushMentionHistory(historyRef.current, opts.recordUndoFrom);
+    }
+    localTextRef.current = nextText;
+    clientStore.setDraft(thread.id, nextText);
+    setCaret(nextCaret);
+    if (dismissedText !== null && nextText !== dismissedText) setDismissedText(null);
+    setSelIdx(0);
+    const mapForFocus = opts?.nextResolved ?? resolvedMentions;
+    const willHaveChips = splitMentionSegments(nextText, mapForFocus).some(
+      (s) => s.kind === "chip",
+    );
+    focusEditorAt(nextCaret, willHaveChips);
+  };
+
   const slash = readOnly ? null : slashQueryAt(text, caret);
-  const mention = readOnly || slash ? null : mentionQueryAt(text, caret);
+  const rawMention = readOnly || slash ? null : mentionQueryAt(text, caret);
+  const mention =
+    rawMention && !mentionEndsAt(text, caret, resolvedMentions)
+      ? rawMention
+      : null;
   const mode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
   const recent = clientStore.snapshot?.recentCommands?.[mode] ?? [];
   const slashItems =
@@ -243,22 +365,20 @@ export function Composer(props: {
     });
     setSelIdx(0);
     setCaret(0);
-    taRef.current?.focus();
+    focusEditorAt(0, hasChips);
   };
   const pickFile = (path: string) => {
     if (!mention) return;
-    // Frozen pick(): replace the typed "@query" word with "@path ".
+    // P2-44: replace the typed "@query" word with "@path " and immediately
+    // register `path` so it renders as an inline chip and undoes whole.
     const next = `${text.slice(0, mention.start)}@${path} ${text.slice(caret)}`;
-    clientStore.setDraft(thread.id, next);
-    setSelIdx(0);
     const pos = mention.start + path.length + 2;
-    setCaret(pos);
-    requestAnimationFrame(() => {
-      const el = taRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(pos, pos);
-      }
+    const nextResolved = new Map(resolvedMentions);
+    if (!nextResolved.has(path)) nextResolved.set(path, false);
+    setResolvedMentions(nextResolved);
+    applyDraftChange(next, pos, {
+      recordUndoFrom: { text, caret },
+      nextResolved,
     });
   };
   const providerName =
@@ -270,6 +390,7 @@ export function Composer(props: {
 
   const send = () => {
     if (readOnly) return;
+    historyRef.current = EMPTY_MENTION_HISTORY;
     // F09: an armed edit always takes the resend path — queueing an
     // edited message behind the running turn would silently skip the
     // rewind; the engine refuses resend while busy with a clear error.
@@ -278,6 +399,7 @@ export function Composer(props: {
   };
   const queue = () => {
     if (readOnly) return;
+    historyRef.current = EMPTY_MENTION_HISTORY;
     void clientStore.queueDraft(thread.id);
   };
 
@@ -305,6 +427,208 @@ export function Composer(props: {
   const queueTitle = queueChord
     ? t("Queue behind the running turn (%@)", chordLabel(queueChord, isDarwin))
     : t("Queue behind the running turn");
+
+  const placeholderText = readOnly
+    ? t("read-only: close failed earlier — no new work is accepted")
+    : thread.interactionMode === "plan"
+      ? t("Describe what you want to plan")
+      : t("Ask %@ to build, fix or explain.", providerName);
+
+  const handlePaste = (
+    e: React.ClipboardEvent<HTMLElement>,
+    selStart: number,
+    selEnd: number,
+    fromRich: boolean,
+  ) => {
+    if (readOnly) return;
+    const fl = e.clipboardData?.files;
+    if (fl && fl.length > 0) {
+      e.preventDefault();
+      void attachFileList(fl);
+      return;
+    }
+    const pasted = e.clipboardData?.getData("text/plain") ?? "";
+    if (!pasted) {
+      if (fromRich) e.preventDefault();
+      return;
+    }
+    if (!fromRich && !pasted.includes("@")) {
+      return;
+    }
+    e.preventDefault();
+    const res = applyMentionPaste(text, selStart, selEnd, pasted);
+    applyDraftChange(res.text, res.caret, {
+      recordUndoFrom: { text, caret: selStart },
+    });
+    if (res.text.includes("@")) {
+      const candidates = collectMentionCandidates(res.text).filter(
+        (c) => !resolvedMentions.has(c),
+      );
+      if (candidates.length > 0) {
+        const targetThread = thread.id;
+        void api()
+          .invoke("mention:resolve", { threadId: targetThread, candidates })
+          .then((r) => {
+            if (lastThreadIdRef.current !== targetThread) return;
+            const found = (r as { resolved?: Record<string, boolean> })?.resolved;
+            if (!found) return;
+            const entries = Object.entries(found);
+            if (entries.length === 0) return;
+            setResolvedMentions((prev) => {
+              const next = new Map(prev);
+              for (const [k, v] of entries) next.set(k, v);
+              return next;
+            });
+            focusEditorAt(res.caret, true);
+          })
+          .catch(() => {});
+      }
+    }
+  };
+
+  const handleKeyDown = (
+    e: React.KeyboardEvent<HTMLElement>,
+    selStart: number,
+    selEnd: number,
+    fromRich: boolean,
+  ) => {
+    if (e.nativeEvent.isComposing) return;
+    const mod = isDarwin ? e.metaKey : e.ctrlKey;
+    const lowerKey = e.key.toLowerCase();
+    if (mod && !e.altKey && lowerKey === "z" && !e.shiftKey) {
+      const undone = undoMentionHistory(historyRef.current, { text, caret: selEnd });
+      if (undone) {
+        e.preventDefault();
+        historyRef.current = undone.history;
+        applyDraftChange(undone.entry.text, undone.entry.caret);
+        return;
+      }
+    }
+    if (
+      mod &&
+      !e.altKey &&
+      ((isDarwin && e.shiftKey && lowerKey === "z") ||
+        (!isDarwin && ((e.shiftKey && lowerKey === "z") || (!e.shiftKey && lowerKey === "y"))))
+    ) {
+      const redone = redoMentionHistory(historyRef.current, { text, caret: selEnd });
+      if (redone) {
+        e.preventDefault();
+        historyRef.current = redone.history;
+        applyDraftChange(redone.entry.text, redone.entry.caret);
+        return;
+      }
+    }
+    if (suggestOpen) {
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelIdx((i) => Math.max(0, i - 1));
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        const rows = items.length || fileRows.length;
+        setSelIdx((i) => Math.min(rows - 1, i + 1));
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setDismissedText(text);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const item = items.length > 0 ? items[sel] : fileRows[sel];
+        if (item === undefined) return;
+        if (items.length > 0) pick(item as SlashCommand);
+        else pickFile(item as string);
+        return;
+      }
+    }
+    if (
+      showsPrediction &&
+      !e.shiftKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      (e.key === "Tab" || e.key === "ArrowRight")
+    ) {
+      e.preventDefault();
+      const accepted = prediction;
+      if (accepted && clientStore.acceptPrediction(thread.id)) {
+        localTextRef.current = accepted;
+        setCaret(accepted.length);
+        focusEditorAt(accepted.length, false);
+      }
+      return;
+    }
+    if (
+      showsPrediction &&
+      e.key === "Escape" &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey
+    ) {
+      e.preventDefault();
+      clientStore.dismissPrediction(thread.id);
+      return;
+    }
+    if (e.key === "Backspace" && hasChips) {
+      const removed = applyMentionBackspace(text, selStart, selEnd, resolvedMentions);
+      if (removed) {
+        e.preventDefault();
+        applyDraftChange(removed.text, removed.caret, {
+          recordUndoFrom: { text, caret: selEnd },
+        });
+        return;
+      }
+    }
+    if (e.key === "Delete" && hasChips) {
+      const removed = applyMentionDelete(text, selStart, selEnd, resolvedMentions);
+      if (removed) {
+        e.preventDefault();
+        applyDraftChange(removed.text, removed.caret, {
+          recordUndoFrom: { text, caret: selStart },
+        });
+        return;
+      }
+    }
+    if (e.key === "Backspace" && text === "" && command) {
+      e.preventDefault();
+      clientStore.setDraftCommand(thread.id, undefined);
+      return;
+    }
+    // Frozen backspace order: the command chip goes first, then
+    // the last reply quote peels off the next empty backspace.
+    if (e.key === "Backspace" && text === "" && !command && quotes.length > 0) {
+      e.preventDefault();
+      clientStore.removeDraftQuote(thread.id, quotes[quotes.length - 1]!.id);
+      return;
+    }
+    // After the command and quotes are gone the last attachment
+    // chip peels off on the next empty backspace.
+    if (e.key === "Backspace" && text === "" && !command && attachments.length > 0) {
+      e.preventDefault();
+      const last = attachments[attachments.length - 1];
+      if (last) void clientStore.removeDraftAttachment(thread.id, last.id);
+      return;
+    }
+    if (e.key !== "Enter") return;
+    if (e.shiftKey) {
+      if (fromRich) {
+        e.preventDefault();
+        const res = applyMentionPaste(text, selStart, selEnd, "\n");
+        applyDraftChange(res.text, res.caret, {
+          recordUndoFrom: { text, caret: selStart },
+        });
+      }
+      return; // newline
+    }
+    // ⌘↵/Ctrl+↵ is the queueChat command — the app-level shortcut
+    // dispatcher owns it (queues while running, sends while idle).
+    if (e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    send();
+  };
 
   return (
     <div
@@ -460,14 +784,16 @@ export function Composer(props: {
         <textarea
           ref={taRef}
           aria-label={t("Message")}
-          className={showsPrediction ? "has-prediction" : undefined}
-          placeholder={
-            readOnly
-              ? t("read-only: close failed earlier — no new work is accepted")
-              : thread.interactionMode === "plan"
-                ? t("Describe what you want to plan")
-                : t("Ask %@ to build, fix or explain.", providerName)
+          aria-hidden={hasChips || undefined}
+          tabIndex={hasChips ? -1 : undefined}
+          className={
+            hasChips
+              ? "composer-ta-backing"
+              : showsPrediction
+                ? "has-prediction"
+                : undefined
           }
+          placeholder={placeholderText}
           value={text}
           rows={2}
           disabled={readOnly}
@@ -475,6 +801,7 @@ export function Composer(props: {
             if (showsPrediction) clientStore.dismissPrediction(thread.id);
           }}
           onChange={(e) => {
+            localTextRef.current = e.target.value;
             clientStore.setDraft(thread.id, e.target.value);
             setCaret(e.target.selectionStart);
             if (dismissedText !== null && e.target.value !== dismissedText)
@@ -483,104 +810,52 @@ export function Composer(props: {
           }}
           onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
           onPaste={(e) => {
-            if (readOnly) return;
-            const fl = e.clipboardData?.files;
-            if (fl && fl.length > 0) {
-              e.preventDefault();
-              void attachFileList(fl);
-            }
-            // No files → the default text paste proceeds untouched.
+            const el = e.currentTarget;
+            handlePaste(e, el.selectionStart, el.selectionEnd, false);
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (suggestOpen) {
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setSelIdx((i) => Math.max(0, i - 1));
-                return;
-              }
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                const rows = items.length || fileRows.length;
-                setSelIdx((i) => Math.min(rows - 1, i + 1));
-                return;
-              }
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setDismissedText(text);
-                return;
-              }
-              if (e.key === "Enter" || e.key === "Tab") {
-                e.preventDefault();
-                const item = items.length > 0 ? items[sel] : fileRows[sel];
-                if (item === undefined) return;
-                if (items.length > 0) pick(item as SlashCommand);
-                else pickFile(item as string);
-                return;
-              }
-            }
-            if (
-              showsPrediction &&
-              !e.shiftKey &&
-              !e.ctrlKey &&
-              !e.metaKey &&
-              !e.altKey &&
-              (e.key === "Tab" || e.key === "ArrowRight")
-            ) {
-              e.preventDefault();
-              const accepted = prediction;
-              if (accepted && clientStore.acceptPrediction(thread.id)) {
-                setCaret(accepted.length);
-                requestAnimationFrame(() => {
-                  const el = taRef.current;
-                  if (el) {
-                    el.focus();
-                    el.setSelectionRange(accepted.length, accepted.length);
-                  }
-                });
-              }
-              return;
-            }
-            if (
-              showsPrediction &&
-              e.key === "Escape" &&
-              !e.ctrlKey &&
-              !e.metaKey &&
-              !e.altKey
-            ) {
-              e.preventDefault();
-              clientStore.dismissPrediction(thread.id);
-              return;
-            }
-            if (e.key === "Backspace" && text === "" && command) {
-              e.preventDefault();
-              clientStore.setDraftCommand(thread.id, undefined);
-              return;
-            }
-            // Frozen backspace order: the command chip goes first, then
-            // the last reply quote peels off the next empty backspace.
-            if (e.key === "Backspace" && text === "" && !command && quotes.length > 0) {
-              e.preventDefault();
-              clientStore.removeDraftQuote(thread.id, quotes[quotes.length - 1]!.id);
-              return;
-            }
-            // After the command and quotes are gone the last attachment
-            // chip peels off on the next empty backspace.
-            if (e.key === "Backspace" && text === "" && !command && attachments.length > 0) {
-              e.preventDefault();
-              const last = attachments[attachments.length - 1];
-              if (last) void clientStore.removeDraftAttachment(thread.id, last.id);
-              return;
-            }
-            if (e.key !== "Enter") return;
-            if (e.shiftKey) return; // newline
-            // ⌘↵/Ctrl+↵ is the queueChat command — the app-level shortcut
-            // dispatcher owns it (queues while running, sends while idle).
-            if (e.ctrlKey || e.metaKey) return;
-            e.preventDefault();
-            send();
+            const el = e.currentTarget;
+            handleKeyDown(e, el.selectionStart, el.selectionEnd, false);
           }}
         />
+        {hasChips && (
+          <MentionEditor
+            editorRef={richRef}
+            text={text}
+            segments={segments}
+            caret={caret}
+            readOnly={readOnly}
+            ariaLabel={t("Message")}
+            placeholder={placeholderText}
+            onTextChange={(nextText, nextCaret) => {
+              historyRef.current = pushMentionHistory(historyRef.current, {
+                text,
+                caret,
+              });
+              localTextRef.current = nextText;
+              clientStore.setDraft(thread.id, nextText);
+              setCaret(nextCaret);
+              if (dismissedText !== null && nextText !== dismissedText)
+                setDismissedText(null);
+              setSelIdx(0);
+              if (!splitMentionSegments(nextText, resolvedMentions).some((s) => s.kind === "chip")) {
+                focusEditorAt(nextCaret, false);
+              }
+            }}
+            onSelectionChange={(_start, end) => setCaret(end)}
+            onKeyDown={(e, selStart, selEnd) => handleKeyDown(e, selStart, selEnd, true)}
+            onPaste={(e, selStart, selEnd) => handlePaste(e, selStart, selEnd, true)}
+            onCutSelection={(start, end) => {
+              const nextText = text.slice(0, start) + text.slice(end);
+              applyDraftChange(nextText, start, {
+                recordUndoFrom: { text, caret: end },
+              });
+            }}
+            onCompositionStart={() => {
+              if (showsPrediction) clientStore.dismissPrediction(thread.id);
+            }}
+          />
+        )}
         {showsPrediction && (
           <div className="composer-prediction" aria-live="off">
             <span className="composer-prediction-text">{prediction}</span>

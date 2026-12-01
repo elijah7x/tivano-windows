@@ -319,6 +319,8 @@ export const ko: Record<string, string> = {
   "Show in Finder": "Finder에서 보기",
   "Show in File Explorer": "파일 탐색기에서 보기",
   "Choose Files…": "파일 선택…",
+  "File mention: %@": "파일 멘션: %@",
+  "Folder mention: %@": "폴더 멘션: %@",
   "Turn plan mode on or off": "계획 모드 켜기/끄기",
   "Summarize the conversation to free up context": "대화를 요약하여 컨텍스트 확보",
   "Finished": "완료",

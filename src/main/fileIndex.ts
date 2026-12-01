@@ -9,9 +9,10 @@
 
 import { readdirSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, resolve as pathResolve, isAbsolute } from "node:path";
 import {
   compileMentionIndex,
+  normalizeMentionCandidate,
   scoreMentionIndex,
   type MentionIndex,
 } from "../shared/fileMention";
@@ -186,5 +187,60 @@ export class FileIndexService {
     } catch {
       return false;
     }
+  }
+
+  /** Safely resolve a relative mention candidate inside `directory`.
+   *  Rejects absolute paths, drive-letter/UNC paths, NUL bytes, and any
+   *  `..` traversal that would escape `directory`. Accepts an explicit
+   *  `pathImpl` (`path.win32` / `path.posix`) for cross-platform tests. */
+  static resolveSafeRelativePath(
+    directory: string,
+    candidate: string,
+    pathImpl: {
+      resolve(...paths: string[]): string;
+      relative(from: string, to: string): string;
+      isAbsolute(path: string): boolean;
+    } = {
+      resolve: pathResolve,
+      relative,
+      isAbsolute,
+    },
+  ): string | null {
+    const normalized = normalizeMentionCandidate(candidate);
+    if (normalized === null) return null;
+    const root = pathImpl.resolve(directory);
+    const full = pathImpl.resolve(root, ...normalized.split("/"));
+    const rel = pathImpl.relative(root, full);
+    if (!rel || rel === "." || rel === ".." || rel.startsWith("..\\") || rel.startsWith("../")) {
+      return null;
+    }
+    if (pathImpl.isAbsolute(rel)) return null;
+    return full;
+  }
+
+  /** Resolve a bounded list of candidate relative paths against `directory`,
+   *  returning `{ [candidate]: isDirectory }` only for paths that exist inside
+   *  the workspace. */
+  static async resolvePaths(
+    directory: string,
+    candidates: readonly string[],
+  ): Promise<Record<string, boolean>> {
+    const out: Record<string, boolean> = {};
+    const seen = new Set<string>();
+    for (const candidate of candidates) {
+      if (seen.has(candidate)) continue;
+      seen.add(candidate);
+      const full = FileIndexService.resolveSafeRelativePath(directory, candidate);
+      if (full === null) continue;
+      try {
+        const st = await stat(full);
+        if (st.isFile() || st.isDirectory()) {
+          out[candidate] = st.isDirectory();
+        }
+      } catch {
+        // Missing or unreadable path stays unresolved.
+      }
+    }
+    return out;
   }
 }

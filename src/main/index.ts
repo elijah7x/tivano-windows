@@ -1089,6 +1089,12 @@ bootstrap = app.whenReady().then(async () => {
             return { paths: [] };
           return { paths: await index.search(dir, query) };
         },
+        resolve: async (threadId: string, candidates: string[]) => {
+          const dir = eng.threadDirectory(threadId);
+          if (dir === null || !(await FileIndexService.existsAsync(dir)))
+            return { resolved: {} };
+          return { resolved: await FileIndexService.resolvePaths(dir, candidates) };
+        },
       };
     })(),
     downloads: (() => {
