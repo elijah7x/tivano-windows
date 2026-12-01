@@ -139,6 +139,196 @@ export async function runMarkdownChecks({
     flush,
   );
   await page.screenshot({ path: join(outDir, "88-markdown.png") });
+
+  // P2-70: continuation lines, nested lists, long markers, checkboxes, and
+  // wrapped code align with item text rather than under the marker/checkbox,
+  // without changing copying semantics or markdown source fidelity.
+  const prevTurnId = (await snap(page)).threads.find((y) => y.id === tid)?.turn?.id ?? null;
+  const prevMsgCount = await page.locator(".msg.assistant").count();
+  await page.locator(".composer textarea").fill("markdown-lists please");
+  await page.keyboard.press("Enter");
+  await waitSnapshot(
+    page,
+    (x) => {
+      const turn = x.threads.find((y) => y.id === tid)?.turn;
+      return Boolean(turn && turn.id !== prevTurnId && turn.status === "done");
+    },
+  );
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll(".msg.assistant").length > expected,
+    prevMsgCount,
+  );
+  const listMsg = page.locator(".msg.assistant").last();
+  const listMetrics = await listMsg.evaluate((root) => {
+    const lineRects = (el) => {
+      if (!el) return [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const rects = [];
+      let n;
+      while ((n = walker.nextNode())) {
+        if (!n.nodeValue || !n.nodeValue.trim()) continue;
+        // Stop before nested lists or preblocks when measuring the item's own lines.
+        if (n.parentElement) {
+          if (n.parentElement.closest(".md-preblock")) continue;
+          if (n.parentElement.closest("ul, ol") !== el.closest("ul, ol")) continue;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        for (const r of range.getClientRects()) {
+          if (r.width > 0 && r.height > 0) rects.push({ left: r.left, top: r.top, right: r.right });
+        }
+      }
+      // Group client rects by visual line (within 3px top).
+      const lines = [];
+      for (const r of rects) {
+        const prev = lines.find((l) => Math.abs(l.top - r.top) <= 3);
+        if (!prev) lines.push({ left: r.left, top: r.top, right: r.right });
+        else {
+          prev.left = Math.min(prev.left, r.left);
+          prev.right = Math.max(prev.right, r.right);
+        }
+      }
+      return lines.sort((a, b) => a.top - b.top);
+    };
+
+    const msgRect = root.getBoundingClientRect();
+    const body = root.querySelector(".msg-body");
+    const bodyRect = body ? body.getBoundingClientRect() : msgRect;
+    const refP = root.querySelector(".msg-body > p");
+    const ols = [...root.querySelectorAll(".msg-body > ol.md-list")];
+    const ol1 = ols[0];
+    const ol100 = ols[1];
+    const ol1Li1 = ol1?.querySelector(":scope > li:first-child");
+    const ol1Li1Lines = lineRects(ol1Li1);
+    const nestedLi = ol1Li1?.querySelector(":scope > ul.md-list > li");
+    const nestedLines = lineRects(nestedLi);
+    const preInLi = ol1Li1?.querySelector(":scope > .md-preblock");
+    const ol1Li2 = ol1?.querySelector(":scope > li:nth-child(2)");
+    const codeInLi2 = ol1Li2?.querySelector("code");
+    const codeInLi2Rects = codeInLi2
+      ? (() => {
+          const r = document.createRange();
+          r.selectNodeContents(codeInLi2);
+          return [...r.getClientRects()].map((x) => ({ left: x.left, right: x.right }));
+        })()
+      : [];
+    const ol100Li1 = ol100?.querySelector(":scope > li:first-child");
+    const ol100Lines = lineRects(ol100Li1);
+    const taskUl = root.querySelector(".msg-body > ul.md-list");
+    const outerTask = taskUl?.querySelector(":scope > li.md-task");
+    const outerBox = outerTask?.querySelector(":scope > input.md-taskbox");
+    const outerBody = outerTask?.querySelector(":scope > .md-li-body");
+    const outerTaskLines = lineRects(outerBody);
+    const innerTask = outerBody?.querySelector(":scope > ul.md-list > li.md-task");
+    const innerBox = innerTask?.querySelector(":scope > input.md-taskbox");
+    const innerBody = innerTask?.querySelector(":scope > .md-li-body");
+    const innerTaskLines = lineRects(innerBody);
+    const bulletUl = root.querySelectorAll(".msg-body > ul.md-list")[1];
+    const bulletP = bulletUl?.querySelector(":scope > li > p");
+
+    // Verify selection-copy omits list markers.
+    let selectionText = "";
+    if (ol1) {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(ol1Li1);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      selectionText = sel.toString();
+      sel.removeAllRanges();
+    }
+
+    return {
+      msgLeft: msgRect.left,
+      msgRight: msgRect.right,
+      bodyLeft: bodyRect.left,
+      refPLeft: refP?.getBoundingClientRect().left ?? null,
+      ol1PadLeft: ol1 ? parseFloat(getComputedStyle(ol1).paddingLeft) : 0,
+      ol100PadLeft: ol100 ? parseFloat(getComputedStyle(ol100).paddingLeft) : 0,
+      ol100Digits: ol100?.getAttribute("data-digits") ?? null,
+      ol1Li1Lines,
+      nestedLines,
+      preLeft: preInLi?.getBoundingClientRect().left ?? null,
+      preRight: preInLi?.getBoundingClientRect().right ?? null,
+      ol1Li2Left: ol1Li2 ? lineRects(ol1Li2)[0]?.left ?? null : null,
+      codeInLi2Rects,
+      ol100Lines,
+      outerTaskLeft: outerTask?.getBoundingClientRect().left ?? null,
+      outerBoxRight: outerBox?.getBoundingClientRect().right ?? null,
+      outerTaskLines,
+      innerBoxLeft: innerBox?.getBoundingClientRect().left ?? null,
+      innerBoxRight: innerBox?.getBoundingClientRect().right ?? null,
+      innerTaskLines,
+      bulletLiLeft: bulletUl?.querySelector(":scope > li") ? lineRects(bulletUl.querySelector(":scope > li"))[0]?.left ?? null : null,
+      bulletPLeft: bulletP?.getBoundingClientRect().left ?? null,
+      selectionText,
+    };
+  });
+
+  verify(
+    "MD-16 ordered and nested bullet continuation lines align with item text",
+    listMetrics.ol1Li1Lines.length >= 2 &&
+      Math.abs(listMetrics.ol1Li1Lines[1].left - listMetrics.ol1Li1Lines[0].left) <= 1.5 &&
+      listMetrics.nestedLines.length >= 2 &&
+      Math.abs(listMetrics.nestedLines[1].left - listMetrics.nestedLines[0].left) <= 1.5 &&
+      listMetrics.nestedLines[0].left > listMetrics.ol1Li1Lines[0].left + 8,
+    listMetrics,
+  );
+  verify(
+    "MD-17 long-marker ordered list widens indent and aligns continuation lines",
+    listMetrics.ol100Digits === "3" &&
+      listMetrics.ol100PadLeft > listMetrics.ol1PadLeft + 8 &&
+      listMetrics.ol100Lines.length >= 2 &&
+      Math.abs(listMetrics.ol100Lines[1].left - listMetrics.ol100Lines[0].left) <= 1.5,
+    listMetrics,
+  );
+  verify(
+    "MD-18 task checkboxes keep top-level flush while continuation and nested task lines align with text",
+    listMetrics.refPLeft !== null &&
+      listMetrics.outerTaskLeft !== null &&
+      Math.abs(listMetrics.outerTaskLeft - listMetrics.refPLeft) <= 2 &&
+      listMetrics.outerTaskLines.length >= 2 &&
+      listMetrics.outerTaskLines[0].left > listMetrics.outerBoxRight + 3 &&
+      Math.abs(listMetrics.outerTaskLines[1].left - listMetrics.outerTaskLines[0].left) <= 1.5 &&
+      listMetrics.innerBoxLeft >= listMetrics.outerTaskLines[0].left - 2 &&
+      listMetrics.innerTaskLines.length >= 2 &&
+      listMetrics.innerTaskLines[0].left > listMetrics.innerBoxRight + 3 &&
+      Math.abs(listMetrics.innerTaskLines[1].left - listMetrics.innerTaskLines[0].left) <= 1.5,
+    listMetrics,
+  );
+  verify(
+    "MD-19 fenced code, wrapped inline code, and continuation paragraphs stay aligned inside list items",
+    listMetrics.preLeft !== null &&
+      Math.abs(listMetrics.preLeft - listMetrics.ol1Li1Lines[0].left) <= 2 &&
+      listMetrics.preRight <= listMetrics.msgRight + 1 &&
+      listMetrics.codeInLi2Rects.length >= 1 &&
+      listMetrics.codeInLi2Rects.every((r) => r.left >= listMetrics.ol1Li2Left - 2 && r.right <= listMetrics.msgRight + 1) &&
+      listMetrics.bulletPLeft !== null &&
+      Math.abs(listMetrics.bulletPLeft - listMetrics.bulletLiLeft) <= 2,
+    listMetrics,
+  );
+  verify(
+    "MD-20 list selection copy excludes markers and copy buttons preserve raw code and markdown",
+    !listMetrics.selectionText.trimStart().startsWith("1."),
+    listMetrics.selectionText,
+  );
+  await listMsg.locator("button.md-copy").click();
+  clip = await page.evaluate(() => navigator.clipboard.readText());
+  verify(
+    "MD-21 code copy inside list item copies plain code",
+    clip === 'const insideList = "wrapped_code_token";',
+    clip,
+  );
+  await listMsg.locator(".msg-copy").click();
+  clip = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n");
+  verify(
+    "MD-22 message copy preserves raw markdown list source",
+    clip.includes("1. Numbered first line\n   numbered continuation line") &&
+      clip.includes("100. Hundredth item first line") &&
+      clip.includes("- [ ] Task item first line\n      task continuation line"),
+    clip.slice(0, 140),
+  );
+  await page.screenshot({ path: join(outDir, "88b-markdown-lists.png") });
   let c = await boundedClose(app, proc);
   ledger.exited = c.exited;
   ledger.outcome = c.outcome;

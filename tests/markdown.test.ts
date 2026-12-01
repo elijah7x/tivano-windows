@@ -448,3 +448,150 @@ it("keeps an open code fence streaming until a later chunk closes it", () => {
   expect(found.text).toContain("const b = 2;");
   expect(found.text).toContain("tail");
 });
+
+describe("P2-70 list continuation alignment and structure", () => {
+  function findAll(
+    node: ReactNode,
+    pred: (el: ReactElement<Record<string, unknown>>) => boolean,
+    out: ReactElement<Record<string, unknown>>[] = [],
+  ): ReactElement<Record<string, unknown>>[] {
+    if (node == null || typeof node === "boolean" || typeof node === "string" || typeof node === "number") {
+      return out;
+    }
+    if (Array.isArray(node)) {
+      for (const n of node) findAll(n, pred, out);
+      return out;
+    }
+    if (isValidElement(node)) {
+      const el = node as ReactElement<Record<string, unknown>>;
+      if (pred(el)) out.push(el);
+      findAll(el.props.children as ReactNode, pred, out);
+    }
+    return out;
+  }
+
+  it("keeps indented and lazy continuation lines inside the same list item", () => {
+    const nodes = md("1. First item\n   indented continuation\n2. Second item\nlazy continuation");
+    const ols = findAll(nodes, (el) => el.type === "ol");
+    const lis = findAll(nodes, (el) => el.type === "li");
+    const ps = findAll(nodes, (el) => el.type === "p");
+    expect(ols).toHaveLength(1);
+    expect(lis).toHaveLength(2);
+    expect(ps).toHaveLength(0);
+    expect(walk(lis[0]!).text).toBe("First item\nindented continuation");
+    expect(walk(lis[1]!).text).toBe("Second item\nlazy continuation");
+  });
+
+  it("keeps blank-line paragraphs and indented fenced code inside the list item", () => {
+    const src = [
+      "- Step one",
+      "",
+      "  Continuation paragraph",
+      "",
+      "  ```ts",
+      "  const inside = 1;",
+      "  ```",
+      "- Step two",
+    ].join("\n");
+    const nodes = md(src);
+    const uls = findAll(nodes, (el) => el.type === "ul");
+    const lis = findAll(nodes, (el) => el.type === "li");
+    expect(uls).toHaveLength(1);
+    expect(lis).toHaveLength(2);
+    const first = walk(lis[0]!);
+    expect(first.types).toContain("p");
+    expect(first.types).toContain("pre");
+    expect(first.text).toContain("Continuation paragraph");
+    expect(first.text).toContain("const inside = 1;");
+  });
+
+  it("wraps task item body and continuation lines inside .md-li-body", () => {
+    const src = [
+      "- [ ] Task one",
+      "      task continuation",
+      "  - [x] Nested task",
+      "        nested continuation",
+    ].join("\n");
+    const nodes = md(src);
+    const tasks = findAll(nodes, (el) => el.type === "li" && el.props.className === "md-task");
+    const bodies = findAll(nodes, (el) => el.props.className === "md-li-body");
+    expect(tasks).toHaveLength(2);
+    expect(bodies).toHaveLength(2);
+    expect(walk(bodies[0]!).text).toContain("Task one\ntask continuation");
+    expect(walk(bodies[1]!).text).toBe("Nested task\nnested continuation");
+  });
+
+  it("scales ordered list marker width via data-digits for long markers", () => {
+    const single = findAll(md("1. a\n2. b"), (el) => el.type === "ol")[0]!;
+    expect(single.props["data-digits"]).toBeUndefined();
+
+    const ten = findAll(
+      md(Array.from({ length: 10 }, (_, idx) => `${idx + 1}. item`).join("\n")),
+      (el) => el.type === "ol",
+    )[0]!;
+    expect(ten.props["data-digits"]).toBe(2);
+    expect((ten.props.style as Record<string, unknown>)["--md-ol-digits"]).toBe(2);
+
+    const hundred = findAll(md("100. hundred\n101. next"), (el) => el.type === "ol")[0]!;
+    expect(hundred.props.start).toBe(100);
+    expect(hundred.props["data-digits"]).toBe(3);
+  });
+
+  it("ends a list cleanly on a thematic break like - - -", () => {
+    const nodes = md("- item\n- - -\nafter");
+    const found = walk(nodes);
+    expect(found.types).toContain("ul");
+    expect(found.types).toContain("hr");
+    expect(found.types).toContain("p");
+    expect(found.text).not.toContain("- -");
+  });
+
+  it("terminates cleanly on deep nesting past MAX_LIST_DEPTH and 300 ordered items", () => {
+    const deep = Array.from({ length: 10 }, (_, d) => `${"  ".repeat(d)}- d${d}`).join("\n");
+    const deepFound = walk(md(deep));
+    for (let d = 0; d < 10; d++) expect(deepFound.text).toContain(`d${d}`);
+
+    const longOrdered = Array.from({ length: 250 }, (_, idx) => `${idx + 1}. row ${idx + 1}`).join("\n");
+    const longNodes = md(longOrdered);
+    const ols = findAll(longNodes, (el) => el.type === "ol");
+    expect(ols.length).toBe(2);
+    expect(ols[1]!.props.start).toBe(201);
+  });
+
+  it("tracks per-item contentOffset for wider ordered markers and closes unindented child fences", () => {
+    const wider = [
+      ...Array.from({ length: 9 }, (_, idx) => `${idx + 1}. row ${idx + 1}`),
+      "10. Tenth",
+      "    ```ts",
+      "    const ten = 10;",
+      "    ```",
+      "    > quoted under ten",
+    ].join("\n");
+    const widerNodes = md(wider);
+    const lis = findAll(widerNodes, (el) => el.type === "li");
+    expect(lis).toHaveLength(10);
+    const tenth = lis[9]!;
+    const code = findAll(tenth, (el) => el.type === "code")[0]!;
+    expect(walk(code).text).toBe("const ten = 10;");
+    expect(findAll(tenth, (el) => el.type === "blockquote")).toHaveLength(1);
+
+    const unindentedClose = [
+      "- Item",
+      "  ```ts",
+      "  const x = 1;",
+      "",
+      "  const y = 2;",
+      "```",
+      "after",
+    ].join("\n");
+    const closedNodes = md(unindentedClose);
+    const uls = findAll(closedNodes, (el) => el.type === "ul");
+    const outerPs = closedNodes.filter(
+      (el) => isValidElement(el) && el.type === "p",
+    );
+    expect(uls).toHaveLength(1);
+    expect(findAll(uls[0]!, (el) => el.type === "code")).toHaveLength(1);
+    expect(outerPs).toHaveLength(1);
+    expect(walk(outerPs[0]!).text).toBe("after");
+  });
+});

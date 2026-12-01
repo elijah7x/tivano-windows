@@ -278,9 +278,43 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
       lower.includes("dicheck") && row
         ? ` [di=${row.developerInstructions ?? "none"}]`
         : "";
+    // "markdown-lists" → P2-70 list-continuation, nested lists, long markers,
+    // checkboxes, and wrapped code (fixture only, still synthetic).
     // "markdown" → canned rich-markdown reply so the renderer's extended
     // blocks get exercised end to end (fixture only, still synthetic).
-    const text = lower.includes("markdown")
+    const text = lower.includes("markdown-lists")
+      ? [
+          "Reference paragraph",
+          "",
+          "1. Numbered first line",
+          "   numbered continuation line",
+          "   - Nested bullet first line",
+          "     nested bullet continuation line",
+          "   ```ts",
+          '   const insideList = "wrapped_code_token";',
+          "   ```",
+          "2. Second numbered item with `long_unbroken_inline_code_identifier_that_must_wrap_inside_the_list_item_column`",
+          "",
+          "Long marker section",
+          "",
+          "100. Hundredth item first line",
+          "     hundredth continuation line",
+          "101. Next hundredth item",
+          "",
+          "Task section",
+          "",
+          "- [ ] Task item first line",
+          "      task continuation line",
+          "  - [x] Nested task first line",
+          "        nested task continuation line",
+          "",
+          "Bullet continuation section",
+          "",
+          "- Bullet item first paragraph",
+          "",
+          "  Bullet continuation paragraph",
+        ].join("\n")
+      : lower.includes("markdown")
       ? [
           "# Heading",
           "",
