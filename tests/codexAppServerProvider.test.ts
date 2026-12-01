@@ -27,12 +27,19 @@ const FIXTURE = fileURLToPath(new URL("./fixtures/codex-app-server.mjs", import.
 const NODE = process.execPath;
 
 const roots: string[] = [];
+const realChildProviders: CodexAppServerProvider[] = [];
 function tmpWorkspace(): string {
   const d = mkdtempSync(join(tmpdir(), "tivano-codex-ws-"));
   roots.push(d);
   return d;
 }
-afterEach(() => {
+function tmpCodexHome(): string {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "tivano-codex-home-")));
+  roots.push(d);
+  return d;
+}
+afterEach(async () => {
+  await Promise.all(realChildProviders.splice(0).map((p) => p.dispose().catch(() => {})));
   while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -129,6 +136,16 @@ function provider(partial: Partial<CodexProviderOptions> = {}, config = cfg()) {
     ...partial,
   });
   return { p, bindings, bound };
+}
+
+function realChildProvider(partial: Partial<CodexProviderOptions> = {}) {
+  const home = tmpCodexHome();
+  const out = provider(
+    partial,
+    cfg({ codexHome: home, codexHomeId: home, env: { CODEX_HOME: home } }),
+  );
+  realChildProviders.push(out.p);
+  return out;
 }
 
 // ---- scripted wire seam ----------------------------------------------------
@@ -301,7 +318,7 @@ describe("configuration gates", () => {
 
 describe("fixture end-to-end (real child)", () => {
   it("streams deltas and completes; binding persisted before turn/start", async () => {
-    const { p, bindings, bound } = provider();
+    const { p, bindings, bound } = realChildProvider();
     const { cb, c } = cbCollect();
     p.start(ctx("hello there"), cb);
     await waitFor(() => c.done);
@@ -315,7 +332,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("second turn on the same thread reuses the session and resumes via binding", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const c1 = cbCollect();
     const firstCtx = ctx("first");
     p.start(firstCtx, c1.cb);
@@ -331,7 +348,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 20000);
 
   it("approval accept → decision:accept on the wire, then completion", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("please approval"), cb);
     await waitFor(() => c.approvals.length === 1);
@@ -352,7 +369,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("deny → decision:cancel written then interrupt → engine sees no revival", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("approval"), cb);
     await waitFor(() => c.approvals.length === 1);
@@ -363,7 +380,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("permissions request → {permissions, scope:'turn'} answer", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("need perm"), cb);
     await waitFor(() => c.approvals.length === 1);
@@ -374,7 +391,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("server-side resolution expires the card (never a user answer)", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     p.start(ctx("approval elsewhere"), cb);
     await waitFor(() => c.approvals.length === 1);
@@ -384,7 +401,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("tool activity + output arrives as status, not assistant text", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     p.start(ctx("run tool"), cb);
     await waitFor(() => c.done);
@@ -394,7 +411,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("turn/completed failed → onError with the notification message", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     p.start(ctx("fail now"), cb);
     await waitFor(() => c.errors.length === 1);
@@ -403,7 +420,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("malformed question payload gets an explicit refusal + a notice", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     p.start(ctx("qbad please"), cb);
     await waitFor(() => c.done || c.errors.length > 0);
@@ -415,7 +432,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("question → onQuestion card → answers echo back on the wire", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("question please"), cb);
     await waitFor(() => c.questions.length === 1);
@@ -431,7 +448,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("question skip sends an empty answers map", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("question please"), cb);
     await waitFor(() => c.questions.length === 1);
@@ -442,7 +459,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("sleep + cancel → turn/interrupt → interrupted terminal", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("sleep"), cb);
     await waitFor(() => c.chunks.length > 0 || p.sessionCount() === 1, 3000).catch(() => {});
@@ -456,7 +473,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("mid-turn process death → CODEX_CONNECTION_CLOSED with stderr tail", async () => {
-    const { p } = provider();
+    const { p } = realChildProvider();
     const { cb, c } = cbCollect();
     p.start(ctx("die"), cb);
     await waitFor(() => c.errors.length === 1);
