@@ -584,7 +584,13 @@ bootstrap = app.whenReady().then(async () => {
     attach: (raw) => eng.openUserDirectory(raw),
   });
 
-  const broadcast = forwardEvents(win.webContents);
+  const broadcastToMain = forwardEvents(win.webContents);
+  const broadcast: ReturnType<typeof forwardEvents> = (e) => {
+    broadcastToMain(e);
+    // Quick chat is a second persistent renderer: it must observe settings
+    // changes too, or a hidden/reopened panel keeps stale presets.
+    if (quickWin && !quickWin.isDestroyed()) forwardEvents(quickWin.webContents)(e);
+  };
   const onAccentColorChanged = (_event: Electron.Event, newColor: string) => {
     const next = normalizeOsAccentHex(newColor) ?? readSystemAccentColor();
     if (eng.systemAccentColor === next) return;

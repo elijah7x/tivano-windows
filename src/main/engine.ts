@@ -41,7 +41,11 @@ import {
   type HydraPersona,
   type ResolvedHydraLaunch,
 } from "../shared/hydra";
-import { prunedNewChatDefault, resolveNewChatPreset } from "../shared/newChatDefault";
+import {
+  newChatProviderAvailable,
+  prunedNewChatDefault,
+  resolveNewChatPreset,
+} from "../shared/newChatDefault";
 import { visibleThreads } from "../shared/threadOrder";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import {
@@ -1424,6 +1428,10 @@ export class Engine {
             {
               hydraOn: settings.hydraEnabled !== false,
               providerId: this.provider.descriptor.mode,
+              providerAvailable: newChatProviderAvailable(
+                this.provider.descriptor.mode,
+                this.codexInfo,
+              ),
             },
           )
         : undefined;

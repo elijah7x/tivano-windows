@@ -8,8 +8,23 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const ipcHandlers = new Map<string, (event: unknown, raw: unknown) => unknown>();
+vi.mock("electron", () => ({
+  ipcMain: {
+    handle: (channel: string, fn: (event: unknown, raw: unknown) => unknown) => {
+      ipcHandlers.set(channel, fn);
+    },
+    removeHandler: (channel: string) => {
+      ipcHandlers.delete(channel);
+    },
+  },
+  shell: { openExternal: async () => {}, openPath: async () => "", showItemInFolder: () => {} },
+  clipboard: { writeText: () => {} },
+}));
 import { Engine } from "../src/main/engine";
+import { registerIpc } from "../src/main/ipc";
 import { MockProvider } from "../src/main/mockProvider";
 import { Store } from "../src/main/store";
 import { newHydraPair } from "../src/shared/hydra";
@@ -18,21 +33,23 @@ import {
   newChatPresetChoices,
   newChatPresetStatus,
   newChatPresetTitle,
+  newChatProviderAvailable,
   prunedNewChatDefault,
   resolveNewChatPreset,
 } from "../src/shared/newChatDefault";
 
 const roots: string[] = [];
 afterEach(() => {
+  ipcHandlers.clear();
   while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
-function make() {
+function make(provider = new MockProvider({ tickMs: 1 })) {
   const root = mkdtempSync(join(tmpdir(), "tivano-p242-"));
   roots.push(root);
   const store = new Store(root);
   store.open();
-  const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test");
+  const engine = new Engine(store, provider, root, "0.0.0-test");
   return { store, engine, root };
 }
 
@@ -197,5 +214,80 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
     expect(() =>
       requestValidators["settings:set"]({ newThreadDefaultPairId: null }),
     ).not.toThrow();
+  });
+});
+
+
+describe("P2-42 quick:send and Codex availability", () => {
+  it("starts a saved-default preset automatically, and a plain Quick chat model clears the remembered preset", async () => {
+    const { engine, store } = make();
+    const pair = preset();
+    engine.setSettings({
+      hydraEnabled: true,
+      hydraPairs: [pair],
+      newThreadDefaultPairId: pair.id,
+      lastHydraPairId: pair.id,
+      lastNewChatPairId: pair.id,
+    });
+    const unreg = registerIpc({
+      engine,
+      allowedUrl: "file:///app/index.html",
+      broadcast: () => {},
+      quick: { show: () => {}, hide: () => {}, expand: () => {}, isVisible: () => true },
+      focusWindow: () => {},
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: "file:///app/index.html" },
+    };
+    try {
+      await ipcHandlers.get("quick:send")!(event, {
+        text: "synthetic plain model",
+        openApp: false,
+        model: "gpt-plain",
+        pairId: null,
+      });
+      await ipcHandlers.get("quick:send")!(event, {
+        text: "synthetic automatic",
+        openApp: false,
+        model: null,
+        pairId: null,
+      });
+      const threads = engine.snapshot().threads;
+      expect(threads).toHaveLength(2);
+      expect(threads[0]!.codexModel).toBe("gpt-plain");
+      expect(threads[0]!.hydraPairId).toBeUndefined();
+      expect(threads[0]!.subagentMode).toBeUndefined();
+      expect(threads[1]!.hydraPairId).toBe(pair.id);
+      expect(threads[1]!.subagentMode).toBe("preset");
+    } finally {
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
+  it("treats unconfigured, unsupported, or unknown Codex as unavailable for presets", () => {
+    expect(newChatProviderAvailable("mock", undefined)).toBe(true);
+    expect(newChatProviderAvailable("codex", { state: "fixture" })).toBe(true);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified" })).toBe(true);
+    expect(newChatProviderAvailable("codex", { state: "unsupported" })).toBe(false);
+    expect(newChatProviderAvailable("codex", { state: "unconfigured" })).toBe(false);
+    expect(newChatProviderAvailable("codex", undefined)).toBe(false);
+
+    for (const state of ["unconfigured", "unsupported"] as const) {
+      const provider = new MockProvider({ tickMs: 1 });
+      Object.defineProperty(provider, "descriptor", {
+        value: { ...provider.descriptor, mode: "codex" },
+      });
+      const { engine, store } = make(provider);
+      engine.codexInfo = { state, protocolPin: "test", cliVersion: "unknown" };
+      const pair = { ...newHydraPair("codex"), name: "Codex synthetic team" };
+      engine.setSettings({ hydraEnabled: true, hydraPairs: [pair], newThreadDefaultPairId: pair.id });
+      const thread = engine.createThread(null, undefined, { newChatDefault: true });
+      expect(thread.hydraPairId, state).toBeUndefined();
+      engine.shutdown();
+      store.close();
+    }
   });
 });

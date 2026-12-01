@@ -7,13 +7,30 @@
 // falls back to Last selection until it is usable again.
 
 import type { HydraPair } from "./hydra";
+import { hydraProviderName } from "./hydra";
 import { pickerPairTitle } from "./modelList";
+import type { CodexInfo } from "./types";
 
 export interface NewChatPresetContext {
   /** The app-wide Hydra switch (frozen settings.hydraEnabled). */
   hydraOn: boolean;
   /** The provider new chats run on. */
   providerId: string;
+  /** Whether that provider is usable on this launch; undefined means yes
+   *  for synthetic non-Codex providers and no for an unknown Codex state. */
+  providerAvailable?: boolean;
+}
+
+/** Whether new chats may use a pair on this launch's provider. Codex is
+ *  available only once its runtime is a fixture or a configured candidate
+ *  that passed the launch gate; unconfigured/unsupported (and an unknown
+ *  bootstrap state) stay unavailable. */
+export function newChatProviderAvailable(
+  providerId: string,
+  codex: Pick<CodexInfo, "state"> | null | undefined,
+): boolean {
+  if (providerId !== "codex") return true;
+  return codex?.state === "fixture" || codex?.state === "configured-unverified";
 }
 
 /** The preset a new chat starts from, or undefined for Last selection. */
@@ -22,7 +39,7 @@ export function resolveNewChatPreset(
   pairs: readonly HydraPair[],
   ctx: NewChatPresetContext,
 ): HydraPair | undefined {
-  if (!pairId || !ctx.hydraOn) return undefined;
+  if (!pairId || !ctx.hydraOn || ctx.providerAvailable === false) return undefined;
   return pairs.find((p) => p.id === pairId && p.provider === ctx.providerId);
 }
 
@@ -42,7 +59,9 @@ export function newChatPresetChoices(
   pairs: readonly HydraPair[],
   ctx: NewChatPresetContext,
 ): HydraPair[] {
-  return ctx.hydraOn ? pairs.filter((p) => p.provider === ctx.providerId) : [];
+  return ctx.hydraOn && ctx.providerAvailable !== false
+    ? pairs.filter((p) => p.provider === ctx.providerId)
+    : [];
 }
 
 /** The saved default after the preset list changes — a deleted preset
@@ -65,7 +84,7 @@ export function newChatPresetTitle(
   return pickerPairTitle(
     pair,
     (_provider, id) => id,
-    (provider) => (provider === "codex" ? "Codex" : provider),
+    (provider) => hydraProviderName(provider),
     formatAnyModel,
     formatWithItself,
   );

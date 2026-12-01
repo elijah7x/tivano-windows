@@ -38,6 +38,7 @@ import {
   newChatPresetChoices,
   newChatPresetStatus,
   newChatPresetTitle,
+  newChatProviderAvailable,
 } from "../../shared/newChatDefault";
 import { McpSection } from "./McpSection";
 import { RemoteMcpSection } from "./RemoteMcpSection";
@@ -1106,7 +1107,11 @@ function NewChatDefaultField(props: { settings: Settings; info: AppInfo }) {
   const t = useT();
   const { settings, info } = props;
   const pairs = settings.hydraPairs ?? [];
-  const ctx = { hydraOn: settings.hydraEnabled !== false, providerId: info.mode };
+  const ctx = {
+    hydraOn: settings.hydraEnabled !== false,
+    providerId: info.mode,
+    providerAvailable: newChatProviderAvailable(info.mode, info.codex),
+  };
   const chosen = settings.newThreadDefaultPairId;
   const status = newChatPresetStatus(chosen, pairs, ctx);
   const usable = new Set(newChatPresetChoices(pairs, ctx).map((p) => p.id));

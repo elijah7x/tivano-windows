@@ -3,12 +3,13 @@
 // v2.2.34 quick chat (frozen QuickChatView): one minimal box over other
 // apps — Return sends a new chat, ⌘↩ additionally opens Tivano, the
 // model chip picks the model (or, P2-42, a sub-agent preset) for that
-// message, expand carries the draft into the full chat, Esc/click-away hides while keeping the draft.
+// message, expand carries the draft into the full chat, Esc/click-away
+// hides while keeping the draft.
 // Honest deltas: Electron windows take real focus (no nonactivating
 // NSPanel), and the chip lists only the provider-reported catalog —
 // pending/unavailable shows no fabricated models.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
 import type {
@@ -21,71 +22,113 @@ import type { HydraPair } from "../../shared/hydra";
 import {
   newChatPresetChoices,
   newChatPresetTitle,
+  newChatProviderAvailable,
   resolveNewChatPreset,
 } from "../../shared/newChatDefault";
 
-/** One chip choice: a model, or (P2-42) a sub-agent preset. */
-type QuickChoice = { kind: "model"; id: string } | { kind: "pair"; pair: HydraPair };
+/** One chip choice: the automatic default, a plain model, or (P2-42) a
+ *  sub-agent preset. Automatic never fabricates a model: it follows the
+ *  saved default preset when usable, else Last selection. */
+type QuickChoice =
+  | { kind: "auto" }
+  | { kind: "model"; id: string; name: string }
+  | { kind: "pair"; pair: HydraPair };
+
+const AUTO_CHOICE: QuickChoice = { kind: "auto" };
+
+function choiceKey(c: QuickChoice | null): string {
+  if (!c) return "";
+  if (c.kind === "auto") return "auto";
+  return c.kind === "model" ? `m:${c.id}` : `p:${c.pair.id}`;
+}
 
 function QuickChatInner() {
   const t = useT();
   const areaRef = useRef<HTMLTextAreaElement>(null);
-  const [choices, setChoices] = useState<QuickChoice[]>([]);
-  const [choice, setChoice] = useState<QuickChoice | null>(null);
+  const loadSeq = useRef(0);
+  const [choices, setChoices] = useState<QuickChoice[]>([AUTO_CHOICE]);
+  const [choice, setChoice] = useState<QuickChoice>(AUTO_CHOICE);
+  const [defaultPair, setDefaultPair] = useState<HydraPair | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    void Promise.all([
-      api().invoke("models:list", {}),
-      api().invoke("state:get", {}),
-      api().invoke("app:info", {}),
-    ]).then(([r, s, i]) => {
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    try {
+      const [r, s, i] = await Promise.all([
+        api().invoke("models:list", {}),
+        api().invoke("state:get", {}),
+        api().invoke("app:info", {}),
+      ]);
+      if (seq !== loadSeq.current) return;
       const cat = r as CodexModelCatalog;
       const settings = (s as Snapshot).settings;
+      const info = i as AppInfo;
       const pairs = settings.hydraPairs ?? [];
       const ctx = {
         hydraOn: settings.hydraEnabled !== false,
-        providerId: (i as AppInfo).mode,
+        providerId: info.mode,
+        providerAvailable: newChatProviderAvailable(info.mode, info.codex),
       };
       // Honest: no fabricated model list while the catalog is not ready.
+      // The automatic row is always present, so a preset-only list still
+      // has a non-preset fallback and never renders as a blank chip.
       const list: QuickChoice[] = [
+        AUTO_CHOICE,
         ...(cat.state === "ready"
-          ? cat.models.map((m): QuickChoice => ({ kind: "model", id: m.id }))
+          ? cat.models.map((m): QuickChoice => ({
+              kind: "model",
+              id: m.id,
+              name: m.name || m.id,
+            }))
           : []),
-        ...newChatPresetChoices(pairs, ctx).map((pair): QuickChoice => ({ kind: "pair", pair })),
+        ...newChatPresetChoices(pairs, ctx).map((pair): QuickChoice => ({
+          kind: "pair",
+          pair,
+        })),
       ];
       setChoices(list);
-      const preset = resolveNewChatPreset(settings.newThreadDefaultPairId, pairs, ctx);
-      const defaultModel =
-        cat.state === "ready"
-          ? (cat.models.find((m) => m.isDefault)?.id ?? cat.models[0]?.id)
-          : undefined;
-      setChoice(
-        preset
-          ? { kind: "pair", pair: preset }
-          : defaultModel
-            ? { kind: "model", id: defaultModel }
-            : null,
+      setDefaultPair(resolveNewChatPreset(settings.newThreadDefaultPairId, pairs, ctx));
+      setChoice((prev) =>
+        list.find((c) => choiceKey(c) === choiceKey(prev)) ?? AUTO_CHOICE,
       );
-    });
-    areaRef.current?.focus();
+    } catch {
+      /* keep the last honest choices when a refresh fails */
+    }
   }, []);
 
-  const choiceKey = (c: QuickChoice | null) =>
-    !c ? "" : c.kind === "model" ? `m:${c.id}` : `p:${c.pair.id}`;
+  useEffect(() => {
+    void load();
+    areaRef.current?.focus?.();
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    const offEvent = api().onEvent((event) => {
+      if (event.type === "settings-changed") void load();
+    });
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      offEvent();
+    };
+  }, [load]);
+
+  const presetTitle = (pair: HydraPair) =>
+    newChatPresetTitle(
+      pair,
+      (prov) => t("Any %@ model", prov),
+      (lead) => t("%@ + itself", lead),
+    );
   const cycleModel = () => {
     if (!choices.length) return;
     const i = choices.findIndex((c) => choiceKey(c) === choiceKey(choice));
-    setChoice(choices[(i + 1) % choices.length] ?? null);
+    setChoice(choices[(i + 1) % choices.length] ?? AUTO_CHOICE);
   };
   const chipLabel =
-    choice?.kind === "pair"
-      ? newChatPresetTitle(
-          choice.pair,
-          (prov) => t("Any %@ model", prov),
-          (lead) => t("%@ + itself", lead),
-        )
-      : (choice?.id ?? "");
+    choice.kind === "pair"
+      ? presetTitle(choice.pair)
+      : choice.kind === "model"
+        ? choice.name
+        : defaultPair
+          ? presetTitle(defaultPair)
+          : t("Last selection");
 
   const send = (openApp: boolean) => {
     const area = areaRef.current;
@@ -96,8 +139,8 @@ function QuickChatInner() {
       .invoke("quick:send", {
         text,
         openApp,
-        model: choice?.kind === "model" ? choice.id : null,
-        pairId: choice?.kind === "pair" ? choice.pair.id : null,
+        model: choice.kind === "model" ? choice.id : null,
+        pairId: choice.kind === "pair" ? choice.pair.id : null,
       })
       .then(() => {
         if (area) area.value = "";

@@ -333,7 +333,7 @@ export function registerIpc(opts: IpcOptions): () => void {
       ...(p.pairId ? { presetPairId: p.pairId } : p.model ? { presetPairId: null } : {}),
     });
     const onPreset = !!p.pairId && thread.hydraPairId === p.pairId;
-    if (p.model && !onPreset) engine.setThreadModel(thread.id, p.model, null, null);
+    if (p.model && !onPreset) engine.setThreadModel(thread.id, p.model, null, null, null);
     engine.sendTurn(thread.id, p.text);
     opts.quick?.hide();
     if (p.openApp) opts.focusWindow?.();
