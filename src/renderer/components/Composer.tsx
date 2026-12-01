@@ -893,7 +893,16 @@ export function Composer(props: {
               if (dismissedText !== null && nextText !== dismissedText)
                 setDismissedText(null);
               setSelIdx(0);
-              if (!splitMentionSegments(nextText, resolvedMentions).some((s) => s.kind === "chip")) {
+              const nextOccurrences = shiftMentionOccurrences(
+                mentionOccurrencesRef.current,
+                text,
+                nextText,
+              );
+              if (
+                !splitMentionSegments(nextText, resolvedMentions, nextOccurrences).some(
+                  (s) => s.kind === "chip",
+                )
+              ) {
                 focusEditorAt(nextCaret, false);
               }
             }}
