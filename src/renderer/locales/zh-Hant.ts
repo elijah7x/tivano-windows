@@ -1080,6 +1080,8 @@ export const zhHant: Record<string, string> = {
   "Up to %d": "最多 %d 個",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "主代理：%@ - %@ | 子代理：%@ - %@ - %@",
   "Any %@ model": "任意 %@ 模型",
+  "Default: %@": "預設：%@",
+  "No preset": "無預設",
   "%@ + itself": "%@ + 自身",
   "%@'s default": "%@ 預設值",
   "%@ is not set up, heads stay on %@": "%@ 尚未設定，子代理仍使用 %@",
@@ -2185,4 +2187,7 @@ export const zhHant: Record<string, string> = {
   "Waiting for your decision.": "等待你的決定。",
   "Skipped sub-agent roles: %@": "已略過的子代理角色：%@",
   "Every sub-agent role was skipped.": "已略過全部子代理角色。",
+  // P2-42 (upstream catalog)
+  "Last selection": "上次選擇",
+  "The selected pairing is unavailable. New chats will use Last selection.": "所選模型搭配目前無法使用，新對話將沿用「上次選擇」。",
 };

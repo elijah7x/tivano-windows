@@ -644,6 +644,7 @@ const vSettings = vObject({
   lastHydraPairId: vOptional(vNonEmptyString(120)),
   lastNewChatPairId: vOptional(vNonEmptyString(120)),
   lastNewChatModel: vOptional(vModelPin),
+  newThreadDefaultPairId: vOptional(vNonEmptyString(120)),
   // P1-36: the sub-agent mode new chats seed from — optional so every
   // pre-P1-36 store loads verbatim; absent = derived per chat.
   subagentModeDefault: vOptional(

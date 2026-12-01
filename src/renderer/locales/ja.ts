@@ -1080,6 +1080,8 @@ export const ja: Record<string, string> = {
   "Up to %d": "最大 %d",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "リード：%@ - %@ | サブエージェント：%@ - %@ - %@",
   "Any %@ model": "任意の %@ モデル",
+  "Default: %@": "デフォルト: %@",
+  "No preset": "プリセットなし",
   "%@ + itself": "%@ + 自身",
   "%@'s default": "%@ のデフォルト",
   "%@ is not set up, heads stay on %@": "%@ は未設定のため、サブエージェントは引き続き %@ を使用します",
@@ -2185,4 +2187,7 @@ export const ja: Record<string, string> = {
   "Waiting for your decision.": "判断を待っています。",
   "Skipped sub-agent roles: %@": "スキップされたサブエージェントの役割：%@",
   "Every sub-agent role was skipped.": "すべてのサブエージェントの役割がスキップされました。",
+  // P2-42 (upstream catalog)
+  "Last selection": "前回の選択",
+  "The selected pairing is unavailable. New chats will use Last selection.": "選択されたペアは利用できません。新しいチャットでは「前回の選択」が使用されます。",
 };

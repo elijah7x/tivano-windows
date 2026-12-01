@@ -356,6 +356,9 @@ export interface Settings {
   lastNewChatPairId?: string;
   /** P2-03: the model the picker last selected locally. */
   lastNewChatModel?: ModelPin;
+  /** P2-42: the preset new chats start from (frozen
+   *  newThreadDefault.pair); absent = Last selection. */
+  newThreadDefaultPairId?: string;
   /** P1-36: the sub-agent mode new chats seed from (frozen picker
    *  default); absent = derived per chat. */
   subagentModeDefault?: SubagentMode;

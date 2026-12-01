@@ -1266,6 +1266,8 @@ const zhHans: Record<string, string> = {
   "Up to %d": "最多 %d 个",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "主智能体：%@ - %@ | 子智能体：%@ - %@ - %@",
   "Any %@ model": "任意 %@ 模型",
+  "Default: %@": "默认：%@",
+  "No preset": "无预设",
   "%@ + itself": "%@ + 自身",
   "%@'s default": "%@ 的默认设置",
   "%@ is not set up, heads stay on %@": "%@ 尚未配置，子智能体仍使用 %@",
@@ -2374,6 +2376,9 @@ const zhHans: Record<string, string> = {
   "Waiting for your decision.": "等待你的决定。",
   "Skipped sub-agent roles: %@": "已跳过的子代理角色：%@",
   "Every sub-agent role was skipped.": "已跳过全部子代理角色。",
+  // P2-42 (upstream catalog)
+  "Last selection": "上一次选择",
+  "The selected pairing is unavailable. New chats will use Last selection.": "所选模型搭配不可用，新对话将沿用“上一次选择”。",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {

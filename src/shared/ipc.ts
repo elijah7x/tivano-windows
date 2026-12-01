@@ -379,6 +379,7 @@ export const requestValidators = {
     text: vNonEmptyString(4000),
     openApp: vBoolean,
     model: vOptional(vNullable(vNonEmptyString(160))),
+    pairId: vOptional(vNullable(vNonEmptyString(120))),
   }),
   "quick:expand": vObject({ text: vString }),
   "projects:delete": vObject({ id: vId }),
@@ -593,6 +594,7 @@ export const requestValidators = {
     lastHydraPairId: vOptional(vNullable(vNonEmptyString(120))),
     lastNewChatPairId: vOptional(vNullable(vNonEmptyString(120))),
     lastNewChatModel: vOptional(vNullable(vModelPin)),
+    newThreadDefaultPairId: vOptional(vNullable(vNonEmptyString(120))),
     // F17: frozen modelList / modelSections / collapsedModelSections /
     // modelPreferences — whole-array writes (layout ops are computed
     // renderer-side via shared/modelList.ts, then persisted wholesale).
