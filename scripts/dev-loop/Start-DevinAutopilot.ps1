@@ -4675,14 +4675,16 @@ function Complete-CloudRun {
     if (-not $noCommitsAhead) {
       $hasDevinLabel = ($issueLabels -contains 'lane-devin')
       $hasHydrogenLabel = ($issueLabels -contains 'lane-hydrogen')
-      $alreadyHandedOff = ($hasDevinLabel -or $hasHydrogenLabel)
+      $hydrogenPausedNow = (Test-HydrogenPaused)
+      $reroutedFromHydrogen = ($hydrogenPausedNow -and $hasHydrogenLabel -and (-not $hasDevinLabel))
+      $alreadyHandedOff = if ($hydrogenPausedNow) { $hasDevinLabel } else { ($hasDevinLabel -or $hasHydrogenLabel) }
       $handoffLabel = ''
       if ($hasDevinLabel) {
         $handoffLabel = 'lane-devin'
+      } elseif ($hydrogenPausedNow) {
+        $handoffLabel = 'lane-devin'
       } elseif ($hasHydrogenLabel) {
         $handoffLabel = 'lane-hydrogen'
-      } elseif (Test-HydrogenPaused) {
-        $handoffLabel = 'lane-devin'
       } else {
         $openPrsRes = Invoke-Gh ('pr list -R ' + $Repo + ' --state open --limit 200 --json number,headRefName')
         if ($openPrsRes.exitCode -ne 0) {
@@ -4701,8 +4703,7 @@ function Complete-CloudRun {
             return $false
           }
         }
-        $hydrogenStopped = Test-Path -LiteralPath (Join-Path (Join-Path $script:WorkRoot 'hydrogen') 'STOP') -PathType Leaf
-        if ($hydrogenStopped) {
+        if (Test-HydrogenPaused) {
           $handoffLabel = 'lane-devin'
         } else {
           $devinCloudPrCount = 0
@@ -4760,7 +4761,14 @@ function Complete-CloudRun {
           return $false
         }
       }
-      if ($createdPr -or (-not $alreadyHandedOff)) {
+      if ($handoffLabel -eq 'lane-devin' -and $hasHydrogenLabel) {
+        $rmHydroRes = Invoke-Gh ('issue edit ' + $issueNum + ' -R ' + $Repo + ' --remove-label lane-hydrogen')
+        if ($rmHydroRes.exitCode -ne 0) {
+          Write-Log ('cloud lane: failed to remove stale lane-hydrogen from issue #' + $issueNum + ' while Hydrogen is paused (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $rmHydroRes) 160))
+          return $false
+        }
+      }
+      if ($createdPr -or (-not $alreadyHandedOff) -or $reroutedFromHydrogen) {
         $handoffMsg = 'Cloud lane pushed ' + $branch + ', PR #' + $prNumber + ' opened; the ' + $handoffLaneName + ' lane runs the self-check and gate.'
         $null = Send-CloudIssueComment -IssueNumber $issueNum -BodyText $handoffMsg
       }
