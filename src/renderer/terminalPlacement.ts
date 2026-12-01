@@ -5,7 +5,7 @@
 // the Toolbox's Terminal tab or docked at the bottom of the chat, never
 // both. The bottom dock slot stays shared with the Git panel. Windows
 // keeps the docked drawer as the initial preference so the existing
-// Terminal capsule and Ctrl+` behave as before until the user moves the
+// Terminal capsule and Ctrl+J behave as before until the user moves the
 // terminal into the Toolbox.
 
 export type DockSlot = "terminal" | "git" | null;

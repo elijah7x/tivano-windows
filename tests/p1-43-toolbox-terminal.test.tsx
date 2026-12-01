@@ -5,19 +5,31 @@
 // moveTerminalToChest), the Toolbox Terminal tab, the docked terminal's
 // move-to-Toolbox control and the branch capsule label.
 
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { DOMImplementation } from "@xmldom/xmldom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/renderer/client", () => ({
-  api: () => ({ platform: "win32", onEvent: () => () => {} }),
-  callApi: () => new Promise(() => {}),
-  clientStore: { draft: () => "", setDraft: () => {} },
+const clientMock = vi.hoisted(() => ({
+  callApi: vi.fn(),
+  tryCall: vi.fn(),
 }));
+
+vi.mock("../src/renderer/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/renderer/client")>();
+  return {
+    ...actual,
+    api: () => ({ platform: "win32", invoke: clientMock.callApi, onEvent: () => () => {} }),
+    callApi: (...args: unknown[]) => clientMock.callApi(...args),
+    tryCall: (...args: unknown[]) => clientMock.tryCall(...args),
+  };
+});
 vi.mock("@xterm/xterm", () => ({ Terminal: class {} }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
 
-import type { ChatThread } from "../src/shared/types";
+import type { ChatThread, TerminalInfo } from "../src/shared/types";
+import { defaultSettings } from "../src/main/store";
 import {
   INITIAL_PLACEMENT,
   placementReducer,
@@ -28,7 +40,9 @@ import {
 } from "../src/renderer/terminalPlacement";
 import { ToolboxPanel, ToolboxTerminalDocked } from "../src/renderer/components/ToolboxPanel";
 import { TerminalPanel } from "../src/renderer/components/TerminalPanel";
-import { branchButtonLabel } from "../src/renderer/components/BranchMenu";
+import { BranchMenu, branchButtonLabel } from "../src/renderer/components/BranchMenu";
+import { ChatView } from "../src/renderer/components/ChatView";
+import { setThreadTerminals } from "../src/renderer/terminalRegistry";
 import { LanguageContext } from "../src/renderer/locale";
 import { TRANSLATED_LANGUAGES, translate } from "../src/renderer/i18n";
 
@@ -36,6 +50,134 @@ const run = (actions: PlacementAction[], from: TerminalPlacement = INITIAL_PLACE
   actions.reduce(placementReducer, from);
 
 const thread = { id: "thread-synthetic-1", title: "Synthetic", projectId: null } as unknown as ChatThread;
+
+type DomGlobals = {
+  window?: unknown;
+  document?: unknown;
+  IS_REACT_ACT_ENVIRONMENT?: boolean;
+};
+type DomListener = (event: any) => void;
+
+function setRuntimeProp(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, configurable: true });
+}
+
+function captureEventTarget(target: object): Map<string, DomListener[]> {
+  const listeners = new Map<string, DomListener[]>();
+  setRuntimeProp(target, "addEventListener", (type: string, fn: DomListener) => {
+    const list = listeners.get(type) ?? [];
+    if (!list.includes(fn)) list.push(fn);
+    listeners.set(type, list);
+  });
+  setRuntimeProp(target, "removeEventListener", (type: string, fn: DomListener) => {
+    listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn));
+  });
+  setRuntimeProp(target, "dispatchEvent", () => true);
+  return listeners;
+}
+
+function patchEventTarget(target: object): void {
+  setRuntimeProp(target, "addEventListener", () => {});
+  setRuntimeProp(target, "removeEventListener", () => {});
+  setRuntimeProp(target, "dispatchEvent", () => true);
+}
+
+/** Minimal xmldom mount harness (no browser-DOM dependency) with capturable
+ * document listeners for the Toolbox panel's global dismiss behavior. */
+function installMountedDom(): {
+  document: Document;
+  documentListeners: Map<string, DomListener[]>;
+  fireDocument(type: string, event: any): void;
+  cleanup(): void;
+} {
+  const globals = globalThis as DomGlobals;
+  const previousWindow = globals.window;
+  const previousDocument = globals.document;
+  const previousActEnvironment = globals.IS_REACT_ACT_ENVIRONMENT;
+  const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+  const originalCreateElement = doc.createElement.bind(doc);
+  setRuntimeProp(doc, "createElement", (tagName: string) => {
+    const el = originalCreateElement(tagName);
+    setRuntimeProp(el, "contains", function (node: Node | null): boolean {
+      let cur: Node | null = node;
+      while (cur) {
+        if (cur === el) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    });
+    return el;
+  });
+  const originalCreateTextNode = doc.createTextNode.bind(doc);
+  setRuntimeProp(doc, "createTextNode", (data: string) => {
+    const node = originalCreateTextNode(data);
+    Object.defineProperty(node, "nodeValue", {
+      configurable: true,
+      get: () => node.data,
+      set: (value: string) => {
+        node.data = String(value);
+      },
+    });
+    return node;
+  });
+  const head = doc.createElement("head");
+  const body = doc.createElement("body");
+  doc.documentElement.appendChild(head);
+  doc.documentElement.appendChild(body);
+  setRuntimeProp(doc, "head", head);
+  setRuntimeProp(doc, "body", body);
+  setRuntimeProp(doc, "hasFocus", () => true);
+  const documentListeners = captureEventTarget(doc);
+  function HTMLIFrameElement(): void {}
+  const testWindow = {
+    document: doc,
+    HTMLIFrameElement,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => true,
+    setTimeout,
+    clearTimeout,
+    tivano: {
+      platform: "win32",
+      invoke: clientMock.callApi,
+      onEvent: () => () => {},
+    },
+  };
+  setRuntimeProp(doc, "defaultView", testWindow);
+  globals.document = doc;
+  globals.window = testWindow;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  return {
+    document: doc,
+    documentListeners,
+    fireDocument(type: string, event: any): void {
+      for (const fn of documentListeners.get(type) ?? []) fn(event);
+    },
+    cleanup(): void {
+      if (previousWindow === undefined) delete globals.window;
+      else globals.window = previousWindow;
+      if (previousDocument === undefined) delete globals.document;
+      else globals.document = previousDocument;
+      if (previousActEnvironment === undefined) delete globals.IS_REACT_ACT_ENVIRONMENT;
+      else globals.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    },
+  };
+}
+
+function patchMountContainer(container: Element): Element {
+  patchEventTarget(container);
+  return container;
+}
+
+beforeEach(() => {
+  clientMock.callApi.mockReset();
+  clientMock.tryCall.mockReset();
+  clientMock.callApi.mockImplementation((channel: string) => {
+    if (channel === "terminals:list") return Promise.resolve([]);
+    if (channel === "artifacts:list") return Promise.resolve([]);
+    return Promise.resolve(null);
+  });
+});
 
 const NEW_KEYS = [
   "Terminal is docked at the bottom of this chat",
@@ -174,7 +316,306 @@ describe("P1-43 branch capsule", () => {
   it("labels loading, detached and named branches", () => {
     expect(branchButtonLabel(t, { loaded: false, detached: false, current: "main" })).toBe("…");
     expect(branchButtonLabel(t, { loaded: true, detached: true, current: undefined })).toBe(translate("zh-Hans", "Detached"));
+    expect(branchButtonLabel(t, { loaded: true, detached: false, current: undefined, unavailable: "branches-failed" })).toBe(
+      translate("zh-Hans", "Not a Git repository"),
+    );
+    expect(branchButtonLabel(t, { loaded: true, detached: false, current: undefined, unavailable: "git-missing" })).toBe(
+      translate("zh-Hans", "Git is unavailable"),
+    );
     expect(branchButtonLabel(t, { loaded: true, detached: false, current: "feature/synthetic" })).toBe("feature/synthetic");
+  });
+});
+
+function branchMenuTree(overrides: Partial<React.ComponentProps<typeof BranchMenu>> = {}): React.ReactElement {
+  return createElement(
+    LanguageContext.Provider,
+    { value: "en" },
+    createElement(BranchMenu, {
+      threadId: thread.id,
+      worktree: false,
+      directory: "C:\\synthetic\\repo",
+      running: false,
+      ...overrides,
+    }),
+  );
+}
+
+describe("P1-43 mounted BranchMenu", () => {
+  it("refreshes branch rows when the worktree binding or project directory changes", async () => {
+    clientMock.callApi.mockImplementation((channel: string) => {
+      if (channel === "git:branches") {
+        return Promise.resolve({
+          kind: "ready",
+          branches: [{ name: "main", isCurrent: true }],
+          detached: false,
+        });
+      }
+      return Promise.resolve(null);
+    });
+    const dom = installMountedDom();
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      const branchCalls = () => clientMock.callApi.mock.calls.filter(([channel]) => channel === "git:branches").length;
+
+      await act(async () => {
+        root.render(branchMenuTree());
+      });
+      expect(container.toString()).toContain("main");
+      expect(branchCalls()).toBe(1);
+
+      await act(async () => {
+        root.render(branchMenuTree({ worktree: true }));
+      });
+      expect(branchCalls()).toBe(2);
+
+      await act(async () => {
+        root.render(branchMenuTree({ worktree: true, directory: "C:\\synthetic\\other-project" }));
+      });
+      expect(branchCalls()).toBe(3);
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("drops a stale branch-list response after the thread switches", async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    clientMock.callApi.mockImplementation((channel: string) => {
+      if (channel === "git:branches") return new Promise((resolve) => pending.push(resolve));
+      return Promise.resolve(null);
+    });
+    const dom = installMountedDom();
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+
+      await act(async () => {
+        root.render(branchMenuTree({ threadId: "thread-synthetic-a" }));
+      });
+      await act(async () => {
+        root.render(branchMenuTree({ threadId: "thread-synthetic-b" }));
+      });
+      expect(pending).toHaveLength(2);
+
+      await act(async () => {
+        pending[0]?.({
+          kind: "ready",
+          branches: [{ name: "stale-branch", isCurrent: true }],
+          detached: false,
+        });
+        await Promise.resolve();
+      });
+      expect(container.toString()).not.toContain("stale-branch");
+
+      await act(async () => {
+        pending[1]?.({
+          kind: "ready",
+          branches: [{ name: "current-branch", isCurrent: true }],
+          detached: false,
+        });
+        await Promise.resolve();
+      });
+      expect(container.toString()).toContain("current-branch");
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("shows an honest non-Git/unavailable state instead of Detached", async () => {
+    clientMock.callApi.mockImplementation((channel: string) => {
+      if (channel === "git:branches") return Promise.resolve({ kind: "unavailable", reason: "branches-failed" });
+      return Promise.resolve(null);
+    });
+    const dom = installMountedDom();
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+
+      await act(async () => {
+        root.render(branchMenuTree());
+      });
+      const html = container.toString();
+      expect(html).toContain("Not a Git repository");
+      expect(html).not.toContain("Detached");
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+});
+
+describe("P1-43 ChatView terminal toggle", () => {
+  it("renders pressed while the terminal is hosted in the Toolbox", () => {
+    const chatThread: ChatThread = {
+      id: "thread-synthetic-chat",
+      title: "Synthetic chat",
+      projectId: null,
+      createdAt: 1000,
+      updatedAt: 2000,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+    };
+    const placement = run([{ type: "moveToToolbox" }]);
+    const html = render(
+      "en",
+      createElement(ChatView, {
+        thread: chatThread,
+        threads: [chatThread],
+        project: null,
+        projects: [],
+        providerLabel: "Mock Provider",
+        mode: "mock",
+        directory: "C:\\synthetic\\repo",
+        dock: null,
+        onToggleDock: () => {},
+        placement,
+        onPlacement: () => {},
+        settings: defaultSettings(),
+      }),
+    );
+    expect(html).toMatch(/class="term-toggle on"[^>]*aria-pressed="true"[^>]*>Terminal<\/button>/);
+    expect(html).toContain("term-panel term-embedded");
+  });
+});
+
+describe("P1-43 mounted Toolbox interactions", () => {
+  it("honors the terminal-toggle outside-click guard, Escape-in-terminal suppression, and thread switches", async () => {
+    const dom = installMountedDom();
+    const actions: string[] = [];
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      const openTerminal = run([
+        { type: "toggleTerminal" },
+        { type: "toggleToolbox" },
+        { type: "selectTab", tab: "terminal" },
+      ]);
+      const tree = (id: string): React.ReactElement =>
+        createElement(
+          LanguageContext.Provider,
+          { value: "en" },
+          createElement(ToolboxPanel, {
+            thread: { ...thread, id } as ChatThread,
+            refreshKey: "0",
+            placement: openTerminal,
+            onPlacement: (action) => actions.push(action.type),
+          }),
+        );
+      const closeCount = () => actions.filter((a) => a === "closeToolbox").length;
+      const switchCount = () => actions.filter((a) => a === "threadSwitched").length;
+
+      await act(async () => {
+        root.render(tree("thread-synthetic-toolbox-a"));
+      });
+      expect(switchCount()).toBe(1);
+      expect(dom.documentListeners.get("mousedown")?.length).toBeGreaterThan(0);
+
+      const toggleTarget = dom.document.createElement("button");
+      setRuntimeProp(toggleTarget, "closest", (selector: string) =>
+        selector === "[data-terminal-toggle]" ? toggleTarget : null,
+      );
+      dom.fireDocument("mousedown", { target: toggleTarget });
+      expect(closeCount()).toBe(0);
+
+      const outside = dom.document.createElement("button");
+      setRuntimeProp(outside, "closest", () => null);
+      dom.fireDocument("mousedown", { target: outside });
+      expect(closeCount()).toBe(1);
+
+      dom.fireDocument("keydown", {
+        key: "Escape",
+        target: { closest: (selector: string) => (selector === ".term-body" ? {} : null) },
+      });
+      expect(closeCount()).toBe(1);
+      dom.fireDocument("keydown", { key: "Escape", target: { closest: () => null } });
+      expect(closeCount()).toBe(2);
+
+      await act(async () => {
+        root.render(tree("thread-synthetic-toolbox-b"));
+      });
+      expect(switchCount()).toBe(2);
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+});
+
+describe("P1-43 terminal honest states", () => {
+  const terminalThread = (id: string): ChatThread => ({ ...thread, id }) as ChatThread;
+  const terminalInfo = (id: string, state: TerminalInfo["state"], reason: string): TerminalInfo => ({
+    id,
+    threadId: id,
+    title: "Terminal 1",
+    state,
+    incarnation: 1,
+    cwd: "C:\\synthetic\\repo",
+    reason,
+  });
+
+  it("renders error and unavailable overlays in the embedded terminal", () => {
+    const errorThread = terminalThread("thread-synthetic-terminal-error");
+    const errorInfo = { ...terminalInfo("terminal-synthetic-error", "error", "host-error:synthetic failure"), threadId: errorThread.id };
+    setThreadTerminals(errorThread.id, [errorInfo]);
+    try {
+      const html = render(
+        "en",
+        createElement(TerminalPanel, {
+          thread: errorThread,
+          readOnly: false,
+          height: 0,
+          embedded: true,
+          onHide: () => {},
+          onDockToBottom: () => {},
+        }),
+      );
+      expect(html).toContain("Terminal error");
+      expect(html).toContain("synthetic failure");
+    } finally {
+      setThreadTerminals(errorThread.id, []);
+    }
+
+    const unavailableThread = terminalThread("thread-synthetic-terminal-unavailable");
+    const unavailableInfo = {
+      ...terminalInfo("terminal-synthetic-unavailable", "unavailable", "platform"),
+      threadId: unavailableThread.id,
+    };
+    setThreadTerminals(unavailableThread.id, [unavailableInfo]);
+    try {
+      const html = render(
+        "en",
+        createElement(TerminalPanel, {
+          thread: unavailableThread,
+          readOnly: false,
+          height: 0,
+          embedded: true,
+          onHide: () => {},
+          onDockToBottom: () => {},
+        }),
+      );
+      expect(html).toContain("The terminal isn&#x27;t available on this platform yet");
+    } finally {
+      setThreadTerminals(unavailableThread.id, []);
+    }
   });
 });
 

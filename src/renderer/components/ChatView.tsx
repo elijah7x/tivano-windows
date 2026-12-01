@@ -40,6 +40,7 @@ import { ToolboxPanel } from "./ToolboxPanel";
 import {
   INITIAL_PLACEMENT,
   placementReducer,
+  terminalShown,
   type PlacementAction,
   type TerminalPlacement,
 } from "../terminalPlacement";
@@ -1041,6 +1042,7 @@ export function ChatView(props: {
   const hasDirectory = props.directory !== undefined && props.directory !== null;
   const placement = props.placement ?? localPlacement;
   const onPlacement = props.onPlacement ?? localPlace;
+  const terminalActive = terminalShown(placement);
 
   return (
     <main className="chat">
@@ -1110,6 +1112,7 @@ export function ChatView(props: {
             <BranchMenu
               threadId={thread.id}
               worktree={thread.worktreeDir !== undefined}
+              directory={props.directory}
               running={turn?.status === "running" || turn?.status === "waiting-approval"}
               readOnly={props.readOnly === true}
               onWorktree={() => setWorktreeOpen(true)}
@@ -1118,10 +1121,10 @@ export function ChatView(props: {
           {props.onToggleDock && (
             <div className="chrome-capsule">
               <button
-                className={`term-toggle ${props.dock === "terminal" ? "on" : ""}`}
+                className={`term-toggle ${terminalActive ? "on" : ""}`}
                 data-terminal-toggle="true"
                 onClick={() => props.onToggleDock!("terminal")}
-                aria-pressed={props.dock === "terminal"}
+                aria-pressed={terminalActive}
                 title={t("Terminal")}
               >
                 {t("Terminal")}

@@ -165,6 +165,10 @@ export function TerminalPanel(props: {
         return `${t("Terminal error")}: ${
           s.reason ? terminalReasonLabel(t, translateError, s.reason) : t("Unknown")
         }`;
+      case "unavailable":
+        return s.reason
+          ? terminalReasonLabel(t, translateError, s.reason)
+          : t("The terminal isn't available on this platform yet");
       case "closing":
         return t("Closing…");
       default:
