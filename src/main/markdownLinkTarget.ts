@@ -187,11 +187,26 @@ function isUncPath(path: string): boolean {
 
 /** Lower-case extension check — `.\x\APP.EXE` refuses the same as
  *  `app.exe`; a directory hit is still opened (the exec check guards
- *  `shell.openPath`, and opening a directory launches Explorer). */
+ *  `shell.openPath`, and opening a directory launches Explorer).
+ *  Windows canonicalization is part of the decision: the filesystem and
+ *  ShellExecute strip trailing ASCII spaces/dots from the leaf, and an
+ *  NTFS stream suffix (`run.exe::$DATA`, `run.exe:stream`) still targets
+ *  the same host file. Classify the leaf after stripping both forms so
+ *  those spellings cannot bypass the deny list. */
 function isExecutablePath(path: string): boolean {
-  const dot = path.lastIndexOf(".");
-  if (dot < 0) return false;
-  return EXECUTABLE_EXTS.has(path.slice(dot).toLowerCase());
+  const leaf = path.split(/[\\/]/).pop() ?? path;
+  const stream = leaf.indexOf(":");
+  const hostLeaf = stream >= 0 ? leaf.slice(0, stream) : leaf;
+  const extensionOf = (name: string): string => {
+    const canonical = name.replace(/[. ]+$/u, "");
+    const dot = canonical.lastIndexOf(".");
+    return dot < 0 ? "" : canonical.slice(dot).toLowerCase();
+  };
+  // Check both the host leaf (`run.exe:stream`) and the full stream
+  // spelling (`notes.txt:run.exe`): either side can decide how the open
+  // verb is chosen, so neither may smuggle a launcher extension through.
+  return EXECUTABLE_EXTS.has(extensionOf(hostLeaf)) ||
+    EXECUTABLE_EXTS.has(extensionOf(leaf));
 }
 
 function expandTilde(path: string): string {

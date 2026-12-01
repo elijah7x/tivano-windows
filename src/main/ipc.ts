@@ -512,7 +512,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     let base: string | null = null;
     if (p.threadId) {
       try {
-        base = engine.threadDirectory(p.threadId);
+        base = engine.threadExecutionDirectory(p.threadId);
       } catch {
         base = null;
       }

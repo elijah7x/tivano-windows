@@ -269,6 +269,25 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
     });
   });
 
+  it("classifies Windows canonical executable spellings before opening", () => {
+    // The filesystem and ShellExecute both canonicalize trailing ASCII
+    // dots/spaces, and an NTFS stream suffix still targets the host file.
+    // Those spellings must hit the same deny list as the plain `.exe` —
+    // otherwise `run.exe.` or `run.exe::$DATA` would launch when clicked.
+    const stat = vi.fn((_p: string): MarkdownLinkStat => "file");
+    for (const href of [
+      "tools/run.exe.",
+      "tools/run.exe ",
+      "tools/run.exe%20",
+      "tools/run.exe::$DATA",
+      "tools/run.exe:payload",
+      "tools/notes.txt:run.exe",
+      "tools/run.exe:12",
+    ]) {
+      expect(resolve(href, BASE, stat), href).toEqual({ kind: "missing" });
+    }
+  });
+
   it("resolves a driveless rooted path on the BASE's drive", () => {
     // `\x`/`/x` count as absolute on win32 — without the base anchor
     // they would resolve against the process cwd's drive. The base
