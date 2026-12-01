@@ -6,7 +6,16 @@
 // events can never contaminate a session.
 
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import type { Store } from "./store";
@@ -98,6 +107,8 @@ import {
   formatReset as limitFormatReset,
 } from "./usageLimit";
 import { limitHandoffText } from "./limitHandoff";
+import { AttachmentService } from "./attachmentService";
+import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
 import { threadsInAffiliation } from "../shared/threadOrder";
@@ -105,6 +116,7 @@ import { buildPredictionContext, extractNextPrompt, extractTitle } from "../shar
 import type {
   AppInfo,
   ApprovalRequest,
+  AttachmentRef,
   ChatThread,
   ChimeraCasting,
   ChimeraCastingRow,
@@ -122,6 +134,7 @@ import type {
   Snapshot,
   SubagentMode,
   TextGenerationChoice,
+  ThreadContinuation,
   TodoStep,
   Turn,
   WorktreeResult,
@@ -176,6 +189,8 @@ export interface SleepBlocker {
 export class Engine {
   private listeners = new Set<(e: AppEvent) => void>();
   private handles = new Map<string, ProviderTurnHandle>();
+  /** Turn IDs that injected an unsent continuation prompt at provider.start. */
+  private readonly continuationSentTurns = new Set<string>();
   /** Distinct tool-activity store ids seen per live turn (bounded). */
   private toolItemsSeen = new Map<string, Set<string>>();
   /** Codex approvals whose answer is being written to the wire — the
@@ -330,6 +345,9 @@ export class Engine {
   /** P2-58: threads currently running an async provider rewind (frozen
    *  ThreadRuntime.isReverting). Prevents concurrent sends or rewinds. */
   private readonly revertingThreads = new Set<string>();
+  /** P1-44: worktree directories currently being removed by removeThreadWorktree
+   *  so branchThread cannot bind a sibling to a checkout mid-removal. */
+  private readonly removingWorktreeDirs = new Set<string>();
   /** P2-01: per-thread generation token for next-prompt predictions (bumped
    *  on new sends, rewinds, archive/delete, or textGeneration=off) and
    *  external local-control turns that should not trigger predictions. */
@@ -1661,7 +1679,10 @@ export class Engine {
     // thread record is gone.
     const del = this.mustThread(id);
     const wt = del.worktreeDir;
-    if (wt !== undefined && this.worktrees) {
+    const sharedWorktree =
+      wt !== undefined &&
+      this.store.state.threads.some((t) => t.id !== id && t.worktreeDir === wt);
+    if (wt !== undefined && this.worktrees && !sharedWorktree) {
       const projectId = del.projectId;
       if (projectId) {
         if (del.hydraHead)
@@ -2463,6 +2484,7 @@ export class Engine {
         });
       }
       if (pendingContinuation) {
+        this.continuationSentTurns.add(turn.id);
         this.store.update(() => {
           const t = this.store.state.threads.find((x) => x.id === threadId);
           if (t?.continuation && !t.continuation.sent)
@@ -3247,6 +3269,8 @@ export class Engine {
     this.store.update((d) => {
       if (patch.theme) d.settings.theme = patch.theme;
       if (patch.appearanceMode !== undefined) d.settings.appearanceMode = patch.appearanceMode;
+      else if (patch.theme && d.settings.appearanceMode === undefined)
+        d.settings.appearanceMode = "system";
       if (patch.language) d.settings.language = patch.language;
       if (patch.chimeWhenFinished !== undefined)
         d.settings.chimeWhenFinished = patch.chimeWhenFinished;
@@ -3857,10 +3881,21 @@ export class Engine {
     this.ensureThreadLoaded(threadId);
     if (!this.worktrees) return { kind: "unavailable", reason: "worktrees-unavailable" };
     if (!thread.projectId) return { kind: "unavailable", reason: "thread-has-no-project" };
-    if (!thread.worktreeDir) return { kind: "unavailable", reason: "no-worktree" };
+    const worktreeDir = thread.worktreeDir;
+    if (!worktreeDir) return { kind: "unavailable", reason: "no-worktree" };
     if (thread.turn && (thread.turn.status === "running" || thread.turn.status === "waiting-approval"))
       return { kind: "unavailable", reason: "turn-active" };
-    const res = await this.worktrees.worktreeRemove(thread.projectId, thread.worktreeDir);
+    if (this.store.state.threads.some((t) => t.id !== threadId && t.worktreeDir === worktreeDir))
+      return { kind: "unavailable", reason: "worktree-shared" };
+    if (this.removingWorktreeDirs.has(worktreeDir))
+      return { kind: "unavailable", reason: "worktree-removing" };
+    this.removingWorktreeDirs.add(worktreeDir);
+    let res: WorktreeResult;
+    try {
+      res = await this.worktrees.worktreeRemove(thread.projectId, worktreeDir);
+    } finally {
+      this.removingWorktreeDirs.delete(worktreeDir);
+    }
     if (res.kind !== "removed") return res;
     this.store.update((d) => {
       const t = d.threads.find((x) => x.id === threadId);
@@ -3868,8 +3903,8 @@ export class Engine {
       delete t.worktreeDir;
       t.updatedAt = Date.now();
     });
-    const updated = this.mustThread(threadId);
-    this.emit({ type: "thread-updated", thread: updated });
+    const updated = this.store.state.threads.find((x) => x.id === threadId);
+    if (updated) this.emit({ type: "thread-updated", thread: updated });
     return res;
   }
 
@@ -4045,6 +4080,180 @@ export class Engine {
   }
 
   /**
+   * P1-44 Branch from here (v3.0.26 AppModel.branchThread): a new chat in
+   * the same project carrying the source's copied history up to the
+   * chosen point, the source's chat settings and its folder. The branch
+   * has no provider session of its own yet, so its first send carries
+   * the copied history once as forwarded context (the transcript-provider
+   * path upstream). A "before" branch returns the user message as the
+   * composer draft. The source chat is never touched.
+   */
+  branchThread(
+    sourceId: string,
+    turnId: string,
+    point: ThreadBranchPoint,
+  ): { thread: ChatThread; draft?: string; draftAttachments?: AttachmentRef[] } {
+    this.assertMutable();
+    const source = this.mustThread(sourceId);
+    this.ensureThreadLoaded(sourceId);
+    const live = source.turn;
+    if (
+      (live && (live.status === "running" || live.status === "waiting-approval")) ||
+      this.revertingThreads.has(sourceId)
+    )
+      throw new EngineError(
+        "Could not branch chat: Wait for the current reply to finish before branching.",
+      );
+    if (source.worktreeDir !== undefined && this.removingWorktreeDirs.has(source.worktreeDir))
+      throw new EngineError(
+        "Could not branch chat: Wait for worktree removal to finish before branching.",
+      );
+    const slice = sliceThreadForBranch(source.messages, live, turnId, point);
+    if (!slice)
+      throw new EngineError(
+        "Could not branch chat: This message can no longer be branched from.",
+      );
+    const hasHistory = slice.messages.some(
+      (m) => (m.role === "user" || m.role === "assistant") && m.content.trim() !== "",
+    );
+    // A branched chat already carries its copied turns in `slice.messages`,
+    // so chaining its full `source.continuation` on re-branch would duplicate
+    // copied history. But chaining nothing loses the forwarded preamble a
+    // branch of a forwarded chat inherited. The middle path: chain only the
+    // `inheritedContext` preamble portion (recorded at capture time).
+    let inheritedContinuation: ThreadContinuation | undefined;
+    if (source.continuation) {
+      if (!source.branchOrigin) {
+        inheritedContinuation = source.continuation;
+      } else if (source.continuation.inheritedContext) {
+        inheritedContinuation = {
+          sourceThreadId: source.continuation.sourceThreadId,
+          sourceTitle: source.continuation.sourceTitle,
+          createdAt: source.continuation.createdAt,
+          context: source.continuation.inheritedContext!,
+          isTruncated: source.continuation.inheritedIsTruncated ?? source.continuation.isTruncated,
+          sent: false,
+        };
+      }
+    }
+    const continuation =
+      hasHistory || inheritedContinuation
+        ? captureContinuation(
+            slice.messages,
+            source.id,
+            source.title,
+            inheritedContinuation,
+          )
+        : undefined;
+    const now = Date.now();
+    const thread: ChatThread = {
+      id: randomUUID(),
+      projectId: source.projectId,
+      title: branchTitle(source.title, this.store.state.settings.language),
+      titleUserSet: true,
+      createdAt: now,
+      updatedAt: now,
+      messages: slice.messages,
+      turn: null,
+      sessionGrants: [],
+      hasStartedTurn: slice.lastCopiedMessageId !== undefined,
+      ...(source.codexModel !== undefined ? { codexModel: source.codexModel } : {}),
+      ...(source.codexEffort !== undefined ? { codexEffort: source.codexEffort } : {}),
+      ...(source.codexServiceTier !== undefined
+        ? { codexServiceTier: source.codexServiceTier }
+        : {}),
+      runtimeMode:
+        source.runtimeMode ?? this.store.state.settings.defaultRuntimeMode ?? "fullAccess",
+      ...(source.interactionMode !== undefined
+        ? { interactionMode: source.interactionMode }
+        : {}),
+      ...(source.hydraEnabled !== undefined ? { hydraEnabled: source.hydraEnabled } : {}),
+      ...(source.hydraPairId !== undefined ? { hydraPairId: source.hydraPairId } : {}),
+      ...(source.subagentMode !== undefined ? { subagentMode: source.subagentMode } : {}),
+      // Same folder as the source: a shared worktree is only removed
+      // once no chat uses it (see deleteThread). A hydraHead's
+      // worktreeDir is an ephemeral scratch copy deleted on landing, so
+      // branches from a head never share it.
+      ...(source.worktreeDir !== undefined && !source.hydraHead
+        ? { worktreeDir: source.worktreeDir }
+        : {}),
+      ...(continuation ? { continuation } : {}),
+      branchOrigin: {
+        sourceThreadId: source.id,
+        sourceTitle: source.title,
+        ...(slice.lastCopiedMessageId !== undefined
+          ? { lastCopiedMessageId: slice.lastCopiedMessageId }
+          : {}),
+      },
+    };
+    // Standalone chats work in an app-owned task workspace folder; copy
+    // it best-effort so files referenced in the copied history stay there.
+    if (
+      source.projectId === null &&
+      !source.parentThreadId &&
+      this.paths?.hasTaskWorkspaceRoot()
+    ) {
+      const srcTaskDir = this.paths.taskWorkspaceIfExists(source.id);
+      if (srcTaskDir) {
+        try {
+          const destGrant = this.paths.ensureTaskWorkspace(thread.id);
+          cpSync(srcTaskDir, destGrant.directory, {
+            recursive: true,
+            filter: (src) => !lstatSync(src).isSymbolicLink(),
+          });
+        } catch {
+          /* best-effort task workspace copy */
+        }
+      }
+    }
+    // Restage "before" user-message attachments into fresh library copies so
+    // the new branch owns its pending draft chips independently of source.
+    const stagedDraft: { id: string; name: string; size: number; path: string }[] = [];
+    if (slice.draftAttachments.length > 0) {
+      const attachmentsRoot = join(this.dataRoot, "attachments");
+      for (const a of slice.draftAttachments.slice(0, Engine.ATTACHMENT_LIMIT)) {
+        if (!a.id || a.id === "." || a.id === ".." || /[\\/]/.test(a.id)) continue;
+        const safeName = AttachmentService.copyName(a.name);
+        const srcPath = join(attachmentsRoot, a.id, safeName);
+        if (!existsSync(srcPath)) continue;
+        try {
+          const newId = randomUUID();
+          const destDir = join(attachmentsRoot, newId);
+          const destPath = join(destDir, safeName);
+          mkdirSync(destDir, { recursive: true });
+          copyFileSync(srcPath, destPath);
+          stagedDraft.push({ id: newId, name: a.name, size: a.size, path: destPath });
+        } catch {
+          /* skip unreadable library copy */
+        }
+      }
+      if (stagedDraft.length > 0) {
+        this.pendingAttachments.set(thread.id, stagedDraft);
+      }
+    }
+    this.store.update((d) => {
+      d.threads.push(thread);
+      d.ui.selectedThreadId = thread.id;
+    });
+    this.touchThreadAccess(thread.id);
+    this.emit({ type: "thread-added", thread });
+    this.emit({ type: "thread-selected", threadId: thread.id });
+    return {
+      thread,
+      ...(slice.draft !== undefined ? { draft: slice.draft } : {}),
+      ...(stagedDraft.length > 0
+        ? {
+            draftAttachments: stagedDraft.map(({ id, name, size }) => ({
+              id,
+              name,
+              size,
+            })),
+          }
+        : {}),
+    };
+  }
+
+  /**
    * F01/F02: reorder a thread inside its own affiliation (frozen
    * `moveThread(id,to:placeAfter:)`). The dragged thread takes the
    * target's pin state; the whole section is renumbered 0..n-1.
@@ -4097,7 +4306,13 @@ export class Engine {
       thread.turn !== null ||
       thread.hasStartedTurn === true ||
       this.readThreadMessages(id).some((m) => m.role === "user");
-    if (thread.isArchived || started || this.limitWaits.has(id)) return false;
+    if (
+      thread.isArchived ||
+      started ||
+      thread.branchOrigin !== undefined ||
+      this.limitWaits.has(id)
+    )
+      return false;
     // applyThreadAffiliation: stop the session, drop queued sends, clear
     // the provider identity — terminals are closed by the IPC layer
     // (terminals live outside the engine, same as deleteThread).
@@ -4107,6 +4322,7 @@ export class Engine {
     this.provider.endSession?.(id);
     this.store.update(() => {
       thread.projectId = target;
+      delete thread.worktreeDir;
       delete thread.providerThread;
       delete thread.sortOrder;
       if (target) {
@@ -5289,6 +5505,16 @@ export class Engine {
     this.handles.delete(thread.id);
     this.toolItemsSeen.delete(turn.id);
     this.checkpoints?.turnEnded(thread.id, turn.id, status);
+    const carriedContinuation = this.continuationSentTurns.delete(turn.id);
+    if (
+      carriedContinuation &&
+      status !== "done" &&
+      thread.continuation?.sent === true &&
+      !turn.providerTurnId &&
+      !thread.messages.some((m) => m.providerTurnId !== undefined)
+    ) {
+      thread.continuation.sent = false;
+    }
     this.store.update(() => {});
     this.syncAttentionHook();
     this.emit({ type: "thread-updated", thread });
@@ -7112,7 +7338,10 @@ export class Engine {
         (landing.files.length === 0 ||
           landing.patchPath !== undefined ||
           landing.error === undefined);
-      if (preserved) {
+      const sharedCopy = this.store.state.threads.some(
+        (t) => t.id !== head.id && t.worktreeDir === copy,
+      );
+      if (preserved && !sharedCopy) {
         const removed = await this.worktrees
           .hydraCopyRemove(head.projectId, copy)
           .catch(() => null);
@@ -8270,7 +8499,18 @@ export class Engine {
       throw new EngineError("Stop the running agents before reverting this conversation.");
     const removed = this.removedTurnSet(thread, turnId);
     this.bumpPredictionGen(threadId);
-    if (!this.provider.rollback) {
+    // P1-44 (v3.0.26 ThreadRuntime.revert): an unsent branch (or a branch
+    // whose provider session has no remaining provider turns) carries its
+    // copied turns only in continuation, so rewinding it bypasses provider
+    // rollback and updates continuation instead of failing on missing
+    // providerTurnId.
+    const hasProviderTurns =
+      thread.messages.some((m) => m.providerTurnId !== undefined) ||
+      thread.turn?.providerTurnId !== undefined;
+    const pendingBranchContinuation =
+      thread.branchOrigin !== undefined &&
+      (thread.providerThread === undefined || !hasProviderTurns);
+    if (!this.provider.rollback || pendingBranchContinuation) {
       this.provider.endSession?.(threadId);
       delete thread.providerThread;
       this.applyRewind(thread, removed);
@@ -8288,8 +8528,18 @@ export class Engine {
     this.revertingThreads.add(threadId);
     try {
       let targetProviderTurnId: string | undefined;
+      let firstRemovedProviderTurnId: string | undefined;
+      let hasProviderTurnOutsideRemoved = false;
       const turnHasNonError = new Map<string, boolean>();
       for (const m of thread.messages) {
+        const inRemoved = m.turnId !== undefined && removed.has(m.turnId);
+        if (m.providerTurnId) {
+          if (inRemoved && !firstRemovedProviderTurnId) {
+            firstRemovedProviderTurnId = m.providerTurnId;
+          } else if (!inRemoved) {
+            hasProviderTurnOutsideRemoved = true;
+          }
+        }
         if (!m.turnId || !removed.has(m.turnId)) continue;
         if (m.turnId === turnId && !targetProviderTurnId && m.providerTurnId) {
           targetProviderTurnId = m.providerTurnId;
@@ -8307,6 +8557,21 @@ export class Engine {
         thread.turn.providerTurnId
       ) {
         targetProviderTurnId = thread.turn.providerTurnId;
+      }
+      if (thread.turn?.providerTurnId) {
+        const inRemoved = removed.has(thread.turn.id);
+        if (inRemoved && !firstRemovedProviderTurnId) {
+          firstRemovedProviderTurnId = thread.turn.providerTurnId;
+        } else if (!inRemoved) {
+          hasProviderTurnOutsideRemoved = true;
+        }
+      }
+      if (
+        !targetProviderTurnId &&
+        thread.branchOrigin !== undefined &&
+        !hasProviderTurnOutsideRemoved
+      ) {
+        targetProviderTurnId = firstRemovedProviderTurnId;
       }
       if (thread.turn && removed.has(thread.turn.id)) {
         turnHasNonError.set(thread.turn.id, thread.turn.status !== "error");
@@ -8333,8 +8598,18 @@ export class Engine {
         this.assertMutable();
         const cur = this.mustThread(threadId);
         this.ensureThreadLoaded(threadId);
-        if (nextThreadId === null) {
+        const hasRemainingProviderTurns =
+          cur.messages.some(
+            (m) =>
+              m.providerTurnId !== undefined &&
+              !(m.turnId !== undefined && removed.has(m.turnId)),
+          ) ||
+          (cur.turn !== null &&
+            cur.turn.providerTurnId !== undefined &&
+            !removed.has(cur.turn.id));
+        if (nextThreadId === null || (cur.branchOrigin !== undefined && !hasRemainingProviderTurns)) {
           delete cur.providerThread;
+          this.provider.endSession?.(threadId);
         } else if (
           cur.providerThread &&
           nextThreadId !== cur.providerThread.codexThreadId
@@ -8416,6 +8691,73 @@ export class Engine {
     // Thread records keep only the LATEST turn — if it was rewound away
     // there is no live record left (done history lives in messages).
     if (live && removed.has(live.id)) thread.turn = null;
+    if (thread.branchOrigin !== undefined && thread.continuation && thread.providerThread === undefined) {
+      const existing = thread.continuation;
+      const hadCopiedAnchor = thread.branchOrigin.lastCopiedMessageId !== undefined;
+      const hasRemaining = thread.messages.some(
+        (m) => (m.role === "user" || m.role === "assistant") && m.content.trim() !== "",
+      );
+      if (!hasRemaining) {
+        if (hadCopiedAnchor) {
+          delete thread.branchOrigin.lastCopiedMessageId;
+          if (existing.inheritedContext) {
+            // All copied turns rewound away — but the inherited forwarded
+            // preamble is no copied content and was never the user's to drop.
+            thread.continuation = captureContinuation(
+              [],
+              existing.sourceThreadId,
+              existing.sourceTitle,
+              {
+                sourceThreadId: existing.sourceThreadId,
+                sourceTitle: existing.sourceTitle,
+                createdAt: existing.createdAt,
+                context: existing.inheritedContext,
+                isTruncated: existing.inheritedIsTruncated ?? existing.isTruncated,
+                sent: false,
+              },
+            );
+          } else {
+            delete thread.continuation;
+          }
+        } else {
+          thread.continuation = { ...existing, sent: false };
+        }
+      } else {
+        const anchorStillPresent =
+          hadCopiedAnchor &&
+          thread.messages.some((m) => m.id === thread.branchOrigin!.lastCopiedMessageId);
+        if (!anchorStillPresent) {
+          const nextAnchor =
+            [...thread.messages].reverse().find((m) => m.turnId !== undefined) ??
+            thread.messages[thread.messages.length - 1];
+          if (nextAnchor) thread.branchOrigin.lastCopiedMessageId = nextAnchor.id;
+          else delete thread.branchOrigin.lastCopiedMessageId;
+        }
+        // Recapture chains ONLY the inherited preamble — the full existing
+        // context contains the pre-rewind copied messages and would duplicate
+        // or resurrect them; chaining nothing loses the forwarded preamble.
+        const captured = captureContinuation(
+          thread.messages,
+          existing.sourceThreadId,
+          existing.sourceTitle,
+          existing.inheritedContext
+            ? {
+                sourceThreadId: existing.sourceThreadId,
+                sourceTitle: existing.sourceTitle,
+                createdAt: existing.createdAt,
+                context: existing.inheritedContext,
+                isTruncated: existing.inheritedIsTruncated ?? existing.isTruncated,
+                sent: false,
+              }
+            : undefined,
+        );
+        if (captured.context.trim() === "") {
+          delete thread.continuation;
+        } else {
+          thread.continuation = captured;
+        }
+      }
+    }
     thread.followUps = [];
     this.clearPendingChimeraCasting(thread);
     this.handles.get(thread.id)?.cancel();

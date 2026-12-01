@@ -97,6 +97,10 @@ import { runP253ChromeChecks } from "./p253ChromeChecks.mjs";
 import { runPredictionChecks } from "./predictionChecks.mjs";
 import { runProjectDeleteChecks } from "./projectDeleteChecks.mjs";
 import { runP271PopoverStabilityChecks } from "./p271PopoverStabilityChecks.mjs";
+import {
+  runP269ReplyHealChecks,
+  runP269ReplyHealStandalone,
+} from "./p269ReplyHealChecks.mjs";
 
 const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
 if (onlySuite) {
@@ -105,6 +109,9 @@ if (onlySuite) {
   }
   if (onlySuite === "p279") {
     process.exit(await runP279ChimeraStandalone());
+  }
+  if (onlySuite === "p269") {
+    process.exit(await runP269ReplyHealStandalone());
   }
   console.error(`unknown --only suite: ${onlySuite}`);
   process.exit(2);
@@ -2218,6 +2225,18 @@ try {
     instances,
     codexFixture,
     workspaceRoot,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 38: P2-69 Blank-reply watchdog & repaint healing ----------
+  await runP269ReplyHealChecks({
+    launch,
+    instances,
+    snap,
+    codexFixture,
+    workspaceRoot,
+    outDir,
     check,
     boundedClose,
   });

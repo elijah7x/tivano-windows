@@ -4,7 +4,7 @@
 // streaming/approval/error/interruption states, and the composer.
 
 import { createElement, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, Turn } from "../../shared/types";
+import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, ThreadBranchOrigin, Turn } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { INTERRUPTED_MARKER } from "../../shared/types";
@@ -13,6 +13,7 @@ import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
 import { useT } from "../locale";
 import { translateError, translateNotice } from "../i18n";
 import {
+  invalidateMarkdownCache,
   prewarmMarkdown,
   renderMarkdown,
   StreamingMarkdownCoordinator,
@@ -42,6 +43,7 @@ import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
 import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
 import { watchSelectionResidue } from "../selectionRepaint";
+import { auditAndHealTimeline } from "../replyPaintHeal";
 import { MessagePopover } from "./MessagePopover";
 import { NewThreadPrompt } from "./NewThreadPrompt";
 import { NoThreadView, WelcomeView } from "./WelcomeView";
@@ -471,6 +473,17 @@ export function ChatView(props: {
     }
     return map;
   }, [windowedItems, liveTurnId, t]);
+  const [healEpochs, setHealEpochs] = useState<Record<string, number>>({});
+  const healAttemptsRef = useRef(new Map<string, { sig: string; count: number }>());
+  const healScrollRef = useRef<{ scrollTop: number; wasAtBottom: boolean } | null>(null);
+  const healTimersRef = useRef<{
+    raf?: number | undefined;
+    watch1?: number | undefined;
+    watch2?: number | undefined;
+  }>({});
+  const appPaused = useAppPaused();
+  const wasPausedRef = useRef(appPaused);
+
   useEffect(() => {
     setCkpts([]);
     setPreviewTurn(null);
@@ -645,6 +658,9 @@ export function ChatView(props: {
     veilRef.current.clear();
     mdCoordRef.current.forEach((c) => c.dispose());
     mdCoordRef.current.clear();
+    healAttemptsRef.current.clear();
+    healScrollRef.current = null;
+    setHealEpochs({});
   }, [threadId]);
   // Frozen AppModel: turning the layout Off hides any open panel —
   // turning it On only allows future auto-opens, nothing re-opens on
@@ -741,6 +757,199 @@ export function ChatView(props: {
   // the head stays reachable in the team panel.
   const [popHeld, setPopHeld] = useState<ReadonlySet<string>>(new Set());
   const popsOn = hydraPanelLayout(props.settings ?? {}) === "independent";
+
+  // P2-69 blank-reply watchdog & repaint healing: detect terminal assistant
+  // replies that remain blank or unpainted after sub-agent dispatch,
+  // Worked-for folds, or window/visibility restores, and heal them via
+  // composited repaint or bounded remount without losing scroll position.
+  const threadRef = useRef(thread);
+  const mdLabelsRef = useRef(mdLabels);
+  const tRef = useRef(t);
+  threadRef.current = thread;
+  mdLabelsRef.current = mdLabels;
+  tRef.current = t;
+
+  const foldedTurnKey = useMemo(
+    () => Array.from(foldedTurnMeta.keys()).map((g) => g.turnId).join(","),
+    [foldedTurnMeta],
+  );
+  let terminalAssistantsKey = "";
+  for (const item of windowedItems) {
+    if (item.kind === "lone") {
+      const m = item.message;
+      if (m.role === "assistant" && m.status !== "streaming") {
+        terminalAssistantsKey += `${m.id}:${m.status}:${m.content.length}|`;
+      }
+    } else {
+      for (const m of item.messages) {
+        if (m.role === "assistant" && m.status !== "streaming") {
+          terminalAssistantsKey += `${m.id}:${m.status}:${m.content.length}|`;
+        }
+      }
+    }
+  }
+  const headsLayoutKey = `${heads.length}:${heads.filter((h) => h.hydraHead?.status === "running").length}:${hydraPanelHidden ? 1 : 0}:${popsOn ? 1 : 0}`;
+
+  const runReplyHealRef = useRef<(repaintVisible: boolean) => void>(() => {});
+  runReplyHealRef.current = (repaintVisible: boolean) => {
+    const el = timelineRef.current;
+    if (!el) return;
+    const curThread = threadRef.current;
+    const curLabels = mdLabelsRef.current;
+    const tr = tRef.current;
+    auditAndHealTimeline(el, {
+      repaintVisible,
+      canHeal: (messageId, sourceLen, status) => {
+        const sig = `${status}:${sourceLen}`;
+        const prev = healAttemptsRef.current.get(messageId);
+        const count = prev && prev.sig === sig ? prev.count : 0;
+        return count < 2;
+      },
+      onHeal: (messageIds) => {
+        const dist = el.scrollHeight - el.clientHeight - el.scrollTop;
+        healScrollRef.current = {
+          scrollTop: el.scrollTop,
+          wasAtBottom: dist <= 2,
+        };
+        const articles = el.querySelectorAll<HTMLElement>(
+          "article.msg.assistant[data-mid]",
+        );
+        for (const id of messageIds) {
+          const msg = curThread?.messages.find((x) => x.id === id);
+          if (msg) {
+            const displaySource = msg.content.includes(INTERRUPTED_MARKER)
+              ? msg.content.replaceAll(
+                  `*${INTERRUPTED_MARKER}*`,
+                  `*[${tr("interrupted by restart — not resumed")}]*`,
+                )
+              : msg.content;
+            invalidateMarkdownCache(displaySource, curLabels);
+          }
+          let articleEl: HTMLElement | null = null;
+          for (let i = 0; i < articles.length; i++) {
+            if (articles[i]!.dataset.mid === id) {
+              articleEl = articles[i]!;
+              break;
+            }
+          }
+          const bodyEl = articleEl?.querySelector<HTMLElement>(".msg-body");
+          const sourceLen = Number(
+            bodyEl?.dataset?.mdSourceLen ?? String(msg?.content.trim().length ?? 0),
+          );
+          const status = articleEl?.dataset?.msgStatus ?? msg?.status ?? "";
+          const sig = `${status}:${sourceLen}`;
+          const prev = healAttemptsRef.current.get(id);
+          const nextCount = (prev && prev.sig === sig ? prev.count : 0) + 1;
+          healAttemptsRef.current.set(id, { sig, count: nextCount });
+        }
+        setHealEpochs((prev) => {
+          const next = { ...prev };
+          for (const id of messageIds) next[id] = (next[id] ?? 0) + 1;
+          return next;
+        });
+      },
+    });
+  };
+
+  const scheduleReplyHealRef = useRef<
+    (repaintVisible: boolean, armWatchdog: boolean) => void
+  >(() => {});
+  scheduleReplyHealRef.current = (repaintVisible: boolean, armWatchdog: boolean) => {
+    const tm = healTimersRef.current;
+    if (tm.raf !== undefined) window.cancelAnimationFrame(tm.raf);
+    tm.raf = window.requestAnimationFrame(() => {
+      tm.raf = undefined;
+      runReplyHealRef.current(repaintVisible);
+    });
+    if (armWatchdog) {
+      if (tm.watch1 !== undefined) window.clearTimeout(tm.watch1);
+      if (tm.watch2 !== undefined) window.clearTimeout(tm.watch2);
+      tm.watch1 = window.setTimeout(() => {
+        tm.watch1 = undefined;
+        runReplyHealRef.current(false);
+      }, 300);
+      tm.watch2 = window.setTimeout(() => {
+        tm.watch2 = undefined;
+        runReplyHealRef.current(false);
+      }, 900);
+    }
+  };
+
+  useLayoutEffect(() => {
+    const saved = healScrollRef.current;
+    const el = timelineRef.current;
+    if (!saved || !el) return;
+    healScrollRef.current = null;
+    if (saved.wasAtBottom) {
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    } else {
+      el.scrollTop = saved.scrollTop;
+    }
+    auditAndHealTimeline(el, { repaintVisible: true });
+  }, [healEpochs]);
+
+  useEffect(() => {
+    if (!threadId) return;
+    scheduleReplyHealRef.current(true, true);
+  }, [threadId, terminalAssistantsKey, headsLayoutKey, foldedTurnKey, timelineVisible]);
+
+  useEffect(() => {
+    const wasPaused = wasPausedRef.current;
+    wasPausedRef.current = appPaused;
+    if (wasPaused && !appPaused && threadId) {
+      scheduleReplyHealRef.current(true, true);
+    }
+  }, [appPaused, threadId]);
+
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    let lastW = el.clientWidth;
+    let lastH = el.clientHeight;
+    const onToggle = () => scheduleReplyHealRef.current(true, true);
+    const onFocus = () => scheduleReplyHealRef.current(true, true);
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden") {
+        scheduleReplyHealRef.current(true, true);
+      }
+    };
+    el.addEventListener("toggle", onToggle, true);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            const w = el.clientWidth;
+            const h = el.clientHeight;
+            if (w <= 0 || h <= 0) return;
+            if (w !== lastW || h !== lastH) {
+              lastW = w;
+              lastH = h;
+              scheduleReplyHealRef.current(true, true);
+            }
+          });
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("toggle", onToggle, true);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      ro?.disconnect();
+      const tm = healTimersRef.current;
+      if (tm.raf !== undefined) {
+        window.cancelAnimationFrame(tm.raf);
+        tm.raf = undefined;
+      }
+      if (tm.watch1 !== undefined) {
+        window.clearTimeout(tm.watch1);
+        tm.watch1 = undefined;
+      }
+      if (tm.watch2 !== undefined) {
+        window.clearTimeout(tm.watch2);
+        tm.watch2 = undefined;
+      }
+    };
+  }, [thread != null, threadId]);
 
   if (!thread) {
     const isFirstLaunch =
@@ -1067,7 +1276,7 @@ export function ChatView(props: {
           setTimelineVisible((v) => timelinePagedBack(v));
         }}
       >
-        {thread.messages.length === 0 && (
+        {thread.messages.length === 0 && !thread.branchOrigin && (
           <NewThreadPrompt
             thread={thread}
             project={props.project ?? null}
@@ -1207,6 +1416,7 @@ export function ChatView(props: {
           // to reply on replies or rewind rows on user prompts.
           const openMsgMenu = (e: React.MouseEvent) => {
             if (m.role !== "assistant" && m.role !== "user") return;
+            if (m.hydraBrief === true || m.hydraHeads !== undefined) return;
             const el = e.target as HTMLElement;
             if (el.closest("a[data-md-link]")) return;
             e.preventDefault();
@@ -1216,12 +1426,18 @@ export function ChatView(props: {
               sel && !sel.isCollapsed && article && article.contains(sel.anchorNode)
                 ? sel.toString()
                 : null;
+            const canBranch =
+              m.turnId !== undefined &&
+              props.readOnly !== true &&
+              turn?.status !== "running" &&
+              turn?.status !== "waiting-approval";
             setMsgMenu({
               text: m.content,
               selection: selection === "" ? null : selection,
               role: m.role,
               threadId: thread.id,
               messageId: m.id,
+              canBranch,
               // F09: rewind rows only show for messages that belong to
               // a turn (system notes in this list carry no turnId).
               ...(m.turnId !== undefined ? { turnId: m.turnId } : {}),
@@ -1230,10 +1446,21 @@ export function ChatView(props: {
             });
           };
           const peeled = m.role === "user" ? peelQuotes(m.content) : null;
+          const displaySource =
+            m.role === "assistant"
+              ? m.content.includes(INTERRUPTED_MARKER)
+                ? m.content.replaceAll(
+                    `*${INTERRUPTED_MARKER}*`,
+                    `*[${t("interrupted by restart — not resumed")}]*`,
+                  )
+                : m.content
+              : "";
+          const healEpoch = healEpochs[m.id] ?? 0;
           return (
             <article
               key={m.id}
               data-mid={m.id}
+              {...(m.role === "assistant" ? { "data-msg-status": m.status } : {})}
               className={`msg ${m.role} ${m.status}`}
               onContextMenu={openMsgMenu}
             >
@@ -1241,18 +1468,13 @@ export function ChatView(props: {
                 <MsgCopyButton text={m.content} />
               )}
               {m.role === "assistant" ? (
-                <div className="msg-body">
-                  {mdFor(
-                    m,
-                    m.content.includes(INTERRUPTED_MARKER)
-                      ? m.content.replaceAll(
-                          `*${INTERRUPTED_MARKER}*`,
-                          `*[${t("interrupted by restart — not resumed")}]*`,
-                        )
-                      : m.content,
-                    mdLabels,
-                    veilFor(m),
-                  )}
+                <div
+                  key={healEpoch > 0 ? `body-h${healEpoch}` : "body"}
+                  className="msg-body"
+                  data-md-source-len={String(displaySource.trim().length)}
+                  {...(healEpoch > 0 ? { "data-heal-epoch": String(healEpoch) } : {})}
+                >
+                  {mdFor(m, displaySource, mdLabels, veilFor(m))}
                 </div>
               ) : m.hydraBrief === true ? (
                 // Frozen HydraBriefRow: the lead's brief arrives on the
@@ -1384,9 +1606,40 @@ export function ChatView(props: {
             }
             return out;
           };
-          return windowedItems.map((item: TimelineItem) =>
-            item.kind === "lone" ? renderMessage(item.message) : renderTurnSteps(item),
-          );
+          // P1-44: the provenance row sits under the copied history, or at the
+          // top when empty or rewound past the copied anchor.
+          const origin = thread.branchOrigin;
+          const originRow = origin ? (
+            <BranchOriginRow
+              key="branch-origin"
+              origin={origin}
+              sourceExists={(props.threads ?? []).some((x) => x.id === origin.sourceThreadId)}
+            />
+          ) : null;
+          const anchor = origin?.lastCopiedMessageId;
+          let placedOrigin = false;
+          const rows = windowedItems.flatMap((item: TimelineItem) => {
+            const row =
+              item.kind === "lone" ? renderMessage(item.message) : renderTurnSteps(item);
+            const anchored =
+              originRow !== null &&
+              anchor !== undefined &&
+              (item.kind === "lone"
+                ? item.message.id === anchor
+                : item.messages.some((m) => m.id === anchor));
+            if (anchored && row !== null) {
+              placedOrigin = true;
+              return [row, originRow];
+            }
+            return [row];
+          });
+          const anchorInHiddenWindow =
+            anchor !== undefined &&
+            windowedHidden > 0 &&
+            thread.messages.some((m) => m.id === anchor);
+          return originRow && !placedOrigin && !anchorInHiddenWindow
+            ? [originRow, ...rows]
+            : rows;
         })()}
         {/* F03: frozen WorkingIndicator — the live working line at the
             timeline's tail while the turn runs. showsWorkingCard picks
@@ -1522,5 +1775,34 @@ export function ChatView(props: {
         />
       )}
     </main>
+  );
+}
+
+/** P1-44 provenance line under a branch's copied history (v3.0.26
+ *  ThreadTimeline branch divider): opens the original chat while it
+ *  still exists. */
+function BranchOriginRow(props: { origin: ThreadBranchOrigin; sourceExists: boolean }) {
+  const t = useT();
+  return (
+    <div className="branch-origin-row" role="note">
+      <span className="branch-origin-line" aria-hidden="true" />
+      <span className="branch-origin-label">
+        {t("Branched from %@", props.origin.sourceTitle)}
+      </span>
+      {props.sourceExists && (
+        <button
+          type="button"
+          className="branch-origin-open"
+          onClick={() =>
+            void callApi("threads:select", { id: props.origin.sourceThreadId }).catch(
+              () => {},
+            )
+          }
+        >
+          {t("Open original chat")}
+        </button>
+      )}
+      <span className="branch-origin-line" aria-hidden="true" />
+    </div>
   );
 }

@@ -476,6 +476,16 @@ export function clearMarkdownCache(): void {
   delegationMdCaches = new WeakMap();
 }
 
+/** P2-69: drop a single settled cache entry before healing a blank reply. */
+export function invalidateMarkdownCache(
+  source: string,
+  labels?: MarkdownLabels,
+): void {
+  const cache = mdCacheFor(labels?.renderDelegation);
+  const key = `${labels?.copy ?? ""}\0${labels?.copied ?? ""}\0${source}`;
+  cache.delete(key);
+}
+
 /** P2-63: prewarm settled replies for neighbor chats ahead of archive/switch. */
 export function prewarmMarkdown(
   sources: readonly string[],
