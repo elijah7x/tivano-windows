@@ -1123,11 +1123,73 @@ button.primary:hover {
 .msg li.md-task {
   list-style: none;
   margin-left: -1.5em;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: start;
 }
 
 .msg .md-taskbox {
-  margin-right: 6px;
-  vertical-align: -1px;
+  margin: 0.22em 0 0;
+}
+
+/* P2-70: keep list continuation lines, long markers, nested lists,
+   task-list wrapping, and wrapped code aligned with item text across
+   markdown containers. */
+.md-list {
+  margin: 0.45em 0;
+  padding-left: 1.5em;
+  list-style-position: outside;
+}
+
+.md-list .md-list {
+  margin: 0.15em 0;
+}
+
+.md-list > li {
+  overflow-wrap: anywhere;
+}
+
+.md-list > li > p:first-child,
+.md-li-body > p:first-child,
+.md-list > li > .md-preblock:first-child,
+.md-li-body > .md-preblock:first-child {
+  margin-top: 0;
+}
+
+.md-list > li > p:last-child,
+.md-li-body > p:last-child {
+  margin-bottom: 0;
+}
+
+ol.md-list > li::marker {
+  font-variant-numeric: tabular-nums;
+}
+
+ol.md-list[data-digits] {
+  padding-left: calc(1.5em + (var(--md-ol-digits, 1) - 1) * 0.65em);
+}
+
+li.md-task {
+  list-style: none;
+  margin-left: -1.5em;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: start;
+}
+
+ol.md-list[data-digits] > li.md-task {
+  margin-left: calc(-1.5em - (var(--md-ol-digits, 1) - 1) * 0.65em);
+}
+
+.md-taskbox {
+  margin: 0.22em 0 0;
+}
+
+.md-li-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .msg .md-rule {
@@ -6931,6 +6993,34 @@ html[data-paused="1"] .welcome-strip-chev {
   padding: 24px;
   text-align: center;
   opacity: 0.75;
+}
+/* P1-43: Outputs | Terminal tabs; the hosted terminal fills the tab. */
+.toolbox-tabs {
+  display: flex;
+  gap: 4px;
+}
+.toolbox-tab {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  padding: 2px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.toolbox-tab.on {
+  background: var(--surface-3);
+  border-color: var(--border);
+  color: var(--text);
+}
+.term-panel.term-embedded {
+  flex: 1;
+  min-height: 0;
+  border-top: 0;
+}
+.toolbox-term-actions {
+  display: flex;
+  gap: 8px;
 }
 .toolbox-error {
   margin: 0 12px 6px;

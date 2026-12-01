@@ -2168,6 +2168,12 @@ export const zhHant: Record<string, string> = {
   "Close toolbox": "關閉百寶箱",
   "Couldn't load outputs": "無法載入產出物",
   "this output is no longer available": "這個產出物已不存在",
+  // P1-43
+  "Terminal is docked at the bottom of this chat": "終端機目前停靠在對話底部",
+  "Move to toolbox": "移回百寶箱",
+  "Hide terminal": "隱藏終端機",
+  "Dock terminal to bottom": "將終端機停靠到底部欄",
+  "Move terminal to toolbox": "將終端機移回百寶箱",
   // P2-76
   "Needs attention": "需要注意",
   "Assign models": "指派模型",

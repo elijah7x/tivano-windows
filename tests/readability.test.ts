@@ -39,3 +39,17 @@ describe("P2-46 spacing rhythm", () => {
     expect(pull![1]).toBe(indent![1]);
   });
 });
+
+describe("P2-70 list continuation and marker alignment", () => {
+  it("uses outside markers and widens ordered lists for multi-digit markers", () => {
+    expect(css).toContain("list-style-position: outside;");
+    expect(css).toContain("ol.md-list[data-digits]");
+    expect(css).toContain("padding-left: calc(1.5em + (var(--md-ol-digits, 1) - 1) * 0.65em);");
+    expect(css).toContain("ol.md-list[data-digits] > li.md-task");
+  });
+
+  it("lays out task items as a two-column grid so wrapped lines align with item text", () => {
+    expect(css).toMatch(/li\.md-task \{[^}]*display: grid;[^}]*grid-template-columns: auto minmax\(0, 1fr\);/s);
+    expect(css).toMatch(/\.md-li-body \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/s);
+  });
+});

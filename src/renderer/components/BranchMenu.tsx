@@ -7,6 +7,10 @@
 // window.prompt/alert); a pushed branch's rename asks first, matching
 // the frozen confirm. All ops run in main against the thread's resolved
 // execution directory — the renderer never names a path.
+// P1-43: the control stays in the chat header across thread and project
+// switches without carrying one thread's branch rows, open menu or
+// naming draft into another; worktree threads wear the worktree glyph and
+// the menu reaches the thread worktree dialog.
 
 import { useEffect, useRef, useState } from "react";
 import type { BranchListResult, BranchOpResult, GitBranchRow } from "../../shared/types";
@@ -34,24 +38,48 @@ function rejectionText(t: (k: string) => string, reason: string): string {
   }
 }
 
+/** Honest compact label for a branch list that could not be read. */
+export function branchUnavailableLabel(t: (k: string) => string, reason: string): string {
+  if (reason === "branches-failed" || reason === "not-repository") return t("Not a Git repository");
+  return t("Git is unavailable");
+}
+
+/** The header button's branch text: "…" until the first list lands. */
+export function branchButtonLabel(
+  t: (k: string) => string,
+  s: { loaded: boolean; detached: boolean; current: string | undefined; unavailable?: string | null },
+): string {
+  if (!s.loaded) return "…";
+  if (s.unavailable) return branchUnavailableLabel(t, s.unavailable);
+  return s.detached ? t("Detached") : (s.current ?? "…");
+}
+
 export function BranchMenu(props: {
   threadId: string;
   /** worktree-bound thread → the frozen Rename row appears. */
   worktree: boolean;
+  /** Resolved execution directory; project moves refresh the rows even when
+   *  the thread id itself is unchanged. */
+  directory?: string | null | undefined;
   /** A live turn freezes switch/create (frozen `!runtime.isRunning`). */
   running: boolean;
   readOnly?: boolean;
+  /** Opens the thread worktree dialog. */
+  onWorktree?: () => void;
 }): React.JSX.Element {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<GitBranchRow[]>([]);
   const [detached, setDetached] = useState(false);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [naming, setNaming] = useState<Naming>("none");
   const [nameText, setNameText] = useState("");
   const [pushed, setPushed] = useState<{ name: string; upstream: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef(props.threadId);
+  threadRef.current = props.threadId;
 
   useEffect(() => {
     if (!open) return;
@@ -72,31 +100,47 @@ export function BranchMenu(props: {
   // Branch rows are fetched on mount (the button wears the current name)
   // and again on each open — like the frozen live git refresh.
   const refresh = (): void => {
-    callApi("git:branches", { threadId: props.threadId })
+    const threadId = props.threadId;
+    callApi("git:branches", { threadId })
       .then((r) => {
+        if (threadRef.current !== threadId) return;
         const res = r as BranchListResult;
         if (res.kind === "ready") {
           setRows(res.branches);
           setDetached(res.detached);
+          setUnavailable(null);
         } else {
           setRows([]);
-          setDetached(true);
+          setDetached(false);
+          setUnavailable(res.reason);
         }
         setLoaded(true);
       })
       .catch(() => {
+        if (threadRef.current !== threadId) return;
         setRows([]);
-        setDetached(true);
+        setDetached(false);
+        setUnavailable("ipc-failed");
         setLoaded(true);
       });
   };
-  useEffect(refresh, [props.threadId]);
+  useEffect(() => {
+    setOpen(false);
+    setNaming("none");
+    setPushed(null);
+    setNote(null);
+    setRows([]);
+    setDetached(false);
+    setUnavailable(null);
+    setLoaded(false);
+    refresh();
+  }, [props.threadId, props.worktree, props.directory]);
   useEffect(() => {
     if (open) refresh();
   }, [open]);
 
   const current = rows.find((b) => b.isCurrent)?.name;
-  const label = detached ? t("Detached") : (current ?? "…");
+  const label = branchButtonLabel(t, { loaded, detached, current, unavailable });
 
   const fail = (title: string, res: BranchOpResult): void => {
     if (res.kind === "rejected") {
@@ -109,21 +153,28 @@ export function BranchMenu(props: {
 
   const doSwitch = (name: string): void => {
     setNote(null);
-    callApi("git:switch-branch", { threadId: props.threadId, name })
+    const threadId = props.threadId;
+    callApi("git:switch-branch", { threadId, name })
       .then((r) => {
+        if (threadRef.current !== threadId) return;
         const res = r as BranchOpResult;
         if (res.kind === "ok") {
           setOpen(false);
           refresh();
         } else fail(t("Could not switch branch"), res);
       })
-      .catch((e) => setNote(`${t("Could not switch branch")}: ${translateError(t, e instanceof Error ? e.message : String(e))}`));
+      .catch((e) => {
+        if (threadRef.current !== threadId) return;
+        setNote(`${t("Could not switch branch")}: ${translateError(t, e instanceof Error ? e.message : String(e))}`);
+      });
   };
 
   const doCreate = (): void => {
     setNote(null);
-    callApi("git:create-branch", { threadId: props.threadId, name: nameText })
+    const threadId = props.threadId;
+    callApi("git:create-branch", { threadId, name: nameText })
       .then((r) => {
+        if (threadRef.current !== threadId) return;
         const res = r as BranchOpResult;
         if (res.kind === "ok") {
           setOpen(false);
@@ -131,13 +182,18 @@ export function BranchMenu(props: {
           refresh();
         } else fail(t("Could not create branch"), res);
       })
-      .catch((e) => setNote(`${t("Could not create branch")}: ${translateError(t, e instanceof Error ? e.message : String(e))}`));
+      .catch((e) => {
+        if (threadRef.current !== threadId) return;
+        setNote(`${t("Could not create branch")}: ${translateError(t, e instanceof Error ? e.message : String(e))}`);
+      });
   };
 
   const doRename = (confirmedPushed: boolean, name: string): void => {
     setNote(null);
-    callApi("git:rename-branch", { threadId: props.threadId, name, confirmedPushed })
+    const threadId = props.threadId;
+    callApi("git:rename-branch", { threadId, name, confirmedPushed })
       .then((r) => {
+        if (threadRef.current !== threadId) return;
         const res = r as BranchOpResult;
         if (res.kind === "ok") {
           setOpen(false);
@@ -148,7 +204,10 @@ export function BranchMenu(props: {
           setPushed({ name: res.name, upstream: res.upstream });
         } else fail(t("Could not rename branch"), res);
       })
-      .catch((e) => setNote(`${t("Could not rename branch")}: ${translateError(t, e instanceof Error ? e.message : String(e))}`));
+      .catch((e) => {
+        if (threadRef.current !== threadId) return;
+        setNote(`${t("Could not rename branch")}: ${translateError(t, e instanceof Error ? e.message : String(e))}`);
+      });
   };
 
   return (
@@ -160,6 +219,7 @@ export function BranchMenu(props: {
         aria-expanded={open}
         title={t("Branch")}
         aria-label={t("Branch")}
+        data-worktree={props.worktree ? "true" : undefined}
         disabled={props.readOnly === true}
         onClick={() => {
           setNote(null);
@@ -168,7 +228,7 @@ export function BranchMenu(props: {
           setOpen((o) => !o);
         }}
       >
-        ⎇ {label} ▾
+        {props.worktree ? "◫" : "⎇"} {label} ▾
       </button>
       {open && (
         <div className="openin-menu" role="menu" aria-label={t("Branch")}>
@@ -176,6 +236,11 @@ export function BranchMenu(props: {
           {!loaded && (
             <button type="button" role="menuitem" disabled>
               …
+            </button>
+          )}
+          {loaded && unavailable !== null && (
+            <button type="button" role="menuitem" disabled>
+              {branchUnavailableLabel(t, unavailable)}
             </button>
           )}
           {rows.slice(0, 25).map((b) => (
@@ -197,7 +262,7 @@ export function BranchMenu(props: {
               <button
                 type="button"
                 role="menuitem"
-                disabled={props.running}
+                disabled={props.running || unavailable !== null}
                 onClick={() => {
                   setNameText("");
                   setNaming("create");
@@ -215,6 +280,19 @@ export function BranchMenu(props: {
                   }}
                 >
                   {t("Rename branch…")}
+                </button>
+              )}
+              {props.onWorktree && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="branch-worktree"
+                  onClick={() => {
+                    setOpen(false);
+                    props.onWorktree?.();
+                  }}
+                >
+                  {props.worktree ? `◫ ${t("Thread worktree")}` : t("Thread worktree")}
                 </button>
               )}
             </>

@@ -2168,6 +2168,12 @@ export const ja: Record<string, string> = {
   "Close toolbox": "ツールボックスを閉じる",
   "Couldn't load outputs": "成果物を読み込めませんでした",
   "this output is no longer available": "この成果物はもう存在しません",
+  // P1-43
+  "Terminal is docked at the bottom of this chat": "ターミナルはこのチャットの下部にドッキングされています",
+  "Move to toolbox": "ツールボックスに戻す",
+  "Hide terminal": "ターミナルを隠す",
+  "Dock terminal to bottom": "ターミナルを下部にドッキング",
+  "Move terminal to toolbox": "ターミナルをツールボックスに戻す",
   // P2-76
   "Needs attention": "要確認",
   "Assign models": "モデルを割り当て",
