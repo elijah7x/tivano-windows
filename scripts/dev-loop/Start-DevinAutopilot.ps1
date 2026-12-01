@@ -310,12 +310,29 @@ function Invoke-SelfSync {
       if ($status.exitCode -eq 0 -and [string]::IsNullOrWhiteSpace([string]$status.text)) {
         $fetch = Invoke-Git ('-C ' + (Quote-Argument $SyncSource) + ' fetch origin main')
         if ($fetch.exitCode -eq 0) {
-          $reset = Invoke-Git ('-C ' + (Quote-Argument $SyncSource) + ' reset --hard origin/main')
-          if ($reset.exitCode -eq 0) {
-            Write-Log 'self-sync: reset clean checkout to force-updated origin/main'
-            $resetOk = $true
+          $mbCheck = Invoke-Git ('-C ' + (Quote-Argument $SyncSource) + ' merge-base HEAD origin/main')
+          if ($mbCheck.exitCode -eq 0) {
+            Write-Log 'self-sync: local checkout diverged from origin/main with shared history; refusing automatic reset to preserve local commits'
           } else {
-            Write-Log ('self-sync: git reset --hard origin/main failed (exit ' + $reset.exitCode + '): ' + (ConvertTo-SingleLine (Get-ErrorSummary $reset) 200))
+            $oldHeadRes = Invoke-Git ('-C ' + (Quote-Argument $SyncSource) + ' rev-parse HEAD')
+            $oldHead = ([string]$oldHeadRes.text).Trim()
+            if ($oldHeadRes.exitCode -eq 0 -and $oldHead -match '^[0-9a-fA-F]{40}$') {
+              $backupRef = 'refs/backups/pre-squash-sync-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss') + '-' + $oldHead.Substring(0, 7)
+              $saveRef = Invoke-Git ('-C ' + (Quote-Argument $SyncSource) + ' update-ref ' + $backupRef + ' ' + $oldHead)
+              if ($saveRef.exitCode -eq 0) {
+                $reset = Invoke-Git ('-C ' + (Quote-Argument $SyncSource) + ' reset --hard origin/main')
+                if ($reset.exitCode -eq 0) {
+                  Write-Log ('self-sync: reset clean checkout to squashed origin/main (saved prior HEAD at ' + $backupRef + ')')
+                  $resetOk = $true
+                } else {
+                  Write-Log ('self-sync: git reset --hard origin/main failed (exit ' + $reset.exitCode + '): ' + (ConvertTo-SingleLine (Get-ErrorSummary $reset) 200))
+                }
+              } else {
+                Write-Log ('self-sync: could not save backup ref ' + $backupRef + ' before reset: ' + (ConvertTo-SingleLine (Get-ErrorSummary $saveRef) 200))
+              }
+            } else {
+              Write-Log 'self-sync: could not resolve prior HEAD SHA before reset; skipping reset'
+            }
           }
         } else {
           Write-Log ('self-sync: git fetch origin main failed (exit ' + $fetch.exitCode + '): ' + (ConvertTo-SingleLine (Get-ErrorSummary $fetch) 200))

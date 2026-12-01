@@ -970,22 +970,52 @@ try {
         $mainFetched = $true
       }
 
+      $mainRootUtc = [DateTime]::MinValue
+      $hasMainRootUtc = $false
+      $rootRes = Invoke-GitCmd $repoDir 'log --reverse --format=%cI -n 1 origin/main' $runDir
+      if ($rootRes.exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$rootRes.text)) {
+        $rootLine = (([string]$rootRes.text -split "`r?`n")[0]).Trim()
+        $parsedRootDto = [DateTimeOffset]::MinValue
+        if ([DateTimeOffset]::TryParse($rootLine, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedRootDto)) {
+          $mainRootUtc = $parsedRootDto.UtcDateTime
+          $hasMainRootUtc = $true
+        }
+      }
+      $mergedUtc = [DateTime]::MinValue
+      $hasMergedUtc = $false
+      $mergedAtRaw = [string](Get-Prop $pr 'merged_at')
+      if (-not [string]::IsNullOrWhiteSpace($mergedAtRaw)) {
+        $parsedMergedDto = [DateTimeOffset]::MinValue
+        if ([DateTimeOffset]::TryParse($mergedAtRaw.Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedMergedDto)) {
+          $mergedUtc = $parsedMergedDto.UtcDateTime
+          $hasMergedUtc = $true
+        }
+      }
+      $predatesMainRoot = ($hasMergedUtc -and $hasMainRootUtc -and $mergedUtc -lt $mainRootUtc)
+
       $isPreSquash = $false
       $verifyCommit = Invoke-GitCmd $repoDir ('cat-file -e ' + $mergeSha + '^{commit}') $runDir
       if ($verifyCommit.exitCode -ne 0) {
         $fetchSha = Invoke-GitCmd $repoDir ('fetch --no-tags origin ' + $mergeSha) $runDir
         if ($fetchSha.exitCode -ne 0) {
-          if (Test-GitNetworkFailure ([string]$fetchSha.error)) {
-            throw ('failed to fetch merge commit ' + $mergeSha + ': ' + (ConvertTo-SingleLine $fetchSha.error 180))
+          $fetchErr = ([string]$fetchSha.error + ' ' + [string]$fetchSha.text).Trim()
+          $missingRemoteObject = ($fetchErr -match '(?i)couldn''t find remote ref|not our ref|unadvertised object|no such remote ref')
+          if ($missingRemoteObject -and $predatesMainRoot) {
+            $isPreSquash = $true
+          } else {
+            throw ('failed to fetch merge commit ' + $mergeSha + ': ' + (ConvertTo-SingleLine $fetchErr 180))
           }
-          $isPreSquash = $true
         }
       }
 
       if (-not $isPreSquash) {
         $ancRes = Invoke-GitCmd $repoDir ('merge-base --is-ancestor ' + $mergeSha + ' origin/main') $runDir
         if ($ancRes.exitCode -ne 0) {
-          $isPreSquash = $true
+          if ($predatesMainRoot) {
+            $isPreSquash = $true
+          } else {
+            throw ('merge commit ' + $mergeSha + ' is not an ancestor of origin/main; leaving pending for retry')
+          }
         }
       }
 
