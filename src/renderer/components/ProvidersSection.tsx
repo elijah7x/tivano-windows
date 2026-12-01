@@ -112,6 +112,7 @@ function ProviderCard(props: {
   const version = settings.checksCLIUpdates === true
     ? entry.version ? t("Version %@", entry.version) : t("Version unknown")
     : t("Automatic update checks are off.");
+  const statusDetail = entry.reason ? translateError(t, entry.reason) : entry.status === "notInstalled" ? null : version;
   return (
     <div className="prov-card" data-provider-card={entry.id}>
       <div className="prov-card-head">
@@ -124,7 +125,7 @@ function ProviderCard(props: {
       <div className="prov-row">
         <div className="prov-row-text">
           <strong>{t("Status")}</strong>
-          <span className="dim">{entry.reason ? translateError(t, entry.reason) : version}</span>
+          {statusDetail && <span className="dim">{statusDetail}</span>}
         </div>
         <span className="prov-status">
           <StatusDot status={entry.status} />
@@ -151,12 +152,25 @@ function ProviderRail(props: {
 }): React.JSX.Element {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const cancel = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
   };
   useEffect(() => cancel, []);
+  useEffect(() => {
+    if (!open || focusKey === null) return;
+    const card = cardRef.current;
+    if (!card) return;
+    const target = Array.from(card.getElementsByTagName("button")).find(
+      (b) => b.getAttribute("data-provider-id") === focusKey,
+    );
+    const focus = (target as { focus?: (options?: { preventScroll?: boolean }) => void } | undefined)?.focus;
+    if (target && typeof focus === "function") focus.call(target, { preventScroll: true });
+    setFocusKey(null);
+  }, [open, focusKey]);
   const show = () => {
     cancel();
     setOpen(true);
@@ -164,6 +178,22 @@ function ProviderRail(props: {
   const hide = () => {
     cancel();
     timer.current = setTimeout(() => setOpen(false), RAIL_COLLAPSE_MS);
+  };
+  const focusRail = (event: React.FocusEvent<HTMLElement>) => {
+    show();
+    const target = event.target as Element | null;
+    const id = target && typeof target.getAttribute === "function" ? target.getAttribute("data-provider-id") : null;
+    if (id) setFocusKey(id);
+  };
+  const isolateWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const card = cardRef.current;
+    if (!card) return;
+    const maxTop = card.scrollHeight - card.clientHeight;
+    if (maxTop <= 0) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, card.clientHeight) : 1;
+    card.scrollTop = Math.min(maxTop, Math.max(0, card.scrollTop + event.deltaY * unit));
   };
   const pick = (id: string | null) => {
     cancel();
@@ -178,6 +208,7 @@ function ProviderRail(props: {
       aria-pressed={props.selected === id}
       title={label}
       aria-label={full ? undefined : label}
+      tabIndex={!full && open ? -1 : undefined}
       onClick={() => pick(id)}
     >
       <span className="prov-icon" aria-hidden="true">{icon}</span>
@@ -191,17 +222,17 @@ function ProviderRail(props: {
       data-testid="provider-rail"
       onMouseEnter={show}
       onMouseLeave={hide}
-      onFocus={show}
+      onWheel={isolateWheel}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hide();
       }}
     >
-      <nav className="prov-rail" aria-label={t("Providers")}>
+      <nav className="prov-rail" aria-label={t("Providers")} aria-hidden={open ? true : undefined} onFocus={focusRail}>
         {row(null, t("All providers"), "∗")}
         {props.entries.map((e) => row(e.id, t(e.name), e.name.slice(0, 1).toUpperCase(), e.status))}
       </nav>
       {open && (
-        <div className="prov-rail-card" data-testid="provider-rail-card">
+        <div className="prov-rail-card" data-testid="provider-rail-card" ref={cardRef}>
           {row(null, t("All providers"), "∗", undefined, true)}
           {groupProviders(props.entries).map((g) => (
             <div key={g.group} className="prov-rail-group">
@@ -250,7 +281,7 @@ export function ProvidersSection(props: {
             <strong>{t("Choose your providers")}</strong>
             <span className="dim">{t("Show only the providers you use on this page.")}</span>
           </div>
-          <button aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+          <button className="choice" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
             {t(choosing ? "Done" : "Choose providers")}
           </button>
         </div>

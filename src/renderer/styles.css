@@ -7020,6 +7020,7 @@ html[data-paused="1"] .welcome-strip-chev {
   flex: none;
   width: 40px;
   z-index: 5;
+  overscroll-behavior: contain;
 }
 .prov-rail,
 .prov-rail-card {
@@ -7034,13 +7035,15 @@ html[data-paused="1"] .welcome-strip-chev {
   width: 220px;
   max-height: 60vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
-.prov-rail-wrap.open .prov-rail { visibility: hidden; }
+.prov-rail { transition: opacity 80ms ease; }
+.prov-rail-wrap.open .prov-rail { opacity: 0; pointer-events: none; }
 .prov-rail-item {
   display: flex;
   align-items: center;

@@ -4,6 +4,8 @@
 // providers, first-card name + route, hover icon rail, in-card provider
 // choosing, default-off update/path switches, folded accounts, en/zh-Hans.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -98,8 +100,20 @@ function installDom(calls: Calls): Document {
     }
   };
   const createText = doc.createTextNode.bind(doc);
+  const createElementNode = doc.createElement.bind(doc) as (tagName: string) => Element;
   define(doc, {
     ...noop,
+    activeElement: null,
+    createElement: (tagName: string) => {
+      const el = createElementNode(tagName);
+      Object.defineProperty(el, "focus", {
+        configurable: true,
+        value: () => {
+          Object.defineProperty(doc, "activeElement", { value: el, writable: true, configurable: true });
+        },
+      });
+      return el;
+    },
     createTextNode: (data: string) => {
       const node = createText(data);
       Object.defineProperty(node, "nodeValue", {
@@ -210,6 +224,13 @@ describe("P2-39 Settings > Providers view", () => {
     expect(html).toContain("Default account · 1,200 tokens today");
   });
 
+  it("omits update-check fallback copy from a not-installed provider card", () => {
+    const html = renderToStaticMarkup(section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), null));
+    expect(html).toContain('data-provider-card="codex"');
+    expect(html).toContain("Not installed");
+    expect(html).not.toContain("Automatic update checks are off.");
+  });
+
   it("shows executable paths and versions once the switches are on", () => {
     const settings = { ...defaultSettings(), checksCLIUpdates: true, showsProviderBinaryPaths: true };
     const html = renderToStaticMarkup(section("en", settings, appInfo({ mode: "codex", providerId: "codex" }), setup()));
@@ -266,6 +287,51 @@ describe("P2-39 Settings > Providers view", () => {
     await act(async () => new Promise((r) => setTimeout(r, 160)));
     expect(container.toString()).not.toContain("provider-rail-card");
     await act(async () => root.unmount());
+  });
+
+  it("moves keyboard focus into the floating rail without collapsing it", async () => {
+    const doc = installDom([]);
+    const { container, root } = await mount(doc, section("en", defaultSettings()));
+    const wrap = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail")!;
+    const nav = Array.from(wrap.getElementsByTagName("nav"))[0]!;
+    const collapsedAll = buttons(nav, (b) => b.getAttribute("data-provider-id") === "all")[0]!;
+    await fire(nav, "onFocus", { target: collapsedAll });
+    const card = Array.from(wrap.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail-card")!;
+    expect(card).toBeDefined();
+    const fullAll = buttons(card, (b) => b.getAttribute("data-provider-id") === "all")[0]!;
+    expect((doc as unknown as { activeElement?: Element | null }).activeElement).toBe(fullAll);
+    expect(container.toString()).toContain("provider-rail-card");
+    await act(async () => root.unmount());
+  });
+
+  it("contains wheel scrolling inside the floating rail", async () => {
+    const doc = installDom([]);
+    const { container, root } = await mount(doc, section("en", defaultSettings()));
+    const wrap = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail")!;
+    await fire(wrap, "onMouseEnter");
+    const card = Array.from(wrap.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail-card")!;
+    Object.defineProperty(card, "scrollHeight", { value: 300, configurable: true });
+    Object.defineProperty(card, "clientHeight", { value: 100, configurable: true });
+    Object.defineProperty(card, "scrollTop", { value: 20, writable: true, configurable: true });
+    let prevented = false;
+    let stopped = false;
+    await fire(wrap, "onWheel", {
+      deltaY: 48,
+      deltaMode: 0,
+      preventDefault: () => { prevented = true; },
+      stopPropagation: () => { stopped = true; },
+    });
+    expect(prevented).toBe(true);
+    expect(stopped).toBe(true);
+    expect((card as unknown as { scrollTop: number }).scrollTop).toBe(68);
+    await act(async () => root.unmount());
+  });
+
+  it("keeps the collapsed rail focus-present with opacity and marks rail overflow contained", () => {
+    const css = readFileSync(join(process.cwd(), "src", "renderer", "styles.css"), "utf8");
+    expect(css).toContain(".prov-rail-wrap.open .prov-rail { opacity: 0; pointer-events: none; }");
+    expect(css).not.toContain(".prov-rail-wrap.open .prov-rail { visibility: hidden; }");
+    expect(css).toMatch(/overflow-y:\s*auto;\s*overscroll-behavior:\s*contain;/);
   });
 
   it("folds accounts into one row with the active account and usage, expandable", async () => {
