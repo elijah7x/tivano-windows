@@ -1413,7 +1413,6 @@ function Stop-StrayApps {
   $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
   if ($allProcs.Count -eq 0) { return }
   $protectedIds = Get-ProtectedProcessIds $allProcs
-  $nowLocal = [DateTime]::Now
   foreach ($rawName in $strayNames) {
     if ([string]::IsNullOrWhiteSpace([string]$rawName)) { continue }
     $baseName = ([string]$rawName).Trim()
@@ -1445,28 +1444,7 @@ function Stop-StrayApps {
       } elseif ($baseName -ieq 'ZCode') {
         $cmd -match '(?i)--updated'
       } elseif ($baseName -ieq 'msedge') {
-        if ($cmd -match '(?i)--no-startup-window') {
-          $true
-        } else {
-          $createdProp = $_.PSObject.Properties['CreationDate']
-          $created = if ($null -ne $createdProp) { $createdProp.Value } else { $null }
-          $createdDt = $null
-          if ($created -is [DateTime]) {
-            $createdDt = [DateTime]$created
-          } elseif ($null -ne $created -and -not [string]::IsNullOrWhiteSpace([string]$created)) {
-            try {
-              $createdDt = [Management.ManagementDateTimeConverter]::ToDateTime([string]$created)
-            } catch {
-              $createdDt = $null
-            }
-          }
-          if ($null -ne $createdDt) {
-            if ($createdDt.Kind -eq [DateTimeKind]::Utc) { $createdDt = $createdDt.ToLocalTime() }
-            (($nowLocal - $createdDt).TotalMinutes -ge [double]$OrphanMinutes)
-          } else {
-            $false
-          }
-        }
+        ($cmd -match '(?i)--no-startup-window') -and ($cmd -notmatch '(?i)--headless|--remote-debugging-(?:port|pipe)')
       } else {
         $false
       }
@@ -1489,14 +1467,14 @@ function Stop-StrayApps {
       $wsBytes = 0.0
       foreach ($cp in $allProcs) {
         if (-not $treeIds.Contains([int]$cp.ProcessId)) { continue }
-        if ($protectedIds.Contains([int]$cp.ProcessId) -or [string]$cp.CommandLine -match '(?i)C:\\tivano\\' -or [string]$cp.Name -ieq 'msedgewebview2.exe') {
+        if ($protectedIds.Contains([int]$cp.ProcessId) -or [string]$cp.CommandLine -match '(?i)C:\\tivano\\' -or [string]$cp.Name -ieq 'msedgewebview2.exe' -or [string]$cp.CommandLine -match '(?i)--headless|--remote-debugging-(?:port|pipe)') {
           $protected = $true
           break
         }
         if ($null -ne $cp.WorkingSetSize) { $wsBytes += [double]$cp.WorkingSetSize }
       }
       if ($protected) { continue }
-      if ($baseName -ieq 'msedge' -and [string]$root.CommandLine -notmatch '(?i)--no-startup-window') {
+      if ($baseName -ieq 'msedge') {
         $hasVisibleWindow = $false
         try {
           $treePidList = [int[]]@($treeIds)
