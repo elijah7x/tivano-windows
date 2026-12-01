@@ -2355,6 +2355,12 @@ const zhHans: Record<string, string> = {
   "Close toolbox": "关闭百宝箱",
   "Couldn't load outputs": "无法加载产出物",
   "this output is no longer available": "这个产出物已不存在",
+  // P1-43: Toolbox terminal and docking (v3.0.26 UtilityChestPanel/TerminalPanel.swift).
+  "Terminal is docked at the bottom of this chat": "终端当前停靠在对话底部",
+  "Move to toolbox": "移回百宝箱",
+  "Hide terminal": "隐藏终端",
+  "Dock terminal to bottom": "将终端停靠到底部栏",
+  "Move terminal to toolbox": "将终端移回百宝箱",
   // P2-76: Model-assignment waits as attention (v3.0.15 ChimeraCastingTab/SidebarView/AppModel).
   "Needs attention": "需要关注",
   "Assign models": "分配模型",

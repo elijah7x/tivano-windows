@@ -6,12 +6,17 @@
 // chat produced. Rows open in the default app, reveal in the system file
 // manager, or reference the file in the composer with @. Main resolves every
 // row id; the renderer never names a path to open.
+// P1-43: a Terminal tab hosts the thread's terminal sessions unless the
+// terminal is docked at the bottom of the chat (TerminalPanel.swift).
 
 import { useEffect, useRef, useState } from "react";
+import type { ChatThread } from "../../shared/types";
 import { ARTIFACT_KINDS, type ArtifactKind, type ThreadArtifactItem } from "../../shared/threadArtifacts";
 import { api, callApi, clientStore } from "../client";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
+import type { PlacementAction, TerminalPlacement, ToolboxTab } from "../terminalPlacement";
+import { TerminalPanel } from "./TerminalPanel";
 
 type T = (k: string, ...vars: string[]) => string;
 
@@ -143,34 +148,67 @@ export function ToolboxOutputs(props: {
   );
 }
 
+/** The Terminal tab's stand-in while the terminal is docked at the bottom
+ *  of the chat — one live terminal view at a time. */
+export function ToolboxTerminalDocked(props: {
+  t: T;
+  onMoveToToolbox(): void;
+  onHide(): void;
+}): React.JSX.Element {
+  const { t } = props;
+  return (
+    <div className="toolbox-empty toolbox-term-docked" role="status">
+      <span className="toolbox-glyph" aria-hidden="true">
+        ⌨
+      </span>
+      <span>{t("Terminal is docked at the bottom of this chat")}</span>
+      <div className="toolbox-term-actions">
+        <button type="button" className="term-btn primary" onClick={props.onMoveToToolbox}>
+          {t("Move to toolbox")}
+        </button>
+        <button type="button" className="term-btn" onClick={props.onHide}>
+          {t("Hide terminal")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function ToolboxPanel(props: {
-  threadId: string;
+  thread: ChatThread;
   /** Changes whenever the timeline grows or a turn settles. */
   refreshKey: string;
   readOnly?: boolean;
+  placement: TerminalPlacement;
+  onPlacement(action: PlacementAction): void;
 }): React.JSX.Element {
   const t = useT();
-  const { threadId } = props;
-  const [open, setOpen] = useState(false);
+  const threadId = props.thread.id;
+  const { placement, onPlacement } = props;
+  const open = placement.toolboxOpen;
+  const tab = placement.toolboxTab;
   const [state, setState] = useState<ToolboxState>({ kind: "loading" });
   const [filter, setFilter] = useState<ArtifactKind | null>(null);
   const [actionError, setActionError] = useState<string | undefined>();
   const rootRef = useRef<HTMLDivElement>(null);
   const gen = useRef(0);
   const tRef = useRef(t);
+  const placeRef = useRef(onPlacement);
 
   useEffect(() => {
     tRef.current = t;
+    placeRef.current = onPlacement;
   });
 
   useEffect(() => {
-    setOpen(false);
+    placeRef.current({ type: "threadSwitched" });
     setFilter(null);
     setState({ kind: "loading" });
   }, [threadId]);
 
+  const outputsShown = open && tab === "outputs";
   useEffect(() => {
-    if (!open) return;
+    if (!outputsShown) return;
     const load = () => {
       const g = ++gen.current;
       callApi("artifacts:list", { threadId })
@@ -190,15 +228,22 @@ export function ToolboxPanel(props: {
       gen.current += 1;
       detach();
     };
-  }, [open, threadId, props.refreshKey]);
+  }, [outputsShown, threadId, props.refreshKey]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Element | null;
+      if (rootRef.current && target && !rootRef.current.contains(target)) {
+        // The Terminal capsule routes through toggleTerminal itself.
+        if (target.closest?.("[data-terminal-toggle]")) return;
+        placeRef.current({ type: "closeToolbox" });
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      // Escape inside the hosted terminal belongs to the shell.
+      if (e.key !== "Escape" || (e.target as Element | null)?.closest?.(".term-body")) return;
+      placeRef.current({ type: "closeToolbox" });
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -215,6 +260,17 @@ export function ToolboxPanel(props: {
     );
   };
   const revealLabel = api().platform === "win32" ? t("Reveal in File Explorer") : t("Reveal in Finder");
+  const tabButton = (id: ToolboxTab, label: string) => (
+    <button
+      type="button"
+      role="tab"
+      className={`toolbox-tab${tab === id ? " on" : ""}`}
+      aria-selected={tab === id}
+      onClick={() => onPlacement({ type: "selectTab", tab: id })}
+    >
+      {t(label)}
+    </button>
+  );
 
   return (
     <div className="toolbox" ref={rootRef}>
@@ -228,7 +284,7 @@ export function ToolboxPanel(props: {
         disabled={props.readOnly === true}
         onClick={() => {
           setActionError(undefined);
-          setOpen((o) => !o);
+          onPlacement({ type: "toggleToolbox" });
         }}
       >
         ▦
@@ -236,31 +292,53 @@ export function ToolboxPanel(props: {
       {open && (
         <div className="toolbox-pop" role="dialog" aria-label={t("Toolbox")}>
           <div className="toolbox-head">
-            <span className="toolbox-tab">{t("Outputs")}</span>
+            <div className="toolbox-tabs" role="tablist">
+              {tabButton("outputs", "Outputs")}
+              {tabButton("terminal", "Terminal")}
+            </div>
             <button
               type="button"
               className="head-action"
               title={t("Close toolbox")}
               aria-label={t("Close toolbox")}
-              onClick={() => setOpen(false)}
+              onClick={() => onPlacement({ type: "closeToolbox" })}
             >
               ×
             </button>
           </div>
-          <ToolboxOutputs
-            t={t}
-            state={state}
-            filter={filter}
-            revealLabel={revealLabel}
-            actionError={actionError}
-            onFilter={setFilter}
-            onOpen={(item) => act("artifacts:open", item)}
-            onReveal={(item) => act("artifacts:reveal", item)}
-            onReference={(item) => {
-              if (item.mentionPath === undefined) return;
-              clientStore.setDraft(threadId, appendMention(clientStore.draft(threadId), item.mentionPath));
-            }}
-          />
+          {tab === "outputs" && (
+            <ToolboxOutputs
+              t={t}
+              state={state}
+              filter={filter}
+              revealLabel={revealLabel}
+              actionError={actionError}
+              onFilter={setFilter}
+              onOpen={(item) => act("artifacts:open", item)}
+              onReveal={(item) => act("artifacts:reveal", item)}
+              onReference={(item) => {
+                if (item.mentionPath === undefined) return;
+                clientStore.setDraft(threadId, appendMention(clientStore.draft(threadId), item.mentionPath));
+              }}
+            />
+          )}
+          {tab === "terminal" &&
+            (placement.dock === "terminal" ? (
+              <ToolboxTerminalDocked
+                t={t}
+                onMoveToToolbox={() => onPlacement({ type: "moveToToolbox" })}
+                onHide={() => onPlacement({ type: "hideDocked" })}
+              />
+            ) : (
+              <TerminalPanel
+                thread={props.thread}
+                readOnly={props.readOnly === true}
+                height={0}
+                embedded
+                onHide={() => onPlacement({ type: "closeToolbox" })}
+                onDockToBottom={() => onPlacement({ type: "dockToBottom" })}
+              />
+            ))}
         </div>
       )}
     </div>

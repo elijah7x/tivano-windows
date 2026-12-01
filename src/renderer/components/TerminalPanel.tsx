@@ -32,6 +32,11 @@ export function TerminalPanel(props: {
   /** Persisted drawer height (frozen terminalHeight, default 260). */
   height: number;
   onHide: () => void;
+  /** P1-43: hosted inside the Toolbox's Terminal tab — fills the tab, no
+   *  drawer resize edge, and offers docking to the bottom of the chat. */
+  embedded?: boolean;
+  onDockToBottom?: () => void;
+  onMoveToToolbox?: () => void;
 }): React.JSX.Element {
   const t = useT();
   const [, bump] = useReducer((x: number) => x + 1, 0);
@@ -169,17 +174,19 @@ export function TerminalPanel(props: {
 
   return (
     <section
-      className="term-panel"
+      className={`term-panel${props.embedded ? " term-embedded" : ""}`}
       aria-label={t("Terminal")}
-      style={{ height: `${panelH}px` }}
+      style={props.embedded ? undefined : { height: `${panelH}px` }}
     >
-      <div
-        className="term-resize"
-        onMouseDown={beginResize}
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label={t("Resize terminal")}
-      />
+      {!props.embedded && (
+        <div
+          className="term-resize"
+          onMouseDown={beginResize}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t("Resize terminal")}
+        />
+      )}
       <header className="term-head">
         <div className="term-tabs" role="tablist" aria-label={t("Terminal sessions")}>
           {sessions.map((s) => (
@@ -223,14 +230,36 @@ export function TerminalPanel(props: {
           >
             {t("Close")}
           </button>
-          <button
-            className="icon-btn"
-            onClick={props.onHide}
-            aria-label={t("Hide terminal panel")}
-            title={t("Hide terminal panel")}
-          >
-            ×
-          </button>
+          {props.embedded && props.onDockToBottom && (
+            <button
+              className="icon-btn term-place"
+              onClick={props.onDockToBottom}
+              aria-label={t("Dock terminal to bottom")}
+              title={t("Dock terminal to bottom")}
+            >
+              ⤓
+            </button>
+          )}
+          {!props.embedded && props.onMoveToToolbox && (
+            <button
+              className="icon-btn term-place"
+              onClick={props.onMoveToToolbox}
+              aria-label={t("Move terminal to toolbox")}
+              title={t("Move terminal to toolbox")}
+            >
+              ⤒
+            </button>
+          )}
+          {!props.embedded && (
+            <button
+              className="icon-btn"
+              onClick={props.onHide}
+              aria-label={t("Hide terminal panel")}
+              title={t("Hide terminal panel")}
+            >
+              ×
+            </button>
+          )}
         </div>
       </header>
       {notice && (

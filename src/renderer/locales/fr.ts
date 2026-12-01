@@ -2166,6 +2166,12 @@ export const fr: Record<string, string> = {
   "Close toolbox": "Fermer la boîte à outils",
   "Couldn't load outputs": "Impossible de charger les productions",
   "this output is no longer available": "cette production n’est plus disponible",
+  // P1-43
+  "Terminal is docked at the bottom of this chat": "Le terminal est ancré en bas de cette conversation",
+  "Move to toolbox": "Déplacer dans la boîte à outils",
+  "Hide terminal": "Masquer le terminal",
+  "Dock terminal to bottom": "Ancrer le terminal en bas",
+  "Move terminal to toolbox": "Déplacer le terminal dans la boîte à outils",
   // P2-76
   "Needs attention": "Attention requise",
   "Assign models": "Attribuer des modèles",

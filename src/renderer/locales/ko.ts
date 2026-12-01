@@ -2166,6 +2166,12 @@ export const ko: Record<string, string> = {
   "Close toolbox": "도구 상자 닫기",
   "Couldn't load outputs": "결과물을 불러올 수 없습니다",
   "this output is no longer available": "이 결과물은 더 이상 없습니다",
+  // P1-43
+  "Terminal is docked at the bottom of this chat": "터미널이 이 대화 하단에 고정되어 있습니다",
+  "Move to toolbox": "도구 상자로 옮기기",
+  "Hide terminal": "터미널 숨기기",
+  "Dock terminal to bottom": "터미널을 하단에 고정",
+  "Move terminal to toolbox": "터미널을 도구 상자로 옮기기",
   // P2-76
   "Needs attention": "확인 필요",
   "Assign models": "모델 할당",

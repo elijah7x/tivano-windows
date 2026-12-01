@@ -37,6 +37,12 @@ import { Composer } from "./Composer";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { ThreadChangesTab } from "./ThreadChangesTab";
 import { ToolboxPanel } from "./ToolboxPanel";
+import {
+  INITIAL_PLACEMENT,
+  placementReducer,
+  type PlacementAction,
+  type TerminalPlacement,
+} from "../terminalPlacement";
 import { HydraBriefPill } from "./HydraBriefPill";
 import { HydraStaveBar } from "./HydraStaveBar";
 import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
@@ -339,6 +345,10 @@ export function ChatView(props: {
   /** Which dock panel is open — terminal and Git share one slot. */
   dock?: "terminal" | "git" | null;
   onToggleDock?: (name: "terminal" | "git") => void;
+  /** P1-43: shared Toolbox/terminal placement, owned by the shell so the
+   *  bottom dock and the Toolbox's Terminal tab never show it twice. */
+  placement?: TerminalPlacement;
+  onPlacement?: (action: PlacementAction) => void;
   /** P2-53: toggled by Cmd/Ctrl+D or Command Palette to open the top-bar changes popover. */
   changesToggleSeq?: number;
   /** P2-53: collapsed tray sidebar can be reopened from the top bar. */
@@ -371,6 +381,7 @@ export function ChatView(props: {
   const [ckpts, setCkpts] = useState<CheckpointRecordView[]>([]);
   const [previewTurn, setPreviewTurn] = useState<string | null>(null);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
+  const [localPlacement, localPlace] = useReducer(placementReducer, INITIAL_PLACEMENT);
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const [localMoreOpen, setLocalMoreOpen] = useState(false);
   const moreOpen = props.topControlsExpanded ?? localMoreOpen;
@@ -1028,6 +1039,8 @@ export function ChatView(props: {
       : t("Synthetic provider — no real model, tools or commands");
 
   const hasDirectory = props.directory !== undefined && props.directory !== null;
+  const placement = props.placement ?? localPlacement;
+  const onPlacement = props.onPlacement ?? localPlace;
 
   return (
     <main className="chat">
@@ -1099,12 +1112,14 @@ export function ChatView(props: {
               worktree={thread.worktreeDir !== undefined}
               running={turn?.status === "running" || turn?.status === "waiting-approval"}
               readOnly={props.readOnly === true}
+              onWorktree={() => setWorktreeOpen(true)}
             />
           )}
           {props.onToggleDock && (
             <div className="chrome-capsule">
               <button
                 className={`term-toggle ${props.dock === "terminal" ? "on" : ""}`}
+                data-terminal-toggle="true"
                 onClick={() => props.onToggleDock!("terminal")}
                 aria-pressed={props.dock === "terminal"}
                 title={t("Terminal")}
@@ -1193,7 +1208,9 @@ export function ChatView(props: {
             )}
           </div>
           <ToolboxPanel
-            threadId={thread.id}
+            thread={thread}
+            placement={placement}
+            onPlacement={onPlacement}
             refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}
             readOnly={props.readOnly === true}
           />
@@ -1769,9 +1786,7 @@ export function ChatView(props: {
           thread={thread}
           project={props.project}
           onClose={() => setScriptsOpen(false)}
-          onRan={() => {
-            if (props.dock !== "terminal") props.onToggleDock?.("terminal");
-          }}
+          onRan={() => onPlacement({ type: "showTerminal" })}
         />
       )}
     </main>
