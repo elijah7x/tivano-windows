@@ -154,6 +154,7 @@ function ProviderRail(props: {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusKey = useRef<string | null>(null);
   const cancel = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -179,9 +180,14 @@ function ProviderRail(props: {
     timer.current = setTimeout(() => setOpen(false), RAIL_COLLAPSE_MS);
   };
   const focusRail = (event: React.FocusEvent<HTMLElement>) => {
-    show();
     const target = event.target as Element | null;
     const id = target && typeof target.getAttribute === "function" ? target.getAttribute("data-provider-id") : null;
+    if (restoreFocusKey.current !== null) {
+      const restoring = id === restoreFocusKey.current;
+      restoreFocusKey.current = null;
+      if (restoring) return;
+    }
+    show();
     if (id) setFocusKey(id);
   };
   const isolateWheel = (event: React.WheelEvent<HTMLDivElement>) => {
@@ -209,11 +215,15 @@ function ProviderRail(props: {
     props.onSelect(id);
     if (hadFocus) {
       const focusId = id ?? "all";
+      restoreFocusKey.current = focusId;
       setTimeout(() => {
         const target = Array.from(wrapRef.current?.getElementsByTagName("button") ?? []).find(
           (b) => b.getAttribute("data-provider-id") === focusId,
         ) as HTMLElement | undefined;
         target?.focus({ preventScroll: true });
+        setTimeout(() => {
+          if (restoreFocusKey.current === focusId) restoreFocusKey.current = null;
+        }, 0);
       }, 0);
     }
   };

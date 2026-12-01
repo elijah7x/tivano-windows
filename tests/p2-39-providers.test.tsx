@@ -101,6 +101,18 @@ function installDom(calls: Calls): Document {
   };
   const createText = doc.createTextNode.bind(doc);
   const createElementNode = doc.createElement.bind(doc) as (tagName: string) => Element;
+  const dispatchFocus = (el: Element) => {
+    Object.defineProperty(doc, "activeElement", { value: el, writable: true, configurable: true });
+    for (let node: Node | null = el; node; node = node.parentNode) {
+      const key = Object.keys(node).find((k) => k.startsWith("__reactProps$"));
+      if (!key) continue;
+      const props = (node as unknown as Record<string, { onFocus?: (e: object) => void }>)[key];
+      if (typeof props?.onFocus === "function") {
+        props.onFocus({ currentTarget: node, target: el, relatedTarget: null });
+        break;
+      }
+    }
+  };
   define(doc, {
     ...noop,
     activeElement: null,
@@ -108,9 +120,7 @@ function installDom(calls: Calls): Document {
       const el = createElementNode(tagName);
       Object.defineProperty(el, "focus", {
         configurable: true,
-        value: () => {
-          Object.defineProperty(doc, "activeElement", { value: el, writable: true, configurable: true });
-        },
+        value: () => dispatchFocus(el),
       });
       return el;
     },
@@ -320,7 +330,7 @@ describe("P2-39 Settings > Providers view", () => {
     await act(async () => root.unmount());
   });
 
-  it("moves focus to the collapsed rail after choosing from the flyout", async () => {
+  it("restores focus to the collapsed rail without reopening when focus events fire", async () => {
     const doc = installDom([]);
     const { container, root } = await mount(doc, section("en", defaultSettings()));
     const wrap = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail")!;
@@ -329,10 +339,15 @@ describe("P2-39 Settings > Providers view", () => {
     const fullMock = buttons(card, (b) => b.getAttribute("data-provider-id") === "mock")[0]!;
     (fullMock as unknown as { focus: () => void }).focus();
     await fire(fullMock, "onClick");
-    await act(async () => new Promise((r) => setTimeout(r, 10)));
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
     const nav = Array.from(wrap.getElementsByTagName("nav"))[0]!;
     const collapsedMock = buttons(nav, (b) => b.getAttribute("data-provider-id") === "mock")[0]!;
     expect((doc as unknown as { activeElement?: Element | null }).activeElement).toBe(collapsedMock);
+    expect(wrap.getAttribute("class")).toBe("prov-rail-wrap");
+    expect(container.toString()).not.toContain("provider-rail-card");
+
+    await fire(nav, "onFocus", { target: collapsedMock });
+    expect(container.toString()).toContain("provider-rail-card");
     await act(async () => root.unmount());
   });
 
