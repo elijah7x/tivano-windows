@@ -24,9 +24,11 @@ import {
   mentionQueryAt,
   pushMentionHistory,
   redoMentionHistory,
+  shiftMentionOccurrences,
   splitMentionSegments,
   undoMentionHistory,
   type MentionHistoryState,
+  type MentionOccurrence,
 } from "../../shared/fileMention";
 import { quoteExcerpt } from "../../shared/replyQuote";
 import { useT } from "../locale";
@@ -231,6 +233,8 @@ export function Composer(props: {
   const initialResolutionDoneRef = useRef(false);
   const mentionContext = `${thread.id}\0${thread.projectId ?? ""}\0${thread.worktreeDir ?? ""}`;
   const mentionContextRef = useRef(mentionContext);
+  const mentionOccurrencesRef = useRef<MentionOccurrence[]>([]);
+  const renderedTextRef = useRef(text);
 
   useEffect(() => {
     if (mentionContextRef.current !== mentionContext) {
@@ -296,7 +300,18 @@ export function Composer(props: {
     };
   }, [text, thread.id, mentionContext, resolvedMentions]);
 
-  const segments = splitMentionSegments(text, resolvedMentions);
+  const shiftedMentionOccurrences = shiftMentionOccurrences(
+    mentionOccurrencesRef.current,
+    renderedTextRef.current,
+    text,
+  );
+  const segments = splitMentionSegments(text, resolvedMentions, shiftedMentionOccurrences);
+  useEffect(() => {
+    mentionOccurrencesRef.current = segments
+      .filter((s) => s.kind === "chip")
+      .map((s) => ({ path: s.path, start: s.start, end: s.end }));
+    renderedTextRef.current = text;
+  }, [segments, text]);
   const hasChips = segments.some((s) => s.kind === "chip");
   const hadChipsRef = useRef(hasChips);
 
@@ -346,7 +361,7 @@ export function Composer(props: {
   const slash = readOnly ? null : slashQueryAt(text, caret);
   const rawMention = readOnly || slash ? null : mentionQueryAt(text, caret);
   const mention =
-    rawMention && !mentionEndsAt(text, caret, resolvedMentions)
+    rawMention && !mentionEndsAt(text, caret, resolvedMentions, mentionOccurrencesRef.current)
       ? rawMention
       : null;
   const mode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
@@ -609,7 +624,7 @@ export function Composer(props: {
       return;
     }
     if (e.key === "Backspace" && hasChips) {
-      const removed = applyMentionBackspace(text, selStart, selEnd, resolvedMentions);
+      const removed = applyMentionBackspace(text, selStart, selEnd, resolvedMentions, mentionOccurrencesRef.current);
       if (removed) {
         e.preventDefault();
         applyDraftChange(removed.text, removed.caret, {
@@ -619,7 +634,7 @@ export function Composer(props: {
       }
     }
     if (e.key === "Delete" && hasChips) {
-      const removed = applyMentionDelete(text, selStart, selEnd, resolvedMentions);
+      const removed = applyMentionDelete(text, selStart, selEnd, resolvedMentions, mentionOccurrencesRef.current);
       if (removed) {
         e.preventDefault();
         applyDraftChange(removed.text, removed.caret, {

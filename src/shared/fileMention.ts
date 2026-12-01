@@ -720,15 +720,78 @@ export function mentionIconKind(path: string, isDirectory = false): MentionIconK
   return "doc";
 }
 
+/** A stateful inline chip occurrence. Unlike a freshly scanned `@path` word,
+ *  an occurrence remains atomic when the user types immediately beside it. */
+export interface MentionOccurrence {
+  path: string;
+  start: number;
+  end: number;
+}
+
+/** Move occurrence boundaries across one ordinary text edit. Occurrences
+ *  intersected by the edited span are dropped; insertions exactly at either
+ *  edge stay outside the atomic chip. */
+export function shiftMentionOccurrences(
+  occurrences: readonly MentionOccurrence[],
+  oldText: string,
+  newText: string,
+): MentionOccurrence[] {
+  if (occurrences.length === 0 || oldText === newText) return [...occurrences];
+  let prefix = 0;
+  const maxPrefix = Math.min(oldText.length, newText.length);
+  while (prefix < maxPrefix && oldText[prefix] === newText[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < oldText.length - prefix &&
+    suffix < newText.length - prefix &&
+    oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const oldEnd = oldText.length - suffix;
+  const delta = newText.length - oldText.length;
+  const out: MentionOccurrence[] = [];
+  for (const occ of occurrences) {
+    if (occ.end <= prefix) out.push({ ...occ });
+    else if (occ.start >= oldEnd) out.push({ ...occ, start: occ.start + delta, end: occ.end + delta });
+  }
+  return out;
+}
+
+/** Extract resolved chips: explicit tracked occurrences first, then ordinary
+ *  boundary `@path` words that do not overlap them. */
+export function extractResolvedMentionTokens(
+  text: string,
+  resolved: ReadonlyMap<string, boolean>,
+  occurrences: readonly MentionOccurrence[] = [],
+): FileMentionToken[] {
+  if (resolved.size === 0) return [];
+  const tracked = occurrences
+    .filter((o) =>
+      o.start >= 0 &&
+      o.end <= text.length &&
+      o.end > o.start + 1 &&
+      text[o.start] === "@" &&
+      text.slice(o.start + 1, o.end) === o.path &&
+      resolved.has(o.path)
+    )
+    .map((o) => ({ start: o.start, end: o.end, path: o.path }));
+  const overlaps = (tok: FileMentionToken) =>
+    tracked.some((o) => tok.start < o.end && tok.end > o.start);
+  const scanned = extractMentionTokens(text, (p) =>
+    resolved.has(p) ? resolved.get(p)! : null,
+  ).filter((tok) => !overlaps(tok));
+  return [...tracked, ...scanned].sort((a, b) => a.start - b.start);
+}
+
 /** Split plain draft `text` into contiguous text and inline chip segments
  *  using the resolved project path map (`path -> isDirectory`). */
 export function splitMentionSegments(
   text: string,
   resolved: ReadonlyMap<string, boolean>,
+  occurrences: readonly MentionOccurrence[] = [],
 ): MentionSegment[] {
-  const tokens = extractMentionTokens(text, (p) =>
-    resolved.has(p) ? resolved.get(p)! : null,
-  );
+  const tokens = extractResolvedMentionTokens(text, resolved, occurrences);
   if (tokens.length === 0) {
     return text.length > 0 ? [{ kind: "text", text, start: 0, end: text.length }] : [];
   }
@@ -778,11 +841,10 @@ export function mentionEndsAt(
   text: string,
   caret: number,
   resolved: ReadonlyMap<string, boolean>,
+  occurrences: readonly MentionOccurrence[] = [],
 ): boolean {
   if (caret <= 0 || resolved.size === 0) return false;
-  const tokens = extractMentionTokens(text, (p) =>
-    resolved.has(p) ? resolved.get(p)! : null,
-  );
+  const tokens = extractResolvedMentionTokens(text, resolved, occurrences);
   return tokens.some((tok) => tok.end === caret);
 }
 
@@ -794,11 +856,10 @@ export function applyMentionBackspace(
   selStart: number,
   selEnd: number,
   resolved: ReadonlyMap<string, boolean>,
+  occurrences: readonly MentionOccurrence[] = [],
 ): { text: string; caret: number; removedChip: string } | null {
   if (resolved.size === 0) return null;
-  const tokens = extractMentionTokens(text, (p) =>
-    resolved.has(p) ? resolved.get(p)! : null,
-  );
+  const tokens = extractResolvedMentionTokens(text, resolved, occurrences);
   if (tokens.length === 0) return null;
   const start = Math.max(0, Math.min(selStart, selEnd));
   const end = Math.max(start, Math.max(selStart, selEnd));
@@ -836,11 +897,10 @@ export function applyMentionDelete(
   selStart: number,
   selEnd: number,
   resolved: ReadonlyMap<string, boolean>,
+  occurrences: readonly MentionOccurrence[] = [],
 ): { text: string; caret: number; removedChip: string } | null {
   if (resolved.size === 0) return null;
-  const tokens = extractMentionTokens(text, (p) =>
-    resolved.has(p) ? resolved.get(p)! : null,
-  );
+  const tokens = extractResolvedMentionTokens(text, resolved, occurrences);
   if (tokens.length === 0) return null;
   const start = Math.max(0, Math.min(selStart, selEnd));
   const end = Math.max(start, Math.max(selStart, selEnd));
@@ -853,7 +913,7 @@ export function applyMentionDelete(
       removedChip: hit.path,
     };
   }
-  return applyMentionBackspace(text, start, end, resolved);
+  return applyMentionBackspace(text, start, end, resolved, occurrences);
 }
 
 /** Insert pasted plain text at `[selStart, selEnd]`, snapping any partial

@@ -30,6 +30,7 @@ import {
   pushMentionHistory,
   redoMentionHistory,
   serializeMentionSegments,
+  shiftMentionOccurrences,
   splitMentionSegments,
   undoMentionHistory,
 } from "../src/shared/fileMention";
@@ -331,6 +332,56 @@ describe("P2-44 token extraction, disambiguation, icons, and editing semantics",
     // Caret right after `@src/engine.ts` (offset 21) must not reopen @ menu.
     expect(mentionEndsAt(draft, 7 + "@src/engine.ts".length, resolved)).toBe(true);
     expect(mentionEndsAt(draft, draft.length, resolved)).toBe(false);
+  });
+
+  it("keeps resolved chip occurrences atomic when typing directly before or after them", () => {
+    const resolved = new Map<string, boolean>([
+      ["src/engine.ts", false],
+      ["src/engine.ts.bak", false],
+    ]);
+
+    const typedAfter = "see @src/engine.tsnotes";
+    const afterOccurrence = [{ path: "src/engine.ts", start: 4, end: 18 }];
+    const afterSegments = splitMentionSegments(typedAfter, resolved, afterOccurrence);
+    expect(afterSegments.map((s) => s.kind)).toEqual(["text", "chip", "text"]);
+    expect(afterSegments[1]).toMatchObject({ path: "src/engine.ts", start: 4, end: 18 });
+    expect(afterSegments[2]).toMatchObject({ text: "notes", start: 18 });
+    expect(serializeMentionSegments(afterSegments)).toBe(typedAfter);
+
+    const typedBefore = "prefix@src/engine.ts please";
+    const beforeSegments = splitMentionSegments(typedBefore, resolved, [
+      { path: "src/engine.ts", start: 6, end: 20 },
+    ]);
+    expect(beforeSegments.map((s) => s.kind)).toEqual(["text", "chip", "text"]);
+    expect(beforeSegments[1]).toMatchObject({ path: "src/engine.ts", start: 6, end: 20 });
+
+    // The longest resolved path wins when known paths overlap.
+    const overlapping = splitMentionSegments("@src/engine.ts.bakx", resolved, [
+      { path: "src/engine.ts.bak", start: 0, end: 18 },
+    ]);
+    expect(overlapping[0]).toMatchObject({ kind: "chip", path: "src/engine.ts.bak", end: 18 });
+    expect(overlapping[1]).toMatchObject({ kind: "text", text: "x" });
+
+    // Adjacent letters do not swallow atomic deletion: Backspace at the chip
+    // end still removes only the chip, leaving the typed suffix in place.
+    expect(applyMentionBackspace(typedAfter, 18, 18, resolved, afterOccurrence)).toEqual({
+      text: "see notes",
+      caret: 4,
+      removedChip: "src/engine.ts",
+    });
+
+    // Ordinary insertion before/after shifts the tracked occurrence instead
+    // of intersecting it; editing inside the chip drops it.
+    const base = "see @src/engine.ts";
+    const baseOcc = [{ path: "src/engine.ts", start: 4, end: 18 }];
+    expect(shiftMentionOccurrences(baseOcc, base, `x${base}`)).toEqual([
+      { path: "src/engine.ts", start: 5, end: 19 },
+    ]);
+    expect(shiftMentionOccurrences(baseOcc, base, `${base}x`)).toEqual(baseOcc);
+    expect(shiftMentionOccurrences(baseOcc, base, "see @srcX/engine.ts")).toEqual([]);
+
+    // Unresolved typed text still scans as an ordinary non-chip mention word.
+    expect(splitMentionSegments(typedAfter, new Map()).every((s) => s.kind === "text")).toBe(true);
   });
 
   it("Backspace and Delete remove a chip whole, and Undo/Redo revert and restore whole", () => {
