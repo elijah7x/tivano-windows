@@ -1080,6 +1080,8 @@ export const fr: Record<string, string> = {
   "Up to %d": "Jusqu’à %d",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "Principal : %@ - %@ | Sous-agent : %@ - %@ - %@",
   "Any %@ model": "Tout modèle %@",
+  "Default: %@": "Par défaut : %@",
+  "No preset": "Aucun préréglage",
   "%@ + itself": "%@ + lui-même",
   "%@'s default": "Par défaut (%@)",
   "%@ is not set up, heads stay on %@": "%@ n’est pas configuré ; les sous-agents restent sur %@",
@@ -2185,4 +2187,7 @@ export const fr: Record<string, string> = {
   "Waiting for your decision.": "En attente de votre décision.",
   "Skipped sub-agent roles: %@": "Rôles de sous-agent ignorés : %@",
   "Every sub-agent role was skipped.": "Tous les rôles de sous-agent ont été ignorés.",
+  // P2-42 (upstream catalog)
+  "Last selection": "Dernière sélection",
+  "The selected pairing is unavailable. New chats will use Last selection.": "La paire sélectionnée n’est pas disponible. Les nouvelles discussions utiliseront « Dernière sélection ».",
 };

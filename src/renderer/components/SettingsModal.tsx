@@ -34,6 +34,12 @@ import { AppearanceSplitCircleButton, ThemePicker } from "./ThemePicker";
 import { TokenActivitySection } from "./TokenActivitySection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import { HydraSection } from "./HydraSection";
+import {
+  newChatPresetChoices,
+  newChatPresetStatus,
+  newChatPresetTitle,
+  newChatProviderAvailable,
+} from "../../shared/newChatDefault";
 import { McpSection } from "./McpSection";
 import { RemoteMcpSection } from "./RemoteMcpSection";
 import { ForgeSection } from "./ForgeSection";
@@ -466,6 +472,7 @@ export function SettingsModal(props: {
             </p>
 
             <h3>{t("Conversation")}</h3>
+            <NewChatDefaultField settings={settings} info={info} />
             <div className="choice-row">
               <button
                 role="switch"
@@ -1091,5 +1098,54 @@ export function SettingsModal(props: {
         </div>
       </div>
     </div>
+  );
+}
+
+/** P2-42: Settings › Conversation default for new chats — Last selection
+ *  or a sub-agent preset (its lead model and sub-agents). */
+function NewChatDefaultField(props: { settings: Settings; info: AppInfo }) {
+  const t = useT();
+  const { settings, info } = props;
+  const pairs = settings.hydraPairs ?? [];
+  const ctx = {
+    hydraOn: settings.hydraEnabled !== false,
+    providerId: info.mode,
+    providerAvailable: newChatProviderAvailable(info.mode, info.codex),
+  };
+  const chosen = settings.newThreadDefaultPairId;
+  const status = newChatPresetStatus(chosen, pairs, ctx);
+  const usable = new Set(newChatPresetChoices(pairs, ctx).map((p) => p.id));
+  const title = (p: (typeof pairs)[number]) =>
+    newChatPresetTitle(
+      p,
+      (prov) => t("Any %@ model", prov),
+      (lead) => t("%@ + itself", lead),
+    );
+  return (
+    <label className="wt-field settings-field-gap">
+      <span>{t("Default model")}</span>
+      <select
+        className="model-select"
+        aria-label={t("Default model")}
+        value={chosen ?? ""}
+        onChange={(e) =>
+          tryCall("settings:set", { newThreadDefaultPairId: e.target.value || null })
+        }
+      >
+        <option value="">{t("Last selection")}</option>
+        {pairs
+          .filter((p) => usable.has(p.id) || p.id === chosen)
+          .map((p) => (
+            <option key={p.id} value={p.id}>
+              {usable.has(p.id) ? title(p) : t("%@ (unavailable)", title(p))}
+            </option>
+          ))}
+      </select>
+      {status === "unavailable" && (
+        <p className="codex-note">
+          {t("The selected pairing is unavailable. New chats will use Last selection.")}
+        </p>
+      )}
+    </label>
   );
 }

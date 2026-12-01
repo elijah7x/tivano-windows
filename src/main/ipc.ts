@@ -210,6 +210,7 @@ export function registerIpc(opts: IpcOptions): () => void {
       p.title,
       {
         workspaceDefault: p.applyWorkspaceDefault !== false,
+        newChatDefault: true,
       },
     ),
   );
@@ -325,8 +326,22 @@ export function registerIpc(opts: IpcOptions): () => void {
     visible: opts.quick?.isVisible() ?? false,
   }));
   handle("quick:send", (p) => {
-    const thread = engine.createThread(null);
-    if (p.model) engine.setThreadModel(thread.id, p.model, null, null);
+    // P2-42: a preset picked in Quick chat wins; a picked model starts a
+    // plain chat; neither follows the Settings › Conversation default.
+    const explicitLastSelection = p.model === null && p.pairId === null;
+    const thread = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      ...(p.pairId
+        ? { presetPairId: p.pairId }
+        : p.model || explicitLastSelection
+          ? { presetPairId: null }
+          : {}),
+    });
+    const onPreset = !!p.pairId && thread.hydraPairId === p.pairId;
+    // A quick-chat override is one-off: suppress the pair only on this new
+    // thread and never wipe the remembered Last-selection pair globally.
+    if (!onPreset && (p.model || explicitLastSelection))
+      engine.setThreadModel(thread.id, p.model ?? null, null, null, null, false);
     engine.sendTurn(thread.id, p.text);
     opts.quick?.hide();
     if (p.openApp) opts.focusWindow?.();

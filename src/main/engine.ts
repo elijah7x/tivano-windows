@@ -41,6 +41,11 @@ import {
   type HydraPersona,
   type ResolvedHydraLaunch,
 } from "../shared/hydra";
+import {
+  newChatProviderAvailable,
+  prunedNewChatDefault,
+  resolveNewChatPreset,
+} from "../shared/newChatDefault";
 import { visibleThreads } from "../shared/threadOrder";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import {
@@ -1362,6 +1367,12 @@ export class Engine {
        *  resolved choice is handed in explicitly: `enabled` plus the
        *  pair `--hydra on` resolved to. */
       externalHydra?: { enabled: boolean; pairId?: string };
+      /** P2-42: a user-made new chat — it starts from the preset in
+       *  Settings › Conversation when one is usable. */
+      newChatDefault?: boolean;
+      /** P2-42: Quick chat's own pick — a preset id, or null for a
+       *  plain model (no preset); undefined follows the saved default. */
+      presetPairId?: string | null;
     },
   ): ChatThread {
     this.assertMutable();
@@ -1369,6 +1380,27 @@ export class Engine {
     // Frozen: starting a thread in a shelved project wakes it.
     if (projectId) this.wakeShelvedProject(projectId);
     const settings = this.store.state.settings;
+    const newChatCtx = {
+      hydraOn: settings.hydraEnabled !== false,
+      providerId: this.provider.descriptor.mode,
+      providerAvailable: newChatProviderAvailable(
+        this.provider.descriptor.mode,
+        this.codexInfo,
+      ),
+    };
+    const useNewChatDefault = opts?.newChatDefault === true && !opts.externalHydra;
+    const preset = useNewChatDefault
+      ? resolveNewChatPreset(
+          opts.presetPairId === undefined
+            ? settings.newThreadDefaultPairId
+            : (opts.presetPairId ?? undefined),
+          settings.hydraPairs ?? [],
+          newChatCtx,
+        )
+      : undefined;
+    const lastSelectionPair = useNewChatDefault
+      ? resolveNewChatPreset(settings.lastHydraPairId, settings.hydraPairs ?? [], newChatCtx)
+      : undefined;
     const thread: ChatThread = {
       id: randomUUID(),
       projectId,
@@ -1398,7 +1430,9 @@ export class Engine {
         ? opts.externalHydra.pairId
           ? { hydraPairId: opts.externalHydra.pairId }
           : {}
-        : settings.lastHydraPairId && settings.subagentModeDefault !== "same"
+        : settings.lastHydraPairId &&
+            settings.subagentModeDefault !== "same" &&
+            (!useNewChatDefault || lastSelectionPair !== undefined)
           ? { hydraPairId: settings.lastHydraPairId }
           : {}),
       ...(opts?.externalHydra
@@ -1407,6 +1441,16 @@ export class Engine {
           ? { subagentMode: settings.subagentModeDefault }
           : {}),
     };
+    if (preset) {
+      // Frozen makeThread .pair: the chat starts on the preset's lead
+      // model and effort with its sub-agents; a preset with no lead
+      // model runs on the provider's default model.
+      thread.hydraEnabled = true;
+      thread.hydraPairId = preset.id;
+      thread.subagentMode = "preset";
+      if (preset.orchestratorModel) thread.codexModel = preset.orchestratorModel;
+      if (preset.orchestratorEffort) thread.codexEffort = preset.orchestratorEffort;
+    }
     this.store.update((d) => {
       d.threads.push(thread);
       d.ui.selectedThreadId = thread.id;
@@ -3244,6 +3288,7 @@ export class Engine {
     lastHydraPairId?: string | null | undefined;
     lastNewChatPairId?: string | null | undefined;
     lastNewChatModel?: import("../shared/modelList").ModelPin | null | undefined;
+    newThreadDefaultPairId?: string | null | undefined;
     subagentModeDefault?: SubagentMode | undefined;
     chimeraPresets?: import("../shared/chimera").ChimeraPreset[] | undefined;
     chimeraAutoDispatch?: boolean | undefined;
@@ -3435,6 +3480,31 @@ export class Engine {
         if (patch.lastNewChatModel === null) delete d.settings.lastNewChatModel;
         else d.settings.lastNewChatModel = patch.lastNewChatModel;
       }
+      if (patch.newThreadDefaultPairId !== undefined) {
+        if (patch.newThreadDefaultPairId === null) delete d.settings.newThreadDefaultPairId;
+        else d.settings.newThreadDefaultPairId = patch.newThreadDefaultPairId;
+      }
+      if (
+        d.settings.newThreadDefaultPairId !== undefined &&
+        prunedNewChatDefault(d.settings.newThreadDefaultPairId, d.settings.hydraPairs ?? []) ===
+          undefined
+      )
+        delete d.settings.newThreadDefaultPairId;
+      if (patch.hydraPairs !== undefined) {
+        const liveHydraPairIds = new Set((d.settings.hydraPairs ?? []).map((p) => p.id));
+        if (
+          patch.lastHydraPairId === undefined &&
+          d.settings.lastHydraPairId &&
+          !liveHydraPairIds.has(d.settings.lastHydraPairId)
+        )
+          delete d.settings.lastHydraPairId;
+        if (
+          patch.lastNewChatPairId === undefined &&
+          d.settings.lastNewChatPairId &&
+          !liveHydraPairIds.has(d.settings.lastNewChatPairId)
+        )
+          delete d.settings.lastNewChatPairId;
+      }
       if (patch.subagentModeDefault !== undefined)
         d.settings.subagentModeDefault = patch.subagentModeDefault;
       if (patch.chimeraPresets !== undefined) {
@@ -3585,6 +3655,7 @@ export class Engine {
     effort: string | null,
     fastTier: string | null = null,
     hydraPairId?: string | null,
+    updateLastHydraPair = true,
   ): void {
     this.assertMutable();
     const thread = this.mustThread(threadId);
@@ -3623,7 +3694,7 @@ export class Engine {
       if (hydraPairId === null) {
         delete thread.hydraPairId;
         if (thread.subagentMode === "preset") delete thread.subagentMode;
-        if (!thread.hydraHead && d.settings.lastHydraPairId !== undefined) {
+        if (updateLastHydraPair && !thread.hydraHead && d.settings.lastHydraPairId !== undefined) {
           delete d.settings.lastHydraPairId;
           settingsChanged = true;
         }
