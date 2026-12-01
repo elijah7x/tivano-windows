@@ -1,0 +1,761 @@
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Shell: hydrates the snapshot, subscribes to the event channel, applies
+// theme + language, and delegates link clicks to the http/https gate.
+
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { api, clientStore, tryCall } from "./client";
+import { setModalCovered } from "./appActivity";
+import type { RemoteMcpApprovalRequest, RemoteMcpStatus, Snapshot } from "../shared/types";
+import {
+  SHORTCUT_COMMANDS,
+  chordFromEvent,
+  effectiveChord,
+  sameChord,
+  type ShortcutCommandId,
+} from "../shared/shortcuts";
+import { visibleThreads } from "../shared/threadOrder";
+import { LanguageContext, useT } from "./locale";
+import { translateError } from "./i18n";
+import { applyTheme } from "./theme";
+import { Sidebar } from "./components/Sidebar";
+import { ChatView } from "./components/ChatView";
+import { CommandPalette } from "./components/CommandPalette";
+import { SettingsModal, type SettingsPageId } from "./components/SettingsModal";
+import { LinkPopover, type LinkPopoverState } from "./components/LinkPopover";
+import { HelperPanel } from "./components/HelperPanel";
+import { ensureTerminalBridge, setCodeFontOffset } from "./terminalRegistry";
+import { fontSizeOffsets, resolveFontSizes, TYPE_DEFAULT } from "../shared/typeScale";
+import { wallpaperBlurPx, wallpaperOpacity } from "../shared/wallpaper";
+import { TerminalPanel } from "./components/TerminalPanel";
+import { GitPanel } from "./components/GitPanel";
+import { WeatherWindowLayer } from "./components/Skylight";
+import { resolveWeatherWindowMode } from "../shared/skylight";
+
+const store = clientStore;
+
+/** F27 archiveThread prompt (frozen ArchiveThreadPrompt): Return
+ *  archives the thread, the Delete button removes it entirely, Escape
+ *  closes — the same two outcomes the sidebar's armed controls offer. */
+function ArchivePrompt(props: {
+  title: string;
+  onArchive: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+}): React.JSX.Element {
+  const t = useT();
+  return (
+    <div
+      className="modal-veil"
+      role="presentation"
+      onClick={(e) => e.target === e.currentTarget && props.onClose()}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") props.onClose();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          props.onArchive();
+        }
+      }}
+    >
+      <div className="modal" role="alertdialog" aria-modal="true" aria-label={t("Archive thread?")}>
+        <h2>{t("Archive this thread?")}</h2>
+        <p className="ckpt-note">{props.title}</p>
+        <p className="ckpt-note">
+          {t("Archiving keeps the thread and its history. Deleting removes it entirely.")}
+        </p>
+        <div className="modal-actions">
+          <button className="primary" autoFocus onClick={props.onArchive}>
+            {t("Archive")}
+          </button>
+          <button className="danger" onClick={props.onDelete}>
+            {t("Delete thread")}
+          </button>
+          <button onClick={props.onClose}>{t("Cancel")}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** P2-25: Remote MCP OAuth approval prompt (frozen RootView alert). */
+function RemoteMcpApprovalPrompt(props: {
+  request: RemoteMcpApprovalRequest;
+  onDecide: (decision: "full" | "read" | "deny") => void;
+}): React.JSX.Element {
+  const t = useT();
+  const r = props.request;
+  const offersWrite = r.requestedScopes.includes("tivano.write");
+  return (
+    <div
+      className="modal-veil"
+      role="presentation"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") props.onDecide("deny");
+      }}
+    >
+      <div
+        className="modal"
+        role="alertdialog"
+        aria-modal="true"
+        data-testid="remote-mcp-approval"
+        aria-label={t("Allow %@ to control Tivano?", r.clientName)}
+      >
+        <h2>{t("Allow %@ to control Tivano?", r.clientName)}</h2>
+        <p className="ckpt-note mono">
+          {t("Code: %@ · Redirects to %@", r.code, r.redirectHost || r.clientId)}
+        </p>
+        <div className="modal-actions">
+          {offersWrite && (
+            <button
+              className="primary"
+              data-testid="remote-mcp-allow-full"
+              autoFocus
+              onClick={() => props.onDecide("full")}
+            >
+              {t("Allow full control")}
+            </button>
+          )}
+          <button
+            className={offersWrite ? undefined : "primary"}
+            autoFocus={!offersWrite}
+            data-testid="remote-mcp-allow-read"
+            onClick={() => props.onDecide("read")}
+          >
+            {t("Allow read only")}
+          </button>
+          <button data-testid="remote-mcp-deny" onClick={() => props.onDecide("deny")}>
+            {t("Deny")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Sits inside LanguageContext so the dismiss label localizes correctly. */
+function ErrorBanner(props: { text: string; onDismiss: () => void }): React.JSX.Element {
+  const t = useT();
+  return (
+    <div className="banner error app-error" role="alert">
+      <span className="grow">{translateError(t, props.text)}</span>
+      <button className="icon-btn" aria-label={t("Dismiss")} onClick={props.onDismiss}>
+        ×
+      </button>
+    </div>
+  );
+}
+
+/** A81: the sidebar's edge hit-strip (frozen SidebarLayout drag zone). */
+function SidebarEdge(props: {
+  live: number;
+  onBegin: (e: React.MouseEvent) => void;
+}): React.JSX.Element {
+  const t = useT();
+  const isOpen = props.live > 0;
+  return (
+    <div
+      className="sidebar-edge"
+      data-open={isOpen ? "true" : "false"}
+      style={{ left: `${isOpen ? props.live + 5 : 0}px` }}
+      onMouseDown={props.onBegin}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("Resize sidebar")}
+    />
+  );
+}
+
+export function App(): React.JSX.Element {
+  const [ready, setReady] = useState(false);
+  const [fatal, setFatal] = useState<string | null>(null);
+  const [settingsPage, setSettingsPage] = useState<SettingsPageId | null>(null);
+  const settingsOpen = settingsPage !== null;
+  const openSettings = (page: SettingsPageId = "appearance") => setSettingsPage(page);
+  /** One dock slot shared by the terminal and Git panels — hiding the
+   *  terminal never stops its sessions (they live in the registry pool). */
+  const [dock, setDock] = useState<"terminal" | "git" | null>(null);
+  const [changesToggleSeq, setChangesToggleSeq] = useState(0);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  /** F27: sidebar visibility is a window-level toggle (frozen
+   *  toggleSidebar, ⌘B) — collapsing never touches thread state. */
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  /** A81: the sidebar's edge drag (frozen SidebarLayout) — live width
+   *  while held, settled/persisted only on release; <110 collapses. */
+  const [edgeDrag, setEdgeDrag] = useState<number | null>(null);
+  /** F27 archiveThread (⌘W): frozen "asks to archive; Delete is a click
+   *  away" prompt for the SELECTED thread. */
+  const [archivePrompt, setArchivePrompt] = useState(false);
+  /** P2-51: chat header More controls (…) expanded state shared across chats. */
+  const [topControlsExpanded, setTopControlsExpanded] = useState(false);
+  const [remoteApproval, setRemoteApproval] = useState<RemoteMcpApprovalRequest | null>(null);
+  /** F04 link popover — frozen LinkPopover: one transient menu anchored
+   *  under the right-clicked chat link; null = closed. */
+  const [linkPop, setLinkPop] = useState<LinkPopoverState | null>(null);
+  /** F26: installed wallpaper picture, fetched by basename over
+   *  `wallpaper:data` — the renderer never holds a filesystem path. */
+  const [wpUrl, setWpUrl] = useState<string | null>(null);
+  /** F25 floating helper: the docked panel's side + reserved width
+   *  while the chat column must keep clear of it (frozen
+   *  sitsBesideComposer); null = the panel merely overlays a corner. */
+  const [helperDock, setHelperDock] = useState<{
+    side: "left" | "right";
+    px: number;
+  } | null>(null);
+  const { snapshot, lastError, weatherFlashes } = useSyncExternalStore(
+    (fn) => store.subscribe(fn),
+    () => store.view,
+  );
+
+  useEffect(() => {
+    setModalCovered(settingsOpen || paletteOpen);
+    return () => setModalCovered(false);
+  }, [settingsOpen, paletteOpen]);
+
+  useEffect(() => {
+    // Subscribe FIRST (events buffer), then fetch the snapshot: its rev
+    // boundary filters out anything already reflected in it. `disposed`
+    // invalidates this cycle's late resolve under StrictMode replay.
+    ensureTerminalBridge();
+    let disposed = false;
+    const gen = store.beginHydration();
+    const detach = api().onEvent((e) => {
+      if (e.type === "remote-mcp-changed") {
+        if (!disposed) setRemoteApproval(e.status.pendingApprovals[0] ?? null);
+        return;
+      }
+      if (e.type === "local-control-changed") return;
+      store.onBridgeEvent(e);
+    });
+    api()
+      .invoke("state:get", {})
+      .then((s) => {
+        if (disposed) return;
+        store.hydrate(s as Snapshot, gen);
+        setReady(true);
+        void api()
+          .invoke("remoteMcp:status", {})
+          .then((rm) => {
+            if (!disposed && rm)
+              setRemoteApproval((rm as RemoteMcpStatus).pendingApprovals[0] ?? null);
+          })
+          .catch(() => {});
+      })
+      .catch((e: Error) => {
+        if (!disposed) setFatal(e.message);
+      });
+    return () => {
+      disposed = true;
+      detach();
+    };
+  }, []);
+
+  // F27 configurable shortcuts (frozen ShortcutStore dispatch): every
+  // command's effective chord is the stored override or the frozen
+  // default; a cleared binding answers to nothing. `mod` is Cmd on
+  // macOS, Ctrl on Windows/Linux — captured per event via the bridge's
+  // literal platform.
+  useEffect(() => {
+    const isDarwin = api().platform === "darwin";
+    const overrides = snapshot?.settings.shortcuts;
+    const run = (id: ShortcutCommandId) => {
+      const snap = store.view.snapshot;
+      const sel = snap?.threads.find((t) => t.id === snap.selectedThreadId) ?? null;
+      switch (id) {
+        case "commandPalette":
+          setPaletteOpen((v) => !v);
+          return;
+        case "openSettings":
+          openSettings();
+          return;
+        case "toggleSidebar":
+          setSidebarCollapsed((v) => !v);
+          return;
+        case "toggleTerminal":
+          setDock((d) => (d === "terminal" ? null : "terminal"));
+          return;
+        case "toggleChanges":
+          if (sel) setChangesToggleSeq((n) => n + 1);
+          return;
+        case "showMainWindow":
+          tryCall("window:focus", {});
+          return;
+        case "newThread": {
+          // Frozen newThreadLocation: "standalone" detaches the ordinary
+          // new thread from the current project; "recent" (default)
+          // follows the latest chat's location. The decision resolves
+          // main-side (locationDefault) so a chord fired while a
+          // settings event is in flight still reads the live value.
+          void api()
+            .invoke("threads:create", {
+              projectId: sel?.projectId ?? null,
+              locationDefault: true,
+            })
+            .then((t) =>
+              api().invoke("threads:select", { id: (t as { id: string }).id }),
+            )
+            .catch((e) => store.reportError(String(e instanceof Error ? e.message : e)));
+          return;
+        }
+        case "newWorktreeThread": {
+          // Frozen: a thread in its own git worktree — create, select,
+          // then bind a worktree through the real lifecycle (failures
+          // surface honestly; the thread itself is never faked-bound).
+          // applyWorkspaceDefault:false — the explicit call below owns the
+          // worktree binding; a "worktree" default must not start a second.
+          void api()
+            .invoke("threads:create", {
+              projectId: sel?.projectId ?? null,
+              applyWorkspaceDefault: false,
+            })
+            .then((t) => {
+              const tid = (t as { id: string }).id;
+              return api()
+                .invoke("threads:select", { id: tid })
+                .then(() => api().invoke("threads:create-worktree", { threadId: tid }));
+            })
+            .then((r) => {
+              const res = r as { kind?: string; reason?: string };
+              if (res.kind === "unavailable")
+                store.reportError(`worktree: ${res.reason ?? "unavailable"}`);
+            })
+            .catch((e) => store.reportError(String(e instanceof Error ? e.message : e)));
+          return;
+        }
+        case "addProject":
+          tryCall("projects:open-directory", {});
+          return;
+        case "stopTurn":
+          if (sel) tryCall("turns:cancel", { threadId: sel.id });
+          return;
+        case "queueChat":
+          // Composer parity: Ctrl/Cmd+Enter queues while a turn runs,
+          // otherwise it sends.
+          if (sel)
+            if (sel.turn?.status === "running" || sel.turn?.status === "waiting-approval")
+              void clientStore.queueDraft(sel.id);
+            else void clientStore.sendDraft(sel.id);
+          return;
+        case "togglePlanMode":
+          if (sel)
+            tryCall("threads:set-interaction-mode", {
+              threadId: sel.id,
+              mode: (sel.interactionMode ?? "build") === "plan" ? "build" : "plan",
+            });
+          return;
+        case "previousThread":
+        case "nextThread": {
+          if (!snap) return;
+          const order = visibleThreads(snap.projects, snap.threads);
+          const idx = order.findIndex((t) => t.id === snap.selectedThreadId);
+          const next =
+            idx === -1
+              ? order[0]
+              : order[(idx + (id === "nextThread" ? 1 : order.length - 1)) % order.length];
+          if (next) tryCall("threads:select", { id: next.id });
+          return;
+        }
+        case "runScript": {
+          if (!snap || !sel?.projectId) return;
+          const first = snap.projects.find((p) => p.id === sel.projectId)?.scripts?.[0];
+          if (first) tryCall("scripts:run", { threadId: sel.id, scriptId: first.id });
+          return;
+        }
+        case "archiveThreadDirect":
+          if (sel) tryCall("threads:archive", { id: sel.id });
+          return;
+        case "archiveThread":
+          if (sel) setArchivePrompt(true);
+          return;
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat) return;
+      const chord = chordFromEvent(e, isDarwin);
+      for (const id of SHORTCUT_COMMANDS) {
+        const ch = effectiveChord(id, overrides, isDarwin);
+        if (ch && sameChord(ch, chord)) {
+          e.preventDefault();
+          run(id);
+          return;
+        }
+      }
+      // A82 frozen AppCommands chords that never joined the remappable
+      // registry: mod+1…9 opens the Nth thread in sidebar order, and
+      // mod+=/+ step every font size up, mod+- down, mod+0 resets.
+      const snap = store.view.snapshot;
+      if (chord.mod && !chord.ctrl && !chord.alt) {
+        const digit = /^Digit([1-9])$/.exec(chord.key);
+        if (digit && !chord.shift && snap) {
+          const order = visibleThreads(snap.projects, snap.threads);
+          const th = order[Number(digit[1]) - 1];
+          if (th) {
+            e.preventDefault();
+            tryCall("threads:select", { id: th.id });
+            return;
+          }
+        }
+        if (
+          chord.key === "Equal" ||
+          chord.key === "NumpadAdd" ||
+          (!chord.shift && (chord.key === "Minus" || chord.key === "NumpadSubtract")) ||
+          (!chord.shift && chord.key === "Digit0")
+        ) {
+          e.preventDefault();
+          if (chord.key === "Digit0") {
+            tryCall("settings:set", {
+              fontSizes: {
+                ui: TYPE_DEFAULT.ui,
+                content: TYPE_DEFAULT.content,
+                code: TYPE_DEFAULT.code,
+              },
+            });
+            return;
+          }
+          const cur = resolveFontSizes(snap?.settings.fontSizes);
+          const d = chord.key === "Minus" || chord.key === "NumpadSubtract" ? -1 : 1;
+          tryCall("settings:set", {
+            fontSizes: {
+              ui: cur.ui + d,
+              content: cur.content + d,
+              code: cur.code + d,
+            },
+          });
+          return;
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [snapshot?.settings.shortcuts]);
+
+  useEffect(() => {
+    if (snapshot) {
+      document.documentElement.lang = snapshot.settings.language;
+    }
+  }, [snapshot?.settings.language]);
+
+  // P2-51 / F26: resolve the 12 accent families + appearanceMode onto :root;
+  // "system" follows the OS prefers-color-scheme and OS accent color live.
+  useEffect(() => {
+    if (!snapshot) return;
+    const theme = snapshot.settings.theme;
+    const appearanceMode = snapshot.settings.appearanceMode ?? "system";
+    const systemAccentHex = snapshot.info.systemAccentColor ?? null;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () =>
+      applyTheme(document.documentElement, theme, mq.matches, appearanceMode, systemAccentHex);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, [snapshot?.settings.theme, snapshot?.settings.appearanceMode, snapshot?.info.systemAccentColor]);
+
+  // F26: push the frozen TypeScale offsets into the three CSS vars; the
+  // code offset also reaches live xterm instances (terminals scale with
+  // the code category like the frozen diff/code views).
+  useEffect(() => {
+    if (!snapshot) return;
+    const off = fontSizeOffsets(snapshot.settings.fontSizes);
+    const root = document.documentElement;
+    root.style.setProperty("--fs-ui-off", `${off.ui}px`);
+    root.style.setProperty("--fs-content-off", `${off.content}px`);
+    root.style.setProperty("--fs-code-off", `${off.code}px`);
+    setCodeFontOffset(off.code);
+  }, [snapshot?.settings.fontSizes]);
+
+  // F26 wallpaper layer: refetch the picture whenever the installed
+  // basename changes.
+  useEffect(() => {
+    const file = snapshot?.settings.wallpaper?.file;
+    if (!file) {
+      setWpUrl(null);
+      return;
+    }
+    let live = true;
+    void api()
+      .invoke("wallpaper:data", { file })
+      .then((r) => {
+        if (live) setWpUrl((r as { dataUrl: string } | null)?.dataUrl ?? null);
+      })
+      .catch(() => {
+        if (live) setWpUrl(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [snapshot?.settings.wallpaper?.file]);
+
+  // Delegate markdown link clicks to the http/https-only external opener.
+  // In-page navigation itself is denied by the main-process lockdown.
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const el = e.target as HTMLElement;
+      // Code-block copy — writes the plain code text to the OS clipboard.
+      const btn = el.closest("button[data-md-copy]");
+      if (btn) {
+        e.preventDefault();
+        const code = btn.closest(".md-preblock")?.querySelector("code")?.textContent ?? "";
+        void navigator.clipboard.writeText(code);
+        const copied = btn.getAttribute("data-label-copied") ?? "Copied";
+        const back = btn.getAttribute("data-label-copy") ?? "Copy";
+        btn.textContent = copied;
+        window.setTimeout(() => {
+          btn.textContent = back;
+        }, 1200);
+        return;
+      }
+      const a = el.closest("a[data-md-link]");
+      if (!a) return;
+      e.preventDefault();
+      const href = a.getAttribute("href");
+      if (href) tryCall("links:open-external", { url: href });
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, []);
+
+  // F04: right-click on a chat link opens the frozen LinkPopover under
+  // the link's own bounds (Open Link / Copy Link). A re-open on another
+  // link just moves the menu there.
+  useEffect(() => {
+    const onMenu = (e: MouseEvent) => {
+      const a = (e.target as HTMLElement).closest("a[data-md-link]");
+      if (!a) return;
+      e.preventDefault();
+      const href = a.getAttribute("href");
+      if (!href) return;
+      const rect = a.getBoundingClientRect();
+      // F25: the timeline the link sits in is the merge target's chat —
+      // a helper panel's links spawn helpers OF THE HELPER (frozen
+      // MergeRequestTarget per chat view).
+      const host = a.closest("[data-chat-id]");
+      const chatId = host?.getAttribute("data-chat-id") ?? undefined;
+      setLinkPop({ href, x: rect.left, y: rect.bottom + 4, chatId });
+    };
+    document.addEventListener("contextmenu", onMenu);
+    return () => document.removeEventListener("contextmenu", onMenu);
+  }, []);
+
+  if (fatal) {
+    return (
+      <div className="center-state">
+        <p role="alert">Failed to load: {fatal}</p>
+      </div>
+    );
+  }
+  if (!ready || !snapshot) {
+    return (
+      <div className="center-state" role="status">
+        <p className="dots">Loading</p>
+      </div>
+    );
+  }
+
+  const selected = snapshot.threads.find((t) => t.id === snapshot.selectedThreadId) ?? null;
+  // F25: the selected chat's helper, while its panel is open (frozen
+  // SubagentPanel — closed helpers drop to the sidebar instead).
+  const helper = selected
+    ? (snapshot.threads.find(
+        (t) => t.parentThreadId === selected.id && t.isInPanel && !t.isArchived,
+      ) ?? null)
+    : null;
+
+  // F26: the frozen window paints the picture at backdropOpacity under
+  // glass on a TRANSPARENT window. Ours is opaque — honest mapping: the
+  // picture fills the app at that opacity over the solid base and softness
+  // becomes a CSS blur.
+  const wp = snapshot.settings.wallpaper;
+  const wpOn = !!wp && !!wpUrl;
+
+  // A81 frozen SidebarLayout: default 268, bounds 210–440, drag past
+  // 110 collapses (session-only, like ⌘B); a collapsed edge drags back
+  // open from 0. The persisted setting only changes on release.
+  const sidebarResting = snapshot.settings.sidebarWidth ?? 268;
+  const sidebarLive = edgeDrag ?? (sidebarCollapsed ? 0 : sidebarResting);
+  const beginEdgeDrag = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const anchor = sidebarCollapsed ? 0 : sidebarResting;
+    const x0 = e.clientX;
+    let last = anchor;
+    const move = (ev: MouseEvent) => {
+      last = Math.min(440, Math.max(0, anchor + (ev.clientX - x0)));
+      setEdgeDrag(last);
+    };
+    const up = () => {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      setEdgeDrag(null);
+      if (last < 110) {
+        setSidebarCollapsed(true);
+      } else {
+        const settled = Math.max(210, last);
+        setSidebarCollapsed(false);
+        tryCall("settings:set", { sidebarWidth: settled });
+      }
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  };
+
+  return (
+    <LanguageContext.Provider value={snapshot.settings.language}>
+      <div
+        className={`app${wpOn ? " has-wp" : ""}`}
+        style={{ "--sidebar-w": `${sidebarLive}px` } as React.CSSProperties}
+      >
+        {wpOn && (
+          <div
+            className="wp-backdrop"
+            style={{
+              backgroundImage: `url(${wpUrl})`,
+              opacity: wallpaperOpacity(snapshot.settings.backdropOpacity),
+              filter: `blur(${wallpaperBlurPx(wp?.softness ?? 0)}px)`,
+            }}
+          />
+        )}
+        {resolveWeatherWindowMode(snapshot.settings) === "full" && (
+          <WeatherWindowLayer
+            threads={snapshot.threads}
+            projects={snapshot.projects}
+            finishFlashes={weatherFlashes}
+          />
+        )}
+        {sidebarLive > 0 && (
+          <Sidebar
+            snapshot={snapshot}
+            finishFlashes={weatherFlashes}
+            onOpenSettings={() => openSettings()}
+            onOpenPalette={() => setPaletteOpen(true)}
+          />
+        )}
+        <SidebarEdge live={sidebarLive} onBegin={beginEdgeDrag} />
+        <div className="chat-stack">
+          <div
+            className="chat-row"
+            style={
+              helperDock?.side === "left"
+                ? { paddingLeft: `${helperDock.px}px` }
+                : helperDock
+                  ? { paddingRight: `${helperDock.px}px` }
+                  : undefined
+            }
+          >
+          <ChatView
+            thread={selected}
+            threads={snapshot.threads}
+            project={
+              selected?.projectId
+                ? (snapshot.projects.find((p) => p.id === selected.projectId) ?? null)
+                : null
+            }
+            directory={
+              selected?.projectId
+                ? (snapshot.projects.find(
+                    (p) => p.id === selected.projectId && p.directoryStatus === "available",
+                  )?.directory ?? null)
+                : null
+            }
+            providerLabel={snapshot.info.providerLabel}
+            mode={snapshot.info.mode}
+            {...(snapshot.info.codex ? { codex: snapshot.info.codex } : {})}
+            info={snapshot.info}
+            settingsOpen={settingsOpen}
+            readOnly={!!snapshot.readOnly}
+            projects={snapshot.projects}
+            dock={dock}
+            onToggleDock={(name) => setDock((cur) => (cur === name ? null : name))}
+            changesToggleSeq={changesToggleSeq}
+            sidebarCollapsed={sidebarLive === 0}
+            onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+            {...(selected && store.limitResumes[selected.id]
+              ? { limitResumeAt: store.limitResumes[selected.id] }
+              : {})}
+            settings={snapshot.settings}
+            topControlsExpanded={topControlsExpanded}
+            onSetTopControlsExpanded={setTopControlsExpanded}
+            onOpenSettings={(page) => openSettings(page)}
+          />
+          </div>
+          {helper && (
+            <HelperPanel
+              thread={helper}
+              parentTitle={selected?.title ?? ""}
+              readOnly={!!snapshot.readOnly}
+              size={snapshot.settings.helperPanelSize}
+              onDock={setHelperDock}
+              onClose={() => tryCall("threads:close-helper", { id: helper.id })}
+            />
+          )}
+          {dock === "terminal" && selected && (
+            <TerminalPanel
+              thread={selected}
+              readOnly={!!snapshot.readOnly}
+              height={snapshot.settings.terminalHeight ?? 260}
+              onHide={() => setDock(null)}
+            />
+          )}
+          {dock === "git" && selected && (
+            <GitPanel key={selected.id} thread={selected} readOnly={!!snapshot.readOnly} />
+          )}
+        </div>
+        {settingsPage && (
+          <SettingsModal
+            settings={snapshot.settings}
+            info={snapshot.info}
+            threads={snapshot.threads}
+            projects={snapshot.projects}
+            tokenActivity={snapshot.tokenActivity}
+            initialPage={settingsPage}
+            onClose={() => setSettingsPage(null)}
+          />
+        )}
+        {paletteOpen && (
+          <CommandPalette
+            snapshot={snapshot}
+            selectedThreadId={snapshot.selectedThreadId}
+            onClose={() => setPaletteOpen(false)}
+            onToggleDock={(name) => setDock((cur) => (cur === name ? null : name))}
+            onToggleChanges={() => setChangesToggleSeq((n) => n + 1)}
+            onOpenSettings={() => {
+              setPaletteOpen(false);
+              openSettings();
+            }}
+          />
+        )}
+        {linkPop && (
+          <LinkPopover state={linkPop} onClose={() => setLinkPop(null)} />
+        )}
+        {archivePrompt && selected && (
+          <ArchivePrompt
+            title={selected.title}
+            onArchive={() => {
+              setArchivePrompt(false);
+              tryCall("threads:archive", { id: selected.id });
+            }}
+            onDelete={() => {
+              setArchivePrompt(false);
+              tryCall("threads:delete", { id: selected.id });
+            }}
+            onClose={() => setArchivePrompt(false)}
+          />
+        )}
+        {remoteApproval && (
+          <RemoteMcpApprovalPrompt
+            request={remoteApproval}
+            onDecide={(decision) => {
+              const id = remoteApproval.id;
+              setRemoteApproval(null);
+              void api()
+                .invoke("remoteMcp:decide", { id, decision })
+                .then((rm) => {
+                  if (rm) setRemoteApproval((rm as RemoteMcpStatus).pendingApprovals[0] ?? null);
+                })
+                .catch(() => {});
+            }}
+          />
+        )}
+        {lastError && <ErrorBanner text={lastError} onDismiss={() => store.clearError()} />}
+      </div>
+    </LanguageContext.Provider>
+  );
+}

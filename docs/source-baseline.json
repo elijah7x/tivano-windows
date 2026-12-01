@@ -1,0 +1,59 @@
+{
+  "repository_url": "https://github.com/elijah7x/tivano.git",
+  "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.0.26",
+  "release_date": "2026-11-27",
+  "tag": "v3.0.26",
+  "tag_object": "700f4f3e9a0c5f73378e46d389a88899d5a33a0f",
+  "commit": "23ac46c6f2e922d62b1a388f3ead7c42260e2dd4",
+  "acquired_at": "2026-11-27T09:32:40.550Z",
+  "acquisition_method": "Read-only git clone of the upstream repository on a Windows test machine; checked out the v3.0.26 tag in detached HEAD and verified tag object 700f4f3e9a0c5f73378e46d389a88899d5a33a0f peels to commit 23ac46c6f2e922d62b1a388f3ead7c42260e2dd4. No upstream scripts executed, no dependencies installed.",
+  "fetch_refspec": "refs/tags/v3.0.26",
+  "object_match": "Tag v3.0.26 resolves to tag object 700f4f3e9a0c5f73378e46d389a88899d5a33a0f, which peels to commit 23ac46c6f2e922d62b1a388f3ead7c42260e2dd4; both were compared against the local read-only clone and match.",
+  "reference_policy": "Read-only reference, not a development checkout. Do not replace with current main/dev or execute upstream scripts. Obtain the reference source from the GitHub tag v3.0.26 (https://github.com/elijah7x/tivano/releases/tag/v3.0.26).",
+  "relationship": "Tivano Windows is an independent Electron/React/TypeScript derivative rewrite targeting full parity with this frozen Tivano Mac baseline. It is not the original Droppy Code and does not claim endorsement or affiliation.",
+  "preserved_upstream_files": [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "TRADEMARK.md"
+  ],
+  "required_attribution": "Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app",
+  "import_scope": "Only the three upstream legal/attribution files were copied into the Windows project during source preparation. The full Mac source tree and its images/fonts remain outside the project as reference; no production data or credentials were imported.",
+  "validation_scope": "Source identity comparison only; no product build, test, launch or platform acceptance performed during preparation.",
+  "previous_baselines": [
+    {
+      "tag": "v3.0.0",
+      "tag_object": "145684ceebc9c8e9a36ab563107150b9c2a8930a",
+      "commit": "15e03374f077343e500e8e5e3574c8c598162171",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.0.0",
+      "release_date": "2026-11-20",
+      "status": "historical - superseded as parity target on 2026-11-27 by v3.0.26"
+    },
+    {
+      "tag": "v2.5.7",
+      "tag_object": "1d022b0e332f1e8b5006e2e867cbca9b2e9c69b6",
+      "commit": "8d1b8c2814f51d105cb5bf4a0e3a6aa04fef8ca1",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v2.5.7",
+      "release_date": "2026-11-06",
+      "status": "historical - superseded as parity target on 2026-11-20 by v3.0.0"
+    },
+    {
+      "tag": "v2.2.34",
+      "tag_object": "bb7aa941895751fc2bfab2353adc00536179f36d",
+      "commit": "d4c27410553677354bd08e70becd20ebbd240183",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v2.2.34",
+      "release_date": "2026-10-31",
+      "acquired_at": "2026-10-31T15:29:18Z",
+      "acquisition_method": "Exclusive-created versioned directory; downloaded the GitHub source tarball for the exact peeled commit; verified MARKETING_VERSION=2.2.34 in config/release.xcconfig; extracted read-only (chmod a-w). Archive sha256 47c23c4f477ad8c2b831c3d4408279d009ab4e803faf2dee6361faf039104d7e (12,885,777 B). No upstream scripts executed, no dependencies installed.",
+      "status": "historical - superseded as parity target on 2026-11-07 by v2.5.7"
+    },
+    {
+      "tag": "v2.0.0",
+      "tag_object": "dcf12b2b06f581d450d6dc3b8e5c4cce15da179a",
+      "commit": "d31e093b356846ff538dd8ba0dc22d62598e4427",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v2.0.0",
+      "release_date": "2026-10-22",
+      "acquired_at": "2026-10-23T04:18:13Z",
+      "status": "historical — superseded as parity target on 2026-10-31 (upgrade-v2234); v2.0.0 parity evidence A0–A85 stays valid against it"
+    }
+  ]
+}
