@@ -194,7 +194,12 @@ export interface ProviderCallbacks {
  */
 export interface ProviderTurnHandle {
   cancel(): void;
-  resume(approved: boolean, optionId?: string): void;
+  /**
+   * Resolve the presented approval. When `providerKey` is supplied it must
+   * still name the presented request; a stale/withdrawn key is a no-op so a
+   * queued answer can never be applied to a later request.
+   */
+  resume(approved: boolean, optionId?: string, providerKey?: string): void;
   /**
    * Codex only: the user DENIED the presented request with a specific
    * option ("cancel" vs "decline" write different payloads). Engines

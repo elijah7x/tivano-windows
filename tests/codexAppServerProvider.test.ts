@@ -178,6 +178,9 @@ class ScriptedChild extends EventEmitter {
   write(line: Record<string, unknown>): void {
     this.stdout.write(JSON.stringify(line) + "\n");
   }
+  queuedCount(): number {
+    return this.inbox.length;
+  }
   close(code = 0): void {
     this.emit("exit", code, null);
     this.stdin.end();
@@ -529,6 +532,35 @@ describe("scripted wire — protocol precision", () => {
     expect(c.approvals[1]!.title).toBe("c11");
     await p.dispose();
   });
+
+  it("resume naming a withdrawn approval key never answers the next request", async () => {
+    const child = new ScriptedChild();
+    const { p } = provider({ spawnImpl: scripted([child]).spawnImpl, limits: { disposeInterruptMs: 50 } });
+    const { cb, c } = cbCollect();
+    const ws = tmpWorkspace();
+    const handle = p.start(ctx("go", { workspace: { projectId: "p1", directory: ws } }), cb);
+    const turnStart = await scriptedHandshake(child);
+    child.write({ id: turnStart.id as number, result: { turn: { id: "cx-turn-1" } } });
+    for (const id of [10, 11]) {
+      child.write({
+        id,
+        method: "item/commandExecution/requestApproval",
+        params: { kind: "command", threadId: BIND_ID, turnId: "cx-turn-1", itemId: `i-${id}`, startedAtMs: 1, command: `c${id}`, cwd: ws },
+      });
+    }
+    await waitFor(() => c.approvals.length === 1);
+    const staleKey = c.approvals[0]!.providerKey!;
+    child.write({ method: "serverRequest/resolved", params: { threadId: BIND_ID, requestId: 10 } });
+    await waitFor(() => c.approvals.length === 2);
+
+    handle.resume(true, undefined, staleKey);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(child.queuedCount()).toBe(0);
+    handle.resume(true, undefined, c.approvals[1]!.providerKey!);
+    const answer = await child.next();
+    expect(answer).toEqual({ id: 11, result: { decision: "accept" } });
+    await p.dispose();
+  }, 10000);
 
   it("availableDecisions drive the card; acceptForSession writes its payload verbatim", async () => {
     const child = new ScriptedChild();
@@ -1512,6 +1544,57 @@ describe("R2 shutdown + fixture identity", () => {
     const res = await dp;
     expect(res.children.length).toBe(1);
     expect(res.orphanedPending).toBe(1); // the ticket, and only the ticket
+  }, 10000);
+
+  it("retries an unconfirmed shutdown after the child closes instead of caching it forever", async () => {
+    const child = new ScriptedChild();
+    child.kill = (signal?: string) => {
+      child.killed.push(signal ?? "SIGTERM");
+      if (child.killed.length >= 3) setTimeout(() => child.close(143), 1);
+      return true; // the first dispose cannot prove close; a retry can
+    };
+    const { p } = provider({
+      spawnImpl: scripted([child]).spawnImpl,
+      limits: { disposeInterruptMs: 10 },
+      transportLimits: { shutdownGraceMs: 5, killObserveMs: 5 },
+    });
+    const { cb } = cbCollect();
+    p.start(ctx("go"), cb);
+    const turnStart = await scriptedHandshake(child);
+    child.write({ id: turnStart.id as number, result: { turn: { id: "cx-turn-1" } } });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const first = await p.dispose();
+    expect(first.children.some((x) => !x.confirmed)).toBe(true);
+    const second = await p.dispose();
+    expect(second.children.length).toBeGreaterThan(0);
+    expect(second.children.every((x) => x.confirmed)).toBe(true);
+  }, 10000);
+
+  it("a retired ephemeral with unconfirmed teardown still consumes the session budget", async () => {
+    const child = new ScriptedChild();
+    child.kill = (signal?: string) => {
+      child.killed.push(signal ?? "SIGTERM");
+      return true;
+    };
+    const { p } = provider({
+      spawnImpl: scripted([child]).spawnImpl,
+      limits: { maxSessions: 1, disposeInterruptMs: 10 },
+      transportLimits: { shutdownGraceMs: 5, killObserveMs: 5 },
+    });
+    const { cb } = cbCollect();
+    try {
+      p.start(ctx("go", { ephemeral: true }), cb);
+      const turnStart = await scriptedHandshake(child);
+      child.write({ id: turnStart.id as number, result: { turn: { id: "cx-turn-1" } } });
+      await new Promise((r) => setTimeout(r, 20));
+      p.endSession("local-1");
+      await new Promise((r) => setTimeout(r, 100));
+      expect(() => p.start(ctx("next", { ephemeral: true }), cb)).toThrow(/CODEX_SESSION_LIMIT/);
+    } finally {
+      child.close(0);
+      await p.dispose();
+    }
   }, 10000);
 
   it("two concurrent fixture processes mint distinct threads; a restarted process resumes both", async () => {

@@ -392,7 +392,7 @@ export class EphemeralAgentRunner {
               const decision = agentApprovalDecision(r);
               queueMicrotask(() => {
                 if (finished) return;
-                handle?.resume(decision.approve, decision.optionId);
+                handle?.resume(decision.approve, decision.optionId, r.providerKey);
               });
             },
             onQuestion: (q) => queueMicrotask(() => !finished && handle?.answer?.(q.providerKey, {})),

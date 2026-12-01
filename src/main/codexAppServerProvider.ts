@@ -630,6 +630,7 @@ class CodexSession {
   dropped = 0;
   private disposed = false;
   private shutdownPromise: Promise<{ children: ChildCleanupResult[]; orphaned: number }> | null = null;
+  private shutdownInFlight = false;
   /** Physical workspace path — resolved once at construction; a later
    *  turn context carrying a DIFFERENT workspace may not reuse us. */
   readonly workspaceDirectory: string;
@@ -994,11 +995,12 @@ class CodexSession {
    *  reaches us through decline/cancelTurn instead). The optionId picks
    *  WHICH grant the server remembers: "session" → scope:"session" on
    *  permissions, a server-offered payload on decision requests. */
-  resolveApproval(localTurnId: string, approved: boolean, optionId?: string): void {
+  resolveApproval(localTurnId: string, approved: boolean, optionId?: string, providerKey?: string): void {
     const t = this.turn;
     if (!t || t.localTurnId !== localTurnId || t.terminal) return;
     const key = this.ticketOrder[0];
     if (key === undefined) return; // stale resolve — nothing pending
+    if (providerKey !== undefined && key !== providerKey) return; // withdrawn/superseded request
     if (this.tickets.get(key)?.kind === "question") return; // wrong answer path
     this.answerTicket(key, approved, optionId);
   }
@@ -2862,8 +2864,38 @@ class CodexSession {
    *  endSession + provider dispose share one teardown: a second entry must
    *  never count the first entry's interrupt request as orphaned user work. */
   async shutdown(): Promise<{ children: ChildCleanupResult[]; orphaned: number }> {
-    if (!this.shutdownPromise) this.shutdownPromise = this.shutdownOnce();
-    return this.shutdownPromise;
+    // Idempotent while in flight; once resolved, an UNCONFIRMED teardown is
+    // retryable (the child may have since closed), a confirmed one is final.
+    if (this.shutdownPromise) return this.shutdownPromise;
+    this.shutdownInFlight = true;
+    const attempt = this.shutdownOnce();
+    let shared!: Promise<{ children: ChildCleanupResult[]; orphaned: number }>;
+    shared = attempt.then(
+      (result) => {
+        this.shutdownInFlight = false;
+        // Decide retryability from the RESULT, not the close state observed
+        // later: a child that closes in the tiny post-completion race must not
+        // freeze an already-unconfirmed result into every close retry.
+        if (result.children.some((child) => !child.confirmed) && this.shutdownPromise === shared)
+          this.shutdownPromise = null;
+        return result;
+      },
+      (err) => {
+        this.shutdownInFlight = false;
+        if (this.shutdownPromise === shared) this.shutdownPromise = null;
+        throw err;
+      },
+    );
+    this.shutdownPromise = shared;
+    return shared;
+  }
+
+  /** A retired ephemeral whose teardown already failed to prove child close
+   *  still owns process resources and must consume session budget. While
+   *  teardown is actively in flight, eviction may proceed — counting it then
+   *  would make eviction unable to free its own slot. */
+  countsTowardSessionBudget(): boolean {
+    return this.hasUnconfirmedChild() && !this.shutdownInFlight;
   }
 
   private async shutdownOnce(): Promise<{ children: ChildCleanupResult[]; orphaned: number }> {
@@ -3141,11 +3173,11 @@ export class CodexAppServerProvider implements ProviderAdapter {
   }
 
   private countActiveOrPermanentSessions(): number {
-    let retiringNonEphemeral = 0;
+    let retained = 0;
     for (const s of this.retired) {
-      if (!s.ephemeral) retiringNonEphemeral++;
+      if (!s.ephemeral || s.countsTowardSessionBudget()) retained++;
     }
-    return this.sessions.size + retiringNonEphemeral;
+    return this.sessions.size + retained;
   }
 
   private ensureSessionSlot(): void {
@@ -3205,8 +3237,8 @@ export class CodexAppServerProvider implements ProviderAdapter {
     const threadId = context.threadId;
     return {
       cancel: () => this.sessions.get(threadId)?.cancelTurn(turnId),
-      resume: (approved, optionId) =>
-        this.sessions.get(threadId)?.resolveApproval(turnId, approved, optionId),
+      resume: (approved, optionId, providerKey) =>
+        this.sessions.get(threadId)?.resolveApproval(turnId, approved, optionId, providerKey),
       decline: (optionId) => this.sessions.get(threadId)?.decline(turnId, optionId),
       answer: (providerKey, answers) =>
         this.sessions.get(threadId)?.answerQuestion(turnId, providerKey, answers),

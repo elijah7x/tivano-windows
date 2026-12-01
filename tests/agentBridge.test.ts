@@ -46,7 +46,7 @@ afterEach(() => {
 type Script = (ctx: TurnContext, cb: ProviderCallbacks, h: Handle) => void;
 interface Handle {
   cancelled: boolean;
-  resumed: { approved: boolean; optionId?: string | undefined }[];
+  resumed: { approved: boolean; optionId?: string | undefined; providerKey?: string | undefined }[];
   declined: string[];
   answered: string[];
 }
@@ -61,7 +61,7 @@ function fakeAdapter(script: Script, mode: "codex" | "mock" = "codex") {
       setTimeout(() => script(ctx, cb, h), 0);
       return {
         cancel: () => void (h.cancelled = true),
-        resume: (approved: boolean, optionId?: string) => void h.resumed.push({ approved, optionId }),
+        resume: (approved: boolean, optionId?: string, providerKey?: string) => void h.resumed.push({ approved, optionId, providerKey }),
         decline: (id: string) => void h.declined.push(id),
         answer: (key: string) => void h.answered.push(key),
       };
@@ -305,6 +305,22 @@ describe("EphemeralAgentRunner", () => {
     ]);
     expect(h.declined).toEqual([]);
     expect(h.answered).toEqual(["q1"]);
+  });
+
+  it("correlates automatic approval answers with the request providerKey", async () => {
+    const f = fakeAdapter((_ctx, cb) => {
+      cb.onApproval({
+        kind: "action",
+        headline: "Codex requests approval",
+        title: "edit",
+        symbol: "s",
+        providerKey: "approval-1",
+        options: [{ id: "once", title: "Allow once", role: "approve", scope: "once" }],
+      });
+      setTimeout(() => cb.onDone(), 5);
+    });
+    await collect(new EphemeralAgentRunner(f.engine, () => f.adapter), { cwd: fresh(), prompt: "go" });
+    expect(f.calls[0]!.h.resumed).toEqual([{ approved: true, optionId: "once", providerKey: "approval-1" }]);
   });
 
   it("reports honest bad_request / model_unavailable / provider errors", async () => {
