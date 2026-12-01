@@ -23,12 +23,11 @@ import {
   newChatPresetChoices,
   newChatPresetTitle,
   newChatProviderAvailable,
-  resolveNewChatPreset,
 } from "../../shared/newChatDefault";
 
-/** One chip choice: the automatic default, a plain model, or (P2-42) a
- *  sub-agent preset. Automatic never fabricates a model: it follows the
- *  saved default preset when usable, else Last selection. */
+/** One chip choice: automatic Last selection, a plain model, or (P2-42)
+ *  a sub-agent preset. Automatic never fabricates a model and is always
+ *  a non-preset choice, even before the provider catalog is ready. */
 type QuickChoice =
   | { kind: "auto" }
   | { kind: "model"; id: string; name: string }
@@ -48,7 +47,6 @@ function QuickChatInner() {
   const loadSeq = useRef(0);
   const [choices, setChoices] = useState<QuickChoice[]>([AUTO_CHOICE]);
   const [choice, setChoice] = useState<QuickChoice>(AUTO_CHOICE);
-  const [defaultPair, setDefaultPair] = useState<HydraPair | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -87,7 +85,6 @@ function QuickChatInner() {
         })),
       ];
       setChoices(list);
-      setDefaultPair(resolveNewChatPreset(settings.newThreadDefaultPairId, pairs, ctx));
       setChoice((prev) =>
         list.find((c) => choiceKey(c) === choiceKey(prev)) ?? AUTO_CHOICE,
       );
@@ -126,9 +123,7 @@ function QuickChatInner() {
       ? presetTitle(choice.pair)
       : choice.kind === "model"
         ? choice.name
-        : defaultPair
-          ? presetTitle(defaultPair)
-          : t("Last selection");
+        : t("Last selection");
 
   const send = (openApp: boolean) => {
     const area = areaRef.current;
@@ -144,6 +139,7 @@ function QuickChatInner() {
       })
       .then(() => {
         if (area) area.value = "";
+        setChoice(AUTO_CHOICE);
       })
       .catch(() => {
         /* keep the draft on failure */
@@ -179,6 +175,8 @@ function QuickChatInner() {
             type="button"
             className="quick-model"
             title={t("Model for this message")}
+            data-quick-choice-count={choices.length}
+            data-quick-preset-count={choices.filter((c) => c.kind === "pair").length}
             onClick={cycleModel}
           >
             {chipLabel}

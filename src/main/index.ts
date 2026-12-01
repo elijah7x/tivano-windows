@@ -589,7 +589,8 @@ bootstrap = app.whenReady().then(async () => {
     broadcastToMain(e);
     // Quick chat is a second persistent renderer: it must observe settings
     // changes too, or a hidden/reopened panel keeps stale presets.
-    if (quickWin && !quickWin.isDestroyed()) forwardEvents(quickWin.webContents)(e);
+    if (e.type === "settings-changed" && quickWin && !quickWin.isDestroyed())
+      forwardEvents(quickWin.webContents)(e);
   };
   const onAccentColorChanged = (_event: Electron.Event, newColor: string) => {
     const next = normalizeOsAccentHex(newColor) ?? readSystemAccentColor();

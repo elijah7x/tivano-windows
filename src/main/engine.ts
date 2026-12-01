@@ -3484,6 +3484,21 @@ export class Engine {
           undefined
       )
         delete d.settings.newThreadDefaultPairId;
+      if (patch.hydraPairs !== undefined) {
+        const liveHydraPairIds = new Set((d.settings.hydraPairs ?? []).map((p) => p.id));
+        if (
+          patch.lastHydraPairId === undefined &&
+          d.settings.lastHydraPairId &&
+          !liveHydraPairIds.has(d.settings.lastHydraPairId)
+        )
+          delete d.settings.lastHydraPairId;
+        if (
+          patch.lastNewChatPairId === undefined &&
+          d.settings.lastNewChatPairId &&
+          !liveHydraPairIds.has(d.settings.lastNewChatPairId)
+        )
+          delete d.settings.lastNewChatPairId;
+      }
       if (patch.subagentModeDefault !== undefined)
         d.settings.subagentModeDefault = patch.subagentModeDefault;
       if (patch.chimeraPresets !== undefined) {
@@ -3634,6 +3649,7 @@ export class Engine {
     effort: string | null,
     fastTier: string | null = null,
     hydraPairId?: string | null,
+    updateLastHydraPair = true,
   ): void {
     this.assertMutable();
     const thread = this.mustThread(threadId);
@@ -3672,7 +3688,7 @@ export class Engine {
       if (hydraPairId === null) {
         delete thread.hydraPairId;
         if (thread.subagentMode === "preset") delete thread.subagentMode;
-        if (!thread.hydraHead && d.settings.lastHydraPairId !== undefined) {
+        if (updateLastHydraPair && !thread.hydraHead && d.settings.lastHydraPairId !== undefined) {
           delete d.settings.lastHydraPairId;
           settingsChanged = true;
         }

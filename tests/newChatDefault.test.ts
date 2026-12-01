@@ -131,10 +131,17 @@ describe("P2-42 engine: new chats start from the default preset", () => {
   it("a deleted preset resets the default to Last selection", () => {
     const { engine, store, root } = make();
     const p = preset();
-    engine.setSettings({ hydraPairs: [p], newThreadDefaultPairId: p.id });
+    engine.setSettings({
+      hydraPairs: [p],
+      newThreadDefaultPairId: p.id,
+      lastHydraPairId: p.id,
+      lastNewChatPairId: p.id,
+    });
     expect(engine.snapshot().settings.newThreadDefaultPairId).toBe(p.id);
     engine.setSettings({ hydraPairs: [] });
     expect(engine.snapshot().settings.newThreadDefaultPairId).toBeUndefined();
+    expect(engine.snapshot().settings.lastHydraPairId).toBeUndefined();
+    expect(engine.snapshot().settings.lastNewChatPairId).toBeUndefined();
     const t = engine.createThread(null, "new", { newChatDefault: true });
     expect(t.hydraPairId).toBeUndefined();
     expect(t.codexModel).toBeUndefined();
@@ -219,7 +226,7 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
 
 
 describe("P2-42 quick:send and Codex availability", () => {
-  it("starts a saved-default preset automatically, and a plain Quick chat model clears the remembered preset", async () => {
+  it("keeps Quick chat automatic/plain sends non-preset without wiping Last selection, while an explicit preset wins", async () => {
     const { engine, store } = make();
     const pair = preset();
     engine.setSettings({
@@ -253,13 +260,23 @@ describe("P2-42 quick:send and Codex availability", () => {
         model: null,
         pairId: null,
       });
+      await ipcHandlers.get("quick:send")!(event, {
+        text: "synthetic explicit preset",
+        openApp: false,
+        model: null,
+        pairId: pair.id,
+      });
       const threads = engine.snapshot().threads;
-      expect(threads).toHaveLength(2);
+      expect(threads).toHaveLength(3);
       expect(threads[0]!.codexModel).toBe("gpt-plain");
       expect(threads[0]!.hydraPairId).toBeUndefined();
       expect(threads[0]!.subagentMode).toBeUndefined();
-      expect(threads[1]!.hydraPairId).toBe(pair.id);
-      expect(threads[1]!.subagentMode).toBe("preset");
+      expect(threads[1]!.hydraPairId).toBeUndefined();
+      expect(threads[1]!.subagentMode).toBeUndefined();
+      expect(threads[2]!.hydraPairId).toBe(pair.id);
+      expect(threads[2]!.subagentMode).toBe("preset");
+      expect(engine.snapshot().settings.lastHydraPairId).toBe(pair.id);
+      expect(engine.snapshot().settings.lastNewChatPairId).toBe(pair.id);
     } finally {
       unreg();
       engine.shutdown();
