@@ -11,8 +11,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { DOMImplementation } from "@xmldom/xmldom";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   EMPTY_MENTION_HISTORY,
@@ -36,15 +38,17 @@ import { ValidationError } from "../src/shared/validate";
 import { FileIndexService } from "../src/main/fileIndex";
 import { LanguageContext } from "../src/renderer/locale";
 import { translate } from "../src/renderer/i18n";
-import { MentionChip } from "../src/renderer/components/MentionChip";
+import { MentionChip, createMentionChipElement } from "../src/renderer/components/MentionChip";
 import {
   MentionEditor,
   domPointToModelOffset,
+  getMentionModelSelection,
   modelOffsetToDomPoint,
   serializeMentionDom,
+  serializeMentionSelection,
 } from "../src/renderer/components/MentionEditor";
 import { Composer } from "../src/renderer/components/Composer";
-import { clientStore } from "../src/renderer/client";
+import { clientStore, type TivanoApi } from "../src/renderer/client";
 import type { ChatThread } from "../src/shared/types";
 
 const dirs: string[] = [];
@@ -68,6 +72,122 @@ function stubThread(id: string): ChatThread {
     messages: [],
     turn: null,
     sessionGrants: [],
+  };
+}
+
+type GlobalDomSlots = {
+  window?: unknown;
+  document?: unknown;
+  IS_REACT_ACT_ENVIRONMENT?: boolean;
+  requestAnimationFrame?: unknown;
+  cancelAnimationFrame?: unknown;
+};
+
+function setRuntimeProp(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, configurable: true });
+}
+
+function patchEventTarget(target: object): void {
+  setRuntimeProp(target, "addEventListener", () => {});
+  setRuntimeProp(target, "removeEventListener", () => {});
+  setRuntimeProp(target, "dispatchEvent", () => true);
+}
+
+function augmentMountedElement(el: Element): void {
+  if (typeof (el as { replaceChildren?: unknown }).replaceChildren !== "function") {
+    setRuntimeProp(el, "replaceChildren", function (this: Element, ...nodes: Node[]) {
+      while (this.firstChild) this.removeChild(this.firstChild);
+      for (const node of nodes) this.appendChild(node);
+    });
+  }
+  if (typeof (el as { focus?: unknown }).focus !== "function") {
+    setRuntimeProp(el, "focus", () => {});
+  }
+}
+
+/** Minimal mounted-DOM harness (the project intentionally has no browser-DOM
+ *  test dependency). It executes MentionEditor's real useLayoutEffect and
+ *  createMentionChipElement path against the XML document used elsewhere in
+ *  this suite. */
+function installMentionDom(invoke: TivanoApi["invoke"]): {
+  document: Document;
+  cleanup: () => void;
+} {
+  const globals = globalThis as GlobalDomSlots;
+  const previousWindow = globals.window;
+  const previousDocument = globals.document;
+  const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
+  const previousRaf = globals.requestAnimationFrame;
+  const previousCancelRaf = globals.cancelAnimationFrame;
+  const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+  const originalCreateTextNode = doc.createTextNode.bind(doc);
+  setRuntimeProp(doc, "createTextNode", (data: string) => {
+    const node = originalCreateTextNode(data);
+    Object.defineProperty(node, "nodeValue", {
+      configurable: true,
+      get: () => node.data,
+      set: (value: string) => {
+        node.data = String(value);
+      },
+    });
+    return node;
+  });
+  const originalCreateElement = doc.createElement.bind(doc);
+  setRuntimeProp(doc, "createElement", (tagName: string) => {
+    const el = originalCreateElement(tagName);
+    augmentMountedElement(el);
+    return el;
+  });
+  const originalCreateElementNS = doc.createElementNS.bind(doc);
+  setRuntimeProp(doc, "createElementNS", (ns: string, tagName: string) => {
+    const el = originalCreateElementNS(ns, tagName);
+    augmentMountedElement(el);
+    return el;
+  });
+  const head = doc.createElement("head");
+  const body = doc.createElement("body");
+  doc.documentElement.appendChild(head);
+  doc.documentElement.appendChild(body);
+  setRuntimeProp(doc, "head", head);
+  setRuntimeProp(doc, "body", body);
+  patchEventTarget(doc);
+  function HTMLIFrameElement(): void {}
+  const bridge: TivanoApi = {
+    platform: "win32",
+    invoke,
+    onEvent: () => () => {},
+  };
+  const testWindow = {
+    document: doc,
+    HTMLIFrameElement,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => true,
+    setTimeout,
+    clearTimeout,
+    getSelection: () => null,
+    tivano: bridge,
+  };
+  setRuntimeProp(doc, "defaultView", testWindow);
+  globals.document = doc;
+  globals.window = testWindow;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  globals.requestAnimationFrame = (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0);
+  globals.cancelAnimationFrame = (id: number) => clearTimeout(id);
+  return {
+    document: doc,
+    cleanup: () => {
+      if (previousWindow === undefined) delete globals.window;
+      else globals.window = previousWindow;
+      if (previousDocument === undefined) delete globals.document;
+      else globals.document = previousDocument;
+      if (previousAct === undefined) delete globals.IS_REACT_ACT_ENVIRONMENT;
+      else globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
+      if (previousRaf === undefined) delete globals.requestAnimationFrame;
+      else globals.requestAnimationFrame = previousRaf;
+      if (previousCancelRaf === undefined) delete globals.cancelAnimationFrame;
+      else globals.cancelAnimationFrame = previousCancelRaf;
+    },
   };
 }
 
@@ -252,37 +372,75 @@ describe("P2-44 token extraction, disambiguation, icons, and editing semantics",
     expect(splitMentionSegments(midWord.text, resolved).every((s) => s.kind === "text")).toBe(true);
   });
 
-  it("serializes editor DOM chips back to @path for copy and maps model offsets accurately", () => {
-    const fakeText = (v: string) =>
-      ({ nodeType: 3, nodeValue: v, childNodes: [] }) as unknown as Node;
-    const fakeChip = (p: string) =>
-      ({
-        nodeType: 1,
-        tagName: "SPAN",
-        dataset: { mentionPath: p },
-        childNodes: [],
-        contains: () => false,
-      }) as unknown as Node;
-    const t0 = fakeText("open ");
-    const c1 = fakeChip("src/engine.ts");
-    const t2 = fakeText(" and ");
-    const c3 = fakeChip("README.md");
-    const root = {
-      nodeType: 1,
-      tagName: "DIV",
-      childNodes: [t0, c1, t2, c3],
-    } as unknown as Node;
+  it("serializes real editor chip DOM atomically for copy, cut, and selection offsets", () => {
+    const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+    const root = doc.createElement("div");
+    const t0 = doc.createTextNode("open ");
+    const chip = createMentionChipElement(doc, {
+      path: "src/engine.ts",
+      isDirectory: false,
+      label: { name: "engine.ts", detail: "src" },
+      ariaLabel: "File mention: src/engine.ts",
+    });
+    const t2 = doc.createTextNode(" and ");
+    const chip2 = createMentionChipElement(doc, {
+      path: "README.md",
+      isDirectory: false,
+      label: { name: "README.md", detail: null },
+      ariaLabel: "File mention: README.md",
+    });
+    root.appendChild(t0);
+    root.appendChild(chip);
+    root.appendChild(t2);
+    root.appendChild(chip2);
 
     const full = serializeMentionDom(root);
     expect(full).toBe("open @src/engine.ts and @README.md");
+    expect(chip.childNodes.length).toBeGreaterThan(1);
+    expect(chip.getAttribute("data-mention-path")).toBe("src/engine.ts");
 
-    // Caret right after first chip maps to model offset 19 ("open @src/engine.ts".length).
+    // Element endpoints distinguish before/after the atomic chip rather than
+    // counting its visible SVG/label children as editable text.
+    expect(domPointToModelOffset(root, chip, 0)).toBe("open ".length);
+    expect(domPointToModelOffset(root, chip, chip.childNodes.length)).toBe(
+      "open @src/engine.ts".length,
+    );
     expect(domPointToModelOffset(root, root, 2)).toBe("open @src/engine.ts".length);
-    // Selection spanning from "open " through first chip copies as "open @src/engine.ts".
+
+    // Start/end points inside the real chip descendants expand to the chip's
+    // atomic edges, so selecting any visible part copies the complete @path.
+    const nameText = chip.childNodes[1]!.childNodes[0]!;
+    const detailText = chip.childNodes[2]!.childNodes[0]!;
+    expect(domPointToModelOffset(root, nameText, 1, "start")).toBe("open ".length);
+    expect(domPointToModelOffset(root, detailText, 2, "end")).toBe(
+      "open @src/engine.ts".length,
+    );
+
+    const globals = globalThis as { window?: unknown };
+    const previousWindow = globals.window;
+    const range = {
+      startContainer: nameText,
+      startOffset: 1,
+      endContainer: detailText,
+      endOffset: 2,
+    };
+    globals.window = {
+      getSelection: () => ({ rangeCount: 1, getRangeAt: () => range }),
+    };
+    try {
+      expect(getMentionModelSelection(root)).toEqual({
+        start: "open ".length,
+        end: "open @src/engine.ts".length,
+      });
+      expect(serializeMentionSelection(root)).toBe("@src/engine.ts");
+    } finally {
+      if (previousWindow === undefined) delete globals.window;
+      else globals.window = previousWindow;
+    }
+
     const selStart = domPointToModelOffset(root, t0, 0);
     const selEnd = domPointToModelOffset(root, root, 2);
     expect(full.slice(selStart, selEnd)).toBe("open @src/engine.ts");
-    // Model offset back to DOM point lands right after chip element.
     expect(modelOffsetToDomPoint(root, "open @src/engine.ts".length)).toEqual({
       node: root,
       offset: 2,
@@ -388,6 +546,60 @@ describe("P2-44 component rendering (en + zh-Hans)", () => {
     } finally {
       if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
       else (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  });
+});
+
+describe("P2-44 mounted MentionEditor interaction path", () => {
+  it("runs the real useLayoutEffect chip builder and keeps the live DOM serializable", () => {
+    const dom = installMentionDom(async () => ({}));
+    const container = dom.document.createElement("div");
+    patchEventTarget(container);
+    dom.document.body.appendChild(container);
+    const editorRef = { current: null as HTMLDivElement | null };
+    const text = "open @src/engine.ts end";
+    const segments = splitMentionSegments(
+      text,
+      new Map<string, boolean>([["src/engine.ts", false]]),
+    );
+    let root: Root | null = null;
+    try {
+      act(() => {
+        root = createRoot(container);
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(MentionEditor, {
+              editorRef,
+              text,
+              segments,
+              caret: text.length,
+              readOnly: false,
+              ariaLabel: "Message",
+              placeholder: "",
+              onTextChange: () => {},
+              onSelectionChange: () => {},
+              onKeyDown: () => {},
+              onPaste: () => {},
+              onCutSelection: () => {},
+              onCompositionStart: () => {},
+            }),
+          ),
+        );
+      });
+      const editor = editorRef.current;
+      expect(editor).not.toBeNull();
+      expect(serializeMentionDom(editor!)).toBe(text);
+      expect(editor!.childNodes.length).toBe(3);
+      const chip = editor!.childNodes.item(1) as HTMLElement;
+      expect(chip.getAttribute("data-mention-path")).toBe("src/engine.ts");
+      expect(chip.getAttribute("title")).toBe("src/engine.ts");
+      expect(chip.childNodes.length).toBeGreaterThan(1);
+      expect(chip.textContent).toContain("engine.ts");
+    } finally {
+      if (root) act(() => root!.unmount());
+      dom.cleanup();
     }
   });
 });

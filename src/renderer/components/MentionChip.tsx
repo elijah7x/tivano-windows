@@ -104,9 +104,9 @@ export function createMentionChipElement(
   const span = doc.createElement("span");
   span.className = "mention-chip";
   span.contentEditable = "false";
-  span.dataset.mentionPath = opts.path;
-  span.dataset.mentionKind = kind;
-  span.title = opts.path;
+  span.setAttribute("data-mention-path", opts.path);
+  span.setAttribute("data-mention-kind", kind);
+  span.setAttribute("title", opts.path);
   span.setAttribute("aria-label", opts.ariaLabel);
 
   const svg = doc.createElementNS(SVG_NS, "svg");

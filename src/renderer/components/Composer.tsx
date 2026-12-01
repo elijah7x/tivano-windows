@@ -228,21 +228,42 @@ export function Composer(props: {
   const historyRef = useRef<MentionHistoryState>(EMPTY_MENTION_HISTORY);
   const lastThreadIdRef = useRef<string>(thread.id);
   const localTextRef = useRef<string>(text);
+  const initialResolutionDoneRef = useRef(false);
+  const mentionContext = `${thread.id}\0${thread.projectId ?? ""}\0${thread.worktreeDir ?? ""}`;
+  const mentionContextRef = useRef(mentionContext);
 
   useEffect(() => {
-    if (lastThreadIdRef.current !== thread.id) {
+    if (mentionContextRef.current !== mentionContext) {
+      mentionContextRef.current = mentionContext;
       lastThreadIdRef.current = thread.id;
+      initialResolutionDoneRef.current = false;
       historyRef.current = EMPTY_MENTION_HISTORY;
       setResolvedMentions(toMentionMap(props.initialResolvedMentions));
     }
-  }, [thread.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mentionContext, thread.id, props.initialResolvedMentions]);
 
-  // Resolve `@path` candidates whenever the draft changes externally
-  // (thread switch, Toolbox reference, failed-send rollback) or on mount.
+  // A submitted draft is deleted by the client store even when the global
+  // Ctrl/Cmd+Enter dispatcher bypassed Composer's own send/queue handlers.
+  // The explicit submission serial lets ordinary deletion of a lone chip keep
+  // its undo entry instead of treating every empty draft as a send.
+  const draftSubmissionSerial = clientStore.draftSubmissionSerial(thread.id);
+  const lastDraftSubmissionSerialRef = useRef(draftSubmissionSerial);
+  useEffect(() => {
+    if (lastDraftSubmissionSerialRef.current !== draftSubmissionSerial) {
+      lastDraftSubmissionSerialRef.current = draftSubmissionSerial;
+      historyRef.current = EMPTY_MENTION_HISTORY;
+    }
+  }, [draftSubmissionSerial]);
+
+  // Resolve `@path` candidates only for the initial draft or externally
+  // replaced drafts (thread switch, Toolbox reference, failed-send rollback).
+  // Ordinary typing must never chipify a partial query underneath the user.
   useEffect(() => {
     const externalChange = text !== localTextRef.current;
+    const shouldResolve = !initialResolutionDoneRef.current || externalChange;
+    initialResolutionDoneRef.current = true;
     localTextRef.current = text;
-    if (!externalChange && resolvedMentions.size > 0) return;
+    if (!shouldResolve) return;
     if (!text.includes("@")) return;
     const candidates = collectMentionCandidates(text).filter(
       (c) => !resolvedMentions.has(c),
@@ -273,10 +294,22 @@ export function Composer(props: {
     return () => {
       live = false;
     };
-  }, [text, thread.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [text, thread.id, mentionContext, resolvedMentions]);
 
   const segments = splitMentionSegments(text, resolvedMentions);
   const hasChips = segments.some((s) => s.kind === "chip");
+  const hadChipsRef = useRef(hasChips);
+
+  useEffect(() => {
+    const becameChipful = !hadChipsRef.current && hasChips;
+    hadChipsRef.current = hasChips;
+    if (!becameChipful || typeof document === "undefined") return;
+    if (document.activeElement === taRef.current && richRef.current) {
+      const pos = Math.max(0, Math.min(caret, text.length));
+      richRef.current.focus();
+      setMentionModelSelection(richRef.current, pos, pos);
+    }
+  }, [hasChips, caret, text]);
 
   const focusEditorAt = (pos: number, willHaveChips: boolean) => {
     requestAnimationFrame(() => {
@@ -331,15 +364,16 @@ export function Composer(props: {
   // re-issued per keystroke and a stale answer (caret moved on, like the
   // frozen Task.isCancelled drop) is discarded instead of applied.
   const [fileItems, setFileItems] = useState<string[]>([]);
+  const mentionStart = mention?.start ?? null;
+  const mentionQuery = mention?.query ?? null;
   useEffect(() => {
-    if (!mention || dismissedText === text) {
+    if (mentionStart === null || mentionQuery === null || dismissedText === text) {
       setFileItems([]);
       return;
     }
     let live = true;
-    const q = mention.query;
     void api()
-      .invoke("mention:search", { threadId: thread.id, query: q })
+      .invoke("mention:search", { threadId: thread.id, query: mentionQuery })
       .then((r) => {
         if (live) setFileItems((r as { paths: string[] }).paths);
       })
@@ -349,7 +383,7 @@ export function Composer(props: {
     return () => {
       live = false;
     };
-  }, [mention?.start, mention?.query, dismissedText, text, thread.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mentionStart, mentionQuery, dismissedText, text, thread.id]);
 
   const fileRows =
     mention && dismissedText !== text ? fileItems : [];
@@ -460,8 +494,8 @@ export function Composer(props: {
     applyDraftChange(res.text, res.caret, {
       recordUndoFrom: { text, caret: selStart },
     });
-    if (res.text.includes("@")) {
-      const candidates = collectMentionCandidates(res.text).filter(
+    if (pasted.includes("@")) {
+      const candidates = collectMentionCandidates(pasted).filter(
         (c) => !resolvedMentions.has(c),
       );
       if (candidates.length > 0) {
@@ -479,7 +513,9 @@ export function Composer(props: {
               for (const [k, v] of entries) next.set(k, v);
               return next;
             });
-            focusEditorAt(res.caret, true);
+            if (clientStore.draft(targetThread) === res.text) {
+              focusEditorAt(res.caret, true);
+            }
           })
           .catch(() => {});
       }
@@ -801,6 +837,10 @@ export function Composer(props: {
             if (showsPrediction) clientStore.dismissPrediction(thread.id);
           }}
           onChange={(e) => {
+            // The plain textarea is visible only when no chip remains. Once
+            // the user starts a fresh plain-text edit, stale chip snapshots
+            // must not hijack the textarea's own undo behavior.
+            historyRef.current = EMPTY_MENTION_HISTORY;
             localTextRef.current = e.target.value;
             clientStore.setDraft(thread.id, e.target.value);
             setCaret(e.target.selectionStart);

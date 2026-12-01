@@ -18,11 +18,23 @@ import { MentionChip, createMentionChipElement } from "./MentionChip";
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 
+function mentionPathOf(node: Node): string | null {
+  if (node.nodeType !== ELEMENT_NODE) return null;
+  const el = node as HTMLElement;
+  return el.dataset?.mentionPath ?? el.getAttribute?.("data-mention-path") ?? null;
+}
+
 function isMentionChipEl(node: Node): node is HTMLElement {
-  return (
-    node.nodeType === ELEMENT_NODE &&
-    typeof (node as HTMLElement).dataset?.mentionPath === "string"
-  );
+  return mentionPathOf(node) !== null;
+}
+
+function nodeContains(ancestor: Node, node: Node): boolean {
+  let cur: Node | null = node;
+  while (cur) {
+    if (cur === ancestor) return true;
+    cur = cur.parentNode;
+  }
+  return false;
 }
 
 /** Serialize an editor element's DOM back into plain model text where every
@@ -31,11 +43,11 @@ export function serializeMentionDom(root: Node): string {
   let out = "";
   const children = root.childNodes;
   for (let i = 0; i < children.length; i += 1) {
-    const child = children[i]!;
+    const child = children.item(i)!;
     if (child.nodeType === TEXT_NODE) {
       out += child.nodeValue ?? "";
     } else if (isMentionChipEl(child)) {
-      out += `@${child.dataset.mentionPath!}`;
+      out += `@${mentionPathOf(child)!}`;
     } else if (child.nodeType === ELEMENT_NODE) {
       const tag = (child as HTMLElement).tagName;
       if (tag === "BR") {
@@ -54,7 +66,7 @@ export function serializeMentionDom(root: Node): string {
 /** Measure the model-text length of a single node inside the editor. */
 function nodeModelLength(node: Node): number {
   if (node.nodeType === TEXT_NODE) return (node.nodeValue ?? "").length;
-  if (isMentionChipEl(node)) return 1 + node.dataset.mentionPath!.length;
+  if (isMentionChipEl(node)) return 1 + mentionPathOf(node)!.length;
   if (node.nodeType === ELEMENT_NODE) {
     const tag = (node as HTMLElement).tagName;
     if (tag === "BR") return 1;
@@ -64,24 +76,80 @@ function nodeModelLength(node: Node): number {
 }
 
 /** Convert a DOM `(container, offset)` point inside `root` into its UTF-16
- *  offset in the serialized model string. */
+ *  offset in the serialized model string. Mention chips are atomic: a point
+ *  inside one never counts the chip's visible label children as model text.
+ *  `chipSnap` only applies when the point is inside a chip descendant; exact
+ *  element offsets on the chip itself still distinguish before from after. */
 export function domPointToModelOffset(
   root: Node,
   targetNode: Node,
   targetOffset: number,
+  chipSnap: "start" | "end" = "end",
 ): number {
+  // The editor's canonical shape is flat (text nodes and atomic chips).
+  // Handle that shape directly before the richer contentEditable fallback;
+  // this also keeps chip endpoints independent of the chip's internal label
+  // tree in lightweight DOM implementations.
+  if (targetNode === root) {
+    let acc = 0;
+    const limit = Math.max(0, Math.min(targetOffset, root.childNodes.length));
+    for (let i = 0; i < limit; i += 1) {
+      acc += nodeModelLength(root.childNodes.item(i)!);
+    }
+    return acc;
+  }
+  let flatAcc = 0;
+  for (let i = 0; i < root.childNodes.length; i += 1) {
+    const child = root.childNodes.item(i)!;
+    if (child === targetNode) {
+      if (child.nodeType === TEXT_NODE) {
+        return flatAcc + Math.max(0, Math.min(targetOffset, (child.nodeValue ?? "").length));
+      }
+      if (isMentionChipEl(child)) {
+        const chipLen = 1 + mentionPathOf(child)!.length;
+        return flatAcc + (targetOffset === 0 ? 0 : chipLen);
+      }
+      return flatAcc;
+    }
+    if (isMentionChipEl(child)) {
+      const chipLen = 1 + mentionPathOf(child)!.length;
+      if (nodeContains(child, targetNode)) {
+        return flatAcc + (chipSnap === "start" ? 0 : chipLen);
+      }
+      flatAcc += chipLen;
+      continue;
+    }
+    flatAcc += nodeModelLength(child);
+  }
+
   let acc = 0;
   let found = false;
 
   const walk = (node: Node): void => {
     if (found) return;
+    if (isMentionChipEl(node)) {
+      const chipLen = 1 + mentionPathOf(node)!.length;
+      if (node === targetNode) {
+        const limit = Math.max(0, Math.min(targetOffset, node.childNodes.length));
+        acc += limit === 0 ? 0 : chipLen;
+        found = true;
+        return;
+      }
+      if (nodeContains(node, targetNode)) {
+        acc += chipSnap === "start" ? 0 : chipLen;
+        found = true;
+        return;
+      }
+      acc += chipLen;
+      return;
+    }
     if (node === targetNode) {
       if (node.nodeType === TEXT_NODE) {
         acc += Math.max(0, Math.min(targetOffset, (node.nodeValue ?? "").length));
       } else {
         const limit = Math.max(0, Math.min(targetOffset, node.childNodes.length));
         for (let i = 0; i < limit; i += 1) {
-          acc += nodeModelLength(node.childNodes[i]!);
+          acc += nodeModelLength(node.childNodes.item(i)!);
         }
       }
       found = true;
@@ -91,16 +159,6 @@ export function domPointToModelOffset(
       acc += (node.nodeValue ?? "").length;
       return;
     }
-    if (isMentionChipEl(node)) {
-      if (node.contains(targetNode)) {
-        // Any point inside a non-editable chip snaps to the end of the chip.
-        acc += 1 + node.dataset.mentionPath!.length;
-        found = true;
-        return;
-      }
-      acc += 1 + node.dataset.mentionPath!.length;
-      return;
-    }
     if (node.nodeType === ELEMENT_NODE) {
       const tag = (node as HTMLElement).tagName;
       if (tag === "BR") {
@@ -108,7 +166,7 @@ export function domPointToModelOffset(
         return;
       }
       for (let i = 0; i < node.childNodes.length; i += 1) {
-        walk(node.childNodes[i]!);
+        walk(node.childNodes.item(i)!);
         if (found) return;
       }
     }
@@ -125,11 +183,11 @@ export function getMentionModelSelection(
   const sel = typeof window !== "undefined" ? window.getSelection() : null;
   if (!sel || sel.rangeCount === 0) return null;
   const range = sel.getRangeAt(0);
-  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) {
+  if (!nodeContains(root, range.startContainer) || !nodeContains(root, range.endContainer)) {
     return null;
   }
-  const start = domPointToModelOffset(root, range.startContainer, range.startOffset);
-  const end = domPointToModelOffset(root, range.endContainer, range.endOffset);
+  const start = domPointToModelOffset(root, range.startContainer, range.startOffset, "start");
+  const end = domPointToModelOffset(root, range.endContainer, range.endOffset, "end");
   return start <= end ? { start, end } : { start: end, end: start };
 }
 
@@ -142,7 +200,7 @@ export function modelOffsetToDomPoint(
   let remaining = target;
   const children = root.childNodes;
   for (let i = 0; i < children.length; i += 1) {
-    const child = children[i]!;
+    const child = children.item(i)!;
     if (child.nodeType === TEXT_NODE) {
       const len = (child.nodeValue ?? "").length;
       if (remaining <= len) {
@@ -150,7 +208,7 @@ export function modelOffsetToDomPoint(
       }
       remaining -= len;
     } else if (isMentionChipEl(child)) {
-      const len = 1 + child.dataset.mentionPath!.length;
+      const len = 1 + mentionPathOf(child)!.length;
       if (remaining === 0) {
         return { node: root, offset: i };
       }
@@ -200,7 +258,7 @@ function buildChipSignature(
 ): string {
   return segments
     .map((s) => {
-      if (s.kind === "text") return `T:${s.text.length}`;
+      if (s.kind === "text") return "T";
       const lbl = labels[s.path];
       return `C:${s.path}|${s.isDirectory ? 1 : 0}|${lbl?.name ?? ""}|${lbl?.detail ?? ""}`;
     })
@@ -231,7 +289,7 @@ export function MentionEditor(props: MentionEditorProps): React.JSX.Element {
     .filter((s): s is Extract<MentionSegment, { kind: "chip" }> => s.kind === "chip")
     .map((s) => s.path);
   const labels = disambiguateMentionLabels(chipPaths);
-  const sig = `${props.text}\0${buildChipSignature(props.segments, labels)}`;
+  const sig = buildChipSignature(props.segments, labels);
 
   useLayoutEffect(() => {
     const el = props.editorRef.current;
