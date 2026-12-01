@@ -2179,4 +2179,7 @@ export const zhHant: Record<string, string> = {
   "Waiting for your decision.": "等待你的決定。",
   "Skipped sub-agent roles: %@": "已略過的子代理角色：%@",
   "Every sub-agent role was skipped.": "已略過全部子代理角色。",
+  // P2-42 (upstream catalog)
+  "Last selection": "上次選擇",
+  "The selected pairing is unavailable. New chats will use Last selection.": "所選模型搭配目前無法使用，新對話將沿用「上次選擇」。",
 };

@@ -1,0 +1,201 @@
+// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-01.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// P2-42: new chats and Quick chat start from a sub-agent preset — its
+// lead model and sub-agents; a deleted preset falls back to (and resets
+// the default to) Last selection; an unavailable preset uses Last
+// selection until it returns.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { Engine } from "../src/main/engine";
+import { MockProvider } from "../src/main/mockProvider";
+import { Store } from "../src/main/store";
+import { newHydraPair } from "../src/shared/hydra";
+import { requestValidators } from "../src/shared/ipc";
+import {
+  newChatPresetChoices,
+  newChatPresetStatus,
+  newChatPresetTitle,
+  prunedNewChatDefault,
+  resolveNewChatPreset,
+} from "../src/shared/newChatDefault";
+
+const roots: string[] = [];
+afterEach(() => {
+  while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
+});
+
+function make() {
+  const root = mkdtempSync(join(tmpdir(), "tivano-p242-"));
+  roots.push(root);
+  const store = new Store(root);
+  store.open();
+  const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test");
+  return { store, engine, root };
+}
+
+const preset = () => ({
+  ...newHydraPair("mock"),
+  name: "Synthetic team",
+  orchestratorModel: "mock-lead",
+  orchestratorEffort: "high",
+});
+
+describe("P2-42 new-chat preset helpers", () => {
+  const ctx = { hydraOn: true, providerId: "mock" };
+
+  it("resolves only a saved preset on the running provider with Hydra on", () => {
+    const p = preset();
+    const other = { ...newHydraPair("other-provider"), name: "Elsewhere" };
+    expect(resolveNewChatPreset(p.id, [p, other], ctx)).toBe(p);
+    expect(resolveNewChatPreset(undefined, [p], ctx)).toBeUndefined();
+    expect(resolveNewChatPreset("gone", [p], ctx)).toBeUndefined();
+    expect(resolveNewChatPreset(other.id, [p, other], ctx)).toBeUndefined();
+    expect(resolveNewChatPreset(p.id, [p], { ...ctx, hydraOn: false })).toBeUndefined();
+    expect(newChatPresetChoices([p, other], ctx)).toEqual([p]);
+    expect(newChatPresetChoices([p], { ...ctx, hydraOn: false })).toEqual([]);
+  });
+
+  it("reports Last selection, active and unavailable", () => {
+    const p = preset();
+    expect(newChatPresetStatus(undefined, [p], ctx)).toBe("last");
+    expect(newChatPresetStatus(p.id, [p], ctx)).toBe("active");
+    expect(newChatPresetStatus(p.id, [p], { ...ctx, providerId: "codex" })).toBe("unavailable");
+    expect(newChatPresetStatus("gone", [p], ctx)).toBe("unavailable");
+  });
+
+  it("prunes only a deleted preset", () => {
+    const p = preset();
+    expect(prunedNewChatDefault(p.id, [p])).toBe(p.id);
+    expect(prunedNewChatDefault(p.id, [])).toBeUndefined();
+    expect(prunedNewChatDefault(undefined, [p])).toBeUndefined();
+  });
+
+  it("titles a preset by name, else by its models", () => {
+    const any = (prov: string) => `Any ${prov} model`;
+    const self = (lead: string) => `${lead} + itself`;
+    expect(newChatPresetTitle(preset(), any, self)).toBe("Synthetic team");
+    const unnamed = { ...preset(), name: undefined };
+    expect(newChatPresetTitle(unnamed, any, self)).toContain("mock-lead");
+  });
+});
+
+describe("P2-42 engine: new chats start from the default preset", () => {
+  it("seeds a user-made new chat with the preset's lead model and sub-agents", () => {
+    const { engine, store } = make();
+    const p = preset();
+    engine.setSettings({ hydraPairs: [p], subagentModeDefault: "same" });
+    engine.setSettings({ newThreadDefaultPairId: p.id });
+    const t = engine.createThread(null, "new", { newChatDefault: true });
+    expect(t.hydraEnabled).toBe(true);
+    expect(t.hydraPairId).toBe(p.id);
+    expect(t.subagentMode).toBe("preset");
+    expect(t.codexModel).toBe("mock-lead");
+    expect(t.codexEffort).toBe("high");
+    // Internal creates (helpers, imports) keep their own seeding.
+    const plain = engine.createThread(null, "plain");
+    expect(plain.hydraPairId).toBeUndefined();
+    expect(plain.codexModel).toBeUndefined();
+    store.close();
+  });
+
+  it("uses Last selection when no preset is chosen", () => {
+    const { engine, store } = make();
+    const p = preset();
+    engine.setSettings({ hydraPairs: [p], lastHydraPairId: p.id });
+    const t = engine.createThread(null, "new", { newChatDefault: true });
+    expect(t.hydraPairId).toBe(p.id);
+    expect(t.codexModel).toBeUndefined();
+    store.close();
+  });
+
+  it("a deleted preset resets the default to Last selection", () => {
+    const { engine, store, root } = make();
+    const p = preset();
+    engine.setSettings({ hydraPairs: [p], newThreadDefaultPairId: p.id });
+    expect(engine.snapshot().settings.newThreadDefaultPairId).toBe(p.id);
+    engine.setSettings({ hydraPairs: [] });
+    expect(engine.snapshot().settings.newThreadDefaultPairId).toBeUndefined();
+    const t = engine.createThread(null, "new", { newChatDefault: true });
+    expect(t.hydraPairId).toBeUndefined();
+    expect(t.codexModel).toBeUndefined();
+    // An unknown id is never stored.
+    engine.setSettings({ newThreadDefaultPairId: "synthetic-missing" });
+    expect(engine.snapshot().settings.newThreadDefaultPairId).toBeUndefined();
+    store.close();
+    const reopened = new Store(root);
+    reopened.open();
+    expect(reopened.state.settings.newThreadDefaultPairId).toBeUndefined();
+    reopened.close();
+  });
+
+  it("an unavailable preset uses Last selection until it returns", () => {
+    const { engine, store } = make();
+    const p = { ...preset(), provider: "other-provider" };
+    engine.setSettings({ hydraPairs: [p], newThreadDefaultPairId: p.id });
+    const off = engine.createThread(null, "new", { newChatDefault: true });
+    expect(off.hydraPairId).toBeUndefined();
+    expect(off.codexModel).toBeUndefined();
+    // The choice is kept, not cleared, while unavailable.
+    expect(engine.snapshot().settings.newThreadDefaultPairId).toBe(p.id);
+    engine.setSettings({ hydraPairs: [{ ...p, provider: "mock" }] });
+    const back = engine.createThread(null, "new", { newChatDefault: true });
+    expect(back.hydraPairId).toBe(p.id);
+    expect(back.codexModel).toBe("mock-lead");
+    // Hydra switched off also falls back.
+    engine.setSettings({ hydraEnabled: false });
+    const noHydra = engine.createThread(null, "new", { newChatDefault: true });
+    expect(noHydra.hydraPairId).toBeUndefined();
+    store.close();
+  });
+
+  it("persists the default across a reopen", () => {
+    const { engine, store, root } = make();
+    const p = preset();
+    engine.setSettings({ hydraPairs: [p], newThreadDefaultPairId: p.id });
+    store.close();
+    const reopened = new Store(root);
+    reopened.open();
+    expect(reopened.state.settings.newThreadDefaultPairId).toBe(p.id);
+    reopened.close();
+    void engine;
+  });
+});
+
+describe("P2-42 Quick chat: picks a preset or a plain model", () => {
+  it("a picked preset wins over the default; a picked model skips it", () => {
+    const { engine, store } = make();
+    const a = preset();
+    const b = { ...preset(), name: "Second team", orchestratorModel: "mock-other" };
+    engine.setSettings({ hydraPairs: [a, b], newThreadDefaultPairId: a.id });
+    const picked = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      presetPairId: b.id,
+    });
+    expect(picked.hydraPairId).toBe(b.id);
+    expect(picked.codexModel).toBe("mock-other");
+    const model = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      presetPairId: null,
+    });
+    expect(model.codexModel).toBeUndefined();
+    expect(model.subagentMode).not.toBe("preset");
+    const deleted = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      presetPairId: "synthetic-deleted",
+    });
+    expect(deleted.hydraPairId).toBeUndefined();
+    store.close();
+  });
+
+  it("the IPC schemas accept the new fields", () => {
+    expect(() =>
+      requestValidators["quick:send"]({ text: "hi", openApp: false, model: null, pairId: "p-1" }),
+    ).not.toThrow();
+    expect(() =>
+      requestValidators["settings:set"]({ newThreadDefaultPairId: null }),
+    ).not.toThrow();
+  });
+});

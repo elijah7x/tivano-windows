@@ -2179,4 +2179,7 @@ export const ko: Record<string, string> = {
   "Waiting for your decision.": "결정을 기다리고 있습니다.",
   "Skipped sub-agent roles: %@": "건너뛴 하위 에이전트 역할: %@",
   "Every sub-agent role was skipped.": "모든 하위 에이전트 역할을 건너뛰었습니다.",
+  // P2-42 (upstream catalog)
+  "Last selection": "이전 선택",
+  "The selected pairing is unavailable. New chats will use Last selection.": "선택한 페어를 사용할 수 없습니다. 새 대화에서는 '이전 선택'이 사용됩니다.",
 };

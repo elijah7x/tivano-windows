@@ -2368,6 +2368,9 @@ const zhHans: Record<string, string> = {
   "Waiting for your decision.": "等待你的决定。",
   "Skipped sub-agent roles: %@": "已跳过的子代理角色：%@",
   "Every sub-agent role was skipped.": "已跳过全部子代理角色。",
+  // P2-42 (upstream catalog)
+  "Last selection": "上一次选择",
+  "The selected pairing is unavailable. New chats will use Last selection.": "所选模型搭配不可用，新对话将沿用“上一次选择”。",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {

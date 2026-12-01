@@ -2179,4 +2179,7 @@ export const ja: Record<string, string> = {
   "Waiting for your decision.": "判断を待っています。",
   "Skipped sub-agent roles: %@": "スキップされたサブエージェントの役割：%@",
   "Every sub-agent role was skipped.": "すべてのサブエージェントの役割がスキップされました。",
+  // P2-42 (upstream catalog)
+  "Last selection": "前回の選択",
+  "The selected pairing is unavailable. New chats will use Last selection.": "選択されたペアは利用できません。新しいチャットでは「前回の選択」が使用されます。",
 };

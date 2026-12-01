@@ -2,8 +2,8 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // v2.2.34 quick chat (frozen QuickChatView): one minimal box over other
 // apps — Return sends a new chat, ⌘↩ additionally opens Tivano, the
-// model chip picks the model for that message, expand carries the draft
-// into the full chat, Esc/click-away hides while keeping the draft.
+// model chip picks the model (or, P2-42, a sub-agent preset) for that
+// message, expand carries the draft into the full chat, Esc/click-away hides while keeping the draft.
 // Honest deltas: Electron windows take real focus (no nonactivating
 // NSPanel), and the chip lists only the provider-reported catalog —
 // pending/unavailable shows no fabricated models.
@@ -12,37 +12,80 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
 import type {
+  AppInfo,
   CodexModelCatalog,
   LanguageId,
   Snapshot,
 } from "../../shared/types";
+import type { HydraPair } from "../../shared/hydra";
+import {
+  newChatPresetChoices,
+  newChatPresetTitle,
+  resolveNewChatPreset,
+} from "../../shared/newChatDefault";
+
+/** One chip choice: a model, or (P2-42) a sub-agent preset. */
+type QuickChoice = { kind: "model"; id: string } | { kind: "pair"; pair: HydraPair };
 
 function QuickChatInner() {
   const t = useT();
   const areaRef = useRef<HTMLTextAreaElement>(null);
-  const [models, setModels] = useState<string[]>([]);
-  const [model, setModel] = useState<string | null>(null);
+  const [choices, setChoices] = useState<QuickChoice[]>([]);
+  const [choice, setChoice] = useState<QuickChoice | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void api()
-      .invoke("models:list", {})
-      .then((r) => {
-        const cat = r as CodexModelCatalog;
-        if (cat.state !== "ready") return; // honest: no fabricated list
-        setModels(cat.models.map((m) => m.id));
-        setModel(
-          cat.models.find((m) => m.isDefault)?.id ?? cat.models[0]?.id ?? null,
-        );
-      });
+    void Promise.all([
+      api().invoke("models:list", {}),
+      api().invoke("state:get", {}),
+      api().invoke("app:info", {}),
+    ]).then(([r, s, i]) => {
+      const cat = r as CodexModelCatalog;
+      const settings = (s as Snapshot).settings;
+      const pairs = settings.hydraPairs ?? [];
+      const ctx = {
+        hydraOn: settings.hydraEnabled !== false,
+        providerId: (i as AppInfo).mode,
+      };
+      // Honest: no fabricated model list while the catalog is not ready.
+      const list: QuickChoice[] = [
+        ...(cat.state === "ready"
+          ? cat.models.map((m): QuickChoice => ({ kind: "model", id: m.id }))
+          : []),
+        ...newChatPresetChoices(pairs, ctx).map((pair): QuickChoice => ({ kind: "pair", pair })),
+      ];
+      setChoices(list);
+      const preset = resolveNewChatPreset(settings.newThreadDefaultPairId, pairs, ctx);
+      const defaultModel =
+        cat.state === "ready"
+          ? (cat.models.find((m) => m.isDefault)?.id ?? cat.models[0]?.id)
+          : undefined;
+      setChoice(
+        preset
+          ? { kind: "pair", pair: preset }
+          : defaultModel
+            ? { kind: "model", id: defaultModel }
+            : null,
+      );
+    });
     areaRef.current?.focus();
   }, []);
 
+  const choiceKey = (c: QuickChoice | null) =>
+    !c ? "" : c.kind === "model" ? `m:${c.id}` : `p:${c.pair.id}`;
   const cycleModel = () => {
-    if (!models.length) return;
-    const i = model ? models.indexOf(model) : -1;
-    setModel(models[(i + 1) % models.length] ?? null);
+    if (!choices.length) return;
+    const i = choices.findIndex((c) => choiceKey(c) === choiceKey(choice));
+    setChoice(choices[(i + 1) % choices.length] ?? null);
   };
+  const chipLabel =
+    choice?.kind === "pair"
+      ? newChatPresetTitle(
+          choice.pair,
+          (prov) => t("Any %@ model", prov),
+          (lead) => t("%@ + itself", lead),
+        )
+      : (choice?.id ?? "");
 
   const send = (openApp: boolean) => {
     const area = areaRef.current;
@@ -50,7 +93,12 @@ function QuickChatInner() {
     if (!text || busy) return;
     setBusy(true);
     void api()
-      .invoke("quick:send", { text, openApp, model })
+      .invoke("quick:send", {
+        text,
+        openApp,
+        model: choice?.kind === "model" ? choice.id : null,
+        pairId: choice?.kind === "pair" ? choice.pair.id : null,
+      })
       .then(() => {
         if (area) area.value = "";
       })
@@ -83,14 +131,14 @@ function QuickChatInner() {
   return (
     <div className="quick-root">
       <div className="quick-head">
-        {models.length > 0 && (
+        {choices.length > 0 && (
           <button
             type="button"
             className="quick-model"
             title={t("Model for this message")}
             onClick={cycleModel}
           >
-            {model}
+            {chipLabel}
           </button>
         )}
         <span className="quick-spacer" />
