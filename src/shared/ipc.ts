@@ -2,7 +2,8 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Explicit IPC contract: the only channels the preload bridge may expose and
 // the only payload shapes main will accept. There is intentionally no channel
-// that executes a raw command or opens an arbitrary path.
+// that executes a raw command. Local-path opening exists only through bounded
+// main-owned artifact/link resolution, never as a raw shell command.
 
 import {
   vArray,

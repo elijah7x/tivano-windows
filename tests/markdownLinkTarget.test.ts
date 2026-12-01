@@ -54,11 +54,13 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
     expect(resolve("src/Foo.ts:12", BASE, stat)).toEqual({
       kind: "file",
       path: abs("src\\Foo.ts"),
+      openMode: "reveal",
     });
     // :12:5 — the second strip lands on the real file.
     expect(resolve("src/Foo.ts:12:5", BASE, stat)).toEqual({
       kind: "file",
       path: abs("src\\Foo.ts"),
+      openMode: "reveal",
     });
     // `Has.txt:12` exists literally? It does not — the strip still wins.
     expect(
@@ -83,7 +85,11 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
         BASE,
         statWith([abs("src\\Foo.ts:12")]),
       ),
-    ).toEqual({ kind: "file", path: abs("src\\Foo.ts:12") });
+    ).toEqual({
+      kind: "file",
+      path: abs("src\\Foo.ts:12"),
+      openMode: "reveal",
+    });
   });
 
   it("keeps web URLs web — a scheme with a host never reads as a path", () => {
@@ -101,6 +107,7 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
     expect(resolve("Foo.ts:12", BASE, stat)).toEqual({
       kind: "file",
       path: abs("Foo.ts"),
+      openMode: "reveal",
     });
     // Nothing named like it: the same shape falls back to web.
     expect(
@@ -170,6 +177,26 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
     expect(resolve("\\x", undefined, statWith([]))).toEqual({
       kind: "missing",
     });
+  });
+
+  it("marks interpreter and unknown files for non-executing reveal", () => {
+    for (const name of ["script.py", "script.pyw", "Foo.ts", "no-extension"]) {
+      expect(resolve(name, BASE, statWith([abs(name)]))).toEqual({
+        kind: "file",
+        path: abs(name),
+        openMode: "reveal",
+      });
+    }
+    expect(resolve("notes.txt", BASE, statWith([abs("notes.txt")]))).toEqual({
+      kind: "file",
+      path: abs("notes.txt"),
+    });
+  });
+
+  it("refuses ambiguous drive-relative input", () => {
+    const stat = vi.fn(statWith([abs("C:notes.txt")]));
+    expect(resolve("C:notes.txt", BASE, stat)).toEqual({ kind: "missing" });
+    expect(stat).not.toHaveBeenCalled();
   });
 
   it("decodes percent escapes on non-file: local paths (frozen removingPercentEncoding)", () => {

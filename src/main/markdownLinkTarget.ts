@@ -4,14 +4,16 @@
 // web URL, an existing local file, or a missing path. Local paths
 // resolve against the chat's working directory (`markdownLinkBase`),
 // `~` expands, and a trailing `:line` or `:line:column` is stripped
-// only when what is left is an existing file.
+// only when what is left is an existing file. Windows opens only passive
+// document/data/media associations directly; source, script and unknown
+// files use Explorer's non-executing reveal route instead.
 
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
 export type MarkdownLinkTarget =
   | { kind: "web"; url: string }
-  | { kind: "file"; path: string }
+  | { kind: "file"; path: string; openMode?: "reveal" }
   | { kind: "missing" };
 
 /** What the caller's filesystem reports for one absolute path. */
@@ -40,6 +42,22 @@ const EXECUTABLE_EXTS = new Set([
   ".js", ".jse", ".chm", ".jar", ".ps1",
 ]);
 
+/** Windows shell associations are not a safe denylist boundary: a
+ *  code/interpreter file such as `.py` can run on its default open
+ *  verb even when it is not a stock executable extension. Only these
+ *  document/data/media types are handed to `shell.openPath`; every
+ *  other existing file is revealed in Explorer instead, which never
+ *  executes the target. Executable spellings above remain a hard
+ *  refusal rather than a reveal. */
+const PASSIVE_OPEN_EXTS = new Set([
+  ".txt", ".md", ".markdown", ".rst", ".log", ".csv", ".tsv",
+  ".json", ".jsonc", ".xml", ".yaml", ".yml", ".toml", ".ini",
+  ".cfg", ".conf", ".properties", ".pdf",
+  ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico",
+  ".mp3", ".wav", ".ogg", ".flac", ".mp4", ".webm", ".mov",
+  ".m4v", ".avi", ".docx", ".xlsx", ".pptx",
+]);
+
 /** Frozen `resolve`: a scheme-bearing URL that is not `file` opens on
  *  the web, EXCEPT a host-less pseudo-scheme (`Foo.swift:12` parses
  *  with scheme `Foo.swift`) whose raw string names an existing file —
@@ -55,6 +73,10 @@ export function resolveMarkdownLinkTarget(
 ): MarkdownLinkTarget {
   const raw = href.trim();
   if (raw === "") return { kind: "missing" };
+  // Drive-relative Windows input (`C:name`) depends on a hidden
+  // per-drive current directory. Refuse that ambiguous spelling rather
+  // than resolving it against the wrong root; require `C:\name`.
+  if (/^[a-zA-Z]:(?![\\/])/.test(raw)) return { kind: "missing" };
   if (!isWindowsAbsoluteLike(raw)) {
     const url = tryUrl(raw);
     if (url !== null) {
@@ -167,10 +189,10 @@ function resolveLocalPath(
   // the exec deny list guards launches, not folders named `tools.com`.
   if (st === "dir") return { kind: "file", path };
   if (isExecutablePath(path)) return { kind: "missing" };
-  if (st === "file") return { kind: "file", path };
+  if (st === "file") return fileTarget(path);
   const stripped = stripLineColumnSuffix(path, stat);
   if (stripped !== undefined && !isExecutablePath(stripped))
-    return { kind: "file", path: stripped };
+    return fileTarget(stripped);
   return { kind: "missing" };
 }
 
@@ -193,20 +215,41 @@ function isUncPath(path: string): boolean {
  *  NTFS stream suffix (`run.exe::$DATA`, `run.exe:stream`) still targets
  *  the same host file. Classify the leaf after stripping both forms so
  *  those spellings cannot bypass the deny list. */
-function isExecutablePath(path: string): boolean {
-  const leaf = path.split(/[\\/]/).pop() ?? path;
+function pathLeaf(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+function hostLeaf(leaf: string): string {
   const stream = leaf.indexOf(":");
-  const hostLeaf = stream >= 0 ? leaf.slice(0, stream) : leaf;
-  const extensionOf = (name: string): string => {
-    const canonical = name.replace(/[. ]+$/u, "");
-    const dot = canonical.lastIndexOf(".");
-    return dot < 0 ? "" : canonical.slice(dot).toLowerCase();
-  };
+  return stream >= 0 ? leaf.slice(0, stream) : leaf;
+}
+
+function extensionOfName(name: string): string {
+  const canonical = name.replace(/[. ]+$/u, "");
+  const dot = canonical.lastIndexOf(".");
+  return dot < 0 ? "" : canonical.slice(dot).toLowerCase();
+}
+
+function isExecutablePath(path: string): boolean {
+  const leaf = pathLeaf(path);
   // Check both the host leaf (`run.exe:stream`) and the full stream
   // spelling (`notes.txt:run.exe`): either side can decide how the open
   // verb is chosen, so neither may smuggle a launcher extension through.
-  return EXECUTABLE_EXTS.has(extensionOf(hostLeaf)) ||
-    EXECUTABLE_EXTS.has(extensionOf(leaf));
+  return EXECUTABLE_EXTS.has(extensionOfName(hostLeaf(leaf))) ||
+    EXECUTABLE_EXTS.has(extensionOfName(leaf));
+}
+
+/** Existing passive documents open directly; scripts, source files and
+ *  unknown types use Explorer's non-executing reveal route instead. */
+function fileTarget(path: string): MarkdownLinkTarget {
+  const leaf = pathLeaf(path);
+  // A stream spelling is never handed to ShellExecute as a passive
+  // document: reveal the host object instead of guessing which data the
+  // association will receive.
+  if (leaf.includes(":")) return { kind: "file", path, openMode: "reveal" };
+  return PASSIVE_OPEN_EXTS.has(extensionOfName(hostLeaf(leaf)))
+    ? { kind: "file", path }
+    : { kind: "file", path, openMode: "reveal" };
 }
 
 function expandTilde(path: string): string {

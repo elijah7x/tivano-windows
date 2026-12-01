@@ -1,8 +1,9 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-24.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-31: the links:open-external handler itself — an existing local file
-// reaches the recorded openPath seam, a missing path (and a resolved web
-// target that is not http) gets the quiet beep, and nothing else opens.
+// P2-31: the links:open-external handler itself — an existing passive
+// local file reaches the recorded openPath seam, a source/script file
+// takes the non-executing reveal route, a missing path (and a resolved
+// web target that is not http) gets the quiet beep, and nothing else opens.
 
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, raw: unknown) => unknown>(),
   beep: vi.fn(),
   openPath: vi.fn((_path: string) => Promise.resolve("")),
+  showItemInFolder: vi.fn(),
   openExternal: vi.fn((_url: string) => Promise.resolve()),
 }));
 
@@ -26,6 +28,7 @@ vi.mock("electron", () => ({
   shell: {
     beep: mocks.beep,
     openPath: mocks.openPath,
+    showItemInFolder: mocks.showItemInFolder,
     openExternal: mocks.openExternal,
   },
 }));
@@ -77,6 +80,7 @@ describe("links:open-external handler (P2-31)", () => {
   beforeEach(() => {
     mocks.beep.mockClear();
     mocks.openPath.mockClear();
+    mocks.showItemInFolder.mockClear();
     mocks.openExternal.mockClear();
   });
 
@@ -107,6 +111,18 @@ describe("links:open-external handler (P2-31)", () => {
     const { invoke } = register(dir, false);
     await invoke(target);
     expect(mocks.openPath).toHaveBeenCalledWith(target);
+    expect(mocks.beep).not.toHaveBeenCalled();
+  });
+
+  it("an interpreter file is revealed, never opened through its association", async () => {
+    const dir = makeTempDir();
+    const target = join(dir, "script.py");
+    writeFileSync(target, "print('synthetic')");
+    const { invoke } = register(dir, false);
+    await invoke(target);
+    expect(mocks.showItemInFolder).toHaveBeenCalledWith(target);
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
     expect(mocks.beep).not.toHaveBeenCalled();
   });
 

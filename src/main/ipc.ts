@@ -530,6 +530,14 @@ export function registerIpc(opts: IpcOptions): () => void {
       return;
     }
     if (target.kind === "file") {
+      // A source/script/unknown file never reaches ShellExecute's open
+      // verb: Windows associations can execute it. Explorer's reveal
+      // route is passive and still takes the user to the target.
+      if (target.openMode === "reveal") {
+        if (openLogged({ action: "showItemInFolder", target: target.path })) return;
+        shell.showItemInFolder(target.path);
+        return;
+      }
       if (openLogged({ action: "openPath", target: target.path })) return;
       const failed = await shell.openPath(target.path);
       // The quiet failure: an unreadable file beeps like a missing one
