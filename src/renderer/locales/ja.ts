@@ -1080,6 +1080,8 @@ export const ja: Record<string, string> = {
   "Up to %d": "最大 %d",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "リード：%@ - %@ | サブエージェント：%@ - %@ - %@",
   "Any %@ model": "任意の %@ モデル",
+  "Default: %@": "デフォルト: %@",
+  "No preset": "プリセットなし",
   "%@ + itself": "%@ + 自身",
   "%@'s default": "%@ のデフォルト",
   "%@ is not set up, heads stay on %@": "%@ は未設定のため、サブエージェントは引き続き %@ を使用します",

@@ -226,7 +226,7 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
 
 
 describe("P2-42 quick:send and Codex availability", () => {
-  it("keeps Quick chat automatic/plain sends non-preset without wiping Last selection, while an explicit preset wins", async () => {
+  it("keeps Quick chat no-preset/plain sends non-preset while automatic follows the saved default", async () => {
     const { engine, store } = make();
     const pair = preset();
     engine.setSettings({
@@ -257,6 +257,10 @@ describe("P2-42 quick:send and Codex availability", () => {
       await ipcHandlers.get("quick:send")!(event, {
         text: "synthetic automatic",
         openApp: false,
+      });
+      await ipcHandlers.get("quick:send")!(event, {
+        text: "synthetic no preset",
+        openApp: false,
         model: null,
         pairId: null,
       });
@@ -267,14 +271,16 @@ describe("P2-42 quick:send and Codex availability", () => {
         pairId: pair.id,
       });
       const threads = engine.snapshot().threads;
-      expect(threads).toHaveLength(3);
+      expect(threads).toHaveLength(4);
       expect(threads[0]!.codexModel).toBe("gpt-plain");
       expect(threads[0]!.hydraPairId).toBeUndefined();
       expect(threads[0]!.subagentMode).toBeUndefined();
-      expect(threads[1]!.hydraPairId).toBeUndefined();
-      expect(threads[1]!.subagentMode).toBeUndefined();
-      expect(threads[2]!.hydraPairId).toBe(pair.id);
-      expect(threads[2]!.subagentMode).toBe("preset");
+      expect(threads[1]!.hydraPairId).toBe(pair.id);
+      expect(threads[1]!.subagentMode).toBe("preset");
+      expect(threads[2]!.hydraPairId).toBeUndefined();
+      expect(threads[2]!.subagentMode).toBeUndefined();
+      expect(threads[3]!.hydraPairId).toBe(pair.id);
+      expect(threads[3]!.subagentMode).toBe("preset");
       expect(engine.snapshot().settings.lastHydraPairId).toBe(pair.id);
       expect(engine.snapshot().settings.lastNewChatPairId).toBe(pair.id);
     } finally {

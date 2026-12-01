@@ -149,8 +149,8 @@ describe("P2-42 preset picker UI", () => {
       await act(async () => {
         root.render(createElement(QuickChat));
       });
-      expect(container.toString()).toContain("Last selection");
-      expect(container.toString()).toContain('data-quick-choice-count="2"');
+      expect(container.toString()).toContain("Default: Synthetic team");
+      expect(container.toString()).toContain('data-quick-choice-count="3"');
       expect(container.toString()).toContain('data-quick-preset-count="1"');
       expect(container.toString()).not.toContain('class="quick-model"></button>');
 
@@ -160,7 +160,7 @@ describe("P2-42 preset picker UI", () => {
         await Promise.resolve();
       });
       expect(container.toString()).toContain("Last selection");
-      expect(container.toString()).toContain('data-quick-choice-count="1"');
+      expect(container.toString()).toContain('data-quick-choice-count="2"');
       expect(container.toString()).toContain('data-quick-preset-count="0"');
       expect(container.toString()).not.toContain("Synthetic team");
       await act(async () => {

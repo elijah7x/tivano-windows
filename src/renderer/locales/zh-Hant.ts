@@ -1080,6 +1080,8 @@ export const zhHant: Record<string, string> = {
   "Up to %d": "最多 %d 個",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "主代理：%@ - %@ | 子代理：%@ - %@ - %@",
   "Any %@ model": "任意 %@ 模型",
+  "Default: %@": "預設：%@",
+  "No preset": "無預設",
   "%@ + itself": "%@ + 自身",
   "%@'s default": "%@ 預設值",
   "%@ is not set up, heads stay on %@": "%@ 尚未設定，子代理仍使用 %@",

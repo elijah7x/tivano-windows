@@ -1266,6 +1266,8 @@ const zhHans: Record<string, string> = {
   "Up to %d": "最多 %d 个",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "主智能体：%@ - %@ | 子智能体：%@ - %@ - %@",
   "Any %@ model": "任意 %@ 模型",
+  "Default: %@": "默认：%@",
+  "No preset": "无预设",
   "%@ + itself": "%@ + 自身",
   "%@'s default": "%@ 的默认设置",
   "%@ is not set up, heads stay on %@": "%@ 尚未配置，子智能体仍使用 %@",

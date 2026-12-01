@@ -23,21 +23,26 @@ import {
   newChatPresetChoices,
   newChatPresetTitle,
   newChatProviderAvailable,
+  resolveNewChatPreset,
 } from "../../shared/newChatDefault";
 
 /** One chip choice: automatic Last selection, a plain model, or (P2-42)
- *  a sub-agent preset. Automatic never fabricates a model and is always
- *  a non-preset choice, even before the provider catalog is ready. */
+ *  a sub-agent preset. Automatic follows the saved default (or true
+ *  Last selection); the separate no-preset row is the explicit plain
+ *  fallback even before the provider catalog is ready. */
 type QuickChoice =
   | { kind: "auto" }
+  | { kind: "none" }
   | { kind: "model"; id: string; name: string }
   | { kind: "pair"; pair: HydraPair };
 
 const AUTO_CHOICE: QuickChoice = { kind: "auto" };
+const NO_PRESET_CHOICE: QuickChoice = { kind: "none" };
 
 function choiceKey(c: QuickChoice | null): string {
   if (!c) return "";
   if (c.kind === "auto") return "auto";
+  if (c.kind === "none") return "none";
   return c.kind === "model" ? `m:${c.id}` : `p:${c.pair.id}`;
 }
 
@@ -47,6 +52,7 @@ function QuickChatInner() {
   const loadSeq = useRef(0);
   const [choices, setChoices] = useState<QuickChoice[]>([AUTO_CHOICE]);
   const [choice, setChoice] = useState<QuickChoice>(AUTO_CHOICE);
+  const [defaultPair, setDefaultPair] = useState<HydraPair | undefined>();
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -67,11 +73,15 @@ function QuickChatInner() {
         providerId: info.mode,
         providerAvailable: newChatProviderAvailable(info.mode, info.codex),
       };
+      setDefaultPair(
+        resolveNewChatPreset(settings.newThreadDefaultPairId, pairs, ctx),
+      );
       // Honest: no fabricated model list while the catalog is not ready.
-      // The automatic row is always present, so a preset-only list still
-      // has a non-preset fallback and never renders as a blank chip.
+      // The no-preset row is always present, so a preset-only list still
+      // has a plain fallback and never renders as a blank chip.
       const list: QuickChoice[] = [
         AUTO_CHOICE,
+        NO_PRESET_CHOICE,
         ...(cat.state === "ready"
           ? cat.models.map((m): QuickChoice => ({
               kind: "model",
@@ -123,7 +133,11 @@ function QuickChatInner() {
       ? presetTitle(choice.pair)
       : choice.kind === "model"
         ? choice.name
-        : t("Last selection");
+        : choice.kind === "none"
+          ? t("No preset")
+          : defaultPair
+            ? t("Default: %@", presetTitle(defaultPair))
+            : t("Last selection");
 
   const send = (openApp: boolean) => {
     const area = areaRef.current;
@@ -134,8 +148,13 @@ function QuickChatInner() {
       .invoke("quick:send", {
         text,
         openApp,
-        model: choice.kind === "model" ? choice.id : null,
-        pairId: choice.kind === "pair" ? choice.pair.id : null,
+        ...(choice.kind === "model"
+          ? { model: choice.id, pairId: null }
+          : choice.kind === "pair"
+            ? { model: null, pairId: choice.pair.id }
+            : choice.kind === "none"
+              ? { model: null, pairId: null }
+              : {}),
       })
       .then(() => {
         if (area) area.value = "";

@@ -1080,6 +1080,8 @@ export const fr: Record<string, string> = {
   "Up to %d": "Jusqu’à %d",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "Principal : %@ - %@ | Sous-agent : %@ - %@ - %@",
   "Any %@ model": "Tout modèle %@",
+  "Default: %@": "Par défaut : %@",
+  "No preset": "Aucun préréglage",
   "%@ + itself": "%@ + lui-même",
   "%@'s default": "Par défaut (%@)",
   "%@ is not set up, heads stay on %@": "%@ n’est pas configuré ; les sous-agents restent sur %@",

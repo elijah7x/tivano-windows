@@ -1080,6 +1080,8 @@ export const ko: Record<string, string> = {
   "Up to %d": "최대 %d개",
   "Lead: %@ - %@ | Head: %@ - %@ - %@": "리드: %@ - %@ | 서브에이전트: %@ - %@ - %@",
   "Any %@ model": "모든 %@ 모델",
+  "Default: %@": "기본값: %@",
+  "No preset": "프리셋 없음",
   "%@ + itself": "%@ + 동일 모델",
   "%@'s default": "%@ 기본값",
   "%@ is not set up, heads stay on %@": "%@ 설정이 완료되지 않아 서브에이전트는 계속 %@ 모델을 사용합니다",
