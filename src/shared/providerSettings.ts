@@ -51,10 +51,11 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
   else if (state === "unconfigured") status = "notInstalled";
   else status = "ready";
   const version = runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined;
+  const fixture = runtime?.state === "fixture" || setup?.effectiveSource === "fixture";
   return {
     id: "codex",
-    name: "Codex",
-    route: "Codex CLI",
+    name: fixture ? "Codex (offline fixture)" : "Codex",
+    route: fixture ? "Offline Codex protocol fixture — deterministic, no real CLI or model" : "Codex CLI",
     group: "agentCLI",
     status,
     reason,

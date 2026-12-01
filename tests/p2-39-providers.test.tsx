@@ -186,6 +186,22 @@ describe("P2-39 provider model", () => {
     expect(providerEntries(appInfo(), setup({ savedInvalidReason: "missing" }))[0]!.status).toBe("attention");
   });
 
+  it("labels the Codex offline fixture instead of presenting it as a real CLI", () => {
+    const fixture = providerEntries(
+      appInfo({ mode: "codex", providerId: "codex" }),
+      setup({
+        effectiveSource: "fixture",
+        runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
+      }),
+    )[0]!;
+    expect(fixture).toMatchObject({
+      id: "codex",
+      name: "Codex (offline fixture)",
+      route: "Offline Codex protocol fixture — deterministic, no real CLI or model",
+      status: "ready",
+    });
+  });
+
   it("lists the launch's offline provider in its own group and filters hidden ids", () => {
     const entries = providerEntries(appInfo(), null);
     expect(entries.map((e) => e.id)).toEqual(["codex", "mock"]);
@@ -221,7 +237,7 @@ describe("P2-39 Settings > Providers view", () => {
     expect(html).toContain("Automatic update checks are off.");
     expect(html).not.toContain("provider-executable");
     expect(html).not.toContain("provider-rail-card");
-    expect(html).toContain("Default account · 1,200 tokens today");
+    expect(html).not.toContain("1,200 tokens today");
   });
 
   it("omits update-check fallback copy from a not-installed provider card", () => {
@@ -244,7 +260,7 @@ describe("P2-39 Settings > Providers view", () => {
     for (const s of ["启用的服务商", "选择要启用的服务商", "选择服务商", "全部服务商", "检查更新", "显示可执行文件路径", "账号", "未安装", "已就绪"]) {
       expect(html).toContain(s);
     }
-    expect(translate("zh-Hans", "%@ tokens today", ["5"])).toBe("今日 5 个 token");
+    expect(translate("zh-Hans", "Codex (offline fixture)")).toBe("Codex（离线夹具）");
   });
 
   it("opens provider choosing inside its card and saves visibility", async () => {
@@ -268,6 +284,21 @@ describe("P2-39 Settings > Providers view", () => {
     await act(async () => root.unmount());
   });
 
+  it("keeps rapid provider visibility toggles ordered from the latest click", async () => {
+    const calls: Calls = [];
+    const doc = installDom(calls);
+    const { container, root } = await mount(doc, section("en", defaultSettings()));
+    await fire(buttons(container, (b) => b.textContent === "Choose providers")[0]!, "onClick");
+    const tile = buttons(container, (b) => b.getAttribute("data-provider-id") === "codex")[0]!;
+    await fire(tile, "onClick");
+    await fire(tile, "onClick");
+    expect(calls).toEqual([
+      { channel: "settings:set", payload: { hiddenProviders: ["codex"] } },
+      { channel: "settings:set", payload: { hiddenProviders: [] } },
+    ]);
+    await act(async () => root.unmount());
+  });
+
   it("floats the rail out on hover, selects one provider and collapses on leave", async () => {
     const doc = installDom([]);
     const { container, root } = await mount(doc, section("en", defaultSettings()));
@@ -286,6 +317,22 @@ describe("P2-39 Settings > Providers view", () => {
     await fire(wrap, "onMouseLeave");
     await act(async () => new Promise((r) => setTimeout(r, 160)));
     expect(container.toString()).not.toContain("provider-rail-card");
+    await act(async () => root.unmount());
+  });
+
+  it("moves focus to the collapsed rail after choosing from the flyout", async () => {
+    const doc = installDom([]);
+    const { container, root } = await mount(doc, section("en", defaultSettings()));
+    const wrap = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail")!;
+    await fire(wrap, "onMouseEnter");
+    const card = Array.from(wrap.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail-card")!;
+    const fullMock = buttons(card, (b) => b.getAttribute("data-provider-id") === "mock")[0]!;
+    (fullMock as unknown as { focus: () => void }).focus();
+    await fire(fullMock, "onClick");
+    await act(async () => new Promise((r) => setTimeout(r, 10)));
+    const nav = Array.from(wrap.getElementsByTagName("nav"))[0]!;
+    const collapsedMock = buttons(nav, (b) => b.getAttribute("data-provider-id") === "mock")[0]!;
+    expect((doc as unknown as { activeElement?: Element | null }).activeElement).toBe(collapsedMock);
     await act(async () => root.unmount());
   });
 

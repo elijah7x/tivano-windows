@@ -11,7 +11,6 @@ import {
   PROVIDER_GROUP_TITLE,
   PROVIDER_STATUS_TITLE,
   groupProviders,
-  localDayKey,
   providerEntries,
   toggleHiddenProvider,
   visibleProviders,
@@ -105,7 +104,6 @@ export function ProviderAccountsRow(props: {
 function ProviderCard(props: {
   entry: ProviderEntry;
   settings: Settings;
-  usage?: string | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { entry, settings } = props;
@@ -140,7 +138,7 @@ function ProviderCard(props: {
           </div>
         </div>
       )}
-      <ProviderAccountsRow accounts={entry.accounts} usage={entry.launched ? props.usage : undefined} />
+      <ProviderAccountsRow accounts={entry.accounts} />
     </div>
   );
 }
@@ -155,6 +153,7 @@ function ProviderRail(props: {
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const cancel = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -196,9 +195,27 @@ function ProviderRail(props: {
     card.scrollTop = Math.min(maxTop, Math.max(0, card.scrollTop + event.deltaY * unit));
   };
   const pick = (id: string | null) => {
+    let hadFocus = false;
+    if (typeof document !== "undefined") {
+      for (let node: Node | null = document.activeElement; node; node = node.parentNode) {
+        if (node === wrapRef.current) {
+          hadFocus = true;
+          break;
+        }
+      }
+    }
     cancel();
     setOpen(false);
     props.onSelect(id);
+    if (hadFocus) {
+      const focusId = id ?? "all";
+      setTimeout(() => {
+        const target = Array.from(wrapRef.current?.getElementsByTagName("button") ?? []).find(
+          (b) => b.getAttribute("data-provider-id") === focusId,
+        ) as HTMLElement | undefined;
+        target?.focus({ preventScroll: true });
+      }, 0);
+    }
   };
   const row = (id: string | null, label: string, icon: string, status?: ProviderListStatus, full = false) => (
     <button
@@ -218,6 +235,7 @@ function ProviderRail(props: {
   );
   return (
     <div
+      ref={wrapRef}
       className={`prov-rail-wrap${open ? " open" : ""}`}
       data-testid="provider-rail"
       onMouseEnter={show}
@@ -258,11 +276,13 @@ export function ProvidersSection(props: {
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const rootRef = useRef<HTMLElement>(null);
+  const hiddenRef = useRef(settings.hiddenProviders);
+  useEffect(() => {
+    hiddenRef.current = settings.hiddenProviders;
+  }, [settings.hiddenProviders]);
   const all = providerEntries(props.info, props.codex);
   const visible = visibleProviders(all, settings.hiddenProviders);
   const current = visible.find((e) => e.id === selected) ?? null;
-  const today = props.tokenActivity[localDayKey(props.now ?? new Date())] ?? 0;
-  const usage = today > 0 ? t("%@ tokens today", today.toLocaleString()) : undefined;
   const select = (id: string | null) => {
     setSelected(id);
     let node: Element | null = rootRef.current;
@@ -301,11 +321,11 @@ export function ProvidersSection(props: {
                         aria-checked={on}
                         data-provider-id={e.id}
                         className={`choice${on ? " active" : ""}`}
-                        onClick={() =>
-                          tryCall("settings:set", {
-                            hiddenProviders: toggleHiddenProvider(settings.hiddenProviders, e.id),
-                          })
-                        }
+                        onClick={() => {
+                          const hiddenProviders = toggleHiddenProvider(hiddenRef.current, e.id);
+                          hiddenRef.current = hiddenProviders;
+                          tryCall("settings:set", { hiddenProviders });
+                        }}
                       >
                         {t(e.name)} · {t(on ? "Active" : "Hidden")}
                       </button>
@@ -338,7 +358,7 @@ export function ProvidersSection(props: {
           <ProviderRail entries={visible} selected={current?.id ?? null} onSelect={select} />
           <div className="prov-detail">
             {(current ? [current] : visible).map((e) => (
-              <ProviderCard key={e.id} entry={e} settings={settings} usage={usage} />
+              <ProviderCard key={e.id} entry={e} settings={settings} />
             ))}
           </div>
         </div>
