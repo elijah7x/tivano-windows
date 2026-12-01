@@ -1,9 +1,9 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-29.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Whole-thread changes capsule & popover (frozen ThreadChangesCapsule +
 // DiffInspector): sits in the lean top bar as +/− numbers and opens the
-// changes panel right below them on click or Cmd/Ctrl+D, instead of over
-// the composer.
+// changes panel right below them on click or Cmd/Ctrl+D. The same embedded
+// file list is reused inside the Toolbox Changes · Git tab.
 
 import { useEffect, useRef, useState } from "react";
 import type { CheckpointDiffView } from "../../shared/types";
@@ -27,23 +27,11 @@ type DiffState =
   | { kind: "error"; message: string }
   | { kind: "ready"; view: CheckpointDiffView };
 
-export function ThreadChangesTab(props: {
-  threadId: string;
-  toggleSeq?: number | undefined;
-}): React.JSX.Element | null {
-  const t = useT();
+function useCheckpointSummary(threadId: string): Summary | null {
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [open, setOpen] = useState(false);
-  const [diffs, setDiffs] = useState<Record<string, DiffState>>({});
   const gen = useRef(0);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const lastToggleSeq = useRef(props.toggleSeq ?? 0);
-  const { threadId } = props;
-
   useEffect(() => {
     setSummary(null);
-    setOpen(false);
-    setDiffs({});
     const g = ++gen.current;
     const refetch = () => {
       const mine = g;
@@ -58,34 +46,24 @@ export function ThreadChangesTab(props: {
       if (e.type === "checkpoints-changed" && e.threadId === threadId) refetch();
     });
   }, [threadId]);
+  return summary;
+}
+
+/** Embedded checkpoint-diff list. It owns only diff expansion state, so the
+ *  top-bar popover and the fixed Toolbox panel can share one implementation. */
+export function ThreadChangesFiles(props: {
+  threadId: string;
+  summary: Summary | null;
+}): React.JSX.Element {
+  const t = useT();
+  const [diffs, setDiffs] = useState<Record<string, DiffState>>({});
+  const gen = useRef(0);
+  const { threadId, summary } = props;
 
   useEffect(() => {
-    const seq = props.toggleSeq ?? 0;
-    if (seq !== lastToggleSeq.current) {
-      lastToggleSeq.current = seq;
-      setOpen((o) => !o);
-    }
-  }, [props.toggleSeq]);
-
-  // Outside-click and Escape close the popover, same as the other chat popovers.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  const hasFiles = !!summary && summary.files.length > 0;
-  if (!hasFiles && !open) return null;
+    setDiffs({});
+    gen.current++;
+  }, [threadId]);
 
   const toggleDiff = (path: string): void => {
     if (diffs[path]) {
@@ -156,12 +134,106 @@ export function ThreadChangesTab(props: {
     );
   };
 
+  if (!summary || summary.files.length === 0) {
+    return (
+      <div className="tc-empty">
+        <div className="tc-empty-title">{t("No changes yet")}</div>
+        <div className="tc-empty-detail">
+          {t("Files the agent changes appear here after each turn.")}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <ul className="tc-files">
+      {summary.files.map((f) => (
+        <li key={f.path} className="tc-file">
+          <button
+            type="button"
+            className="tc-file-row"
+            aria-expanded={!!diffs[f.path]}
+            onClick={() => toggleDiff(f.path)}
+          >
+            <code className="ckpt-path">{f.path}</code>
+            {f.reason ? (
+              <span className="tc-bin">
+                {t("diff n/a")}: {f.reason}
+              </span>
+            ) : f.binary ? (
+              <span className="tc-bin">{t("binary")}</span>
+            ) : (
+              <>
+                <span className="tc-add">+{f.additions}</span>
+                <span className="tc-del">−{f.deletions}</span>
+              </>
+            )}
+          </button>
+          {diffs[f.path] && <div className="ckpt-diff-wrap">{diffBody(diffs[f.path]!)}</div>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Toolbox-embedded checkpoint list (the Changes half of Changes · Git). */
+export function ThreadChangesEmbedded(props: { threadId: string }): React.JSX.Element {
+  const summary = useCheckpointSummary(props.threadId);
+  return <ThreadChangesFiles threadId={props.threadId} summary={summary} />;
+}
+
+export function ThreadChangesTab(props: {
+  threadId: string;
+  toggleSeq?: number | undefined;
+  /** Whether this chat has a project folder whose working-tree state can be
+   *  shown. Keeps an honest entry point visible before the first checkpoint. */
+  hasGit?: boolean | undefined;
+}): React.JSX.Element | null {
+  const t = useT();
+  const summary = useCheckpointSummary(props.threadId);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lastToggleSeq = useRef(props.toggleSeq ?? 0);
+  const { threadId } = props;
+
+  useEffect(() => {
+    setOpen(false);
+  }, [threadId]);
+
+  useEffect(() => {
+    const seq = props.toggleSeq ?? 0;
+    if (seq !== lastToggleSeq.current) {
+      lastToggleSeq.current = seq;
+      setOpen((o) => !o);
+    }
+  }, [props.toggleSeq]);
+
+  // Outside-click and Escape close the popover, same as the other chat popovers.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const hasFiles = !!summary && summary.files.length > 0;
+  const showEntry = hasFiles || props.hasGit === true;
+  if (!showEntry && !open) return null;
+
   const fileCountLabel = summary
     ? summary.files.length === 1
       ? t("1 file")
       : t("%@ files", String(summary.files.length))
     : null;
-  const buttonAria = summary
+  const buttonAria = summary && hasFiles
     ? summary.files.length === 1
       ? t(
           "1 file changed, %@ lines added, %@ lines removed",
@@ -178,7 +250,7 @@ export function ThreadChangesTab(props: {
 
   return (
     <div className="thread-changes in-topbar" ref={rootRef}>
-      {hasFiles && summary && (
+      {showEntry && (
         <button
           type="button"
           className={`thread-changes-tab${open ? " active" : ""}`}
@@ -187,8 +259,14 @@ export function ThreadChangesTab(props: {
           title={t("Show this thread's changes")}
           onClick={() => setOpen((o) => !o)}
         >
-          <span className="tc-add">+{summary.additions}</span>
-          <span className="tc-del">−{summary.deletions}</span>
+          {hasFiles && summary ? (
+            <>
+              <span className="tc-add">+{summary.additions}</span>
+              <span className="tc-del">−{summary.deletions}</span>
+            </>
+          ) : (
+            <span className="tc-count">0</span>
+          )}
         </button>
       )}
       {open && (
@@ -217,42 +295,7 @@ export function ThreadChangesTab(props: {
               ×
             </button>
           </div>
-          {!hasFiles || !summary ? (
-            <div className="tc-empty">
-              <div className="tc-empty-title">{t("No changes yet")}</div>
-              <div className="tc-empty-detail">
-                {t("Files the agent changes appear here after each turn.")}
-              </div>
-            </div>
-          ) : (
-            <ul className="tc-files">
-              {summary.files.map((f) => (
-                <li key={f.path} className="tc-file">
-                  <button
-                    type="button"
-                    className="tc-file-row"
-                    aria-expanded={!!diffs[f.path]}
-                    onClick={() => toggleDiff(f.path)}
-                  >
-                    <code className="ckpt-path">{f.path}</code>
-                    {f.reason ? (
-                      <span className="tc-bin">
-                        {t("diff n/a")}: {f.reason}
-                      </span>
-                    ) : f.binary ? (
-                      <span className="tc-bin">{t("binary")}</span>
-                    ) : (
-                      <>
-                        <span className="tc-add">+{f.additions}</span>
-                        <span className="tc-del">−{f.deletions}</span>
-                      </>
-                    )}
-                  </button>
-                  {diffs[f.path] && <div className="ckpt-diff-wrap">{diffBody(diffs[f.path]!)}</div>}
-                </li>
-              ))}
-            </ul>
-          )}
+          <ThreadChangesFiles threadId={threadId} summary={summary} />
         </div>
       )}
     </div>

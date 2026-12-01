@@ -12,6 +12,8 @@ import { ARTIFACT_KINDS, type ArtifactKind, type ThreadArtifactItem } from "../.
 import { api, callApi, clientStore } from "../client";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
+import { ToolboxChanges } from "./ToolboxChanges";
+import { ThreadChangesEmbedded } from "./ThreadChangesTab";
 
 type T = (k: string, ...vars: string[]) => string;
 
@@ -148,10 +150,21 @@ export function ToolboxPanel(props: {
   /** Changes whenever the timeline grows or a turn settles. */
   refreshKey: string;
   readOnly?: boolean;
+  /** P1-42: present for project-folder chats; omitted only where there is
+   *  no execution directory to run Git in. */
+  git?:
+    | {
+        projectId: string;
+        readOnly: boolean;
+        running: boolean;
+        worktree: boolean;
+      }
+    | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { threadId } = props;
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"outputs" | "changes">("outputs");
   const [state, setState] = useState<ToolboxState>({ kind: "loading" });
   const [filter, setFilter] = useState<ArtifactKind | null>(null);
   const [actionError, setActionError] = useState<string | undefined>();
@@ -165,6 +178,7 @@ export function ToolboxPanel(props: {
 
   useEffect(() => {
     setOpen(false);
+    setTab("outputs");
     setFilter(null);
     setState({ kind: "loading" });
   }, [threadId]);
@@ -236,7 +250,26 @@ export function ToolboxPanel(props: {
       {open && (
         <div className="toolbox-pop" role="dialog" aria-label={t("Toolbox")}>
           <div className="toolbox-head">
-            <span className="toolbox-tab">{t("Outputs")}</span>
+            <div className="toolbox-tabs" role="tablist" aria-label={t("Toolbox")}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "outputs"}
+                className={`toolbox-tab${tab === "outputs" ? " on" : ""}`}
+                onClick={() => setTab("outputs")}
+              >
+                {t("Outputs")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "changes"}
+                className={`toolbox-tab${tab === "changes" ? " on" : ""}`}
+                onClick={() => setTab("changes")}
+              >
+                {t("Changes · Git")}
+              </button>
+            </div>
             <button
               type="button"
               className="head-action"
@@ -247,20 +280,39 @@ export function ToolboxPanel(props: {
               ×
             </button>
           </div>
-          <ToolboxOutputs
-            t={t}
-            state={state}
-            filter={filter}
-            revealLabel={revealLabel}
-            actionError={actionError}
-            onFilter={setFilter}
-            onOpen={(item) => act("artifacts:open", item)}
-            onReveal={(item) => act("artifacts:reveal", item)}
-            onReference={(item) => {
-              if (item.mentionPath === undefined) return;
-              clientStore.setDraft(threadId, appendMention(clientStore.draft(threadId), item.mentionPath));
-            }}
-          />
+          {tab === "outputs" ? (
+            <ToolboxOutputs
+              t={t}
+              state={state}
+              filter={filter}
+              revealLabel={revealLabel}
+              actionError={actionError}
+              onFilter={setFilter}
+              onOpen={(item) => act("artifacts:open", item)}
+              onReveal={(item) => act("artifacts:reveal", item)}
+              onReference={(item) => {
+                if (item.mentionPath === undefined) return;
+                clientStore.setDraft(threadId, appendMention(clientStore.draft(threadId), item.mentionPath));
+              }}
+            />
+          ) : (
+            <div className="toolbox-changes-view">
+              <div className="toolbox-thread-changes">
+                <ThreadChangesEmbedded threadId={threadId} />
+              </div>
+              {props.git ? (
+                <ToolboxChanges
+                  projectId={props.git.projectId}
+                  readOnly={props.git.readOnly}
+                  running={props.git.running}
+                  worktree={props.git.worktree}
+                  refreshKey={props.refreshKey}
+                />
+              ) : (
+                <div className="toolbox-git toolbox-git-missing">{t("Git is not available for this project")}</div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
