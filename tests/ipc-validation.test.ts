@@ -329,11 +329,20 @@ describe("IPC request validators", () => {
     ).toThrow(ValidationError);
   });
 
-  it("rejects non-http(s) external links at the schema edge", () => {
-    // The schema checks shape only; scheme enforcement happens in the handler.
-    // Both layers are exercised here for the dangerous schemes.
+  it("accepts a links:open-external url with optional UUID threadId only", () => {
+    // The schema checks shape only; scheme/path enforcement happens in
+    // the handler. P2-31 adds the owning chat id as an optional UUID.
     const ok = requestValidators["links:open-external"]({ url: "https://example.com" });
     expect(ok.url).toBe("https://example.com");
+    expect(ok.threadId).toBeUndefined();
+    const withThread = requestValidators["links:open-external"]({
+      url: "out/report.pdf",
+      threadId: uuid,
+    });
+    expect(withThread.threadId).toBe(uuid);
+    expect(() =>
+      requestValidators["links:open-external"]({ url: "out/report.pdf", threadId: "../bad" }),
+    ).toThrow(ValidationError);
   });
 });
 
