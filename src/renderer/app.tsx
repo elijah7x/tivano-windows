@@ -3,7 +3,7 @@
 // Shell: hydrates the snapshot, subscribes to the event channel, applies
 // theme + language, and delegates link clicks to the http/https gate.
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import { api, clientStore, tryCall } from "./client";
 import { setModalCovered } from "./appActivity";
 import type { RemoteMcpApprovalRequest, RemoteMcpStatus, Snapshot } from "../shared/types";
@@ -29,6 +29,7 @@ import { fontSizeOffsets, resolveFontSizes, TYPE_DEFAULT } from "../shared/typeS
 import { wallpaperBlurPx, wallpaperOpacity } from "../shared/wallpaper";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { GitPanel } from "./components/GitPanel";
+import { INITIAL_PLACEMENT, placementReducer } from "./terminalPlacement";
 import { WeatherWindowLayer } from "./components/Skylight";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 
@@ -173,7 +174,10 @@ export function App(): React.JSX.Element {
   const openSettings = (page: SettingsPageId = "appearance") => setSettingsPage(page);
   /** One dock slot shared by the terminal and Git panels — hiding the
    *  terminal never stops its sessions (they live in the registry pool). */
-  const [dock, setDock] = useState<"terminal" | "git" | null>(null);
+  const [placement, place] = useReducer(placementReducer, INITIAL_PLACEMENT);
+  const dock = placement.dock;
+  const toggleDock = (name: "terminal" | "git") =>
+    place({ type: name === "terminal" ? "toggleTerminal" : "toggleGit" });
   const [changesToggleSeq, setChangesToggleSeq] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   /** F27: sidebar visibility is a window-level toggle (frozen
@@ -271,7 +275,7 @@ export function App(): React.JSX.Element {
           setSidebarCollapsed((v) => !v);
           return;
         case "toggleTerminal":
-          setDock((d) => (d === "terminal" ? null : "terminal"));
+          place({ type: "toggleTerminal" });
           return;
         case "toggleChanges":
           if (sel) setChangesToggleSeq((n) => n + 1);
@@ -663,7 +667,9 @@ export function App(): React.JSX.Element {
             readOnly={!!snapshot.readOnly}
             projects={snapshot.projects}
             dock={dock}
-            onToggleDock={(name) => setDock((cur) => (cur === name ? null : name))}
+            onToggleDock={toggleDock}
+            placement={placement}
+            onPlacement={place}
             changesToggleSeq={changesToggleSeq}
             sidebarCollapsed={sidebarLive === 0}
             onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
@@ -691,7 +697,8 @@ export function App(): React.JSX.Element {
               thread={selected}
               readOnly={!!snapshot.readOnly}
               height={snapshot.settings.terminalHeight ?? 260}
-              onHide={() => setDock(null)}
+              onHide={() => place({ type: "hideDocked" })}
+              onMoveToToolbox={() => place({ type: "moveToToolbox" })}
             />
           )}
           {dock === "git" && selected && (
@@ -714,7 +721,7 @@ export function App(): React.JSX.Element {
             snapshot={snapshot}
             selectedThreadId={snapshot.selectedThreadId}
             onClose={() => setPaletteOpen(false)}
-            onToggleDock={(name) => setDock((cur) => (cur === name ? null : name))}
+            onToggleDock={toggleDock}
             onToggleChanges={() => setChangesToggleSeq((n) => n + 1)}
             onOpenSettings={() => {
               setPaletteOpen(false);
