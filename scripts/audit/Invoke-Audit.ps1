@@ -7,7 +7,7 @@ param(
   [string]$ConfigPath = 'C:\tivano\audit\config.json',
   [int]$PrNumber = 0,
   [int]$SinglePr = 0,
-  [int]$MaxParallel = 2,
+  [int]$MaxParallel = 1,
   [string]$BaseMainSha = '',
   [switch]$DryRun
 )
