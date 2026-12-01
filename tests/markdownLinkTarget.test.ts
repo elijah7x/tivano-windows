@@ -193,6 +193,30 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
     });
   });
 
+  it("ignores query and fragment suffixes on local file references", () => {
+    const pdf = abs("out\\report.pdf");
+    expect(resolve("out/report.pdf#page=2", BASE, statWith([pdf]))).toEqual({
+      kind: "file",
+      path: pdf,
+    });
+    expect(resolve("out/report.pdf?download=1", BASE, statWith([pdf]))).toEqual({
+      kind: "file",
+      path: pdf,
+    });
+    const foo = abs("Foo.ts");
+    expect(resolve("Foo.ts:12#L3", BASE, statWith([foo]))).toEqual({
+      kind: "file",
+      path: foo,
+      openMode: "reveal",
+    });
+    // Percent-encoding still names a literal # in the filename.
+    const hash = abs("a#b.txt");
+    expect(resolve("a%23b.txt", BASE, statWith([hash]))).toEqual({
+      kind: "file",
+      path: hash,
+    });
+  });
+
   it("refuses ambiguous drive-relative input", () => {
     const stat = vi.fn(statWith([abs("C:notes.txt")]));
     expect(resolve("C:notes.txt", BASE, stat)).toEqual({ kind: "missing" });

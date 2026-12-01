@@ -90,7 +90,7 @@ export function resolveMarkdownLinkTarget(
       // authority check keeps `https://h/x` from ever reading as a path.
       if (url.host === "") {
         const local = resolveLocalPath(
-          decodePathEscapes(raw),
+          decodePathEscapes(stripReferenceSuffix(raw)),
           base,
           stat,
           paths,
@@ -100,7 +100,20 @@ export function resolveMarkdownLinkTarget(
       return { kind: "web", url: raw };
     }
   }
-  return resolveLocalPath(decodePathEscapes(raw), base, stat, paths);
+  return resolveLocalPath(decodePathEscapes(stripReferenceSuffix(raw)), base, stat, paths);
+}
+
+/** A markdown href is a URI reference: an unencoded `#` or `?` starts
+ *  the fragment/query rather than a filename character. Strip that
+ *  suffix before local resolution so `out/report.pdf#page=2` and
+ *  `Foo.ts:12#L3` still name their files; encode a literal `#` as `%23`.
+ *  The `?` in a local device prefix (`\\?\C:\x`) is part of the path. */
+function stripReferenceSuffix(raw: string): string {
+  const device = /^(?:\\\\\?\\|\/\/\?\/)/.test(raw) ? 4 : 0;
+  const query = raw.indexOf("?", device);
+  const fragment = raw.indexOf("#", device);
+  const end = [query, fragment].filter((n) => n >= 0).sort((a, b) => a - b)[0];
+  return end === undefined ? raw : raw.slice(0, end);
 }
 
 /** The renderer forbids literal whitespace in link targets, so a local
