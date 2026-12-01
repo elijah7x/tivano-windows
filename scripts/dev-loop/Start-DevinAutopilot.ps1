@@ -34,6 +34,7 @@ param(
   [ValidateRange(15, 480)][int]$CliMaxRunMinutes = 150,
   [string]$CliMissionPath = '',
   [int]$CloudWeeklyCap = 4,
+  [ValidateRange(0, 100)][int]$CloudMaxOpenPrs = 6,
   [ValidateRange(15, 720)][int]$CloudMaxRunMinutes = 240,
   [string]$CloudMissionPath = ''
 )
@@ -4700,40 +4701,45 @@ function Complete-CloudRun {
             return $false
           }
         }
-        $devinCloudPrCount = 0
-        $checkedCloudIssues = @{}
-        foreach ($openPr in $openPrItems) {
-          $openPrNum = 0
-          try { $openPrNum = [int](Get-JsonProp $openPr 'number') } catch { $openPrNum = 0 }
-          $openHead = [string](Get-JsonProp $openPr 'headRefName')
-          if ($prNumber -gt 0 -and $openPrNum -eq $prNumber) { continue }
-          if ($openHead.Equals($branch, [StringComparison]::OrdinalIgnoreCase)) { continue }
-          $cloudMatch = [regex]::Match($openHead, '^nyx/([0-9]+)-cloud-')
-          if (-not $cloudMatch.Success) { continue }
-          $otherIssueNum = [int]$cloudMatch.Groups[1].Value
-          if (-not $checkedCloudIssues.ContainsKey($otherIssueNum)) {
-            $otherIssRes = Invoke-Gh ('issue view ' + $otherIssueNum + ' -R ' + $Repo + ' --json labels')
-            if ($otherIssRes.exitCode -ne 0 -or [string]::IsNullOrWhiteSpace([string]$otherIssRes.text)) {
-              Write-Log ('cloud lane: failed to check labels on issue #' + $otherIssueNum + ' for handoff routing (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $otherIssRes) 160))
-              return $false
-            }
-            try {
-              $otherIssObj = $otherIssRes.text | ConvertFrom-Json
-              $otherLabels = @(Get-LabelNames (Get-JsonProp $otherIssObj 'labels'))
-              $checkedCloudIssues[$otherIssueNum] = ($otherLabels -contains 'lane-devin')
-            } catch {
-              Write-Log ('cloud lane: could not parse labels JSON for issue #' + $otherIssueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine $_.Exception.Message 160))
-              return $false
-            }
-          }
-          if ($checkedCloudIssues[$otherIssueNum]) {
-            $devinCloudPrCount++
-          }
-        }
-        if ($devinCloudPrCount -eq 0) {
+        $hydrogenStopped = Test-Path -LiteralPath (Join-Path (Join-Path $script:WorkRoot 'hydrogen') 'STOP') -PathType Leaf
+        if ($hydrogenStopped) {
           $handoffLabel = 'lane-devin'
         } else {
-          $handoffLabel = 'lane-hydrogen'
+          $devinCloudPrCount = 0
+          $checkedCloudIssues = @{}
+          foreach ($openPr in $openPrItems) {
+            $openPrNum = 0
+            try { $openPrNum = [int](Get-JsonProp $openPr 'number') } catch { $openPrNum = 0 }
+            $openHead = [string](Get-JsonProp $openPr 'headRefName')
+            if ($prNumber -gt 0 -and $openPrNum -eq $prNumber) { continue }
+            if ($openHead.Equals($branch, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $cloudMatch = [regex]::Match($openHead, '^nyx/([0-9]+)-cloud-')
+            if (-not $cloudMatch.Success) { continue }
+            $otherIssueNum = [int]$cloudMatch.Groups[1].Value
+            if (-not $checkedCloudIssues.ContainsKey($otherIssueNum)) {
+              $otherIssRes = Invoke-Gh ('issue view ' + $otherIssueNum + ' -R ' + $Repo + ' --json labels')
+              if ($otherIssRes.exitCode -ne 0 -or [string]::IsNullOrWhiteSpace([string]$otherIssRes.text)) {
+                Write-Log ('cloud lane: failed to check labels on issue #' + $otherIssueNum + ' for handoff routing (handoff retried next tick): ' + (ConvertTo-SingleLine (Get-ErrorSummary $otherIssRes) 160))
+                return $false
+              }
+              try {
+                $otherIssObj = $otherIssRes.text | ConvertFrom-Json
+                $otherLabels = @(Get-LabelNames (Get-JsonProp $otherIssObj 'labels'))
+                $checkedCloudIssues[$otherIssueNum] = ($otherLabels -contains 'lane-devin')
+              } catch {
+                Write-Log ('cloud lane: could not parse labels JSON for issue #' + $otherIssueNum + ' (handoff retried next tick): ' + (ConvertTo-SingleLine $_.Exception.Message 160))
+                return $false
+              }
+            }
+            if ($checkedCloudIssues[$otherIssueNum]) {
+              $devinCloudPrCount++
+            }
+          }
+          if ($devinCloudPrCount -eq 0) {
+            $handoffLabel = 'lane-devin'
+          } else {
+            $handoffLabel = 'lane-hydrogen'
+          }
         }
       }
       if ($handoffLabel -eq 'lane-hydrogen') {
@@ -4998,7 +5004,8 @@ function Invoke-CloudTick {
     if ($headRef -like 'nyx/parity-sync-*') { continue }
     $null = $backlogCandidates.Add($pr)
   }
-  if ($backlogCandidates.Count -gt 0) {
+  $deferAtCount = if ($CloudMaxOpenPrs -le 0) { 1 } else { $CloudMaxOpenPrs }
+  if ($backlogCandidates.Count -ge $deferAtCount) {
     $eligibleIssueNums = New-Object 'Collections.Generic.HashSet[int]'
     $eligRes = Invoke-Gh ('issue list -R ' + $Repo + ' --state open --label ' + (Quote-Argument $Label) + ' --limit 200 --json number,labels')
     if ($eligRes.exitCode -ne 0) {
@@ -5034,8 +5041,8 @@ function Invoke-CloudTick {
       $prNumStr = [string](Get-JsonProp $pr 'number')
       $null = $activeBacklog.Add('#' + $prNumStr)
     }
-    if ($activeBacklog.Count -gt 0) {
-      Write-Log ('cloud lane: launch deferred while open nyx/ PR backlog is being drained (' + $activeBacklog.Count + ' open PR(s): ' + (($activeBacklog.ToArray() | Select-Object -First 10) -join ', ') + ')')
+    if ($activeBacklog.Count -ge $deferAtCount) {
+      Write-Log ('cloud lane: launch deferred while open nyx/ PR count (' + $activeBacklog.Count + ') >= limit (' + $deferAtCount + '): ' + (($activeBacklog.ToArray() | Select-Object -First 10) -join ', '))
       return
     }
   }
@@ -5557,7 +5564,7 @@ function Invoke-RegisterTask {
     if (-not [string]::IsNullOrWhiteSpace($CliMissionPath)) { $watchArgs += @('-CliMissionPath', (Quote-Argument $CliMissionPath)) }
   }
   if (-not [string]::IsNullOrWhiteSpace($DevinCliPath)) { $watchArgs += @('-DevinCliPath', (Quote-Argument $DevinCliPath)) }
-  $watchArgs += @('-CloudWeeklyCap', [string]$CloudWeeklyCap, '-CloudMaxRunMinutes', [string]$CloudMaxRunMinutes)
+  $watchArgs += @('-CloudWeeklyCap', [string]$CloudWeeklyCap, '-CloudMaxOpenPrs', [string]$CloudMaxOpenPrs, '-CloudMaxRunMinutes', [string]$CloudMaxRunMinutes)
   if (-not [string]::IsNullOrWhiteSpace($CloudMissionPath)) { $watchArgs += @('-CloudMissionPath', (Quote-Argument $CloudMissionPath)) }
   Initialize-TaskFolder
   $action = New-ScheduledTaskAction -Execute $script:PowerShellExe -WorkingDirectory $script:WorkRoot -Argument ($watchArgs -join ' ')

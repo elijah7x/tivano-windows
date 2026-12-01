@@ -42,9 +42,9 @@ An optional second implementer lane powered by **Gemini 4 Hydrogen** via the Ant
 
 An optional Devin Cloud lane driven by `Start-DevinAutopilot.ps1` runs selected issues off-box and hands the resulting branch to the local lane for Windows finishing and gating:
 
-- **Deferred while PR backlog remains:** new cloud runs are deferred while actionable open `nyx/` PRs remain so SWE2 drains the PR backlog before adding new PRs.
+- **Steady-state open-PR WIP cap:** `-CloudMaxOpenPrs` defaults to `6` (`0` requires zero open eligible `nyx/` PRs); new cloud runs launch while active open eligible `nyx/` PRs are below the cap and defer once the count reaches the limit.
 - **Weekly cap and selection:** `-CloudWeeklyCap` defaults to `4` runs per week (`0` disables the cloud lane). Issues are chosen by the owner or the lead with label `lane-cloud`; local lanes skip claiming `lane-cloud` issues until handoff.
-- **Branch-only push and watchdog handoff:** while a cloud run works on issue `<n>`, it holds `C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock` with `laneId` `cloud` and pushes only branch `nyx/<n>-cloud-<slug>`. The watchdog then opens the PR as the owner, leaves `lane-cloud` on the issue, and deletes the claim lock.
+- **Branch-only push and watchdog handoff:** while a cloud run works on issue `<n>`, it holds `C:\tivano\dev-loop\hydrogen\claims\issue-<n>.lock` with `laneId` `cloud` and pushes only branch `nyx/<n>-cloud-<slug>`. The watchdog then opens the PR as the owner, leaves `lane-cloud` on the issue, hands it off (`lane-devin` directly whenever `C:\tivano\dev-loop\hydrogen\STOP` exists), and deletes the claim lock.
 - **Local Windows finish:** SWE2 finishes open `nyx/<n>-cloud-*` PRs on Windows (whether labelled `lane-devin` or `lane-hydrogen`) as part of the unified PR backlog—completing the PR body if needed, running `Invoke-PrePrSelfCheck.ps1 -RunChecks`, fixing Windows failures, pushing to `headRefName`, and running `Invoke-AutopilotGate.ps1`.
 - **State files:** `<Root>\autopilot\cloud-state.json` and `<Root>\autopilot\cloud-runs\`.
 
