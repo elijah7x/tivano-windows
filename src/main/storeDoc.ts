@@ -674,6 +674,10 @@ const vSettings = vObject({
   // P1-25: frozen hidesOutdatedModels — optional so every pre-P1-25
   // store loads verbatim; absent = ON (the frozen default).
   hideOutdatedModels: vOptional(vBoolean),
+  // P2-39: Settings > Providers visibility + default-off card switches.
+  hiddenProviders: vOptional(vArray(vNonEmptyString(80), 40)),
+  checksCLIUpdates: vOptional(vBoolean),
+  showsProviderBinaryPaths: vOptional(vBoolean),
   // F18: optional so every pre-A54 store loads verbatim.
   mcpServers: vOptional(vArray(vMcpServer, 32)),
   // F26: wallpaper file is a library basename the install path minted;

@@ -45,6 +45,7 @@ import { RemoteMcpSection } from "./RemoteMcpSection";
 import { ForgeSection } from "./ForgeSection";
 import { WallpaperSection } from "./WallpaperSection";
 import { ModelListSettings } from "./ModelListSettings";
+import { ProvidersSection } from "./ProvidersSection";
 import { TextGenerationPicker } from "./TextGenerationPicker";
 import { ArchiveSection } from "./ArchiveSection";
 import { VersionSection } from "./WhatsNewViews";
@@ -666,6 +667,7 @@ export function SettingsModal(props: {
       case "models":
         return (
           <>
+            <ProvidersSection settings={settings} info={info} codex={codex} />
             <h3>{t("Codex CLI")}</h3>
             <div className="about codex-setup" aria-busy={busy !== null}>
               <div className="kv">

@@ -2379,6 +2379,30 @@ const zhHans: Record<string, string> = {
   // P2-42 (upstream catalog)
   "Last selection": "上一次选择",
   "The selected pairing is unavailable. New chats will use Last selection.": "所选模型搭配不可用，新对话将沿用“上一次选择”。",
+  // P2-39: Settings > Providers.
+  "Providers": "服务商",
+  "Active providers": "启用的服务商",
+  "Choose your providers": "选择要启用的服务商",
+  "Choose providers": "选择服务商",
+  "Click a provider to show or hide it. Your settings are kept.": "点击服务商即可显示或隐藏，原有配置会保留。",
+  "Show only the providers you use on this page.": "仅在此页面显示你使用的服务商。",
+  "Check installed CLIs for updates. Off by default; this build saves the choice but does not check on Windows yet.": "检查已安装 CLI 的更新。默认关闭；此版本仅保存该选项，尚未在 Windows 上检查。",
+  "Show executable paths": "显示可执行文件路径",
+  "Show each CLI's executable path in its card. Change the Codex program under Codex CLI below.": "在各服务商卡片中显示 CLI 的可执行文件路径。可在下方 Codex CLI 中更换 Codex 程序。",
+  "All providers": "全部服务商",
+  "Agent CLIs": "智能体 CLI",
+  "Offline providers": "离线服务商",
+  "Offline synthetic provider": "离线合成服务商",
+  "Synthetic stdio runtime": "合成 stdio 运行时",
+  "Accounts": "账号",
+  "Default account": "默认账号",
+  "In use": "使用中",
+  "Active": "已启用",
+  "Hidden": "已隐藏",
+  "No matching providers": "没有匹配的服务商",
+  "Status": "状态",
+  "Executable path": "可执行文件路径",
+  "Not set": "未设置",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -2390,7 +2414,7 @@ const dictionaries: Record<LanguageId, Record<string, string>> = {
   "zh-Hant": zhHant,
   ja,
   ko,
-  fr,
+  fr
 };
 
 export function translate(lang: LanguageId, key: string, vars?: string[]): string {
