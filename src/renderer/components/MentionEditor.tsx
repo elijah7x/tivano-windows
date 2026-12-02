@@ -255,14 +255,16 @@ export function serializeMentionSelection(root: HTMLElement): string | null {
 function buildChipSignature(
   segments: readonly MentionSegment[],
   labels: Record<string, FileMentionLabel>,
+  fileAria: string,
+  folderAria: string,
 ): string {
-  return segments
+  return `${fileAria};${folderAria};${segments
     .map((s) => {
       if (s.kind === "text") return "T";
       const lbl = labels[s.path];
       return `C:${s.path}|${s.isDirectory ? 1 : 0}|${lbl?.name ?? ""}|${lbl?.detail ?? ""}`;
     })
-    .join(";");
+    .join(";")}`;
 }
 
 export interface MentionEditorProps {
@@ -289,7 +291,12 @@ export function MentionEditor(props: MentionEditorProps): React.JSX.Element {
     .filter((s): s is Extract<MentionSegment, { kind: "chip" }> => s.kind === "chip")
     .map((s) => s.path);
   const labels = disambiguateMentionLabels(chipPaths);
-  const sig = buildChipSignature(props.segments, labels);
+  const sig = buildChipSignature(
+    props.segments,
+    labels,
+    t("File mention: %@", ""),
+    t("Folder mention: %@", ""),
+  );
 
   useLayoutEffect(() => {
     const el = props.editorRef.current;

@@ -477,7 +477,6 @@ export function Composer(props: {
 
   const send = () => {
     if (readOnly) return;
-    historyRef.current = EMPTY_MENTION_HISTORY;
     // F09: an armed edit always takes the resend path — queueing an
     // edited message behind the running turn would silently skip the
     // rewind; the engine refuses resend while busy with a clear error.
@@ -486,7 +485,6 @@ export function Composer(props: {
   };
   const queue = () => {
     if (readOnly) return;
-    historyRef.current = EMPTY_MENTION_HISTORY;
     void clientStore.queueDraft(thread.id);
   };
 
@@ -561,11 +559,22 @@ export function Composer(props: {
             if (!found) return;
             const entries = Object.entries(found);
             if (entries.length === 0) return;
+            const pastedStart = Math.max(0, res.caret - pasted.length);
+            const pastedEnd = res.caret;
+            const pastedResolved = new Map(entries);
+            const detected = mentionOccurrencesForResolved(res.text, pastedResolved).filter(
+              (o) => o.start < pastedEnd && o.end > pastedStart,
+            );
             const nextResolved = new Map(resolvedMentionsRef.current);
             for (const [k, v] of entries) nextResolved.set(k, v);
-            mentionOccurrencesRef.current = mentionOccurrencesForResolved(res.text, nextResolved);
+            mentionOccurrencesRef.current = [
+              ...mentionOccurrencesRef.current.filter(
+                (o) => !detected.some((d) => o.start < d.end && o.end > d.start),
+              ),
+              ...detected,
+            ].sort((a, b) => a.start - b.start);
             replaceResolvedMentions(nextResolved);
-            focusEditorAt(res.caret, true);
+            focusEditorAt(res.caret, detected.length > 0 || mentionOccurrencesRef.current.length > 0);
           })
           .catch(() => {});
       }
