@@ -2,7 +2,8 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Explicit IPC contract: the only channels the preload bridge may expose and
 // the only payload shapes main will accept. There is intentionally no channel
-// that executes a raw command or opens an arbitrary path.
+// that executes a raw command. Local-path opening exists only through bounded
+// main-owned artifact/link resolution, never as a raw shell command.
 
 import {
   vArray,
@@ -621,7 +622,13 @@ export const requestValidators = {
     // P2-55: marks the current version's What's new banner as seen.
     whatsNewSeenVersion: vOptional(vNonEmptyString(80)),
   }),
-  "links:open-external": vObject({ url: vNonEmptyString(2048) }),
+  "links:open-external": vObject({
+    url: vNonEmptyString(2048),
+    // P2-31: the chat whose timeline held the link — its working
+    // directory resolves a relative local-file target (frozen
+    // markdownLinkBase).
+    threadId: vOptional(vId),
+  }),
   // Embedded terminal. No shell/command/path keys exist anywhere in these
   // schemas — main derives shell and cwd from the authorized grant alone.
   "terminals:list": vObject({ threadId: vId }),
