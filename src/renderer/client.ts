@@ -157,6 +157,9 @@ export class ClientStore {
   /** Bumped per hydration cycle so a stale (unmounted) cycle can't land. */
   private hydrateGen = 0;
   private drafts = new Map<string, Draft>();
+  /** Increments when a successful send/queue consumed the submitted draft;
+   *  lets mention undo distinguish submission clears from manual deletion. */
+  private submittedDraftSerials = new Map<string, number>();
   /** F09: per-thread "editing an earlier message" state — set by the
    *  message popover's Edit-from-here row; sendDraft reroutes to
    *  threads:resend while it is set. Ephemeral like drafts. */
@@ -361,6 +364,14 @@ export class ClientStore {
 
   draft(threadId: string): string {
     return this.drafts.get(threadId)?.text ?? "";
+  }
+
+  draftSubmissionSerial(threadId: string): number {
+    return this.submittedDraftSerials.get(threadId) ?? 0;
+  }
+
+  private markDraftSubmitted(threadId: string): void {
+    this.submittedDraftSerials.set(threadId, (this.submittedDraftSerials.get(threadId) ?? 0) + 1);
   }
 
   draftCommand(threadId: string): DraftCommand | undefined {
@@ -636,7 +647,10 @@ export class ClientStore {
         }
       }
       const cur = this.drafts.get(threadId);
-      if (cur && cur.version === version) this.drafts.delete(threadId);
+      if (cur && cur.version === version) {
+        this.drafts.delete(threadId);
+        this.markDraftSubmitted(threadId);
+      }
     } catch (e) {
       this.reportError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -659,7 +673,10 @@ export class ClientStore {
     try {
       await this.invoke(channel, { threadId, text });
       const cur = this.drafts.get(threadId);
-      if (cur && cur.version === version) this.drafts.delete(threadId);
+      if (cur && cur.version === version) {
+        this.drafts.delete(threadId);
+        this.markDraftSubmitted(threadId);
+      }
     } catch (e) {
       this.reportError(e instanceof Error ? e.message : String(e));
     } finally {

@@ -237,6 +237,7 @@ export const REQUEST_CHANNELS = [
   "attachments:read",
   "attachments:remove",
   "mention:search",
+  "mention:resolve",
   "downloads:list",
   "downloads:attach",
   "downloads:reveal",
@@ -470,6 +471,10 @@ export const requestValidators = {
   "mention:search": vObject({
     threadId: vId,
     query: vMaxString(500),
+  }),
+  "mention:resolve": vObject({
+    threadId: vId,
+    candidates: vArray(vNonEmptyString(500), 64),
   }),
   // F05 downloads popover: listing, id-scoped attach, folder reveal.
   // The renderer never sees or supplies a path.

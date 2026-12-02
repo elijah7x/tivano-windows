@@ -362,6 +362,8 @@ const zhHans: Record<string, string> = {
     "还没有下载内容。你下载的文件会显示在这里。",
   "Show in Finder": "在 Finder 中显示",
   "Show in File Explorer": "在文件资源管理器中显示",
+  "File mention: %@": "文件提及：%@",
+  "Folder mention: %@": "文件夹提及：%@",
   "Choose Files…": "选择文件…",
   "Turn plan mode on or off": "开启或关闭计划模式",
   "Summarize the conversation to free up context": "总结对话以释放上下文",

@@ -108,6 +108,7 @@ export interface IpcOptions {
    *  without the slices. The renderer never sees a path. */
   files?: {
     search(threadId: string, query: string): Promise<{ paths: string[] }>;
+    resolve?(threadId: string, candidates: string[]): Promise<{ resolved: Record<string, boolean> }>;
   };
   downloads?: {
     list(): Promise<import("../shared/types").DownloadItem[]>;
@@ -264,6 +265,10 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("mention:search", async (p) => {
     if (!opts.files) return { paths: [] };
     return opts.files.search(p.threadId, p.query);
+  });
+  handle("mention:resolve", async (p) => {
+    if (!opts.files?.resolve) return { resolved: {} };
+    return opts.files.resolve(p.threadId, p.candidates);
   });
   handle("downloads:list", async () => {
     if (!opts.downloads) return [];

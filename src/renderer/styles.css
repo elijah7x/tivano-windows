@@ -2558,6 +2558,77 @@ select.runtime-mode:disabled {
   line-height: 1.5;
 }
 
+.composer textarea.composer-ta-backing {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* P2-44 inline file-mention rich composer + chips */
+.composer-rich {
+  flex: 1;
+  width: 100%;
+  min-height: 38px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline: none;
+}
+
+.composer-rich:focus {
+  border-color: var(--accent, #4c8dff);
+}
+
+.composer-rich[aria-readonly="true"] {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 5px;
+  margin: 0 1px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent, #4c8dff) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #4c8dff) 26%, transparent);
+  color: var(--text);
+  font-size: 0.94em;
+  line-height: 1.35;
+  vertical-align: baseline;
+  user-select: all;
+  white-space: nowrap;
+}
+
+.mention-chip-icon {
+  flex-shrink: 0;
+  color: var(--accent, #4c8dff);
+  display: block;
+}
+
+.mention-chip-name {
+  color: var(--text);
+}
+
+.mention-chip-detail {
+  color: var(--text-2);
+}
+
 .composer textarea.has-prediction::placeholder {
   color: transparent;
   opacity: 0;

@@ -318,6 +318,8 @@ export const ko: Record<string, string> = {
   "No downloads yet. Anything you download appears here.": "아직 다운로드한 항목이 없습니다. 다운로드한 파일이 여기에 표시됩니다.",
   "Show in Finder": "Finder에서 보기",
   "Show in File Explorer": "파일 탐색기에서 보기",
+  "File mention: %@": "파일 멘션: %@",
+  "Folder mention: %@": "폴더 멘션: %@",
   "Choose Files…": "파일 선택…",
   "Turn plan mode on or off": "계획 모드 켜기/끄기",
   "Summarize the conversation to free up context": "대화를 요약하여 컨텍스트 확보",

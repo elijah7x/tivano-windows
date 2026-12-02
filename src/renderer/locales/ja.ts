@@ -318,6 +318,8 @@ export const ja: Record<string, string> = {
   "No downloads yet. Anything you download appears here.": "ダウンロード履歴はまだありません。ダウンロードしたファイルはここに表示されます。",
   "Show in Finder": "Finder で表示",
   "Show in File Explorer": "エクスプローラーで表示",
+  "File mention: %@": "ファイルメンション: %@",
+  "Folder mention: %@": "フォルダメンション: %@",
   "Choose Files…": "ファイルを選択…",
   "Turn plan mode on or off": "プランモードのオン／オフを切り替え",
   "Summarize the conversation to free up context": "会話を要約してコンテキストを解放",

@@ -54,6 +54,28 @@ export async function runFileMentionChecks({
       set.call(ta, v);
       ta.dispatchEvent(new Event("input", { bubbles: true }));
     }, value);
+  const fireClipboard = async (page, type, text) =>
+    page.evaluate(
+      ([kind, value]) => {
+        const target =
+          document.querySelector(".composer-rich") ??
+          document.querySelector(".composer textarea");
+        const data = {
+          files: { length: 0 },
+          types: ["text/plain"],
+          written: "",
+          getData: (fmt) => (fmt === "text/plain" ? value : ""),
+          setData: (fmt, v) => {
+            if (fmt === "text/plain") data.written = v;
+          },
+        };
+        const evt = new Event(kind, { bubbles: true, cancelable: true });
+        Object.defineProperty(evt, "clipboardData", { value: data });
+        target.dispatchEvent(evt);
+        return data.written;
+      },
+      [type, text],
+    );
 
   // A bound workspace directory — git-init'd when the host has git so the
   // frozen ls-files path is exercised; node_modules is .gitignore'd so the
@@ -194,6 +216,74 @@ export async function runFileMentionChecks({
   verify(
     "FM-05 menu closes after the pick",
     (await page.locator(".suggest-menu").count()) === 0,
+  );
+
+  // P2-44: the explicit pick becomes an inline chip, focus moves into the
+  // rich editor, plain typing does not chipify a partial directory query,
+  // copy/cut serialize the chip atomically, and paste re-creates it.
+  await page.waitForSelector(".composer-rich .mention-chip", { timeout: 8000 });
+  const pickedPath = engRows[1];
+  const chipState = await page.evaluate(() => ({
+    title: document.querySelector(".composer-rich .mention-chip")?.getAttribute("title"),
+    focused: document.activeElement?.classList?.contains("composer-rich") === true,
+    backing: document.querySelector(".composer textarea")?.classList.contains("composer-ta-backing") === true,
+  }));
+  verify(
+    "FM-05c picked file renders as focused inline chip over the backing textarea",
+    chipState.title === pickedPath && chipState.focused && chipState.backing,
+    chipState,
+  );
+  await page.screenshot({ path: join(outDir, "mention-chip-en.png") });
+  await page.evaluate(() => {
+    const chip = document.querySelector(".composer-rich .mention-chip");
+    const name = chip.querySelector(".mention-chip-name").firstChild;
+    const detail = chip.querySelector(".mention-chip-detail")?.firstChild ?? name;
+    const range = document.createRange();
+    range.setStart(name, Math.min(1, name.nodeValue.length));
+    range.setEnd(detail, Math.min(2, detail.nodeValue.length));
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  const copied = await fireClipboard(page, "copy", "");
+  verify("FM-05d copying inside a chip yields the full @path", copied === `@${pickedPath}`, copied);
+  const cut = await fireClipboard(page, "cut", "");
+  verify("FM-05e cutting inside a chip yields the full @path", cut === `@${pickedPath}`, cut);
+  await page.waitForFunction(
+    () => !document.querySelector(".composer-rich"),
+    { timeout: 5000 },
+  );
+  verify(
+    "FM-05f cut removes the chip whole and restores the plain textarea",
+    !(await page.locator(".composer textarea").inputValue()).includes(`@${pickedPath}`),
+    await page.locator(".composer textarea").inputValue(),
+  );
+  await fireClipboard(page, "paste", "@README.md");
+  await page.waitForSelector('.composer-rich .mention-chip[title="README.md"]', { timeout: 8000 });
+  verify(
+    "FM-05g pasting a project @path re-creates its chip",
+    (await page.locator(".composer textarea").inputValue()).includes("@README.md"),
+  );
+  await page.locator(".composer-rich").press("Backspace");
+  await page.waitForFunction(
+    () => !document.querySelector(".composer-rich"),
+    { timeout: 5000 },
+  );
+  await page.locator(".composer textarea").pressSequentially("fresh");
+  await page.locator(".composer textarea").press("Control+Z");
+  const afterStaleUndo = await page.locator(".composer textarea").inputValue();
+  verify(
+    "FM-05h typing after chip deletion invalidates stale mention undo",
+    !afterStaleUndo.includes("@README.md"),
+    afterStaleUndo,
+  );
+  await setDraft(page, "");
+  await page.locator(".composer textarea").pressSequentially("@src");
+  await page.waitForTimeout(500);
+  verify(
+    "FM-05i typing a partial @directory query never auto-chipifies or hides the textarea",
+    (await page.locator(".composer-rich").count()) === 0 &&
+      !(await page.locator(".composer textarea").evaluate((el) => el.classList.contains("composer-ta-backing"))),
   );
 
   // FM-06: Escape dismisses until the text changes again.
