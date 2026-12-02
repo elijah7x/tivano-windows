@@ -400,6 +400,12 @@ export interface Settings {
    *  chosen/pinned/Hydra/in-use rows always show. Absent = ON so stores
    *  written before this change load with it on. */
   hideOutdatedModels?: boolean;
+  /** P2-39: provider ids hidden from Settings > Providers (absent = none). */
+  hiddenProviders?: string[];
+  /** P2-39: CLI update checks (default off; saved only on Windows). */
+  checksCLIUpdates?: boolean;
+  /** P2-39: show each provider card's executable path (default off). */
+  showsProviderBinaryPaths?: boolean;
   /**
    * F18 bounded slice: local MCP servers over stdio (frozen MCPStore
    * connections). Probing spawns the real command; bridging servers

@@ -1,0 +1,474 @@
+// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-01.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// P2-19 / P2-39 component tests: Settings > Providers list status dots, All
+// providers, first-card name + route, hover icon rail, in-card provider
+// choosing, default-off update/path switches, folded accounts, en/zh-Hans.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DOMImplementation } from "@xmldom/xmldom";
+import { afterEach, describe, expect, it } from "vitest";
+import { defaultSettings } from "../src/main/store";
+import {
+  installProviderRailWheelIsolation,
+  ProviderAccountsRow,
+  ProvidersSection,
+} from "../src/renderer/components/ProvidersSection";
+import { translate } from "../src/renderer/i18n";
+import { LanguageContext } from "../src/renderer/locale";
+import { requestValidators } from "../src/shared/ipc";
+import {
+  groupProviders,
+  providerEntries,
+  toggleHiddenProvider,
+  visibleProviders,
+} from "../src/shared/providerSettings";
+import type { AppInfo, CodexSetupState, LanguageId, Settings } from "../src/shared/types";
+
+const prevWindow = (globalThis as { window?: unknown }).window;
+const prevDocument = (globalThis as { document?: unknown }).document;
+
+afterEach(() => {
+  const g = globalThis as { window?: unknown; document?: unknown; IS_REACT_ACT_ENVIRONMENT?: boolean };
+  if (prevWindow === undefined) delete g.window;
+  else g.window = prevWindow;
+  if (prevDocument === undefined) delete g.document;
+  else g.document = prevDocument;
+  delete g.IS_REACT_ACT_ENVIRONMENT;
+});
+
+function appInfo(over: Partial<AppInfo> = {}): AppInfo {
+  return {
+    appVersion: "0.3.0",
+    baselineTag: "v3.0.26",
+    baselineCommit: "23ac46c6f2e922d62b1a388f3ead7c42260e2dd4",
+    dataRoot: "C:\\synthetic\\data",
+    providerId: "mock",
+    providerLabel: "Mock Provider",
+    mock: true,
+    mode: "mock",
+    realCli: { status: "not-configured" },
+    codex: { state: "unconfigured", protocolPin: "0.118.0", cliVersion: "unknown" },
+    ...over,
+  } as AppInfo;
+}
+
+function setup(over: Partial<CodexSetupState> = {}): CodexSetupState {
+  return {
+    savedExecutable: null,
+    pendingExecutable: null,
+    chooserBusy: false,
+    providerOverride: null,
+    launchProvider: "codex",
+    effectiveSource: "saved",
+    effectiveExecutable: "C:\\synthetic\\tools\\codex.exe",
+    savedEffect: "active",
+    runtime: {
+      state: "configured-unverified",
+      executable: "C:\\synthetic\\tools\\codex.exe",
+      codexHomeId: "home-synthetic-01",
+      protocolPin: "0.118.0",
+      cliVersion: "0.118.0",
+    },
+    mutable: true,
+    ...over,
+  };
+}
+
+function section(lang: LanguageId, settings: Settings, info = appInfo(), codex: CodexSetupState | null = null) {
+  return createElement(
+    LanguageContext.Provider,
+    { value: lang },
+    createElement(ProvidersSection, {
+      settings,
+      info,
+      codex,
+    }),
+  );
+}
+
+type Calls = { channel: string; payload: unknown }[];
+
+function installDom(calls: Calls): Document {
+  const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+  const noop = { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true };
+  const define = (target: object, values: Record<string, unknown>) => {
+    for (const [k, v] of Object.entries(values)) {
+      Object.defineProperty(target, k, { value: v, writable: true, configurable: true });
+    }
+  };
+  const createText = doc.createTextNode.bind(doc);
+  const createElementNode = doc.createElement.bind(doc) as (tagName: string) => Element;
+  const dispatchFocus = (el: Element) => {
+    Object.defineProperty(doc, "activeElement", { value: el, writable: true, configurable: true });
+    for (let node: Node | null = el; node; node = node.parentNode) {
+      const key = Object.keys(node).find((k) => k.startsWith("__reactProps$"));
+      if (!key) continue;
+      const props = Reflect.get(node, key) as { onFocus?: (e: object) => void } | undefined;
+      if (typeof props?.onFocus === "function") {
+        props.onFocus({ currentTarget: node, target: el, relatedTarget: null });
+        break;
+      }
+    }
+  };
+  define(doc, {
+    ...noop,
+    activeElement: null,
+    createElement: (tagName: string) => {
+      const el = createElementNode(tagName);
+      Object.defineProperty(el, "focus", {
+        configurable: true,
+        value: () => dispatchFocus(el),
+      });
+      return el;
+    },
+    createTextNode: (data: string) => {
+      const node = createText(data);
+      Object.defineProperty(node, "nodeValue", {
+        configurable: true,
+        get: () => node.data,
+        set: (v: string) => {
+          node.data = String(v);
+        },
+      });
+      return node;
+    },
+  });
+  const body = doc.createElement("body");
+  doc.documentElement.appendChild(body);
+  define(doc, { body });
+  function HTMLIFrameElement(): void {}
+  const win = {
+    ...noop,
+    document: doc,
+    HTMLIFrameElement,
+    setTimeout,
+    clearTimeout,
+    tivano: {
+      platform: "win32",
+      invoke: async (channel: string, payload: unknown) => {
+        calls.push({ channel, payload });
+        return {};
+      },
+      onEvent: () => () => {},
+    },
+  };
+  define(doc, { defaultView: win });
+  const g = globalThis as { window?: unknown; document?: unknown; IS_REACT_ACT_ENVIRONMENT?: boolean };
+  g.window = win;
+  g.document = doc;
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+  return doc;
+}
+
+async function mount(doc: Document, node: React.ReactElement) {
+  const container = doc.createElement("div");
+  Object.defineProperty(container, "addEventListener", { value: () => {}, configurable: true });
+  Object.defineProperty(container, "removeEventListener", { value: () => {}, configurable: true });
+  const pane = doc.createElement("div");
+  pane.setAttribute("class", "settings-pane");
+  Object.defineProperty(pane, "scrollTop", { value: 42, writable: true, configurable: true });
+  pane.appendChild(container);
+  doc.body.appendChild(pane);
+  const root = createRoot(container);
+  await act(async () => root.render(node));
+  return { container, root, pane };
+}
+
+function buttons(container: Element, match: (b: Element) => boolean): Element[] {
+  return Array.from(container.getElementsByTagName("button")).filter(match);
+}
+
+async function fire(el: Element, handler: string, event: object = {}) {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  const props = Reflect.get(el, key!) as Record<string, (e: object) => void> | undefined;
+  await act(async () => props![handler]!({ currentTarget: el, relatedTarget: null, ...event }));
+}
+
+describe("P2-39 provider model", () => {
+  it("maps Codex setup to ready, needs attention and not installed", () => {
+    expect(providerEntries(appInfo({ mode: "codex", providerId: "codex" }), null)[0]!.status).toBe("notInstalled");
+    const ready = providerEntries(appInfo({ mode: "codex", providerId: "codex" }), setup())[0]!;
+    expect(ready).toMatchObject({ id: "codex", status: "ready", version: "0.118.0" });
+    expect(ready.accounts).toEqual([
+      { id: "codex-home", title: "Default account", detail: "home-synthetic-01", active: true },
+    ]);
+    const unsupported = setup({ runtime: { state: "unsupported", protocolPin: "0.118.0", cliVersion: "unknown", reason: "Unsupported Codex CLI version" } });
+    expect(providerEntries(appInfo(), unsupported)[0]!.status).toBe("attention");
+    expect(providerEntries(appInfo(), setup({ savedInvalidReason: "missing" }))[0]!.status).toBe("attention");
+    const bootError = setup({
+      runtime: { state: "unconfigured", protocolPin: "0.118.0", cliVersion: "unknown", reason: "invalid executable" },
+    });
+    expect(providerEntries(appInfo(), bootError)[0]!.status).toBe("attention");
+    const blocked = setup({
+      launchProvider: "mock",
+      effectiveSource: null,
+      effectiveExecutable: null,
+      runtime: null,
+      savedExecutable: "C:\synthetic\tools\codex.exe",
+      savedEffect: "blocked",
+      savedBlockReason: "blocked by TIVANO_PROVIDER",
+    });
+    expect(providerEntries(appInfo(), blocked)[0]).toMatchObject({ status: "attention", reason: "blocked by TIVANO_PROVIDER" });
+    const pending = setup({
+      launchProvider: "mock",
+      effectiveSource: null,
+      effectiveExecutable: null,
+      runtime: null,
+      savedExecutable: "C:\synthetic\tools\codex.exe",
+      savedEffect: "pending-restart",
+    });
+    expect(providerEntries(appInfo(), pending)[0]!.status).toBe("attention");
+  });
+
+  it("labels the Codex offline fixture instead of presenting it as a real CLI", () => {
+    const fixture = providerEntries(
+      appInfo({ mode: "codex", providerId: "codex" }),
+      setup({
+        effectiveSource: "fixture",
+        runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
+      }),
+    )[0]!;
+    expect(fixture).toMatchObject({
+      id: "codex",
+      name: "Codex (offline fixture)",
+      route: "Offline Codex protocol fixture — deterministic, no real CLI or model",
+      status: "ready",
+    });
+    const fixtureSetup = setup({
+      effectiveSource: "fixture",
+      runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
+    });
+    const html = renderToStaticMarkup(section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), fixtureSetup));
+    expect(html).toContain("Codex (offline fixture)");
+    expect(html).not.toContain("Automatic update checks are off.");
+    expect(html).not.toContain("Version unknown");
+  });
+
+  it("lists the launch's offline provider in its own group and filters hidden ids", () => {
+    const entries = providerEntries(appInfo(), null);
+    expect(entries.map((e) => e.id)).toEqual(["codex", "mock"]);
+    expect(groupProviders(entries).map((g) => g.group)).toEqual(["agentCLI", "offline"]);
+    expect(visibleProviders(entries, ["codex"]).map((e) => e.id)).toEqual(["mock"]);
+    expect(toggleHiddenProvider(undefined, "codex")).toEqual(["codex"]);
+    expect(toggleHiddenProvider(["codex", "mock"], "codex")).toEqual(["mock"]);
+  });
+
+  it("accepts the new settings fields over IPC and leaves them unset by default", () => {
+    const s = defaultSettings();
+    expect(s.checksCLIUpdates).toBeUndefined();
+    expect(s.showsProviderBinaryPaths).toBeUndefined();
+    expect(() =>
+      requestValidators["settings:set"]({ hiddenProviders: ["mock"], checksCLIUpdates: true, showsProviderBinaryPaths: false }),
+    ).not.toThrow();
+    expect(() => requestValidators["settings:set"]({ checksCLIUpdates: "yes" })).toThrow();
+  });
+});
+
+describe("P2-39 Settings > Providers view", () => {
+  it("renders status dots, All providers, the first card's name + route and default-off switches", () => {
+    const html = renderToStaticMarkup(section("en", defaultSettings()));
+    expect(html).toContain("Active providers");
+    expect(html).toContain('aria-expanded="false">Choose providers</button>');
+    expect(html).not.toContain("provider-choose-grid");
+    expect(html).toContain('aria-label="All providers"');
+    expect(html).toContain('data-status="notInstalled"');
+    expect(html).toContain('data-status="ready"');
+    expect(html).toMatch(/data-provider-card="codex".*<strong>Codex<\/strong><span class="dim">Codex CLI<\/span>/);
+    expect(html).toContain('aria-checked="false" aria-label="Check for updates"');
+    expect(html).toContain('aria-checked="false" aria-label="Show executable paths"');
+    expect(html).not.toContain("Automatic update checks are off.");
+    expect(html).not.toContain("provider-executable");
+    expect(html).not.toContain("provider-rail-card");
+    expect(html).not.toContain("1,200 tokens today");
+  });
+
+  it("omits update-check fallback copy from a not-installed provider card", () => {
+    const html = renderToStaticMarkup(section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), null));
+    expect(html).toContain('data-provider-card="codex"');
+    expect(html).toContain("Not installed");
+    expect(html).not.toContain("Automatic update checks are off.");
+  });
+
+  it("shows executable paths and versions once the switches are on", () => {
+    const settings = { ...defaultSettings(), checksCLIUpdates: true, showsProviderBinaryPaths: true };
+    const html = renderToStaticMarkup(section("en", settings, appInfo({ mode: "codex", providerId: "codex" }), setup()));
+    expect(html).toContain("Version 0.118.0");
+    expect(html).toContain("C:\\synthetic\\tools\\codex.exe");
+    expect(html).toContain('aria-checked="true" aria-label="Show executable paths"');
+  });
+
+  it("localizes the providers page in zh-Hans", () => {
+    const html = renderToStaticMarkup(section("zh-Hans", defaultSettings()));
+    for (const s of ["启用的服务商", "选择要启用的服务商", "选择服务商", "全部服务商", "检查更新", "显示可执行文件路径", "账号", "未安装", "已就绪"]) {
+      expect(html).toContain(s);
+    }
+    expect(translate("zh-Hans", "Codex (offline fixture)")).toBe("Codex（离线夹具）");
+  });
+
+  it("opens provider choosing inside its card and saves visibility", async () => {
+    const calls: Calls = [];
+    const doc = installDom(calls);
+    const { container, root } = await mount(doc, section("en", defaultSettings()));
+    const choose = buttons(container, (b) => b.getAttribute("aria-expanded") === "false" && b.textContent === "Choose providers")[0]!;
+    await fire(choose, "onClick");
+    const grid = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-choose-grid")!;
+    expect(grid).toBeDefined();
+    expect((grid.parentNode as Element).getAttribute("class")).toBe("prov-card");
+    expect(container.toString()).toContain(">Done</button>");
+    const tile = buttons(grid, (b) => b.getAttribute("data-provider-id") === "codex")[0]!;
+    await fire(tile, "onClick");
+    expect(calls).toContainEqual({ channel: "settings:set", payload: { hiddenProviders: ["codex"] } });
+
+    await act(async () => root.render(section("en", { ...defaultSettings(), hiddenProviders: ["codex"] })));
+    const rail = Array.from(container.getElementsByTagName("nav"))[0]!;
+    expect(buttons(rail, (b) => b.getAttribute("data-provider-id") === "codex")).toHaveLength(0);
+    expect(container.toString()).not.toContain('data-provider-card="codex"');
+    await act(async () => root.unmount());
+  });
+
+  it("keeps rapid provider visibility toggles ordered from the latest click", async () => {
+    const calls: Calls = [];
+    const doc = installDom(calls);
+    const { container, root } = await mount(doc, section("en", defaultSettings()));
+    await fire(buttons(container, (b) => b.textContent === "Choose providers")[0]!, "onClick");
+    const tile = buttons(container, (b) => b.getAttribute("data-provider-id") === "codex")[0]!;
+    await fire(tile, "onClick");
+    await fire(tile, "onClick");
+    expect(calls).toEqual([
+      { channel: "settings:set", payload: { hiddenProviders: ["codex"] } },
+      { channel: "settings:set", payload: { hiddenProviders: [] } },
+    ]);
+    await act(async () => root.unmount());
+  });
+
+  it("floats the rail out on hover, selects one provider and collapses on leave", async () => {
+    const doc = installDom([]);
+    const { container, root, pane } = await mount(doc, section("en", defaultSettings()));
+    const wrap = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail")!;
+    await fire(wrap, "onMouseEnter");
+    expect(wrap.getAttribute("class")).toBe("prov-rail-wrap open");
+    const card = Array.from(wrap.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail-card")!;
+    expect(card.toString()).toContain("Agent CLIs");
+    expect(card.toString()).toContain("Offline providers");
+    await fire(buttons(card, (b) => b.getAttribute("data-provider-id") === "mock")[0]!, "onClick");
+    expect(container.toString()).not.toContain("provider-rail-card");
+    expect(container.toString()).toContain('data-provider-card="mock"');
+    expect(container.toString()).not.toContain('data-provider-card="codex"');
+    expect((pane as unknown as { scrollTop: number }).scrollTop).toBe(0);
+
+    await fire(wrap, "onMouseEnter");
+    await fire(wrap, "onMouseLeave");
+    await act(async () => new Promise((r) => setTimeout(r, 160)));
+    expect(container.toString()).not.toContain("provider-rail-card");
+    await act(async () => root.unmount());
+  });
+
+  it("restores focus to the collapsed rail without reopening when focus events fire", async () => {
+    const doc = installDom([]);
+    const { container, root } = await mount(doc, section("en", defaultSettings()));
+    const wrap = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail")!;
+    await fire(wrap, "onMouseEnter");
+    const card = Array.from(wrap.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail-card")!;
+    const fullMock = buttons(card, (b) => b.getAttribute("data-provider-id") === "mock")[0]!;
+    const focusFull = Reflect.get(fullMock, "focus") as (() => void) | undefined;
+    focusFull?.();
+    await fire(fullMock, "onClick");
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    const nav = Array.from(wrap.getElementsByTagName("nav"))[0]!;
+    const collapsedMock = buttons(nav, (b) => b.getAttribute("data-provider-id") === "mock")[0]!;
+    expect(doc.activeElement).toBe(collapsedMock);
+    expect(wrap.getAttribute("class")).toBe("prov-rail-wrap");
+    expect(container.toString()).not.toContain("provider-rail-card");
+
+    await fire(wrap, "onFocusCapture", { target: collapsedMock });
+    expect(container.toString()).toContain("provider-rail-card");
+    await act(async () => root.unmount());
+  });
+
+  it("moves keyboard focus into the floating rail without collapsing it", async () => {
+    const doc = installDom([]);
+    const { container, root } = await mount(doc, section("en", defaultSettings()));
+    const wrap = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail")!;
+    const nav = Array.from(wrap.getElementsByTagName("nav"))[0]!;
+    const collapsedAll = buttons(nav, (b) => b.getAttribute("data-provider-id") === "all")[0]!;
+    await fire(wrap, "onFocusCapture", { target: collapsedAll });
+    const card = Array.from(wrap.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-rail-card")!;
+    expect(card).toBeDefined();
+    const fullAll = buttons(card, (b) => b.getAttribute("data-provider-id") === "all")[0]!;
+    expect(doc.activeElement).toBe(fullAll);
+    expect(container.toString()).toContain("provider-rail-card");
+    await act(async () => root.unmount());
+  });
+
+  it("installs a non-passive native wheel listener that contains rail scrolling", async () => {
+    const doc = installDom([]);
+    type Listener = (event: { preventDefault(): void; stopPropagation(): void; deltaY: number; deltaMode: number }) => void;
+    const calls: { type: string; listener: Listener; options?: { passive?: boolean } | undefined }[] = [];
+    const removed: string[] = [];
+    const wrapTarget = doc.createElement("div") as HTMLElement;
+    Object.defineProperty(wrapTarget, "addEventListener", {
+      configurable: true,
+      value: (type: string, listener: Listener, options?: { passive?: boolean }) => {
+        calls.push({ type, listener, options });
+      },
+    });
+    Object.defineProperty(wrapTarget, "removeEventListener", {
+      configurable: true,
+      value: (type: string) => {
+        removed.push(type);
+      },
+    });
+    const card = doc.createElement("div") as HTMLElement;
+    Object.defineProperty(card, "scrollHeight", { value: 300, configurable: true });
+    Object.defineProperty(card, "clientHeight", { value: 100, configurable: true });
+    Object.defineProperty(card, "scrollTop", { value: 20, writable: true, configurable: true });
+    const uninstall = installProviderRailWheelIsolation(wrapTarget, () => card);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ type: "wheel", options: { passive: false } });
+    let prevented = false;
+    let stopped = false;
+    calls[0]!.listener({
+      deltaY: 48,
+      deltaMode: 0,
+      preventDefault: () => { prevented = true; },
+      stopPropagation: () => { stopped = true; },
+    });
+    expect(prevented).toBe(true);
+    expect(stopped).toBe(true);
+    expect(card.scrollTop).toBe(68);
+    uninstall();
+    expect(removed).toEqual(["wheel"]);
+  });
+
+  it("keeps the collapsed rail focus-present with opacity and marks rail overflow contained", () => {
+    const css = readFileSync(join(process.cwd(), "src", "renderer", "styles.css"), "utf8");
+    expect(css).toContain(".prov-rail-wrap.open .prov-rail { opacity: 0; pointer-events: none; }");
+    expect(css).not.toContain(".prov-rail-wrap.open .prov-rail { visibility: hidden; }");
+    expect(css).toMatch(/overflow-y:\s*auto;\s*overscroll-behavior:\s*contain;/);
+  });
+
+  it("folds accounts into one row with the active account and usage, expandable", async () => {
+    const doc = installDom([]);
+    const accounts = [
+      { id: "a", title: "Synthetic Work", active: false },
+      { id: "b", title: "Synthetic Personal", detail: "home-synthetic-02", active: true },
+    ];
+    const { container, root } = await mount(
+      doc,
+      createElement(LanguageContext.Provider, { value: "en" }, createElement(ProviderAccountsRow, { accounts, usage: "40 tokens today" })),
+    );
+    expect(container.toString()).toContain("Synthetic Personal · 40 tokens today");
+    expect(container.toString()).not.toContain("Synthetic Work");
+    const toggle = buttons(container, (b) => b.getAttribute("aria-label") === "Accounts")[0]!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await fire(toggle, "onClick");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(container.toString()).toContain("Synthetic Work");
+    expect(container.toString()).toContain("In use");
+    await act(async () => root.unmount());
+  });
+});
