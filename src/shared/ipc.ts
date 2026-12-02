@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Explicit IPC contract: the only channels the preload bridge may expose and
 // the only payload shapes main will accept. There is intentionally no channel
@@ -273,6 +273,7 @@ export const REQUEST_CHANNELS = [
   "git:working-changes",
   "git:commit",
   "git:push",
+  "git:create-pull-request",
   "git:commit-message",
   "git:branches",
   "git:switch-branch",
@@ -681,6 +682,9 @@ export const requestValidators = {
     pushAfter: vBoolean,
   }),
   "git:push": vObject({ projectId: vId }),
+  // P1-42: explicit request creation; no remote, branch, binary, argv or
+  // credential material crosses the bridge.
+  "git:create-pull-request": vObject({ projectId: vId }),
   "git:commit-message": vObject({ projectId: vId }),
   // Checkpoint restore PREVIEW. Only thread/turn identity crosses the
   // boundary — checkpoint ids, repository roots and touched paths are

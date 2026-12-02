@@ -1,14 +1,16 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F13 git actions menu (frozen GitActionsMenu): Commit… / Push / Create
 // pull request / Open repository, gated on the LIVE snapshot — never on
-// assumptions. Pull requests are honestly unavailable in this build.
+// assumptions. Pull-request creation uses the same explicit forge CLI IPC as
+// the Toolbox action.
 
 import { useEffect, useRef, useState } from "react";
-import type { GitPushResult, GitSnapshot } from "../../shared/types";
+import type { GitPullRequestResult, GitPushResult, GitSnapshot } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
 import { CommitDialog } from "./CommitDialog";
+import { toolboxGitGate } from "./ToolboxGit";
 
 export function GitActionsMenu(props: {
   projectId: string;
@@ -52,6 +54,9 @@ export function GitActionsMenu(props: {
   // hide the item the same way frozen hides unparseable ones.
   const remoteUrl = ready ? props.snap?.remoteUrl : undefined;
   const remoteHttp = remoteUrl && /^https?:\/\//i.test(remoteUrl) ? remoteUrl : null;
+  const pullRequestGate = props.snap
+    ? toolboxGitGate(props.snap, { readOnly: props.readOnly === true }).pullRequest
+    : { enabled: false as const, reason: "Git is not available for this project" };
 
   const push = (): void => {
     setBusy(true);
@@ -71,6 +76,39 @@ export function GitActionsMenu(props: {
         }),
       )
       .finally(() => setBusy(false));
+  };
+
+  const createPullRequest = (): void => {
+    setBusy(true);
+    setNote(null);
+    void (async () => {
+      try {
+        const res = (await callApi("git:create-pull-request", { projectId: props.projectId })) as GitPullRequestResult;
+        if (res.kind !== "created") {
+          setNote({ kind: "err", text: `${t("Couldn't create the pull request")}: ${res.reason}` });
+          return;
+        }
+        props.onChanged();
+        if (res.url) {
+          try {
+            await callApi("links:open-external", { url: res.url });
+            setOpen(false);
+          } catch (e) {
+            setNote({
+              kind: "err",
+              text: `${t("Couldn't open the pull request page")}: ${e instanceof Error ? e.message : String(e)}`,
+            });
+          }
+        } else setNote({ kind: "ok", text: t("Pull request created") });
+      } catch (e) {
+        setNote({
+          kind: "err",
+          text: `${t("Couldn't create the pull request")}: ${e instanceof Error ? e.message : String(e)}`,
+        });
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   return (
@@ -112,10 +150,11 @@ export function GitActionsMenu(props: {
           <button
             type="button"
             role="menuitem"
-            disabled
-            title={t("Pull requests are not available in this build")}
+            disabled={!pullRequestGate.enabled || busy}
+            title={pullRequestGate.enabled ? undefined : t(pullRequestGate.reason)}
+            onClick={createPullRequest}
           >
-            {t("Create pull request")}
+            {busy ? `${t("Create pull request")}…` : t("Create pull request")}
           </button>
           {remoteHttp && (
             <button

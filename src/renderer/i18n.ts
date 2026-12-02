@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // English source is the key (upstream convention). zh-Hans values follow the
 // frozen baseline's Localizable.xcstrings where the key exists upstream;
@@ -853,6 +853,31 @@ const zhHans: Record<string, string> = {
   // Commit flow (F13/A36) — frozen GitActionsMenu + CommitSheet
   "Commit, push and open pull requests": "提交、推送和创建拉取请求",
   "%d changed files": "%d 个文件已改动",
+  "Clean working tree": "工作区干净",
+  "1 changed file": "1 个文件已改动",
+  "Changes · Git": "改动 · Git",
+  "Commit the initial commit first": "请先提交初始提交",
+  "No branch": "无分支",
+  "Pull request created": "拉取请求已创建",
+  "Couldn't open the pull request page": "无法打开拉取请求页面",
+  "Couldn't create the pull request": "无法创建拉取请求",
+  "Git actions": "Git 操作",
+  "Inline Git actions are not available for worktree chats yet": "worktree 对话暂不支持内联 Git 操作",
+  "Git is not available for this project": "此项目无法使用 Git",
+  "This window is read-only": "此窗口为只读",
+  "Wait for the reply to finish": "请等待回复完成",
+  "Switch to a branch first": "请先切换到一个分支",
+  "Add an origin remote first": "请先添加 origin 远程仓库",
+  "Nothing to push": "没有需要推送的内容",
+  "Push this branch first": "请先推送此分支",
+  "Checkpoint changes are not captured for worktree chats": "worktree 对话不会捕获检查点改动",
+
+  "Couldn't load changes": "无法加载改动",
+
+  "Track the origin remote first": "请先将上游设置为 origin",
+
+  "Push your commits first": "请先推送你的提交",
+  "Opened the pull request page": "已打开拉取请求页面",
   "Commit…": "提交…",
   "Push": "推送",
   "Pushing": "正在推送",

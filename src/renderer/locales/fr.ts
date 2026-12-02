@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // French (fr) translation catalog (P2-49).
 
@@ -729,6 +729,31 @@ export const fr: Record<string, string> = {
   "Run when a worktree is created": "Exécuter à la création d’un worktree",
   "Commit, push and open pull requests": "Commiter, pousser et ouvrir des pull requests",
   "%d changed files": "%d fichiers modifiés",
+  "Clean working tree": "Arbre de travail propre",
+  "1 changed file": "1 fichier modifié",
+  "Changes · Git": "Modifications · Git",
+  "Commit the initial commit first": "Créez d'abord le commit initial",
+  "No branch": "Aucune branche",
+  "Pull request created": "Pull request créée",
+  "Couldn't open the pull request page": "Impossible d'ouvrir la page de la pull request",
+  "Couldn't create the pull request": "Impossible de créer la pull request",
+  "Git actions": "Actions Git",
+  "Inline Git actions are not available for worktree chats yet": "Les actions Git intégrées ne sont pas encore disponibles pour les conversations en worktree",
+  "Git is not available for this project": "Git n'est pas disponible pour ce projet",
+  "This window is read-only": "Cette fenêtre est en lecture seule",
+  "Wait for the reply to finish": "Attendez la fin de la réponse",
+  "Switch to a branch first": "Passez d'abord sur une branche",
+  "Add an origin remote first": "Ajoutez d'abord un dépôt distant origin",
+  "Nothing to push": "Rien à pousser",
+  "Push this branch first": "Poussez d'abord cette branche",
+  "Checkpoint changes are not captured for worktree chats": "Les changements de checkpoints ne sont pas capturés pour les conversations en worktree",
+
+  "Couldn't load changes": "Impossible de charger les modifications",
+
+  "Track the origin remote first": "Suivez d’abord le dépôt distant origin",
+
+  "Push your commits first": "Poussez d'abord vos commits",
+  "Opened the pull request page": "Page de pull request ouverte",
   "Commit…": "Commit…",
   "Push": "Pousser",
   "Pushing": "Push en cours",

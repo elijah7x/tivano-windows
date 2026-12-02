@@ -1,4 +1,4 @@
-// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-28.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P1-41 Toolbox (v3.0.26 UtilityChestPanel Outputs tab): a top-bar button
 // opening a fixed-size floating panel over the chat — it never resizes the
@@ -17,6 +17,8 @@ import { useT } from "../locale";
 import { translateError } from "../i18n";
 import type { PlacementAction, TerminalPlacement, ToolboxTab } from "../terminalPlacement";
 import { TerminalPanel } from "./TerminalPanel";
+import { ThreadChangesEmbedded } from "./ThreadChangesTab";
+import { ToolboxGit } from "./ToolboxGit";
 
 type T = (k: string, ...vars: string[]) => string;
 
@@ -179,6 +181,8 @@ export function ToolboxPanel(props: {
   /** Changes whenever the timeline grows or a turn settles. */
   refreshKey: string;
   readOnly?: boolean;
+  /** P1-42: live Git context for project-folder chats; worktree chats are honestly unavailable. */
+  git?: { projectId: string; worktree: boolean; running: boolean } | undefined;
   placement: TerminalPlacement;
   onPlacement(action: PlacementAction): void;
 }): React.JSX.Element {
@@ -294,6 +298,7 @@ export function ToolboxPanel(props: {
           <div className="toolbox-head">
             <div className="toolbox-tabs" role="tablist">
               {tabButton("outputs", "Outputs")}
+              {tabButton("changes", "Changes · Git")}
               {tabButton("terminal", "Terminal")}
             </div>
             <button
@@ -321,6 +326,26 @@ export function ToolboxPanel(props: {
                 clientStore.setDraft(threadId, appendMention(clientStore.draft(threadId), item.mentionPath));
               }}
             />
+          )}
+          {tab === "changes" && (
+            <div className="toolbox-changes-view">
+              <div className="toolbox-thread-changes">
+                <ThreadChangesEmbedded threadId={threadId} unavailable={props.thread.worktreeDir !== undefined} />
+              </div>
+              {props.git ? (
+                <ToolboxGit
+                  projectId={props.git.projectId}
+                  readOnly={props.readOnly === true}
+                  worktree={props.git.worktree}
+                  running={props.git.running}
+                  refreshKey={props.refreshKey}
+                />
+              ) : (
+                <div className="toolbox-git-note" role="status">
+                  {t("Git is not available for this project")}
+                </div>
+              )}
+            </div>
           )}
           {tab === "terminal" &&
             (placement.dock === "terminal" ? (

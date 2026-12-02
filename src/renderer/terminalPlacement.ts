@@ -1,4 +1,4 @@
-// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-01.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P1-43 terminal placement (v3.0.26 ThreadRuntime toggleTerminal /
 // dockTerminalToBottom / moveTerminalToChest): the terminal lives either in
@@ -9,7 +9,7 @@
 // terminal into the Toolbox.
 
 export type DockSlot = "terminal" | "git" | null;
-export type ToolboxTab = "outputs" | "terminal";
+export type ToolboxTab = "outputs" | "changes" | "terminal";
 
 export interface TerminalPlacement {
   dock: DockSlot;

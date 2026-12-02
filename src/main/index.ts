@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-14.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Entry: resolves an isolated data root, opens the store under its lock,
 // recovers in-flight turns honestly, and creates one hardened window.
@@ -199,6 +199,7 @@ interface GitBootstrap {
   platform: NodeJS.Platform;
   gitExe: string;
   runner?: GitRunner;
+  forgeRunner?: (bin: string) => GitRunner;
   unavailableReason?: string;
   /** Provenance (env/standard/path/posix) — diagnostic only. */
   resolvedFrom?: string;
@@ -230,10 +231,13 @@ async function resolveGitBootstrap(): Promise<GitBootstrap> {
     };
     return gitBootstrap;
   }
+  const helperPath = cap.helperPath;
   gitBootstrap = {
     platform,
     gitExe: resolved.executable,
-    runner: makeGitRunnerViaJobHelper(cap.helperPath, resolved.executable),
+    runner: makeGitRunnerViaJobHelper(helperPath, resolved.executable),
+    // P1-42 forge CLIs ride the same attested Job-object containment on Windows.
+    forgeRunner: (bin) => makeGitRunnerViaJobHelper(helperPath, bin),
     resolvedFrom: resolved.source,
   };
   return gitBootstrap;
@@ -767,6 +771,7 @@ bootstrap = app.whenReady().then(async () => {
     platform: gitBoot.platform,
     ...(gitBoot.unavailableReason ? { unavailableReason: gitBoot.unavailableReason } : {}),
     ...(gitBoot.runner ? { runner: gitBoot.runner } : {}),
+    ...(gitBoot.forgeRunner ? { forgeRunner: gitBoot.forgeRunner } : {}),
   });
   // F11: worktree ops ride the SAME runner/grant gates as read-only git.
   eng.attachWorktrees(git);
