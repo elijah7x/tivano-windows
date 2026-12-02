@@ -671,8 +671,289 @@ exit `$Code
   }
 }
 
+function Normalize-PrRelativePath {
+  param([AllowEmptyString()][string]$Path)
+  if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+  $norm = $Path.Trim().Replace('\', '/')
+  while ($norm.StartsWith('./', [StringComparison]::Ordinal)) {
+    $norm = $norm.Substring(2)
+  }
+  return $norm
+}
+
+function Test-SafeRelativeTestPath {
+  param([AllowEmptyString()][string]$Path)
+  if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+  if ($Path.StartsWith('/', [StringComparison]::Ordinal) -or $Path.StartsWith('-', [StringComparison]::Ordinal)) { return $false }
+  if ($Path.Contains(':')) { return $false }
+  if ($Path -notmatch '^[A-Za-z0-9._/@ -]+$') { return $false }
+  foreach ($seg in @($Path -split '/')) {
+    if ($seg -eq '..' -or $seg -eq '' -or $seg -eq '.') { return $false }
+  }
+  return $true
+}
+
+function Get-VitestFileKey {
+  param([AllowEmptyString()][string]$RawName, [string]$Root)
+  $fileName = ([string]$RawName).Replace('\', '/')
+  $prefix = $null
+  if (-not [string]::IsNullOrWhiteSpace($Root)) {
+    $prefix = ($Root.TrimEnd('\') + '\').Replace('\', '/').ToLowerInvariant()
+  }
+  if ($prefix -and $fileName.ToLowerInvariant().StartsWith($prefix)) {
+    $fileName = $fileName.Substring($prefix.Length)
+  } else {
+    $sandboxMatch = [regex]::Match($fileName, '(?i)/sandbox/(?:base|pr)(?:-[^/]+)?/')
+    if ($sandboxMatch.Success) {
+      $fileName = $fileName.Substring($sandboxMatch.Index + $sandboxMatch.Length)
+    }
+  }
+  return $fileName
+}
+
+function Invoke-TargetedVitestRerun {
+  param(
+    [string]$ChecksDir,
+    [string]$ResultsDir,
+    [string]$Worktree,
+    [string]$RunDir,
+    [string]$BinDir,
+    [string[]]$RelFiles
+  )
+  $quotedFiles = (@($RelFiles | ForEach-Object { Quote-Argument $_ }) -join ' ')
+  $cmdWrapperPath = Join-Path $BinDir 'run-pr-flake-rerun.cmd'
+  $cmdLines = New-Object Collections.Generic.List[string]
+  $null = $cmdLines.Add('@echo off')
+  $null = $cmdLines.Add('rem Generated for one pre-review flake rerun by Invoke-PrReview.ps1.')
+  $null = $cmdLines.Add('setlocal DisableDelayedExpansion')
+  $null = $cmdLines.Add('set "WT=%~1"')
+  $null = $cmdLines.Add('set "RES=%~2"')
+  $null = $cmdLines.Add('if "%WT%"=="" exit /b 2')
+  $null = $cmdLines.Add('if "%RES%"=="" exit /b 2')
+  $null = $cmdLines.Add('if not exist "%WT%\" exit /b 2')
+  $null = $cmdLines.Add('if not exist "%RES%\" mkdir "%RES%"')
+  $null = $cmdLines.Add('if not exist "%RES%\" exit /b 2')
+  $null = $cmdLines.Add('pushd "%WT%"')
+  $null = $cmdLines.Add('if errorlevel 1 exit /b 2')
+  $null = $cmdLines.Add('call node.exe ".\node_modules\vitest\vitest.mjs" run --maxWorkers=1 --reporter=default --reporter=json "--outputFile.json=%RES%\vitest.json" ' + $quotedFiles + ' > "%RES%\unit.log" 2>&1')
+  $null = $cmdLines.Add('set "STEP_UNIT=%ERRORLEVEL%"')
+  $null = $cmdLines.Add('popd')
+  $null = $cmdLines.Add('exit /b %STEP_UNIT%')
+  Write-Text $cmdWrapperPath (($cmdLines.ToArray() -join "`r`n") + "`r`n")
+
+  $wrapperPath = Join-Path $RunDir 'standard-pr-flake-rerun.ps1'
+  $wrapper = @"
+# Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-02.
+# Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+# Generated for one pre-review flake rerun by Invoke-PrReview.ps1.
+`$ErrorActionPreference = 'Stop'
+`$Code = 0
+try {
+  & $(ConvertTo-PsLiteral $script:StandardScript) -CredentialFile $(ConvertTo-PsLiteral $StandardCredentialFile) -Evidence $(ConvertTo-PsLiteral $ChecksDir) -Command $(ConvertTo-PsLiteral $script:CmdExe) -Arguments @('/d', '/c', $(ConvertTo-PsLiteral $cmdWrapperPath), $(ConvertTo-PsLiteral $Worktree), $(ConvertTo-PsLiteral $ResultsDir)) -WorkingDirectory $(ConvertTo-PsLiteral $Worktree) -TimeoutSec 600
+  `$Code = [int]`$LASTEXITCODE
+} catch {
+  [Console]::Error.WriteLine(`$_.Exception.Message)
+  `$Code = 1
+}
+exit `$Code
+"@
+  [IO.File]::WriteAllText($wrapperPath, ($wrapper -replace '\r?\n', "`r`n"), (New-Object Text.UTF8Encoding($true)))
+
+  $stdoutPath = Join-Path $RunDir 'standard-pr-flake-rerun.out.log'
+  $stderrPath = Join-Path $RunDir 'standard-pr-flake-rerun.err.log'
+  $process = Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe') `
+    -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (Quote-Argument $wrapperPath)) `
+    -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath `
+    -WindowStyle Hidden -PassThru
+  if (-not $process) {
+    return [pscustomobject]@{ exitCode = 1; summaryLine = $null; stdoutPath = $stdoutPath; stderrPath = $stderrPath; summary = $null }
+  }
+  $exitCode = 1
+  try {
+    $null = $process.Handle
+    if (-not $process.WaitForExit(720000)) {
+      $null = Invoke-Tool (Join-Path ([Environment]::GetFolderPath('System')) 'taskkill.exe') ('/T /F /PID ' + $process.Id) `
+        (Join-Path $RunDir 'flake-rerun-kill.out.log') (Join-Path $RunDir 'flake-rerun-kill.err.log')
+      $null = $process.WaitForExit(5000)
+      $exitCode = 124
+    } else {
+      $process.WaitForExit()
+      $exitCode = $process.ExitCode
+    }
+  } finally {
+    try { $process.Dispose() } catch { }
+  }
+  return [pscustomobject]@{
+    exitCode = $exitCode
+    summaryLine = (Get-Tail $stdoutPath 1)
+    stdoutPath = $stdoutPath
+    stderrPath = $stderrPath
+    summary = (Get-StandardSummary $ChecksDir)
+  }
+}
+
+function Invoke-PreReviewFlakeRerunIfEligible {
+  param(
+    $StepsPr,
+    $ReportBase,
+    $ReportPr,
+    [string]$ResultsPr,
+    [string]$PrTree,
+    [string]$Sandbox,
+    [string]$RunDir,
+    [string]$BinDir,
+    [string[]]$ChangedFiles
+  )
+  if ($null -eq $StepsPr -or $null -eq $ReportBase -or $null -eq $ReportPr) { return [string[]]@() }
+  foreach ($reqStep in @('install', 'build', 'typecheck')) {
+    $prop = $StepsPr.PSObject.Properties[$reqStep]
+    if (-not $prop -or $null -eq $prop.Value -or [int]$prop.Value -ne 0) { return [string[]]@() }
+  }
+
+  $newFailureKeys = New-Object Collections.Generic.List[string]
+  foreach ($key in @($ReportPr.map.Keys)) {
+    if ($ReportPr.map[$key] -ne 'failed') { continue }
+    if (-not $ReportBase.map.ContainsKey($key) -or $ReportBase.map[$key] -ne 'failed') {
+      $null = $newFailureKeys.Add([string]$key)
+    }
+  }
+  if ($newFailureKeys.Count -lt 1 -or $newFailureKeys.Count -gt 25) { return [string[]]@() }
+
+  $prVitestPath = Join-Path $ResultsPr 'vitest.json'
+  $prVitestText = Read-Text $prVitestPath
+  if ([string]::IsNullOrWhiteSpace($prVitestText)) { return [string[]]@() }
+  $prVitestData = $null
+  try { $prVitestData = $prVitestText | ConvertFrom-Json } catch { return [string[]]@() }
+  if ($prVitestData -isnot [pscustomobject] -or -not $prVitestData.PSObject.Properties['testResults']) { return [string[]]@() }
+
+  $failedAssertionKeys = @{}
+  foreach ($tr in @($prVitestData.testResults)) {
+    if (-not $tr -or [string]$tr.status -ne 'failed') { continue }
+    $fileKey = Get-VitestFileKey ([string]$tr.name) $PrTree
+    $relFile = Normalize-PrRelativePath $fileKey
+    if ([string]::IsNullOrWhiteSpace($relFile)) { return [string[]]@() }
+    $fileHasFailedAssertion = $false
+    foreach ($ar in @($tr.assertionResults)) {
+      if (-not $ar -or [string]$ar.status -ne 'failed') { continue }
+      $fullName = [string]$ar.fullName
+      if ($fullName) {
+        $failedAssertionKeys[$fileKey + ' > ' + $fullName] = $relFile
+        $fileHasFailedAssertion = $true
+      }
+    }
+    if (-not $fileHasFailedAssertion) { return [string[]]@() }
+  }
+
+  $candidateFiles = New-Object Collections.Generic.List[string]
+  $seenFiles = @{}
+  foreach ($key in $newFailureKeys) {
+    if (-not $failedAssertionKeys.ContainsKey($key)) { return [string[]]@() }
+    $relFile = $failedAssertionKeys[$key]
+    if (-not (Test-SafeRelativeTestPath $relFile)) { return [string[]]@() }
+    $absTest = Join-Path $PrTree ($relFile.Replace('/', '\'))
+    if (-not (Test-Path -LiteralPath $absTest -PathType Leaf)) { return [string[]]@() }
+    $lower = $relFile.ToLowerInvariant()
+    if (-not $seenFiles.ContainsKey($lower)) {
+      $seenFiles[$lower] = $true
+      $null = $candidateFiles.Add($relFile)
+    }
+  }
+  if ($candidateFiles.Count -lt 1 -or $candidateFiles.Count -gt 5) { return [string[]]@() }
+
+  $changedSet = @{}
+  foreach ($cf in @($ChangedFiles)) {
+    $normCf = Normalize-PrRelativePath $cf
+    if ($normCf) { $changedSet[$normCf.ToLowerInvariant()] = $true }
+  }
+  foreach ($rf in $candidateFiles) {
+    if ($changedSet.ContainsKey($rf.ToLowerInvariant())) { return [string[]]@() }
+  }
+
+  $retriedFilesArr = [string[]]$candidateFiles.ToArray()
+  $checksFlakeSandbox = Join-Path $Sandbox 'checks-pr-flake-rerun'
+  $resultsFlakeSandbox = Join-Path $Sandbox 'results-pr-flake-rerun'
+  $resultsFlakeOut = Join-Path $RunDir 'results-pr-flake-rerun'
+  $checksFlakeOut = Join-Path $RunDir 'checks-pr-flake-rerun'
+
+  $standardFlake = $null
+  try {
+    $standardFlake = Invoke-WithUntrustedChecksLock {
+      $r = Invoke-TargetedVitestRerun $checksFlakeSandbox $resultsFlakeSandbox $PrTree $RunDir $BinDir $retriedFilesArr
+      Copy-RunOutput $resultsFlakeSandbox $resultsFlakeOut | Out-Null
+      Copy-RunOutput $checksFlakeSandbox $checksFlakeOut | Out-Null
+      $r
+    }
+    $standardFlake.summary = Get-StandardSummary $checksFlakeOut
+  } catch {
+    [Console]::Error.WriteLine('pre-review flake rerun error: ' + $_.Exception.Message)
+    return [string[]]@()
+  }
+
+  if ($null -eq $standardFlake -or $standardFlake.exitCode -ne 0) { return [string[]]@() }
+  if ($null -eq $standardFlake.summary -or -not $standardFlake.summary.PSObject.Properties['exitCode'] -or [int]$standardFlake.summary.exitCode -ne 0) {
+    return [string[]]@()
+  }
+  if ($standardFlake.summary.PSObject.Properties['error'] -and -not [string]::IsNullOrWhiteSpace([string]$standardFlake.summary.error)) {
+    return [string[]]@()
+  }
+
+  $rerunJsonPath = Join-Path $resultsFlakeOut 'vitest.json'
+  $rerunText = Read-Text $rerunJsonPath
+  if ([string]::IsNullOrWhiteSpace($rerunText)) { return [string[]]@() }
+  $rerunData = $null
+  try { $rerunData = $rerunText | ConvertFrom-Json } catch { return [string[]]@() }
+  if ($rerunData -isnot [pscustomobject] -or -not $rerunData.PSObject.Properties['testResults']) { return [string[]]@() }
+  if (-not $rerunData.PSObject.Properties['numFailedTests'] -or $null -eq $rerunData.numFailedTests -or [int]$rerunData.numFailedTests -ne 0) {
+    return [string[]]@()
+  }
+  if (-not $rerunData.PSObject.Properties['numPassedTests'] -or $null -eq $rerunData.numPassedTests -or [int]$rerunData.numPassedTests -le 0) {
+    return [string[]]@()
+  }
+  $rerunTestResults = @($rerunData.testResults | Where-Object { $null -ne $_ })
+  if ($rerunTestResults.Count -eq 0) { return [string[]]@() }
+  foreach ($rtr in $rerunTestResults) {
+    if ([string]$rtr.status -ne 'passed') { return [string[]]@() }
+  }
+
+  $rerunReport = Get-VitestReport $rerunJsonPath $PrTree
+  if ($null -eq $rerunReport) { return [string[]]@() }
+  foreach ($key in $newFailureKeys) {
+    if (-not $rerunReport.map.ContainsKey($key) -or $rerunReport.map[$key] -ne 'passed') {
+      return [string[]]@()
+    }
+  }
+
+  $flipped = 0
+  foreach ($key in $newFailureKeys) {
+    if ($ReportPr.map[$key] -eq 'failed') {
+      $ReportPr.map[$key] = 'passed'
+      $flipped++
+    }
+  }
+  $ReportPr.passed = [int]$ReportPr.passed + $flipped
+  $ReportPr.failed = [Math]::Max(0, [int]$ReportPr.failed - $flipped)
+
+  $hasUnmatchedPrFailure = $false
+  foreach ($key in @($ReportPr.map.Keys)) {
+    if ($ReportPr.map[$key] -ne 'failed') { continue }
+    if (-not $ReportBase.map.ContainsKey($key) -or $ReportBase.map[$key] -ne 'failed') {
+      $hasUnmatchedPrFailure = $true
+      break
+    }
+  }
+  if (-not $hasUnmatchedPrFailure -or $ReportPr.failed -eq 0) {
+    if ($StepsPr.PSObject.Properties['unit']) {
+      $StepsPr.unit = 0
+    } else {
+      $StepsPr | Add-Member -NotePropertyName 'unit' -NotePropertyValue 0 -Force
+    }
+  }
+  [Console]::Error.WriteLine('pre-review flake rerun passed: ' + ($retriedFilesArr -join ', '))
+  return $retriedFilesArr
+}
+
 function Write-ChecksSummary {
-  param([string]$Path, [string]$RunDir, [string]$LabelBase, [string]$LabelPr, $StepsBase, $StepsPr, $ReportBase, $ReportPr, $StandardBase, $StandardPr)
+  param([string]$Path, [string]$RunDir, [string]$LabelBase, [string]$LabelPr, $StepsBase, $StepsPr, $ReportBase, $ReportPr, $StandardBase, $StandardPr, [string[]]$FlakeRetriedFiles = @())
   $lines = New-Object Collections.Generic.List[string]
   $null = $lines.Add('# Check results')
   $null = $lines.Add('')
@@ -682,6 +963,11 @@ function Write-ChecksSummary {
   $prE2eSkipped = [bool]($StepsPr -and $StepsPr.PSObject.Properties['e2eSkipped'] -and $StepsPr.e2eSkipped -eq $true)
   if ($baseE2eSkipped -or $prE2eSkipped) {
     $null = $lines.Add('Note: e2e skipped (docs/tests-only change).')
+    $null = $lines.Add('')
+  }
+  $cleanRetried = @($FlakeRetriedFiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+  if ($cleanRetried.Count -gt 0) {
+    $null = $lines.Add('Flake rerun (passed on isolated single-worker rerun): ' + ($cleanRetried -join ', '))
     $null = $lines.Add('')
   }
   $null = $lines.Add('| Step | base | pr |')
@@ -1155,25 +1441,72 @@ function Invoke-Devin {
   $inner = (Quote-Argument $script:DevinPath) + ' --model ' + $DevinModel +
     ' --permission-mode accept-edits --respect-workspace-trust false --prompt-file ' + (Quote-Argument $PromptPath) +
     ' -p > ' + (Quote-Argument $LogPath) + ' 2>&1'
-  $previous = $ErrorActionPreference
-  $ErrorActionPreference = 'Continue'
-  $process = $null
-  try {
-    # The run dir is the agent's workspace: accept-edits lets it write review.md there,
-    # while command execution still needs an approval that print mode never grants.
-    $process = Start-Process -FilePath $script:CmdExe -ArgumentList ('/d /c "' + $inner + '"') `
-      -WorkingDirectory $RunDir -PassThru -WindowStyle Hidden
-  } finally {
-    $ErrorActionPreference = $previous
+  $budgetMs = [long]2700000
+  $overallWatch = [Diagnostics.Stopwatch]::StartNew()
+  $taskkill = Join-Path ([Environment]::GetFolderPath('System')) 'taskkill.exe'
+  $reviewPath = Join-Path $RunDir 'review.md'
+  $verdictPath = Join-Path $RunDir 'verdict.json'
+
+  # The 45-minute cap covers at most 2 attempts; taskkill ends the whole tree on timeout or a wedged 0-byte log.
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
+    $remainingMs = $budgetMs - $overallWatch.ElapsedMilliseconds
+    if ($remainingMs -le 0) { return 'timeout' }
+
+    $attemptStart = [DateTime]::UtcNow
+    $attemptWatch = [Diagnostics.Stopwatch]::StartNew()
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $process = $null
+    try {
+      # The run dir is the agent's workspace: accept-edits lets it write review.md there,
+      # while command execution still needs an approval that print mode never grants.
+      $process = Start-Process -FilePath $script:CmdExe -ArgumentList ('/d /c "' + $inner + '"') `
+        -WorkingDirectory $RunDir -PassThru -WindowStyle Hidden
+    } finally {
+      $ErrorActionPreference = $previous
+    }
+    if (-not $process) { throw 'Could not start the Devin CLI.' }
+
+    $wedged = $false
+    try {
+      $null = $process.Handle
+      while ($true) {
+        $remainingMs = $budgetMs - $overallWatch.ElapsedMilliseconds
+        if ($remainingMs -le 0) {
+          $null = Invoke-Tool $taskkill ('/T /F /PID ' + $process.Id) `
+            (Join-Path $RunDir 'devin-kill.out.log') (Join-Path $RunDir 'devin-kill.err.log')
+          $null = $process.WaitForExit(5000)
+          return 'timeout'
+        }
+        $sliceMs = [int][Math]::Min([long]5000, $remainingMs)
+        if ($process.WaitForExit($sliceMs)) {
+          $process.WaitForExit()
+          return ('exitCode ' + $process.ExitCode)
+        }
+        if ($attempt -eq 1 -and $attemptWatch.ElapsedMilliseconds -ge [long]180000) {
+          $logItem = Get-Item -LiteralPath $LogPath -ErrorAction SilentlyContinue
+          $logEmpty = ($null -eq $logItem) -or ($logItem.Length -eq 0)
+          $reviewItem = Get-Item -LiteralPath $reviewPath -ErrorAction SilentlyContinue
+          $reviewTouched = ($null -ne $reviewItem) -and ($reviewItem.LastWriteTimeUtc -ge $attemptStart)
+          $verdictItem = Get-Item -LiteralPath $verdictPath -ErrorAction SilentlyContinue
+          $verdictTouched = ($null -ne $verdictItem) -and ($verdictItem.LastWriteTimeUtc -ge $attemptStart)
+          if ($logEmpty -and -not $reviewTouched -and -not $verdictTouched) {
+            $wedged = $true
+            $null = Invoke-Tool $taskkill ('/T /F /PID ' + $process.Id) `
+              (Join-Path $RunDir 'devin-kill-attempt1.out.log') (Join-Path $RunDir 'devin-kill-attempt1.err.log')
+            $null = $process.WaitForExit(5000)
+            [Console]::Error.WriteLine('Devin CLI produced 0-byte log after 180s; restarting once')
+            Start-Sleep -Seconds 3
+            break
+          }
+        }
+      }
+    } finally {
+      try { $process.Dispose() } catch { }
+    }
+    if (-not $wedged) { break }
   }
-  if (-not $process) { throw 'Could not start the Devin CLI.' }
-  # The 45-minute cap also covers the agent's own retries; taskkill ends the whole tree.
-  if (-not $process.WaitForExit(2700000)) {
-    $null = Invoke-Tool (Join-Path ([Environment]::GetFolderPath('System')) 'taskkill.exe') ('/T /F /PID ' + $process.Id) `
-      (Join-Path $RunDir 'devin-kill.out.log') (Join-Path $RunDir 'devin-kill.err.log')
-    return 'timeout'
-  }
-  return ('exitCode ' + $process.ExitCode)
+  return 'timeout'
 }
 
 function Remove-OldRuns {
@@ -1452,8 +1785,9 @@ try {
 
         $stepsPr = Get-Steps (Join-Path $resultsPr 'steps.json')
         $reportPr = Get-VitestReport (Join-Path $resultsPr 'vitest.json') $prTree
+        $preReviewFlakeRetried = @(Invoke-PreReviewFlakeRerunIfEligible $stepsPr $reportBase $reportPr $resultsPr $prTree $sandbox $runDir $binDir $changedFiles)
         $checksSummaryPath = Join-Path $runDir 'checks-summary.md'
-        $comparison = Write-ChecksSummary $checksSummaryPath $runDir 'base' 'pr' $stepsBase $stepsPr $reportBase $reportPr $standardBase $standardPr
+        $comparison = Write-ChecksSummary $checksSummaryPath $runDir 'base' 'pr' $stepsBase $stepsPr $reportBase $reportPr $standardBase $standardPr $preReviewFlakeRetried
 
         $template = Read-Text $script:PromptTemplate
         if ($null -eq $template) { throw 'review-prompt.md is missing.' }
@@ -1545,6 +1879,7 @@ try {
           newFailures = @($comparison.newFailures)
           fixed = @($comparison.fixed)
           absent = @($comparison.absent)
+          preReviewFlakeRetried = @($preReviewFlakeRetried)
           verdict = $verdict
           reviewOk = $reviewOk
           posted = $posted

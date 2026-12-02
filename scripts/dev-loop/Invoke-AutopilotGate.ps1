@@ -985,11 +985,11 @@ function Test-BlockingPointIsOnlyFlake {
     if ([string]::IsNullOrWhiteSpace($f)) { continue }
     if (Test-PointCitesFile $Point $f) {
       $citesRetried = $true
-      $remainder = [regex]::Replace($remainder, [regex]::Escape($f), ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-      $remainder = [regex]::Replace($remainder, [regex]::Escape($f.Replace('/', '\')), ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+      $remainder = [regex]::Replace($remainder, [regex]::Escape($f) + '(?::\d+(?::\d+)?)?', ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+      $remainder = [regex]::Replace($remainder, [regex]::Escape($f.Replace('/', '\')) + '(?::\d+(?::\d+)?)?', ' ', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
       $leaf = Split-Path -Leaf $f
       if (-not [string]::IsNullOrWhiteSpace($leaf)) {
-        $leafPattern = '(?i)(?:(?<=^)|(?<=[^A-Za-z0-9_.-]))' + [regex]::Escape($leaf) + '(?:(?=$)|(?=[^A-Za-z0-9_.-]))'
+        $leafPattern = '(?i)(?:(?<=^)|(?<=[^A-Za-z0-9_.-]))' + [regex]::Escape($leaf) + '(?:(?::\d+(?::\d+)?)(?:(?=$)|(?=[^0-9]))|(?=$)|(?=[^A-Za-z0-9_.-]))'
         $remainder = [regex]::Replace($remainder, $leafPattern, ' ')
       }
     }
@@ -1021,14 +1021,18 @@ function Test-BlockingPointIsOnlyFlake {
     return $false
   }
   # Conservative: drop the point only when what remains, after removing the retried tests, is just
-  # a short statement about that test failing. Any longer description may name another defect
-  # in prose, so the point stays blocking.
-  $flakeWords = @('the','a','an','this','that','these','it','its','is','are','was','were','be','been','in','on','at','of','to','for','with','by','and','or','due','when','under','from','test','tests','case','cases','spec','suite','file','unit','vitest','fail','fails','failed','failing','failure','failures','flaky','flake','flakes','intermittent','intermittently','timeout','timeouts','timed','out','times','rerun','retry','passes','pass','passed','pr','gate','run','runs','ci','windows','assertion','assertions','expected','received','error','errors','still','now','again','currently','because','so','must','should','fix','fixed','green','red','not','no')
+  # a short statement about those tests failing (including standard base-vs-PR flake triage wording).
+  # Any longer description may name another defect in prose, so the point stays blocking.
+  $flakeWords = @(
+    'the','a','an','this','that','these','it','its','is','are','was','were','be','been','in','on','at','of','to','for','with','by','and','or','due','when','under','from',
+    'test','tests','case','cases','spec','suite','file','unit','vitest','fail','fails','failed','failing','failure','failures','flaky','flake','flakes','intermittent','intermittently','timeout','timeouts','timed','out','times','rerun','retry','passes','pass','passed','pr','gate','run','runs','ci','windows','assertion','assertions','expected','received','error','errors','still','now','again','currently','because','so','must','should','fix','fixed','green','red','not','no',
+    'base','main','branch','head','but','while','whereas','however','both','all','either','each','one','two','three','four','five','line','lines','investigate','regression','regressions','produce','provide','clean','repeat','repeated','isolated','isolation','evidence','confirm','confirming','verify','verifying','whether','independent','independently','unrelated','unchanged','untouched','before','merging','merge'
+  )
   $otherWords = 0
   foreach ($wm in [regex]::Matches($remainder, '[A-Za-z][A-Za-z\-]{2,}')) {
     if ($flakeWords -notcontains $wm.Value.ToLowerInvariant()) { $otherWords++ }
   }
-  if ($otherWords -gt 6) { return $false }
+  if ($otherWords -gt 2) { return $false }
   return $true
 }
 
