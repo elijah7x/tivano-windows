@@ -444,15 +444,21 @@ function Test-DocsOnlyFiles {
 
 function Get-PrChangedFilesForReview {
   param([string]$MergeBase, [string]$HeadSha)
-  if ([string]::IsNullOrWhiteSpace($MergeBase) -or [string]::IsNullOrWhiteSpace($HeadSha)) { return @() }
-  $diffRes = Invoke-Git ('-c core.quotepath=false diff --no-renames --name-only ' + $MergeBase + '..' + $HeadSha)
-  if ($diffRes.exitCode -ne 0 -or [string]::IsNullOrWhiteSpace($diffRes.text)) { return @() }
-  $files = New-Object Collections.Generic.List[string]
-  foreach ($line in @($diffRes.text -split "`r?`n")) {
-    $trimmed = $line.Trim()
-    if ($trimmed) { $null = $files.Add($trimmed) }
+  if ([string]::IsNullOrWhiteSpace($MergeBase) -or [string]::IsNullOrWhiteSpace($HeadSha)) {
+    return [pscustomobject]@{ ok = $false; files = [string[]]@() }
   }
-  return [string[]]$files.ToArray()
+  $diffRes = Invoke-Git ('-c core.quotepath=false diff --no-renames --name-only ' + $MergeBase + '..' + $HeadSha)
+  if ($diffRes.exitCode -ne 0) {
+    return [pscustomobject]@{ ok = $false; files = [string[]]@() }
+  }
+  $files = New-Object Collections.Generic.List[string]
+  if (-not [string]::IsNullOrWhiteSpace($diffRes.text)) {
+    foreach ($line in @($diffRes.text -split "`r?`n")) {
+      $trimmed = $line.Trim()
+      if ($trimmed) { $null = $files.Add($trimmed) }
+    }
+  }
+  return [pscustomobject]@{ ok = $true; files = [string[]]$files.ToArray() }
 }
 
 function Prune-BaseCache {
@@ -733,12 +739,34 @@ function Invoke-TargetedVitestRerun {
   $null = $cmdLines.Add('if not exist "%WT%\" exit /b 2')
   $null = $cmdLines.Add('if not exist "%RES%\" mkdir "%RES%"')
   $null = $cmdLines.Add('if not exist "%RES%\" exit /b 2')
+  $rawWorkers = $env:TIVANO_GATE_VITEST_WORKERS
+  if (-not [string]::IsNullOrWhiteSpace($rawWorkers) -and $rawWorkers.Trim() -match '^[1-9][0-9]*$') {
+    $null = $cmdLines.Add('set "TIVANO_GATE_VITEST_WORKERS=' + $rawWorkers.Trim() + '"')
+  }
+  $null = $cmdLines.Add('if not defined TIVANO_GATE_VITEST_WORKERS set "TIVANO_GATE_VITEST_WORKERS=4"')
+  $null = $cmdLines.Add('if "%TIVANO_GATE_VITEST_WORKERS%"=="" set "TIVANO_GATE_VITEST_WORKERS=4"')
+  $null = $cmdLines.Add('set "STEP_INSTALL=null"')
+  $null = $cmdLines.Add('set "STEP_BUILD=null"')
+  $null = $cmdLines.Add('set "STEP_UNIT=null"')
   $null = $cmdLines.Add('pushd "%WT%"')
-  $null = $cmdLines.Add('if errorlevel 1 exit /b 2')
-  $null = $cmdLines.Add('call node.exe ".\node_modules\vitest\vitest.mjs" run --maxWorkers=1 --reporter=default --reporter=json "--outputFile.json=%RES%\vitest.json" ' + $quotedFiles + ' > "%RES%\unit.log" 2>&1')
+  $null = $cmdLines.Add('if errorlevel 1 (')
+  $null = $cmdLines.Add('  > "%RES%\steps.json" echo {"error":"cannot enter the worktree","install":null,"build":null,"unit":null}')
+  $null = $cmdLines.Add('  exit /b 2')
+  $null = $cmdLines.Add(')')
+  $null = $cmdLines.Add('call npm.cmd ci --no-audit --no-fund > "%RES%\install.log" 2>&1')
+  $null = $cmdLines.Add('set "STEP_INSTALL=%ERRORLEVEL%"')
+  $null = $cmdLines.Add('if not "%STEP_INSTALL%"=="0" goto :finish')
+  $null = $cmdLines.Add('call npm.cmd run build > "%RES%\build.log" 2>&1')
+  $null = $cmdLines.Add('set "STEP_BUILD=%ERRORLEVEL%"')
+  $null = $cmdLines.Add('if not "%STEP_BUILD%"=="0" goto :finish')
+  $null = $cmdLines.Add('call node.exe ".\node_modules\vitest\vitest.mjs" run --maxWorkers=%TIVANO_GATE_VITEST_WORKERS% --reporter=default --reporter=json "--outputFile.json=%RES%\vitest.json" ' + $quotedFiles + ' > "%RES%\unit.log" 2>&1')
   $null = $cmdLines.Add('set "STEP_UNIT=%ERRORLEVEL%"')
+  $null = $cmdLines.Add(':finish')
   $null = $cmdLines.Add('popd')
-  $null = $cmdLines.Add('exit /b %STEP_UNIT%')
+  $null = $cmdLines.Add('if exist "%RES%" (')
+  $null = $cmdLines.Add('  > "%RES%\steps.json" echo {"install":%STEP_INSTALL%,"build":%STEP_BUILD%,"unit":%STEP_UNIT%}')
+  $null = $cmdLines.Add(')')
+  $null = $cmdLines.Add('exit /b 0')
   Write-Text $cmdWrapperPath (($cmdLines.ToArray() -join "`r`n") + "`r`n")
 
   $wrapperPath = Join-Path $RunDir 'standard-pr-flake-rerun.ps1'
@@ -749,7 +777,7 @@ function Invoke-TargetedVitestRerun {
 `$ErrorActionPreference = 'Stop'
 `$Code = 0
 try {
-  & $(ConvertTo-PsLiteral $script:StandardScript) -CredentialFile $(ConvertTo-PsLiteral $StandardCredentialFile) -Evidence $(ConvertTo-PsLiteral $ChecksDir) -Command $(ConvertTo-PsLiteral $script:CmdExe) -Arguments @('/d', '/c', $(ConvertTo-PsLiteral $cmdWrapperPath), $(ConvertTo-PsLiteral $Worktree), $(ConvertTo-PsLiteral $ResultsDir)) -WorkingDirectory $(ConvertTo-PsLiteral $Worktree) -TimeoutSec 600
+  & $(ConvertTo-PsLiteral $script:StandardScript) -CredentialFile $(ConvertTo-PsLiteral $StandardCredentialFile) -Evidence $(ConvertTo-PsLiteral $ChecksDir) -Command $(ConvertTo-PsLiteral $script:CmdExe) -Arguments @('/d', '/c', $(ConvertTo-PsLiteral $cmdWrapperPath), $(ConvertTo-PsLiteral $Worktree), $(ConvertTo-PsLiteral $ResultsDir)) -WorkingDirectory $(ConvertTo-PsLiteral $Worktree) -TimeoutSec 900
   `$Code = [int]`$LASTEXITCODE
 } catch {
   [Console]::Error.WriteLine(`$_.Exception.Message)
@@ -771,7 +799,7 @@ exit `$Code
   $exitCode = 1
   try {
     $null = $process.Handle
-    if (-not $process.WaitForExit(720000)) {
+    if (-not $process.WaitForExit(1020000)) {
       $null = Invoke-Tool (Join-Path ([Environment]::GetFolderPath('System')) 'taskkill.exe') ('/T /F /PID ' + $process.Id) `
         (Join-Path $RunDir 'flake-rerun-kill.out.log') (Join-Path $RunDir 'flake-rerun-kill.err.log')
       $null = $process.WaitForExit(5000)
@@ -794,6 +822,8 @@ exit `$Code
 
 function Invoke-PreReviewFlakeRerunIfEligible {
   param(
+    [int]$PrNumber,
+    [string]$HeadSha,
     $StepsPr,
     $ReportBase,
     $ReportPr,
@@ -802,8 +832,10 @@ function Invoke-PreReviewFlakeRerunIfEligible {
     [string]$Sandbox,
     [string]$RunDir,
     [string]$BinDir,
+    [bool]$ChangedFilesOk,
     [string[]]$ChangedFiles
   )
+  if (-not $ChangedFilesOk -or $null -eq $ChangedFiles -or $ChangedFiles.Count -eq 0) { return [string[]]@() }
   if ($null -eq $StepsPr -or $null -eq $ReportBase -or $null -eq $ReportPr) { return [string[]]@() }
   foreach ($reqStep in @('install', 'build', 'typecheck')) {
     $prop = $StepsPr.PSObject.Properties[$reqStep]
@@ -850,8 +882,6 @@ function Invoke-PreReviewFlakeRerunIfEligible {
     if (-not $failedAssertionKeys.ContainsKey($key)) { return [string[]]@() }
     $relFile = $failedAssertionKeys[$key]
     if (-not (Test-SafeRelativeTestPath $relFile)) { return [string[]]@() }
-    $absTest = Join-Path $PrTree ($relFile.Replace('/', '\'))
-    if (-not (Test-Path -LiteralPath $absTest -PathType Leaf)) { return [string[]]@() }
     $lower = $relFile.ToLowerInvariant()
     if (-not $seenFiles.ContainsKey($lower)) {
       $seenFiles[$lower] = $true
@@ -870,15 +900,28 @@ function Invoke-PreReviewFlakeRerunIfEligible {
   }
 
   $retriedFilesArr = [string[]]$candidateFiles.ToArray()
+  $flakeTree = Join-Path $Sandbox ('pr-flake-' + $PrNumber + '-' + $script:RunInstanceId)
   $checksFlakeSandbox = Join-Path $Sandbox 'checks-pr-flake-rerun'
   $resultsFlakeSandbox = Join-Path $Sandbox 'results-pr-flake-rerun'
   $resultsFlakeOut = Join-Path $RunDir 'results-pr-flake-rerun'
   $checksFlakeOut = Join-Path $RunDir 'checks-pr-flake-rerun'
 
   $standardFlake = $null
+  $flakeTreeCreated = $false
   try {
+    $addFlake = Invoke-WithGitLock {
+      Invoke-Git ('worktree add --detach ' + (Quote-Argument $flakeTree) + ' ' + $HeadSha)
+    }
+    if ($addFlake.exitCode -ne 0) { return [string[]]@() }
+    $flakeTreeCreated = $true
+
+    foreach ($rf in $retriedFilesArr) {
+      $absTest = Join-Path $flakeTree ($rf.Replace('/', '\'))
+      if (-not (Test-Path -LiteralPath $absTest -PathType Leaf)) { return [string[]]@() }
+    }
+
     $standardFlake = Invoke-WithUntrustedChecksLock {
-      $r = Invoke-TargetedVitestRerun $checksFlakeSandbox $resultsFlakeSandbox $PrTree $RunDir $BinDir $retriedFilesArr
+      $r = Invoke-TargetedVitestRerun $checksFlakeSandbox $resultsFlakeSandbox $flakeTree $RunDir $BinDir $retriedFilesArr
       Copy-RunOutput $resultsFlakeSandbox $resultsFlakeOut | Out-Null
       Copy-RunOutput $checksFlakeSandbox $checksFlakeOut | Out-Null
       $r
@@ -887,6 +930,13 @@ function Invoke-PreReviewFlakeRerunIfEligible {
   } catch {
     [Console]::Error.WriteLine('pre-review flake rerun error: ' + $_.Exception.Message)
     return [string[]]@()
+  } finally {
+    if ($flakeTreeCreated) {
+      $null = Invoke-WithGitLock {
+        $null = Invoke-Git ('worktree remove --force ' + (Quote-Argument $flakeTree))
+        $null = Invoke-Git 'worktree prune'
+      }
+    }
   }
 
   if ($null -eq $standardFlake -or $standardFlake.exitCode -ne 0) { return [string[]]@() }
@@ -895,6 +945,13 @@ function Invoke-PreReviewFlakeRerunIfEligible {
   }
   if ($standardFlake.summary.PSObject.Properties['error'] -and -not [string]::IsNullOrWhiteSpace([string]$standardFlake.summary.error)) {
     return [string[]]@()
+  }
+
+  $rerunSteps = Get-Steps (Join-Path $resultsFlakeOut 'steps.json')
+  if ($null -eq $rerunSteps) { return [string[]]@() }
+  foreach ($reqRerunStep in @('install', 'build', 'unit')) {
+    $rProp = $rerunSteps.PSObject.Properties[$reqRerunStep]
+    if (-not $rProp -or $null -eq $rProp.Value -or [int]$rProp.Value -ne 0) { return [string[]]@() }
   }
 
   $rerunJsonPath = Join-Path $resultsFlakeOut 'vitest.json'
@@ -915,7 +972,7 @@ function Invoke-PreReviewFlakeRerunIfEligible {
     if ([string]$rtr.status -ne 'passed') { return [string[]]@() }
   }
 
-  $rerunReport = Get-VitestReport $rerunJsonPath $PrTree
+  $rerunReport = Get-VitestReport $rerunJsonPath $flakeTree
   if ($null -eq $rerunReport) { return [string[]]@() }
   foreach ($key in $newFailureKeys) {
     if (-not $rerunReport.map.ContainsKey($key) -or $rerunReport.map[$key] -ne 'passed') {
@@ -923,32 +980,9 @@ function Invoke-PreReviewFlakeRerunIfEligible {
     }
   }
 
-  $flipped = 0
-  foreach ($key in $newFailureKeys) {
-    if ($ReportPr.map[$key] -eq 'failed') {
-      $ReportPr.map[$key] = 'passed'
-      $flipped++
-    }
-  }
-  $ReportPr.passed = [int]$ReportPr.passed + $flipped
-  $ReportPr.failed = [Math]::Max(0, [int]$ReportPr.failed - $flipped)
-
-  $hasUnmatchedPrFailure = $false
-  foreach ($key in @($ReportPr.map.Keys)) {
-    if ($ReportPr.map[$key] -ne 'failed') { continue }
-    if (-not $ReportBase.map.ContainsKey($key) -or $ReportBase.map[$key] -ne 'failed') {
-      $hasUnmatchedPrFailure = $true
-      break
-    }
-  }
-  if (-not $hasUnmatchedPrFailure -or $ReportPr.failed -eq 0) {
-    if ($StepsPr.PSObject.Properties['unit']) {
-      $StepsPr.unit = 0
-    } else {
-      $StepsPr | Add-Member -NotePropertyName 'unit' -NotePropertyValue 0 -Force
-    }
-  }
-  [Console]::Error.WriteLine('pre-review flake rerun passed: ' + ($retriedFilesArr -join ', '))
+  # Preserve the original failure in $ReportPr, $StepsPr.unit, New failures, and gate.json so neither a
+  # parallel-suite concurrency regression nor a cross-module regression is hidden from the reviewer or gate.
+  [Console]::Error.WriteLine('pre-review diagnostic flake rerun passed: ' + ($retriedFilesArr -join ', '))
   return $retriedFilesArr
 }
 
@@ -967,7 +1001,7 @@ function Write-ChecksSummary {
   }
   $cleanRetried = @($FlakeRetriedFiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
   if ($cleanRetried.Count -gt 0) {
-    $null = $lines.Add('Flake rerun (passed on isolated single-worker rerun): ' + ($cleanRetried -join ', '))
+    $null = $lines.Add('Diagnostic rerun (fresh checkout + npm ci, parallel workers): passed on rerun for ' + ($cleanRetried -join ', ') + ' (original failure preserved below; keep blocking if the PR diff could cause it).')
     $null = $lines.Add('')
   }
   $null = $lines.Add('| Step | base | pr |')
@@ -1691,8 +1725,9 @@ try {
         if ($addPr.exitCode -ne 0) { throw ('git worktree add (pr) failed: ' + $addPr.error) }
         $worktrees += $prTree
 
-        $changedFiles = @(Get-PrChangedFilesForReview $mergeBase $sha | Where-Object { $_ })
-        $skipE2e = Test-DocsOnlyFiles $changedFiles
+        $changedInfo = Get-PrChangedFilesForReview $mergeBase $sha
+        $changedFiles = @($changedInfo.files | Where-Object { $_ })
+        $skipE2e = ($changedInfo.ok -and (Test-DocsOnlyFiles $changedFiles))
 
         $diffOut = Join-Path $runDir 'diff.patch'
         $diffErr = Join-Path $runDir 'diff.err.log'
@@ -1785,7 +1820,7 @@ try {
 
         $stepsPr = Get-Steps (Join-Path $resultsPr 'steps.json')
         $reportPr = Get-VitestReport (Join-Path $resultsPr 'vitest.json') $prTree
-        $preReviewFlakeRetried = @(Invoke-PreReviewFlakeRerunIfEligible $stepsPr $reportBase $reportPr $resultsPr $prTree $sandbox $runDir $binDir $changedFiles)
+        $preReviewFlakeRetried = @(Invoke-PreReviewFlakeRerunIfEligible $number $sha $stepsPr $reportBase $reportPr $resultsPr $prTree $sandbox $runDir $binDir ([bool]$changedInfo.ok) $changedFiles)
         $checksSummaryPath = Join-Path $runDir 'checks-summary.md'
         $comparison = Write-ChecksSummary $checksSummaryPath $runDir 'base' 'pr' $stepsBase $stepsPr $reportBase $reportPr $standardBase $standardPr $preReviewFlakeRetried
 

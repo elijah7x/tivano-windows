@@ -1016,23 +1016,30 @@ function Test-BlockingPointIsOnlyFlake {
     return $false
   }
 
-  # Keep blocking if the remaining text mentions another check failure or non-flake review issue.
-  if ($remainder -match '(?i)(?:\b(?:install|build|typecheck|tsc|e2e|playwright|electron|i18n|zh-hans|translation|localiz(?:e|ation)|license|attribution|secret|credential|screenshot|parity)\b|;\s*also\b|\band\s+also\b|\badditionally\b|\bseparately\b|\bin\s+addition\b)') {
+  # Strip only the standard reviewer instruction asking to either fix a regression or prove the retried failure is an independent flake.
+  $remainder = [regex]::Replace(
+    $remainder,
+    '(?i);\s*investigate\s+and\s+fix\s+the\s+regression\s+or\s+(?:produce|provide)\s+(?:clean\s+)?(?:repeat|repeated|isolated|rerun)\s+evidence\s+that\s+(?:it\s+is\s+an?\s+|both\s+are\s+|all\s+are\s+|these\s+are\s+|they\s+are\s+)?(?:independent\s+|unrelated\s+)?flakes?\.?\s*$',
+    ' '
+  )
+
+  # Keep blocking if any second clause separator (: or ;) or non-flake review keyword remains.
+  if ($remainder -match '[:;]') { return $false }
+  if ($remainder -match '(?i)(?:\b(?:install|build|typecheck|tsc|e2e|playwright|electron|i18n|zh-hans|translation|localiz(?:e|ation)|license|attribution|secret|credential|screenshot|parity)\b|\band\s+also\b|\badditionally\b|\bseparately\b|\bin\s+addition\b)') {
     return $false
   }
-  # Conservative: drop the point only when what remains, after removing the retried tests, is just
-  # a short statement about those tests failing (including standard base-vs-PR flake triage wording).
-  # Any longer description may name another defect in prose, so the point stays blocking.
+  # Strict: drop the point only when EVERY remaining word after removing the retried tests is pure
+  # test-failure/flake comparison vocabulary (zero unrecognized domain/defect words allowed).
   $flakeWords = @(
     'the','a','an','this','that','these','it','its','is','are','was','were','be','been','in','on','at','of','to','for','with','by','and','or','due','when','under','from',
-    'test','tests','case','cases','spec','suite','file','unit','vitest','fail','fails','failed','failing','failure','failures','flaky','flake','flakes','intermittent','intermittently','timeout','timeouts','timed','out','times','rerun','retry','passes','pass','passed','pr','gate','run','runs','ci','windows','assertion','assertions','expected','received','error','errors','still','now','again','currently','because','so','must','should','fix','fixed','green','red','not','no',
-    'base','main','branch','head','but','while','whereas','however','both','all','either','each','one','two','three','four','five','line','lines','investigate','regression','regressions','produce','provide','clean','repeat','repeated','isolated','isolation','evidence','confirm','confirming','verify','verifying','whether','independent','independently','unrelated','unchanged','untouched','before','merging','merge'
+    'test','tests','case','cases','spec','suite','file','files','unit','vitest','fail','fails','failed','failing','failure','failures','flaky','flake','flakes','intermittent','intermittently','timeout','timeouts','timed','out','times','rerun','retry','passes','pass','passed','pr','gate','run','runs','ci','windows','assertion','assertions','expected','received','error','errors','still','now','again','currently','because','so','must','should','fix','fixed','green','red','not','no',
+    'base','main','branch','head','but','while','whereas','however','both','all','either','each','one','two','three','four','five','line','lines','clean','repeat','repeated','isolated','isolation','unrelated','unchanged','untouched'
   )
   $otherWords = 0
   foreach ($wm in [regex]::Matches($remainder, '[A-Za-z][A-Za-z\-]{2,}')) {
     if ($flakeWords -notcontains $wm.Value.ToLowerInvariant()) { $otherWords++ }
   }
-  if ($otherWords -gt 2) { return $false }
+  if ($otherWords -gt 0) { return $false }
   return $true
 }
 
