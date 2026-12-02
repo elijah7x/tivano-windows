@@ -51,6 +51,7 @@ import {
   type RepoProbe,
 } from "./gitView";
 import {
+  boundedForgePath,
   existingRequestUrl,
   firstHttpsUrl,
   forgeUserChildEnv,
@@ -1122,9 +1123,17 @@ export class GitService {
       }
 
       const command = pullRequestCreateCommand(remoteUrl, title, body);
-      const env = this.deps.forgeEnv?.() ?? forgeUserChildEnv(process.env.PATH ?? "");
-      const executable = resolveForgeExecutable(command.bin, env.PATH ?? "", this.platform);
+      const processPathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path");
+      const hostPath = (processPathKey ? process.env[processPathKey] : "") ?? "";
+      const suppliedEnv = this.deps.forgeEnv?.() ??
+        forgeUserChildEnv(hostPath, process.env, { platform: this.platform, preferredExecutables: [this.gitExe] });
+      const resolutionPath = this.deps.forgeEnv ? suppliedEnv.PATH ?? "" : hostPath;
+      const executable = resolveForgeExecutable(command.bin, resolutionPath, this.platform);
       if (!executable) return fail(command.bin + "-not-found");
+      const env = {
+        ...suppliedEnv,
+        PATH: boundedForgePath(resolutionPath, this.platform, [executable, this.gitExe]),
+      };
       const created = await this.awaitOp(
         op,
         this.runForgeOp(op, executable, command.args, {

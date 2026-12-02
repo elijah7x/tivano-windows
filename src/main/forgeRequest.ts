@@ -8,6 +8,72 @@ import { lstatSync } from "node:fs";
 export type ForgeRequestKind = "github" | "gitlab" | "gitea";
 export interface ForgeRequestCommand { kind: ForgeRequestKind; bin: "gh" | "glab" | "tea"; args: string[] }
 
+export const FORGE_ARG_UTF8_CAP = 2048;
+export const FORGE_ENV_VALUE_UTF8_CAP = 4096;
+
+export function utf8ByteLength(value: string): number {
+  return Buffer.byteLength(value, "utf8");
+}
+
+export function capUtf8Bytes(value: string, maxBytes: number): string {
+  const bytes = Buffer.from(value, "utf8");
+  if (bytes.length <= maxBytes) return value;
+  let end = Math.max(0, maxBytes);
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end).toString("utf8");
+}
+
+function capForgeArg(value: string): string {
+  if (utf8ByteLength(value) <= FORGE_ARG_UTF8_CAP) return value;
+  const marker = "…";
+  const room = FORGE_ARG_UTF8_CAP - utf8ByteLength(marker);
+  return capUtf8Bytes(value, room).trimEnd() + marker;
+}
+
+function executableDir(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const index = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+  if (index < 0) return "";
+  if (index === 2 && /^[a-zA-Z]:/.test(trimmed)) return trimmed.slice(0, 3);
+  return trimmed.slice(0, index);
+}
+
+function forgePathEntry(raw: string): string {
+  let dir = raw.trim();
+  if (dir.length >= 2 && dir.startsWith('"') && dir.endsWith('"')) dir = dir.slice(1, -1).trim();
+  return dir;
+}
+
+function validForgePathEntry(dir: string, platform: NodeJS.Platform): boolean {
+  if (!dir || dir === "." || dir.startsWith("\\\\") || dir.startsWith("//") || /^file:/i.test(dir)) return false;
+  return platform === "win32" ? /^[a-zA-Z]:[\\/]/.test(dir) : dir.startsWith("/");
+}
+
+export function boundedForgePath(
+  pathValue: string,
+  platform: NodeJS.Platform,
+  preferredExecutables: readonly string[] = [],
+): string {
+  const win = platform === "win32";
+  const sep = win ? ";" : ":";
+  const entries: string[] = [];
+  const add = (raw: string): void => {
+    const dir = forgePathEntry(raw);
+    if (!validForgePathEntry(dir, platform)) return;
+    if (entries.some((x) => (win ? x.toLowerCase() === dir.toLowerCase() : x === dir))) return;
+    entries.push(dir);
+  };
+  for (const executable of preferredExecutables) add(executableDir(executable));
+  for (const raw of pathValue.split(sep)) add(raw);
+  let out = "";
+  for (const dir of entries) {
+    const next = out ? out + sep + dir : dir;
+    if (utf8ByteLength(next) > FORGE_ENV_VALUE_UTF8_CAP) continue;
+    out = next;
+  }
+  return out;
+}
+
 /** Best-effort web root for ssh/https GitLab remotes; embedded credentials are discarded. */
 function parseGitlabRemote(remoteUrl: string): { origin: string; repoPath: string } | undefined {
   const scp = /^(?:ssh:\/\/)?git@([^:/]+):\/?(.+)$/.exec(remoteUrl);
@@ -43,8 +109,8 @@ export function forgeForRemote(remoteUrl: string): ForgeRequestKind {
 /** Fixed creation argv. Text is data inside the argv array — no shell expands it. */
 export function pullRequestCreateCommand(remoteUrl: string, title: string, body: string): ForgeRequestCommand {
   const kind = forgeForRemote(remoteUrl);
-  const cleanTitle = (title.trim().split(/\r?\n/, 1)[0] || "Update").slice(0, 1000);
-  const cleanBody = body.trim() || "Opened from Tivano.";
+  const cleanTitle = capForgeArg(title.trim().split(/\r?\n/, 1)[0] || "Update");
+  const cleanBody = capForgeArg(body.trim() || "Opened from Tivano.");
   if (kind === "github") return { kind, bin: "gh", args: ["pr", "create", "--title", cleanTitle, "--body", cleanBody] };
   if (kind === "gitlab")
     return { kind, bin: "glab", args: ["mr", "create", "--title", cleanTitle, "--description", cleanBody, "--yes"] };
@@ -63,10 +129,8 @@ export function resolveForgeExecutable(
 ): string | undefined {
   const win = platform === "win32";
   for (const raw of pathValue.split(win ? ";" : ":")) {
-    const dir = raw.trim();
-    if (!dir || dir === "." || dir.startsWith("\\\\") || dir.startsWith("//") || /^file:/i.test(dir)) continue;
-    const abs = win ? /^[a-zA-Z]:[\\/]/.test(dir) : dir.startsWith("/");
-    if (!abs) continue;
+    const dir = forgePathEntry(raw);
+    if (!validForgePathEntry(dir, platform)) continue;
     const sep = dir.endsWith("\\") || dir.endsWith("/") ? "" : win ? "\\" : "/";
     const candidate = `${dir}${sep}${win ? `${bin}.exe` : bin}`;
     if (isFile(candidate)) return candidate;
@@ -99,10 +163,15 @@ export function existingRequestUrl(text: string, remoteUrl: string): string | un
 export function forgeUserChildEnv(
   path: string,
   source: Record<string, string | undefined> = process.env,
+  opts?: { platform?: NodeJS.Platform; preferredExecutables?: readonly string[] },
 ): Record<string, string> {
   const pathKey = Object.keys(source).find((k) => k.toLowerCase() === "path");
   const env: Record<string, string> = {
-    PATH: path || (pathKey ? source[pathKey] : "") || "",
+    PATH: boundedForgePath(
+      path || (pathKey ? source[pathKey] : "") || "",
+      opts?.platform ?? process.platform,
+      opts?.preferredExecutables ?? [],
+    ),
     LANG: "C",
     LC_ALL: "C",
     CI: "1",
@@ -115,7 +184,7 @@ export function forgeUserChildEnv(
   ]) {
     const hit = Object.keys(source).find((k) => k.toLowerCase() === key.toLowerCase());
     const value = hit ? source[hit] : undefined;
-    if (value) env[hit!] = value;
+    if (value && utf8ByteLength(value) <= FORGE_ENV_VALUE_UTF8_CAP) env[hit!] = value;
   }
   return env;
 }

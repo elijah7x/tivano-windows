@@ -4,17 +4,19 @@
 // duplicate-request recovery, spawn-failure honesty/fallback, and the pure
 // Toolbox action gates. No real forge, credential, or network is touched.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/main/engine";
 import {
+  boundedForgePath,
   existingRequestUrl,
   firstHttpsUrl,
   forgeUserChildEnv,
   pullRequestCreateCommand,
   resolveForgeExecutable,
+  utf8ByteLength,
 } from "../src/main/forgeRequest";
 import type { GitRunResult, GitRunner } from "../src/main/gitExec";
 import { GitService } from "../src/main/gitService";
@@ -180,7 +182,7 @@ describe("P1-42 pure forge helpers", () => {
   });
 
   it("builds a minimal non-prompting CLI environment without forwarding tokens", () => {
-    const env = forgeUserChildEnv("fixture-path", {
+    const env = forgeUserChildEnv("C:\\fixture", {
       PATH: "ignored-when-explicit",
       HOME: "home",
       USERPROFILE: "profile",
@@ -188,14 +190,96 @@ describe("P1-42 pure forge helpers", () => {
       GITHUB_TOKEN: "secret",
       GLAB_TOKEN: "secret",
       TEA_TOKEN: "secret",
-    });
-    expect(env.PATH).toBe("fixture-path");
+    }, { platform: "win32" });
+    expect(env.PATH).toBe("C:\\fixture");
     expect(env.HOME).toBe("home");
     expect(env.GH_PROMPT_DISABLED).toBe("1");
     expect(env.GIT_TERMINAL_PROMPT).toBe("0");
     expect(JSON.stringify(env)).not.toContain("secret");
     expect(env.GH_TOKEN).toBeUndefined();
     expect(env.GITHUB_TOKEN).toBeUndefined();
+  });
+
+  it("bounds forge argv and PATH at the Windows helper UTF-8 limits", () => {
+    const title = "更".repeat(900);
+    const body = `head\n${"body text ".repeat(240)}`;
+    const command = pullRequestCreateCommand("git@github.com:acme/app.git", title, body);
+    for (const arg of command.args) expect(utf8ByteLength(arg)).toBeLessThanOrEqual(2048);
+    expect(command.args[3]).toMatch(/…$/u);
+    expect(command.args[5]).toMatch(/…$/u);
+    expect(command.args.join("")).not.toContain("�");
+
+    const longEntry = `C:\\${"long-path-entry\\".repeat(220)}`;
+    const bounded = boundedForgePath(`"C:\\tools";${longEntry};C:\\git\\cmd`, "win32", ["C:\\tools\\gh.exe", "C:\\git\\cmd\\git.exe"]);
+    expect(bounded.startsWith("C:\\tools;C:\\git\\cmd")).toBe(true);
+    expect(utf8ByteLength(bounded)).toBeLessThanOrEqual(4096);
+    const winFiles = new Set(["C:\\tools\\gh.exe"]);
+    expect(resolveForgeExecutable("gh", '"C:\\tools"', "win32", (p) => winFiles.has(p))).toBe("C:\\tools\\gh.exe");
+  });
+});
+
+describe("P1-42 GitService refresh tracking", () => {
+  it("carries the current branch tracking config into the controlled status view", async () => {
+    const dataRoot = tmp("p142-data-");
+    const repo = tmp("p142-repo-");
+    const gitDir = join(repo, ".git");
+    const gitExe = join(dataRoot, "git.exe");
+    writeFileSync(gitExe, "fixture");
+    const oid = "1".repeat(40);
+    mkdirSync(join(gitDir, "refs", "heads"), { recursive: true });
+    mkdirSync(join(gitDir, "refs", "remotes", "origin"), { recursive: true });
+    mkdirSync(join(gitDir, "objects", "info"), { recursive: true });
+    mkdirSync(join(gitDir, "objects", "pack"), { recursive: true });
+    writeFileSync(join(gitDir, "HEAD"), "ref: refs/heads/feature\n");
+    writeFileSync(join(gitDir, "refs", "heads", "feature"), `${oid}\n`);
+    writeFileSync(join(gitDir, "refs", "remotes", "origin", "feature"), `${oid}\n`);
+
+    const store = new Store(dataRoot);
+    store.open();
+    stores.push(store);
+    const paths = new ProjectRuntimePaths([], join(dataRoot, "grants.json"), dataRoot);
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), dataRoot, "0.0.0-test", paths);
+    engines.push(engine);
+    const { project } = engine.openUserDirectory(repo);
+    let sawTrackingConfig = false;
+    const gitCalls: { args: readonly string[]; env: Record<string, string> }[] = [];
+    const runner = fakeRunner((args) => {
+      const line = args.join(" ");
+      if (line.includes("rev-parse --path-format=absolute"))
+        return gitResult({ stdout: [gitDir, gitDir, repo, "sha1", "false", join(gitDir, "index"), join(gitDir, "objects"), join(gitDir, "HEAD")].join("\n") + "\n" });
+      if (line.includes("symbolic-ref -q HEAD")) return gitResult({ stdout: "refs/heads/feature\n" });
+      if (line.includes("rev-parse --verify -q HEAD")) return gitResult({ stdout: `${oid}\n` });
+      if (line.includes("config --get-regexp"))
+        return gitResult({ stdout: "branch.feature.remote origin\nbranch.feature.merge refs/heads/feature\nremote.origin.fetch +refs/heads/*:refs/remotes/origin/*\n" });
+      if (line.includes("status --porcelain=v2")) {
+        const viewDir = args.find((x) => x.startsWith("--git-dir="))!.slice("--git-dir=".length);
+        const cfg = readFileSync(join(viewDir, "config"), "utf8");
+        sawTrackingConfig = cfg.includes('[branch "feature"]') &&
+          cfg.includes('remote = "origin"') &&
+          cfg.includes('merge = "refs/heads/feature"') &&
+          cfg.includes('fetch = "+refs/heads/*:refs/remotes/origin/*"');
+        const upstream = sawTrackingConfig ? `# branch.upstream origin/feature\0# branch.ab +2 -1\0` : "";
+        return gitResult({ stdout: `# branch.oid ${oid}\0# branch.head feature\0${upstream}` });
+      }
+      if (line === "remote get-url origin") return gitResult({ stdout: "git@github.com:acme/app.git\n" });
+      return gitResult({});
+    }, gitCalls);
+    const git = new GitService({
+      paths,
+      projects: () => engine.snapshot().projects,
+      mutable: () => true,
+      emit: () => {},
+      dataRoot,
+      gitExe,
+      platform: "win32",
+      runner,
+    });
+    services.push(git);
+
+    const snapshot = await git.refresh(project.id);
+    expect(snapshot).toMatchObject({ kind: "ready" });
+    expect(sawTrackingConfig).toBe(true);
+    expect(snapshot.branch).toMatchObject({ name: "feature", upstream: "origin/feature", ahead: 2, behind: 1 });
   });
 });
 

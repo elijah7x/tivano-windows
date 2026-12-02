@@ -86,6 +86,11 @@ function click(el: Element): void {
   const props = key ? (el as unknown as Record<string, { onClick?: () => void }>)[key] : undefined;
   props?.onClick?.();
 }
+function changeChecked(el: Element, checked: boolean): void {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  const props = key ? (el as unknown as Record<string, { onChange?: (e: { target: { checked: boolean } }) => void }>)[key] : undefined;
+  props?.onChange?.({ target: { checked } });
+}
 function buttonByText(root: Element, text: string): Element {
   const hit = Array.from(root.getElementsByTagName("button")).find((b) => b.textContent === text);
   if (!hit) throw new Error(`no button "${text}" in ${root.toString()}`);
@@ -173,6 +178,34 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     const commit = calls.find((c) => c.channel === "git:commit");
     expect(commit?.payload).toMatchObject({ projectId: "prj-1", message: "synthetic commit message", pushAfter: false });
     expect(calls.filter((c) => c.channel === "git:refresh").length).toBeGreaterThanOrEqual(2);
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("keeps a commit push failure visible after the tree refreshes clean", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    let current = snap();
+    const m = await mount(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "git:refresh") return current;
+      if (channel === "git:working-changes") return { kind: "ok", summary: "src/a.ts", patch: "+change", truncated: false };
+      if (channel === "git:commit-message") return { kind: "ok", message: "synthetic commit message" };
+      if (channel === "git:commit") {
+        current = { ...snap(), entries: [] };
+        return { kind: "committed", oid: "abc123", pushed: false, pushError: "synthetic: remote rejected" };
+      }
+      throw new Error("unexpected IPC channel: " + channel);
+    });
+    await act(async () => { click(buttonByText(m.container, "Commit…")); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const checkbox = Array.from(m.container.getElementsByTagName("input"))[0];
+    expect(checkbox).toBeDefined();
+    await act(async () => { changeChecked(checkbox!, true); });
+    await act(async () => { click(buttonByText(m.container, "Commit")); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(calls.find((c) => c.channel === "git:commit")?.payload).toMatchObject({ pushAfter: true });
+    expect(m.container.toString()).toContain("toolbox-commit-inline");
+    expect(m.container.toString()).toContain("Push failed: synthetic: remote rejected");
     await act(async () => { m.root.unmount(); });
   });
 });

@@ -179,7 +179,7 @@ export function ToolboxGit(props: {
       {note && (
         <p className={`toolbox-git-note ${note.kind}`} role={note.kind === "err" ? "alert" : "status"}>{note.text}</p>
       )}
-      {commitOpen && gate.commit.enabled && (
+      {commitOpen && (
         <CommitDialog inline projectId={projectId} snap={snap} onClose={() => setCommitOpen(false)} onCommitted={refresh} />
       )}
     </section>
