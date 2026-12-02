@@ -853,9 +853,9 @@ const zhHans: Record<string, string> = {
   // Commit flow (F13/A36) — frozen GitActionsMenu + CommitSheet
   "Commit, push and open pull requests": "提交、推送和创建拉取请求",
   "%d changed files": "%d 个文件已改动",
-  "Clean working tree": "工作区干净",
+  "Clean working tree": "工作区无未提交变更",
   "1 changed file": "1 个文件已改动",
-  "Changes · Git": "改动 · Git",
+  "Changes · Git": "变更 · Git",
   "Commit the initial commit first": "请先提交初始提交",
   "No branch": "无分支",
   "Pull request created": "拉取请求已创建",
