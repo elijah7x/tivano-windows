@@ -172,7 +172,7 @@ Extracted from the upstream changelog for 2.5.12, 2.5.18, 2.5.21, 2.5.26, 2.5.27
 
 | ID | Feature | Status | Notes |
 | --- | --- | --- | --- |
-| P2-39 | Settings › Providers compact: choosing providers opens inside its card; the provider list shrinks to an icon rail that floats out on hover without scrolling the page; update checks and executable paths become card-top switches (both off); each provider's accounts fold into one row (active account + usage, expandable) | `not started` | 2.5.41. Extends P2-19; `SettingsModal.tsx` providers page unchecked. |
+| P2-39 | Settings › Providers compact: choosing providers opens inside its card; the provider list shrinks to an icon rail that floats out on hover without scrolling the page; update checks and executable paths become card-top switches (both off); each provider's accounts fold into one row (active account + usage, expandable) | `partial` | 2.5.41. Extends P2-19; `SettingsModal.tsx` providers page unchecked. (#333) The compact provider rail, in-card choosing, default-off switches, honest status cards and folded account row are implemented in src/renderer/components/ProvidersSection.tsx and src/shared/providerSettings.ts, with settings persistence in src/main/engine.ts. This also covers the newest form of the P2-19 provider list. Parity remains partial because real CLI update checks, multiple real provider accounts/usage sources, real-provider validation, and maintainer desktop acceptance are not available in this slice. |
 
 ## 4. v2.5.41 → v3.0.0
 
