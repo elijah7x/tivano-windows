@@ -45,7 +45,14 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
   const state = runtime?.state ?? (setup?.savedExecutable ? "configured-unverified" : "unconfigured");
   const fixture = runtime?.state === "fixture" || setup?.effectiveSource === "fixture";
   const savedBlocked = Boolean(setup?.savedExecutable && setup.savedEffect === "blocked");
-  const status: ProviderListStatus = fixture ? "ready" : "attention";
+  const savedPending = Boolean(setup?.savedExecutable && setup.savedEffect === "pending-restart");
+  const setupProblem = Boolean(setup?.savedInvalidReason) || savedBlocked || savedPending;
+  const status: ProviderListStatus =
+    state === "unsupported" || state === "configured-unverified" || runtime?.reason || setupProblem
+      ? "attention"
+      : fixture
+        ? "ready"
+        : "notInstalled";
   const reason = runtime?.reason ?? setup?.savedInvalidReason ?? (savedBlocked ? setup?.savedBlockReason : undefined);
   const version = runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined;
   return {

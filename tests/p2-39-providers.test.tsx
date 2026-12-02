@@ -104,13 +104,24 @@ function installDom(calls: Calls): Document {
   const createElementNode = doc.createElement.bind(doc) as (tagName: string) => Element;
   const dispatchFocus = (el: Element) => {
     Object.defineProperty(doc, "activeElement", { value: el, writable: true, configurable: true });
-    for (let node: Node | null = el; node; node = node.parentNode) {
+    const chain: Node[] = [];
+    for (let node: Node | null = el; node; node = node.parentNode) chain.unshift(node);
+    const propsFor = (node: Node) => {
       const key = Object.keys(node).find((k) => k.startsWith("__reactProps$"));
-      if (!key) continue;
-      const props = Reflect.get(node, key) as { onFocus?: (e: object) => void } | undefined;
+      return key
+        ? Reflect.get(node, key) as { onFocus?: (e: object) => void; onFocusCapture?: (e: object) => void } | undefined
+        : undefined;
+    };
+    for (const node of chain) {
+      const props = propsFor(node);
+      if (typeof props?.onFocusCapture === "function") {
+        props.onFocusCapture({ currentTarget: node, target: el, relatedTarget: null });
+      }
+    }
+    for (const node of [...chain].reverse()) {
+      const props = propsFor(node);
       if (typeof props?.onFocus === "function") {
         props.onFocus({ currentTarget: node, target: el, relatedTarget: null });
-        break;
       }
     }
   };
@@ -190,10 +201,10 @@ async function fire(el: Element, handler: string, event: object = {}) {
 
 describe("P2-39 provider model", () => {
   it("maps Codex setup to ready, needs attention and not installed", () => {
-    expect(providerEntries(appInfo({ mode: "codex", providerId: "codex" }), null)[0]!.status).toBe("attention");
-    const ready = providerEntries(appInfo({ mode: "codex", providerId: "codex" }), setup())[0]!;
-    expect(ready).toMatchObject({ id: "codex", status: "attention", version: "0.118.0", runtimeState: "configured-unverified" });
-    expect(ready.accounts).toEqual([
+    expect(providerEntries(appInfo({ mode: "codex", providerId: "codex" }), null)[0]!.status).toBe("notInstalled");
+    const configured = providerEntries(appInfo({ mode: "codex", providerId: "codex" }), setup())[0]!;
+    expect(configured).toMatchObject({ id: "codex", status: "attention", version: "0.118.0", runtimeState: "configured-unverified" });
+    expect(configured.accounts).toEqual([
       { id: "codex-home", title: "Default account", detail: "home-synthetic-01", active: true },
     ]);
     const unsupported = setup({ runtime: { state: "unsupported", protocolPin: "0.118.0", cliVersion: "unknown", reason: "Unsupported Codex CLI version" } });
@@ -208,7 +219,7 @@ describe("P2-39 provider model", () => {
       effectiveSource: null,
       effectiveExecutable: null,
       runtime: null,
-      savedExecutable: "C:\synthetic\tools\codex.exe",
+      savedExecutable: "C:\\synthetic\\tools\\codex.exe",
       savedEffect: "blocked",
       savedBlockReason: "blocked by TIVANO_PROVIDER",
     });
@@ -218,11 +229,23 @@ describe("P2-39 provider model", () => {
       effectiveSource: null,
       effectiveExecutable: null,
       runtime: null,
-      savedExecutable: "C:\synthetic\tools\codex.exe",
+      savedExecutable: "C:\\synthetic\\tools\\codex.exe",
       savedEffect: "pending-restart",
     });
     expect(providerEntries(appInfo(), pending)[0]!.status).toBe("attention");
     expect(renderToStaticMarkup(section("en", defaultSettings(), appInfo(), pending))).toContain("Takes effect on next launch");
+    const fixtureBlocked = setup({
+      effectiveSource: "fixture",
+      effectiveExecutable: null,
+      runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
+      savedExecutable: "C:\\synthetic\\tools\\codex.exe",
+      savedEffect: "blocked",
+      savedBlockReason: "TIVANO_CODEX_FIXTURE overrides the saved path for this launch",
+    });
+    expect(providerEntries(appInfo(), fixtureBlocked)[0]).toMatchObject({
+      status: "attention",
+      reason: "TIVANO_CODEX_FIXTURE overrides the saved path for this launch",
+    });
   });
 
   it("labels the Codex offline fixture instead of presenting it as a real CLI", () => {
@@ -230,6 +253,7 @@ describe("P2-39 provider model", () => {
       appInfo({ mode: "codex", providerId: "codex" }),
       setup({
         effectiveSource: "fixture",
+        effectiveExecutable: null,
         runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
       }),
     )[0]!;
@@ -241,6 +265,7 @@ describe("P2-39 provider model", () => {
     });
     const fixtureSetup = setup({
       effectiveSource: "fixture",
+      effectiveExecutable: null,
       runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
     });
     const html = renderToStaticMarkup(section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), fixtureSetup));
@@ -276,7 +301,7 @@ describe("P2-39 Settings > Providers view", () => {
     expect(html).toContain('aria-expanded="false">Choose providers</button>');
     expect(html).not.toContain("provider-choose-grid");
     expect(html).toContain('aria-label="All providers"');
-    expect(html).toContain('data-status="attention"');
+    expect(html).toContain('data-status="notInstalled"');
     expect(html).toContain('data-status="ready"');
     expect(html).toMatch(/data-provider-card="codex".*<strong>Codex<\/strong><span class="dim">Codex CLI<\/span>/);
     expect(html).toContain('aria-checked="false" aria-label="Check for updates"');
@@ -290,8 +315,10 @@ describe("P2-39 Settings > Providers view", () => {
   it("omits update-check fallback copy from a not-installed provider card", () => {
     const html = renderToStaticMarkup(section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), null));
     expect(html).toContain('data-provider-card="codex"');
-    expect(html).toContain("Needs attention");
+    expect(html).toContain('data-status="notInstalled"');
+    expect(html).toContain("Not installed");
     expect(html).toContain("Not configured");
+    expect(html).not.toContain("Needs attention");
     expect(html).not.toContain("Automatic update checks are off.");
   });
 
@@ -305,9 +332,10 @@ describe("P2-39 Settings > Providers view", () => {
 
   it("localizes the providers page in zh-Hans", () => {
     const html = renderToStaticMarkup(section("zh-Hans", defaultSettings()));
-    for (const s of ["启用的服务商", "选择要启用的服务商", "选择服务商", "全部服务商", "检查更新", "显示可执行文件路径", "账号", "需要关注", "已就绪"]) {
+    for (const s of ["启用的服务商", "选择要启用的服务商", "选择服务商", "全部服务商", "检查更新", "显示可执行文件路径", "账号", "未安装", "已就绪"]) {
       expect(html).toContain(s);
     }
+    expect(translate("zh-Hans", "Needs attention")).toBe("需要关注");
     expect(translate("zh-Hans", "Codex (offline fixture)")).toBe("Codex（离线夹具）");
   });
 
