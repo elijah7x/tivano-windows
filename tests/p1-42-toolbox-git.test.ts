@@ -106,6 +106,8 @@ function rig(opts: {
       return gitResult({ stdout: "Ship the Toolbox\n\nDetailed body\n" });
     return gitResult({});
   }, gitCalls);
+  const forgeUnproven: string[] = [];
+  const forgeFactoryBins: string[] = [];
   const git = new GitService({
     paths,
     projects: () => engine.snapshot().projects,
@@ -114,17 +116,21 @@ function rig(opts: {
     dataRoot,
     platform: opts.platform ?? "win32",
     runner: gitRunner,
-    forgeRunner: (bin) => ({
-      run: (args, runOpts) => {
-        forgeCalls.push({ bin, args: [...args], env: runOpts.env });
-        return { done: Promise.resolve(opts.forge(bin, args)), cancel: () => {}, pid: 4321 };
-      },
-      active: () => new Set(),
-    }),
+    forgeRunner: (bin) => {
+      forgeFactoryBins.push(bin);
+      return {
+        run: (args, runOpts) => {
+          forgeCalls.push({ bin, args: [...args], env: runOpts.env });
+          return { done: Promise.resolve(opts.forge(bin, args)), cancel: () => {}, pid: 4321 };
+        },
+        active: () => new Set(),
+        unprovenCleanups: () => forgeUnproven,
+      };
+    },
     forgeEnv: () => ({ PATH: binDir, HOME: "fixture-home", GH_PROMPT_DISABLED: "1" }),
   });
   services.push(git);
-  return { git, projectId: project.id, gitCalls, forgeCalls, binDir };
+  return { git, projectId: project.id, gitCalls, forgeCalls, forgeUnproven, forgeFactoryBins, binDir };
 }
 
 function snap(over: Partial<GitSnapshot> = {}): GitSnapshot {
@@ -246,6 +252,26 @@ describe("P1-42 GitService pull-request creation", () => {
     expect(res.reason).toContain("EACCES");
     expect(res.reason).not.toBe("gh-not-found");
     expect(r.forgeCalls).toHaveLength(1);
+  });
+
+  it("keeps forge runner cleanup state stable and refuses later launches after unproven cleanup", async () => {
+    const r = rig({
+      remoteUrl: "git@github.com:acme/app.git",
+      forge: () => gitResult({ stdout: "https://github.com/acme/app/pull/11\n" }),
+    });
+    await expect(r.git.createPullRequest(r.projectId)).resolves.toEqual({
+      kind: "created",
+      url: "https://github.com/acme/app/pull/11",
+    });
+    const bin = join(r.binDir, "gh.exe");
+    expect(r.forgeFactoryBins).toEqual([bin]);
+    r.forgeUnproven.push("job-helper exited 4 — tree cleanup unproven");
+    const res = await r.git.createPullRequest(r.projectId);
+    expect(res).toEqual({ kind: "unavailable", reason: "forge-cleanup-unproven" });
+    expect(r.forgeFactoryBins).toEqual([bin]);
+    expect(r.forgeCalls).toHaveLength(1);
+    const disposal = await r.git.dispose();
+    expect(disposal.problems.join("\n")).toContain("forge: job-helper exited 4");
   });
 
   it("refuses unpublished or ahead branches in main before any forge child can push", async () => {

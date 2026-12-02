@@ -201,7 +201,7 @@ export class GitService {
   private readonly unavailableReason: string | null;
   private readonly systemEnv: Record<string, string | undefined> | undefined;
   private readonly runner: GitRunner;
-  private readonly forgeRunners = new Set<GitRunner>();
+  private readonly forgeRunners = new Map<string, GitRunner>();
   private readonly gitHome: string;
   private readonly viewRoot: string;
   private readonly worktreeRoot: string;
@@ -338,8 +338,13 @@ export class GitService {
     this.gate(op);
     const factory = this.deps.forgeRunner ?? (this.platform === "win32" ? undefined : makeGitRunner);
     if (!factory) throw new EngineError("forge-containment");
-    const runner = factory(bin);
-    this.forgeRunners.add(runner);
+    for (const r of this.forgeRunners.values())
+      if ((r.unprovenCleanups?.() ?? []).length) throw new EngineError("forge-cleanup-unproven");
+    let runner = this.forgeRunners.get(bin);
+    if (!runner) {
+      runner = factory(bin);
+      this.forgeRunners.set(bin, runner);
+    }
     const h = runner.run(args, {
       cwd: opts.cwd,
       env: opts.env,
@@ -2020,8 +2025,10 @@ export class GitService {
     // problem, never a silent assumption.
     const stillLive = this.runner.active().size;
     if (stillLive > 0) problems.push(`git: ${stillLive} child process(es) not observed exited`);
-    const forgeLive = [...this.forgeRunners].reduce((n, r) => n + r.active().size, 0);
+    const forgeLive = [...this.forgeRunners.values()].reduce((n, r) => n + r.active().size, 0);
     if (forgeLive > 0) problems.push(`forge: ${forgeLive} child process(es) not observed exited`);
+    for (const r of this.forgeRunners.values())
+      for (const u of r.unprovenCleanups?.() ?? []) problems.push(`forge: ${u}`);
     // Unproven executor cleanups (Windows job-helper): sticky — they are
     // reported on EVERY dispose, never claimed away.
     for (const u of this.runner.unprovenCleanups?.() ?? [])
