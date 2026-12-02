@@ -396,7 +396,8 @@ export function Composer(props: {
   const mention =
     rawMention && !mentionEndsAt(text, caret, resolvedMentions, mentionOccurrencesRef.current, false)
       ? rawMention
-      : null;  const mode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
+      : null;
+  const mode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
   const recent = clientStore.snapshot?.recentCommands?.[mode] ?? [];
   const slashItems =
     slash && dismissedText !== text
@@ -468,7 +469,8 @@ export function Composer(props: {
       nextResolved,
       nextOccurrences,
     });
-  };  const providerName =
+  };
+  const providerName =
     props.mode === "synthetic-stdio"
       ? t("Synthetic stdio")
       : props.mode === "codex"
