@@ -190,9 +190,9 @@ async function fire(el: Element, handler: string, event: object = {}) {
 
 describe("P2-39 provider model", () => {
   it("maps Codex setup to ready, needs attention and not installed", () => {
-    expect(providerEntries(appInfo({ mode: "codex", providerId: "codex" }), null)[0]!.status).toBe("notInstalled");
+    expect(providerEntries(appInfo({ mode: "codex", providerId: "codex" }), null)[0]!.status).toBe("attention");
     const ready = providerEntries(appInfo({ mode: "codex", providerId: "codex" }), setup())[0]!;
-    expect(ready).toMatchObject({ id: "codex", status: "ready", version: "0.118.0" });
+    expect(ready).toMatchObject({ id: "codex", status: "attention", version: "0.118.0", runtimeState: "configured-unverified" });
     expect(ready.accounts).toEqual([
       { id: "codex-home", title: "Default account", detail: "home-synthetic-01", active: true },
     ]);
@@ -222,6 +222,7 @@ describe("P2-39 provider model", () => {
       savedEffect: "pending-restart",
     });
     expect(providerEntries(appInfo(), pending)[0]!.status).toBe("attention");
+    expect(renderToStaticMarkup(section("en", defaultSettings(), appInfo(), pending))).toContain("Takes effect on next launch");
   });
 
   it("labels the Codex offline fixture instead of presenting it as a real CLI", () => {
@@ -275,7 +276,7 @@ describe("P2-39 Settings > Providers view", () => {
     expect(html).toContain('aria-expanded="false">Choose providers</button>');
     expect(html).not.toContain("provider-choose-grid");
     expect(html).toContain('aria-label="All providers"');
-    expect(html).toContain('data-status="notInstalled"');
+    expect(html).toContain('data-status="attention"');
     expect(html).toContain('data-status="ready"');
     expect(html).toMatch(/data-provider-card="codex".*<strong>Codex<\/strong><span class="dim">Codex CLI<\/span>/);
     expect(html).toContain('aria-checked="false" aria-label="Check for updates"');
@@ -289,21 +290,22 @@ describe("P2-39 Settings > Providers view", () => {
   it("omits update-check fallback copy from a not-installed provider card", () => {
     const html = renderToStaticMarkup(section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), null));
     expect(html).toContain('data-provider-card="codex"');
-    expect(html).toContain("Not installed");
+    expect(html).toContain("Needs attention");
+    expect(html).toContain("Runtime status: unconfigured");
     expect(html).not.toContain("Automatic update checks are off.");
   });
 
   it("shows executable paths and versions once the switches are on", () => {
     const settings = { ...defaultSettings(), checksCLIUpdates: true, showsProviderBinaryPaths: true };
     const html = renderToStaticMarkup(section("en", settings, appInfo({ mode: "codex", providerId: "codex" }), setup()));
-    expect(html).toContain("Version 0.118.0");
+    expect(html).toContain("Runtime status: configured-unverified");
     expect(html).toContain("C:\\synthetic\\tools\\codex.exe");
     expect(html).toContain('aria-checked="true" aria-label="Show executable paths"');
   });
 
   it("localizes the providers page in zh-Hans", () => {
     const html = renderToStaticMarkup(section("zh-Hans", defaultSettings()));
-    for (const s of ["启用的服务商", "选择要启用的服务商", "选择服务商", "全部服务商", "检查更新", "显示可执行文件路径", "账号", "未安装", "已就绪"]) {
+    for (const s of ["启用的服务商", "选择要启用的服务商", "选择服务商", "全部服务商", "检查更新", "显示可执行文件路径", "账号", "需要关注", "已就绪"]) {
       expect(html).toContain(s);
     }
     expect(translate("zh-Hans", "Codex (offline fixture)")).toBe("Codex（离线夹具）");

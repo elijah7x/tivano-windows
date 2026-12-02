@@ -150,12 +150,19 @@ function ProviderCard(props: {
       ? t("Version %@", entry.version)
       : t("Version unknown")
     : t("Automatic update checks are off.");
-  const supportsCliUpdates = entry.route === "Codex CLI";
+  const supportsCliUpdates = entry.route === "Codex CLI" && entry.runtimeState !== "configured-unverified";
+  const effectDetail = entry.savedEffect === "pending-restart"
+    ? t("Takes effect on next launch")
+    : entry.savedEffect === "blocked"
+      ? t("Runtime status") + ": blocked"
+      : null;
   const statusDetail = entry.reason
     ? translateError(t, entry.reason)
-    : entry.status === "notInstalled" || !supportsCliUpdates
-      ? null
-      : cliUpdateDetail;
+    : effectDetail ?? (entry.runtimeState === "configured-unverified" || entry.runtimeState === "unconfigured"
+      ? t("Runtime status") + ": " + entry.runtimeState
+      : entry.status === "notInstalled" || !supportsCliUpdates
+        ? null
+        : cliUpdateDetail);
   return (
     <div className="prov-card" data-provider-card={entry.id}>
       <div className="prov-card-head">

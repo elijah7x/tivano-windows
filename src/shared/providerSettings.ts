@@ -36,6 +36,7 @@ export interface ProviderEntry {
   reason?: string | undefined;
   version?: string | undefined;
   executable: string | null;
+  runtimeState?: string | undefined; savedEffect?: CodexSetupState["savedEffect"] | undefined;
   accounts: ProviderAccountEntry[];
 }
 
@@ -44,11 +45,7 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
   const state = runtime?.state ?? (setup?.savedExecutable ? "configured-unverified" : "unconfigured");
   const fixture = runtime?.state === "fixture" || setup?.effectiveSource === "fixture";
   const savedBlocked = Boolean(setup?.savedExecutable && setup.savedEffect === "blocked");
-  const savedPending = Boolean(setup?.savedExecutable && setup.savedEffect === "pending-restart");
-  let status: ProviderListStatus = "ready";
-  if (setup?.savedInvalidReason || state === "unsupported") status = "attention";
-  else if (state === "unconfigured") status = runtime?.reason ? "attention" : "notInstalled";
-  else if (!fixture && (savedBlocked || savedPending)) status = "attention";
+  const status: ProviderListStatus = fixture ? "ready" : "attention";
   const reason = runtime?.reason ?? setup?.savedInvalidReason ?? (savedBlocked ? setup?.savedBlockReason : undefined);
   const version = runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined;
   return {
@@ -60,8 +57,9 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
     reason,
     version,
     executable: setup?.effectiveExecutable ?? runtime?.executable ?? setup?.savedExecutable ?? null,
+    runtimeState: state, savedEffect: setup?.savedEffect,
     accounts:
-      status === "notInstalled"
+      state === "unconfigured" && !setup?.savedExecutable
         ? []
         : [{ id: "codex-home", title: "Default account", detail: runtime?.codexHomeId, active: true }],
   };
