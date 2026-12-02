@@ -1,0 +1,187 @@
+// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-02.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// P1-42 inline Git actions for the Toolbox Changes tab. Every mutation is an
+// explicit click; unavailable states are named instead of hidden. The forge
+// CLI runs in main and Tivano never reads credentials.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { GitPullRequestResult, GitPushResult, GitSnapshot } from "../../shared/types";
+import { api, callApi } from "../client";
+import { useT } from "../locale";
+import { CommitDialog } from "./CommitDialog";
+
+type T = (k: string, ...vars: string[]) => string;
+type Action = { enabled: true } | { enabled: false; reason: string };
+export interface ToolboxGitGate { blocked?: string; commit: Action; push: Action; pullRequest: Action }
+
+const offAll = (reason: string): ToolboxGitGate => ({
+  blocked: reason,
+  commit: { enabled: false, reason },
+  push: { enabled: false, reason },
+  pullRequest: { enabled: false, reason },
+});
+
+/** Pure action gate, exported for synthetic coverage. Reasons are catalog keys. */
+export function toolboxGitGate(
+  snap: GitSnapshot | null,
+  opts: { readOnly?: boolean; worktree?: boolean; running?: boolean },
+): ToolboxGitGate {
+  if (opts.worktree) return offAll("Inline Git actions are not available for worktree chats yet");
+  if (!snap) return offAll("Loading");
+  if (snap.kind !== "ready") return offAll("Git is not available for this project");
+  if (opts.readOnly) return offAll("This window is read-only");
+  if (opts.running) return offAll("Wait for the reply to finish");
+  const b = snap.branch;
+  const branch = b && !b.detached && !b.unborn ? b.name : undefined;
+  const branchReason = b?.unborn ? "Commit the initial commit first" : "Switch to a branch first";
+  const commit: Action = snap.entries.length ? { enabled: true } : { enabled: false, reason: "No changes to commit" };
+  let push: Action;
+  if (!branch) push = { enabled: false, reason: branchReason };
+  else if (!snap.remoteUrl) push = { enabled: false, reason: "Add an origin remote first" };
+  else if (b?.upstream && (b.ahead ?? 0) === 0) push = { enabled: false, reason: "Nothing to push" };
+  else push = { enabled: true };
+  // This focused slice creates a request for the branch as it exists on the
+  // remote. It never silently pushes first: unpushed state is an explicit
+  // disabled reason and the separate Push action remains the user's choice.
+  let pullRequest: Action;
+  if (!branch) pullRequest = { enabled: false, reason: branchReason };
+  else if (!snap.remoteUrl) pullRequest = { enabled: false, reason: "Add an origin remote first" };
+  else if (!b?.upstream) pullRequest = { enabled: false, reason: "Push this branch first" };
+  else if ((b.ahead ?? 0) > 0) pullRequest = { enabled: false, reason: "Push your commits first" };
+  else pullRequest = { enabled: true };
+  return { commit, push, pullRequest };
+}
+
+const reasonTitle = (t: T, a: Action): string | undefined => (a.enabled ? undefined : t(a.reason));
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export function ToolboxGit(props: {
+  projectId: string;
+  readOnly?: boolean;
+  worktree?: boolean;
+  running?: boolean;
+  refreshKey?: string | number | undefined;
+}): React.JSX.Element {
+  const t = useT();
+  const { projectId } = props;
+  const worktree = props.worktree === true;
+  const [snap, setSnap] = useState<GitSnapshot | null>(null);
+  const [busy, setBusy] = useState<"push" | "pr" | null>(null);
+  const [commitOpen, setCommitOpen] = useState(false);
+  const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const gen = useRef(0);
+  const lastRefreshKey = useRef(props.refreshKey);
+  const unavailable = useCallback((): GitSnapshot => ({
+    projectId, snapshotId: "", capturedAt: 0, kind: "unavailable", entries: [], limitations: [], reason: "request-failed",
+  }), [projectId]);
+  const refresh = useCallback((): void => {
+    if (worktree) return;
+    const g = gen.current;
+    void callApi("git:refresh", { projectId })
+      .then((r) => { if (g === gen.current) setSnap(r as GitSnapshot); })
+      .catch(() => { if (g === gen.current) setSnap(unavailable()); });
+  }, [projectId, unavailable, worktree]);
+
+  useEffect(() => {
+    const g = ++gen.current;
+    setSnap(null); setBusy(null); setCommitOpen(false); setNote(null);
+    if (worktree) return () => { gen.current++; };
+    const detach = api().onEvent((e) => {
+      if (e.type === "git-snapshot" && e.snapshot.projectId === projectId && g === gen.current) setSnap(e.snapshot);
+    });
+    refresh();
+    return () => { detach(); gen.current++; };
+  }, [projectId, refresh, worktree]);
+  useEffect(() => {
+    if (lastRefreshKey.current === props.refreshKey) return;
+    lastRefreshKey.current = props.refreshKey;
+    refresh();
+  }, [props.refreshKey, refresh]);
+
+  const finishAction = (g: number): void => {
+    if (g !== gen.current) return;
+    refresh();
+    setBusy(null);
+  };
+  const runPush = (): void => {
+    const g = gen.current;
+    setBusy("push"); setNote(null);
+    void callApi("git:push", { projectId })
+      .then((r) => {
+        if (g !== gen.current) return;
+        const res = r as GitPushResult;
+        setNote(res.kind === "pushed" ? { kind: "ok", text: t("Pushed") } : { kind: "err", text: `${t("Push failed")}: ${res.reason}` });
+      })
+      .catch((e) => { if (g === gen.current) setNote({ kind: "err", text: `${t("Push failed")}: ${errorText(e)}` }); })
+      .finally(() => finishAction(g));
+  };
+  const createPullRequest = (): void => {
+    const g = gen.current;
+    setBusy("pr"); setNote(null);
+    void (async () => {
+      try {
+        const res = (await callApi("git:create-pull-request", { projectId })) as GitPullRequestResult;
+        if (g !== gen.current) return;
+        if (res.kind !== "created") {
+          setNote({ kind: "err", text: `${t("Couldn't create the pull request")}: ${res.reason}` });
+          return;
+        }
+        if (res.url) {
+          try {
+            await callApi("links:open-external", { url: res.url });
+          } catch (e) {
+            if (g === gen.current)
+              setNote({ kind: "err", text: `${t("Couldn't open the pull request page")}: ${errorText(e)}` });
+            return;
+          }
+          if (g === gen.current) setNote({ kind: "ok", text: t("Opened the pull request page") });
+        } else if (g === gen.current) setNote({ kind: "ok", text: t("Pull request created") });
+      } catch (e) {
+        if (g === gen.current) setNote({ kind: "err", text: `${t("Couldn't create the pull request")}: ${errorText(e)}` });
+      } finally {
+        finishAction(g);
+      }
+    })();
+  };
+
+  const gate = toolboxGitGate(snap, { readOnly: props.readOnly === true, worktree, running: props.running === true });
+  const ready = snap?.kind === "ready" ? snap : null;
+  const branch = ready?.branch && !ready.branch.detached ? ready.branch.name : undefined;
+  const status = !snap ? t("Loading")
+    : snap.kind !== "ready" ? t("Git is not available for this project")
+    : snap.entries.length === 0 ? t("Clean working tree")
+    : snap.entries.length === 1 ? t("1 changed file") : t("%d changed files", String(snap.entries.length));
+  const actionButton = (
+    key: "commit" | "push" | "pullRequest",
+    label: string,
+    busyLabel: string | null,
+    onClick: () => void,
+  ) => (
+    <button type="button" className="toolbox-git-btn" disabled={!gate[key].enabled || busy !== null} title={reasonTitle(t, gate[key])} onClick={onClick}>
+      {busyLabel ?? label}
+    </button>
+  );
+
+  return (
+    <section className="toolbox-git" aria-label={t("Git actions")}>
+      {!worktree && (
+        <div className="toolbox-git-status">
+          <span className="toolbox-git-branch">{branch ?? t("No branch")}</span>
+          <span>{status}</span>
+        </div>
+      )}
+      <div className="toolbox-git-row">
+        {actionButton("commit", t("Commit…"), null, () => { setNote(null); setCommitOpen((v) => !v); })}
+        {actionButton("push", t("Push"), busy === "push" ? `${t("Pushing")}…` : null, runPush)}
+        {actionButton("pullRequest", t("Create pull request"), busy === "pr" ? `${t("Create pull request")}…` : null, createPullRequest)}
+      </div>
+      {gate.blocked && gate.blocked !== "Loading" && <p className="toolbox-git-note" role="status">{t(gate.blocked)}</p>}
+      {note && (
+        <p className={`toolbox-git-note ${note.kind}`} role={note.kind === "err" ? "alert" : "status"}>{note.text}</p>
+      )}
+      {commitOpen && gate.commit.enabled && (
+        <CommitDialog inline projectId={projectId} snap={snap} onClose={() => setCommitOpen(false)} onCommitted={refresh} />
+      )}
+    </section>
+  );
+}

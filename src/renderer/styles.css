@@ -7028,6 +7028,28 @@ html[data-paused="1"] .welcome-strip-chev {
   color: var(--danger, #d64545);
 }
 
+.toolbox-changes-view { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: auto; }
+.toolbox-thread-changes { flex: 1; min-height: 120px; overflow: auto; border-bottom: 1px solid var(--border); }
+.toolbox-git { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.toolbox-git-status {
+  display: flex; justify-content: space-between; gap: 10px;
+  color: var(--text-2); font-size: calc(12px + var(--fs-ui-off));
+}
+.toolbox-git-branch { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toolbox-git-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.toolbox-git-btn {
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2);
+  color: var(--text); padding: 3px 10px; font-size: calc(12px + var(--fs-ui-off)); cursor: pointer;
+}
+.toolbox-git-btn:disabled { cursor: default; opacity: 0.48; }
+.toolbox-git-note { margin: 0; color: var(--text-2); font-size: calc(12px + var(--fs-ui-off)); white-space: pre-wrap; }
+.toolbox-git-note.err { color: var(--danger); }
+.toolbox-git-note.ok { color: var(--success); }
+.toolbox-commit-inline { border-top: 1px solid var(--border); padding-top: 8px; }
+.toolbox-commit-box h2 { margin: 0 0 6px; font-size: calc(13px + var(--fs-ui-off)); }
+.toolbox-commit-box .commit-summary { max-height: 88px; overflow: auto; }
+.toolbox-commit-box .commit-actions { flex-wrap: wrap; }
+
 /* P2-73: distinct full-access (exclamationmark.shield) and review (checkmark.seal) icons */
 .runtime-mode-picker {
   display: inline-flex;

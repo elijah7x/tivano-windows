@@ -1034,6 +1034,12 @@ export type GitPushResult =
   | { kind: "pushed" }
   | { kind: "unavailable"; reason: string };
 
+/** P1-42 pull/merge-request creation through the user's forge CLI. A URL is
+ *  present only when the CLI itself printed one; absence never invents one. */
+export type GitPullRequestResult =
+  | { kind: "created"; url?: string }
+  | { kind: "unavailable"; reason: string };
+
 /** F09 forwarded context — frozen ThreadContinuation @ d31e093b
  *  (attachments omitted; no attachment model exists here). */
 export interface ThreadContinuation {

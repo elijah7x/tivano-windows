@@ -9,7 +9,7 @@
 // terminal into the Toolbox.
 
 export type DockSlot = "terminal" | "git" | null;
-export type ToolboxTab = "outputs" | "terminal";
+export type ToolboxTab = "outputs" | "changes" | "terminal";
 
 export interface TerminalPlacement {
   dock: DockSlot;

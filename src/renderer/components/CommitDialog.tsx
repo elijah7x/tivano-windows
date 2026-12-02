@@ -18,6 +18,8 @@ import { useT } from "../locale";
 
 export function CommitDialog(props: {
   projectId: string;
+  /** P1-42: embed the same commit flow inside the Toolbox without a modal veil. */
+  inline?: boolean;
   snap: GitSnapshot | null;
   onClose: () => void;
   /** Refresh the panel snapshot after a mutation (frozen git.refresh). */
@@ -114,12 +116,21 @@ export function CommitDialog(props: {
 
   return (
     <div
-      className="modal-veil"
+      className={props.inline ? "toolbox-commit-inline" : "modal-veil"}
       role="presentation"
-      onClick={(e) => e.target === e.currentTarget && props.onClose()}
-      onKeyDown={(e) => e.key === "Escape" && props.onClose()}
+      onClick={(e) => !props.inline && e.target === e.currentTarget && props.onClose()}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        if (props.inline) e.stopPropagation();
+        props.onClose();
+      }}
     >
-      <div className="modal commit-dialog" role="dialog" aria-modal="true" aria-label={t("Commit changes")}>
+      <div
+        className={props.inline ? "toolbox-commit-box" : "modal commit-dialog"}
+        role={props.inline ? undefined : "dialog"}
+        aria-modal={props.inline ? undefined : true}
+        aria-label={t("Commit changes")}
+      >
         <h2>{t("Commit changes")}</h2>
         {summary === null && !loadError && (
           <p className="ckpt-note dots">{t("Loading")}</p>

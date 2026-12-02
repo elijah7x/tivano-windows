@@ -1,9 +1,10 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-02.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Whole-thread changes capsule & popover (frozen ThreadChangesCapsule +
 // DiffInspector): sits in the lean top bar as +/− numbers and opens the
 // changes panel right below them on click or Cmd/Ctrl+D, instead of over
-// the composer.
+// the composer. The embedded mode reuses the same live checkpoint list inside
+// the fixed Toolbox Changes · Git tab.
 
 import { useEffect, useRef, useState } from "react";
 import type { CheckpointDiffView } from "../../shared/types";
@@ -30,6 +31,7 @@ type DiffState =
 export function ThreadChangesTab(props: {
   threadId: string;
   toggleSeq?: number | undefined;
+  embedded?: boolean | undefined;
 }): React.JSX.Element | null {
   const t = useT();
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -85,7 +87,7 @@ export function ThreadChangesTab(props: {
   }, [open]);
 
   const hasFiles = !!summary && summary.files.length > 0;
-  if (!hasFiles && !open) return null;
+  if (!props.embedded && !hasFiles && !open) return null;
 
   const toggleDiff = (path: string): void => {
     if (diffs[path]) {
@@ -176,6 +178,49 @@ export function ThreadChangesTab(props: {
         )
     : t("Show this thread's changes");
 
+  if (props.embedded) {
+    return (
+      <div className="thread-changes-embedded">
+        {!hasFiles || !summary ? (
+          <div className="tc-empty">
+            <div className="tc-empty-title">{t("No changes yet")}</div>
+            <div className="tc-empty-detail">
+              {t("Files the agent changes appear here after each turn.")}
+            </div>
+          </div>
+        ) : (
+          <ul className="tc-files">
+            {summary.files.map((f) => (
+              <li key={f.path} className="tc-file">
+                <button
+                  type="button"
+                  className="tc-file-row"
+                  aria-expanded={!!diffs[f.path]}
+                  onClick={() => toggleDiff(f.path)}
+                >
+                  <code className="ckpt-path">{f.path}</code>
+                  {f.reason ? (
+                    <span className="tc-bin">
+                      {t("diff n/a")}: {f.reason}
+                    </span>
+                  ) : f.binary ? (
+                    <span className="tc-bin">{t("binary")}</span>
+                  ) : (
+                    <>
+                      <span className="tc-add">+{f.additions}</span>
+                      <span className="tc-del">−{f.deletions}</span>
+                    </>
+                  )}
+                </button>
+                {diffs[f.path] && <div className="ckpt-diff-wrap">{diffBody(diffs[f.path]!)}</div>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="thread-changes in-topbar" ref={rootRef}>
       {hasFiles && summary && (
@@ -257,4 +302,9 @@ export function ThreadChangesTab(props: {
       )}
     </div>
   );
+}
+
+/** Toolbox-embedded checkpoint list (the Changes half of Changes · Git). */
+export function ThreadChangesEmbedded(props: { threadId: string }): React.JSX.Element | null {
+  return <ThreadChangesTab threadId={props.threadId} embedded />;
 }
