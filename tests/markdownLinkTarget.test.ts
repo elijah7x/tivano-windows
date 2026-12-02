@@ -240,7 +240,14 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
 
   it("refuses ambiguous drive-relative input", () => {
     const stat = vi.fn(statWith([abs("C:notes.txt")]));
-    expect(resolve("C:notes.txt", BASE, stat)).toEqual({ kind: "missing" });
+    for (const href of [
+      "C:notes.txt",
+      "C%3Anotes.txt",
+      "%43%3Anotes.txt",
+      "file:///C%3Anotes.txt",
+    ]) {
+      expect(resolve(href, BASE, stat), href).toEqual({ kind: "missing" });
+    }
     expect(stat).not.toHaveBeenCalled();
   });
 
@@ -260,6 +267,10 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
       kind: "file",
       path: literal,
     });
+    const drive = "C:\\work\\proj\\notes.txt";
+    expect(
+      resolve("C%3A%5Cwork%5Cproj%5Cnotes.txt", BASE, statWith([drive])),
+    ).toEqual({ kind: "file", path: drive });
   });
 
   it("opens a directory whose name carries an executable extension", () => {

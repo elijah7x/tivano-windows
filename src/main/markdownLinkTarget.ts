@@ -178,6 +178,7 @@ function resolveLocalPath(
   paths: MarkdownLinkPaths,
 ): MarkdownLinkTarget {
   let path = expandTilde(rawPath);
+  if (/^[a-zA-Z]:(?![\\/])/.test(path)) return { kind: "missing" };
   // A fragment-only or query-only markdown reference (`#section`,
   // `?download=1`) strips to no local path at all. Recheck empty here:
   // joining an empty relative path would otherwise resolve to the chat
