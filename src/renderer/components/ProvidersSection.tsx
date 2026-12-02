@@ -154,12 +154,12 @@ function ProviderCard(props: {
   const effectDetail = entry.savedEffect === "pending-restart"
     ? t("Takes effect on next launch")
     : entry.savedEffect === "blocked"
-      ? t("Runtime status") + ": blocked"
+      ? t("Blocked by an explicit override")
       : null;
   const statusDetail = entry.reason
     ? translateError(t, entry.reason)
     : effectDetail ?? (entry.runtimeState === "configured-unverified" || entry.runtimeState === "unconfigured"
-      ? t("Runtime status") + ": " + entry.runtimeState
+      ? entry.runtimeState === "configured-unverified" ? t("configured — unverified") : t("Not configured")
       : entry.status === "notInstalled" || !supportsCliUpdates
         ? null
         : cliUpdateDetail);

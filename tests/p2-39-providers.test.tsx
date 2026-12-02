@@ -291,14 +291,14 @@ describe("P2-39 Settings > Providers view", () => {
     const html = renderToStaticMarkup(section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), null));
     expect(html).toContain('data-provider-card="codex"');
     expect(html).toContain("Needs attention");
-    expect(html).toContain("Runtime status: unconfigured");
+    expect(html).toContain("Not configured");
     expect(html).not.toContain("Automatic update checks are off.");
   });
 
   it("shows executable paths and versions once the switches are on", () => {
     const settings = { ...defaultSettings(), checksCLIUpdates: true, showsProviderBinaryPaths: true };
     const html = renderToStaticMarkup(section("en", settings, appInfo({ mode: "codex", providerId: "codex" }), setup()));
-    expect(html).toContain("Runtime status: configured-unverified");
+    expect(html).toContain("configured — unverified");
     expect(html).toContain("C:\\synthetic\\tools\\codex.exe");
     expect(html).toContain('aria-checked="true" aria-label="Show executable paths"');
   });
