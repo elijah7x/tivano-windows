@@ -486,7 +486,7 @@ describe("engine model selection (F17)", () => {
   it("modelCatalog rejects an initial empty probe instead of fabricating readiness", async () => {
     const { p } = provider();
     const spy = vi.spyOn(p, "fetchModelCatalogOneShot").mockResolvedValueOnce([]);
-    await expect(p.modelCatalog()).rejects.toThrow("model catalog probe returned no models");
+    await expect(p.modelCatalog()).rejects.toThrow("the active provider has no model catalog");
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
     await p.dispose();
@@ -526,7 +526,7 @@ describe("engine model selection (F17)", () => {
     process.env.TMP = "\\\\example.invalid\\share";
     process.env.TMPDIR = "\\\\example.invalid\\share";
     try {
-      await expect(p.modelCatalog()).rejects.toThrow("model catalog probe returned no models");
+      await expect(p.modelCatalog()).rejects.toThrow("the active provider has no model catalog");
     } finally {
       if (oldTemp === undefined) delete process.env.TEMP;
       else process.env.TEMP = oldTemp;

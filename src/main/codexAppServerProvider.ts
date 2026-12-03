@@ -3872,7 +3872,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
         if (models.length > 0) return models;
         const delivered = this.cachedCatalog && this.cachedCatalog.length > 0 ? this.cachedCatalog : cached;
         if (delivered && delivered.length > 0) return delivered;
-        throw new Error("model catalog probe returned no models");
+        throw new Error("the active provider has no model catalog");
       })
       .catch((err: unknown) => {
         const delivered = this.cachedCatalog && this.cachedCatalog.length > 0 ? this.cachedCatalog : cached;
