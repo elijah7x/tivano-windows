@@ -422,15 +422,43 @@ export async function runShelfChecks({ launch: launchApp, instances, snap, check
     persisted.settings.shelvedGroupName === "On hold",
     persisted.settings.shelvedGroupName,
   );
-  // Empty rename restores the default label.
-  await page.locator(".shelf-row").click({ button: "right" });
-  await page.waitForSelector(".shelf-rename input", { timeout: 8000 });
-  await page.locator(".shelf-rename input").fill("");
-  await page.locator(".shelf-rename input").press("Enter");
-  const back = await page.locator(".shelf-toggle .title").textContent();
-  verify("SH-07 empty rename restores the default label", back?.includes("Shelved projects"), { back });
+  const renameClose = await boundedClose(app, proc, {});
+  verify(
+    "SH-07 shelf rename instance closes for reopen",
+    renameClose.outcome === "resolved" && renameClose.exited,
+    renameClose,
+  );
 
-  await boundedClose(app, proc, {});
+  const s2 = await launch("shelf-reopen");
+  instances.push(s2);
+  const page2 = await s2.app.firstWindow();
+  await page2.waitForSelector(".sidebar-head", { timeout: 15000 });
+  const reopened = await snap(page2);
+  const reopenedProject = reopened.projects.find((p) => p.id === pid);
+  const reopenedTitle = await page2.locator(".shelf-toggle .title").textContent();
+  verify(
+    "SH-08 reopen keeps the shelved project and custom shelf name",
+    reopenedProject?.isShelved === true &&
+      typeof reopenedProject?.shelvedAt === "number" &&
+      reopened.settings.shelvedGroupName === "On hold" &&
+      reopenedTitle?.includes("On hold"),
+    {
+      isShelved: reopenedProject?.isShelved,
+      shelvedAt: reopenedProject?.shelvedAt,
+      shelvedGroupName: reopened.settings.shelvedGroupName,
+      reopenedTitle,
+    },
+  );
+
+  // Empty rename restores the default label.
+  await page2.locator(".shelf-row").click({ button: "right" });
+  await page2.waitForSelector(".shelf-rename input", { timeout: 8000 });
+  await page2.locator(".shelf-rename input").fill("");
+  await page2.locator(".shelf-rename input").press("Enter");
+  const back = await page2.locator(".shelf-toggle .title").textContent();
+  verify("SH-09 empty rename restores the default label", back?.includes("Shelved projects"), { back });
+
+  await boundedClose(s2.app, s2.proc, {});
 }
 
 // ---- session 31: v2.2.34 quick chat — panel, send, expand, hide -------

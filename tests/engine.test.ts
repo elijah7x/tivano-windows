@@ -179,10 +179,21 @@ describe("turn streaming", () => {
     store.update((d) => { d.ui.selectedThreadId = null; });
     engine.shelveIdleProjects(stale + 4 * 86_400_000);
     expect(proj().isShelved).toBe(true);
+    const shelvedAt = proj().shelvedAt;
+    expect(typeof shelvedAt).toBe("number");
+    store.close();
+
+    const { store: reopenedStore, engine: reopenedEngine } = makeEngine(root);
+    expect(reopenedStore.recoveredFrom).toBeUndefined();
+    const reopenedProj = () => reopenedEngine.snapshot().projects.find((x) => x.id === p.id)!;
+    expect(reopenedProj().isShelved).toBe(true);
+    expect(reopenedProj().shelvedAt).toBe(shelvedAt);
+    expect(reopenedEngine.snapshot().settings.autoShelveDays).toBe(3);
     // Manual unshelve restarts the clock even with a stale thread.
-    engine.setProjectShelved(p.id, false);
-    engine.shelveIdleProjects();
-    expect(proj().isShelved).toBeUndefined();
+    reopenedEngine.setProjectShelved(p.id, false);
+    reopenedEngine.shelveIdleProjects();
+    expect(reopenedProj().isShelved).toBeUndefined();
+    reopenedStore.close();
   });
 
   it("v2.2.x: unread and open chats are never auto-shelved", () => {
