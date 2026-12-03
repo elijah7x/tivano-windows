@@ -85,6 +85,7 @@ import { CheckpointCoordinator } from "./checkpointTurns";
 
 import { resolveDataRoot } from "./appDataPaths";
 import { probeAndAttestPackagedJobHelper, disposeJobHelperProbes } from "./packagedJobHelper";
+import { packagedJobHelperTestLayout } from "./packagedJobHelperTestHook";
 import { mainT } from "./mainStrings";
 
 function resolveDataRootArg(): string {
@@ -178,16 +179,23 @@ let codexRuntime: CodexRuntimeConfig | null = null;
 // supported:false, never a fallback. On non-win32/dev it resolves
 // immediately with an unsupported verdict — running it unconditionally
 // is what lets the mock provider's packaged Windows build also get a
-// real Git verdict.
+// real Git verdict. The narrowly gated E2E hook below only substitutes a
+// synthetic packaged LAYOUT in an unpackaged Windows test process; the
+// same manifest, hash, containment and execution attestation still runs.
 const probeChildren = new Set<ChildProcess>();
 let bootstrapClosing = false;
 let bootstrap: Promise<void>;
+const testJobHelperLayout = packagedJobHelperTestLayout(process.env, {
+  packaged: app.isPackaged,
+  platform: process.platform,
+  dataRoot,
+});
 const packagedTreeProbe = probeAndAttestPackagedJobHelper({
   platform: process.platform,
   arch: process.arch,
-  packaged: app.isPackaged,
-  appPath: app.getAppPath(),
-  resourcesPath: process.resourcesPath ?? null,
+  packaged: testJobHelperLayout ? true : app.isPackaged,
+  appPath: testJobHelperLayout?.appPath ?? app.getAppPath(),
+  resourcesPath: testJobHelperLayout?.resourcesPath ?? process.resourcesPath ?? null,
   children: probeChildren,
 });
 

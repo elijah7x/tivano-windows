@@ -19,8 +19,10 @@
 //      CodexAppServerProvider.spawnImplForMode).
 //
 // No environment variable, renderer value or persisted setting can turn an
-// arbitrary file into a supported helper: the only inputs are the fixed
-// packaged locations and the build-pinned manifest. TIVANO_CODEX_JOB_HELPER
+// arbitrary file into a supported helper: production packaged runs use only
+// the fixed packaged locations and the build-pinned manifest. A narrow E2E
+// hook may supply a synthetic packaged layout to an unpackaged Windows test
+// process, but it still passes through every check here. TIVANO_CODEX_JOB_HELPER
 // remains a diagnostics-only hint for the legacy probe — it cannot mint
 // support either.
 

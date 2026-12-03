@@ -7,12 +7,26 @@
 // HydraMark -> Hydra page), 28px/24px button sizing, and zh-Hans copy.
 
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(SCRIPT_DIR, "..");
+const HELPER_BUILD_SCRIPT = join(ROOT, "scripts", "build-job-helper.ps1");
 
 function runGit(cwd, args) {
   return execFileSync(GIT, args, {
@@ -24,6 +38,94 @@ function runGit(cwd, args) {
     },
     encoding: "utf8",
   });
+}
+
+// Build the real Windows job helper from this source tree and arrange it in
+// the synthetic packaged layout consumed by the explicit main-process test
+// hook. The app still performs the normal manifest/hash/containment/version
+// attestation before its checkpoint service may use the helper's --run mode.
+function buildPackagedHelperTestLayout() {
+  const buildDir = mkdtempSync(join(tmpdir(), "tivano-p253-helper-build-"));
+  const layoutRoot = mkdtempSync(join(tmpdir(), "tivano-p253-helper-layout-"));
+  try {
+    // A developer shell may inherit a PowerShell 7 module directory ahead of
+    // the Windows PowerShell 5.1 modules. Windows PowerShell then resolves an
+    // incompatible Microsoft.PowerShell.Utility copy and loses Get-FileHash.
+    // Give this build child the deterministic 5.1 module order instead.
+    const psEnv = { ...process.env };
+    for (const key of Object.keys(psEnv)) {
+      if (key.toLowerCase() === "psmodulepath") delete psEnv[key];
+    }
+    const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
+    psEnv.PSModulePath = [
+      `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\Modules`,
+      ...(process.env.USERPROFILE
+        ? [`${process.env.USERPROFILE}\\Documents\\WindowsPowerShell\\Modules`]
+        : []),
+      "C:\\Program Files\\WindowsPowerShell\\Modules",
+    ].join(";");
+    execFileSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        HELPER_BUILD_SCRIPT,
+        "-OutDir",
+        buildDir,
+      ],
+      {
+        cwd: ROOT,
+        env: psEnv,
+        encoding: "utf8",
+        maxBuffer: 4 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 10 * 60_000,
+      },
+    );
+    const builtExe = join(buildDir, "tivano-job-helper.exe");
+    const versionDoc = JSON.parse(
+      execFileSync(builtExe, ["--version"], {
+        encoding: "utf8",
+        timeout: 15_000,
+        maxBuffer: 64 * 1024,
+      }).trim(),
+    );
+    if (
+      versionDoc.helper !== "tivano-job-helper" ||
+      typeof versionDoc.version !== "string" ||
+      versionDoc.spec !== 1 ||
+      versionDoc.diagnosticOnly !== true ||
+      versionDoc.runExitBase !== 1024 ||
+      versionDoc.runExitMax !== 255
+    ) {
+      throw new Error("freshly built job-helper did not report the required --run contract");
+    }
+
+    const asarDist = join(layoutRoot, "app.asar", "dist");
+    const resourceDir = join(layoutRoot, "resources", "job-helper");
+    mkdirSync(asarDist, { recursive: true });
+    mkdirSync(resourceDir, { recursive: true });
+    const stagedExe = join(resourceDir, "tivano-job-helper.exe");
+    copyFileSync(builtExe, stagedExe);
+    const exeBytes = readFileSync(stagedExe);
+    const manifest = {
+      schema: "tivano-windows-job-helper-manifest/1",
+      file: "tivano-job-helper.exe",
+      bytes: statSync(stagedExe).size,
+      sha256: createHash("sha256").update(exeBytes).digest("hex"),
+      helperVersion: versionDoc.version,
+      specVersion: versionDoc.spec,
+    };
+    writeFileSync(join(asarDist, "job-helper-manifest.json"), JSON.stringify(manifest));
+    return { buildDir, layoutRoot };
+  } catch (error) {
+    rmSync(buildDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    rmSync(layoutRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    throw error;
+  }
 }
 
 export async function runP253ChromeChecks({
@@ -413,10 +515,11 @@ export async function runP253ChromeChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
   // Verify populated +/- changes tab click & top-bar popover geometry.
-  // On POSIX (and packaged Windows), run a real temporary git repo + Codex
-  // fixture turn; on unpackaged Windows dev builds (where git-containment
-  // keeps this.checkpoints null), drive the real ThreadChangesTab IPC event
-  // in s1 so the live React + Chromium layout is still exercised end-to-end.
+  // The first Windows pass below is explicitly renderer-layout-only with
+  // stubbed IPC so the live React + Chromium layout is exercised even in a
+  // plain dev session. Session 2 then runs the real temporary git repo +
+  // Codex fixture checkpoint flow on every platform; on win32 it uses the
+  // attested job-helper test hook instead of replacing ipcMain handlers.
   if (process.platform === "win32") {
     const activeTid = (await snap(page)).selectedThreadId;
     await s1.app.evaluate(({ ipcMain, BrowserWindow }, tid) => {
@@ -455,7 +558,7 @@ export async function runP253ChromeChecks({
     await page.waitForSelector(".thread-changes-pop .git-patch", { timeout: 5000 });
     const patchText = await page.locator(".thread-changes-pop .git-patch").innerText();
     verify(
-      "P253-E2E-03c clicking top-bar +/- numbers opens popover directly below them with file count",
+      "P253-E2E-03w renderer-layout-only stubbed IPC: clicking top-bar +/- numbers opens popover directly below them with file count",
       composerTabCount === 0 &&
         popText.includes("2 files") &&
         popText.includes("tracked.txt") &&
@@ -469,7 +572,14 @@ export async function runP253ChromeChecks({
             Math.abs(popBox.x + popBox.width - (tabBox.x + tabBox.width)) <= 40 &&
             popBox.y < compBox2.y,
         ),
-      { composerTabCount, tabBox, popBox, compBox2, popText: popText.slice(0, 120) },
+      {
+        composerTabCount,
+        tabBox,
+        popBox,
+        compBox2,
+        popText: popText.slice(0, 120),
+        checkpointDataPath: "covered separately through real checkpoint IPC in P253-E2E-03c",
+      },
     );
     await page.screenshot({ path: join(outDir, "p253-changes-popover.png") });
     await page.locator(".chat-top-controls .thread-changes-tab").click();
@@ -480,15 +590,17 @@ export async function runP253ChromeChecks({
   s1.ledger.exited = c1.exited;
   s1.ledger.outcome = c1.outcome;
 
-  if (process.platform === "win32") return;
-
-  // --- Session 2 (POSIX): populated +/- numbers from real git checkpoints ---
+  // --- Session 2: populated +/- numbers from real git checkpoints ---
   if (!existsSync(join(dataRoot, "store.json"))) {
     throw new Error("Expected store.json in dataRoot before P253 populated-changes check");
   }
   const repoDir = mkdtempSync(join(tmpdir(), "tivano-e2e-p253-"));
   let s2 = null;
+  let helperArtifacts = null;
   try {
+    if (process.platform === "win32") {
+      helperArtifacts = buildPackagedHelperTestLayout();
+    }
     runGit(repoDir, ["init", "-b", "main"]);
     runGit(repoDir, ["config", "user.email", "e2e@example.com"]);
     runGit(repoDir, ["config", "user.name", "e2e"]);
@@ -522,6 +634,9 @@ export async function runP253ChromeChecks({
         TIVANO_CODEX_FIXTURE: codexFixture,
         TIVANO_CODEX_NODE: process.execPath,
         TIVANO_WORKSPACE_ROOT: workspaceRoot,
+        ...(helperArtifacts
+          ? { TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT: helperArtifacts.layoutRoot }
+          : {}),
       },
       "p253-changes",
     );
@@ -561,17 +676,30 @@ export async function runP253ChromeChecks({
     });
     await page2.waitForSelector(".chat-top-controls .thread-changes-tab", { timeout: 20000 });
     const tabBox = await page2.locator(".chat-top-controls .thread-changes-tab").boundingBox();
+    const tabAddText = await page2.locator(".chat-top-controls .thread-changes-tab .tc-add").innerText();
+    const tabDelText = await page2.locator(".chat-top-controls .thread-changes-tab .tc-del").innerText();
     const composerTabCount = await page2.locator(".composer .thread-changes-tab").count();
     await page2.locator(".chat-top-controls .thread-changes-tab").click();
     await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
     const popBox = await page2.locator('.thread-changes-pop[data-anchor="topbar"]').boundingBox();
     const compBox2 = await page2.locator(".composer").boundingBox();
     const popText = await page2.locator(".thread-changes-pop").innerText();
+    const popFileCountText = await page2.locator(".thread-changes-pop .tc-count").innerText();
+    const popAddText = await page2.locator(".thread-changes-pop .tc-pop-meta .tc-add").innerText();
+    const popDelText = await page2.locator(".thread-changes-pop .tc-pop-meta .tc-del").innerText();
+    await page2.locator(".tc-file-row", { hasText: "tracked.txt" }).click();
+    await page2.waitForSelector(".thread-changes-pop .git-patch", { timeout: 5000 });
+    const patchText = await page2.locator(".thread-changes-pop .git-patch").innerText();
     verify(
-      "P253-E2E-03c clicking top-bar +/- numbers opens popover directly below them with file count",
+      "P253-E2E-03c real checkpoint IPC populates top-bar +/- numbers, popover, and patch",
       composerTabCount === 0 &&
-        popText.includes("2") &&
+        tabAddText === "+1" &&
+        tabDelText === "−0" &&
+        popFileCountText === "2 files" &&
+        popAddText === "+1" &&
+        popDelText === "−0" &&
         popText.includes("tracked.txt") &&
+        patchText.includes("+checkpoint line") &&
         Boolean(
           tabBox &&
             popBox &&
@@ -581,7 +709,19 @@ export async function runP253ChromeChecks({
             Math.abs(popBox.x + popBox.width - (tabBox.x + tabBox.width)) <= 40 &&
             popBox.y < compBox2.y,
         ),
-      { composerTabCount, tabBox, popBox, compBox2, popText: popText.slice(0, 120) },
+      {
+        composerTabCount,
+        tabAddText,
+        tabDelText,
+        popFileCountText,
+        popAddText,
+        popDelText,
+        tabBox,
+        popBox,
+        compBox2,
+        popText: popText.slice(0, 120),
+        patchText: patchText.slice(0, 160),
+      },
     );
     await page2.screenshot({ path: join(outDir, "p253-changes-popover.png") });
     await page2.locator(".chat-top-controls .thread-changes-tab").click();
@@ -592,10 +732,15 @@ export async function runP253ChromeChecks({
       s2.ledger.exited = c2.exited;
       s2.ledger.outcome = c2.outcome;
     }
-    try {
-      rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {
-      /* best-effort temp cleanup on Windows */
+    for (const dir of [
+      repoDir,
+      ...(helperArtifacts ? [helperArtifacts.buildDir, helperArtifacts.layoutRoot] : []),
+    ]) {
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch {
+        /* best-effort temp cleanup on Windows */
+      }
     }
   }
 }
