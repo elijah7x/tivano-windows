@@ -461,8 +461,7 @@ const zhHans: Record<string, string> = {
   "Baseline": "基线",
   "Data directory": "数据目录",
   "Recovered store": "恢复的存储",
-  "A previous store file was unreadable and was preserved aside.":
-    "上一个存储文件无法读取，已另存备份。",
+  "Previous store data was preserved aside.": "先前的存储数据已另行保留。",
   "Close": "关闭",
   "Create": "创建",
   "Type a message": "输入消息",

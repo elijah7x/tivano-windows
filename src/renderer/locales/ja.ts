@@ -406,7 +406,7 @@ export const ja: Record<string, string> = {
   "Baseline": "ベースライン",
   "Data directory": "データディレクトリ",
   "Recovered store": "復元されたストア",
-  "A previous store file was unreadable and was preserved aside.": "以前のストアファイルが読み取れなかったため、別に保存しました。",
+  "Previous store data was preserved aside.": "以前のストアデータは別に保存されました。",
   "Close": "閉じる",
   "Create": "作成",
   "Type a message": "メッセージを入力",

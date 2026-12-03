@@ -406,7 +406,7 @@ export const fr: Record<string, string> = {
   "Baseline": "Référence",
   "Data directory": "Répertoire de données",
   "Recovered store": "Stockage récupéré",
-  "A previous store file was unreadable and was preserved aside.": "Un fichier de stockage précédent était illisible et a été mis de côté.",
+  "Previous store data was preserved aside.": "Les données de stockage précédentes ont été mises de côté.",
   "Close": "Fermer",
   "Create": "Créer",
   "Type a message": "Saisissez un message",

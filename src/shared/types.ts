@@ -1230,7 +1230,7 @@ export interface AppInfo {
   syntheticRuntime?: { executable: string; version: string };
   /** Codex adapter runtime status — present whenever mode is "codex". */
   codex?: CodexInfo;
-  /** Set when the previous store file was unreadable and preserved aside. */
+  /** Set when corrupt store data or orphaned turn segments were preserved aside. */
   recoveredFrom?: string;
   /** Present (true) ONLY in bundles compiled with --terminal-candidate:
    *  the Windows terminal validation candidate. Unmistakable to the

@@ -1015,7 +1015,7 @@ export function SettingsModal(props: {
                 )}
               </div>
               {info.recoveredFrom && (
-                <p>{t("A previous store file was unreadable and was preserved aside.")}</p>
+                <p>{t("Previous store data was preserved aside.")}</p>
               )}
             </div>
 

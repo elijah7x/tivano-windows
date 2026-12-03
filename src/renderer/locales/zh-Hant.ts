@@ -406,7 +406,7 @@ export const zhHant: Record<string, string> = {
   "Baseline": "基線",
   "Data directory": "資料目錄",
   "Recovered store": "已復原的儲存區",
-  "A previous store file was unreadable and was preserved aside.": "先前的儲存檔案無法讀取，已另行保留備份。",
+  "Previous store data was preserved aside.": "先前的儲存資料已另行保留。",
   "Close": "關閉",
   "Create": "建立",
   "Type a message": "輸入訊息",
