@@ -451,6 +451,50 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     expect(noThreadDarwin).toContain("Pick a thread or start a new one");
   });
 
+  it("keeps the branch menu project-scoped when a standalone workspace is live", () => {
+    stubWindow();
+    const settings: Settings = { ...defaultSettings(), language: "en" };
+    const standaloneThread: ChatThread = {
+      id: "task-1",
+      projectId: null,
+      title: "Just chat",
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+    };
+    const standaloneHtml = renderInLang(
+      "en",
+      createElement(ChatView, {
+        thread: standaloneThread,
+        threads: [standaloneThread],
+        projects: [],
+        providerLabel: "Mock Provider",
+        mode: "mock",
+        settings,
+        directory: "C:\\synthetic\\task-workspaces\\task-1",
+      }),
+    );
+    expect(standaloneHtml).not.toContain("branch-menu");
+
+    const projectThread: ChatThread = { ...standaloneThread, projectId: "p1" };
+    const projectHtml = renderInLang(
+      "en",
+      createElement(ChatView, {
+        thread: projectThread,
+        threads: [projectThread],
+        project: { id: "p1", name: "Proj", createdAt: 1, expanded: true } satisfies Project,
+        projects: [{ id: "p1", name: "Proj", createdAt: 1, expanded: true } satisfies Project],
+        providerLabel: "Mock Provider",
+        mode: "mock",
+        settings,
+        directory: "C:\\synthetic\\project",
+      }),
+    );
+    expect(projectHtml).toContain("branch-menu");
+  });
+
   it("localizes WelcomeView strings in zh-Hans and all P2-49 languages", () => {
     stubWindow();
     const zhReady = renderInLang(

@@ -1114,7 +1114,7 @@ export function ChatView(props: {
               </button>
             </div>
           )}
-          {hasDirectory && (
+          {hasDirectory && thread.projectId !== null && (
             <BranchMenu
               threadId={thread.id}
               worktree={thread.worktreeDir !== undefined}
