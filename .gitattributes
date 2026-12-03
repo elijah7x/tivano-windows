@@ -1,0 +1,2 @@
+# Keep the vendored nlohmann header byte-identical to its pinned upstream release hash.
+helpers/win32/third_party/nlohmann/json.hpp text eol=lf
