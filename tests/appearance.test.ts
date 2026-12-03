@@ -14,6 +14,24 @@ import { CorruptStoreError, validateStoreFile, validateStoreHead } from "../src/
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
 import { requestValidators } from "../src/shared/ipc";
+import type { Settings } from "../src/shared/types";
+
+type SetSettingsPatch = Parameters<Engine["setSettings"]>[0];
+type InternalSettingsKeys =
+  | "alwaysAllow"
+  | "lastWeatherWindowMode"
+  | "codexExecutable"
+  | "controlLeftAlpha"
+  | "wallpaper"
+  | "whatsNewInstalledVersion"
+  | "whatsNewPreviousVersion";
+type AssertNever<T> = [T] extends [never] ? true : never;
+const setSettingsKeysAreSettings: AssertNever<Exclude<keyof SetSettingsPatch, keyof Settings>> = true;
+const writableSettingsAreSettable: AssertNever<
+  Exclude<keyof Settings, keyof SetSettingsPatch | InternalSettingsKeys>
+> = true;
+void setSettingsKeysAreSettings;
+void writableSettingsAreSettable;
 
 const dirs: string[] = [];
 function freshRoot(): string {
@@ -138,7 +156,7 @@ describe("P2-62 retired settings migration", () => {
   it("round-trips every Engine.setSettings field through a clean reopen", () => {
     const root = freshRoot();
     const { store, engine } = makeEngine(root);
-    const patch: Parameters<Engine["setSettings"]>[0] = {
+    const patch: Required<SetSettingsPatch> = {
       theme: "nord",
       appearanceMode: "dark",
       language: "zh-Hans",
@@ -202,6 +220,7 @@ describe("P2-62 retired settings migration", () => {
       lastHydraPairId: "pair-roundtrip",
       lastNewChatPairId: "pair-roundtrip",
       lastNewChatModel: { provider: "codex", modelID: "gpt-5.4" },
+      newThreadDefaultPairId: "pair-roundtrip",
       subagentModeDefault: "adaptive",
       chimeraPresets: [
         {
@@ -223,6 +242,9 @@ describe("P2-62 retired settings migration", () => {
       collapsedModelSections: ["section-roundtrip"],
       modelPreferences: { "codex/gpt-5.4": { effort: "high", fastMode: true } },
       hideOutdatedModels: false,
+      hiddenProviders: ["codex"],
+      checksCLIUpdates: true,
+      showsProviderBinaryPaths: true,
       mcpServers: [
         {
           id: "mcp-roundtrip",
