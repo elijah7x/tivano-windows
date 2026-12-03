@@ -279,7 +279,10 @@ export interface ChildCleanupResult {
 
 export interface AdapterDisposeResult {
   children: ChildCleanupResult[];
-  /** Any pending request that never resolved cleanly. */
+  /** Durable-session requests that never resolved cleanly. Provider-internal
+   *  ephemeral one-shot probes interrupted by dispose are failed and torn down
+   *  as close-cleanup evidence, but they do not block application close and are
+   *  not counted here. */
   orphanedPending: number;
 }
 
@@ -326,16 +329,17 @@ export interface ProviderAdapter {
   /**
    * P1-45: fetch the provider-owned model catalog for `tivano agent`,
    * using a cached or lightweight one-shot probe when no chat session is
-   * bound yet. Leaves `modelCatalog()`'s unbound-null contract untouched.
+   * bound yet.
    */
   agentModelCatalog?(): Promise<CodexModelOption[] | null>;
   /**
-   * Codex only: fetch the provider-owned model catalog via a live
-   * session's model/list. Returns null when no session is bound yet —
-   * the caller maps that to "pending", never to a fabricated list.
+   * Codex only: fetch the provider-owned model catalog. Production reads
+   * use the lightweight one-shot app-server path, so no chat session is
+   * required. Null remains the adapter contract for a catalog that is
+   * genuinely not reportable — never a fabricated list.
    * Optional — adapters without catalogs omit it.
    */
-  modelCatalog?(): Promise<CodexModelOption[] | null>;
+  modelCatalog?(force?: boolean): Promise<CodexModelOption[] | null>;
   /**
    * F31: one-shot title generation for a thread's first message, run with
    * no tools (frozen TextGeneration.threadTitle). Optional — adapters

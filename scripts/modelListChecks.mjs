@@ -77,7 +77,8 @@ export async function runModelListChecks({
   await page.waitForSelector(".chat-head h1");
   const threadId = (await snap(page)).selectedThreadId;
 
-  // Bind a Codex session so models:list serves the fixture catalog.
+  // models:list already uses the lightweight pre-chat catalog probe; this
+  // turn additionally binds a session for the picker interactions below.
   await page.locator(".composer textarea").fill("bind session");
   await page.keyboard.press("Enter");
   await waitSnapshot(page, (st) => {
@@ -449,8 +450,8 @@ export async function runModelListChecks({
   // picker and the Settings catalog keep the three newest fixture
   // versions; versionless rows always stay, "… High" folds behind its
   // base, search still lists the full catalog, off restores it.
-  // The restarted app has no bound session yet, so models:list is still
-  // pending — run a turn to bind one (same path as the first session).
+  // The restarted app can serve models:list before chat through the
+  // lightweight probe; run a turn as before so picker/session state is live.
   await page.locator(".composer textarea").fill("bind session again");
   await page.keyboard.press("Enter");
   await waitSnapshot(page, (st) => {

@@ -617,8 +617,8 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
       expect(listed.models.filter((m) => m.isDefault)).toHaveLength(1);
       expect(listed.models.some((m) => m.id === "codex/fixture-max")).toBe(true);
       expect(listed.models.some((m) => m.id === "codex/fixture-hidden")).toBe(false);
-      // Real Engine.codexModels() unbound contract remains pending when no chat session exists.
-      expect((await engine.codexModels()).state).toBe("pending");
+      // Real Engine.codexModels() uses the pre-chat lightweight catalog probe.
+      expect((await engine.codexModels()).state).toBe("ready");
     } finally {
       await codex.dispose();
     }
