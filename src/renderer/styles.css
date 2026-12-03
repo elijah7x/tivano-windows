@@ -1,8 +1,8 @@
 /* Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
    Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-   Themes mirror the frozen baseline palettes (AppTheme.swift): Breeze
-   follows the OS with the avocado accent #7BA58F; light/dark keep the
-   system-accent look on the same surfaces. */
+   Themes mirror the frozen v3.0.0 accent catalog (AppTheme.swift): named
+   accent families pair dark/light hexes, System Accent follows the host
+   OS accent when available, and appearance mode chooses light/dark surfaces. */
 
 :root {
   --font: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
@@ -4328,10 +4328,6 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   align-items: center;
   gap: 10px;
 }
-.theme-detail {
-  font-size: calc(11.5px + var(--fs-ui-off));
-  color: var(--text-2);
-}
 .theme-btn {
   display: inline-flex;
   align-items: center;
@@ -4364,7 +4360,6 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   flex: none;
   border: 0.5px solid rgba(128, 128, 128, 0.55);
 }
-.theme-swatch-core { width: 7px; height: 7px; border-radius: 50%; }
 .theme-menu {
   left: 0;
   right: auto;

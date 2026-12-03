@@ -1,15 +1,14 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-01.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// A50 e2e — F04 message popover + reply quotes (frozen
-// MessagePopoverMenu/messageActions + ReplyQuote): right-click on a
-// message opens a transient menu at the pointer; assistant replies
-// carry Copy / Copy message as markdown / Copy last code block / Add
-// to reply, user prompts the two copy rows. A link inside a message
-// keeps the link popover. Quote chips serialize ahead of the words as
-// `> ` blocks and peel back into chips on the sent message. The
-// frozen "Edit from here" row is revert — not in this build.
-// (The mock reply always ends with a fenced block, so the code row
-// is always present in e2e; the no-fence negative is unit-covered.)
+// A50 / F09 e2e — message popover + reply quotes: right-clicking a
+// message opens a transient menu at the pointer. Every message carries
+// Copy all (or Copy when a selection is active); assistant replies add
+// Add to reply, and user prompts add Edit from here / Rewind to this turn.
+// Copy all writes the whole message as Markdown, while fenced code keeps
+// its own copy button. A link inside a message keeps the link popover.
+// Quote chips serialize ahead of the words as `> ` blocks and peel back
+// into chips on the sent message. (The mock reply ends with a fenced
+// block, so the code-block copy button is always exercised.)
 
 export async function runMessageMenuChecks({
   launch,
