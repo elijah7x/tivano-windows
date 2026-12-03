@@ -923,6 +923,22 @@ describe("ModelListSettings P2-33 controller & component regressions", () => {
     expect(rig.writes).toHaveLength(0);
   });
 
+  it("keeps an otherwise-valid pin rail drop active while searching", () => {
+    const searching = setupControllerRig();
+    searching.setDrag("codex/gpt-u");
+    searching.ctrl.dropOnRail("sec-a", true);
+    expect(searching.writes).toHaveLength(1);
+    const write = searching.writes[0] as { modelList: ModelPin[]; modelSections: ModelSection[] };
+    expect(write.modelList.map((p) => p.modelID)).toEqual(["gpt-a1", "gpt-u", "gpt-b1"]);
+    expect(write.modelSections.find((s) => s.id === "sec-a")?.position).toBe(0);
+
+    const normal = setupControllerRig();
+    normal.setDrag("codex/gpt-u");
+    normal.ctrl.dropOnRail("sec-a", false);
+    expect(normal.writes).toHaveLength(1);
+    expect(normal.writes[0]).toEqual(searching.writes[0]);
+  });
+
   it("keeps New group rename alive until echoed, then clears vanished editingId/effortPop", () => {
     const rig = setupControllerRig();
     rig.ctrl.addNewGroup("New group");

@@ -906,13 +906,23 @@ describe("P2-33 pure drop planning guards", () => {
     ).not.toBeNull();
   });
 
-  it("searching drops and mismatched drag kinds are inert", () => {
+  it("search guards reject wall and section moves while cross-group pin rail drops keep upstream semantics", () => {
+    const pins = [P("u"), P("a"), P("b")];
+    const secs = [S("s1", "One", 1), S("s2", "Two", 2)];
+    expect(planModelDropOnWallGroup(pins, secs, "codex/u", "s1", false)).not.toBeNull();
+    expect(planModelDropOnWallGroup(pins, secs, "codex/u", "s1", true)).toBeNull();
+    expect(planModelDropOnRail(pins, secs, "codex/u", "s1", false)).not.toBeNull();
+    expect(planModelDropOnRail(pins, secs, "codex/u", "s1", true)).not.toBeNull();
+    expect(planModelDropOnRail(pins, secs, "section/s2", "s1", false)).not.toBeNull();
+    expect(planModelDropOnRail(pins, secs, "section/s2", "s1", true)).toBeNull();
+  });
+
+  it("searching pin drops and mismatched drag kinds are inert", () => {
     const pins = [P("u"), P("a")];
     const secs = [S("s1", "One", 1)];
     expect(planModelDropOnPin(pins, secs, "codex/a", P("u"), true)).toBeNull();
     expect(planModelDropOnPin(pins, secs, "section/s1", P("u"), false)).toBeNull();
     expect(planModelDropOnWallGroup(pins, secs, "section/s1", null, false)).toBeNull();
-    expect(planModelDropOnRail(pins, secs, "codex/a", "s1", true)).toBeNull();
     expect(planModelDropOnRail(pins, secs, "section/s1", null, false)).toBeNull();
     expect(planModelDropOnRail(pins, secs, null, "s1", false)).toBeNull();
   });
