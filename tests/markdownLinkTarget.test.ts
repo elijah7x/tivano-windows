@@ -473,6 +473,8 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
     );
     expect(net.get("Z")?.target).toBe("\\\\nas\\share");
     expect(net.get("Z")?.remote).toBe(true);
+    const provider = parseWindowsNetUseMappings("OK  W:  https://files.example/dav\r\n");
+    expect(provider.get("W")?.remote).toBe(true);
     const subst = parseWindowsSubstMappings(
       "X:\\: => C:\\local\\seed\r\nY:\\: => \\\\nas\\share with space\r\n",
     );

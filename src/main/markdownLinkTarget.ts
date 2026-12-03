@@ -102,13 +102,13 @@ interface WindowsDriveMapping {
 }
 
 /** Parse the machine-independent part of `net use`: every data row with
- *  a drive letter and a UNC remote is a network-backed mapping. The share
- *  tail may be truncated at a space by this parser, but its UNC prefix is
- *  all the safety decision needs. */
+ *  a drive letter is a network-backed mapping, even when a redirector
+ *  uses a non-UNC remote spelling. The remote tail may be truncated at
+ *  a space, but only its row presence matters to the safety decision. */
 export function parseWindowsNetUseMappings(output: string): Map<string, WindowsDriveMapping> {
   const mappings = new Map<string, WindowsDriveMapping>();
   for (const line of output.split(/\r?\n/)) {
-    const match = line.match(/(?:^|\s)([A-Za-z]:)\s+((?:\\\\|\/\/)\S*)/);
+    const match = line.match(/(?:^|\s)([A-Za-z]:)\s+(\S+)/);
     if (match?.[1] !== undefined && match[2] !== undefined) {
       mappings.set(match[1][0]!.toUpperCase(), { target: match[2], remote: true });
     }
