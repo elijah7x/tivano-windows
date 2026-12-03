@@ -1,9 +1,10 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-04.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // A50 / F09 e2e — message popover + reply quotes: right-clicking a
 // message opens a transient menu at the pointer. Every message carries
 // Copy all (or Copy when a selection is active); assistant replies add
-// Add to reply, and user prompts add Edit from here / Rewind to this turn.
+// Add to reply, user prompts add Edit from here / Rewind to this turn,
+// and both roles add Branch from here when the turn is finished.
 // Copy all writes the whole message as Markdown, while fenced code keeps
 // its own copy button. A link inside a message keeps the link popover.
 // Quote chips serialize ahead of the words as `> ` blocks and peel back
@@ -88,12 +89,12 @@ export async function runMessageMenuChecks({
   await waitSnap(page, (s) => threadDone(s, tid));
   await page.locator(".msg.assistant").last().waitFor();
 
-  // MQ-01: assistant rows — single Copy all (when unselected) + Add to reply.
+  // MQ-01: assistant rows — Copy all (when unselected) + Add to reply + Branch from here.
   await rightClick(page, ".msg.assistant", true);
   await page.waitForSelector(".msg-menu", { timeout: 5000 });
   verify(
     "MQ-01 assistant rows",
-    (await menuRows(page)).join("|") === "Copy all|Add to reply",
+    (await menuRows(page)).join("|") === "Copy all|Add to reply|Branch from here",
     await menuRows(page),
   );
   verify(
@@ -125,7 +126,7 @@ export async function runMessageMenuChecks({
   await page.waitForSelector(".msg-menu", { timeout: 5000 });
   verify(
     "MQ-05 selection switches label to Copy",
-    (await menuRows(page)).join("|") === "Copy|Add to reply",
+    (await menuRows(page)).join("|") === "Copy|Add to reply|Branch from here",
     await menuRows(page),
   );
   await page.locator(".msg-menu .msg-row", { hasText: "Copy" }).first().click();
@@ -212,14 +213,15 @@ export async function runMessageMenuChecks({
   verify("MQ-12 chip × removes the quote", true);
 
   // MQ-13: user prompts carry Copy all plus the F09 rewind rows
-  // (frozen "Edit from here" / bounded Rewind — user-only).
+  // (frozen "Edit from here" / bounded Rewind — user-only) and Branch from here.
+  await waitSnap(page, (s) => threadDone(s, tid));
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await rightClick(page, ".msg.user", true);
   await page.waitForSelector(".msg-menu", { timeout: 5000 });
   verify(
     "MQ-13 user rows = Copy all + rewind rows",
     (await menuRows(page)).join("|") ===
-      "Copy all|Edit from here|Rewind to this turn",
+      "Copy all|Edit from here|Rewind to this turn|Branch from here",
     await menuRows(page),
   );
 
@@ -246,6 +248,7 @@ export async function runMessageMenuChecks({
   await page.keyboard.press("Escape");
 
   // MQ-16: zh-Hans rows.
+  await waitSnap(page, (s) => threadDone(s, tid));
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
@@ -253,7 +256,7 @@ export async function runMessageMenuChecks({
   await page.waitForSelector(".msg-menu", { timeout: 5000 });
   verify(
     "MQ-16 zh rows",
-    (await menuRows(page)).join("|") === "复制全文|添加到回复",
+    (await menuRows(page)).join("|") === "复制全文|添加到回复|从这里分叉",
     await menuRows(page),
   );
   await page.screenshot({ path: `${outDir}/msg-menu-zh.png` });
