@@ -169,6 +169,37 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     expect(codexPendingRestart[0]?.statusSummary).toBe("Takes effect on next launch");
   });
 
+  it("keeps production readiness synchronous with no checking or multi-ready state", () => {
+    const productionInfos: AppInfo[] = [
+      baseInfo({ mode: "mock" }),
+      baseInfo({
+        mode: "synthetic-stdio",
+        providerId: "synthetic-stdio",
+        providerLabel: "Synthetic stdio",
+      }),
+      ...(["fixture", "configured-unverified", "unsupported", "unconfigured"] as const).map(
+        (state) =>
+          baseInfo({
+            mode: "codex",
+            providerId: "codex",
+            providerLabel: "Codex",
+            codex: {
+              state,
+              protocolPin: "0.164.0+6aaac694",
+              cliVersion: "unknown",
+              ...(state === "unsupported" ? { reason: "synthetic unsupported reason" } : {}),
+            },
+          }),
+      ),
+    ];
+
+    for (const info of productionInfos) {
+      const providers = resolveWelcomeProviders(info);
+      expect(providers.every((p) => !p.isChecking)).toBe(true);
+      expect(providers.filter(isProviderReady).length).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("renders Just chat as ready for Codex fixture and configured-unverified launches", () => {
     stubWindow();
     for (const state of ["fixture", "configured-unverified"] as const) {
@@ -265,7 +296,30 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     expect(html).toMatch(/data-testid="welcome-add-project"(?![^>]*disabled)/);
   });
 
-  it("keeps Start a chat disabled while providers are checking, and formats N providers ready", () => {
+  it("exposes the full unsupported reason in the detail tooltip", () => {
+    stubWindow();
+    const reason = "process tree helper unavailable: synthetic detailed reason";
+    const html = renderInLang(
+      "en",
+      createElement(WelcomeView, {
+        info: baseInfo({
+          mode: "codex",
+          providerId: "codex",
+          providerLabel: "Codex",
+          codex: {
+            state: "unsupported",
+            protocolPin: "0.164.0+6aaac694",
+            cliVersion: "unknown",
+            reason,
+          },
+        }),
+        onOpenSettings: () => {},
+      }),
+    );
+    expect(html).toContain(`title="Codex CLI · ChatGPT plan or API key · ${reason}"`);
+  });
+
+  it("keeps seam-only checking and multi-ready provider states pinned for future probing", () => {
     stubWindow();
     const checkingProviders: WelcomeProviderStatus[] = [
       {
