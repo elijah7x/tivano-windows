@@ -406,6 +406,7 @@ export const fr: Record<string, string> = {
   "Baseline": "Référence",
   "Data directory": "Répertoire de données",
   "Recovered store": "Stockage récupéré",
+  "Recovered turn segments": "Segments de tour récupérés",
   "Previous store data was preserved aside.": "Les données de stockage précédentes ont été mises de côté.",
   "Close": "Fermer",
   "Create": "Créer",

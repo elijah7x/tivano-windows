@@ -486,7 +486,7 @@ bootstrap = app.whenReady().then(async () => {
   };
   if (codexRuntime) engine.codexInfo = codexInfoFor(codexRuntime);
   engine.systemAccentColor = readSystemAccentColor();
-  engine.noteStoreRecovery(store.recoveredFrom);
+  engine.noteStoreRecovery(store.recoveredFrom, store.recoveredSegmentsFrom);
   // Rebuild authorized workspace grants from the persisted file — each
   // entry is revalidated against the live filesystem and the live project
   // list; failures are loud, never silently substituted or recreated.

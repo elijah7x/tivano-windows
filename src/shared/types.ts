@@ -1232,6 +1232,8 @@ export interface AppInfo {
   codex?: CodexInfo;
   /** Set when corrupt store data or orphaned turn segments were preserved aside. */
   recoveredFrom?: string;
+  /** Set when turn segments were preserved aside during recovery. */
+  recoveredSegmentsFrom?: string;
   /** Present (true) ONLY in bundles compiled with --terminal-candidate:
    *  the Windows terminal validation candidate. Unmistakable to the
    *  renderer and to packaged-manifest inspection — never set by

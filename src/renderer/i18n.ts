@@ -461,6 +461,7 @@ const zhHans: Record<string, string> = {
   "Baseline": "基线",
   "Data directory": "数据目录",
   "Recovered store": "恢复的存储",
+  "Recovered turn segments": "恢复的轮次片段",
   "Previous store data was preserved aside.": "先前的存储数据已另行保留。",
   "Close": "关闭",
   "Create": "创建",

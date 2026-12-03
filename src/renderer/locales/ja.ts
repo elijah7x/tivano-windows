@@ -406,6 +406,7 @@ export const ja: Record<string, string> = {
   "Baseline": "ベースライン",
   "Data directory": "データディレクトリ",
   "Recovered store": "復元されたストア",
+  "Recovered turn segments": "復元されたターンセグメント",
   "Previous store data was preserved aside.": "以前のストアデータは別に保存されました。",
   "Close": "閉じる",
   "Create": "作成",

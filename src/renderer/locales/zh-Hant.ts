@@ -406,6 +406,7 @@ export const zhHant: Record<string, string> = {
   "Baseline": "基線",
   "Data directory": "資料目錄",
   "Recovered store": "已復原的儲存區",
+  "Recovered turn segments": "已復原的輪次片段",
   "Previous store data was preserved aside.": "先前的儲存資料已另行保留。",
   "Close": "關閉",
   "Create": "建立",
