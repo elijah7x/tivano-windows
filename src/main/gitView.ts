@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // The controlled ephemeral Git metadata view. The original repository is
 // NEVER mutated and its configuration is never trusted to run anything:
@@ -271,13 +271,14 @@ export interface RepoProbe {
   headOid: string | null; // resolved oid or null (unborn)
   /** Normalization values copied into the view config. */
   config: Record<string, string>;
+  branchTracking?: { remote: string; merge: string; fetch: string[] };
   /** filter.* / diff.*.<drv>.{command,textconv,cachetextconv} in repo config:
    *  worktree comparisons must be refused rather than raw-compared. */
   helpersPresent: boolean;
 }
 
 const CONFIG_ALLOW =
-  "^(core\\.(filemode|ignorecase|symlinks|autocrlf|eol|safecrlf)|extensions\\.(objectformat|refstorage|worktreeconfig)|index\\.(sparse|splitindex|version|skiphash)|filter\\.|diff\\.|merge\\.|alias\\.|credential\\.|core\\.(fsmonitor|hooksPath|sshCommand|askpass|pager|editor|gitProxy|attributesFile|excludesFile)|interactive\\.|include|http\\.|ssh\\.)";
+  "^(core\\.(filemode|ignorecase|symlinks|autocrlf|eol|safecrlf)|extensions\\.(objectformat|refstorage|worktreeconfig)|index\\.(sparse|splitindex|version|skiphash)|filter\\.|diff\\.|merge\\.|alias\\.|credential\\.|core\\.(fsmonitor|hooksPath|sshCommand|askpass|pager|editor|gitProxy|attributesFile|excludesFile)|interactive\\.|include|http\\.|ssh\\.|branch\\..*\\.(remote|merge)|remote\\..*\\.fetch)";
 
 const HELPER_RE = /^(filter\.|diff\.[^.]+\.(command|textconv|cachetextconv))/i;
 const CONFIG_VALUE_KEYS = new Set([
@@ -407,13 +408,29 @@ export async function probeRepo(
   ).done;
   if (dead(r4)) return { kind: "unavailable", reason: "probe-config" };
   const config: Record<string, string> = {};
+  const branchSections = new Map<string, { remote?: string; merge?: string }>();
+  const remoteFetch = new Map<string, string[]>();
   let helpersPresent = false;
   let unsupportedWhy: string | null = null;
   for (const line of r4.stdout.split(/\r?\n/)) {
     const sp = line.indexOf(" ");
-    const key = (sp < 0 ? line : line.slice(0, sp)).toLowerCase();
+    const rawKey = sp < 0 ? line : line.slice(0, sp);
+    const key = rawKey.toLowerCase();
     const val = sp < 0 ? "" : line.slice(sp + 1);
     if (!key) continue;
+    const branchHit = /^branch\.(.+)\.(remote|merge)$/.exec(rawKey);
+    if (branchHit) {
+      const section = branchSections.get(branchHit[1]!) ?? {};
+      if (branchHit[2] === "remote") section.remote = val;
+      if (branchHit[2] === "merge") section.merge = val;
+      branchSections.set(branchHit[1]!, section);
+    }
+    const remoteHit = /^remote\.(.+)\.fetch$/.exec(rawKey);
+    if (remoteHit && val) {
+      const rows = remoteFetch.get(remoteHit[1]!) ?? [];
+      if (rows.length < 16) rows.push(val);
+      remoteFetch.set(remoteHit[1]!, rows);
+    }
     if (CONFIG_VALUE_KEYS.has(key)) config[key] = val;
     if (HELPER_RE.test(key)) helpersPresent = true;
     if (key === "extensions.refstorage" && val && val !== "files")
@@ -422,6 +439,19 @@ export async function probeRepo(
       unsupportedWhy = `object-format:${val}`;
   }
   if (unsupportedWhy) return { kind: "unsupported", reason: unsupportedWhy };
+
+  let branchTracking: { remote: string; merge: string; fetch: string[] } | undefined;
+  if (headRef?.startsWith("refs/heads/")) {
+    const branchName = headRef.slice("refs/heads/".length);
+    const section = branchSections.get(branchName);
+    const scalar = (v: string | undefined): v is string =>
+      typeof v === "string" && v.length > 0 && v.length <= 1024 && !/[\x00-\x20]/.test(v);
+    const validMerge = (v: string | undefined): v is string =>
+      scalar(v) && /^refs\/(?!.*(?:\.\.|\/\/|\0|[\\:\s]))[ -~]+$/.test(v);
+    const fetch = section?.remote ? (remoteFetch.get(section.remote) ?? []).filter(scalar).slice(0, 8) : [];
+    if (section && scalar(section.remote) && validMerge(section.merge) && fetch.length)
+      branchTracking = { remote: section.remote, merge: section.merge, fetch };
+  }
 
   return {
     kind: "ok",
@@ -436,6 +466,7 @@ export async function probeRepo(
       headRef,
       headOid,
       config,
+      ...(branchTracking ? { branchTracking } : {}),
       helpersPresent,
     },
   };
@@ -672,6 +703,18 @@ export async function buildView(
   }
   if (probe.objectFormat !== "sha1") {
     cfgLines.push("[extensions]", `\tobjectformat = ${probe.objectFormat}`);
+  }
+  if (probe.branchTracking && probe.headRef?.startsWith("refs/heads/")) {
+    const escapeConfig = (v: string): string => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const branchName = probe.headRef.slice("refs/heads/".length);
+    cfgLines.push(
+      `[branch "${escapeConfig(branchName)}"]`,
+      `\tremote = "${escapeConfig(probe.branchTracking.remote)}"`,
+      `\tmerge = "${escapeConfig(probe.branchTracking.merge)}"`,
+      `[remote "${escapeConfig(probe.branchTracking.remote)}"]`,
+    );
+    for (const fetch of probe.branchTracking.fetch)
+      cfgLines.push(`\tfetch = "${escapeConfig(fetch)}"`);
   }
   cfgLines.push("[diff]", "\trenames = true", "[status]", "\trenames = true");
   writeFileSync(join(viewDir, "config"), cfgLines.join("\n") + "\n");

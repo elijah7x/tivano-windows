@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
@@ -1216,6 +1216,15 @@ export function ChatView(props: {
             onPlacement={onPlacement}
             refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}
             readOnly={props.readOnly === true}
+            git={
+              hasDirectory && thread.projectId
+                ? {
+                    projectId: thread.projectId,
+                    worktree: thread.worktreeDir !== undefined,
+                    running: turn?.status === "running" || turn?.status === "waiting-approval",
+                  }
+                : undefined
+            }
           />
         </div>
       </header>

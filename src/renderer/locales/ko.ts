@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Korean (ko) translation catalog (P2-49).
 
@@ -729,6 +729,31 @@ export const ko: Record<string, string> = {
   "Run when a worktree is created": "worktree 생성 시 실행",
   "Commit, push and open pull requests": "커밋, 푸시 및 풀 리퀘스트 열기",
   "%d changed files": "변경된 파일 %d개",
+  "Clean working tree": "작업 트리가 깨끗함",
+  "1 changed file": "파일 1개가 변경됨",
+  "Changes · Git": "변경 · Git",
+  "Commit the initial commit first": "먼저 초기 커밋을 생성하세요",
+  "No branch": "브랜치 없음",
+  "Pull request created": "풀 리퀘스트가 생성됨",
+  "Couldn't open the pull request page": "풀 리퀘스트 페이지를 열지 못했습니다",
+  "Couldn't create the pull request": "풀 리퀘스트를 생성하지 못했습니다",
+  "Git actions": "Git 작업",
+  "Inline Git actions are not available for worktree chats yet": "worktree 채팅에서는 아직 인라인 Git 작업을 사용할 수 없습니다",
+  "Git is not available for this project": "이 프로젝트에서는 Git을 사용할 수 없습니다",
+  "This window is read-only": "이 창은 읽기 전용입니다",
+  "Wait for the reply to finish": "답변이 끝날 때까지 기다리세요",
+  "Switch to a branch first": "먼저 브랜치로 전환하세요",
+  "Add an origin remote first": "먼저 origin 원격 저장소를 추가하세요",
+  "Nothing to push": "푸시할 내용이 없습니다",
+  "Push this branch first": "먼저 이 브랜치를 푸시하세요",
+  "Checkpoint changes are not captured for worktree chats": "worktree 채팅에서는 체크포인트 변경 사항이 기록되지 않습니다",
+
+  "Couldn't load changes": "변경 사항을 불러올 수 없습니다",
+
+  "Track the origin remote first": "먼저 origin 원격을 추적하세요",
+
+  "Push your commits first": "먼저 커밋을 푸시하세요",
+  "Opened the pull request page": "Pull Request 페이지를 열었습니다",
   "Commit…": "커밋…",
   "Push": "푸시",
   "Pushing": "푸시 중",

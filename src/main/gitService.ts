@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Read-only Git service: per-project snapshots captured inside a controlled
 // ephemeral git-dir (see gitView.ts). The renderer addresses snapshots and
@@ -28,6 +28,7 @@ import type {
   GitCommitResult,
   GitDiffResult,
   GitDiffSide,
+  GitPullRequestResult,
   GitPushResult,
   GitSnapshot,
   GitStatusEntry,
@@ -49,6 +50,14 @@ import {
   STATUS_CAP_BYTES,
   type RepoProbe,
 } from "./gitView";
+import {
+  boundedForgePath,
+  existingRequestUrl,
+  firstHttpsUrl,
+  forgeUserChildEnv,
+  pullRequestCreateCommand,
+  resolveForgeExecutable,
+} from "./forgeRequest";
 import type { ProjectRuntimePaths } from "./projectRuntimePaths";
 import type { WorkspaceGrant } from "./provider";
 
@@ -169,6 +178,10 @@ export interface GitServiceDeps {
    *  that can never be proven clean. */
   unavailableReason?: string;
   runner?: GitRunner;
+  /** P1-42: injectable forge CLI runner factory for synthetic fixtures. */
+  forgeRunner?: (bin: string) => GitRunner;
+  /** P1-42: user-invoked forge CLI environment; injectable for tests. */
+  forgeEnv?: () => Record<string, string>;
   /** Trusted main-process env for the win32 child env (SystemRoot & co).
    *  Injectable for tests; defaults to the live process env. */
   systemEnv?: Record<string, string | undefined>;
@@ -189,6 +202,7 @@ export class GitService {
   private readonly unavailableReason: string | null;
   private readonly systemEnv: Record<string, string | undefined> | undefined;
   private readonly runner: GitRunner;
+  private readonly forgeRunners = new Map<string, GitRunner>();
   private readonly gitHome: string;
   private readonly viewRoot: string;
   private readonly worktreeRoot: string;
@@ -305,6 +319,38 @@ export class GitService {
       env: opts.env ?? this.envFor(),
       timeoutMs: Math.max(1, Math.min(opts.timeoutMs ?? GIT_TIMEOUT_MS, remaining)),
       maxBytes: opts.maxBytes ?? STATUS_CAP_BYTES,
+    });
+    op.children.add(h);
+    void h.done.then(
+      () => op.children.delete(h),
+      () => op.children.delete(h),
+    );
+    return h;
+  }
+
+  /** Spawn a forge CLI for one explicit user action with fixed main-side
+   *  binary/argv; cancellation and disposal use the same op containment. */
+  private runForgeOp(
+    op: Op,
+    bin: string,
+    args: readonly string[],
+    opts: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBytes: number },
+  ): GitRunHandle {
+    this.gate(op);
+    const factory = this.deps.forgeRunner ?? (this.platform === "win32" ? undefined : makeGitRunner);
+    if (!factory) throw new EngineError("forge-containment");
+    for (const r of this.forgeRunners.values())
+      if ((r.unprovenCleanups?.() ?? []).length) throw new EngineError("forge-cleanup-unproven");
+    let runner = this.forgeRunners.get(bin);
+    if (!runner) {
+      runner = factory(bin);
+      this.forgeRunners.set(bin, runner);
+    }
+    const h = runner.run(args, {
+      cwd: opts.cwd,
+      env: opts.env,
+      timeoutMs: Math.max(1, Math.min(opts.timeoutMs, op.deadline - Date.now())),
+      maxBytes: opts.maxBytes,
     });
     op.children.add(h);
     void h.done.then(
@@ -1007,6 +1053,120 @@ export class GitService {
         return fail(p.executorFailed ? `executor-${p.executorFailed}` : "timeout");
       if (p.code !== 0) return fail(p.stderr.trim().slice(0, 300) || "push-failed");
       return { kind: "pushed" };
+    } catch (e) {
+      return fail(reason(e));
+    } finally {
+      if (acquired) this.release();
+      op.settle();
+    }
+  }
+
+  /** P1-42: create a pull/merge request through the checkout's forge CLI.
+   *  The CLI owns authentication and duplicate detection; Tivano never reads
+   *  a token and never substitutes a compare page for creation. */
+  async createPullRequest(projectId: string): Promise<GitPullRequestResult> {
+    const fail = (r: string): GitPullRequestResult => ({ kind: "unavailable", reason: r });
+    this.project(projectId);
+    if (this.unavailableReason) return fail(this.unavailableReason);
+    const op = this.newOp(projectId, PUSH_TIMEOUT_MS + GIT_TIMEOUT_MS);
+    let acquired = false;
+    try {
+      await this.acquire(op);
+      acquired = true;
+      const grant = this.gate(op);
+      // Never let a forge CLI decide what to do with unpushed commits: this
+      // serialized live-checkout check admits only a pushed, up-to-date branch.
+      const head = await this.awaitOp(
+        op,
+        this.runOp(op, ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: grant.directory }),
+      );
+      if (head.timedOut || head.cancelled || head.executorFailed)
+        return fail(head.executorFailed ? "executor-" + head.executorFailed : "timeout");
+      const branch = head.stdout.trim();
+      if (head.code !== 0 || !branch || branch === "HEAD") return fail("no-branch");
+      // Push and request detection both target origin. A branch tracking any
+      // other remote is an explicit refusal here rather than a silent rewrite
+      // or a request opened against the wrong remote.
+      const upstreamRemote = await this.awaitOp(
+        op,
+        this.runOp(op, ["config", "--get", `branch.${branch}.remote`], { cwd: grant.directory }),
+      );
+      if (upstreamRemote.timedOut || upstreamRemote.cancelled || upstreamRemote.executorFailed)
+        return fail(upstreamRemote.executorFailed ? "executor-" + upstreamRemote.executorFailed : "timeout");
+      if (upstreamRemote.code !== 0 || !upstreamRemote.stdout.trim()) return fail("branch-not-pushed");
+      if (upstreamRemote.stdout.trim() !== "origin") return fail("upstream-not-origin");
+      const upstream = await this.awaitOp(
+        op,
+        this.runOp(op, ["rev-parse", "--verify", "--quiet", "@{upstream}"], { cwd: grant.directory }),
+      );
+      if (upstream.timedOut || upstream.cancelled || upstream.executorFailed)
+        return fail(upstream.executorFailed ? "executor-" + upstream.executorFailed : "timeout");
+      if (upstream.code !== 0 || !upstream.stdout.trim()) return fail("branch-not-pushed");
+      const ahead = await this.awaitOp(
+        op,
+        this.runOp(op, ["rev-list", "--count", "@{upstream}..HEAD"], { cwd: grant.directory }),
+      );
+      if (ahead.timedOut || ahead.cancelled || ahead.executorFailed)
+        return fail(ahead.executorFailed ? "executor-" + ahead.executorFailed : "timeout");
+      if (ahead.code !== 0 || ahead.stdout.trim() !== "0") return fail("unpushed-commits");
+      const remote = await this.awaitOp(
+        op,
+        this.runOp(op, ["remote", "get-url", "origin"], { cwd: grant.directory }),
+      );
+      if (remote.timedOut || remote.cancelled || remote.executorFailed)
+        return fail(remote.executorFailed ? "executor-" + remote.executorFailed : "timeout");
+      if (remote.code !== 0 || remote.overflowed) return fail("no-origin-remote");
+      const remoteUrl = remote.stdout.trim();
+      if (!remoteUrl) return fail("no-origin-remote");
+
+      let title = "Update";
+      let body = "Opened from Tivano.";
+      const message = await this.awaitOp(
+        op,
+        this.runOp(op, ["log", "-1", "--format=%B"], { cwd: grant.directory }),
+      );
+      if (!message.timedOut && !message.cancelled && !message.executorFailed && message.code === 0 && !message.overflowed) {
+        const lines = message.stdout.replace(/\r\n/g, "\n").split("\n");
+        const subject = (lines[0] ?? "").trim();
+        const rest = lines.slice(1).join("\n").trim();
+        if (subject) title = subject;
+        if (rest) body = rest;
+      }
+
+      const command = pullRequestCreateCommand(remoteUrl, title, body);
+      const processPathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path");
+      const hostPath = (processPathKey ? process.env[processPathKey] : "") ?? "";
+      const suppliedEnv = this.deps.forgeEnv?.() ??
+        forgeUserChildEnv(hostPath, process.env, { platform: this.platform, preferredExecutables: [this.gitExe] });
+      const resolutionPath = this.deps.forgeEnv ? suppliedEnv.PATH ?? "" : hostPath;
+      const executable = resolveForgeExecutable(command.bin, resolutionPath, this.platform);
+      if (!executable) return fail(command.bin + "-not-found");
+      const env = {
+        ...suppliedEnv,
+        PATH: boundedForgePath(resolutionPath, this.platform, [executable, this.gitExe]),
+      };
+      const created = await this.awaitOp(
+        op,
+        this.runForgeOp(op, executable, command.args, {
+          cwd: grant.directory,
+          env,
+          timeoutMs: PUSH_TIMEOUT_MS,
+          maxBytes: 256 * 1024,
+        }),
+      );
+      if (created.executorFailed) return fail("executor-" + created.executorFailed);
+      if (created.spawnError !== undefined)
+        return fail(command.bin + " could not be started: " + created.spawnError.slice(0, 160));
+      if (created.timedOut || created.cancelled) return fail("timeout");
+      if (created.overflowed) return fail("pull-request-output-too-large");
+      const text = created.stdout + "\n" + created.stderr;
+      if (created.code !== 0) {
+        const existing = existingRequestUrl(text, remoteUrl);
+        if (existing) return { kind: "created", url: existing };
+        return fail(created.stderr.trim().slice(0, 300) || created.stdout.trim().slice(0, 300) || "pull-request-failed");
+      }
+      const url = firstHttpsUrl(text);
+      return url ? { kind: "created", url } : { kind: "created" };
     } catch (e) {
       return fail(reason(e));
     } finally {
@@ -1885,6 +2045,10 @@ export class GitService {
     // problem, never a silent assumption.
     const stillLive = this.runner.active().size;
     if (stillLive > 0) problems.push(`git: ${stillLive} child process(es) not observed exited`);
+    const forgeLive = [...this.forgeRunners.values()].reduce((n, r) => n + r.active().size, 0);
+    if (forgeLive > 0) problems.push(`forge: ${forgeLive} child process(es) not observed exited`);
+    for (const r of this.forgeRunners.values())
+      for (const u of r.unprovenCleanups?.() ?? []) problems.push(`forge: ${u}`);
     // Unproven executor cleanups (Windows job-helper): sticky — they are
     // reported on EVERY dispose, never claimed away.
     for (const u of this.runner.unprovenCleanups?.() ?? [])

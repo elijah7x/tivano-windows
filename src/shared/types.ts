@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shared contracts between main, preload and renderer. No Node or DOM APIs here.
 
@@ -1038,6 +1038,12 @@ export type GitCommitResult =
 /** F13 standalone push outcome. */
 export type GitPushResult =
   | { kind: "pushed" }
+  | { kind: "unavailable"; reason: string };
+
+/** P1-42 pull/merge-request creation through the user's forge CLI. A URL is
+ *  present only when the CLI itself printed one; absence never invents one. */
+export type GitPullRequestResult =
+  | { kind: "created"; url?: string }
   | { kind: "unavailable"; reason: string };
 
 /** F09 forwarded context — frozen ThreadContinuation @ d31e093b
