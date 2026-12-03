@@ -320,6 +320,52 @@ describe("P2-44 token extraction, disambiguation, icons, and editing semantics",
     expect(candidates).not.toContain("../bad");
   });
 
+  it("keeps only the longest resolved chip when file and directory prefixes collide", () => {
+    const resolved = new Map<string, boolean>([
+      ["docs", true],
+      ["docs guide.md", false],
+      ["My", true],
+      ["My Notes.md", false],
+      ["notes", false],
+      ["notes archive", true],
+    ]);
+    const text = "Use @docs guide.md, then @My Notes.md and @notes archive";
+    const occurrences = mentionOccurrencesForResolved(text, resolved);
+    expect(occurrences.map((o) => o.path)).toEqual([
+      "docs guide.md",
+      "My Notes.md",
+      "notes archive",
+    ]);
+    for (const occurrence of occurrences) {
+      expect(text.slice(occurrence.start, occurrence.end)).toBe(`@${occurrence.path}`);
+    }
+
+    const segments = splitMentionSegments(text, resolved);
+    expect(segments.filter((s) => s.kind === "chip").map((s) => s.path)).toEqual([
+      "docs guide.md",
+      "My Notes.md",
+      "notes archive",
+    ]);
+    expect(serializeMentionSegments(segments)).toBe(text);
+
+    // Even if a stale caller supplies overlapping occurrences, the longer chip
+    // at the same start wins and the draft serializes without duplicate text.
+    const overlapping = splitMentionSegments("@docs guide.md", resolved, [
+      { path: "docs", start: 0, end: "@docs".length },
+      { path: "docs guide.md", start: 0, end: "@docs guide.md".length },
+    ]);
+    expect(overlapping).toEqual([
+      {
+        kind: "chip",
+        path: "docs guide.md",
+        isDirectory: false,
+        start: 0,
+        end: "@docs guide.md".length,
+      },
+    ]);
+    expect(serializeMentionSegments(overlapping)).toBe("@docs guide.md");
+  });
+
   it("disambiguates duplicate basenames by minimal parent suffix and maps icons", () => {
     const labels = disambiguateMentionLabels([
       "src/a/index.ts",

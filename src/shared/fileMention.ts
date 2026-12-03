@@ -862,26 +862,28 @@ export function extractResolvedMentionTokens(
         resolved.has(p) ? resolved.get(p)! : null,
       ).filter((tok) => !overlaps(tok))
     : [];
-  return [...tracked, ...scanned].sort((a, b) => a.start - b.start);
+  const combined = [...tracked, ...scanned].sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: FileMentionToken[] = [];
+  let cursor = -1;
+  for (const tok of combined) {
+    if (tok.start < cursor) continue;
+    out.push(tok);
+    cursor = tok.end;
+  }
+  return out;
 }
 
 /** Reconstruct explicit chip occurrences for every boundary mention whose
- *  path is present in `resolved`. Directory and file passes mirror the frozen
- *  two-pass replacement so overlapping spellings cannot double-chip. */
+ *  path is present in `resolved`. The single file/directory pass mirrors the
+ *  frozen replacement scan so only the longest resolving spelling chips. */
 export function mentionOccurrencesForResolved(
   text: string,
   resolved: ReadonlyMap<string, boolean>,
 ): MentionOccurrence[] {
-  const out: MentionOccurrence[] = [];
-  for (const isDirectory of [true, false]) {
-    for (const tok of extractMentionTokens(text, (path) => {
-      if (!resolved.has(path) || resolved.get(path) !== isDirectory) return null;
-      return isDirectory;
-    })) {
-      out.push({ path: tok.path, start: tok.start, end: tok.end });
-    }
-  }
-  return out.sort((a, b) => a.start - b.start);
+  if (resolved.size === 0) return [];
+  return extractMentionTokens(text, (path) =>
+    resolved.has(path) ? resolved.get(path)! : null,
+  ).map((tok) => ({ path: tok.path, start: tok.start, end: tok.end }));
 }
 
 /** Split plain draft `text` into contiguous text and inline chip segments
@@ -899,6 +901,7 @@ export function splitMentionSegments(
   const segments: MentionSegment[] = [];
   let cursor = 0;
   for (const tok of tokens) {
+    if (tok.start < cursor) continue;
     if (tok.start > cursor) {
       segments.push({
         kind: "text",
