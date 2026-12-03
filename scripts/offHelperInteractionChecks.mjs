@@ -15,9 +15,9 @@ import { resolveEvidenceDir } from "./evidenceDir.mjs";
 import { boundedClose } from "./closeBound.mjs";
 
 /**
- * Real Electron interaction coverage for the two P2-40 follow-up paths:
- * the Off capsule opens the plain helper's panel, and dismissing the team
- * panel releases individual automatic-pop holds.
+ * Real Electron interaction coverage for the P2-40 follow-up paths:
+ * panel close-without-cancel, both working-pill open handlers, the Off
+ * fold, genuinely-new-head auto-open, and automatic-pop hold/reset.
  */
 export async function runOffHelperInteractionChecks({
   launch: launchApp,
@@ -99,6 +99,38 @@ export async function runOffHelperInteractionChecks({
     sShown.threads.find((t) => t.id === spawned.id)?.isInPanel === true,
     spawned.id,
   );
+
+  const plainPanel = ".chat-stack > .helper-panel";
+  await waitSnap(
+    (state) => state.threads.find((t) => t.id === spawned.id)?.turn?.status === "waiting-approval",
+    10000,
+  );
+  await page.locator(`${plainPanel} .helper-close`).click();
+  await page.waitForSelector(plainPanel, { state: "detached", timeout: 5000 });
+  const folded = await waitSnap((state) => {
+    const h = state.threads.find((t) => t.id === spawned.id);
+    return h?.isInPanel === false && h.turn?.status === "waiting-approval";
+  }, 5000);
+  const foldedHelper = folded.threads.find((t) => t.id === spawned.id);
+  verify(
+    "P40-E2E-07 close folds a plain helper without cancelling its turn",
+    foldedHelper?.isInPanel === false && foldedHelper.turn?.status === "waiting-approval",
+    { id: spawned.id, status: foldedHelper?.turn?.status },
+  );
+
+  await page.waitForSelector(".hydra-working-pill", { timeout: 8000 });
+  await page.locator(".hydra-working-pill").click();
+  await page.waitForSelector(plainPanel, { timeout: 8000 });
+  const pillShown = await waitSnap(
+    (state) => state.threads.find((t) => t.id === spawned.id)?.isInPanel === true,
+    5000,
+  );
+  verify(
+    "P40-E2E-08 timeline pill invokes show-helper for a plain helper",
+    pillShown.threads.find((t) => t.id === spawned.id)?.isInPanel === true,
+    spawned.id,
+  );
+
   await page.evaluate(
     (id) => window.tivano.invoke("threads:close-helper", { id }),
     spawned.id,
@@ -156,6 +188,85 @@ export async function runOffHelperInteractionChecks({
     poppedId,
   );
   await page.screenshot({ path: join(outDir, "hydra-pop-reopened.png") });
+
+  // A fresh lead proves the two panel-opening rules that SSR markup never
+  // executed: the layout flip alone is inert, while a genuinely new head
+  // auto-opens the team panel. The first fixture head then stays parked on
+  // approval so Off still has running work to represent in the pill.
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      hydraAutoOpensPanels: false,
+      hydraAutoPopsHeads: false,
+    }),
+  );
+  const leadAuto = await newThread(page);
+  await page.evaluate(
+    (a) => window.tivano.invoke("turns:send", a),
+    { threadId: leadAuto, text: "start one head [mock:hydra-wait]" },
+  );
+  const firstTeamSnap = await waitSnap((state) => {
+    const leadDone = state.threads.find((t) => t.id === leadAuto)?.turn?.status === "done";
+    const count = state.threads.filter((t) => t.hydraHead?.leadId === leadAuto).length;
+    return leadDone && count >= 1;
+  }, 25000);
+  const firstHeadCount = firstTeamSnap.threads.filter((t) => t.hydraHead?.leadId === leadAuto).length;
+  await page.waitForSelector(".hydra-working-pill", { timeout: 10000 });
+  verify(
+    "P40-E2E-09 Off keeps a new team folded into the working pill",
+    (await page.locator(".hydra-panel").count()) === 0 &&
+      (await page.locator(".hydra-working-pill").count()) === 1,
+    { leadAuto, firstHeadCount },
+  );
+
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      hydraAutoOpensPanels: true,
+      hydraAutoPopsHeads: false,
+    }),
+  );
+  await waitSnap((state) => state.settings?.hydraAutoOpensPanels === true, 5000);
+  await page.waitForTimeout(300);
+  verify(
+    "P40-E2E-10 layout flip alone does not reopen the team panel",
+    (await page.locator(".hydra-panel").count()) === 0,
+    { leadAuto },
+  );
+
+  await page.evaluate(
+    (a) => window.tivano.invoke("turns:send", a),
+    { threadId: leadAuto, text: "send more heads [mock:hydra]" },
+  );
+  const grownTeamSnap = await waitSnap(
+    (state) => state.threads.filter((t) => t.hydraHead?.leadId === leadAuto).length > firstHeadCount,
+    25000,
+  );
+  await page.waitForSelector(".hydra-panel", { timeout: 10000 });
+  verify(
+    "P40-E2E-11 a genuinely new head auto-opens the team panel",
+    grownTeamSnap.threads.filter((t) => t.hydraHead?.leadId === leadAuto).length > firstHeadCount,
+    { before: firstHeadCount, after: grownTeamSnap.threads.filter((t) => t.hydraHead?.leadId === leadAuto).length },
+  );
+
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { hydraAutoOpensPanels: false }),
+  );
+  await page.waitForSelector(".hydra-panel", { state: "detached", timeout: 8000 });
+  await page.waitForSelector(".hydra-working-pill", { timeout: 8000 });
+  verify(
+    "P40-E2E-12 flipping Off folds the open team panel into the working pill",
+    (await page.locator(".hydra-panel").count()) === 0 &&
+      (await page.locator(".hydra-working-pill").count()) === 1,
+    { leadAuto },
+  );
+
+  await page.locator(".hydra-working-pill").click();
+  await page.waitForSelector(".hydra-panel", { timeout: 8000 });
+  verify(
+    "P40-E2E-13 timeline pill opens the hidden team panel for a head",
+    (await page.locator(".hydra-panel").count()) === 1,
+    { leadAuto },
+  );
+  await page.screenshot({ path: join(outDir, "hydra-pill-reopened.png") });
   await closeInstance(s.app, s.proc);
 }
 
