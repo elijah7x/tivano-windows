@@ -34,6 +34,7 @@ import {
   serializeMentionSegments,
   shiftMentionOccurrences,
   shiftMentionOccurrencesAcrossEdit,
+  shiftResolvedMentionOccurrences,
   splitMentionSegments,
   undoMentionHistory,
 } from "../src/shared/fileMention";
@@ -364,6 +365,40 @@ describe("P2-44 token extraction, disambiguation, icons, and editing semantics",
       },
     ]);
     expect(serializeMentionSegments(overlapping)).toBe("@docs guide.md");
+  });
+
+  it("carries late mention resolutions across non-intersecting typing only", () => {
+    const resolved = new Map<string, boolean>([
+      ["README.md", false],
+      ["src/engine.ts", false],
+    ]);
+
+    const pasted = "check @README.md now";
+    const pasteStart = pasted.indexOf("@README.md");
+    const pasteEnd = pasteStart + "@README.md".length;
+    const scope = { start: pasteStart, end: pasteEnd };
+    const appendTyped = shiftResolvedMentionOccurrences(
+      pasted,
+      `${pasted} typed`,
+      resolved,
+      scope,
+    );
+    expect(appendTyped).toEqual([{ path: "README.md", start: pasteStart, end: pasteEnd }]);
+
+    const prefixTypedText = `type ${pasted}`;
+    const prefixTyped = shiftResolvedMentionOccurrences(pasted, prefixTypedText, resolved, scope);
+    expect(prefixTyped).toHaveLength(1);
+    expect(prefixTypedText.slice(prefixTyped[0]!.start, prefixTyped[0]!.end)).toBe("@README.md");
+
+    const insideTyped = `${pasted.slice(0, pasteStart + 5)}x${pasted.slice(pasteStart + 5)}`;
+    expect(shiftResolvedMentionOccurrences(pasted, insideTyped, resolved, scope)).toEqual([]);
+
+    const external = "open @src/engine.ts end";
+    const carriedExternal = shiftResolvedMentionOccurrences(external, `${external} more`, resolved);
+    expect(carriedExternal.map((o) => o.path)).toEqual(["src/engine.ts"]);
+    expect(
+      shiftResolvedMentionOccurrences(external, external.replace("engine", "enginex"), resolved),
+    ).toEqual([]);
   });
 
   it("disambiguates duplicate basenames by minimal parent suffix and maps icons", () => {

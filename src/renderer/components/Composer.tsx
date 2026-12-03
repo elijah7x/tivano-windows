@@ -21,11 +21,11 @@ import {
   applyMentionPaste,
   collectMentionCandidates,
   mentionEndsAt,
-  mentionOccurrencesForResolved,
   mentionQueryAt,
   pushMentionHistory,
   redoMentionHistory,
   shiftMentionOccurrences,
+  shiftResolvedMentionOccurrences,
   shiftMentionOccurrencesAcrossEdit,
   splitMentionSegments,
   undoMentionHistory,
@@ -234,6 +234,20 @@ export function Composer(props: {
     resolvedMentionsRef.current = next;
     setResolvedMentions(next);
   };
+  const mergeResolvedMentionEntries = (entries: Record<string, boolean>) => {
+    const next = new Map(resolvedMentionsRef.current);
+    for (const [path, isDirectory] of Object.entries(entries)) next.set(path, isDirectory);
+    replaceResolvedMentions(next);
+  };
+  const mergeDetectedMentionOccurrences = (detected: readonly MentionOccurrence[]) => {
+    if (detected.length === 0) return;
+    mentionOccurrencesRef.current = [
+      ...mentionOccurrencesRef.current.filter(
+        (o) => !detected.some((d) => o.start < d.end && o.end > d.start),
+      ),
+      ...detected.map((o) => ({ ...o })),
+    ].sort((a, b) => a.start - b.start);
+  };
   const historyRef = useRef<MentionHistoryState>(EMPTY_MENTION_HISTORY);
   const lastThreadIdRef = useRef<string>(thread.id);
   const localTextRef = useRef<string>(text);
@@ -295,11 +309,13 @@ export function Composer(props: {
       .then((r) => {
         if (!live || resolutionEpochRef.current !== epoch) return;
         if (mentionContextRef.current !== targetContext) return;
-        if (localTextRef.current !== text) return;
+        const currentText = localTextRef.current;
+        if (clientStore.draft(targetThread) !== currentText) return;
         const found = (r as { resolved?: Record<string, boolean> })?.resolved ?? {};
-        const nextMap = new Map(Object.entries(found));
-        mentionOccurrencesRef.current = mentionOccurrencesForResolved(text, nextMap);
-        replaceResolvedMentions(nextMap);
+        const foundMap = new Map(Object.entries(found));
+        const detected = shiftResolvedMentionOccurrences(text, currentText, foundMap);
+        mergeDetectedMentionOccurrences(detected);
+        mergeResolvedMentionEntries(found);
       })
       .catch(() => {});
     return () => {
@@ -566,12 +582,16 @@ export function Composer(props: {
       const candidates = collectMentionCandidates(pasted);
       if (candidates.length > 0) {
         const targetThread = thread.id;
+        const targetContext = mentionContext;
+        const targetEpoch = resolutionEpochRef.current;
         void api()
           .invoke("mention:resolve", { threadId: targetThread, candidates })
           .then((r) => {
             if (lastThreadIdRef.current !== targetThread) return;
-            if (localTextRef.current !== res.text) return;
-            if (clientStore.draft(targetThread) !== res.text) return;
+            if (mentionContextRef.current !== targetContext) return;
+            if (resolutionEpochRef.current !== targetEpoch) return;
+            const currentText = localTextRef.current;
+            if (clientStore.draft(targetThread) !== currentText) return;
             const found = (r as { resolved?: Record<string, boolean> })?.resolved;
             if (!found) return;
             const entries = Object.entries(found);
@@ -579,19 +599,14 @@ export function Composer(props: {
             const pastedStart = Math.max(0, res.caret - pasted.length);
             const pastedEnd = res.caret;
             const pastedResolved = new Map(entries);
-            const detected = mentionOccurrencesForResolved(res.text, pastedResolved).filter(
-              (o) => o.start < pastedEnd && o.end > pastedStart,
+            const detected = shiftResolvedMentionOccurrences(
+              res.text,
+              currentText,
+              pastedResolved,
+              { start: pastedStart, end: pastedEnd },
             );
-            const nextResolved = new Map(resolvedMentionsRef.current);
-            for (const [k, v] of entries) nextResolved.set(k, v);
-            mentionOccurrencesRef.current = [
-              ...mentionOccurrencesRef.current.filter(
-                (o) => !detected.some((d) => o.start < d.end && o.end > d.start),
-              ),
-              ...detected,
-            ].sort((a, b) => a.start - b.start);
-            replaceResolvedMentions(nextResolved);
-            focusEditorAt(res.caret, detected.length > 0 || mentionOccurrencesRef.current.length > 0);
+            mergeDetectedMentionOccurrences(detected);
+            mergeResolvedMentionEntries(found);
           })
           .catch(() => {});
       }

@@ -886,6 +886,25 @@ export function mentionOccurrencesForResolved(
   ).map((tok) => ({ path: tok.path, start: tok.start, end: tok.end }));
 }
 
+/** Reconstruct resolved occurrences in the text snapshot an asynchronous
+ *  resolution started from, then carry them across later user edits. Edits
+ *  before or after a token shift it; edits intersecting the token drop it. */
+export function shiftResolvedMentionOccurrences(
+  sourceText: string,
+  currentText: string,
+  resolved: ReadonlyMap<string, boolean>,
+  scope?: { start: number; end: number },
+): MentionOccurrence[] {
+  const source = mentionOccurrencesForResolved(sourceText, resolved);
+  const scoped = scope
+    ? source.filter((o) => o.start < scope.end && o.end > scope.start)
+    : source;
+  if (scoped.length === 0 || sourceText === currentText) {
+    return scoped.map((o) => ({ ...o }));
+  }
+  return shiftMentionOccurrences(scoped, sourceText, currentText);
+}
+
 /** Split plain draft `text` into contiguous text and inline chip segments
  *  using the resolved project path map (`path -> isDirectory`). */
 export function splitMentionSegments(
