@@ -214,6 +214,7 @@ export async function runMessageMenuChecks({
 
   // MQ-13: user prompts carry Copy all plus the F09 rewind rows
   // (frozen "Edit from here" / bounded Rewind — user-only) and Branch from here.
+  await waitSnap(page, (s) => threadDone(s, tid));
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await rightClick(page, ".msg.user", true);
   await page.waitForSelector(".msg-menu", { timeout: 5000 });
@@ -247,6 +248,7 @@ export async function runMessageMenuChecks({
   await page.keyboard.press("Escape");
 
   // MQ-16: zh-Hans rows.
+  await waitSnap(page, (s) => threadDone(s, tid));
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
