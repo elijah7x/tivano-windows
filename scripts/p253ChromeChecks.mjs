@@ -676,19 +676,28 @@ export async function runP253ChromeChecks({
     });
     await page2.waitForSelector(".chat-top-controls .thread-changes-tab", { timeout: 20000 });
     const tabBox = await page2.locator(".chat-top-controls .thread-changes-tab").boundingBox();
+    const tabAddText = await page2.locator(".chat-top-controls .thread-changes-tab .tc-add").innerText();
+    const tabDelText = await page2.locator(".chat-top-controls .thread-changes-tab .tc-del").innerText();
     const composerTabCount = await page2.locator(".composer .thread-changes-tab").count();
     await page2.locator(".chat-top-controls .thread-changes-tab").click();
     await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
     const popBox = await page2.locator('.thread-changes-pop[data-anchor="topbar"]').boundingBox();
     const compBox2 = await page2.locator(".composer").boundingBox();
     const popText = await page2.locator(".thread-changes-pop").innerText();
+    const popFileCountText = await page2.locator(".thread-changes-pop .tc-count").innerText();
+    const popAddText = await page2.locator(".thread-changes-pop .tc-pop-meta .tc-add").innerText();
+    const popDelText = await page2.locator(".thread-changes-pop .tc-pop-meta .tc-del").innerText();
     await page2.locator(".tc-file-row", { hasText: "tracked.txt" }).click();
     await page2.waitForSelector(".thread-changes-pop .git-patch", { timeout: 5000 });
     const patchText = await page2.locator(".thread-changes-pop .git-patch").innerText();
     verify(
       "P253-E2E-03c real checkpoint IPC populates top-bar +/- numbers, popover, and patch",
       composerTabCount === 0 &&
-        popText.includes("2") &&
+        tabAddText === "+1" &&
+        tabDelText === "−0" &&
+        popFileCountText === "2 files" &&
+        popAddText === "+1" &&
+        popDelText === "−0" &&
         popText.includes("tracked.txt") &&
         patchText.includes("+checkpoint line") &&
         Boolean(
@@ -702,6 +711,11 @@ export async function runP253ChromeChecks({
         ),
       {
         composerTabCount,
+        tabAddText,
+        tabDelText,
+        popFileCountText,
+        popAddText,
+        popDelText,
         tabBox,
         popBox,
         compBox2,
