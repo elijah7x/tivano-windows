@@ -208,7 +208,7 @@ export function ProviderChecklist(props: {
             </span>
             <div className="welcome-provider-meta">
               <div className="welcome-provider-name">{t(p.name)}</div>
-              <div className="welcome-provider-detail">
+              <div className="welcome-provider-detail" title={`${routeSummary} · ${statusText}`}>
                 {routeSummary} · {statusText}
               </div>
             </div>
@@ -269,7 +269,13 @@ export function WelcomeView(props: {
   readOnly?: boolean | undefined;
   settingsOpen?: boolean | undefined;
   onOpenSettings?: ((page?: SettingsPageId) => void) | undefined;
-  /** Test seam / override for provider readiness states. */
+  /**
+   * Test seam / future async-probe override for provider readiness states.
+   * Production resolution is synchronous today and never emits a checking
+   * provider or more than one ready provider, so the upstream-shaped
+   * "Checking…" and "%lld providers ready" states are reachable only
+   * through this seam.
+   */
   providers?: WelcomeProviderStatus[] | undefined;
   /** Test seam for initial expanded state of the provider strip. */
   defaultExpanded?: boolean | undefined;
@@ -279,6 +285,8 @@ export function WelcomeView(props: {
   const [openingFolder, setOpeningFolder] = useState(false);
   const [codexSetup, setCodexSetup] = useState<CodexSetupState | null>(null);
 
+  // The setup-state lookup is not a provider probe: it only lets a saved
+  // pending-restart executable refine Codex's status label.
   useEffect(() => {
     if (props.providers !== undefined || props.settingsOpen) return;
     let live = true;
