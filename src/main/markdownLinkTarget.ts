@@ -18,6 +18,18 @@ export type MarkdownLinkTarget =
   | { kind: "file"; path: string; openMode?: "reveal" }
   | { kind: "missing" };
 
+const REFUSED_LOCAL = Symbol("refused-local-markdown-link");
+type InternalMarkdownLinkTarget = MarkdownLinkTarget & { [REFUSED_LOCAL]?: true };
+
+/** Safety refusals must not fall through to the pseudo-scheme web
+ *  branch. The marker is non-enumerable so the public target shape and
+ *  missing-link behavior stay unchanged. */
+function refusedMissing(): MarkdownLinkTarget {
+  const target: MarkdownLinkTarget = { kind: "missing" };
+  Object.defineProperty(target, REFUSED_LOCAL, { value: true });
+  return target;
+}
+
 /** What the caller's filesystem reports for one absolute path. */
 export type MarkdownLinkStat = "file" | "dir" | "none";
 
@@ -245,6 +257,9 @@ export function resolveMarkdownLinkTarget(
           fs,
         );
         if (local.kind === "file") return local;
+        if (local.kind === "missing" && (local as InternalMarkdownLinkTarget)[REFUSED_LOCAL] === true) {
+          return { kind: "missing" };
+        }
       }
       return { kind: "web", url: raw };
     }
@@ -328,13 +343,13 @@ function resolveLocalPath(
   filesystem: RequiredMarkdownLinkFilesystemMetadata,
 ): MarkdownLinkTarget {
   let path = expandTilde(rawPath);
-  if (/^[a-zA-Z]:(?![\\/])/.test(path)) return { kind: "missing" };
+  if (/^[a-zA-Z]:(?![\\/])/.test(path)) return refusedMissing();
   // A fragment-only or query-only markdown reference (`#section`,
   // `?download=1`) strips to no local path at all. Recheck empty here:
   // joining an empty relative path would otherwise resolve to the chat
   // directory itself and incorrectly open it.
   if (path === "") return { kind: "missing" };
-  if (isNetworkTargetSpelling(path)) return { kind: "missing" };
+  if (isNetworkTargetSpelling(path)) return refusedMissing();
   // Drive-form device spellings (`\\?\C:\x`, `\\.\C:\x`) are absolute
   // drive paths — strip the namespace prefix before the rooted check,
   // which would otherwise treat them as driveless.
@@ -352,15 +367,15 @@ function resolveLocalPath(
   } else {
     path = paths.resolve(path);
   }
-  if (isNetworkTargetSpelling(path)) return { kind: "missing" };
+  if (isNetworkTargetSpelling(path)) return refusedMissing();
   const physical = resolveLocalPhysicalPath(path, paths, filesystem);
-  if (physical === undefined) return { kind: "missing" };
+  if (physical === undefined) return refusedMissing();
   path = physical;
   const st = stat(path);
   // A directory hit opens in Explorer regardless of its extension —
   // the exec deny list guards launches, not folders named `tools.com`.
   if (st === "dir") return { kind: "file", path };
-  if (isExecutablePath(path)) return { kind: "missing" };
+  if (isExecutablePath(path)) return refusedMissing();
   if (st === "file") return fileTarget(path);
   const stripped = stripLineColumnSuffix(path, stat, paths, filesystem);
   if (stripped !== undefined && !isExecutablePath(stripped))
@@ -405,6 +420,12 @@ function splitDrivePath(path: string): { root: string; components: string[] } | 
     root: match[1] + "\\",
     components: rest.split(/[\\/]+/).filter((part) => part !== "" && part !== "."),
   };
+}
+
+function splitComponentStream(component: string): { host: string; suffix: string } | undefined {
+  const colon = component.indexOf(":");
+  if (colon <= 0) return undefined;
+  return { host: component.slice(0, colon), suffix: component.slice(colon) };
 }
 
 function normalizeLinkTarget(
@@ -469,15 +490,23 @@ function resolveLocalPhysicalPath(
   let current = split.root;
   for (let index = 0; index < split.components.length; index++) {
     const component = split.components[index]!;
-    const next = paths.resolve(current, component);
-    const probe = filesystem.reparse(next);
+    const stream = splitComponentStream(component);
+    const probeComponent = stream?.host ?? component;
+    const probePath = paths.resolve(current, probeComponent);
+    const probe = filesystem.reparse(probePath);
     if (probe.kind === "unknown") return undefined;
+    const next = paths.resolve(current, component);
     if (probe.kind === "plain") {
       current = next;
       continue;
     }
-    const target = normalizeLinkTarget(probe.target, current, split.root, paths);
+    let target = normalizeLinkTarget(probe.target, current, split.root, paths);
     if (target === undefined) return undefined;
+    // A colon suffix on Windows is an NTFS stream/line spelling of the
+    // host leaf. Carry it onto the canonical target before recursion;
+    // probing `link:stream` itself could follow `link` before its target
+    // has been classified.
+    if (stream !== undefined) target += stream.suffix;
     const suffix = split.components.slice(index + 1);
     const combined = suffix.length === 0 ? target : paths.resolve(target, ...suffix);
     const key = `link:${combined.replace(/\//g, "\\").toLowerCase()}`;

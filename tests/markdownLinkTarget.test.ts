@@ -526,6 +526,16 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
     expect(stat).not.toHaveBeenCalled();
   });
 
+  it("probes the host leaf before stat when a stream or line suffix hides a network link", () => {
+    const stat = vi.fn((_p: string): MarkdownLinkStat => "file");
+    const metadata = metadataWithLinks({
+      [abs("linked.txt")]: "\\\\nas\\share\\linked.txt",
+    });
+    expect(resolve("linked.txt:12", BASE, stat, metadata)).toEqual({ kind: "missing" });
+    expect(resolve("linked.txt:stream", BASE, stat, metadata)).toEqual({ kind: "missing" });
+    expect(stat).not.toHaveBeenCalled();
+  });
+
   it("opens the canonical local target of a chained reparse point", () => {
     const second = "C:\\work\\elsewhere\\second.pdf";
     const final = "C:\\work\\real\\report.pdf";
