@@ -92,7 +92,7 @@ import { runGeneralSettingsChecks } from "./generalSettingsChecks.mjs";
 import { runWorkingIndicatorChecks } from "./workingIndicatorChecks.mjs";
 import { runLayoutChecks, runShelfChecks, runQuickChecks } from "./layoutChecks.mjs";
 import { runRemoteMcpChecks } from "./remoteMcpChecks.mjs";
-import { runWelcomeChecks } from "./welcomeChecks.mjs";
+import { runWelcomeChecks, runWelcomeStandalone } from "./welcomeChecks.mjs";
 import { runP253ChromeChecks } from "./p253ChromeChecks.mjs";
 import { runPredictionChecks } from "./predictionChecks.mjs";
 import { runProjectDeleteChecks } from "./projectDeleteChecks.mjs";
@@ -109,6 +109,9 @@ if (onlySuite) {
   }
   if (onlySuite === "p279") {
     process.exit(await runP279ChimeraStandalone());
+  }
+  if (onlySuite === "welcome") {
+    process.exit(await runWelcomeStandalone());
   }
   if (onlySuite === "p269") {
     process.exit(await runP269ReplyHealStandalone());
