@@ -1,8 +1,10 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-51 accent catalog: 12 named v3.0.0 accent families + AppearanceMode
 // resolution + legacy v2.x theme migration.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   THEMES,
@@ -43,6 +45,14 @@ describe("P2-51 12-accent catalog", () => {
     expect(themeById("breeze").accentHexes).toEqual({ dark: "7BA58F", light: "7BA58F" });
     expect(themeById("github").accentHexes).toEqual({ dark: "4493F8", light: "0969DA" });
     expect(themeById("claude").accentHexes).toEqual({ dark: "CE7E64", light: "B5654A" });
+  });
+
+  it("keeps retired theme detail and swatch-core rules out of the stylesheet", () => {
+    const css = readFileSync(join(__dirname, "../src/renderer/styles.css"), "utf8");
+    expect(css).not.toMatch(/^\.theme-detail\s*\{/m);
+    expect(css).not.toMatch(/^\.theme-swatch-core\s*\{/m);
+    expect(css).not.toContain("light/dark keep");
+    expect(css).not.toContain("Breeze follows the OS");
   });
 
   it("cycles appearance mode system -> light -> dark -> system", () => {
