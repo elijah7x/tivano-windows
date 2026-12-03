@@ -93,7 +93,10 @@ import { runWorkingIndicatorChecks } from "./workingIndicatorChecks.mjs";
 import { runLayoutChecks, runShelfChecks, runQuickChecks } from "./layoutChecks.mjs";
 import { runRemoteMcpChecks } from "./remoteMcpChecks.mjs";
 import { runWelcomeChecks, runWelcomeStandalone } from "./welcomeChecks.mjs";
-import { runP253ChromeChecks } from "./p253ChromeChecks.mjs";
+import {
+  runP253ChromeChecks,
+  runP253ChromeStandalone,
+} from "./p253ChromeChecks.mjs";
 import { runPredictionChecks } from "./predictionChecks.mjs";
 import { runProjectDeleteChecks } from "./projectDeleteChecks.mjs";
 import { runP271PopoverStabilityChecks } from "./p271PopoverStabilityChecks.mjs";
@@ -112,6 +115,9 @@ if (onlySuite) {
   }
   if (onlySuite === "welcome") {
     process.exit(await runWelcomeStandalone());
+  }
+  if (onlySuite === "p253") {
+    process.exit(await runP253ChromeStandalone());
   }
   if (onlySuite === "p269") {
     process.exit(await runP269ReplyHealStandalone());

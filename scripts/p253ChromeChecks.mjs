@@ -8,6 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import {
   copyFileSync,
   existsSync,
@@ -22,6 +23,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright-core";
+import { boundedClose } from "./closeBound.mjs";
+import { resolveEvidenceDir } from "./evidenceDir.mjs";
 
 const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -743,4 +747,141 @@ export async function runP253ChromeChecks({
       }
     }
   }
+}
+
+export async function runP253ChromeStandalone() {
+  const require = createRequire(join(ROOT, "package.json"));
+  const electronBin = require("electron");
+  const outDir = resolveEvidenceDir({ explicit: process.env.E2E_EVIDENCE_DIR, sourceDir: ROOT });
+  const dataRoot = mkdtempSync(join(tmpdir(), "tivano-p253-data-"));
+  const workspaceRoot = mkdtempSync(join(tmpdir(), "tivano-p253-ws-"));
+  const codexFixture = join(ROOT, "tests", "fixtures", "codex-app-server.mjs");
+  const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
+  delete env.ELECTRON_RUN_AS_NODE;
+
+  writeFileSync(
+    join(dataRoot, "store.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      projects: [],
+      threads: [],
+      settings: {
+        theme: "breeze",
+        appearanceMode: "system",
+        language: "en",
+        alwaysAllow: [],
+        controlLeftAlpha: true,
+      },
+      ui: { selectedThreadId: null },
+    }),
+  );
+
+  const instances = [];
+  const pageErrors = [];
+  const results = [];
+  const check = (name, ok, detail = "") => {
+    results.push({ name, ok, detail });
+    console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
+  };
+  const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
+  const launch = async (envOverrides = {}, label = "p253") => {
+    const app = await electron.launch({
+      executablePath: electronBin,
+      args: [ROOT, `--data-root=${dataRoot}`],
+      env: { ...env, ...envOverrides },
+      timeout: 60000,
+    });
+    let proc = null;
+    try {
+      proc = app.process();
+    } catch {
+      proc = null;
+    }
+    const ledger = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+    const attach = (page) => page.on("pageerror", (error) => pageErrors.push(String(error)));
+    app.on("window", attach);
+    for (const page of app.windows()) attach(page);
+    return { app, proc, ledger };
+  };
+
+  console.log(`evidence dir: ${outDir}`);
+  console.log(`isolated data root: ${dataRoot}`);
+  console.log(`isolated workspace root: ${workspaceRoot}`);
+
+  let runError = null;
+  try {
+    await runP253ChromeChecks({
+      launch,
+      instances,
+      snap,
+      dataRoot,
+      workspaceRoot,
+      codexFixture,
+      outDir,
+      check,
+      boundedClose,
+    });
+  } catch (error) {
+    runError = error;
+    console.error("P253 chrome E2E failure:", error);
+  }
+
+  let allExited = true;
+  for (const { app, proc, ledger } of instances) {
+    if (!proc) {
+      allExited = false;
+      ledger.exited = false;
+      ledger.outcome = "handle-lost";
+      continue;
+    }
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      ledger.exited = true;
+      if (ledger.outcome === "pending") ledger.outcome = "exited";
+      continue;
+    }
+    if (!ledger.exited) {
+      const result = await boundedClose(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
+      ledger.exited = result.exited;
+      ledger.outcome = `cleanup:${result.outcome}${result.killed ? "+killed" : ""}`;
+    }
+    if (!ledger.exited) allExited = false;
+  }
+
+  const failed = results.filter((result) => !result.ok);
+  const success = failed.length === 0 && !runError && allExited && pageErrors.length === 0;
+  writeFileSync(
+    join(outDir, "p253-e2e-results.json"),
+    JSON.stringify(
+      {
+        results,
+        allExited,
+        pageErrors,
+        instances: instances.map(({ ledger }) => ({
+          label: ledger.label,
+          pid: ledger.pid,
+          exited: ledger.exited,
+          outcome: ledger.outcome,
+        })),
+        error: runError ? String(runError) : null,
+        at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  );
+  if (success) {
+    rmSync(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } else {
+    console.log(`failure evidence kept: data root ${dataRoot}, workspace root ${workspaceRoot}`);
+  }
+  console.log(`\n${results.length - failed.length}/${results.length} p253 chrome checks passed`);
+  return success ? 0 : 1;
+}
+
+const isMain =
+  Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  process.exit(await runP253ChromeStandalone());
 }
