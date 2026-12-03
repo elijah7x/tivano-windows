@@ -561,6 +561,15 @@ export function App(): React.JSX.Element {
   }
 
   const selected = snapshot.threads.find((t) => t.id === snapshot.selectedThreadId) ?? null;
+  const selectedDirectory = selected
+    ? selected.projectId
+      ? (snapshot.projects.find(
+          (p) => p.id === selected.projectId && p.directoryStatus === "available",
+        )?.directory ?? null)
+      : snapshot.threadDirectories && Object.prototype.hasOwnProperty.call(snapshot.threadDirectories, selected.id)
+        ? (snapshot.threadDirectories[selected.id] ?? null)
+        : null
+    : null;
   // F25: the selected chat's helper, while its panel is open (frozen
   // SubagentPanel — closed helpers drop to the sidebar instead).
   const helper = selected
@@ -658,13 +667,7 @@ export function App(): React.JSX.Element {
                 ? (snapshot.projects.find((p) => p.id === selected.projectId) ?? null)
                 : null
             }
-            directory={
-              selected?.projectId
-                ? (snapshot.projects.find(
-                    (p) => p.id === selected.projectId && p.directoryStatus === "available",
-                  )?.directory ?? null)
-                : null
-            }
+            directory={selectedDirectory}
             providerLabel={snapshot.info.providerLabel}
             mode={snapshot.info.mode}
             {...(snapshot.info.codex ? { codex: snapshot.info.codex } : {})}

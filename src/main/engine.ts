@@ -741,6 +741,26 @@ export class Engine {
     this.emit({ type: "quick-draft", text });
   }
 
+  /** Main-owned services announce an execution-directory change through the
+   *  engine so it carries the same revision ordering as store mutations. */
+  announceThreadDirectory(threadId: string, directory: string | null): void {
+    this.emit({ type: "thread-directory", threadId, directory });
+  }
+
+  /** Every standalone descendant of a task-workspace owner shares that one
+   *  directory, so first creation refreshes each affected renderer entry. */
+  private announceTaskWorkspaceDirectory(ownerThreadId: string, directory: string): void {
+    for (const candidate of this.store.state.threads) {
+      if (candidate.projectId !== null) continue;
+      try {
+        if (this.taskWorkspaceOwnerId(candidate) === ownerThreadId)
+          this.announceThreadDirectory(candidate.id, directory);
+      } catch {
+        // A broken parent chain already surfaces when that thread acts.
+      }
+    }
+  }
+
   private emit(e: AppEvent): void {
     const stamped = { ...e, rev: ++this.rev };
     for (const fn of this.listeners) fn(stamped);
@@ -1130,6 +1150,14 @@ export class Engine {
     return {
       projects: d.projects.map((p) => this.withDirectoryStatus(p)),
       threads: d.threads,
+      threadDirectories: Object.fromEntries(
+        d.threads
+          .filter((t) =>
+            t.projectId === null &&
+            (t.id === d.ui.selectedThreadId || (t.isInPanel === true && t.parentThreadId === d.ui.selectedThreadId)),
+          )
+          .map((t) => [t.id, this.directoryForThread(t)]),
+      ),
       settings: d.settings,
       selectedThreadId: d.ui.selectedThreadId,
       info: this.info,
@@ -1517,6 +1545,8 @@ export class Engine {
     });
     if (cleared && thread) this.emit({ type: "thread-updated", thread });
     this.emit({ type: "thread-selected", threadId: id });
+    if (thread?.projectId === null)
+      this.announceThreadDirectory(thread.id, this.directoryForThread(thread));
   }
 
   renameThread(id: string, title: string): void {
@@ -2051,9 +2081,10 @@ export class Engine {
       if (!thread.projectId) {
         if (this.paths?.hasTaskWorkspaceRoot()) {
           try {
-            workspace = this.paths.ensureTaskWorkspace(
-              this.taskWorkspaceOwnerId(thread),
-            );
+            const ownerId = this.taskWorkspaceOwnerId(thread);
+            const existed = this.paths.taskWorkspaceIfExists(ownerId) !== null;
+            workspace = this.paths.ensureTaskWorkspace(ownerId);
+            if (!existed) this.announceTaskWorkspaceDirectory(ownerId, workspace.directory);
           } catch (err) {
             this.preProviderFail(
               thread,
@@ -3752,7 +3783,10 @@ export class Engine {
    * workspace here; execution is what creates that workspace.
    */
   threadDirectory(threadId: string): string | null {
-    const thread = this.mustThread(threadId);
+    return this.directoryForThread(this.mustThread(threadId));
+  }
+
+  private directoryForThread(thread: ChatThread): string | null {
     if (thread.worktreeDir !== undefined) {
       return this.paths?.dirLive(thread.worktreeDir) ? thread.worktreeDir : null;
     }
@@ -4332,6 +4366,9 @@ export class Engine {
     });
     this.touchThreadAccess(thread.id);
     this.emit({ type: "thread-added", thread });
+    const branchDirectory = thread.projectId === null ? this.directoryForThread(thread) : null;
+    if (branchDirectory)
+      this.emit({ type: "thread-directory", threadId: thread.id, directory: branchDirectory });
     this.emit({ type: "thread-selected", threadId: thread.id });
     return {
       thread,

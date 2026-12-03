@@ -858,6 +858,7 @@ type AppEventPayload =
   | { type: "project-removed"; projectId: string }
   | { type: "thread-added"; thread: import("./types").ChatThread }
   | { type: "thread-updated"; thread: import("./types").ChatThread }
+  | { type: "thread-directory"; threadId: string; directory: string | null }
   | { type: "thread-removed"; threadId: string }
   | { type: "thread-selected"; threadId: string | null }
   | { type: "settings-changed"; settings: import("./types").Settings }

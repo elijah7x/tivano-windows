@@ -97,6 +97,17 @@ export class TerminalService {
     }
     return cur.id;
   }
+  private emitTaskWorkspaceDirectory(ownerThreadId: string, directory: string): void {
+    for (const candidate of this.deps.threads()) {
+      if (candidate.projectId !== null) continue;
+      try {
+        if (this.taskWorkspaceOwnerId(candidate) === ownerThreadId)
+          this.deps.emit({ type: "thread-directory", threadId: candidate.id, directory });
+      } catch {
+        // A broken parent chain already surfaces when that thread acts.
+      }
+    }
+  }
   private grant(s: Session): WorkspaceGrant {
     const t = this.deps.threads().find(t => t.id === s.info.threadId);
     if (!t) throw new EngineError("unbound");
@@ -155,6 +166,7 @@ export class TerminalService {
       return { unavailable: "platform" };
     }
     let cwd: string;
+    let ownerThreadId: string | null = null;
     if (!thread.projectId) {
       // A standalone Just chat terminal is execution, so this is the point
       // where its app-owned task workspace may be created. Explicitly routed
@@ -164,7 +176,8 @@ export class TerminalService {
         return { unavailable: "unbound" };
       if (!this.deps.paths?.hasTaskWorkspaceRoot()) return { unavailable: "unbound" };
       try {
-        cwd = this.deps.paths.ensureTaskWorkspace(this.taskWorkspaceOwnerId(thread)).directory;
+        ownerThreadId = this.taskWorkspaceOwnerId(thread);
+        cwd = this.deps.paths.ensureTaskWorkspace(ownerThreadId).directory;
       } catch (e) {
         return { unavailable: reason(e) };
       }
@@ -200,6 +213,7 @@ export class TerminalService {
       startTimer: null, closeTimer: null, action: null, waiters: new Set(), ownership: null,
     };
     this.sessions.set(s.info.id, s);
+    if (ownerThreadId !== null) this.emitTaskWorkspaceDirectory(ownerThreadId, cwd);
     this.emitInfo(s);
     this.start(s);
     return { terminal: { ...s.info } };

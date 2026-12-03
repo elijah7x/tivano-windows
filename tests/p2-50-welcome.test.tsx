@@ -30,6 +30,7 @@ import {
 } from "../src/renderer/components/WelcomeView";
 import { translate } from "../src/renderer/i18n";
 import { LanguageContext } from "../src/renderer/locale";
+import type { AppEvent } from "../src/shared/ipc";
 import type {
   AppInfo,
   ChatThread,
@@ -570,6 +571,8 @@ describe("P2-50 standalone task-workspaces for Just chat on Codex", () => {
 
   it("lets a Just chat standalone thread send, complete, and rewind on Codex", async () => {
     const { root, engine } = makeCodexEngine();
+    const events: AppEvent[] = [];
+    engine.onEvent((e) => events.push(e));
     const thread = engine.createThread(null);
     engine.sendTurn(thread.id, "hello from just chat");
 
@@ -585,6 +588,12 @@ describe("P2-50 standalone task-workspaces for Just chat on Codex", () => {
     const expectedTaskDir = realpathSync(join(root, "task-workspaces", thread.id));
     expect(existsSync(expectedTaskDir)).toBe(true);
     expect(after.providerThread?.cwd).toBe(expectedTaskDir);
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "thread-directory",
+      threadId: thread.id,
+      directory: expectedTaskDir,
+    }));
+    expect(engine.snapshot().threadDirectories?.[thread.id]).toBe(expectedTaskDir);
 
     // Rewinding on the standalone Codex thread also resolves its task workspace.
     const firstTurnId = after.turn!.id;

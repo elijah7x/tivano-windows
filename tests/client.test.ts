@@ -112,6 +112,16 @@ describe("hydration and revision boundaries", () => {
     expect(store.snapshot).not.toBeNull();
     expect(store.thread("dead")).toBeUndefined();
   });
+
+  it("applies thread-directory events and drops them with the thread", () => {
+    const store = new ClientStore(async () => ({}));
+    const s = { ...snap(5, [streamingThread("t1", "u1", "m1")]), threadDirectories: { t1: null } };
+    store.hydrate(s, store.beginHydration());
+    store.onBridgeEvent({ type: "thread-directory", threadId: "t1", directory: "/tmp/task", rev: 6 });
+    expect(store.snapshot!.threadDirectories?.t1).toBe("/tmp/task");
+    store.onBridgeEvent({ type: "thread-removed", threadId: "t1", rev: 7 });
+    expect(store.snapshot!.threadDirectories?.t1).toBeUndefined();
+  });
 });
 
 describe("per-thread drafts", () => {
