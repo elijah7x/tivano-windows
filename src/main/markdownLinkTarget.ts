@@ -122,11 +122,6 @@ export function parseWindowsSubstMappings(output: string): Map<string, WindowsDr
   return mappings;
 }
 
-const WINDOWS_DRIVE_MAP_CACHE_MS = 5000;
-let windowsDriveMappingsCache:
-  | { at: number; ok: boolean; mappings: Map<string, WindowsDriveMapping> }
-  | undefined;
-
 function windowsSystemTool(name: string): string {
   const root = process.env.SystemRoot;
   const systemRoot = typeof root === "string" && /^[a-zA-Z]:[\\/]/.test(root)
@@ -150,13 +145,6 @@ function runWindowsDriveTool(name: string, args: string[]): string {
  *  A failed query is not evidence of a local drive — the resolver fails
  *  closed instead of risking a synchronous SMB stat. */
 function readWindowsDriveMappings(): { ok: boolean; mappings: Map<string, WindowsDriveMapping> } {
-  const now = Date.now();
-  if (
-    windowsDriveMappingsCache !== undefined &&
-    now - windowsDriveMappingsCache.at < WINDOWS_DRIVE_MAP_CACHE_MS
-  ) {
-    return windowsDriveMappingsCache;
-  }
   const mappings = new Map<string, WindowsDriveMapping>();
   let ok = true;
   try {
@@ -173,18 +161,23 @@ function readWindowsDriveMappings(): { ok: boolean; mappings: Map<string, Window
   } catch {
     ok = false;
   }
-  windowsDriveMappingsCache = { at: now, ok, mappings };
-  return windowsDriveMappingsCache;
+  return { ok, mappings };
 }
 
-function defaultMarkdownLinkDriveInfo(driveLetter: string): MarkdownLinkDriveInfo {
-  if (process.platform !== "win32") return { kind: "local" };
-  const { ok, mappings } = readWindowsDriveMappings();
-  if (!ok) return { kind: "unknown" };
-  const mapping = mappings.get(driveLetter.slice(0, 1).toUpperCase());
-  if (mapping === undefined) return { kind: "local" };
-  if (mapping.remote) return { kind: "remote" };
-  return { kind: "mapped", target: mapping.target };
+/** Drive mappings are re-read lazily once per click resolution rather
+ *  than held in a time-based global cache: a mapping created moments
+ *  before the click must not inherit a stale local classification. */
+function createDefaultMarkdownLinkDriveInfo(): (driveLetter: string) => MarkdownLinkDriveInfo {
+  if (process.platform !== "win32") return () => ({ kind: "local" });
+  let state: { ok: boolean; mappings: Map<string, WindowsDriveMapping> } | undefined;
+  return (driveLetter) => {
+    if (state === undefined) state = readWindowsDriveMappings();
+    if (!state.ok) return { kind: "unknown" };
+    const mapping = state.mappings.get(driveLetter.slice(0, 1).toUpperCase());
+    if (mapping === undefined) return { kind: "local" };
+    if (mapping.remote) return { kind: "remote" };
+    return { kind: "mapped", target: mapping.target };
+  };
 }
 
 /** Read only the reparse metadata of one component. `lstat`/`readlink`
@@ -208,11 +201,6 @@ export function probeMarkdownLinkReparsePoint(path: string): MarkdownLinkReparse
   }
 }
 
-const defaultMarkdownLinkFilesystem: RequiredMarkdownLinkFilesystemMetadata = {
-  driveInfo: defaultMarkdownLinkDriveInfo,
-  reparse: probeMarkdownLinkReparsePoint,
-};
-
 /** Frozen `resolve`: a scheme-bearing URL that is not `file` opens on
  *  the web, EXCEPT a host-less pseudo-scheme (`Foo.swift:12` parses
  *  with scheme `Foo.swift`) whose raw string names an existing file —
@@ -228,8 +216,8 @@ export function resolveMarkdownLinkTarget(
   filesystem: MarkdownLinkFilesystemMetadata = {},
 ): MarkdownLinkTarget {
   const fs: RequiredMarkdownLinkFilesystemMetadata = {
-    driveInfo: filesystem.driveInfo ?? defaultMarkdownLinkFilesystem.driveInfo,
-    reparse: filesystem.reparse ?? defaultMarkdownLinkFilesystem.reparse,
+    driveInfo: filesystem.driveInfo ?? createDefaultMarkdownLinkDriveInfo(),
+    reparse: filesystem.reparse ?? probeMarkdownLinkReparsePoint,
   };
   const raw = href.trim();
   if (raw === "") return { kind: "missing" };
