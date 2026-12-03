@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-50 component and unit tests: WelcomeView (Work in a project / Just chat,
 // folded expandable ready-provider strip, Install a coding agent first when
@@ -167,6 +167,36 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
       } satisfies CodexSetupState,
     );
     expect(codexPendingRestart[0]?.statusSummary).toBe("Takes effect on next launch");
+  });
+
+  it("renders Just chat as ready for Codex fixture and configured-unverified launches", () => {
+    stubWindow();
+    for (const state of ["fixture", "configured-unverified"] as const) {
+      const html = renderInLang(
+        "en",
+        createElement(WelcomeView, {
+          info: baseInfo({
+            mode: "codex",
+            providerId: "codex",
+            providerLabel: "Codex",
+            codex: {
+              state,
+              protocolPin: "0.164.0+6aaac694",
+              cliVersion: "unknown",
+            },
+          }),
+          defaultExpanded: true,
+          onOpenSettings: () => {},
+        }),
+      );
+      expect(html).toContain("1 provider ready");
+      expect(html).toContain("No project folder needed. Good for questions and drafts.");
+      expect(html).toMatch(/data-testid="welcome-start-chat"(?![^>]*disabled)/);
+      expect(html).not.toContain("Install a coding agent first");
+      expect(html).toContain(
+        state === "fixture" ? "offline fixture (synthetic)" : "configured — unverified",
+      );
+    }
   });
 
   it("renders the two-option WelcomeView with collapsed 1-provider strip when ready", () => {
