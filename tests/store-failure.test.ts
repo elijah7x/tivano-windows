@@ -16,7 +16,7 @@ import {
   renameSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/main/store";
 import { emptyStore } from "../src/main/store";
@@ -28,6 +28,7 @@ vi.mock("node:fs", async (importOriginal) => {
     copyFileSync: vi.fn(real.copyFileSync),
     writeFileSync: vi.fn(real.writeFileSync),
     renameSync: vi.fn(real.renameSync),
+    readdirSync: vi.fn(real.readdirSync),
   };
 });
 
@@ -69,6 +70,7 @@ describe("injected failures", () => {
     vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
     vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
     vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
 
     const root = fresh();
     const tid = "33333333-3333-4333-8333-333333333333";
@@ -114,6 +116,7 @@ describe("injected failures", () => {
     vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
     vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
     vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
 
     const root = fresh();
     const tid = "44444444-4444-4444-8444-444444444444";
@@ -151,6 +154,199 @@ describe("injected failures", () => {
       expect(existsSync(join(root, "store.lock"))).toBe(false);
     } finally {
       vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+      s.close();
+    }
+  });
+
+  it("preserves per-file fallback renames across flushes and restarts", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
+
+    const root = fresh();
+    const tid = "66666666-6666-4666-8666-666666666666";
+    const turnsDir = join(root, "turns");
+    mkdirSync(turnsDir, { recursive: true });
+    const segPayload = JSON.stringify({
+      schemaVersion: 1,
+      threadId: tid,
+      messages: [{ id: "m1", role: "user", content: "fallback rename survives", status: "done", ts: 1 }],
+      turn: null,
+    });
+    writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
+    writeFileSync(join(root, "store.json"), "{ corrupt json");
+
+    // 1st renameSync: turns -> turns.corrupt-* (fails)
+    // 2nd renameSync: turns/<tid>.json -> backup staging (succeeds)
+    // 3rd renameSync: store.json -> store.corrupt-*.json (succeeds)
+    let renameCalls = 0;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      renameCalls++;
+      if (renameCalls === 1) throw new Error("EBUSY injected directory move");
+      return realFs.renameSync(from, to);
+    });
+
+    const s1 = new Store(root);
+    let r1!: ReturnType<Store["open"]>;
+    try {
+      r1 = s1.open();
+    } finally {
+      vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    }
+    expect(r1.data.threads).toEqual([]);
+    expect(r1.recoveredFrom).toBeTruthy();
+    expect(renameCalls).toBe(3);
+
+    const backupDirs = readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"));
+    expect(backupDirs).toHaveLength(1);
+    const backupPath = join(root, backupDirs[0]!, `${tid}.json`);
+    expect(readFileSync(backupPath, "utf8")).toBe(segPayload);
+    expect(existsSync(join(turnsDir, `${tid}.json`))).toBe(false);
+
+    // Flushing and closing the recovered empty store must not touch the durable backup.
+    s1.flushNow();
+    s1.close();
+    expect(readFileSync(backupPath, "utf8")).toBe(segPayload);
+
+    // A normal post-recovery launch and flush must leave the preserved bytes intact.
+    const s2 = new Store(root);
+    s2.open();
+    s2.flushNow();
+    s2.close();
+    expect(readFileSync(backupPath, "utf8")).toBe(segPayload);
+  });
+
+  it("fails closed when turn entries cannot be read during corrupt-head recovery", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
+
+    const root = fresh();
+    const tid = "77777777-7777-4777-8777-777777777777";
+    const turnsDir = join(root, "turns");
+    mkdirSync(turnsDir, { recursive: true });
+    const segPayload = JSON.stringify({
+      schemaVersion: 1,
+      threadId: tid,
+      messages: [{ id: "m1", role: "user", content: "unreadable turns", status: "done", ts: 1 }],
+      turn: null,
+    });
+    const corruptHead = "{ corrupt json";
+    writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
+    writeFileSync(join(root, "store.json"), corruptHead);
+
+    vi.mocked(readdirSync).mockImplementationOnce(() => {
+      throw new Error("EACCES injected readdir");
+    });
+
+    const s = new Store(root);
+    try {
+      expect(() => s.open()).toThrow(
+        /corrupt store turn segments could not be preserved aside \(EACCES injected readdir\)/i,
+      );
+      expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corruptHead);
+      expect(readFileSync(join(turnsDir, `${tid}.json`), "utf8")).toBe(segPayload);
+      expect(realFs.readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"))).toHaveLength(0);
+      expect(existsSync(join(root, "store.lock"))).toBe(false);
+    } finally {
+      vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
+      s.close();
+    }
+  });
+
+  it("fails closed when the turns path is not a physical directory", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
+
+    const root = fresh();
+    const turnsPath = join(root, "turns");
+    const turnsBytes = "regular file, not a directory";
+    const corruptHead = "{ corrupt json";
+    writeFileSync(turnsPath, turnsBytes);
+    writeFileSync(join(root, "store.json"), corruptHead);
+
+    const s = new Store(root);
+    try {
+      expect(() => s.open()).toThrow(
+        /corrupt store turn segments could not be preserved aside \(turns path is not a physical directory/i,
+      );
+      expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corruptHead);
+      expect(readFileSync(turnsPath, "utf8")).toBe(turnsBytes);
+      expect(realFs.readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"))).toHaveLength(0);
+      expect(existsSync(join(root, "store.lock"))).toBe(false);
+    } finally {
+      s.close();
+    }
+  });
+
+  it("rolls back earlier fallback segment moves when a later segment cannot be preserved", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
+
+    const root = fresh();
+    const s = new Store(root);
+    const first = "88888888-8888-4888-8888-888888888888";
+    const second = "99999999-9999-4999-8999-999999999999";
+    const turnsDir = join(s.root, "turns");
+    mkdirSync(turnsDir, { recursive: true });
+    const firstPayload = JSON.stringify({
+      schemaVersion: 1,
+      threadId: first,
+      messages: [{ id: "m1", role: "user", content: "first rollback", status: "done", ts: 1 }],
+      turn: null,
+    });
+    const secondPayload = JSON.stringify({
+      schemaVersion: 1,
+      threadId: second,
+      messages: [{ id: "m2", role: "user", content: "second rollback", status: "done", ts: 1 }],
+      turn: null,
+    });
+    const corruptHead = "{ corrupt json";
+    writeFileSync(join(turnsDir, `${first}.json`), firstPayload);
+    writeFileSync(join(turnsDir, `${second}.json`), secondPayload);
+    writeFileSync(join(root, "store.json"), corruptHead);
+
+    // The whole-directory move fails. Whichever segment the filesystem returns
+    // first moves aside, then the second per-file move and its copy fallback
+    // both fail, forcing rollback of the first move before the head is touched.
+    let fallbackRenameAttempts = 0;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      const src = String(from);
+      if (src === turnsDir) throw new Error("EBUSY injected directory move");
+      if (src.startsWith(`${turnsDir}${sep}`) && src.endsWith(".json")) {
+        fallbackRenameAttempts++;
+        if (fallbackRenameAttempts === 2) throw new Error("EPERM injected segment move");
+      }
+      return realFs.renameSync(from, to);
+    });
+    let copyAttempts = 0;
+    vi.mocked(copyFileSync).mockImplementation((src, dest, mode) => {
+      copyAttempts++;
+      if (copyAttempts === 1) throw new Error("EACCES injected copy");
+      return realFs.copyFileSync(src, dest, mode);
+    });
+
+    try {
+      expect(() => s.open()).toThrow(/turn segments could not be preserved aside/i);
+      expect(fallbackRenameAttempts).toBe(2);
+      expect(copyAttempts).toBe(1);
+      expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corruptHead);
+      expect(readFileSync(join(turnsDir, `${first}.json`), "utf8")).toBe(firstPayload);
+      expect(readFileSync(join(turnsDir, `${second}.json`), "utf8")).toBe(secondPayload);
+      expect(existsSync(join(root, "store.lock"))).toBe(false);
+    } finally {
+      vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+      vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
       s.close();
     }
   });
@@ -296,6 +492,7 @@ describe("injected failures", () => {
     vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
     vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
     vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
 
     const root = fresh();
     const tid = "11111111-1111-4111-8111-111111111111";
@@ -346,6 +543,7 @@ describe("injected failures", () => {
     vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
     vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
     vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
 
     const root = fresh();
     const tid = "55555555-5555-4555-8555-555555555555";
@@ -380,7 +578,7 @@ describe("injected failures", () => {
 
     const backupDirs = readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"));
     expect(backupDirs).toHaveLength(1);
-    expect(r1.recoveredFrom).toBe(join(root, backupDirs[0]!));
+    expect(r1.recoveredFrom).toBe(join(s1.root, backupDirs[0]!));
     expect(readFileSync(join(root, backupDirs[0]!, `${tid}.json`), "utf8")).toBe(segPayload);
     expect(existsSync(join(turnsDir, `${tid}.json`))).toBe(false);
 
@@ -391,11 +589,58 @@ describe("injected failures", () => {
     expect(readFileSync(join(root, backupDirs[0]!, `${tid}.json`), "utf8")).toBe(segPayload);
   });
 
+  it("missing-head recovery fails closed when an orphan segment cannot be preserved", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
+
+    const root = fresh();
+    const tid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const turnsDir = join(root, "turns");
+    mkdirSync(turnsDir, { recursive: true });
+    const segPayload = JSON.stringify({
+      schemaVersion: 1,
+      threadId: tid,
+      messages: [{ id: "m1", role: "user", content: "missing-head orphan", status: "done", ts: 1 }],
+      turn: null,
+    });
+    writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
+
+    // Both fallback moves fail and the copy fallback cannot preserve the
+    // orphan either. The missing head must not be replaced by an empty store.
+    let renameCalls = 0;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      renameCalls++;
+      if (renameCalls === 1 || renameCalls === 2) {
+        throw new Error("EBUSY injected");
+      }
+      return realFs.renameSync(from, to);
+    });
+    vi.mocked(copyFileSync).mockImplementationOnce(() => {
+      throw new Error("EACCES injected");
+    });
+
+    const s = new Store(root);
+    try {
+      expect(() => s.open()).toThrow(/store head is missing and turn segments could not be preserved aside/i);
+      expect(existsSync(join(root, "store.json"))).toBe(false);
+      expect(readFileSync(join(turnsDir, `${tid}.json`), "utf8")).toBe(segPayload);
+      expect(existsSync(join(root, "store.lock"))).toBe(false);
+    } finally {
+      vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+      vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+      s.close();
+    }
+  });
+
   it("fails closed before touching store.json if segment backup also fails", async () => {
     const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
     vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
     vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
     vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
 
     const root = fresh();
     const tid = "22222222-2222-4222-8222-222222222222";
