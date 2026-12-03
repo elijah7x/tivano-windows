@@ -42,6 +42,8 @@ export interface StoreLoadResult {
   data: StoreFile;
   /** Present when corrupt store data or orphaned turn segments were preserved aside. */
   recoveredFrom?: string;
+  /** Present when turn segments were preserved aside during recovery. */
+  recoveredSegmentsFrom?: string;
   /** F30: honest segment hydration report — a missing/corrupt turn file
    *  never silently rewrites itself. */
   segments?: { missing: string[]; skipped: string[]; migrated: boolean };
@@ -342,6 +344,8 @@ export class Store {
   private closed = false;
   private existedOnOpen = false;
   recoveredFrom?: string;
+  /** Set when turn segments were preserved aside during recovery. */
+  recoveredSegmentsFrom?: string;
   /** F30: the last open()'s segment hydration report — missing/corrupt
    *  turn files are surfaced honestly, never silently rewritten. */
   segmentReport: { missing: string[]; skipped: string[]; migrated: boolean } | undefined;
@@ -384,12 +388,20 @@ export class Store {
               `refusing to start clean and lose conversation history`,
           );
         }
-        if (preservation.evidencePath) this.recoveredFrom = preservation.evidencePath;
+        if (preservation.evidencePath) {
+          this.recoveredFrom = preservation.evidencePath;
+          this.recoveredSegmentsFrom = preservation.evidencePath;
+        }
         this.data = emptyStore();
         this.opened = true;
         return {
           data: this.data,
-          ...(preservation.evidencePath ? { recoveredFrom: preservation.evidencePath } : {}),
+          ...(preservation.evidencePath
+            ? {
+                recoveredFrom: preservation.evidencePath,
+                recoveredSegmentsFrom: preservation.evidencePath,
+              }
+            : {}),
         };
       }
       const parsed: unknown = JSON.parse(readFileSync(this.file, "utf8"));
@@ -495,9 +507,16 @@ export class Store {
           );
         }
         this.recoveredFrom = backup;
+        if (preservation.evidencePath) this.recoveredSegmentsFrom = preservation.evidencePath;
         this.data = emptyStore();
         this.opened = true;
-        return { data: this.data, recoveredFrom: backup };
+        return {
+          data: this.data,
+          recoveredFrom: backup,
+          ...(preservation.evidencePath
+            ? { recoveredSegmentsFrom: preservation.evidencePath }
+            : {}),
+        };
       }
       // Lock checks, symlink refusal, I/O failures: release our lock, stay closed.
       this.lock.release();

@@ -204,6 +204,7 @@ export class Engine {
   private inflightDecisions = new Map<string, string>();
   private interruptedThreads: string[] = [];
   private recoveredFrom?: string;
+  private recoveredSegmentsFrom?: string;
   /**
    * F20 usage-limit auto-continue (frozen AutoContinue port). A provider
    * error parsed as a limit notice is recorded per thread and consumed
@@ -749,9 +750,10 @@ export class Engine {
     if (e.type !== "turn-chunk") this.syncBadge();
   }
 
-  /** Record a recovered-from-corruption backup path so it surfaces in info. */
-  noteStoreRecovery(backupPath: string | undefined): void {
+  /** Record recovered-from-corruption backup paths so they surface in info. */
+  noteStoreRecovery(backupPath: string | undefined, segmentsBackupPath?: string | undefined): void {
     if (backupPath) this.recoveredFrom = backupPath;
+    if (segmentsBackupPath) this.recoveredSegmentsFrom = segmentsBackupPath;
   }
 
   /** Codex runtime status for AppInfo — supplied by bootstrap (index.ts)
@@ -802,6 +804,9 @@ export class Engine {
       ...(desc.runtimeInfo ? { syntheticRuntime: desc.runtimeInfo } : {}),
       ...(this.codexInfo ? { codex: this.codexInfo } : {}),
       ...(this.recoveredFrom ? { recoveredFrom: this.recoveredFrom } : {}),
+      ...(this.recoveredSegmentsFrom
+        ? { recoveredSegmentsFrom: this.recoveredSegmentsFrom }
+        : {}),
       ...(whatsNew ? { whatsNew } : {}),
       systemAccentColor: this.systemAccentColor,
       ...(typeof TIVANO_TERMINAL_CANDIDATE !== "undefined" &&

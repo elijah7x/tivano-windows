@@ -1013,6 +1013,12 @@ export function SettingsModal(props: {
                     <span className="mono">{info.recoveredFrom}</span>
                   </>
                 )}
+                {info.recoveredSegmentsFrom && info.recoveredSegmentsFrom !== info.recoveredFrom && (
+                  <>
+                    <span>{t("Recovered turn segments")}</span>
+                    <span className="mono">{info.recoveredSegmentsFrom}</span>
+                  </>
+                )}
               </div>
               {info.recoveredFrom && (
                 <p>{t("Previous store data was preserved aside.")}</p>
