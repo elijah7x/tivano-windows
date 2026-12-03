@@ -32,6 +32,7 @@ Install dependencies with `npm install`, then:
 | `npm run build` / `npm run typecheck` | Build the bundle / type-check only |
 | `npm test` / `npm run test:e2e` | Unit tests (vitest) / isolated Electron e2e only |
 | `npm run dev` | Build, then start an isolated dev instance with its own data root (`.devdata` by default; override with `TIVANO_DATA_ROOT` or `--data-root`) |
+| `npm run test:e2e -- --only=welcome` (or `node scripts/welcomeChecks.mjs`) | After a build, run only the first-launch WelcomeView/NoThreadView Electron checks with isolated data roots; evidence stays outside the checkout (or in `E2E_EVIDENCE_DIR`) |
 
 Windows-only tooling (see [docs/phase-2c-windows-helper.md](docs/phase-2c-windows-helper.md), [docs/phase-2h-windows-packaging.md](docs/phase-2h-windows-packaging.md) and [docs/phase-2i-packaged-job.md](docs/phase-2i-packaged-job.md)):
 

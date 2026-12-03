@@ -5,15 +5,17 @@
 // Start a chat creating a standalone thread, unconfigured Codex gating Start
 // a chat + showing Install a coding agent first, project creation -> NoThreadView,
 // Codex task-workspace execution from both standalone entry points, and zh-Hans
-// localization).
+// localization). Exported for the full e2e run and runnable alone on Windows
+// via `npm run test:e2e -- --only=welcome` or `node scripts/welcomeChecks.mjs`.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { boundedClose } from "./closeBound.mjs";
+import { resolveEvidenceDir } from "./evidenceDir.mjs";
 
 export async function runWelcomeChecks({
   launchFresh,
@@ -297,27 +299,26 @@ export async function runWelcomeChecks({
   }
 }
 
-const isMain =
-  Boolean(process.argv[1]) &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isMain) {
+/** Standalone runner used by `npm run test:e2e -- --only=welcome`. */
+export async function runWelcomeStandalone() {
   const root = dirname(dirname(fileURLToPath(import.meta.url)));
   const require = createRequire(join(root, "package.json"));
   const electronBin = require("electron");
   const codexFixture = join(root, "tests", "fixtures", "codex-app-server.mjs");
-  const outDir = mkdtempSync(join(tmpdir(), "tivano-welcome-e2e-"));
+  const outDir = resolveEvidenceDir({ explicit: process.env.E2E_EVIDENCE_DIR, sourceDir: root });
   const instances = [];
   const results = [];
+  const pageErrors = [];
   const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
   delete env.ELECTRON_RUN_AS_NODE;
 
+  console.log(`evidence dir: ${outDir}`);
   const check = (name, ok, detail = "") => {
     results.push({ name, ok, detail });
     console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
   };
   const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
-  const launchFresh = async (envOverrides = {}, label = "instance") => {
+  const launchFresh = async (envOverrides = {}, label = "welcome") => {
     const freshDataRoot = mkdtempSync(join(tmpdir(), "tivano-welcome-fresh-"));
     const app = await electron.launch({
       executablePath: electronBin,
@@ -332,6 +333,9 @@ if (isMain) {
       proc = null;
     }
     const ledger = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+    const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
+    app.on("window", attach);
+    for (const page of app.windows()) attach(page);
     return { app, proc, ledger, freshDataRoot };
   };
 
@@ -349,21 +353,70 @@ if (isMain) {
   } catch (err) {
     runErr = err;
     console.error("Welcome E2E failure:", err);
-  } finally {
+  }
+
+  let allExited = true;
+  for (const inst of instances) {
+    const { app, proc, ledger } = inst;
+    if (!proc) {
+      allExited = false;
+      ledger.exited = false;
+      ledger.outcome = "handle-lost";
+      continue;
+    }
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      ledger.exited = true;
+      if (ledger.outcome === "pending") ledger.outcome = "exited";
+      continue;
+    }
+    if (!ledger.exited) {
+      const r = await boundedClose(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
+      ledger.exited = r.exited;
+      ledger.outcome = `cleanup:${r.outcome}${r.killed ? "+killed" : ""}`;
+    }
+    if (!ledger.exited) allExited = false;
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  const success = failed.length === 0 && !runErr && allExited && pageErrors.length === 0;
+  writeFileSync(
+    join(outDir, "welcome-e2e-results.json"),
+    JSON.stringify(
+      {
+        results,
+        allExited,
+        pageErrors,
+        instances: instances.map((inst) => ({
+          label: inst.ledger.label,
+          pid: inst.ledger.pid,
+          exited: inst.ledger.exited,
+          outcome: inst.ledger.outcome,
+          freshDataRoot: inst.freshDataRoot,
+        })),
+        error: runErr ? String(runErr) : null,
+        at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  );
+  if (success) {
     for (const inst of instances) {
-      if (inst.proc && inst.proc.exitCode === null && inst.proc.signalCode === null) {
-        const r = await boundedClose(inst.app, inst.proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
-        inst.ledger.exited = r.exited;
-      }
-      if (inst.ledger.exited && inst.freshDataRoot && existsSync(inst.freshDataRoot)) {
+      if (inst.freshDataRoot && existsSync(inst.freshDataRoot)) {
         rmSync(inst.freshDataRoot, { recursive: true, force: true });
       }
     }
-    if (!runErr && results.every((r) => r.ok)) {
-      rmSync(outDir, { recursive: true, force: true });
-    }
+  } else {
+    console.log(`failure evidence kept: evidence dir ${outDir}`);
   }
-  const passed = results.filter((r) => r.ok).length;
-  console.log(`\n${passed}/${results.length} welcome checks passed`);
-  if (runErr || passed !== results.length) process.exit(1);
+  console.log(`\n${results.length - failed.length}/${results.length} welcome checks passed`);
+  return success ? 0 : 1;
+}
+
+const isMain =
+  Boolean(process.argv[1]) &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  process.exit(await runWelcomeStandalone());
 }
