@@ -122,6 +122,42 @@ describe("P2-50 standalone task workspace directory actions", () => {
     }
   });
 
+  it("publishes live standalone directories when archive or helper panel selection changes", () => {
+    const { store, paths, engine } = makeHarness();
+    const events: AppEvent[] = [];
+    const off = engine.onEvent((e) => events.push(e));
+    try {
+      const first = engine.createThread(null, "First chat");
+      const second = engine.createThread(null, "Second chat");
+      const workspace = paths.ensureTaskWorkspace(first.id).directory;
+      engine.archiveThread(second.id);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "thread-directory",
+        threadId: first.id,
+        directory: workspace,
+      }));
+
+      const helper = engine.spawnHelper(first.id, "Helper", "answer directly");
+      engine.closeHelper(helper.id);
+      events.length = 0;
+      engine.showHelper(helper.id);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "thread-directory",
+        threadId: first.id,
+        directory: workspace,
+      }));
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "thread-directory",
+        threadId: helper.id,
+        directory: workspace,
+      }));
+    } finally {
+      off();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
   it("folder reveal/copy and Open in resolve the standalone workspace through IPC", async () => {
     const { store, paths, engine, externalLog, unreg, event } = makeHarness();
     try {

@@ -1720,7 +1720,11 @@ export class Engine {
     }
     this.emit({ type: "thread-updated", thread });
     if (clearedUnread && nextThread) this.emit({ type: "thread-updated", thread: nextThread });
-    if (selectionChanged) this.emit({ type: "thread-selected", threadId: nextId });
+    if (selectionChanged) {
+      this.emit({ type: "thread-selected", threadId: nextId });
+      if (nextThread?.projectId === null)
+        this.announceThreadDirectory(nextThread.id, this.directoryForThread(nextThread));
+    }
   }
 
   /** F02: restore an archived thread back into the main list. */
@@ -8592,6 +8596,11 @@ export class Engine {
     });
     this.emit({ type: "thread-updated", thread });
     this.emit({ type: "thread-selected", threadId: parentId });
+    const parent = this.mustThread(parentId);
+    if (parent.projectId === null) {
+      this.announceThreadDirectory(parent.id, this.directoryForThread(parent));
+      this.announceThreadDirectory(thread.id, this.directoryForThread(thread));
+    }
   }
 
   /**
