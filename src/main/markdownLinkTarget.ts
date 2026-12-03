@@ -8,6 +8,8 @@
 // document/data/media associations directly; source, script and unknown
 // files use Explorer's non-executing reveal route instead.
 
+import { execFileSync } from "node:child_process";
+import { lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
@@ -27,6 +29,30 @@ export type MarkdownLinkPaths = Pick<
   typeof nodePath,
   "isAbsolute" | "resolve"
 >;
+
+/** What main knows about one drive letter before touching a path on it.
+ *  `mapped` is a drive-letter substitution whose target still has to be
+ *  classified recursively; `remote` is network-backed storage. `unknown`
+ *  fails closed because a network mapping cannot be ruled out. */
+export type MarkdownLinkDriveInfo =
+  | { kind: "local" }
+  | { kind: "mapped"; target: string }
+  | { kind: "remote" }
+  | { kind: "unknown" };
+
+/** Metadata for one path component. `plain` also covers a missing leaf —
+ *  the caller's ordinary stat pass still decides file/dir/missing. */
+export type MarkdownLinkReparseProbe =
+  | { kind: "plain" }
+  | { kind: "link"; target: string }
+  | { kind: "unknown" };
+
+export interface MarkdownLinkFilesystemMetadata {
+  driveInfo?: (driveLetter: string) => MarkdownLinkDriveInfo;
+  reparse?: (path: string) => MarkdownLinkReparseProbe;
+}
+
+type RequiredMarkdownLinkFilesystemMetadata = Required<MarkdownLinkFilesystemMetadata>;
 
 /** Windows executables/shortcuts/launchers a disguised markdown link
  *  must never hand to `shell.openPath` — opening any of these can run
@@ -58,6 +84,135 @@ const PASSIVE_OPEN_EXTS = new Set([
   ".m4v", ".avi", ".docx", ".xlsx", ".pptx",
 ]);
 
+interface WindowsDriveMapping {
+  target: string;
+  remote: boolean;
+}
+
+/** Parse the machine-independent part of `net use`: every data row with
+ *  a drive letter and a UNC remote is a network-backed mapping. The share
+ *  tail may be truncated at a space by this parser, but its UNC prefix is
+ *  all the safety decision needs. */
+export function parseWindowsNetUseMappings(output: string): Map<string, WindowsDriveMapping> {
+  const mappings = new Map<string, WindowsDriveMapping>();
+  for (const line of output.split(/\r?\n/)) {
+    const match = line.match(/(?:^|\s)([A-Za-z]:)\s+((?:\\\\|\/\/)\S*)/);
+    if (match?.[1] !== undefined && match[2] !== undefined) {
+      mappings.set(match[1][0]!.toUpperCase(), { target: match[2], remote: true });
+    }
+  }
+  return mappings;
+}
+
+/** Parse `subst` output (`X:\: => C:\dir` or a UNC target). Drive-letter
+ *  substitutions are rewritten before any filesystem access so a chain
+ *  ending on a local fixed drive remains usable while a UNC chain refuses. */
+export function parseWindowsSubstMappings(output: string): Map<string, WindowsDriveMapping> {
+  const mappings = new Map<string, WindowsDriveMapping>();
+  for (const line of output.split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z]:\\):\s+=>\s+(.+?)\s*$/);
+    if (match?.[1] !== undefined && match[2] !== undefined) {
+      const target = match[2];
+      mappings.set(match[1][0]!.toUpperCase(), {
+        target,
+        remote: isNetworkTargetSpelling(target),
+      });
+    }
+  }
+  return mappings;
+}
+
+const WINDOWS_DRIVE_MAP_CACHE_MS = 5000;
+let windowsDriveMappingsCache:
+  | { at: number; ok: boolean; mappings: Map<string, WindowsDriveMapping> }
+  | undefined;
+
+function windowsSystemTool(name: string): string {
+  const root = process.env.SystemRoot;
+  const systemRoot = typeof root === "string" && /^[a-zA-Z]:[\\/]/.test(root)
+    ? root
+    : "C:\\Windows";
+  return nodePath.join(systemRoot, "System32", name);
+}
+
+function runWindowsDriveTool(name: string, args: string[]): string {
+  return execFileSync(windowsSystemTool(name), args, {
+    encoding: "utf8",
+    timeout: 1500,
+    windowsHide: true,
+    maxBuffer: 256 * 1024,
+  });
+}
+
+/** Query the session's drive mappings without touching the drives they
+ *  name. `net use` and `subst` answer from local redirector/object-manager
+ *  configuration; they are deliberately bounded because they run in main.
+ *  A failed query is not evidence of a local drive — the resolver fails
+ *  closed instead of risking a synchronous SMB stat. */
+function readWindowsDriveMappings(): { ok: boolean; mappings: Map<string, WindowsDriveMapping> } {
+  const now = Date.now();
+  if (
+    windowsDriveMappingsCache !== undefined &&
+    now - windowsDriveMappingsCache.at < WINDOWS_DRIVE_MAP_CACHE_MS
+  ) {
+    return windowsDriveMappingsCache;
+  }
+  const mappings = new Map<string, WindowsDriveMapping>();
+  let ok = true;
+  try {
+    for (const [drive, mapping] of parseWindowsNetUseMappings(runWindowsDriveTool("net.exe", ["use"]))) {
+      mappings.set(drive, mapping);
+    }
+  } catch {
+    ok = false;
+  }
+  try {
+    for (const [drive, mapping] of parseWindowsSubstMappings(runWindowsDriveTool("subst.exe", []))) {
+      mappings.set(drive, mapping);
+    }
+  } catch {
+    ok = false;
+  }
+  windowsDriveMappingsCache = { at: now, ok, mappings };
+  return windowsDriveMappingsCache;
+}
+
+function defaultMarkdownLinkDriveInfo(driveLetter: string): MarkdownLinkDriveInfo {
+  if (process.platform !== "win32") return { kind: "local" };
+  const { ok, mappings } = readWindowsDriveMappings();
+  if (!ok) return { kind: "unknown" };
+  const mapping = mappings.get(driveLetter.slice(0, 1).toUpperCase());
+  if (mapping === undefined) return { kind: "local" };
+  if (mapping.remote) return { kind: "remote" };
+  return { kind: "mapped", target: mapping.target };
+}
+
+/** Read only the reparse metadata of one component. `lstat`/`readlink`
+ *  do not follow the link target, so even a symlink pointing at SMB is
+ *  classified from its local metadata before anything touches the target. */
+export function probeMarkdownLinkReparsePoint(path: string): MarkdownLinkReparseProbe {
+  let stat;
+  try {
+    stat = lstatSync(path);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR"
+      ? { kind: "plain" }
+      : { kind: "unknown" };
+  }
+  if (!stat.isSymbolicLink()) return { kind: "plain" };
+  try {
+    return { kind: "link", target: readlinkSync(path) };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
+const defaultMarkdownLinkFilesystem: RequiredMarkdownLinkFilesystemMetadata = {
+  driveInfo: defaultMarkdownLinkDriveInfo,
+  reparse: probeMarkdownLinkReparsePoint,
+};
+
 /** Frozen `resolve`: a scheme-bearing URL that is not `file` opens on
  *  the web, EXCEPT a host-less pseudo-scheme (`Foo.swift:12` parses
  *  with scheme `Foo.swift`) whose raw string names an existing file —
@@ -70,7 +225,12 @@ export function resolveMarkdownLinkTarget(
   base: string | undefined,
   stat: (path: string) => MarkdownLinkStat,
   paths: MarkdownLinkPaths = nodePath,
+  filesystem: MarkdownLinkFilesystemMetadata = {},
 ): MarkdownLinkTarget {
+  const fs: RequiredMarkdownLinkFilesystemMetadata = {
+    driveInfo: filesystem.driveInfo ?? defaultMarkdownLinkFilesystem.driveInfo,
+    reparse: filesystem.reparse ?? defaultMarkdownLinkFilesystem.reparse,
+  };
   const raw = href.trim();
   if (raw === "") return { kind: "missing" };
   // Drive-relative Windows input (`C:name`) depends on a hidden
@@ -84,7 +244,7 @@ export function resolveMarkdownLinkTarget(
         const path = fileUrlPath(url);
         return path === null
           ? { kind: "missing" }
-          : resolveLocalPath(path, base, stat, paths);
+          : resolveLocalPath(path, base, stat, paths, fs);
       }
       // Frozen: `url.host == nil` marks the pseudo-scheme case — the
       // authority check keeps `https://h/x` from ever reading as a path.
@@ -94,13 +254,14 @@ export function resolveMarkdownLinkTarget(
           base,
           stat,
           paths,
+          fs,
         );
         if (local.kind === "file") return local;
       }
       return { kind: "web", url: raw };
     }
   }
-  return resolveLocalPath(decodePathEscapes(stripReferenceSuffix(raw)), base, stat, paths);
+  return resolveLocalPath(decodePathEscapes(stripReferenceSuffix(raw)), base, stat, paths, fs);
 }
 
 /** A markdown href is a URI reference: an unencoded `#` or `?` starts
@@ -176,6 +337,7 @@ function resolveLocalPath(
   base: string | undefined,
   stat: (path: string) => MarkdownLinkStat,
   paths: MarkdownLinkPaths,
+  filesystem: RequiredMarkdownLinkFilesystemMetadata,
 ): MarkdownLinkTarget {
   let path = expandTilde(rawPath);
   if (/^[a-zA-Z]:(?![\\/])/.test(path)) return { kind: "missing" };
@@ -184,12 +346,12 @@ function resolveLocalPath(
   // joining an empty relative path would otherwise resolve to the chat
   // directory itself and incorrectly open it.
   if (path === "") return { kind: "missing" };
-  if (isUncPath(path)) return { kind: "missing" };
+  if (isNetworkTargetSpelling(path)) return { kind: "missing" };
   // Drive-form device spellings (`\\?\C:\x`, `\\.\C:\x`) are absolute
   // drive paths — strip the namespace prefix before the rooted check,
   // which would otherwise treat them as driveless.
-  const device = path.match(/^\\\\[.?]\\([a-zA-Z]:[\\/].*)$/);
-  if (device !== null && device[1] !== undefined) path = device[1];
+  const device = stripDriveDevicePrefix(path);
+  if (device !== undefined) path = device;
   if (/^[\\/]/.test(path)) {
     // A rooted but driveless path (`\x`, `/x`) resolves on the BASE's
     // drive — `isAbsolute` counts it absolute on win32, so without this
@@ -202,14 +364,17 @@ function resolveLocalPath(
   } else {
     path = paths.resolve(path);
   }
-  if (isUncPath(path)) return { kind: "missing" };
+  if (isNetworkTargetSpelling(path)) return { kind: "missing" };
+  const physical = resolveLocalPhysicalPath(path, paths, filesystem);
+  if (physical === undefined) return { kind: "missing" };
+  path = physical;
   const st = stat(path);
   // A directory hit opens in Explorer regardless of its extension —
   // the exec deny list guards launches, not folders named `tools.com`.
   if (st === "dir") return { kind: "file", path };
   if (isExecutablePath(path)) return { kind: "missing" };
   if (st === "file") return fileTarget(path);
-  const stripped = stripLineColumnSuffix(path, stat);
+  const stripped = stripLineColumnSuffix(path, stat, paths, filesystem);
   if (stripped !== undefined && !isExecutablePath(stripped))
     return fileTarget(stripped);
   return { kind: "missing" };
@@ -224,6 +389,116 @@ function resolveLocalPath(
 function isUncPath(path: string): boolean {
   if (!path.startsWith("\\\\")) return false;
   return !/^\\\\[.?]\\[a-zA-Z]:[\\/]/.test(path);
+}
+
+function isNetworkTargetSpelling(path: string): boolean {
+  const p = path.replace(/\//g, "\\");
+  if (/^\\\\[.?]\\UNC\\/i.test(p)) return true;
+  if (/^\\\?\?\\UNC\\/i.test(p)) return true;
+  if (/^(?:\\\\[.?]\\|\\\?\?\\)?GLOBALROOT\\Device\\(?:Mup|LanmanRedirector)\\/i.test(p)) return true;
+  if (/^\\Device\\(?:Mup|LanmanRedirector)\\/i.test(p)) return true;
+  return isUncPath(p);
+}
+
+function stripDriveDevicePrefix(path: string): string | undefined {
+  const device = path.match(/^\\\\[.?]\\([a-zA-Z]:[\\/].*)$/);
+  if (device?.[1] !== undefined) return device[1];
+  const ntDrive = path.match(/^\\\?\?\\([a-zA-Z]:[\\/].*)$/);
+  return ntDrive?.[1];
+}
+
+const MAX_LOCAL_LINK_HOPS = 31;
+
+function splitDrivePath(path: string): { root: string; components: string[] } | undefined {
+  const match = path.match(/^([a-zA-Z]:)(?:[\\/]+(.*))?$/);
+  if (match?.[1] === undefined) return undefined;
+  const rest = match[2] ?? "";
+  return {
+    root: match[1] + "\\",
+    components: rest.split(/[\\/]+/).filter((part) => part !== "" && part !== "."),
+  };
+}
+
+function normalizeLinkTarget(
+  rawTarget: string,
+  parent: string,
+  root: string,
+  paths: MarkdownLinkPaths,
+): string | undefined {
+  if (rawTarget === "") return undefined;
+  const device = stripDriveDevicePrefix(rawTarget);
+  let target = device ?? rawTarget;
+  if (isNetworkTargetSpelling(target)) return undefined;
+  const objectNamespace = target.replace(/\//g, "\\");
+  if (/^\\\?\?\\/i.test(objectNamespace) || /^\\Device\\/i.test(objectNamespace)) {
+    return undefined;
+  }
+  if (/^[a-zA-Z]:[\\/]/.test(target)) return paths.resolve(target);
+  if (/^[\\/]/.test(target)) return paths.resolve(root, target);
+  return paths.resolve(parent, target);
+}
+
+/** Resolve drive substitutions and reparse chains from local metadata only.
+ *  Every network-shaped answer is refused before it becomes the next path
+ *  to inspect, so neither `lstat`/`readlink` nor the caller's later `stat`
+ *  can synchronously touch SMB. The returned canonical local path is what
+ *  gets opened, which also keeps a link named like a passive document from
+ *  hiding an executable final target. */
+function resolveLocalPhysicalPath(
+  input: string,
+  paths: MarkdownLinkPaths,
+  filesystem: RequiredMarkdownLinkFilesystemMetadata,
+  hops = 0,
+  seen: ReadonlySet<string> = new Set(),
+): string | undefined {
+  if (hops > MAX_LOCAL_LINK_HOPS) return undefined;
+  let path = stripDriveDevicePrefix(input) ?? input;
+  if (isNetworkTargetSpelling(path)) return undefined;
+  const drive = path.match(/^([a-zA-Z]:)(?:[\\/]|$)/);
+  if (drive?.[1] === undefined) {
+    // The Windows product only produces drive-absolute local targets. Keep
+    // the resolver non-refusing for an injected POSIX path implementation,
+    // where these Windows drive/reparse rules do not apply.
+    return paths.isAbsolute(path) ? paths.resolve(path) : undefined;
+  }
+  const driveLetter = drive[1]![0]!.toUpperCase();
+  const driveInfo = filesystem.driveInfo(driveLetter);
+  if (driveInfo.kind === "remote" || driveInfo.kind === "unknown") return undefined;
+  if (driveInfo.kind === "mapped") {
+    const target = stripDriveDevicePrefix(driveInfo.target) ?? driveInfo.target;
+    if (isNetworkTargetSpelling(target) || !/^[a-zA-Z]:[\\/]/.test(target)) return undefined;
+    const rest = path.slice(drive[1]!.length).replace(/^[\\/]+/, "");
+    const combined = rest === "" ? target : paths.resolve(target, rest);
+    const key = `drive:${driveLetter}:${combined.replace(/\//g, "\\").toLowerCase()}`;
+    if (seen.has(key)) return undefined;
+    const nextSeen = new Set(seen);
+    nextSeen.add(key);
+    return resolveLocalPhysicalPath(combined, paths, filesystem, hops + 1, nextSeen);
+  }
+
+  const split = splitDrivePath(path);
+  if (split === undefined) return undefined;
+  let current = split.root;
+  for (let index = 0; index < split.components.length; index++) {
+    const component = split.components[index]!;
+    const next = paths.resolve(current, component);
+    const probe = filesystem.reparse(next);
+    if (probe.kind === "unknown") return undefined;
+    if (probe.kind === "plain") {
+      current = next;
+      continue;
+    }
+    const target = normalizeLinkTarget(probe.target, current, split.root, paths);
+    if (target === undefined) return undefined;
+    const suffix = split.components.slice(index + 1);
+    const combined = suffix.length === 0 ? target : paths.resolve(target, ...suffix);
+    const key = `link:${combined.replace(/\//g, "\\").toLowerCase()}`;
+    if (seen.has(key)) return undefined;
+    const nextSeen = new Set(seen);
+    nextSeen.add(key);
+    return resolveLocalPhysicalPath(combined, paths, filesystem, hops + 1, nextSeen);
+  }
+  return current;
 }
 
 /** Lower-case extension check — `.\x\APP.EXE` refuses the same as
@@ -297,11 +572,16 @@ function expandTilde(path: string): string {
 function stripLineColumnSuffix(
   path: string,
   stat: (path: string) => MarkdownLinkStat,
+  paths: MarkdownLinkPaths,
+  filesystem: RequiredMarkdownLinkFilesystemMetadata,
 ): string | undefined {
-  const first = stripPositiveTrailingNumber(path);
-  if (first === undefined) return undefined;
-  if (stat(first) === "file") return first;
-  const second = stripPositiveTrailingNumber(first);
+  const firstRaw = stripPositiveTrailingNumber(path);
+  if (firstRaw === undefined) return undefined;
+  const first = resolveLocalPhysicalPath(firstRaw, paths, filesystem);
+  if (first !== undefined && stat(first) === "file") return first;
+  const secondRaw = stripPositiveTrailingNumber(firstRaw);
+  if (secondRaw === undefined) return undefined;
+  const second = resolveLocalPhysicalPath(secondRaw, paths, filesystem);
   if (second !== undefined && stat(second) === "file") return second;
   return undefined;
 }

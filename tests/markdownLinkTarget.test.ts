@@ -6,11 +6,16 @@
 // :line[:column] strip that only lands on an existing file.
 
 import { describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join as hostJoin, win32 } from "node:path";
 import {
+  parseWindowsNetUseMappings,
+  parseWindowsSubstMappings,
+  probeMarkdownLinkReparsePoint,
   resolveMarkdownLinkTarget,
+  type MarkdownLinkFilesystemMetadata,
+  type MarkdownLinkReparseProbe,
   type MarkdownLinkStat,
 } from "../src/main/markdownLinkTarget";
 
@@ -36,9 +41,25 @@ const resolve = (
   href: string,
   base: string | undefined,
   stat: (p: string) => MarkdownLinkStat,
-) => resolveMarkdownLinkTarget(href, base, stat, win32);
+  filesystem?: MarkdownLinkFilesystemMetadata,
+) => resolveMarkdownLinkTarget(href, base, stat, win32, filesystem);
 const abs = (rel: string) => win32.resolve(BASE, rel);
 const home = (...rest: string[]) => win32.resolve(homedir(), ...rest);
+
+function metadataWithLinks(
+  links: Record<string, string>,
+  driveInfo: NonNullable<MarkdownLinkFilesystemMetadata["driveInfo"]> = () => ({ kind: "local" }),
+): MarkdownLinkFilesystemMetadata {
+  const canon = (path: string) => path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  const byPath = new Map(Object.entries(links).map(([path, target]) => [canon(path), target]));
+  return {
+    driveInfo,
+    reparse: (path): MarkdownLinkReparseProbe => {
+      const target = byPath.get(canon(path));
+      return target === undefined ? { kind: "plain" } : { kind: "link", target };
+    },
+  };
+}
 
 describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
   it("opens an existing relative file against the chat directory", () => {
@@ -443,5 +464,139 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
     expect(resolve("   ", BASE, stat)).toEqual({
       kind: "missing",
     });
+  });
+
+  it("parses Windows drive-mapping command output without touching a drive", () => {
+    const net = parseWindowsNetUseMappings(
+      "New connections will be remembered.\r\n" +
+        "OK           Z:      \\\\nas\\share Microsoft Windows Network\r\n",
+    );
+    expect(net.get("Z")?.target).toBe("\\\\nas\\share");
+    expect(net.get("Z")?.remote).toBe(true);
+    const subst = parseWindowsSubstMappings(
+      "X:\\: => C:\\local\\seed\r\nY:\\: => \\\\nas\\share with space\r\n",
+    );
+    expect(subst.get("X")).toEqual({ target: "C:\\local\\seed", remote: false });
+    expect(subst.get("Y")?.remote).toBe(true);
+  });
+
+  it("refuses a network-backed mapped drive before stat or reparse inspection", () => {
+    const stat = vi.fn((_p: string): MarkdownLinkStat => "file");
+    const reparse = vi.fn((_p: string): MarkdownLinkReparseProbe => ({ kind: "plain" }));
+    const metadata: MarkdownLinkFilesystemMetadata = {
+      driveInfo: (drive) => drive.toUpperCase() === "Z" ? { kind: "remote" } : { kind: "local" },
+      reparse,
+    };
+    expect(resolve("Z:\\share\\report.pdf", undefined, stat, metadata)).toEqual({ kind: "missing" });
+    expect(stat).not.toHaveBeenCalled();
+    expect(reparse).not.toHaveBeenCalled();
+  });
+
+  it("refuses a drive substitution whose target is a UNC share before touching it", () => {
+    const stat = vi.fn((_p: string): MarkdownLinkStat => "file");
+    const reparse = vi.fn((_p: string): MarkdownLinkReparseProbe => ({ kind: "plain" }));
+    const metadata: MarkdownLinkFilesystemMetadata = {
+      driveInfo: (drive) => drive.toUpperCase() === "Y"
+        ? { kind: "mapped", target: "\\\\nas\\share" }
+        : { kind: "local" },
+      reparse,
+    };
+    expect(resolve("Y:\\docs\\report.pdf", undefined, stat, metadata)).toEqual({ kind: "missing" });
+    expect(stat).not.toHaveBeenCalled();
+    expect(reparse).not.toHaveBeenCalled();
+  });
+
+  it("preserves a drive substitution whose chain ends on a local fixed drive", () => {
+    const target = "C:\\local\\seed\\docs\\report.pdf";
+    const metadata = metadataWithLinks({}, (drive) => drive.toUpperCase() === "X"
+      ? { kind: "mapped", target: "C:\\local\\seed" }
+      : { kind: "local" });
+    expect(resolve("X:\\docs\\report.pdf", undefined, statWith([target]), metadata)).toEqual({
+      kind: "file",
+      path: target,
+    });
+  });
+
+  it("refuses a reparse chain whose final target is network-shaped before stat", () => {
+    const stat = vi.fn((_p: string): MarkdownLinkStat => "file");
+    const metadata = metadataWithLinks({
+      [abs("linked-report.pdf")]: "\\\\nas\\share\\report.pdf",
+    });
+    expect(resolve("linked-report.pdf", BASE, stat, metadata)).toEqual({ kind: "missing" });
+    expect(stat).not.toHaveBeenCalled();
+  });
+
+  it("opens the canonical local target of a chained reparse point", () => {
+    const second = "C:\\work\\elsewhere\\second.pdf";
+    const final = "C:\\work\\real\\report.pdf";
+    const metadata = metadataWithLinks({
+      [abs("first.pdf")]: second,
+      [second]: final,
+    });
+    expect(resolve("first.pdf", BASE, statWith([final]), metadata)).toEqual({
+      kind: "file",
+      path: final,
+    });
+  });
+
+  it("resolves a line suffix through the reparse target, not the link spelling", () => {
+    const target = "C:\\work\\real\\Foo.ts";
+    const metadata = metadataWithLinks({
+      [abs("Foo.ts")]: target,
+    });
+    expect(resolve("Foo.ts:12", BASE, statWith([target]), metadata)).toEqual({
+      kind: "file",
+      path: target,
+      openMode: "reveal",
+    });
+  });
+
+  it("fails closed when drive or reparse metadata is unknown", () => {
+    const stat = vi.fn((_p: string): MarkdownLinkStat => "file");
+    const unknownDrive = metadataWithLinks({}, () => ({ kind: "unknown" }));
+    expect(resolve("C:\\work\\proj\\a.txt", undefined, stat, unknownDrive)).toEqual({ kind: "missing" });
+    const unknownReparse: MarkdownLinkFilesystemMetadata = {
+      driveInfo: () => ({ kind: "local" }),
+      reparse: () => ({ kind: "unknown" }),
+    };
+    expect(resolve("C:\\work\\proj\\a.txt", undefined, stat, unknownReparse)).toEqual({ kind: "missing" });
+    expect(stat).not.toHaveBeenCalled();
+  });
+
+  it("refuses reparse loops instead of recursing or opening them", () => {
+    const stat = vi.fn((_p: string): MarkdownLinkStat => "file");
+    const a = abs("a.txt");
+    const b = abs("b.txt");
+    const metadata = metadataWithLinks({ [a]: b, [b]: a });
+    expect(resolve("a.txt", BASE, stat, metadata)).toEqual({ kind: "missing" });
+    expect(stat).not.toHaveBeenCalled();
+  });
+
+  it.runIf(process.platform === "win32")("uses real junction metadata without following the target first", () => {
+    const dir = mkdtempSync(hostJoin(tmpdir(), "tivano-link-junction-"));
+    try {
+      const targetDir = hostJoin(dir, "target");
+      const target = hostJoin(targetDir, "a.txt");
+      mkdirSync(targetDir);
+      writeFileSync(target, "synthetic");
+      symlinkSync(targetDir, hostJoin(dir, "junction"), "junction");
+      const stat = (p: string): MarkdownLinkStat => {
+        try {
+          return statSync(p).isDirectory() ? "dir" : "file";
+        } catch {
+          return "none";
+        }
+      };
+      const metadata: MarkdownLinkFilesystemMetadata = {
+        driveInfo: () => ({ kind: "local" }),
+        reparse: probeMarkdownLinkReparsePoint,
+      };
+      expect(resolve(hostJoin(dir, "junction", "a.txt"), undefined, stat, metadata)).toEqual({
+        kind: "file",
+        path: target,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
