@@ -245,13 +245,43 @@ describe("injected failures", () => {
 
     const s = new Store(root);
     try {
-      expect(() => s.open()).toThrow(/turn segments could not be preserved aside/i);
+      expect(() => s.open()).toThrow(
+        /corrupt store turn segments could not be preserved aside \(EACCES injected readdir\)/i,
+      );
       expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corruptHead);
       expect(readFileSync(join(turnsDir, `${tid}.json`), "utf8")).toBe(segPayload);
       expect(realFs.readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"))).toHaveLength(0);
       expect(existsSync(join(root, "store.lock"))).toBe(false);
     } finally {
       vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
+      s.close();
+    }
+  });
+
+  it("fails closed when the turns path is not a physical directory", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
+
+    const root = fresh();
+    const turnsPath = join(root, "turns");
+    const turnsBytes = "regular file, not a directory";
+    const corruptHead = "{ corrupt json";
+    writeFileSync(turnsPath, turnsBytes);
+    writeFileSync(join(root, "store.json"), corruptHead);
+
+    const s = new Store(root);
+    try {
+      expect(() => s.open()).toThrow(
+        /corrupt store turn segments could not be preserved aside \(turns path is not a physical directory/i,
+      );
+      expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corruptHead);
+      expect(readFileSync(turnsPath, "utf8")).toBe(turnsBytes);
+      expect(realFs.readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"))).toHaveLength(0);
+      expect(existsSync(join(root, "store.lock"))).toBe(false);
+    } finally {
       s.close();
     }
   });
@@ -264,9 +294,10 @@ describe("injected failures", () => {
     vi.mocked(readdirSync).mockImplementation(realFs.readdirSync);
 
     const root = fresh();
+    const s = new Store(root);
     const first = "88888888-8888-4888-8888-888888888888";
     const second = "99999999-9999-4999-8999-999999999999";
-    const turnsDir = join(root, "turns");
+    const turnsDir = join(s.root, "turns");
     mkdirSync(turnsDir, { recursive: true });
     const firstPayload = JSON.stringify({
       schemaVersion: 1,
@@ -298,13 +329,17 @@ describe("injected failures", () => {
       }
       return realFs.renameSync(from, to);
     });
-    vi.mocked(copyFileSync).mockImplementationOnce(() => {
-      throw new Error("EACCES injected copy");
+    let copyAttempts = 0;
+    vi.mocked(copyFileSync).mockImplementation((src, dest, mode) => {
+      copyAttempts++;
+      if (copyAttempts === 1) throw new Error("EACCES injected copy");
+      return realFs.copyFileSync(src, dest, mode);
     });
 
-    const s = new Store(root);
     try {
       expect(() => s.open()).toThrow(/turn segments could not be preserved aside/i);
+      expect(fallbackRenameAttempts).toBe(2);
+      expect(copyAttempts).toBe(1);
       expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corruptHead);
       expect(readFileSync(join(turnsDir, `${first}.json`), "utf8")).toBe(firstPayload);
       expect(readFileSync(join(turnsDir, `${second}.json`), "utf8")).toBe(secondPayload);
