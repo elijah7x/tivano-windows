@@ -44,6 +44,19 @@ function runGit(cwd, args) {
   });
 }
 
+function recordCloseResult(ledger, result, outcome = result.outcome) {
+  ledger.exited = result.exited;
+  ledger.outcome = outcome;
+  ledger.exitCode = result.exitCode;
+  ledger.signalCode = result.signalCode;
+  ledger.killed = result.killed;
+  ledger.cleanClose =
+    result.outcome === "resolved" &&
+    result.exited &&
+    result.exitCode === 0 &&
+    result.killed !== true;
+}
+
 // Build the real Windows job helper from this source tree and arrange it in
 // the synthetic packaged layout consumed by the explicit main-process test
 // hook. The app still performs the normal manifest/hash/containment/version
@@ -591,8 +604,7 @@ export async function runP253ChromeChecks({
   }
 
   const c1 = await boundedClose(s1.app, s1.proc);
-  s1.ledger.exited = c1.exited;
-  s1.ledger.outcome = c1.outcome;
+  recordCloseResult(s1.ledger, c1);
 
   // --- Session 2: populated +/- numbers from real git checkpoints ---
   if (!existsSync(join(dataRoot, "store.json"))) {
@@ -733,8 +745,7 @@ export async function runP253ChromeChecks({
   } finally {
     if (s2 && s2.proc && s2.proc.exitCode === null && s2.proc.signalCode === null) {
       const c2 = await boundedClose(s2.app, s2.proc);
-      s2.ledger.exited = c2.exited;
-      s2.ledger.outcome = c2.outcome;
+      recordCloseResult(s2.ledger, c2);
     }
     for (const dir of [
       repoDir,
@@ -797,7 +808,13 @@ export async function runP253ChromeStandalone() {
     } catch {
       proc = null;
     }
-    const ledger = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+    const ledger = {
+      label,
+      pid: proc?.pid ?? null,
+      exited: false,
+      outcome: "pending",
+      cleanClose: false,
+    };
     const attach = (page) => page.on("pageerror", (error) => pageErrors.push(String(error)));
     app.on("window", attach);
     for (const page of app.windows()) attach(page);
@@ -836,31 +853,43 @@ export async function runP253ChromeStandalone() {
     }
     if (proc.exitCode !== null || proc.signalCode !== null) {
       ledger.exited = true;
+      ledger.exitCode = proc.exitCode;
+      ledger.signalCode = proc.signalCode;
       if (ledger.outcome === "pending") ledger.outcome = "exited";
       continue;
     }
     if (!ledger.exited) {
       const result = await boundedClose(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
-      ledger.exited = result.exited;
-      ledger.outcome = `cleanup:${result.outcome}${result.killed ? "+killed" : ""}`;
+      recordCloseResult(
+        ledger,
+        result,
+        `cleanup:${result.outcome}${result.killed ? "+killed" : ""}`,
+      );
     }
     if (!ledger.exited) allExited = false;
   }
 
   const failed = results.filter((result) => !result.ok);
-  const success = failed.length === 0 && !runError && allExited && pageErrors.length === 0;
+  const allClosedCleanly = instances.every(({ ledger }) => ledger.cleanClose === true);
+  const success =
+    failed.length === 0 && !runError && allExited && allClosedCleanly && pageErrors.length === 0;
   writeFileSync(
     join(outDir, "p253-e2e-results.json"),
     JSON.stringify(
       {
         results,
         allExited,
+        allClosedCleanly,
         pageErrors,
         instances: instances.map(({ ledger }) => ({
           label: ledger.label,
           pid: ledger.pid,
           exited: ledger.exited,
           outcome: ledger.outcome,
+          exitCode: ledger.exitCode ?? null,
+          signalCode: ledger.signalCode ?? null,
+          killed: ledger.killed === true,
+          cleanClose: ledger.cleanClose === true,
         })),
         error: runError ? String(runError) : null,
         at: new Date().toISOString(),
