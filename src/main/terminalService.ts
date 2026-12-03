@@ -84,9 +84,28 @@ export class TerminalService {
     if (!s) throw new EngineError(`unknown terminal ${id}`);
     return s;
   }
+  private taskWorkspaceOwnerId(thread: ChatThread): string {
+    let cur = thread;
+    const visited = new Set<string>([cur.id]);
+    while (cur.parentThreadId) {
+      if (visited.has(cur.parentThreadId)) throw new EngineError("This task's parent is unavailable.");
+      visited.add(cur.parentThreadId);
+      const parent = this.deps.threads().find((t) => t.id === cur.parentThreadId);
+      if (!parent) throw new EngineError("This task's parent is unavailable.");
+      if (parent.projectId) throw new EngineError("WORKSPACE_NOT_CONFIGURED: thread has no project");
+      cur = parent;
+    }
+    return cur.id;
+  }
   private grant(s: Session): WorkspaceGrant {
     const t = this.deps.threads().find(t => t.id === s.info.threadId);
-    if (!t?.projectId) throw new EngineError("unbound");
+    if (!t) throw new EngineError("unbound");
+    if (!t.projectId) {
+      if (!this.deps.paths?.hasTaskWorkspaceRoot()) throw new EngineError("no-grant");
+      const g = { projectId: "", directory: s.info.cwd ?? "" };
+      this.deps.paths.verifyTaskWorkspace(g, this.taskWorkspaceOwnerId(t));
+      return g;
+    }
     const g = this.deps.paths?.lookup(t.projectId);
     if (!g) throw new EngineError("no-grant");
     this.deps.paths!.verify(g);
@@ -135,20 +154,35 @@ export class TerminalService {
     } else if (platform !== "darwin") {
       return { unavailable: "platform" };
     }
-    if (!thread.projectId) return { unavailable: "unbound" };
-    const grant = this.deps.paths?.lookup(thread.projectId);
-    if (!grant) return { unavailable: "no-grant" };
-    try { this.deps.paths!.verify(grant); } catch (e) { return { unavailable: reason(e) }; }
-    // F11/F12: a worktree-bound thread's terminals run inside the bound
-    // worktree — a dead or moved binding refuses honestly; there is NO
-    // silent fallback to the project directory.
-    let cwd = grant.directory;
-    if (thread.worktreeDir !== undefined) {
+    let cwd: string;
+    if (!thread.projectId) {
+      // A standalone Just chat terminal is execution, so this is the point
+      // where its app-owned task workspace may be created. Explicitly routed
+      // Hydra checkouts stay outside this slice rather than being silently
+      // redirected into scratch space.
+      if (thread.worktreeDir !== undefined || thread.hydraHead?.targetCheckout !== undefined)
+        return { unavailable: "unbound" };
+      if (!this.deps.paths?.hasTaskWorkspaceRoot()) return { unavailable: "unbound" };
       try {
-        this.deps.paths!.verifyExec({ projectId: thread.projectId, directory: thread.worktreeDir });
-        cwd = thread.worktreeDir;
+        cwd = this.deps.paths.ensureTaskWorkspace(this.taskWorkspaceOwnerId(thread)).directory;
       } catch (e) {
         return { unavailable: reason(e) };
+      }
+    } else {
+      const grant = this.deps.paths?.lookup(thread.projectId);
+      if (!grant) return { unavailable: "no-grant" };
+      try { this.deps.paths!.verify(grant); } catch (e) { return { unavailable: reason(e) }; }
+      // F11/F12: a worktree-bound thread's terminals run inside the bound
+      // worktree — a dead or moved binding refuses honestly; there is NO
+      // silent fallback to the project directory.
+      cwd = grant.directory;
+      if (thread.worktreeDir !== undefined) {
+        try {
+          this.deps.paths!.verifyExec({ projectId: thread.projectId, directory: thread.worktreeDir });
+          cwd = thread.worktreeDir;
+        } catch (e) {
+          return { unavailable: reason(e) };
+        }
       }
     }
     const active = [...this.sessions.values()].filter(s => this.owned(s));

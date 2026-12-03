@@ -3748,7 +3748,8 @@ export class Engine {
    * binding is recorded and still live, else its project's bound
    * directory. A dead worktree honestly reports null (never silently
    * falls back to a different directory — the frozen standalone-task
-   * rule); a thread without a project has no execution directory yet.
+   * rule). A standalone Just chat resolves only its live owner task
+   * workspace here; execution is what creates that workspace.
    */
   threadDirectory(threadId: string): string | null {
     const thread = this.mustThread(threadId);
@@ -3759,7 +3760,14 @@ export class Engine {
     const routed = thread.hydraHead?.targetCheckout;
     if (routed !== undefined)
       return this.paths?.dirLive(routed) ? routed : null;
-    if (!thread.projectId) return null;
+    if (!thread.projectId) {
+      if (!this.paths?.hasTaskWorkspaceRoot()) return null;
+      try {
+        return this.paths.taskWorkspaceIfExists(this.taskWorkspaceOwnerId(thread));
+      } catch {
+        return null;
+      }
+    }
     const project = this.store.state.projects.find((p) => p.id === thread.projectId);
     if (!project?.directory) return null;
     return this.directoryStatusFor(project) === "available" ? project.directory : null;
