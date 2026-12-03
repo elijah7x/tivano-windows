@@ -1,10 +1,11 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-50 E2E checks: first-launch WelcomeView (Work in a project / Just chat,
 // expandable ready-provider strip, Manage -> Settings Models & Providers,
 // Start a chat creating a standalone thread, unconfigured Codex gating Start
 // a chat + showing Install a coding agent first, project creation -> NoThreadView,
-// and zh-Hans localization).
+// Codex task-workspace execution from both standalone entry points, and zh-Hans
+// localization).
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -242,6 +243,50 @@ export async function runWelcomeChecks({
       },
     );
     await page3.screenshot({ path: join(outDir, "67-welcome-codex-just-chat.png") });
+
+    // The other standalone entry point named by the audit follow-up:
+    // NoThreadView's New thread button must reach the same task-workspace path.
+    await page3.evaluate(() => window.tivano.invoke("threads:select", { id: null }));
+    await page3.waitForSelector('[data-testid="no-thread-view"]', { timeout: 8000 });
+    verify(
+      "WEL-13 NoThreadView appears after deselecting the standalone Codex thread",
+      await page3.locator('[data-testid="no-thread-new-btn"]').isEnabled(),
+    );
+    await page3.locator('[data-testid="no-thread-new-btn"]').click();
+    const noThreadState = await waitSnap(
+      page3,
+      (s) =>
+        s.threads.length === 2 &&
+        typeof s.selectedThreadId === "string" &&
+        s.selectedThreadId !== codexThreadId,
+    );
+    const noThreadId = noThreadState.selectedThreadId;
+    await page3.waitForSelector(".composer textarea", { timeout: 8000 });
+    await page3.locator(".composer textarea").fill("just chat from no-thread view");
+    await page3.keyboard.press("Enter");
+    const noThreadDone = await waitSnap(
+      page3,
+      (s) => {
+        const t = s.threads.find((x) => x.id === noThreadId);
+        return t?.turn?.status === "done";
+      },
+      20000,
+    );
+    const doneNoThread = noThreadDone.threads.find((x) => x.id === noThreadId);
+    const noThreadAsst = doneNoThread?.messages?.filter((m) => m.role === "assistant").at(-1);
+    const noThreadWsDir = join(s3.freshDataRoot, "task-workspaces", noThreadId);
+    verify(
+      "WEL-14 NoThreadView New thread completes a Codex turn in its task-workspace",
+      doneNoThread?.projectId === null &&
+        /fixture response/.test(noThreadAsst?.content ?? "") &&
+        existsSync(noThreadWsDir),
+      {
+        projectId: doneNoThread?.projectId,
+        assistant: noThreadAsst?.content?.slice(0, 80),
+        taskWsDirExists: existsSync(noThreadWsDir),
+      },
+    );
+    await page3.screenshot({ path: join(outDir, "68-no-thread-codex-just-chat.png") });
 
     const c3 = await boundedClose(s3.app, s3.proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
     s3.ledger.exited = c3.exited;
