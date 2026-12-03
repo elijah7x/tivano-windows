@@ -339,7 +339,7 @@ describe("P2-53 window chrome simplification", () => {
     expect(html).not.toContain("composer-changes-anchor");
   });
 
-  it("renders all 8 consolidated Settings pages with no search field", () => {
+  it("renders all 8 consolidated Settings pages with no page-search field outside list filters", () => {
     const { settings, snapshot, thread, info } = mockEnv("en");
     expect(SETTINGS_PAGES.map((p) => p.id)).toEqual([
       "appearance",
@@ -417,6 +417,9 @@ describe("P2-53 window chrome simplification", () => {
       }),
     );
     expect(storageHtml).toContain("Archive");
+    expect(storageHtml).toContain("archive-search");
+    expect(storageHtml).not.toContain("settings-search");
+    expect(storageHtml.toLowerCase()).not.toContain("search settings");
 
     const aboutHtml = renderInLang(
       "en",
@@ -469,6 +472,12 @@ describe("P2-53 window chrome simplification", () => {
       );
       expect(pageHtml).toContain(`data-page="${pageId}"`);
       expect(pageHtml).toContain(expectedText);
+      expect(pageHtml).not.toContain("settings-search");
+      if (pageId === "models") {
+        expect(pageHtml).toContain("ml-search");
+      } else {
+        expect(pageHtml).not.toContain('type="search"');
+      }
     }
 
     const paletteHtml = renderInLang(
