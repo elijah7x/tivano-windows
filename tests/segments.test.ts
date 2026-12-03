@@ -249,6 +249,45 @@ describe("segmented turn storage (F30)", () => {
     expect(existsSync(result.recoveredFrom!)).toBe(true);
   });
 
+  it("missing-head recovery preserves orphan segments across flushes and restarts", () => {
+    const root = freshRoot();
+    const tid = randomUUID();
+    const turnsDir = join(root, "turns");
+    mkdirSync(turnsDir, { recursive: true });
+    const segPayload = JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      threadId: tid,
+      messages: [msg("u1", "user", "orphaned but important")],
+      turn: null,
+    });
+    writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
+
+    const { store: s1, result: r1 } = openStore(root);
+    expect(r1.data.threads).toEqual([]);
+    expect(r1.recoveredFrom).toBeTruthy();
+    expect(existsSync(r1.recoveredFrom!)).toBe(true);
+    const backupDirs = readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"));
+    expect(backupDirs).toHaveLength(1);
+    expect(readFileSync(join(root, backupDirs[0]!, `${tid}.json`), "utf8")).toBe(segPayload);
+
+    const newTid = randomUUID();
+    s1.update((d) => {
+      d.threads.push(baseThread(newTid, [msg("n1", "user", "fresh")]) as never);
+    });
+    s1.flushNow();
+    s1.close();
+    expect(existsSync(join(root, "turns", `${tid}.json`))).toBe(false);
+    expect(existsSync(join(root, "turns", `${newTid}.json`))).toBe(true);
+
+    const { store: s2, result: r2 } = openStore(root);
+    expect(r2.recoveredFrom).toBeUndefined();
+    expect(r2.data.threads.map((t) => t.id)).toEqual([newTid]);
+    s2.flushNow();
+    s2.close();
+
+    expect(readFileSync(join(root, backupDirs[0]!, `${tid}.json`), "utf8")).toBe(segPayload);
+  });
+
   it("corrupt-head recovery preserves existing turn segments across flushes and restarts", () => {
     const root = freshRoot();
     const tid = randomUUID();

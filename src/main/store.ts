@@ -40,11 +40,16 @@ export const TURNS_DIRNAME = "turns";
 
 export interface StoreLoadResult {
   data: StoreFile;
-  /** Present when a corrupt/incompatible file was preserved aside. */
+  /** Present when corrupt store data or orphaned turn segments were preserved aside. */
   recoveredFrom?: string;
   /** F30: honest segment hydration report — a missing/corrupt turn file
    *  never silently rewrites itself. */
   segments?: { missing: string[]; skipped: string[]; migrated: boolean };
+}
+
+interface SegmentPreservation {
+  evidencePath?: string;
+  rollback: () => void;
 }
 
 export function emptyStore(): StoreFile {
@@ -364,9 +369,28 @@ export class Store {
         throw new Error(`refusing to read store through a link: ${this.file}`);
       if (!existsSync(this.file)) {
         this.existedOnOpen = false;
+        // A crash or failed recovery can leave live turn segments without a
+        // head. Preserve them before the first empty flush, whose orphan
+        // sweep would otherwise delete every sweep-eligible segment silently.
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+        let preservation: SegmentPreservation;
+        try {
+          preservation = this.preserveSegmentsAside(stamp);
+        } catch (segBackupErr) {
+          this.lock.release();
+          this.closed = true;
+          throw new Error(
+            `store head is missing and turn segments could not be preserved aside (${(segBackupErr as Error).message}); ` +
+              `refusing to start clean and lose conversation history`,
+          );
+        }
+        if (preservation.evidencePath) this.recoveredFrom = preservation.evidencePath;
         this.data = emptyStore();
         this.opened = true;
-        return { data: this.data };
+        return {
+          data: this.data,
+          ...(preservation.evidencePath ? { recoveredFrom: preservation.evidencePath } : {}),
+        };
       }
       const parsed: unknown = JSON.parse(readFileSync(this.file, "utf8"));
       const head = validateStoreHead(parsed);
@@ -439,31 +463,35 @@ export class Store {
       if (err instanceof CorruptStoreError || err instanceof SyntaxError) {
         const stamp = new Date().toISOString().replace(/[:.]/g, "-");
         const backup = join(this.root, `store.corrupt-${stamp}.json`);
+        // Preserve turn segments before moving the corrupt head aside. If the
+        // head rename then fails or the process dies mid-recovery, the head
+        // and its segments still belong together; a later missing-head open
+        // must never be able to sweep them silently.
+        let preservation: SegmentPreservation;
         try {
-          renameSync(this.file, backup);
-        } catch (backupErr) {
-          this.lock.release();
-          this.closed = true;
-          throw new Error(
-            `corrupt store could not be preserved aside (${(backupErr as Error).message}); ` +
-              `refusing to start clean and lose the evidence`,
-          );
-        }
-        try {
-          this.preserveSegmentsOnCorruptHead(stamp);
+          preservation = this.preserveSegmentsAside(stamp);
         } catch (segBackupErr) {
-          // Restore the corrupt head file if segment preservation fails so we
-          // fail closed with original evidence intact and never wipe turns/.
-          try {
-            renameSync(backup, this.file);
-          } catch {
-            /* best effort; backup stays on disk */
-          }
           this.lock.release();
           this.closed = true;
           throw new Error(
             `corrupt store turn segments could not be preserved aside (${(segBackupErr as Error).message}); ` +
               `refusing to start clean and lose conversation history`,
+          );
+        }
+        try {
+          renameSync(this.file, backup);
+        } catch (backupErr) {
+          let rollbackNote = "";
+          try {
+            preservation.rollback();
+          } catch (rollbackErr) {
+            rollbackNote = `; turn segments could not be restored (${(rollbackErr as Error).message})`;
+          }
+          this.lock.release();
+          this.closed = true;
+          throw new Error(
+            `corrupt store could not be preserved aside (${(backupErr as Error).message}); ` +
+              `refusing to start clean and lose the evidence${rollbackNote}`,
           );
         }
         this.recoveredFrom = backup;
@@ -479,51 +507,85 @@ export class Store {
   }
 
   /**
-   * Preserve existing turn segments when a corrupt or unreadable store head
-   * is moved aside so a subsequent atomicWrite() orphan sweep against the
-   * empty recovered head never deletes conversation history. Throws if any
-   * live segment cannot be durably backed up so open() fails closed.
+   * Preserve sweep-eligible turn segments before recovery starts clean, so a
+   * subsequent atomicWrite() orphan sweep against an empty head never deletes
+   * conversation history. The fast path moves turns/ aside as one directory;
+   * the rollback closure restores every moved segment when corrupt-head
+   * recovery cannot move the head afterward. Throws if any live segment
+   * cannot be durably backed up so open() fails closed.
    */
-  private preserveSegmentsOnCorruptHead(stamp: string): void {
+  private preserveSegmentsAside(stamp: string): SegmentPreservation {
+    const noopRollback = () => {};
     const turnsDir = join(this.root, TURNS_DIRNAME);
-    if (!existsSync(turnsDir)) return;
+    if (!existsSync(turnsDir)) return { rollback: noopRollback };
     const stat = lstatSync(turnsDir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new Error(`turns path is not a physical directory: ${turnsDir}`);
     }
     const entries = readdirSync(turnsDir);
-    if (entries.length === 0) return;
+    const sweepEligibleEntries = entries.filter((f) => f.endsWith(".json") && !f.includes(".corrupt-"));
+    if (sweepEligibleEntries.length === 0) return { rollback: noopRollback };
     let turnsBackup = join(this.root, `${TURNS_DIRNAME}.corrupt-${stamp}`);
     if (existsSync(turnsBackup)) {
       turnsBackup = join(this.root, `${TURNS_DIRNAME}.corrupt-${stamp}-${randomUUID().slice(0, 8)}`);
     }
     try {
       renameSync(turnsDir, turnsBackup);
-      return;
+      return {
+        evidencePath: turnsBackup,
+        rollback: () => {
+          renameSync(turnsBackup, turnsDir);
+        },
+      };
     } catch {
-      // Directory rename failed (e.g., an open handle on Windows); quarantine
-      // individual segment files in place or copy stubborn files into a
-      // durable turns.corrupt-* backup directory.
+      // Directory rename failed (e.g., an open handle on Windows); move or
+      // copy each sweep-eligible segment into a durable turns.corrupt-*
+      // backup directory instead. Copied stubborn files keep their original
+      // in place, but the preserved bytes are already outside the sweep.
     }
-    let backupDirCreated = false;
-    for (const f of entries) {
-      if (!f.endsWith(".json") || f.includes(".corrupt-")) continue;
-      const src = join(turnsDir, f);
-      const id = f.slice(0, -".json".length);
-      let dest = join(turnsDir, `${id}.corrupt-${stamp}.json`);
-      if (existsSync(dest)) {
-        dest = join(turnsDir, `${id}.corrupt-${stamp}-${randomUUID().slice(0, 8)}.json`);
-      }
-      try {
-        renameSync(src, dest);
-      } catch {
-        if (!backupDirCreated) {
-          mkdirSync(turnsBackup, { recursive: true, mode: 0o700 });
-          backupDirCreated = true;
+
+    mkdirSync(turnsBackup, { recursive: true, mode: 0o700 });
+    const rollbackOps: Array<() => void> = [];
+    try {
+      for (const f of sweepEligibleEntries) {
+        const src = join(turnsDir, f);
+        const dest = join(turnsBackup, f);
+        try {
+          renameSync(src, dest);
+          const original = src;
+          const preserved = dest;
+          rollbackOps.unshift(() => {
+            renameSync(preserved, original);
+          });
+        } catch {
+          copyFileSync(src, dest);
         }
-        copyFileSync(src, join(turnsBackup, f));
       }
+    } catch (err) {
+      for (const rollback of rollbackOps) {
+        try {
+          rollback();
+        } catch {
+          /* preserve the original failure; any unmoved backup evidence stays on disk */
+        }
+      }
+      throw err;
     }
+
+    return {
+      evidencePath: turnsBackup,
+      rollback: () => {
+        const failures: string[] = [];
+        for (const rollback of rollbackOps) {
+          try {
+            rollback();
+          } catch (err) {
+            failures.push((err as Error).message);
+          }
+        }
+        if (failures.length) throw new Error(failures.join("; "));
+      },
+    };
   }
 
   get state(): StoreFile {

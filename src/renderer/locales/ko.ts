@@ -406,7 +406,7 @@ export const ko: Record<string, string> = {
   "Baseline": "기준선",
   "Data directory": "데이터 디렉터리",
   "Recovered store": "복구된 저장소",
-  "A previous store file was unreadable and was preserved aside.": "이전 저장소 파일을 읽을 수 없어 별도로 보관했습니다.",
+  "Previous store data was preserved aside.": "이전 저장소 데이터를 별도로 보관했습니다.",
   "Close": "닫기",
   "Create": "생성",
   "Type a message": "메시지 입력",

@@ -48,8 +48,8 @@ describe("injected failures", () => {
     const corrupt = "{ not json !!!";
     writeFileSync(join(root, "store.json"), corrupt);
 
-    // The corrupt-file preservation rename is the FIRST renameSync the
-    // store performs — inject the failure there only.
+    // With no turns/ directory present, the corrupt-file preservation rename
+    // is the FIRST renameSync the store performs — inject the failure there only.
     vi.mocked(renameSync).mockImplementationOnce(() => {
       throw new Error("EPERM injected");
     });
@@ -62,6 +62,97 @@ describe("injected failures", () => {
     s.close();
     expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corrupt);
     expect(existsSync(join(root, "store.lock"))).toBe(false);
+  });
+
+  it("restores preserved segments when the corrupt-head rename then fails", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+
+    const root = fresh();
+    const tid = "33333333-3333-4333-8333-333333333333";
+    const turnsDir = join(root, "turns");
+    mkdirSync(turnsDir, { recursive: true });
+    const segPayload = JSON.stringify({
+      schemaVersion: 1,
+      threadId: tid,
+      messages: [{ id: "m1", role: "user", content: "restore me", status: "done", ts: 1 }],
+      turn: null,
+    });
+    const corrupt = "{ not json !!!";
+    writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
+    writeFileSync(join(root, "store.json"), corrupt);
+
+    // 1st renameSync: turns -> turns.corrupt-* (succeeds)
+    // 2nd renameSync: store.json -> store.corrupt-*.json (fails)
+    // 3rd renameSync: rollback turns.corrupt-* -> turns (succeeds)
+    let renameCalls = 0;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      renameCalls++;
+      if (renameCalls === 2) {
+        throw new Error("EPERM injected head rename");
+      }
+      return realFs.renameSync(from, to);
+    });
+
+    const s = new Store(root);
+    try {
+      expect(() => s.open()).toThrow(/preserved aside|refusing/i);
+      expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corrupt);
+      expect(readFileSync(join(turnsDir, `${tid}.json`), "utf8")).toBe(segPayload);
+      expect(readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"))).toHaveLength(0);
+      expect(existsSync(join(root, "store.lock"))).toBe(false);
+    } finally {
+      vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+      s.close();
+    }
+  });
+
+  it("restores backup-staged segments when the corrupt-head rename fails", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+
+    const root = fresh();
+    const tid = "44444444-4444-4444-8444-444444444444";
+    const turnsDir = join(root, "turns");
+    mkdirSync(turnsDir, { recursive: true });
+    const segPayload = JSON.stringify({
+      schemaVersion: 1,
+      threadId: tid,
+      messages: [{ id: "m1", role: "user", content: "restore fallback", status: "done", ts: 1 }],
+      turn: null,
+    });
+    const corrupt = "{ not json !!!";
+    writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
+    writeFileSync(join(root, "store.json"), corrupt);
+
+    // 1st renameSync: turns -> turns.corrupt-* (fails)
+    // 2nd renameSync: turns/<tid>.json -> backup staging (succeeds)
+    // 3rd renameSync: store.json -> store.corrupt-*.json (fails)
+    // 4th renameSync: rollback backup staging -> original segment (succeeds)
+    let renameCalls = 0;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      renameCalls++;
+      if (renameCalls === 1 || renameCalls === 3) {
+        throw new Error(renameCalls === 1 ? "EBUSY injected directory move" : "EPERM injected head rename");
+      }
+      return realFs.renameSync(from, to);
+    });
+
+    const s = new Store(root);
+    try {
+      expect(() => s.open()).toThrow(/preserved aside|refusing/i);
+      expect(readFileSync(join(root, "store.json"), "utf8")).toBe(corrupt);
+      expect(readFileSync(join(turnsDir, `${tid}.json`), "utf8")).toBe(segPayload);
+      expect(readdirSync(turnsDir)).toEqual([`${tid}.json`]);
+      expect(existsSync(join(root, "store.lock"))).toBe(false);
+    } finally {
+      vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+      s.close();
+    }
   });
 
   it("a failed flush keeps the lock and the original file", () => {
@@ -219,13 +310,13 @@ describe("injected failures", () => {
     writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
     writeFileSync(join(root, "store.json"), "{ corrupt json");
 
-    // 1st renameSync: store.json -> store.corrupt-*.json (succeeds)
-    // 2nd renameSync: turns -> turns.corrupt-* (fails)
-    // 3rd renameSync: turns/<tid>.json -> turns/<tid>.corrupt-*.json (fails)
+    // 1st renameSync: turns -> turns.corrupt-* (fails)
+    // 2nd renameSync: turns/<tid>.json -> turns.corrupt-*/<tid>.json (fails)
+    // copyFileSync then preserves the stubborn bytes and the head rename succeeds.
     let renameCalls = 0;
     vi.mocked(renameSync).mockImplementation((from, to) => {
       renameCalls++;
-      if (renameCalls === 2 || renameCalls === 3) {
+      if (renameCalls === 1 || renameCalls === 2) {
         throw new Error("EBUSY injected");
       }
       return realFs.renameSync(from, to);
@@ -250,7 +341,57 @@ describe("injected failures", () => {
     expect(readFileSync(join(root, backupDirs[0]!, `${tid}.json`), "utf8")).toBe(segPayload);
   });
 
-  it("fails closed and restores store.json if segment backup also fails", async () => {
+  it("missing-head fallback copies stubborn orphan segments before the first flush", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
+    vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+
+    const root = fresh();
+    const tid = "55555555-5555-4555-8555-555555555555";
+    const turnsDir = join(root, "turns");
+    mkdirSync(turnsDir, { recursive: true });
+    const segPayload = JSON.stringify({
+      schemaVersion: 1,
+      threadId: tid,
+      messages: [{ id: "m1", role: "user", content: "orphan fallback", status: "done", ts: 1 }],
+      turn: null,
+    });
+    writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
+
+    // 1st renameSync: turns -> turns.corrupt-* (fails)
+    // 2nd renameSync: turns/<tid>.json -> turns.corrupt-*/<tid>.json (fails)
+    // copyFileSync still preserves the bytes before the first empty-head flush.
+    let renameCalls = 0;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      renameCalls++;
+      if (renameCalls === 1 || renameCalls === 2) {
+        throw new Error("EBUSY injected");
+      }
+      return realFs.renameSync(from, to);
+    });
+
+    const s1 = new Store(root);
+    const r1 = s1.open();
+    expect(r1.recoveredFrom).toBeTruthy();
+    vi.mocked(renameSync).mockImplementation(realFs.renameSync);
+    s1.flushNow();
+    s1.close();
+
+    const backupDirs = readdirSync(root).filter((f) => f.startsWith("turns.corrupt-"));
+    expect(backupDirs).toHaveLength(1);
+    expect(r1.recoveredFrom).toBe(join(root, backupDirs[0]!));
+    expect(readFileSync(join(root, backupDirs[0]!, `${tid}.json`), "utf8")).toBe(segPayload);
+    expect(existsSync(join(turnsDir, `${tid}.json`))).toBe(false);
+
+    const s2 = new Store(root);
+    s2.open();
+    s2.flushNow();
+    s2.close();
+    expect(readFileSync(join(root, backupDirs[0]!, `${tid}.json`), "utf8")).toBe(segPayload);
+  });
+
+  it("fails closed before touching store.json if segment backup also fails", async () => {
     const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
     vi.mocked(copyFileSync).mockImplementation(realFs.copyFileSync);
     vi.mocked(writeFileSync).mockImplementation(realFs.writeFileSync);
@@ -270,10 +411,13 @@ describe("injected failures", () => {
     writeFileSync(join(turnsDir, `${tid}.json`), segPayload);
     writeFileSync(join(root, "store.json"), corruptHead);
 
+    // Both the whole-directory move and the per-file backup move fail before
+    // the head is touched; the injected copy failure then proves open() fails
+    // closed with the original head and segment still paired.
     let renameCalls = 0;
     vi.mocked(renameSync).mockImplementation((from, to) => {
       renameCalls++;
-      if (renameCalls === 2 || renameCalls === 3) {
+      if (renameCalls === 1 || renameCalls === 2) {
         throw new Error("EBUSY injected");
       }
       return realFs.renameSync(from, to);
