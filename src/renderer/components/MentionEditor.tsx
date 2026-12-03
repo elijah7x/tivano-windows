@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef } from "react";
 import {
   disambiguateMentionLabels,
   type FileMentionLabel,
+  type MentionOccurrence,
   type MentionSegment,
 } from "../../shared/fileMention";
 import { useT } from "../locale";
@@ -38,29 +39,55 @@ function nodeContains(ancestor: Node, node: Node): boolean {
 }
 
 /** Serialize an editor element's DOM back into plain model text where every
- *  mention chip becomes `@<path>`. */
-export function serializeMentionDom(root: Node): string {
-  let out = "";
-  const children = root.childNodes;
-  for (let i = 0; i < children.length; i += 1) {
-    const child = children.item(i)!;
-    if (child.nodeType === TEXT_NODE) {
-      out += child.nodeValue ?? "";
-    } else if (isMentionChipEl(child)) {
-      out += `@${mentionPathOf(child)!}`;
-    } else if (child.nodeType === ELEMENT_NODE) {
-      const tag = (child as HTMLElement).tagName;
-      if (tag === "BR") {
-        out += "\n";
-      } else if (tag === "DIV" || tag === "P") {
-        if (i > 0 && !out.endsWith("\n")) out += "\n";
-        out += serializeMentionDom(child);
-      } else {
-        out += serializeMentionDom(child);
+ *  mention chip becomes `@<path>`, also returning the live positions of the
+ *  chip elements that survived the browser edit. */
+export function serializeMentionDomWithOccurrences(root: Node): {
+  text: string;
+  occurrences: MentionOccurrence[];
+} {
+  const serializeNode = (node: Node): { text: string; occurrences: MentionOccurrence[] } => {
+    let out = "";
+    const occurrences: MentionOccurrence[] = [];
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children.item(i)!;
+      if (child.nodeType === TEXT_NODE) {
+        out += child.nodeValue ?? "";
+      } else if (isMentionChipEl(child)) {
+        const path = mentionPathOf(child)!;
+        const start = out.length;
+        out += `@${path}`;
+        occurrences.push({ path, start, end: out.length });
+      } else if (child.nodeType === ELEMENT_NODE) {
+        const tag = (child as HTMLElement).tagName;
+        if (tag === "BR") {
+          out += "\n";
+        } else {
+          if (tag === "DIV" || tag === "P") {
+            if (i > 0 && !out.endsWith("\n")) out += "\n";
+          }
+          const nested = serializeNode(child);
+          const offset = out.length;
+          out += nested.text;
+          for (const occ of nested.occurrences) {
+            occurrences.push({
+              path: occ.path,
+              start: occ.start + offset,
+              end: occ.end + offset,
+            });
+          }
+        }
       }
     }
-  }
-  return out;
+    return { text: out, occurrences };
+  };
+  return serializeNode(root);
+}
+
+/** Serialize an editor element's DOM back into plain model text where every
+ *  mention chip becomes `@<path>`. */
+export function serializeMentionDom(root: Node): string {
+  return serializeMentionDomWithOccurrences(root).text;
 }
 
 /** Measure the model-text length of a single node inside the editor. */
@@ -275,7 +302,11 @@ export interface MentionEditorProps {
   readOnly: boolean;
   ariaLabel: string;
   placeholder: string;
-  onTextChange: (nextText: string, nextCaret: number) => void;
+  onTextChange: (
+    nextText: string,
+    nextCaret: number,
+    nextOccurrences?: MentionOccurrence[],
+  ) => void;
   onSelectionChange: (start: number, end: number) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>, selStart: number, selEnd: number) => void;
   onPaste: (e: React.ClipboardEvent<HTMLDivElement>, selStart: number, selEnd: number) => void;
@@ -379,17 +410,25 @@ export function MentionEditor(props: MentionEditorProps): React.JSX.Element {
         composingRef.current = false;
         const el = props.editorRef.current;
         if (!el) return;
-        const nextText = serializeMentionDom(el);
+        const serialized = serializeMentionDomWithOccurrences(el);
         const sel = getMentionModelSelection(el);
-        props.onTextChange(nextText, sel ? sel.end : nextText.length);
+        props.onTextChange(
+          serialized.text,
+          sel ? sel.end : serialized.text.length,
+          serialized.occurrences,
+        );
       }}
       onInput={() => {
         if (composingRef.current) return;
         const el = props.editorRef.current;
         if (!el) return;
-        const nextText = serializeMentionDom(el);
+        const serialized = serializeMentionDomWithOccurrences(el);
         const sel = getMentionModelSelection(el);
-        props.onTextChange(nextText, sel ? sel.end : nextText.length);
+        props.onTextChange(
+          serialized.text,
+          sel ? sel.end : serialized.text.length,
+          serialized.occurrences,
+        );
       }}
       onKeyUp={() => {
         const sel = readSelection();

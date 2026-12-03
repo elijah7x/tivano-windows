@@ -734,34 +734,106 @@ export interface MentionOccurrence {
   end: number;
 }
 
-/** Move occurrence boundaries across one ordinary text edit. Occurrences
+/** Move occurrence boundaries across one exactly known replacement. Occurrences
  *  intersected by the edited span are dropped; insertions exactly at either
  *  edge stay outside the atomic chip. */
+export function shiftMentionOccurrencesAcrossEdit(
+  occurrences: readonly MentionOccurrence[],
+  editStart: number,
+  editEnd: number,
+  insertedLength: number,
+): MentionOccurrence[] {
+  const delta = insertedLength - (editEnd - editStart);
+  const out: MentionOccurrence[] = [];
+  for (const occ of occurrences) {
+    if (occ.end <= editStart) out.push({ ...occ });
+    else if (occ.start >= editEnd) {
+      out.push({ ...occ, start: occ.start + delta, end: occ.end + delta });
+    }
+  }
+  return out;
+}
+
+/** Move occurrence boundaries across one ordinary text edit. Repeated text
+ *  around a chip can make the edited span ambiguous (typing `@` immediately
+ *  before a chip is the sharp case), so pure insertions and deletions choose
+ *  the equivalent span that preserves the most atomic occurrences, using the
+ *  post-edit caret when available. */
 export function shiftMentionOccurrences(
   occurrences: readonly MentionOccurrence[],
   oldText: string,
   newText: string,
+  newCaret?: number,
 ): MentionOccurrence[] {
   if (occurrences.length === 0 || oldText === newText) return [...occurrences];
   let prefix = 0;
   const maxPrefix = Math.min(oldText.length, newText.length);
   while (prefix < maxPrefix && oldText[prefix] === newText[prefix]) prefix += 1;
   let suffix = 0;
+  const maxSuffix = Math.min(oldText.length, newText.length);
   while (
-    suffix < oldText.length - prefix &&
-    suffix < newText.length - prefix &&
+    suffix < maxSuffix &&
     oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
   ) {
     suffix += 1;
   }
-  const oldEnd = oldText.length - suffix;
   const delta = newText.length - oldText.length;
-  const out: MentionOccurrence[] = [];
-  for (const occ of occurrences) {
-    if (occ.end <= prefix) out.push({ ...occ });
-    else if (occ.start >= oldEnd) out.push({ ...occ, start: occ.start + delta, end: occ.end + delta });
+
+  if (delta !== 0) {
+    const insertedLength = delta > 0 ? delta : 0;
+    const removedLength = delta > 0 ? 0 : -delta;
+    const baseLength = delta > 0 ? oldText.length : newText.length;
+    const lower = Math.max(0, baseLength - suffix);
+    const upper = Math.min(prefix, baseLength);
+    if (lower <= upper) {
+      let best: MentionOccurrence[] | null = null;
+      let bestDropped = Number.MAX_SAFE_INTEGER;
+      let bestCaretDistance = Number.MAX_SAFE_INTEGER;
+      let bestPos = -1;
+      for (let pos = lower; pos <= upper; pos += 1) {
+        const shifted = shiftMentionOccurrencesAcrossEdit(
+          occurrences,
+          pos,
+          pos + removedLength,
+          insertedLength,
+        );
+        const dropped = occurrences.length - shifted.length;
+        const expectedCaret = delta > 0 ? pos + insertedLength : pos;
+        const caretDistance =
+          typeof newCaret === "number" && Number.isFinite(newCaret)
+            ? Math.abs(expectedCaret - newCaret)
+            : 0;
+        if (
+          dropped < bestDropped ||
+          (dropped === bestDropped && caretDistance < bestCaretDistance) ||
+          (dropped === bestDropped && caretDistance === bestCaretDistance && pos > bestPos)
+        ) {
+          best = shifted;
+          bestDropped = dropped;
+          bestCaretDistance = caretDistance;
+          bestPos = pos;
+        }
+      }
+      if (best !== null) return best;
+    }
   }
-  return out;
+
+  let greedySuffix = 0;
+  while (
+    greedySuffix < oldText.length - prefix &&
+    greedySuffix < newText.length - prefix &&
+    oldText[oldText.length - 1 - greedySuffix] === newText[newText.length - 1 - greedySuffix]
+  ) {
+    greedySuffix += 1;
+  }
+  const oldEnd = oldText.length - greedySuffix;
+  const newEnd = newText.length - greedySuffix;
+  return shiftMentionOccurrencesAcrossEdit(
+    occurrences,
+    prefix,
+    oldEnd,
+    Math.max(0, newEnd - prefix),
+  );
 }
 
 /** Extract resolved chips: explicit tracked occurrences first, then ordinary

@@ -26,12 +26,14 @@ import {
   extractMentionTokens,
   mentionEndsAt,
   mentionIconKind,
+  mentionOccurrencesForResolved,
   mentionQueryAt,
   normalizeMentionCandidate,
   pushMentionHistory,
   redoMentionHistory,
   serializeMentionSegments,
   shiftMentionOccurrences,
+  shiftMentionOccurrencesAcrossEdit,
   splitMentionSegments,
   undoMentionHistory,
 } from "../src/shared/fileMention";
@@ -47,6 +49,7 @@ import {
   getMentionModelSelection,
   modelOffsetToDomPoint,
   serializeMentionDom,
+  serializeMentionDomWithOccurrences,
   serializeMentionSelection,
 } from "../src/renderer/components/MentionEditor";
 import { Composer } from "../src/renderer/components/Composer";
@@ -405,6 +408,48 @@ describe("P2-44 token extraction, disambiguation, icons, and editing semantics",
     expect(mentionQueryAt(typedAfter, 18, [18])).toBeNull();
   });
 
+  it("keeps chips atomic when @ is typed or pasted immediately before them", () => {
+    const path = "src/engine.ts";
+    const chipLen = 1 + path.length;
+    const base = `@${path} `;
+    const baseOcc = [{ path, start: 0, end: chipLen }];
+
+    // The inserted leading '@' is identical to the chip's first character.
+    // Choosing the longest common prefix would misplace the edit inside the
+    // chip; the occurrence-aware edit span keeps it outside and shifts the chip.
+    const typed = `@${base}`;
+    const shiftedAfterType = [{ path, start: 1, end: chipLen + 1 }];
+    expect(shiftMentionOccurrences(baseOcc, base, typed, 1)).toEqual(shiftedAfterType);
+    expect(shiftMentionOccurrences(baseOcc, base, typed)).toEqual(shiftedAfterType);
+
+    // Deleting that plain leading '@' again shifts the existing chip back
+    // instead of treating the deletion as an edit inside the chip.
+    expect(shiftMentionOccurrences(shiftedAfterType, typed, base, 0)).toEqual(baseOcc);
+
+    // Pasting a mention immediately before a chip uses the exact paste range,
+    // so the resolution merge keeps both the pasted and pre-existing chips.
+    const pasted = "@README.md ";
+    const pastedNext = `${pasted}${base}`;
+    const pastedStart = 0;
+    const pastedEnd = pasted.length;
+    const shifted = shiftMentionOccurrencesAcrossEdit(baseOcc, 0, 0, pasted.length);
+    const detected = mentionOccurrencesForResolved(
+      pastedNext,
+      new Map<string, boolean>([["README.md", false]]),
+    ).filter((o) => o.start < pastedEnd && o.end > pastedStart);
+    const merged = [
+      ...shifted.filter((o) => !detected.some((d) => o.start < d.end && o.end > d.start)),
+      ...detected,
+    ].sort((a, b) => a.start - b.start);
+    expect(shiftMentionOccurrences(baseOcc, base, pastedNext, pastedEnd)).toEqual([
+      { path, start: pasted.length, end: pasted.length + chipLen },
+    ]);
+    expect(merged).toEqual([
+      { path: "README.md", start: 0, end: "@README.md".length },
+      { path, start: pasted.length, end: pasted.length + chipLen },
+    ]);
+  });
+
   it("Backspace and Delete remove a chip whole, and Undo/Redo revert and restore whole", () => {
     const resolved = new Map<string, boolean>([["src/engine.ts", false]]);
     // Picked chip: "see @src/engine.ts "
@@ -669,6 +714,16 @@ describe("P2-44 mounted MentionEditor interaction path", () => {
       expect(chip.getAttribute("title")).toBe("src/engine.ts");
       expect(chip.childNodes.length).toBeGreaterThan(1);
       expect(chip.textContent).toContain("engine.ts");
+
+      // Live chip elements carry exact positions across browser edits. Even
+      // when the typed text before the chip is the same '@' that starts the
+      // chip, serialization reports the surviving chip shifted rather than
+      // dropping it through ambiguous plain-text diffing.
+      editor!.insertBefore(dom.document.createTextNode("@"), chip);
+      expect(serializeMentionDomWithOccurrences(editor!)).toEqual({
+        text: "open @@src/engine.ts end",
+        occurrences: [{ path: "src/engine.ts", start: 6, end: 20 }],
+      });
     } finally {
       if (root) act(() => root!.unmount());
       dom.cleanup();

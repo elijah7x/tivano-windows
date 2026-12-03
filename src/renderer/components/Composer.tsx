@@ -26,6 +26,7 @@ import {
   pushMentionHistory,
   redoMentionHistory,
   shiftMentionOccurrences,
+  shiftMentionOccurrencesAcrossEdit,
   splitMentionSegments,
   undoMentionHistory,
   type MentionHistoryState,
@@ -363,6 +364,7 @@ export function Composer(props: {
       recordUndoFrom?: { text: string; caret: number; occurrences?: readonly MentionOccurrence[] };
       nextResolved?: Map<string, boolean>;
       nextOccurrences?: readonly MentionOccurrence[];
+      edit?: { start: number; end: number; insertedLength: number };
     },
   ) => {
     if (opts?.recordUndoFrom) {
@@ -373,7 +375,14 @@ export function Composer(props: {
     }
     mentionOccurrencesRef.current = opts?.nextOccurrences
       ? opts.nextOccurrences.map((o) => ({ ...o }))
-      : shiftMentionOccurrences(mentionOccurrencesRef.current, text, nextText);
+      : opts?.edit
+        ? shiftMentionOccurrencesAcrossEdit(
+            mentionOccurrencesRef.current,
+            opts.edit.start,
+            opts.edit.end,
+            opts.edit.insertedLength,
+          )
+        : shiftMentionOccurrences(mentionOccurrencesRef.current, text, nextText, nextCaret);
     localTextRef.current = nextText;
     renderedTextRef.current = nextText;
     clientStore.setDraft(thread.id, nextText);
@@ -456,7 +465,12 @@ export function Composer(props: {
     const next = `${text.slice(0, mention.start)}@${path} ${text.slice(caret)}`;
     const pos = mention.start + path.length + 2;
     const chipEnd = mention.start + path.length + 1;
-    const shifted = shiftMentionOccurrences(mentionOccurrencesRef.current, text, next);
+    const shifted = shiftMentionOccurrencesAcrossEdit(
+      mentionOccurrencesRef.current,
+      mention.start,
+      caret,
+      path.length + 2,
+    );
     const nextOccurrences = [
       ...shifted.filter((o) => o.end <= mention.start || o.start >= chipEnd),
       { path, start: mention.start, end: chipEnd },
@@ -546,6 +560,7 @@ export function Composer(props: {
     const res = applyMentionPaste(text, selStart, selEnd, pasted);
     applyDraftChange(res.text, res.caret, {
       recordUndoFrom: { text, caret: selStart },
+      edit: { start: selStart, end: selEnd, insertedLength: pasted.length },
     });
     if (pasted.includes("@")) {
       const candidates = collectMentionCandidates(pasted);
@@ -691,6 +706,11 @@ export function Composer(props: {
         e.preventDefault();
         applyDraftChange(removed.text, removed.caret, {
           recordUndoFrom: { text, caret: selEnd },
+          edit: {
+            start: removed.caret,
+            end: removed.caret + text.length - removed.text.length,
+            insertedLength: 0,
+          },
         });
         return;
       }
@@ -701,6 +721,11 @@ export function Composer(props: {
         e.preventDefault();
         applyDraftChange(removed.text, removed.caret, {
           recordUndoFrom: { text, caret: selStart },
+          edit: {
+            start: removed.caret,
+            end: removed.caret + text.length - removed.text.length,
+            insertedLength: 0,
+          },
         });
         return;
       }
@@ -732,6 +757,7 @@ export function Composer(props: {
         const res = applyMentionPaste(text, selStart, selEnd, "\n");
         applyDraftChange(res.text, res.caret, {
           recordUndoFrom: { text, caret: selStart },
+          edit: { start: selStart, end: selEnd, insertedLength: 1 },
         });
       }
       return; // newline
@@ -944,17 +970,21 @@ export function Composer(props: {
             readOnly={readOnly}
             ariaLabel={t("Message")}
             placeholder={placeholderText}
-            onTextChange={(nextText, nextCaret) => {
+            onTextChange={(nextText, nextCaret, domOccurrences) => {
               historyRef.current = pushMentionHistory(historyRef.current, {
                 text,
                 caret,
                 occurrences: mentionOccurrencesRef.current,
               });
-              const nextOccurrences = shiftMentionOccurrences(
-                mentionOccurrencesRef.current,
-                text,
-                nextText,
-              );
+              const nextOccurrences =
+                domOccurrences !== undefined
+                  ? domOccurrences.map((o) => ({ ...o }))
+                  : shiftMentionOccurrences(
+                      mentionOccurrencesRef.current,
+                      text,
+                      nextText,
+                      nextCaret,
+                    );
               mentionOccurrencesRef.current = nextOccurrences;
               localTextRef.current = nextText;
               renderedTextRef.current = nextText;
@@ -977,6 +1007,7 @@ export function Composer(props: {
               const nextText = text.slice(0, start) + text.slice(end);
               applyDraftChange(nextText, start, {
                 recordUndoFrom: { text, caret: end },
+                edit: { start, end, insertedLength: 0 },
               });
             }}
             onCompositionStart={() => {

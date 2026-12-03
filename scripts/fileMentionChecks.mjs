@@ -76,6 +76,20 @@ export async function runFileMentionChecks({
       },
       [type, text],
     );
+  const placeCaretBeforeFirstChip = async (page) =>
+    page.evaluate(() => {
+      const ed = document.querySelector(".composer-rich");
+      const chip = ed?.querySelector(".mention-chip");
+      if (!ed || !chip) return false;
+      ed.focus();
+      const range = document.createRange();
+      range.setStartBefore(chip);
+      range.collapse(true);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return true;
+    });
 
   // A bound workspace directory — git-init'd when the host has git so the
   // frozen ls-files path is exercised; node_modules is .gitignore'd so the
@@ -284,6 +298,77 @@ export async function runFileMentionChecks({
     "FM-05i typing a partial @directory query never auto-chipifies or hides the textarea",
     (await page.locator(".composer-rich").count()) === 0 &&
       !(await page.locator(".composer textarea").evaluate((el) => el.classList.contains("composer-ta-backing"))),
+  );
+
+  // P2-44 regression: inserting or pasting at the exact leading edge of a
+  // chip must leave the existing chip element intact. In particular, the
+  // typed leading '@' is identical to the chip's first model character, and
+  // an identical pasted mention must not collapse two chips into one.
+  await setDraft(page, "");
+  await fireClipboard(page, "paste", "@README.md");
+  await page.waitForSelector('.composer-rich .mention-chip[title="README.md"]', { timeout: 8000 });
+  verify(
+    "FM-05j edge regression setup re-creates one README chip",
+    (await page.locator(".composer-rich .mention-chip").count()) === 1 &&
+      (await page.locator(".composer textarea").inputValue()) === "@README.md",
+  );
+  verify("FM-05k caret can be placed before the chip", await placeCaretBeforeFirstChip(page));
+  await page.keyboard.type("@");
+  await page.waitForFunction(
+    () => document.querySelector(".composer textarea")?.value === "@@README.md",
+    undefined,
+    { timeout: 5000 },
+  );
+  const typedEdgeState = await page.evaluate(() => ({
+    chips: document.querySelectorAll('.composer-rich .mention-chip[title="README.md"]').length,
+    draft: document.querySelector(".composer textarea")?.value,
+  }));
+  verify(
+    "FM-05k typing @ immediately before a chip keeps the chip whole",
+    typedEdgeState.chips === 1 && typedEdgeState.draft === "@@README.md",
+    typedEdgeState,
+  );
+  await page.keyboard.press("Backspace");
+  await page.waitForFunction(
+    () => document.querySelector(".composer textarea")?.value === "@README.md",
+    undefined,
+    { timeout: 5000 },
+  );
+  verify(
+    "FM-05l deleting the plain edge @ still keeps the chip whole",
+    (await page.locator('.composer-rich .mention-chip[title="README.md"]').count()) === 1,
+  );
+  verify("FM-05m caret can again be placed before the chip", await placeCaretBeforeFirstChip(page));
+  await fireClipboard(page, "paste", "@README.md ");
+  await page.waitForFunction(
+    () => document.querySelectorAll('.composer-rich .mention-chip[title="README.md"]').length === 2,
+    undefined,
+    { timeout: 8000 },
+  );
+  const pastedEdgeState = await page.evaluate(() => ({
+    chips: document.querySelectorAll('.composer-rich .mention-chip[title="README.md"]').length,
+    draft: document.querySelector(".composer textarea")?.value,
+  }));
+  verify(
+    "FM-05m pasting an identical @path before a chip preserves both chips",
+    pastedEdgeState.chips === 2 && pastedEdgeState.draft === "@README.md @README.md",
+    pastedEdgeState,
+  );
+  await page.evaluate(() => {
+    const ed = document.querySelector(".composer-rich");
+    if (!ed) return;
+    ed.focus();
+    const range = document.createRange();
+    range.selectNodeContents(ed);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  await page.keyboard.press("Backspace");
+  await page.waitForFunction(
+    () => !document.querySelector(".composer-rich") && document.querySelector(".composer textarea")?.value === "",
+    undefined,
+    { timeout: 5000 },
   );
 
   // FM-06: Escape dismisses until the text changes again.
