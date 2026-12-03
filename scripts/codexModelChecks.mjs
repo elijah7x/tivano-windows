@@ -79,17 +79,17 @@ export async function runCodexModelChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   const threadId = await newCodexThread(page, "Model Proj");
 
-  // The picker exists only for codex mode and the catalog is honestly
-  // pending before any session binds — never a fabricated list.
+  // The picker exists only for codex mode and the catalog is served by
+  // the lightweight pre-chat probe — never a fabricated list.
   await page.waitForSelector(".model-picker", { timeout: 10000 });
-  const pending = await modelsList(page);
+  const initial = await modelsList(page);
   verify(
-    "models:list pending before first turn (no fabricated catalog)",
-    pending.state === "pending",
-    pending,
+    "models:list ready before first turn via lightweight probe",
+    initial.state === "ready" && initial.models.length > 0,
+    initial,
   );
 
-  // Turn 1 binds the session — the picker may now serve the real catalog.
+  // Turn 1 binds a chat session; catalog state was already available above.
   await sendAndWaitDone(page, threadId, "hello");
   let cat = await modelsList(page);
   verify(
@@ -209,7 +209,7 @@ export async function runCodexModelChecks({
       tier: restored.codexServiceTier,
     },
   );
-  // Give the picker a moment to fetch its (pending) catalog and settle.
+  // Give the picker a moment to fetch its catalog and settle.
   await page.waitForTimeout(300);
   const selDebug = await page.evaluate(() => {
     const el = document.querySelector(".model-select");

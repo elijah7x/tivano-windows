@@ -4562,8 +4562,9 @@ export class Engine {
 
   /**
    * The provider-owned model catalog (Codex model/list). Never
-   * fabricated: non-Codex providers → unsupported; no live session →
-   * pending; a failed read → unavailable with the real reason.
+   * fabricated: non-Codex providers → unsupported; the production catalog
+   * probe is a lightweight pre-chat one-shot; a failed read → unavailable
+   * with the real reason.
    */
   async codexModels(): Promise<CodexModelCatalog> {
     if (this.provider.descriptor.mode !== "codex")
@@ -4575,8 +4576,8 @@ export class Engine {
       const models = await fetcher.call(this.provider);
       if (models === null)
         return {
-          state: "pending",
-          reason: "no Codex session is bound yet — send a turn, then reopen",
+          state: "unavailable",
+          reason: "the active provider has no model catalog",
         };
       return { state: "ready", models };
     } catch (err) {
