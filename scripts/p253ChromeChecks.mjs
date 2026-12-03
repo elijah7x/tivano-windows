@@ -3,7 +3,7 @@
 // P2-53 E2E checks: floating tray sidebar geometry + collapse/reopen,
 // lean top bar + overflow menu, changes popover anchored below top-bar
 // +/− numbers via click / Ctrl+D / Command Palette "Toggle changes",
-// 8 consolidated Settings pages (no search, keyboard nav, scroll reset,
+// 8 consolidated Settings pages (no page-level search, keyboard nav, scroll reset,
 // HydraMark -> Hydra page), 28px/24px button sizing, and zh-Hans copy.
 
 import { execFileSync } from "node:child_process";
@@ -404,7 +404,7 @@ export async function runP253ChromeChecks({
   await page.locator(".tc-pop-close").click();
   await page.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
 
-  // P253-E2E-04: Consolidated Settings (8 pages, no search, keyboard nav, scroll reset, HydraMark -> hydra).
+  // P253-E2E-04: Consolidated Settings (8 pages, no page-level search, keyboard nav, scroll reset, HydraMark -> hydra).
   await page.evaluate(() => window.tivano.invoke("settings:set", { hasSeenHydraIntro: false }));
   await waitSnapshot(page, (s) => s.settings.hasSeenHydraIntro === false);
   await page.locator(".hydra-mark").click();
@@ -416,18 +416,62 @@ export async function runP253ChromeChecks({
     (await page.locator('[data-settings-page="hydra"][aria-selected="true"]').count()) === 1,
   );
 
+  const expectedSettingsPages = [
+    "appearance",
+    "conversation",
+    "models",
+    "hydra",
+    "connections",
+    "shortcuts",
+    "storage",
+    "about",
+  ];
   const settingsInfo = await page.evaluate(() => ({
     pages: [...document.querySelectorAll("[data-settings-page]")].map((el) =>
       el.getAttribute("data-settings-page"),
     ),
-    searchInputs: document.querySelectorAll('.settings-modal input[type="search"], .settings-modal .settings-search').length,
   }));
+  const pageSearchAudit = [];
+  for (const settingsPage of expectedSettingsPages) {
+    await page.locator(`[data-settings-page="${settingsPage}"]`).click();
+    await page.waitForSelector(`.settings-pane[data-page="${settingsPage}"]`, { timeout: 5000 });
+    pageSearchAudit.push(
+      await page.evaluate((pageId) => {
+        const inputs = [
+          ...document.querySelectorAll(
+            '.settings-modal input[type="search"], .settings-modal .settings-search',
+          ),
+        ].map((el) => {
+          const allowed =
+            Boolean(el.closest(".settings-pane")) &&
+            !el.classList.contains("settings-search") &&
+            ((pageId === "models" && el.classList.contains("ml-search")) ||
+              (pageId === "storage" && el.classList.contains("archive-search")));
+          return {
+            className: typeof el.className === "string" ? el.className : "",
+            ariaLabel: el.getAttribute("aria-label") ?? "",
+            placeholder: el.getAttribute("placeholder") ?? "",
+            inPane: Boolean(el.closest(".settings-pane")),
+            settingsSearchClass: el.classList.contains("settings-search"),
+            allowed,
+          };
+        });
+        return {
+          page: pageId,
+          inputs,
+          unexpected: inputs.filter((input) => !input.allowed),
+        };
+      }, settingsPage),
+    );
+  }
+  const unexpectedPageSearchInputs = pageSearchAudit.flatMap((entry) =>
+    entry.unexpected.map((input) => ({ page: entry.page, input })),
+  );
   verify(
-    "P253-E2E-04b Settings has 8 pages in order and no search field",
-    settingsInfo.pages.join(",") ===
-      "appearance,conversation,models,hydra,connections,shortcuts,storage,about" &&
-      settingsInfo.searchInputs === 0,
-    settingsInfo,
+    "P253-E2E-04b Settings has 8 pages in order and no page-search field beyond allow-listed list filters",
+    settingsInfo.pages.join(",") === expectedSettingsPages.join(",") &&
+      unexpectedPageSearchInputs.length === 0,
+    { settingsInfo, pageSearchAudit },
   );
 
   await s1.app.evaluate(({ ipcMain }) => {

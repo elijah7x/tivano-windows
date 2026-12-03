@@ -2824,8 +2824,8 @@ select.runtime-mode:disabled {
   margin-top: 18px;
 }
 
-/* P2-53: Reorganized two-pane Settings modal (consolidated pages, no search
-   field, unified 28px button size with 24px compact secondary actions). */
+/* P2-53: Reorganized two-pane Settings modal (consolidated pages, no page-level
+   search field, unified 28px button size with 24px compact secondary actions). */
 .modal.settings-modal {
   width: 820px;
   max-width: 94vw;

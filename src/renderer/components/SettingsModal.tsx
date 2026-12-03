@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Settings surface (P2-53): consolidated into fewer, clearer pages with a
-// left navigation rail, no search field, unified regular button sizing (and
+// left navigation rail, no page-level search field, unified regular button sizing (and
 // smaller secondary-line actions), plus the Codex CLI setup block and the
 // About block carrying the AGPL attribution this derivative owes upstream.
 
