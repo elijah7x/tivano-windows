@@ -16,6 +16,7 @@ interface Item {
   subtitle?: string | undefined;
   kind: "action" | "thread" | "project";
   shortcut?: string | undefined;
+  selectsThread?: boolean;
   run: () => void;
 }
 
@@ -50,6 +51,7 @@ export function CommandPalette(props: {
         id: "new-thread",
         kind: "action",
         title: t("New thread"),
+        selectsThread: true,
         run: () => {
           // Frozen newThreadLocation — the ordinary new-thread action is
           // a .current-affiliation create; "standalone" detaches it. The
@@ -125,6 +127,7 @@ export function CommandPalette(props: {
         subtitle: x.projectId
           ? (snapshot.projects.find((p) => p.id === x.projectId)?.name ?? undefined)
           : t("Task"),
+        selectsThread: true,
         run: () => void callApi("threads:select", { id: x.id }),
       }));
     const projects: Item[] = !needle
@@ -137,6 +140,7 @@ export function CommandPalette(props: {
             kind: "project" as const,
             title: t("New thread in %@", p.name),
             subtitle: p.directory,
+            selectsThread: true,
             run: () => {
               void callApi("threads:create", { projectId: p.id }).then((r) => {
                 const made = r as { id: string };
@@ -200,6 +204,7 @@ export function CommandPalette(props: {
                 role="option"
                 aria-selected={i === selection}
                 className={`palette-item${i === selection ? " sel" : ""}`}
+                data-selects-thread={item.selectsThread ? "true" : undefined}
                 onMouseEnter={() => setSelection(i)}
                 onClick={() => {
                   setSelection(i);

@@ -109,6 +109,7 @@ function LimitWaitRow({ threadId, resumeAt }: { threadId: string; resumeAt: numb
       </button>
       <button
         type="button"
+        data-selects-thread="true"
         onClick={() => {
           void callApi("limit:handoff", { threadId })
             .then((r) => {
@@ -686,7 +687,12 @@ export function ChatView(props: {
     if (!moreOpen) return;
     const down = (e: MouseEvent): void => {
       const target = e.target as Element | null;
-      if (target && (moreRef.current?.contains(target) || target.closest(".sidebar"))) {
+      if (
+        target &&
+        (moreRef.current?.contains(target) ||
+          target.closest(".sidebar") ||
+          target.closest("[data-selects-thread]"))
+      ) {
         return;
       }
       setMoreOpen(false);
@@ -1820,6 +1826,7 @@ function BranchOriginRow(props: { origin: ThreadBranchOrigin; sourceExists: bool
         <button
           type="button"
           className="branch-origin-open"
+          data-selects-thread="true"
           onClick={() =>
             void callApi("threads:select", { id: props.origin.sourceThreadId }).catch(
               () => {},

@@ -57,10 +57,12 @@ export async function runForwardChecks({
   // FWD-00: More controls (…) keeps its expanded state across chat switches.
   await page.locator(".more-controls-btn").click();
   await page.waitForSelector('.more-controls-menu [role="menuitem"]', { timeout: 5000 });
-  const tempThread = await page.evaluate(() =>
+  await page.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "fwd-temp" }),
   );
-  await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tempThread.id);
+  const tempRow = rowFor(page, "fwd-temp");
+  await tempRow.waitFor({ timeout: 5000 });
+  await tempRow.click();
   await page.waitForFunction(
     () => document.querySelector(".chat-head h1")?.textContent === "fwd-temp",
     { timeout: 5000 },
