@@ -430,6 +430,30 @@ export async function runP253ChromeChecks({
     settingsInfo,
   );
 
+  await s1.app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("models:list");
+    ipcMain.handle("models:list", () => ({
+      state: "ready",
+      models: [
+        {
+          id: "synthetic-model-a",
+          name: "Synthetic Model A",
+          efforts: ["low"],
+          isDefault: true,
+        },
+      ],
+    }));
+  });
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      modelList: [{ provider: "codex", modelID: "synthetic-model-a" }],
+    }),
+  );
+  await waitSnapshot(
+    page,
+    (s) => (s.settings.modelList ?? []).some((p) => p.modelID === "synthetic-model-a"),
+  );
+
   // Scroll reset check on a scrollable Settings page (Conversation).
   await page.locator('[data-settings-page="appearance"]').focus();
   await page.keyboard.press("ArrowDown");
@@ -462,11 +486,36 @@ export async function runP253ChromeChecks({
   );
 
   // P253-E2E-05: Button sizing (28px regular, 24px compact) + zh-Hans localization.
-  const modelsBtnHeight = await page.evaluate(() => {
-    const btn =
-      document.querySelector(".settings-modal .ml-newgroup") ??
-      document.querySelector(".settings-modal .choice");
-    return btn ? getComputedStyle(btn).height : null;
+  await page.locator('[data-rail-target="ungrouped"]').click();
+  await page.waitForSelector(".settings-modal .ml-pin:not(.static) .ml-tune", { timeout: 5000 });
+  await page.waitForSelector(".settings-modal .ml-pin.static .ml-add", { timeout: 5000 });
+  const modelsButtonMetrics = await page.evaluate(() => {
+    const heightOf = (selector) => {
+      const btn = document.querySelector(selector);
+      return btn ? getComputedStyle(btn).height : null;
+    };
+    const boxOf = (selector) => {
+      const btn = document.querySelector(selector);
+      if (!btn) return null;
+      const cs = getComputedStyle(btn);
+      return { width: cs.width, height: cs.height };
+    };
+    return {
+      modelsBtnHeight:
+        heightOf(".settings-modal .ml-newgroup") ?? heightOf(".settings-modal .choice"),
+      tune: boxOf(".settings-modal .ml-pin:not(.static) .ml-tune"),
+      remove: boxOf(".settings-modal .ml-pin:not(.static) .ml-remove"),
+      add: boxOf(".settings-modal .ml-pin.static .ml-add"),
+    };
+  });
+  const modelsBtnHeight = modelsButtonMetrics.modelsBtnHeight;
+  const modelRowActionsUseSettingsSizes = ["tune", "remove", "add"].every((key) => {
+    const box = modelsButtonMetrics[key];
+    return Boolean(
+      box &&
+        ["24px", "28px"].includes(box.width) &&
+        ["24px", "28px"].includes(box.height),
+    );
   });
   await page.locator('[data-settings-page="appearance"]').click();
   await page.waitForSelector('.settings-pane[data-page="appearance"]', { timeout: 5000 });
@@ -498,13 +547,24 @@ export async function runP253ChromeChecks({
       regularHeights.choice === "28px" &&
       modelsBtnHeight === "28px" &&
       compactHeight === "24px" &&
+      modelRowActionsUseSettingsSizes &&
       Boolean(
         hydraRemoveBox &&
           hydraRemoveBox.width === "24px" &&
           hydraRemoveBox.height === "24px" &&
           hydraRemoveBox.paddingLeft === "0px",
       ),
-    { regularHeights, modelsBtnHeight, compactHeight, hydraRemoveBox },
+    {
+      regularHeights,
+      modelsBtnHeight,
+      compactHeight,
+      hydraRemoveBox,
+      modelRowActions: {
+        tune: modelsButtonMetrics.tune,
+        remove: modelsButtonMetrics.remove,
+        add: modelsButtonMetrics.add,
+      },
+    },
   );
 
   // Verify zh-Hans translations in Settings and top-bar chrome.
