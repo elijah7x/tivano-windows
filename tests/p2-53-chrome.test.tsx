@@ -93,6 +93,8 @@ type GlobalDomSlots = {
   window?: unknown;
   document?: unknown;
   IS_REACT_ACT_ENVIRONMENT?: boolean;
+  requestAnimationFrame?: unknown;
+  cancelAnimationFrame?: unknown;
 };
 
 function setRuntimeProp(target: object, key: string, value: unknown): void {
@@ -123,6 +125,8 @@ function installMountedDom(invoke: TivanoApi["invoke"]): {
   const previousWindow = globals.window;
   const previousDocument = globals.document;
   const previousActEnvironment = globals.IS_REACT_ACT_ENVIRONMENT;
+  const previousRaf = globals.requestAnimationFrame;
+  const previousCancelRaf = globals.cancelAnimationFrame;
   const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
   const originalCreateTextNode = doc.createTextNode.bind(doc);
   setRuntimeProp(doc, "createTextNode", (data: string) => {
@@ -135,6 +139,40 @@ function installMountedDom(invoke: TivanoApi["invoke"]): {
       },
     });
     return node;
+  });
+  const originalCreateElement = doc.createElement.bind(doc);
+  setRuntimeProp(doc, "createElement", (tag: string) => {
+    const el = originalCreateElement(tag);
+    patchEventTarget(el);
+    setRuntimeProp(el, "contains", (node: Node | null) => {
+      for (let cur: Node | null = node; cur; cur = cur.parentNode) {
+        if (cur === el) return true;
+      }
+      return false;
+    });
+    setRuntimeProp(el, "getBoundingClientRect", () => ({
+      x: 40,
+      y: 20,
+      left: 40,
+      top: 20,
+      right: 80,
+      bottom: 40,
+      width: 40,
+      height: 20,
+      toJSON: () => ({}),
+    }));
+    const style: Record<string, unknown> = {};
+    setRuntimeProp(style, "setProperty", (name: string, value: string) => {
+      style[name] = value;
+    });
+    setRuntimeProp(style, "removeProperty", (name: string) => {
+      delete style[name];
+      return "";
+    });
+    setRuntimeProp(el, "style", style);
+    setRuntimeProp(el, "focus", () => {});
+    setRuntimeProp(el, "blur", () => {});
+    return el;
   });
   const head = doc.createElement("head");
   const body = doc.createElement("body");
@@ -149,20 +187,30 @@ function installMountedDom(invoke: TivanoApi["invoke"]): {
     invoke,
     onEvent: () => () => {},
   };
+  const raf = (fn: FrameRequestCallback): number =>
+    setTimeout(() => fn(performance.now()), 0) as unknown as number;
+  const cancelRaf = (id: number): void =>
+    clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
   const testWindow = {
     document: doc,
+    innerWidth: 1280,
+    innerHeight: 800,
     HTMLIFrameElement,
     addEventListener: () => {},
     removeEventListener: () => {},
     dispatchEvent: () => true,
     setTimeout,
     clearTimeout,
+    requestAnimationFrame: raf,
+    cancelAnimationFrame: cancelRaf,
     tivano: bridge,
   };
   setRuntimeProp(doc, "defaultView", testWindow);
   globals.document = doc;
   globals.window = testWindow;
   globals.IS_REACT_ACT_ENVIRONMENT = true;
+  globals.requestAnimationFrame = raf;
+  globals.cancelAnimationFrame = cancelRaf;
   return {
     document: doc,
     cleanup: () => {
@@ -172,6 +220,10 @@ function installMountedDom(invoke: TivanoApi["invoke"]): {
       else globals.document = previousDocument;
       if (previousActEnvironment === undefined) delete globals.IS_REACT_ACT_ENVIRONMENT;
       else globals.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+      if (previousRaf === undefined) delete globals.requestAnimationFrame;
+      else globals.requestAnimationFrame = previousRaf;
+      if (previousCancelRaf === undefined) delete globals.cancelAnimationFrame;
+      else globals.cancelAnimationFrame = previousCancelRaf;
     },
   };
 }
@@ -179,6 +231,57 @@ function installMountedDom(invoke: TivanoApi["invoke"]): {
 function patchMountContainer(container: Element): Element {
   patchEventTarget(container);
   return container;
+}
+
+function descendants(root: Node): Element[] {
+  const out: Element[] = [];
+  const walk = (node: Node): void => {
+    if (!node.childNodes) return;
+    for (let i = 0; i < node.childNodes.length; i++) {
+      const child = node.childNodes[i];
+      if (!child) continue;
+      if (child.nodeType === 1) out.push(child as Element);
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function elementsByClass(root: Element, name: string): Element[] {
+  return descendants(root).filter((el) =>
+    (el.getAttribute("class") ?? "").split(/\s+/).includes(name),
+  );
+}
+
+function elementByClass(root: Element, name: string): Element {
+  const hit = elementsByClass(root, name)[0];
+  if (!hit) throw new Error(`no element with class ${name}`);
+  return hit;
+}
+
+function reactProps(el: Element): Record<string, unknown> {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  if (!key) throw new Error("React props missing on mounted element");
+  return Reflect.get(el, key) as Record<string, unknown>;
+}
+
+async function click(el: Element): Promise<void> {
+  await act(async () => {
+    const onClick = reactProps(el).onClick as ((event: object) => void) | undefined;
+    onClick?.({
+      currentTarget: el,
+      target: el,
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+  });
+}
+
+function buttonByText(root: Element, text: string): Element {
+  const hit = Array.from(root.getElementsByTagName("button")).find((b) => b.textContent === text);
+  if (!hit) throw new Error(`no button "${text}"`);
+  return hit;
 }
 
 afterEach(() => {
@@ -437,6 +540,142 @@ describe("P2-53 window chrome simplification", () => {
         root.render(tree(2));
       });
       expect(container.toString()).not.toContain("thread-changes-pop");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("clicks Set up in Settings through the mounted Hydra intro", async () => {
+    const { thread } = mockEnv("en");
+    const calls: { channel: string; payload: unknown }[] = [];
+    const openedPages: string[] = [];
+    const dom = installMountedDom(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "settings:set") return {};
+      throw new Error(`unexpected IPC channel in HydraMark intro test: ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(HydraMark, {
+              thread,
+              heads: [],
+              panelHidden: false,
+              onTogglePanel: () => {},
+              onOpenSettings: (page) => {
+                openedPages.push(page ?? "");
+              },
+            }),
+          ),
+        );
+      });
+
+      await click(elementByClass(container, "hydra-mark"));
+      expect(container.toString()).toContain("hydra-intro-pop");
+      await click(buttonByText(container, "Set up in Settings"));
+
+      expect(openedPages).toEqual(["hydra"]);
+      expect(
+        calls.some(
+          (c) =>
+            c.channel === "settings:set" &&
+            typeof c.payload === "object" &&
+            c.payload !== null &&
+            (c.payload as { hasSeenHydraIntro?: unknown }).hasSeenHydraIntro === true,
+        ),
+      ).toBe(true);
+      expect(container.toString()).not.toContain("hydra-intro-pop");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("resolves a synthetic populated changes summary and renders its diff interactively", async () => {
+    const { thread } = mockEnv("en");
+    const summary = {
+      files: [
+        { path: "src/example.ts", additions: 3, deletions: 1, binary: false },
+        { path: "docs/note.md", additions: 2, deletions: 0, binary: false },
+      ],
+      additions: 5,
+      deletions: 1,
+    };
+    const diffCalls: unknown[] = [];
+    const dom = installMountedDom(async (channel, payload) => {
+      if (channel === "checkpoints:changes") return summary;
+      if (channel === "checkpoints:changes-diff") {
+        diffCalls.push(payload);
+        const path = typeof payload === "object" && payload !== null
+          ? String((payload as { path?: unknown }).path ?? "")
+          : "";
+        return {
+          kind: "text",
+          path,
+          patch: "@@ -1,2 +1,3 @@\n synthetic context\n-old synthetic line\n+new synthetic line\n+extra synthetic line",
+        };
+      }
+      throw new Error(`unexpected IPC channel in populated ThreadChangesTab test: ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(ThreadChangesTab, { threadId: thread.id, toggleSeq: 0 }),
+          ),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const collapsedHtml = container.toString();
+      expect(collapsedHtml).toContain("+5");
+      expect(collapsedHtml).toContain("−1");
+      expect(collapsedHtml).not.toContain("thread-changes-pop");
+
+      await click(elementByClass(container, "thread-changes-tab"));
+      const openHtml = container.toString();
+      expect(openHtml).toContain('class="thread-changes-pop"');
+      expect(openHtml).toContain('data-anchor="topbar"');
+      expect(openHtml).toContain("src/example.ts");
+      expect(openHtml).toContain("docs/note.md");
+      expect(openHtml).toContain("+3");
+      expect(openHtml).toContain("+2");
+      expect(openHtml).toContain("−0");
+      expect(elementsByClass(container, "tc-file-row")).toHaveLength(2);
+
+      await click(elementsByClass(container, "tc-file-row")[0]!);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(diffCalls).toEqual([{ threadId: thread.id, path: "src/example.ts" }]);
+      const diffHtml = container.toString();
+      expect(diffHtml).toContain('class="git-patch ckpt-diff"');
+      expect(diffHtml).toContain("@@ -1,2 +1,3 @@");
+      expect(diffHtml).toContain("-old synthetic line");
+      expect(diffHtml).toContain("+new synthetic line");
+      expect(diffHtml).toContain("+extra synthetic line");
+      expect(elementsByClass(container, "pl").length).toBeGreaterThanOrEqual(2);
+      expect(elementsByClass(container, "mi")).toHaveLength(1);
+      expect(elementsByClass(container, "hn")).toHaveLength(1);
+
       await act(async () => {
         root.unmount();
       });
