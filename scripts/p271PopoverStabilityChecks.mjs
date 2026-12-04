@@ -5,6 +5,15 @@
 // settle without jumping during async font/data loads or background snapshot
 // ticks, and stay clamped inside constrained windows.
 
+import { _electron as electron } from "playwright-core";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolveEvidenceDir } from "./evidenceDir.mjs";
+import { boundedClose } from "./closeBound.mjs";
+
 export async function runP271PopoverStabilityChecks({
   launch: launchApp,
   instances,
@@ -297,4 +306,108 @@ export async function runP271PopoverStabilityChecks({
   ledger.exited = closed.exited;
   ledger.outcome = `p271:${closed.outcome}`;
   verify("PS-05 P2-71 instance exited cleanly", closed.exited, closed);
+}
+
+export async function runP271PopoverStabilityStandalone() {
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  const require = createRequire(join(root, "package.json"));
+  const electronBin = require("electron");
+  const outDir = resolveEvidenceDir({ explicit: process.env.E2E_EVIDENCE_DIR, sourceDir: root });
+  const dataRoot = mkdtempSync(join(tmpdir(), "tivano-p271-data-"));
+  const workspaceRoot = mkdtempSync(join(tmpdir(), "tivano-p271-ws-"));
+  const codexFixture = join(root, "tests", "fixtures", "codex-app-server.mjs");
+  const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
+  delete env.ELECTRON_RUN_AS_NODE;
+
+  const instances = [];
+  const pageErrors = [];
+  const results = [];
+  const check = (name, ok, detail = "") => {
+    results.push({ name, ok, detail });
+    console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
+  };
+  const launch = async (envOverrides = {}, label = "p271") => {
+    const app = await electron.launch({
+      executablePath: electronBin,
+      args: [root, `--data-root=${dataRoot}`],
+      env: { ...env, ...envOverrides },
+      timeout: 30000,
+    });
+    let proc = null;
+    try {
+      proc = app.process();
+    } catch {
+      proc = null;
+    }
+    const ledger = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+    const attach = (page) => page.on("pageerror", (error) => pageErrors.push(String(error)));
+    app.on("window", attach);
+    for (const page of app.windows()) attach(page);
+    return { app, proc, ledger };
+  };
+
+  console.log(`evidence dir: ${outDir}`);
+  console.log(`isolated data root: ${dataRoot}`);
+  console.log(`isolated workspace root: ${workspaceRoot}`);
+
+  let runError = null;
+  try {
+    await runP271PopoverStabilityChecks({
+      launch,
+      instances,
+      codexFixture,
+      workspaceRoot,
+      check,
+      boundedClose,
+    });
+  } catch (error) {
+    runError = error;
+    console.error("p271 e2e failure:", error);
+  }
+
+  let allExited = true;
+  for (const { app, proc, ledger } of instances) {
+    if (!proc) {
+      allExited = false;
+      ledger.exited = false;
+      ledger.outcome = "handle-lost";
+      continue;
+    }
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      ledger.exited = true;
+      if (ledger.outcome === "pending") ledger.outcome = "exited";
+      continue;
+    }
+    const closed = await boundedClose(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
+    ledger.exited = closed.exited;
+    ledger.outcome = `cleanup:${closed.outcome}${closed.killed ? "+killed" : ""}`;
+    if (!closed.exited) allExited = false;
+  }
+
+  const failed = results.filter((result) => !result.ok);
+  const success = failed.length === 0 && !runError && allExited && pageErrors.length === 0;
+  writeFileSync(
+    join(outDir, "p271-e2e-results.json"),
+    JSON.stringify(
+      {
+        dataRoot,
+        workspaceRoot,
+        results,
+        allExited,
+        pageErrors,
+        error: runError ? String(runError) : null,
+        at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  );
+  if (success) {
+    rmSync(dataRoot, { recursive: true, force: true });
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  } else {
+    console.log(`failure evidence kept: data root ${dataRoot}, workspace root ${workspaceRoot}`);
+  }
+  console.log(`\n${results.length - failed.length}/${results.length} p271 e2e checks passed`);
+  return success ? 0 : 1;
 }

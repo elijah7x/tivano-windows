@@ -99,7 +99,10 @@ import {
 } from "./p253ChromeChecks.mjs";
 import { runPredictionChecks } from "./predictionChecks.mjs";
 import { runProjectDeleteChecks } from "./projectDeleteChecks.mjs";
-import { runP271PopoverStabilityChecks } from "./p271PopoverStabilityChecks.mjs";
+import {
+  runP271PopoverStabilityChecks,
+  runP271PopoverStabilityStandalone,
+} from "./p271PopoverStabilityChecks.mjs";
 import {
   runP269ReplyHealChecks,
   runP269ReplyHealStandalone,
@@ -121,6 +124,9 @@ if (onlySuite) {
   }
   if (onlySuite === "p269") {
     process.exit(await runP269ReplyHealStandalone());
+  }
+  if (onlySuite === "p271") {
+    process.exit(await runP271PopoverStabilityStandalone());
   }
   console.error(`unknown --only suite: ${onlySuite}`);
   process.exit(2);
