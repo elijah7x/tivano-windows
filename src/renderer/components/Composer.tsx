@@ -174,6 +174,8 @@ export function Composer(props: {
     align: "end",
     constrainSideHeight: true,
     gap: 4,
+    maxWidth: 420,
+    maxHeight: 240,
     layoutKey: `${dlItems === null ? "loading" : dlItems.length}`,
   });
   const toggleDownloads = async () => {

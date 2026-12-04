@@ -224,6 +224,41 @@ describe("P2-71 stable popover placement", () => {
     expect(resized.position.maxWidth).toBe(624);
   });
 
+  it("combines per-surface width and height caps with viewport clamping", () => {
+    const pos = anchorPopover({
+      anchor: { left: 460, right: 500, top: 400, bottom: 424, width: 40, height: 24 },
+      popover: { width: 600, height: 700 },
+      viewport: { width: 1000, height: 800 },
+      preferredSide: "top",
+      align: "end",
+      constrainSideHeight: true,
+      gap: 4,
+      maxWidth: 420,
+      maxHeight: 240,
+    });
+    expect(pos).toEqual({
+      left: 80,
+      top: 156,
+      maxWidth: 420,
+      maxHeight: 240,
+      side: "top",
+    });
+
+    const narrow = anchorPopover({
+      anchor: { left: 120, right: 160, top: 300, bottom: 324, width: 40, height: 24 },
+      popover: { width: 600, height: 700 },
+      viewport: { width: 300, height: 360 },
+      preferredSide: "top",
+      align: "end",
+      constrainSideHeight: true,
+      gap: 4,
+      maxWidth: 420,
+      maxHeight: 240,
+    });
+    expect(narrow.maxWidth).toBe(284);
+    expect(narrow.maxHeight).toBe(240);
+  });
+
   it("flips sticky bottom menu to top when async content grows in a constrained bottom slot", () => {
     const nearBottomBtn: AnchorRect = { left: 400, right: 432, top: 370, bottom: 398, width: 32, height: 28 };
     const viewport: ViewportBounds = { width: 800, height: 500 };
@@ -514,6 +549,11 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     expect(composer).toContain('className="suggest-menu dl-menu"');
     expect(composer).toContain("ctxPopRef");
     expect(composer).toContain("dlMenuRef");
+    expect(composer).toContain("maxWidth: 420");
+    expect(composer).toContain("maxHeight: 240");
     expect(readSrc("HydraSection.tsx")).toContain('className="cook-pop"');
+    expect(readSrc("HydraSection.tsx")).toContain("maxWidth: 460");
+    expect(readSrc("HydraSection.tsx")).toContain("maxHeight: 540");
+    expect(readSrc("ModelListSettings.tsx")).toContain("maxWidth: 330");
   });
 });

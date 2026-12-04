@@ -43,6 +43,10 @@ export interface AnchorPopoverOptions {
   gap?: number | undefined;
   /** Minimum inset from viewport edges in px (default: 8). */
   margin?: number | undefined;
+  /** Per-surface width ceiling in px, applied before viewport clamping. */
+  maxWidth?: number | undefined;
+  /** Per-surface height ceiling in px, applied before viewport clamping. */
+  maxHeight?: number | undefined;
 }
 
 export interface AnchoredPopoverPosition {
@@ -69,6 +73,8 @@ export interface StepPopoverInput {
   constrainSideHeight?: boolean | undefined;
   gap?: number | undefined;
   margin?: number | undefined;
+  maxWidth?: number | undefined;
+  maxHeight?: number | undefined;
 }
 
 const EPSILON_PX = 0.5;
@@ -146,8 +152,14 @@ export function anchorPopover(opts: AnchorPopoverOptions): AnchoredPopoverPositi
   const margin = Math.max(0, opts.margin ?? 8);
   const gap = Math.max(0, opts.gap ?? 8);
   const preferredSide = opts.preferredSide ?? "trailing";
-  const maxWidth = Math.max(0, opts.viewport.width - 2 * margin);
-  const maxHeight = Math.max(0, opts.viewport.height - 2 * margin);
+  const maxWidth = Math.max(
+    0,
+    Math.min(opts.viewport.width - 2 * margin, opts.maxWidth ?? Infinity),
+  );
+  const maxHeight = Math.max(
+    0,
+    Math.min(opts.viewport.height - 2 * margin, opts.maxHeight ?? Infinity),
+  );
   const effectiveW = Math.min(Math.max(0, Math.ceil(opts.popover.width)), maxWidth);
   const effectiveH = Math.min(Math.max(0, Math.ceil(opts.popover.height)), maxHeight);
   const maxLeft = Math.max(margin, Math.floor(opts.viewport.width - effectiveW - margin));
@@ -265,6 +277,8 @@ export function stepAnchoredPopover(
       constrainSideHeight: input.constrainSideHeight,
       gap: input.gap,
       margin: input.margin,
+      maxWidth: input.maxWidth,
+      maxHeight: input.maxHeight,
     });
     return {
       anchor: input.anchor,
@@ -293,6 +307,8 @@ export function stepAnchoredPopover(
     stickySide: !anchorMoved && !viewportChanged ? prev.position.side : undefined,
     gap: input.gap,
     margin: input.margin,
+    maxWidth: input.maxWidth,
+    maxHeight: input.maxHeight,
   });
 
   return {

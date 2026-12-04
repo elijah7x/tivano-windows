@@ -1027,6 +1027,8 @@ function CookbookPopover(props: {
     align: "end",
     constrainSideHeight: true,
     gap: 8,
+    maxWidth: 460,
+    maxHeight: 540,
     scrollContainer,
     layoutKey: `${ready.length}:${waiting.length}:${props.pairs.length}`,
   });

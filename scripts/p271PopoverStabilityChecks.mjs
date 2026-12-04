@@ -831,6 +831,8 @@ export async function runP271PopoverStabilityChecks({
           ) &&
           insideViewport(dlMenuSettled) &&
           dlMenuSettled.bottom <= attachBtnBox.top + 1 &&
+          dlMenuSettled.width <= 421 &&
+          dlMenuSettled.height <= 241 &&
           dlMenuSettled.scrollWidth <= dlMenuSettled.clientWidth + 1,
       ),
       { attachBtnBox, dlInitialState, dlAsyncState, dlMenuInitial, dlMenuAsync, dlMenuSettled },
@@ -937,6 +939,8 @@ export async function runP271PopoverStabilityChecks({
             "end",
           ) &&
           insideViewport(cookPopSettled) &&
+          cookPopSettled.width <= 461 &&
+          cookPopSettled.height <= 541 &&
           (cookPopSettled.top >= cookButtonBox.bottom || cookPopSettled.bottom <= cookButtonBox.top) &&
           cookPopSettled.scrollWidth <= cookPopSettled.clientWidth + 1,
       ),

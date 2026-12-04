@@ -71,6 +71,10 @@ export interface UseAnchoredPopoverOptions {
   constrainSideHeight?: boolean | undefined;
   gap?: number | undefined;
   margin?: number | undefined;
+  /** Per-surface width ceiling in px; combined with the viewport ceiling. */
+  maxWidth?: number | undefined;
+  /** Per-surface height ceiling in px; combined with the viewport ceiling. */
+  maxHeight?: number | undefined;
   /** Scroll container whose scroll can move the anchor element. */
   scrollContainer?: HTMLElement | null | undefined;
   /** Called if getAnchorRect returns null while open. */
@@ -141,6 +145,8 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
       constrainSideHeight: cur.constrainSideHeight,
       gap: cur.gap,
       margin: cur.margin,
+      maxWidth: cur.maxWidth,
+      maxHeight: cur.maxHeight,
     });
     if (nextState === stableRef.current) return;
     stableRef.current = nextState;
@@ -228,6 +234,8 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
               constrainSideHeight: options.constrainSideHeight,
               gap: options.gap,
               margin: options.margin,
+              maxWidth: options.maxWidth,
+              maxHeight: options.maxHeight,
             })
           : null);
 
