@@ -251,12 +251,27 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
   const begin = () => {
     if (activeTurn !== t) return;
     // F19 telemetry — a deterministic context-window reading every turn
-    // (synthetic; proves the event mapping, never a real account).
+    // (synthetic; proves the event mapping, never a real account). The
+    // ctxgrowth keyword lets E2E prove live usage re-rendering without a
+    // real provider; every other prompt keeps the frozen baseline values.
+    const ctxGrowth = lower.includes("ctxgrowth");
+    const lastInputTokens = ctxGrowth ? 12600 : 12000;
+    const lastOutputTokens = ctxGrowth ? 1000 : 800;
+    const sessionInputTokens = ctxGrowth ? 43800 : 43000;
+    const sessionOutputTokens = ctxGrowth ? 3410 : 2210;
     notify("thread/tokenUsage/updated", {
       threadId, turnId,
       tokenUsage: {
-        last: { totalTokens: 12800, inputTokens: 12000, outputTokens: 800 },
-        total: { totalTokens: 45210, inputTokens: 43000, outputTokens: 2210 },
+        last: {
+          totalTokens: lastInputTokens + lastOutputTokens,
+          inputTokens: lastInputTokens,
+          outputTokens: lastOutputTokens,
+        },
+        total: {
+          totalTokens: sessionInputTokens + sessionOutputTokens,
+          inputTokens: sessionInputTokens,
+          outputTokens: sessionOutputTokens,
+        },
         modelContextWindow: 128000,
       },
     });

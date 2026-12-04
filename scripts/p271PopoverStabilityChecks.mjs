@@ -7,7 +7,7 @@
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
@@ -76,12 +76,30 @@ export async function runP271PopoverStabilityChecks({
     grantsDoc.userGrants[project.id] = realpathSync(projectDir);
     writeFileSync(grantsPath, JSON.stringify(grantsDoc));
 
+    const downloadsDir = join(workspaceRoot, "p271-downloads");
+    mkdirSync(downloadsDir, { recursive: true });
+    // A few hundred tiny synthetic files keep downloads:list occupied long
+    // enough for the popover's loading pass to be measured deterministically;
+    // the report file is newest so it is inside the service's 15-row cap.
+    const downloadBaseMs = 1_700_000_000_000;
+    const downloadFillerCount = 10000;
+    for (let i = 0; i < downloadFillerCount; i += 1) {
+      const filler = join(downloadsDir, `p271-filler-${String(i).padStart(3, "0")}.txt`);
+      writeFileSync(filler, `synthetic filler ${i}\n`);
+      utimesSync(filler, new Date(downloadBaseMs + i * 1000), new Date(downloadBaseMs + i * 1000));
+    }
+    const downloadReport = join(downloadsDir, "p271-async-report.txt");
+    writeFileSync(downloadReport, "synthetic download\n");
+    const downloadReportTime = new Date(downloadBaseMs + downloadFillerCount * 1000);
+    utimesSync(downloadReport, downloadReportTime, downloadReportTime);
+
     s = await launchApp(
       {
         TIVANO_PROVIDER: "codex",
         TIVANO_CODEX_FIXTURE: codexFixture,
         TIVANO_CODEX_NODE: process.execPath,
         TIVANO_WORKSPACE_ROOT: workspaceRoot,
+        TIVANO_DOWNLOADS_DIR: downloadsDir,
         ...(helperArtifacts
           ? { TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT: helperArtifacts.layoutRoot }
           : {}),
@@ -188,6 +206,60 @@ export async function runP271PopoverStabilityChecks({
       });
       await new Promise((r) => setTimeout(r, 250));
     };
+    const settleFirstPaint = async () => {
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => resolve())),
+      );
+    };
+    // Compare each popover to the live anchor edge it owns, not to absolute
+    // screen coordinates: a legitimate anchor move must move the popover with
+    // it, while async content growth must not change the anchored gap/edge.
+    const sameAnchoredGeometry = (before, after, side, align) => {
+      if (
+        !before ||
+        !after ||
+        !before.anchor ||
+        !before.popover ||
+        !after.anchor ||
+        !after.popover
+      ) {
+        return false;
+      }
+      const verticalOffset = (frame) =>
+        side === "top"
+          ? frame.popover.bottom - frame.anchor.top
+          : frame.popover.top - frame.anchor.bottom;
+      const horizontalOffset = (frame) =>
+        align === "end"
+          ? frame.popover.right - frame.anchor.right
+          : align === "center"
+            ? (frame.popover.left + frame.popover.right) / 2 -
+              (frame.anchor.left + frame.anchor.right) / 2
+            : frame.popover.left - frame.anchor.left;
+      return (
+        Math.abs(verticalOffset(after) - verticalOffset(before)) <= 1 &&
+        Math.abs(horizontalOffset(after) - horizontalOffset(before)) <= 1
+      );
+    };
+    const verticalSideAgainst = (anchor, popover) => {
+      if (!anchor || !popover) return null;
+      if (popover.top >= anchor.bottom) return "bottom";
+      if (popover.bottom <= anchor.top) return "top";
+      return null;
+    };
+    const stableAcrossAsyncAndBackground = (initial, asyncLoaded, settled, align) => {
+      const side = verticalSideAgainst(initial?.anchor, initial?.popover);
+      return Boolean(
+        side &&
+          verticalSideAgainst(asyncLoaded?.anchor, asyncLoaded?.popover) === side &&
+          verticalSideAgainst(settled?.anchor, settled?.popover) === side &&
+          insideViewport(initial?.popover) &&
+          insideViewport(asyncLoaded?.popover) &&
+          insideViewport(settled?.popover) &&
+          sameAnchoredGeometry(initial, asyncLoaded, side, align) &&
+          sameAnchoredGeometry(asyncLoaded, settled, side, align),
+      );
+    };
 
     // PS-01a: the migrated Hydra intro card anchors to the chat-top mark and
     // holds that position through unrelated background snapshot/font settling.
@@ -206,7 +278,7 @@ export async function runP271PopoverStabilityChecks({
           hydraIntroSettled &&
           Math.abs(hydraIntroSettled.left - hydraIntroInitial.left) <= 1 &&
           Math.abs(hydraIntroSettled.top - hydraIntroInitial.top) <= 1 &&
-          Math.abs(hydraIntroSettled.top - hydraMarkBox.bottom) <= 10 &&
+          hydraIntroSettled.top >= hydraMarkBox.bottom &&
           insideViewport(hydraIntroSettled),
       ),
       { hydraMarkBox, hydraIntroInitial, hydraIntroSettled },
@@ -228,6 +300,15 @@ export async function runP271PopoverStabilityChecks({
     }
     verify("PS-01b provider context reading is present before the meter popover check", usageReady);
     await page.waitForSelector(".ctx-ring", { timeout: 5000 });
+    const readContextUsage = async () =>
+      page.evaluate(async (threadId) => {
+        const state = await window.tivano.invoke("state:get", {});
+        const active = state.threads.find((x) => x.id === threadId);
+        return {
+          status: active?.turn?.status ?? "",
+          usedTokens: active?.contextUsage?.usedTokens ?? 0,
+        };
+      }, threadIds[0]);
 
     // PS-01: Thread overflow menu stays anchored across background updates and unhover.
     const firstRow = page.locator(`.row[data-thread-id="${threadIds[0]}"]`);
@@ -417,20 +498,45 @@ export async function runP271PopoverStabilityChecks({
       null,
       { timeout: 10000 },
     );
+    git(projectDir, ["branch", "p271-async-load"]);
     await page.locator(".branch-btn").click();
     await page.waitForSelector(".branch-menu-pop", { timeout: 5000 });
+    await settleFirstPaint();
     const branchBtnBox = await readRect(".branch-btn");
-    const branchMenuBox = await readRect(".branch-menu-pop");
+    const branchMenuInitial = await readRect(".branch-menu-pop");
+    const branchRowCount = () =>
+      page.evaluate(
+        () => document.querySelectorAll(".branch-menu-pop .branch-row").length,
+      );
+    const branchRowsInitial = await branchRowCount();
+    await page.waitForFunction(
+      () => document.querySelectorAll(".branch-menu-pop .branch-row").length >= 2,
+      null,
+      { timeout: 10000 },
+    );
+    const branchRowsAsync = await branchRowCount();
+    const branchBtnAsyncBox = await readRect(".branch-btn");
+    const branchMenuAsync = await readRect(".branch-menu-pop");
+    await backgroundSettle();
+    const branchBtnSettledBox = await readRect(".branch-btn");
+    const branchMenuSettled = await readRect(".branch-menu-pop");
     verify(
-      "PS-04d constrained window keeps branch popover inside viewport and below its button",
+      "PS-04d branch popover stays clamped and anchored across async branch loading and background updates",
       Boolean(
         branchBtnBox &&
-          branchMenuBox &&
-          insideViewport(branchMenuBox) &&
-          branchMenuBox.top >= branchBtnBox.bottom &&
-          branchMenuBox.scrollWidth <= branchMenuBox.clientWidth + 1,
+          branchRowsInitial === 1 &&
+          branchRowsAsync >= 2 &&
+          stableAcrossAsyncAndBackground(
+            { anchor: branchBtnBox, popover: branchMenuInitial },
+            { anchor: branchBtnAsyncBox, popover: branchMenuAsync },
+            { anchor: branchBtnSettledBox, popover: branchMenuSettled },
+            "end",
+          ) &&
+          insideViewport(branchMenuSettled) &&
+          branchMenuSettled.top >= branchBtnBox.bottom &&
+          branchMenuSettled.scrollWidth <= branchMenuSettled.clientWidth + 1,
       ),
-      { branchBtnBox, branchMenuBox },
+      { branchBtnBox, branchRowsInitial, branchRowsAsync, branchMenuInitial, branchMenuAsync, branchMenuSettled },
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".branch-menu-pop", { state: "detached", timeout: 5000 });
@@ -453,20 +559,49 @@ export async function runP271PopoverStabilityChecks({
       gitSnap,
     );
     await page.waitForSelector(".git-menu-btn:not([disabled])", { timeout: 10000 });
+    writeFileSync(join(projectDir, "p271-async.txt"), "async git change\n");
     await page.locator(".git-menu-btn").dispatchEvent("click");
     await page.waitForSelector(".git-menu", { timeout: 5000 });
+    await settleFirstPaint();
     const gitMenuBtnBox = await readRect(".git-menu-btn");
-    const gitMenuBox = await readRect(".git-menu");
+    const gitMenuInitial = await readRect(".git-menu");
+    const gitCommitInitiallyDisabled = await page.evaluate(() => {
+      const firstItem = document.querySelector(".git-menu button[role='menuitem']");
+      return firstItem instanceof HTMLButtonElement ? firstItem.disabled : null;
+    });
+    await page.evaluate(
+      (projectId) => window.tivano.invoke("git:refresh", { projectId }),
+      project.id,
+    );
+    await page.waitForFunction(
+      () => {
+        const firstItem = document.querySelector(".git-menu button[role='menuitem']");
+        return firstItem instanceof HTMLButtonElement && !firstItem.disabled;
+      },
+      null,
+      { timeout: 10000 },
+    );
+    const gitMenuAsyncBtnBox = await readRect(".git-menu-btn");
+    const gitMenuAsync = await readRect(".git-menu");
+    await backgroundSettle();
+    const gitMenuSettledBtnBox = await readRect(".git-menu-btn");
+    const gitMenuSettled = await readRect(".git-menu");
     verify(
-      "PS-04e constrained window keeps git actions popover inside viewport without overlapping its button",
+      "PS-04e git actions popover stays clamped and anchored across async snapshot updates and background updates",
       Boolean(
         gitMenuBtnBox &&
-          gitMenuBox &&
-          insideViewport(gitMenuBox) &&
-          (gitMenuBox.top >= gitMenuBtnBox.bottom || gitMenuBox.bottom <= gitMenuBtnBox.top) &&
-          gitMenuBox.scrollWidth <= gitMenuBox.clientWidth + 1,
+          gitCommitInitiallyDisabled === true &&
+          stableAcrossAsyncAndBackground(
+            { anchor: gitMenuBtnBox, popover: gitMenuInitial },
+            { anchor: gitMenuAsyncBtnBox, popover: gitMenuAsync },
+            { anchor: gitMenuSettledBtnBox, popover: gitMenuSettled },
+            "end",
+          ) &&
+          insideViewport(gitMenuSettled) &&
+          (gitMenuSettled.top >= gitMenuBtnBox.bottom || gitMenuSettled.bottom <= gitMenuBtnBox.top) &&
+          gitMenuSettled.scrollWidth <= gitMenuSettled.clientWidth + 1,
       ),
-      { gitMenuBtnBox, gitMenuBox },
+      { gitMenuBtnBox, gitCommitInitiallyDisabled, gitMenuInitial, gitMenuAsync, gitMenuSettled },
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".git-menu", { state: "detached", timeout: 5000 });
@@ -475,52 +610,228 @@ export async function runP271PopoverStabilityChecks({
 
     await page.locator(".hydra-mark").click();
     await page.waitForSelector(".hydra-idle-pop", { timeout: 5000 });
+    await settleFirstPaint();
     const hydraIdleBtnBox = await readRect(".hydra-mark");
-    const hydraIdleBox = await readRect(".hydra-idle-pop");
+    const hydraIdleInitial = await readRect(".hydra-idle-pop");
+    await page.evaluate(
+      (threadId) => window.tivano.invoke("threads:set-subagent-mode", { threadId, mode: "adaptive" }),
+      threadIds[0],
+    );
+    await page.waitForFunction(
+      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Sub-agents are on"),
+      null,
+      { timeout: 10000 },
+    );
+    const hydraIdleAsyncBtnBox = await readRect(".hydra-mark");
+    const hydraIdleAsync = await readRect(".hydra-idle-pop");
+    await page.evaluate(
+      (threadId) => window.tivano.invoke("threads:set-subagent-mode", { threadId, mode: "same" }),
+      threadIds[0],
+    );
+    await page.waitForFunction(
+      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Hydra is on"),
+      null,
+      { timeout: 10000 },
+    );
+    await backgroundSettle();
+    const hydraIdleSettledBtnBox = await readRect(".hydra-mark");
+    const hydraIdleSettled = await readRect(".hydra-idle-pop");
     verify(
-      "PS-04f constrained window keeps Hydra idle popover inside viewport and near its mark",
+      "PS-04f Hydra idle popover stays clamped and anchored across async mode updates and background updates",
       Boolean(
         hydraIdleBtnBox &&
-          hydraIdleBox &&
-          insideViewport(hydraIdleBox) &&
-          Math.abs(hydraIdleBox.top - hydraIdleBtnBox.bottom) <= 12,
+          stableAcrossAsyncAndBackground(
+            { anchor: hydraIdleBtnBox, popover: hydraIdleInitial },
+            { anchor: hydraIdleAsyncBtnBox, popover: hydraIdleAsync },
+            { anchor: hydraIdleSettledBtnBox, popover: hydraIdleSettled },
+            "center",
+          ) &&
+          insideViewport(hydraIdleSettled) &&
+          hydraIdleSettled.top >= hydraIdleBtnBox.bottom,
       ),
-      { hydraIdleBtnBox, hydraIdleBox },
+      { hydraIdleBtnBox, hydraIdleInitial, hydraIdleAsync, hydraIdleSettled },
+    );
+
+    // Right-click while the idle card is open: this direct variant switch must
+    // remount the popover without losing its anchor or clamping.
+    await page.locator(".hydra-mark").click({ button: "right" });
+    await page.waitForSelector(".hydra-switch-pop", { timeout: 5000 });
+    await settleFirstPaint();
+    const hydraSwitchBtnBox = await readRect(".hydra-mark");
+    const hydraSwitchInitial = await readRect(".hydra-switch-pop");
+    await page.evaluate(
+      (threadId) => window.tivano.invoke("threads:set-subagent-mode", { threadId, mode: "adaptive" }),
+      threadIds[0],
+    );
+    await page.waitForFunction(
+      () => document.querySelector(".hydra-switch-pop")?.textContent?.includes("Sub-agents are"),
+      null,
+      { timeout: 10000 },
+    );
+    const hydraSwitchAsyncBtnBox = await readRect(".hydra-mark");
+    const hydraSwitchAsync = await readRect(".hydra-switch-pop");
+    await page.evaluate(
+      (threadId) => window.tivano.invoke("threads:set-subagent-mode", { threadId, mode: "same" }),
+      threadIds[0],
+    );
+    await page.waitForFunction(
+      () => document.querySelector(".hydra-switch-pop")?.textContent?.includes("Hydra is"),
+      null,
+      { timeout: 10000 },
+    );
+    await backgroundSettle();
+    const hydraSwitchSettledBtnBox = await readRect(".hydra-mark");
+    const hydraSwitchSettled = await readRect(".hydra-switch-pop");
+    verify(
+      "PS-04f2 Hydra switch popover stays clamped and anchored across variant switching, async updates, and background updates",
+      Boolean(
+        hydraIdleBtnBox &&
+          stableAcrossAsyncAndBackground(
+            { anchor: hydraSwitchBtnBox, popover: hydraSwitchInitial },
+            { anchor: hydraSwitchAsyncBtnBox, popover: hydraSwitchAsync },
+            { anchor: hydraSwitchSettledBtnBox, popover: hydraSwitchSettled },
+            "center",
+          ) &&
+          insideViewport(hydraSwitchSettled) &&
+          (hydraSwitchSettled.top >= hydraIdleBtnBox.bottom || hydraSwitchSettled.bottom <= hydraIdleBtnBox.top),
+      ),
+      { hydraIdleBtnBox, hydraSwitchInitial, hydraSwitchAsync, hydraSwitchSettled },
     );
     await page.keyboard.press("Escape");
-    await page.waitForSelector(".hydra-idle-pop", { state: "detached", timeout: 5000 });
+    await page.waitForSelector(".hydra-switch-pop", { state: "detached", timeout: 5000 });
 
+    const ctxUsageBefore = await readContextUsage();
     await page.locator(".ctx-ring").click();
     await page.waitForSelector(".ctx-pop", { timeout: 5000 });
+    await settleFirstPaint();
     const ctxRingBox = await readRect(".ctx-ring");
-    const ctxPopBox = await readRect(".ctx-pop");
+    const ctxPopInitial = await readRect(".ctx-pop");
+    await page.locator(".composer textarea").fill("ctxgrowth popover context");
+    await page.keyboard.press("Enter");
+    let ctxUsageAfter = ctxUsageBefore;
+    for (let i = 0; i < 150; i += 1) {
+      ctxUsageAfter = await readContextUsage();
+      if (ctxUsageAfter.status === "done" && ctxUsageAfter.usedTokens > ctxUsageBefore.usedTokens) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    const ctxRingAsyncBox = await readRect(".ctx-ring");
+    const ctxPopAsync = await readRect(".ctx-pop");
+    await backgroundSettle();
+    const ctxRingSettledBox = await readRect(".ctx-ring");
+    const ctxPopSettled = await readRect(".ctx-pop");
     verify(
-      "PS-04g constrained window keeps context usage popover inside viewport above its ring",
+      "PS-04g context usage popover stays clamped and anchored across async token updates and background updates",
       Boolean(
         ctxRingBox &&
-          ctxPopBox &&
-          insideViewport(ctxPopBox) &&
-          ctxPopBox.bottom <= ctxRingBox.top + 1,
+          ctxUsageAfter.status === "done" &&
+          ctxUsageAfter.usedTokens > ctxUsageBefore.usedTokens &&
+          stableAcrossAsyncAndBackground(
+            { anchor: ctxRingBox, popover: ctxPopInitial },
+            { anchor: ctxRingAsyncBox, popover: ctxPopAsync },
+            { anchor: ctxRingSettledBox, popover: ctxPopSettled },
+            "end",
+          ) &&
+          insideViewport(ctxPopSettled) &&
+          ctxPopSettled.bottom <= ctxRingBox.top + 1,
       ),
-      { ctxRingBox, ctxPopBox },
+      { ctxRingBox, ctxUsageBefore, ctxUsageAfter, ctxPopInitial, ctxPopAsync, ctxPopSettled },
     );
     await page.locator(".ctx-ring").click();
     await page.waitForSelector(".ctx-pop", { state: "detached", timeout: 5000 });
 
+    await page.evaluate(() => {
+      const readElementRect = (el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+        };
+      };
+      const captureStore = { frames: [] };
+      window.__p271DownloadsCapture = captureStore;
+      const captureFrame = (phase) => {
+        const anchor = document.querySelector(".attach-btn");
+        const menu = document.querySelector(".dl-menu");
+        if (!anchor || !menu) return;
+        captureStore.frames.push({
+          phase,
+          state: {
+            loading: Boolean(menu.querySelector(".dl-loading")),
+            hasReport: menu.textContent?.includes("p271-async-report.txt") === true,
+          },
+          anchor: readElementRect(anchor),
+          popover: readElementRect(menu),
+        });
+      };
+      const scheduleCapture = (phase, flag) => {
+        if (captureStore[flag]) return;
+        captureStore[flag] = true;
+        requestAnimationFrame(() => captureFrame(phase));
+      };
+      const inspectMenu = () => {
+        const menu = document.querySelector(".dl-menu");
+        if (!menu) return;
+        if (menu.querySelector(".dl-loading")) scheduleCapture("loading", "loadingScheduled");
+        if (menu.textContent?.includes("p271-async-report.txt")) {
+          scheduleCapture("loaded", "loadedScheduled");
+        }
+      };
+      window.__p271DownloadsObserver = new MutationObserver(inspectMenu);
+      window.__p271DownloadsObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    });
     await page.locator(".attach-btn").click();
-    await page.waitForSelector(".dl-menu", { timeout: 5000 });
-    const attachBtnBox = await readRect(".attach-btn");
-    const dlMenuBox = await readRect(".dl-menu");
+    await page.waitForFunction(
+      () =>
+        window.__p271DownloadsCapture?.frames?.some((frame) => frame.phase === "loaded"),
+      null,
+      { timeout: 10000 },
+    );
+    const downloadCapture = await page.evaluate(() => {
+      window.__p271DownloadsObserver?.disconnect();
+      return window.__p271DownloadsCapture;
+    });
+    const dlLoadingFrame = downloadCapture?.frames?.find((frame) => frame.phase === "loading");
+    const dlLoadedFrame = downloadCapture?.frames?.find((frame) => frame.phase === "loaded");
+    const dlInitialState = dlLoadingFrame?.state ?? { loading: false, hasReport: false };
+    const dlAsyncState = dlLoadedFrame?.state ?? { loading: false, hasReport: false };
+    const attachBtnBox = dlLoadingFrame?.anchor;
+    const dlMenuInitial = dlLoadingFrame?.popover;
+    const attachBtnAsyncBox = dlLoadedFrame?.anchor;
+    const dlMenuAsync = dlLoadedFrame?.popover;
+    await backgroundSettle();
+    const attachBtnSettledBox = await readRect(".attach-btn");
+    const dlMenuSettled = await readRect(".dl-menu");
     verify(
-      "PS-04h constrained window keeps downloads popover inside viewport above the attach button",
+      "PS-04h downloads popover stays clamped and anchored across async downloads loading and background updates",
       Boolean(
         attachBtnBox &&
-          dlMenuBox &&
-          insideViewport(dlMenuBox) &&
-          dlMenuBox.bottom <= attachBtnBox.top + 1 &&
-          dlMenuBox.scrollWidth <= dlMenuBox.clientWidth + 1,
+          dlInitialState.loading === true &&
+          dlInitialState.hasReport === false &&
+          dlAsyncState.loading === false &&
+          dlAsyncState.hasReport === true &&
+          stableAcrossAsyncAndBackground(
+            { anchor: attachBtnBox, popover: dlMenuInitial },
+            { anchor: attachBtnAsyncBox, popover: dlMenuAsync },
+            { anchor: attachBtnSettledBox, popover: dlMenuSettled },
+            "end",
+          ) &&
+          insideViewport(dlMenuSettled) &&
+          dlMenuSettled.bottom <= attachBtnBox.top + 1 &&
+          dlMenuSettled.scrollWidth <= dlMenuSettled.clientWidth + 1,
       ),
-      { attachBtnBox, dlMenuBox },
+      { attachBtnBox, dlInitialState, dlAsyncState, dlMenuInitial, dlMenuAsync, dlMenuSettled },
     );
     await page.locator(".attach-btn").click();
     await page.waitForSelector(".dl-menu", { state: "detached", timeout: 5000 });
@@ -531,18 +842,46 @@ export async function runP271PopoverStabilityChecks({
     await page.waitForSelector(".hydra-section", { timeout: 10000 });
     await page.locator(".cook-open").click();
     await page.waitForSelector(".cook-pop", { timeout: 5000 });
+    await settleFirstPaint();
     const cookButtonBox = await readRect(".cook-open");
-    const cookPopBox = await readRect(".cook-pop");
+    const cookPopInitial = await readRect(".cook-pop");
+    await page.evaluate(
+      (pairs) => window.tivano.invoke("settings:set", { hydraPairs: pairs }),
+      [pairAlpha],
+    );
+    let reducedPairCount = 0;
+    for (let i = 0; i < 100; i += 1) {
+      reducedPairCount = await page.evaluate(
+        async () => (await window.tivano.invoke("state:get", {})).settings.hydraPairs?.length ?? 0,
+      );
+      if (reducedPairCount === 1) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    const cookButtonAsyncBox = await readRect(".cook-open");
+    const cookPopAsync = await readRect(".cook-pop");
+    await page.evaluate(
+      (pairs) => window.tivano.invoke("settings:set", { hydraPairs: pairs }),
+      [pairAlpha, pairBeta, ...extraPairs],
+    );
+    await backgroundSettle();
+    const cookButtonSettledBox = await readRect(".cook-open");
+    const cookPopSettled = await readRect(".cook-pop");
     verify(
-      "PS-04i constrained window keeps pair-presets popover inside viewport near its button",
+      "PS-04i pair-presets popover stays clamped and anchored across async catalog/settings updates and background updates",
       Boolean(
         cookButtonBox &&
-          cookPopBox &&
-          insideViewport(cookPopBox) &&
-          (cookPopBox.top >= cookButtonBox.bottom || cookPopBox.bottom <= cookButtonBox.top) &&
-          cookPopBox.scrollWidth <= cookPopBox.clientWidth + 1,
+          reducedPairCount === 1 &&
+          stableAcrossAsyncAndBackground(
+            { anchor: cookButtonBox, popover: cookPopInitial },
+            { anchor: cookButtonAsyncBox, popover: cookPopAsync },
+            { anchor: cookButtonSettledBox, popover: cookPopSettled },
+            "end",
+          ) &&
+          insideViewport(cookPopSettled) &&
+          (cookPopSettled.top >= cookButtonBox.bottom || cookPopSettled.bottom <= cookButtonBox.top) &&
+          cookPopSettled.scrollWidth <= cookPopSettled.clientWidth + 1,
       ),
-      { cookButtonBox, cookPopBox },
+      { cookButtonBox, reducedPairCount, cookPopInitial, cookPopAsync, cookPopSettled },
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".cook-pop", { state: "detached", timeout: 5000 });

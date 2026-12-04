@@ -192,7 +192,7 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
       window.removeEventListener("resize", onSync);
       scroller?.removeEventListener("scroll", onSync);
     };
-  }, [options.open, options.scrollContainer, syncPosition]);
+  }, [options.open, options.scrollContainer, options.targetKey, syncPosition]);
 
   const matchedPos =
     posState !== null && posState.targetKey === options.targetKey ? posState.position : null;
