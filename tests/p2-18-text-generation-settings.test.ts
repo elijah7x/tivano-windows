@@ -72,7 +72,7 @@ function rig(catalog: CodexModelOption[] | null) {
   const engine = new Engine(store, provider, root, "0.0.0-test");
   const svc = new LocalControlService(engine, root, "dev");
   services.push(svc);
-  const allowedUrl = "file:///C:/app/index.html";
+  const allowedUrl = "file:///app/index.html";
   const unreg = registerIpc({ engine, allowedUrl, broadcast: () => {} });
   unregister.push(unreg);
   const event = {
