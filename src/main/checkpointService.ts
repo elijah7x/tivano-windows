@@ -584,6 +584,65 @@ export class CheckpointService {
     return { kind: "unavailable", reason: "capture-failed" };
   }
 
+  /**
+   * Turn-scoped changed paths from the captured before/after manifests
+   * (P1-41 shell outputs). A shell command creates files no structured
+   * fileChange event ever names; the checkpoint pair is the existing
+   * turn-scoped record of what actually changed, so comparing the two
+   * stored manifests recovers those paths WITHOUT scanning a directory
+   * at catalog time. Only stored manifests are read — the live worktree,
+   * index and HEAD are never consulted.
+   *
+   * A path counts when its end-capture worktree state is a file or
+   * symlink the base capture did not record identically: created,
+   * content-changed, replaced or kind-changed. A shell-created untracked
+   * file is exactly the no-base-entry case (it could not have been
+   * listed before it existed), so omission in the BASE manifest counts
+   * as creation here — unlike destructive preview, a wrong candidate
+   * is harmless: it must still exist and match an artifact extension
+   * before anything surfaces. Entries the END manifest omits never
+   * count (omission is not absence there either). Bounded and sorted;
+   * foreign/mismatched pairs yield an empty list, never an error.
+   */
+  changedWorktreePaths(
+    projectId: string,
+    threadId: string,
+    turnId: string,
+    baseCheckpointId: string,
+    endCheckpointId: string,
+  ): string[] {
+    let base: CheckpointManifest;
+    let end: CheckpointManifest;
+    try {
+      base = this.store.loadManifest(baseCheckpointId);
+      end = this.store.loadManifest(endCheckpointId);
+    } catch {
+      return [];
+    }
+    if (
+      base.projectId !== projectId ||
+      end.projectId !== projectId ||
+      base.threadId !== threadId ||
+      end.threadId !== threadId ||
+      base.turnId !== turnId ||
+      end.turnId !== turnId ||
+      base.phase !== "before" ||
+      end.phase !== "after" ||
+      base.grantDir !== end.grantDir
+    )
+      return [];
+    const baseByPath = new Map(base.entries.map((e) => [e.path, e.worktree]));
+    const changed: string[] = [];
+    for (const e of end.entries) {
+      if (changed.length >= TOUCHED_CAP) break;
+      if (e.worktree.kind === "absent") continue;
+      const before = baseByPath.get(e.path);
+      if (before !== undefined && sameManifestWorktree(before, e.worktree)) continue;
+      changed.push(e.path);
+    }
+    return changed.sort();
+  }
+
   /** null = stable; string = the instability reason (retries or fails). */
   private async verifyStable(
     op: Op,
@@ -1392,6 +1451,17 @@ function fingerprintManifestWorktree(w: ManifestEntry["worktree"]): string {
   if (w.kind === "file") return `file:${w.sha256}:${w.size}:${w.exec ? 1 : 0}`;
   if (w.kind === "symlink") return `symlink:${sha256Text(w.target)}`;
   return "absent";
+}
+
+/** Exact worktree-state equality across two manifests — content hash,
+ *  size, exec bit, link text and kind all count as the same file only
+ *  when every one matches. */
+function sameManifestWorktree(a: ManifestWorktree, b: ManifestWorktree): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "file" && b.kind === "file")
+    return a.sha256 === b.sha256 && a.size === b.size && a.exec === b.exec;
+  if (a.kind === "symlink" && b.kind === "symlink") return a.target === b.target;
+  return true;
 }
 
 function sameIndexMap(

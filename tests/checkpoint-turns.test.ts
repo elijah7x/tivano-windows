@@ -57,6 +57,10 @@ function rig(opts: {
     touchedPaths: string[],
     path: string,
   ) => Promise<{ kind: string; patch?: string; reason?: string }>;
+  changedImpl?: (
+    baseCheckpointId: string,
+    endCheckpointId: string,
+  ) => string[];
   grant?: WorkspaceGrant;
 } = {}) {
   const state = { threads: [thread()] as ChatThread[], projects: [project] };
@@ -95,6 +99,13 @@ function rig(opts: {
       (await opts.diffImpl?.(baseCheckpointId, endCheckpointId, touchedPaths, path)) ?? {
         kind: "empty" as const,
       },
+    changedWorktreePaths: (
+      _projectId: string,
+      _threadId: string,
+      _turnId: string,
+      baseCheckpointId: string,
+      endCheckpointId: string,
+    ) => opts.changedImpl?.(baseCheckpointId, endCheckpointId) ?? [],
     onProjectDeleted: () => {},
     onThreadDeleted: () => {},
     dispose: async () => ({ problems: [] as string[] }),
@@ -244,6 +255,83 @@ describe("checkpoint-turn lifecycle", () => {
     expect(rec.endCheckpointId).toBe("ck-after-tu-1");
   });
 
+  it("complete pair records checkpoint-detected shell outputs apart from structured edits", async () => {
+    // A shell command creates files no fileChange event names: the
+    // before/end manifest comparison is the turn-scoped source that
+    // recovers them (P1-41). They persist in detectedPaths ONLY — the
+    // whole-worktree delta can include external concurrent edits, so
+    // touchedPaths (undo/preview/diff semantics) keeps the structured
+    // edit attribution exclusively.
+    const { coord, ledger, state } = rig({
+      changedImpl: (base, end) => {
+        expect(base).toBe("ck-before-tu-1");
+        expect(end).toBe("ck-after-tu-1");
+        return ["out/generated.md", "src/a.ts"];
+      },
+    });
+    const th = thread({
+      turn: {
+        id: "tu-1",
+        threadId: "th-1",
+        status: "running",
+        seq: 0,
+        startedAt: 1,
+        assistantMessageId: "m1",
+      },
+      messages: [
+        { id: "m1", role: "assistant", content: "", status: "done", ts: 1, turnId: "tu-1" },
+      ],
+    });
+    state.threads = [th];
+    expect(await coord.beginTurn(th, "tu-1")).toBe(true);
+    coord.recordEdits("tu-1", ["src/a.ts"]);
+    th.turn = null;
+    coord.turnEnded("th-1", "tu-1", "done");
+    await tick();
+    await tick();
+    const rec = ledger.byTurn("th-1", "tu-1")!;
+    expect(rec.status).toBe("complete");
+    expect(rec.touchedPaths).toEqual(["src/a.ts"]);
+    expect(rec.detectedPaths).toEqual(["out/generated.md", "src/a.ts"]);
+  });
+
+  it("complete pair records shell-created outputs even with no structured edits", async () => {
+    const { coord, ledger, state } = rig({
+      changedImpl: () => ["notes/shell-only.md"],
+    });
+    const th = thread({
+      turn: {
+        id: "tu-1",
+        threadId: "th-1",
+        status: "running",
+        seq: 0,
+        startedAt: 1,
+        assistantMessageId: "m1",
+      },
+      messages: [
+        { id: "m1", role: "assistant", content: "", status: "done", ts: 1, turnId: "tu-1" },
+      ],
+    });
+    state.threads = [th];
+    expect(await coord.beginTurn(th, "tu-1")).toBe(true);
+    th.turn = null;
+    coord.turnEnded("th-1", "tu-1", "done");
+    await tick();
+    await tick();
+    const rec = ledger.byTurn("th-1", "tu-1")!;
+    expect(rec.status).toBe("complete");
+    expect(rec.touchedPaths).toEqual([]);
+    expect(rec.detectedPaths).toEqual(["notes/shell-only.md"]);
+    // The separation survives a REAL ledger reload: dropping the parsed
+    // cache re-reads and re-validates the JSON document from disk, so
+    // validateRecord's detectedPaths deserialization is exercised —
+    // undo-facing touchedPaths never absorb the whole-manifest delta.
+    ledger.reloadForTest();
+    const recAgain = ledger.byTurn("th-1", "tu-1")!;
+    expect(recAgain.touchedPaths).toEqual([]);
+    expect(recAgain.detectedPaths).toEqual(["notes/shell-only.md"]);
+  });
+
   it("cancelled turn invalidates instead of capturing end", async () => {
     const { coord, ledger, state, calls } = rig();
     const th = thread({
@@ -390,6 +478,10 @@ describe("coordinator rejection handling (P2L-REPAIR-01)", () => {
     const service = {
       capture: async () => ({ kind: "captured" as const, checkpointId: "ck" }),
       preview: async () => ({ kind: "unavailable" as const }),
+      // Present so captureEnd reaches safeUpdate against the broken
+      // ledger — the path this test exists to exercise — instead of
+      // short-circuiting on a TypeError inside the stub itself.
+      changedWorktreePaths: () => [] as string[],
       onProjectDeleted: () => {},
       onThreadDeleted: () => {},
       dispose: async () => ({ problems: [] as string[] }),
@@ -415,9 +507,13 @@ describe("coordinator rejection handling (P2L-REPAIR-01)", () => {
     coord.turnEnded("th-1", "tu-1", "done");
     await tick();
     await tick();
-    // No phantom complete — and the shadow failure is visible.
+    // No phantom complete — and the shadow failure is visible WITH the
+    // ledger reason, proving safeUpdate itself refused the broken root.
     expect(ledger.byTurn("th-1", "tu-1")?.status ?? "unavailable").not.toBe("complete");
-    expect(coord.list("th-1").some((r) => r.status === "unavailable")).toBe(true);
+    const shadow = coord.list("th-1").find((r) => r.status === "unavailable");
+    expect(shadow).toBeDefined();
+    expect(typeof shadow?.reason).toBe("string");
+    expect(shadow?.reason?.length).toBeGreaterThan(0);
   });
 
   it("closing and deletion against a broken ledger never throw", async () => {

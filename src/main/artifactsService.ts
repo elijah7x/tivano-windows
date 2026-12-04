@@ -20,7 +20,18 @@ import {
 export interface ArtifactSources {
   directory: string | null;
   messages: readonly ArtifactSourceMessage[];
-  turns: readonly { turnId: string; touchedPaths: readonly string[] }[];
+  /** Per-turn ledger records. `touchedPaths` is the structured edit
+   *  attribution; `detectedPaths` is the checkpoint pair's own proven
+   *  delta — the shell-command outputs no edit event names (P1-41).
+   *  Both feed the catalog only; undo/preview never read detectedPaths. */
+  turns: readonly {
+    turnId: string;
+    touchedPaths: readonly string[];
+    detectedPaths?: readonly string[];
+  }[];
+  /** Main-resolved library copies of the thread's user attachments —
+   *  never output artifacts, however often the assistant quotes them. */
+  excludePaths?: readonly string[];
 }
 
 /** Bounded so a long session with many chats cannot grow the id map. */
@@ -50,7 +61,7 @@ export class ArtifactsService {
     const touchedByTurn = new Map<string, readonly string[]>();
     for (const t of sources.turns) {
       const prev = touchedByTurn.get(t.turnId) ?? [];
-      touchedByTurn.set(t.turnId, [...prev, ...t.touchedPaths]);
+      touchedByTurn.set(t.turnId, [...prev, ...t.touchedPaths, ...(t.detectedPaths ?? [])]);
     }
     const resolved = resolveArtifacts(
       collectArtifactCandidates({ messages: sources.messages, touchedByTurn }),
@@ -59,6 +70,7 @@ export class ArtifactsService {
         workingDirectory: sources.directory,
         home: this.opts.home !== undefined ? this.opts.home : homedir(),
         statFile: this.opts.statFile ?? statRegularFile,
+        ...(sources.excludePaths !== undefined ? { excludePaths: sources.excludePaths } : {}),
       },
     );
     const ids = new Map<string, string>();

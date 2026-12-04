@@ -224,6 +224,55 @@ describe("P1-41 artifact resolution (posix) and bounds", () => {
   });
 });
 
+describe("P1-41 artifact exclusion of user attachments", () => {
+  it("drops exact resolved excludePaths matches on posix and win32", () => {
+    const files: Record<string, number> = {
+      "/srv/proj/out/report.md": 1,
+      "/data/attachments/att-1/input.pdf": 3,
+    };
+    const statFile = statFrom(files);
+    const rows = resolveArtifacts(
+      [{ raw: "out/report.md" }, { raw: "/data/attachments/att-1/input.pdf" }],
+      {
+        pathApi: posix,
+        workingDirectory: "/srv/proj",
+        home: null,
+        statFile,
+        excludePaths: ["/data/attachments/att-1/input.pdf"],
+      },
+    );
+    expect(rows.map((r) => r.name)).toEqual(["report.md"]);
+  });
+
+  it("matches exclusions case-insensitively under the win32 path api", () => {
+    const rows = resolveArtifacts(
+      [{ raw: "C:\\data\\attachments\\att-1\\Input.pdf" }],
+      {
+        pathApi: win32,
+        workingDirectory: "C:\\work",
+        home: null,
+        statFile: () => 1,
+        excludePaths: ["c:\\DATA\\attachments\\att-1\\input.pdf"],
+      },
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("still surfaces a same-named workspace file that is not the attachment", () => {
+    const rows = resolveArtifacts(
+      [{ raw: "out/input.pdf" }],
+      {
+        pathApi: posix,
+        workingDirectory: "/srv/proj",
+        home: null,
+        statFile: () => 1,
+        excludePaths: ["/data/attachments/att-1/input.pdf"],
+      },
+    );
+    expect(rows.map((r) => r.displayPath)).toEqual(["out/input.pdf"]);
+  });
+});
+
 describe("P1-41 ArtifactsService", () => {
   let dir: string | null = null;
   afterEach(() => {
@@ -251,6 +300,51 @@ describe("P1-41 ArtifactsService", () => {
     expect(svc.resolve("th1", item!.id)).toBeNull();
     rmSync(join(dir, "out", "report.md"));
     expect(svc.resolve("th1", again!.id)).toBeNull();
+  });
+
+  it("lists a shell-created workspace file named only by turn detected paths, never the user attachment", () => {
+    dir = mkdtempSync(join(tmpdir(), "tivano-artifacts-"));
+    mkdirSync(join(dir, "out"));
+    writeFileSync(join(dir, "out", "shell-generated.md"), "# synthetic shell output");
+    // The attachment library copy lives OUTSIDE the workspace; the assistant
+    // quotes it because the prompt carried it. It is an input, not an output.
+    const attachRoot = mkdtempSync(join(tmpdir(), "tivano-attach-"));
+    mkdirSync(join(attachRoot, "att-1"));
+    const attachPath = join(attachRoot, "att-1", "input.pdf");
+    writeFileSync(attachPath, "synthetic attachment bytes");
+    try {
+      const svc = new ArtifactsService({ home: null });
+      const list = svc.list("th1", {
+        directory: dir,
+        messages: [
+          {
+            role: "assistant" as const,
+            content: `Read \`${attachPath}\` and wrote the summary.`,
+            turnId: "t1",
+          },
+        ],
+        turns: [{ turnId: "t1", touchedPaths: [], detectedPaths: ["out/shell-generated.md"] }],
+        excludePaths: [attachPath],
+      });
+      expect(list.map((i) => i.mentionPath)).toEqual(["out/shell-generated.md"]);
+      expect(svc.resolve("th1", list[0]!.id)).toBe(join(dir, "out", "shell-generated.md"));
+      // Without the exclusion the quoted attachment copy would surface — the
+      // regression this audit follow-up closes.
+      const unfiltered = svc.list("th1", {
+        directory: dir,
+        messages: [
+          {
+            role: "assistant" as const,
+            content: `Read \`${attachPath}\` and wrote the summary.`,
+            turnId: "t1",
+          },
+        ],
+        turns: [{ turnId: "t1", touchedPaths: [], detectedPaths: ["out/shell-generated.md"] }],
+      });
+      expect(unfiltered.map((i) => i.name)).toContain("input.pdf");
+    } finally {
+      rmSync(attachRoot, { recursive: true, force: true });
+    }
   });
 
   it("validates the artifact channels", () => {

@@ -5201,6 +5201,25 @@ export class Engine {
     return this.mustThread(threadId).messages;
   }
 
+  /** P1-41 Toolbox outputs: main-side library copy paths of the thread's
+   *  sent user attachments (frozen ThreadArtifacts excludedPaths). The
+   *  assistant quotes these paths because the prompt carries them, but an
+   *  input the user attached is never an output the chat produced. */
+  threadAttachmentPaths(threadId: string): string[] {
+    const thread = this.mustThread(threadId);
+    const root = join(this.dataRoot, "attachments");
+    const out: string[] = [];
+    for (const m of thread.messages) {
+      if (m.role !== "user") continue;
+      for (const a of m.attachments ?? []) {
+        if (!a.id || a.id === "." || a.id === ".." || /[\\/]/.test(a.id)) continue;
+        out.push(join(root, a.id, AttachmentService.copyName(a.name)));
+        if (out.length >= 256) return out;
+      }
+    }
+    return out;
+  }
+
   /** Per-turn checkpoint records for one OWNED thread (IPC). */
   listCheckpoints(threadId: string) {
     this.mustThread(threadId);

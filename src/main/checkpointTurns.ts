@@ -279,12 +279,30 @@ export class CheckpointCoordinator {
       return;
     }
     if (res.kind === "captured" && res.checkpointId) {
+      // P1-41 shell outputs: the checkpoint pair itself proves which
+      // paths changed — a shell command creates files no fileChange
+      // event ever names. They persist in detectedPaths, SEPARATE from
+      // touchedPaths: the manifests span the whole worktree, so their
+      // delta can include edits made outside this turn, and undo,
+      // preview and diff semantics must keep structured attribution
+      // only. detectedPaths feeds the artifact catalog alone.
+      const recordNow = this.deps.ledger.get(p.recordId);
+      const detected = recordNow?.baseCheckpointId
+        ? this.deps.service.changedWorktreePaths(
+            p.projectId,
+            p.threadId,
+            p.turnId,
+            recordNow.baseCheckpointId,
+            res.checkpointId,
+          )
+        : [];
       this.safeUpdate(
         p.recordId,
         {
           status: "complete",
           endCheckpointId: res.checkpointId,
           touchedPaths: boundedTouched(edits),
+          detectedPaths: boundedTouched(detected),
         },
         p.threadId,
         p.turnId,
@@ -352,7 +370,7 @@ export class CheckpointCoordinator {
   list(threadId: string): Array<
     Pick<
       TurnCheckpoint,
-      "recordId" | "turnId" | "status" | "reason" | "createdAt" | "updatedAt" | "touchedPaths"
+      "recordId" | "turnId" | "status" | "reason" | "createdAt" | "updatedAt" | "touchedPaths" | "detectedPaths"
     > & { stale: boolean }
   > {
     const t = this.thread(threadId);
@@ -381,6 +399,7 @@ export class CheckpointCoordinator {
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
         touchedPaths: r.touchedPaths,
+        ...(r.detectedPaths !== undefined ? { detectedPaths: r.detectedPaths } : {}),
         stale: grant?.directory !== r.grantDir,
       };
     });

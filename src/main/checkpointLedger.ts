@@ -97,8 +97,16 @@ export interface TurnCheckpoint {
   reason?: string;
   baseCheckpointId?: string;
   endCheckpointId?: string;
-  /** Trusted structured edit attribution (bounded, validated). */
+  /** Trusted structured edit attribution (bounded, validated). This is
+   *  the ONLY set undo/preview/diff may consult — see captureEnd. */
   touchedPaths: string[];
+  /** Checkpoint-pair provenance for the artifact catalog ONLY (P1-41):
+   *  paths the before/end manifests prove changed, including files a
+   *  shell command created with no structured edit event. Deliberately
+   *  separate from touchedPaths — whole-manifest deltas can include
+   *  external concurrent edits, so undo/preview semantics never read
+   *  this set. */
+  detectedPaths?: string[];
 }
 
 interface LedgerDoc {
@@ -120,6 +128,7 @@ const PATCHABLE = new Set([
   "baseCheckpointId",
   "endCheckpointId",
   "touchedPaths",
+  "detectedPaths",
 ]);
 const IDENTITY_FIELDS = new Set([
   "recordId",
@@ -156,6 +165,15 @@ function validateRecord(raw: unknown): TurnCheckpoint | null {
     if (v === null) return null;
     touchedPaths.push(v);
   }
+  if (r.detectedPaths !== undefined && !Array.isArray(r.detectedPaths)) return null;
+  const detectedRaw = (r.detectedPaths as unknown[] | undefined) ?? [];
+  if (detectedRaw.length > LEDGER_MAX_TOUCHED) return null;
+  const detectedPaths: string[] = [];
+  for (const p of detectedRaw) {
+    const v = typeof p === "string" ? validateRepoPath(p) : null;
+    if (v === null) return null;
+    detectedPaths.push(v);
+  }
   // A complete record MUST carry both manifest ids; other states must
   // never claim a complete pair they do not have.
   const complete = r.baseCheckpointId !== undefined && r.endCheckpointId !== undefined;
@@ -173,6 +191,7 @@ function validateRecord(raw: unknown): TurnCheckpoint | null {
     ...(r.baseCheckpointId ? { baseCheckpointId: r.baseCheckpointId } : {}),
     ...(r.endCheckpointId ? { endCheckpointId: r.endCheckpointId } : {}),
     touchedPaths,
+    ...(r.detectedPaths !== undefined ? { detectedPaths } : {}),
   };
 }
 
@@ -198,6 +217,7 @@ function validateDoc(recs: TurnCheckpoint[]): void {
 const cloneRecord = (r: TurnCheckpoint): TurnCheckpoint => ({
   ...r,
   touchedPaths: [...r.touchedPaths],
+  ...(r.detectedPaths !== undefined ? { detectedPaths: [...r.detectedPaths] } : {}),
 });
 
 /** Complete payload + fsync BEFORE the atomic rename; short writes are
@@ -594,6 +614,8 @@ export class CheckpointLedger {
       }
       if (p.touchedPaths !== undefined)
         rec.touchedPaths = boundedTouched(p.touchedPaths as string[]);
+      if (p.detectedPaths !== undefined)
+        rec.detectedPaths = boundedTouched(p.detectedPaths as string[]);
       // A record can never regain completeness fields it never earned.
       if (rec.status !== "complete") delete rec.endCheckpointId;
       rec.updatedAt = Date.now();
