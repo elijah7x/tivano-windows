@@ -1,0 +1,600 @@
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-05.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { DOMImplementation } from "@xmldom/xmldom";
+import { describe, expect, it } from "vitest";
+import { defaultSettings } from "../src/main/store";
+import type { TivanoApi } from "../src/renderer/client";
+import { Sidebar } from "../src/renderer/components/Sidebar";
+import { LanguageContext } from "../src/renderer/locale";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../src/renderer/useAnchoredPopover";
+import type { AnchorRect } from "../src/shared/popoverAnchor";
+import type { ChatThread, Snapshot } from "../src/shared/types";
+
+type Listener = (event: unknown) => void;
+
+type DomHarness = {
+  document: Document;
+  runAnimationFrames: (count?: number, stepMs?: number) => void;
+  cleanup: () => void;
+};
+
+function setRuntimeProp(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, configurable: true });
+}
+
+function setRuntimeGetter(target: object, key: string, get: () => unknown): void {
+  Object.defineProperty(target, key, { get, configurable: true });
+}
+
+function classNames(el: Element): string[] {
+  return (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
+}
+
+function matchesSimpleSelector(el: Element, selector: string): boolean {
+  let rest = selector.trim();
+  if (!rest || rest.includes(" ") || rest.includes(":not(") || rest.startsWith(":scope")) return false;
+  const tag = /^[a-zA-Z][\w-]*/.exec(rest)?.[0];
+  if (tag) {
+    if ((el as unknown as { tagName?: string }).tagName?.toLowerCase() !== tag.toLowerCase()) return false;
+    rest = rest.slice(tag.length);
+  }
+  if (rest === "") return true;
+  const token = /^(\.[\w-]+|\[[^\]]+\])/;
+  while (rest.length > 0) {
+    const m = token.exec(rest);
+    if (!m) return false;
+    const part = m[1]!;
+    if (part.startsWith(".")) {
+      if (!classNames(el).includes(part.slice(1))) return false;
+    } else {
+      const inner = part.slice(1, -1);
+      const eq = inner.indexOf("=");
+      const name = eq < 0 ? inner : inner.slice(0, eq);
+      if (!el.hasAttribute(name)) return false;
+      if (eq >= 0) {
+        const expected = inner.slice(eq + 1).replace(/^['"]|['"]$/g, "");
+        if (el.getAttribute(name) !== expected) return false;
+      }
+    }
+    rest = rest.slice(part.length);
+  }
+  return true;
+}
+
+function matchesSelector(el: Element, selector: string): boolean {
+  return selector.split(",").some((part) => matchesSimpleSelector(el, part));
+}
+
+function isAncestorOf(root: Node, node: Node | null): boolean {
+  for (let cur = node; cur; cur = cur.parentNode) {
+    if (cur === root) return true;
+  }
+  return false;
+}
+
+function descendants(root: Node): Element[] {
+  const out: Element[] = [];
+  const walk = (node: Node): void => {
+    if (!node.childNodes) return;
+    for (let i = 0; i < node.childNodes.length; i++) {
+      const child = node.childNodes[i];
+      if (!child) continue;
+      if (child.nodeType === 1) out.push(child as Element);
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function datasetFor(el: Element): Record<string, string> {
+  const out: Record<string, string> = {};
+  const attrs = (el as unknown as { attributes?: ArrayLike<{ name: string; value: string }> }).attributes;
+  if (!attrs) return out;
+  for (let i = 0; i < attrs.length; i++) {
+    const attr = attrs[i];
+    if (!attr?.name.startsWith("data-")) continue;
+    const key = attr.name.slice(5).replace(/-([a-z])/g, (_all, ch: string) => ch.toUpperCase());
+    out[key] = attr.value;
+  }
+  return out;
+}
+
+function patchElement(el: Element, doc: Document): void {
+  const target = el as unknown as Record<string, unknown>;
+  if (target.__p271RuntimePatched === true) return;
+  setRuntimeProp(el, "__p271RuntimePatched", true);
+  setRuntimeProp(el, "addEventListener", () => {});
+  setRuntimeProp(el, "removeEventListener", () => {});
+  setRuntimeProp(el, "dispatchEvent", () => true);
+  setRuntimeProp(el, "contains", (node: Node | null) => isAncestorOf(el, node));
+  setRuntimeProp(el, "matches", (selector: string) => matchesSelector(el, selector));
+  setRuntimeProp(el, "closest", (selector: string) => {
+    for (let cur: Node | null = el; cur; cur = cur.parentNode) {
+      if (cur.nodeType === 1 && matchesSelector(cur as Element, selector)) return cur as Element;
+    }
+    return null;
+  });
+  setRuntimeProp(el, "querySelector", (selector: string) =>
+    descendants(el).find((x) => matchesSelector(x, selector)) ?? null,
+  );
+  setRuntimeProp(el, "querySelectorAll", (selector: string) =>
+    descendants(el).filter((x) => matchesSelector(x, selector)),
+  );
+  setRuntimeGetter(el, "parentElement", () => {
+    const parent = el.parentNode;
+    return parent && parent.nodeType === 1 ? parent : null;
+  });
+  setRuntimeGetter(el, "isConnected", () => isAncestorOf(doc, el));
+  setRuntimeGetter(el, "dataset", () => datasetFor(el));
+  setRuntimeProp(el, "getBoundingClientRect", () => rect(0, 0, 0, 0));
+  setRuntimeProp(el, "scrollIntoView", () => {});
+  setRuntimeProp(el, "focus", () => {
+    setRuntimeProp(doc, "activeElement", el);
+  });
+  setRuntimeProp(el, "blur", () => {
+    if ((doc as unknown as { activeElement?: Element | null }).activeElement === el) {
+      setRuntimeProp(doc, "activeElement", null);
+    }
+  });
+  setRuntimeProp(el, "setSelectionRange", () => {});
+  const style: Record<string, unknown> = {};
+  setRuntimeProp(style, "setProperty", (name: string, value: string) => {
+    style[name] = value;
+  });
+  setRuntimeProp(style, "removeProperty", (name: string) => {
+    delete style[name];
+    return "";
+  });
+  setRuntimeProp(el, "style", style);
+  setRuntimeProp(el, "classList", {
+    contains: (name: string) => classNames(el).includes(name),
+    add: (name: string) => {
+      const names = new Set(classNames(el));
+      names.add(name);
+      el.setAttribute("class", Array.from(names).join(" "));
+    },
+    remove: (name: string) => {
+      el.setAttribute("class", classNames(el).filter((x) => x !== name).join(" "));
+    },
+    toggle: (name: string) => {
+      const names = new Set(classNames(el));
+      const on = !names.has(name);
+      if (on) names.add(name);
+      else names.delete(name);
+      el.setAttribute("class", Array.from(names).join(" "));
+      return on;
+    },
+  });
+  for (const key of ["clientWidth", "clientHeight", "scrollWidth", "scrollHeight", "offsetWidth", "offsetHeight"]) {
+    setRuntimeProp(el, key, 0);
+  }
+  setRuntimeProp(el, "scrollTop", 0);
+  setRuntimeProp(el, "scrollLeft", 0);
+}
+
+function installMountedDom(): DomHarness {
+  const globals = globalThis as {
+    window?: unknown;
+    document?: unknown;
+    IS_REACT_ACT_ENVIRONMENT?: boolean;
+    requestAnimationFrame?: unknown;
+    cancelAnimationFrame?: unknown;
+    ResizeObserver?: unknown;
+  };
+  const previousWindow = globals.window;
+  const previousDocument = globals.document;
+  const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
+  const previousRaf = globals.requestAnimationFrame;
+  const previousCancelRaf = globals.cancelAnimationFrame;
+  const previousResizeObserver = globals.ResizeObserver;
+  const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+  patchElement(doc.documentElement, doc);
+  const originalCreateTextNode = doc.createTextNode.bind(doc);
+  setRuntimeProp(doc, "createTextNode", (data: string) => {
+    const node = originalCreateTextNode(data) as unknown as { data: string };
+    Object.defineProperty(node, "nodeValue", {
+      configurable: true,
+      get: () => node.data,
+      set: (value: string) => {
+        node.data = String(value);
+      },
+    });
+    return node;
+  });
+  const originalCreateElement = doc.createElement.bind(doc);
+  setRuntimeProp(doc, "createElement", (name: string) => {
+    const el = originalCreateElement(name);
+    patchElement(el, doc);
+    return el;
+  });
+  const originalCreateElementNS = doc.createElementNS.bind(doc);
+  setRuntimeProp(doc, "createElementNS", (ns: string | null, name: string) => {
+    const el = originalCreateElementNS(ns, name);
+    patchElement(el, doc);
+    return el;
+  });
+  const head = doc.createElement("head");
+  const body = doc.createElement("body");
+  doc.documentElement.appendChild(head);
+  doc.documentElement.appendChild(body);
+  setRuntimeProp(doc, "head", head);
+  setRuntimeProp(doc, "body", body);
+  setRuntimeProp(doc, "activeElement", null);
+  setRuntimeProp(doc, "visibilityState", "visible");
+  setRuntimeProp(doc, "hasFocus", () => true);
+  setRuntimeProp(doc, "getSelection", () => ({ isCollapsed: true, anchorNode: null, focusNode: null }));
+  const documentListeners = new Map<string, Set<Listener>>();
+  setRuntimeProp(doc, "addEventListener", (type: string, fn: Listener) => {
+    const set = documentListeners.get(type) ?? new Set<Listener>();
+    set.add(fn);
+    documentListeners.set(type, set);
+  });
+  setRuntimeProp(doc, "removeEventListener", (type: string, fn: Listener) => {
+    documentListeners.get(type)?.delete(fn);
+  });
+  setRuntimeProp(doc, "dispatchEvent", () => true);
+  function HTMLIFrameElement(): void {}
+  class TestResizeObserver {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  const windowListeners = new Map<string, Set<Listener>>();
+  let frameTime = 0;
+  let nextFrameId = 1;
+  const frameCallbacks = new Map<number, FrameRequestCallback>();
+  const requestFrame = (fn: FrameRequestCallback): number => {
+    const id = nextFrameId;
+    nextFrameId += 1;
+    frameCallbacks.set(id, fn);
+    return id;
+  };
+  const cancelFrame = (id: number): void => {
+    frameCallbacks.delete(id);
+  };
+  const invoke: TivanoApi["invoke"] = async () => ({});
+  const testWindow = {
+    document: doc,
+    innerWidth: 1280,
+    innerHeight: 800,
+    HTMLIFrameElement,
+    ResizeObserver: TestResizeObserver,
+    addEventListener: (type: string, fn: Listener) => {
+      const set = windowListeners.get(type) ?? new Set<Listener>();
+      set.add(fn);
+      windowListeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: Listener) => {
+      windowListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent: () => true,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    requestAnimationFrame: requestFrame,
+    cancelAnimationFrame: cancelFrame,
+    matchMedia: () => ({
+      matches: false,
+      media: "",
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    }),
+    getSelection: () => ({ isCollapsed: true, anchorNode: null, focusNode: null }),
+    tivano: {
+      platform: "win32",
+      invoke,
+      onEvent: () => () => {},
+    } satisfies TivanoApi,
+  };
+  setRuntimeProp(doc, "defaultView", testWindow);
+  globals.window = testWindow;
+  globals.document = doc;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  globals.requestAnimationFrame = requestFrame;
+  globals.cancelAnimationFrame = cancelFrame;
+  globals.ResizeObserver = TestResizeObserver;
+  return {
+    document: doc,
+    runAnimationFrames: (count = 1, stepMs = 20) => {
+      for (let i = 0; i < count; i++) {
+        frameTime += stepMs;
+        const pending = Array.from(frameCallbacks.values());
+        frameCallbacks.clear();
+        for (const fn of pending) fn(frameTime);
+      }
+    },
+    cleanup: () => {
+      frameCallbacks.clear();
+      if (previousWindow === undefined) delete globals.window;
+      else globals.window = previousWindow;
+      if (previousDocument === undefined) delete globals.document;
+      else globals.document = previousDocument;
+      if (previousAct === undefined) delete globals.IS_REACT_ACT_ENVIRONMENT;
+      else globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
+      if (previousRaf === undefined) delete globals.requestAnimationFrame;
+      else globals.requestAnimationFrame = previousRaf;
+      if (previousCancelRaf === undefined) delete globals.cancelAnimationFrame;
+      else globals.cancelAnimationFrame = previousCancelRaf;
+      if (previousResizeObserver === undefined) delete globals.ResizeObserver;
+      else globals.ResizeObserver = previousResizeObserver;
+    },
+  };
+}
+
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+function setRect(el: Element, left: number, top: number, width: number, height: number): void {
+  setRuntimeProp(el, "getBoundingClientRect", () => rect(left, top, width, height));
+}
+
+function setZeroRect(el: Element): void {
+  setRect(el, 0, 0, 0, 0);
+}
+
+function stylePx(el: Element, key: "left" | "top"): number {
+  const style = (el as unknown as { style?: Record<string, unknown> }).style ?? {};
+  const value = style[key];
+  if (typeof value === "number") return value;
+  const parsed = Number.parseFloat(String(value ?? ""));
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+function patchMenuRectFromStyle(menu: Element, width = 190, height = 210): void {
+  setRuntimeProp(menu, "getBoundingClientRect", () => {
+    const left = stylePx(menu, "left");
+    const top = stylePx(menu, "top");
+    return rect(left, top, width, height);
+  });
+}
+
+function elementsByClass(root: Node, name: string): Element[] {
+  return descendants(root).filter((el) => classNames(el).includes(name));
+}
+
+function elementByClass(root: Node, name: string): Element {
+  const hit = elementsByClass(root, name)[0];
+  if (!hit) throw new Error(`no element with class ${name}`);
+  return hit;
+}
+
+function reactProps(el: Element): Record<string, unknown> {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  if (!key) throw new Error("React props missing on mounted element");
+  return Reflect.get(el, key) as Record<string, unknown>;
+}
+
+async function click(el: Element): Promise<void> {
+  await act(async () => {
+    const onClick = reactProps(el).onClick as ((event: object) => void) | undefined;
+    onClick?.({
+      currentTarget: el,
+      target: el,
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+  });
+}
+
+function makeThread(id: string, title: string): ChatThread {
+  return {
+    id,
+    projectId: null,
+    title,
+    createdAt: 1000,
+    updatedAt: 1000,
+    messages: [],
+    turn: null,
+    sessionGrants: [],
+  } as ChatThread;
+}
+
+function makeSnapshot(threads: ChatThread[]): Snapshot {
+  return {
+    rev: 1,
+    projects: [],
+    threads,
+    selectedThreadId: threads[0]?.id ?? null,
+    activeTurns: {},
+    settings: { ...defaultSettings(), language: "en" },
+    info: {
+      appVersion: "0.3.0",
+      baselineTag: "v3.0.26",
+      baselineCommit: "23ac46c6f2e922d62b1a388f3ead7c42260e2dd4",
+      dataRoot: "C:\\synthetic\\data",
+      providerId: "mock",
+      providerLabel: "Mock",
+      mock: true,
+      mode: "mock",
+      realCli: { status: "not-configured" },
+      home: "C:\\synthetic\\home",
+      worktreesDir: "C:\\synthetic\\data\\worktrees",
+    },
+    tokenActivity: {},
+  } as unknown as Snapshot;
+}
+
+async function unmount(root: Root, dom: DomHarness): Promise<void> {
+  await act(async () => {
+    root.unmount();
+  });
+  dom.cleanup();
+}
+
+function HookProbe(props: { readAnchor: () => AnchorRect }): React.JSX.Element {
+  const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
+    open: true,
+    targetKey: "hook-idle",
+    getAnchorRect: props.readAnchor,
+    estimatedSize: { width: 200, height: 150 },
+    preferredSide: "bottom",
+    align: "start",
+    gap: 4,
+  });
+  return createElement("div", {
+    ref: popRef,
+    className: "hook-pop",
+    style: anchoredPopoverStyle(position),
+  });
+}
+
+type OpenSidebarMenu = {
+  dom: DomHarness;
+  root: Root;
+  container: Element;
+  row: Element;
+  button: Element;
+  threadList: Element;
+  menu: Element;
+};
+
+async function mountSidebarWithOpenMenu(): Promise<OpenSidebarMenu> {
+  const dom = installMountedDom();
+  const container = dom.document.createElement("div");
+  dom.document.body.appendChild(container);
+  const root = createRoot(container);
+  const thread = makeThread("thr-runtime", "Runtime popover thread");
+  const snapshot = makeSnapshot([thread]);
+  await act(async () => {
+    root.render(
+      createElement(
+        LanguageContext.Provider,
+        { value: "en" },
+        createElement(Sidebar, {
+          snapshot,
+          onOpenSettings: () => {},
+          onOpenPalette: () => {},
+        }),
+      ),
+    );
+  });
+
+  const row = descendants(container).find((el) => el.getAttribute("data-thread-id") === thread.id);
+  if (!row) throw new Error("thread row missing");
+  const threadList = elementByClass(container, "thread-list");
+  const button = descendants(row).find((el) => el.getAttribute("title") === "Thread actions");
+  if (!button) throw new Error("thread actions button missing");
+
+  setRect(threadList, 0, 60, 270, 440);
+  setRect(row, 8, 100, 252, 32);
+  setRect(button, 220, 104, 24, 24);
+  (button as HTMLButtonElement).focus();
+  await click(button);
+
+  const menu = elementsByClass(dom.document.body, "row-menu")[0];
+  if (!menu) throw new Error("thread menu did not open");
+  patchMenuRectFromStyle(menu);
+  expect(Number.isFinite(stylePx(menu, "left"))).toBe(true);
+  expect(Number.isFinite(stylePx(menu, "top"))).toBe(true);
+  return { dom, root, container, row, button, threadList, menu };
+}
+
+describe("P2-71 runtime anchored-popover coverage", () => {
+  it("exercises useAnchoredPopover through animation-frame idle time rather than only the pure placement function", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    let anchor: AnchorRect = { left: 100, right: 140, top: 80, bottom: 104, width: 40, height: 24 };
+    let anchorReads = 0;
+    const readAnchor = (): AnchorRect => {
+      anchorReads += 1;
+      return anchor;
+    };
+    try {
+      await act(async () => {
+        root.render(createElement(HookProbe, { readAnchor }));
+      });
+      const pop = elementByClass(container, "hook-pop");
+      expect(stylePx(pop, "left")).toBe(100);
+      expect(stylePx(pop, "top")).toBe(108);
+      expect(anchorReads).toBeGreaterThan(0);
+
+      anchor = { ...anchor, left: 100.2, right: 140.2, top: 80.2, bottom: 104.2 };
+      const readsBeforeIdle = anchorReads;
+      await act(async () => {
+        dom.runAnimationFrames(8, 20);
+      });
+      expect(anchorReads - readsBeforeIdle).toBeGreaterThanOrEqual(8);
+      expect(stylePx(pop, "left")).toBe(100);
+      expect(stylePx(pop, "top")).toBe(108);
+
+      anchor = { ...anchor, top: 92.2, bottom: 116.2 };
+      await act(async () => {
+        dom.runAnimationFrames(1, 20);
+      });
+      expect(stylePx(pop, "top")).toBe(120);
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("keeps the open thread menu rect unchanged when focus leaves the row action strip", async () => {
+    const mounted = await mountSidebarWithOpenMenu();
+    try {
+      const before = (mounted.menu as HTMLElement).getBoundingClientRect();
+      expect(before.width).toBe(190);
+      expect(before.height).toBe(210);
+
+      const focusTarget = descendants(mounted.container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!focusTarget) throw new Error("search input missing");
+      (mounted.button as HTMLButtonElement).blur();
+      (focusTarget as HTMLInputElement).focus();
+      setZeroRect(mounted.button);
+      await act(async () => {
+        mounted.dom.runAnimationFrames(4, 20);
+      });
+
+      const after = (mounted.menu as HTMLElement).getBoundingClientRect();
+      expect(elementsByClass(mounted.dom.document.body, "row-menu")).toHaveLength(1);
+      expect((mounted.dom.document as unknown as { activeElement?: Element | null }).activeElement).toBe(
+        focusTarget,
+      );
+      expect(after.left).toBe(before.left);
+      expect(after.top).toBe(before.top);
+      expect(after.right).toBe(before.right);
+      expect(after.bottom).toBe(before.bottom);
+    } finally {
+      await unmount(mounted.root, mounted.dom);
+    }
+  });
+
+  it("closes the open thread menu when its row scrolls out of the thread list", async () => {
+    const mounted = await mountSidebarWithOpenMenu();
+    try {
+      (mounted.button as HTMLButtonElement).blur();
+      (mounted.threadList as HTMLElement).focus();
+      setZeroRect(mounted.button);
+      (mounted.threadList as HTMLElement).scrollTop = 80;
+      setRect(mounted.row, 8, 20, 252, 32);
+      await act(async () => {
+        mounted.dom.runAnimationFrames(3, 20);
+      });
+      expect(elementsByClass(mounted.dom.document.body, "row-menu")).toHaveLength(0);
+    } finally {
+      await unmount(mounted.root, mounted.dom);
+    }
+  });
+});
