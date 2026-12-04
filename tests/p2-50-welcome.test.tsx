@@ -30,6 +30,7 @@ import {
 } from "../src/renderer/components/WelcomeView";
 import { translate } from "../src/renderer/i18n";
 import { LanguageContext } from "../src/renderer/locale";
+import type { AppEvent } from "../src/shared/ipc";
 import type {
   AppInfo,
   ChatThread,
@@ -450,6 +451,50 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     expect(noThreadDarwin).toContain("Pick a thread or start a new one");
   });
 
+  it("keeps the branch menu project-scoped when a standalone workspace is live", () => {
+    stubWindow();
+    const settings: Settings = { ...defaultSettings(), language: "en" };
+    const standaloneThread: ChatThread = {
+      id: "task-1",
+      projectId: null,
+      title: "Just chat",
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+    };
+    const standaloneHtml = renderInLang(
+      "en",
+      createElement(ChatView, {
+        thread: standaloneThread,
+        threads: [standaloneThread],
+        projects: [],
+        providerLabel: "Mock Provider",
+        mode: "mock",
+        settings,
+        directory: "C:\\synthetic\\task-workspaces\\task-1",
+      }),
+    );
+    expect(standaloneHtml).not.toContain("branch-menu");
+
+    const projectThread: ChatThread = { ...standaloneThread, projectId: "p1" };
+    const projectHtml = renderInLang(
+      "en",
+      createElement(ChatView, {
+        thread: projectThread,
+        threads: [projectThread],
+        project: { id: "p1", name: "Proj", createdAt: 1, expanded: true } satisfies Project,
+        projects: [{ id: "p1", name: "Proj", createdAt: 1, expanded: true } satisfies Project],
+        providerLabel: "Mock Provider",
+        mode: "mock",
+        settings,
+        directory: "C:\\synthetic\\project",
+      }),
+    );
+    expect(projectHtml).toContain("branch-menu");
+  });
+
   it("localizes WelcomeView strings in zh-Hans and all P2-49 languages", () => {
     stubWindow();
     const zhReady = renderInLang(
@@ -570,6 +615,8 @@ describe("P2-50 standalone task-workspaces for Just chat on Codex", () => {
 
   it("lets a Just chat standalone thread send, complete, and rewind on Codex", async () => {
     const { root, engine } = makeCodexEngine();
+    const events: AppEvent[] = [];
+    engine.onEvent((e) => events.push(e));
     const thread = engine.createThread(null);
     engine.sendTurn(thread.id, "hello from just chat");
 
@@ -585,6 +632,12 @@ describe("P2-50 standalone task-workspaces for Just chat on Codex", () => {
     const expectedTaskDir = realpathSync(join(root, "task-workspaces", thread.id));
     expect(existsSync(expectedTaskDir)).toBe(true);
     expect(after.providerThread?.cwd).toBe(expectedTaskDir);
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "thread-directory",
+      threadId: thread.id,
+      directory: expectedTaskDir,
+    }));
+    expect(engine.snapshot().threadDirectories?.[thread.id]).toBe(expectedTaskDir);
 
     // Rewinding on the standalone Codex thread also resolves its task workspace.
     const firstTurnId = after.turn!.id;

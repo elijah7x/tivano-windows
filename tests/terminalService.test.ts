@@ -163,6 +163,33 @@ describe("TerminalService — creation and ownership", () => {
     expect(spawn.shell.startsWith("/")).toBe(true);
   });
 
+  it("creates a standalone Just chat terminal in its owner task workspace", () => {
+    const r = rig();
+    const thread = r.engine.createThread(null, "Just chat");
+    const res = r.service.create(thread.id, 100, 30);
+    expect(res.terminal?.state).toBe("starting");
+    const cwd = res.terminal!.cwd!;
+    expect(existsSync(cwd)).toBe(true);
+    expect(cwd).toBe(r.paths.ensureTaskWorkspace(thread.id).directory);
+
+    const host = r.hosts[0]!;
+    host.emit({ type: "ready" });
+    const spawn = host.sent.find((m) => (m as { type?: string }).type === "spawn") as { cwd: string };
+    expect(spawn.cwd).toBe(cwd);
+    host.emit({ type: "spawned", pid: 4242, pgid: 4242 });
+    expect(r.service.list(thread.id)[0]?.state).toBe("running");
+    expect(() => r.service.input(res.terminal!.id, 1, "pwd\n")).not.toThrow();
+  });
+
+  it("creates a standalone helper terminal in its parent's task workspace", () => {
+    const r = rig();
+    const parent = r.engine.createThread(null, "Parent chat");
+    const helper = r.engine.spawnHelper(parent.id, "Helper", "answer directly");
+    const res = r.service.create(helper.id, 100, 30);
+    expect(res.terminal?.state).toBe("starting");
+    expect(res.terminal!.cwd).toBe(r.paths.ensureTaskWorkspace(parent.id).directory);
+  });
+
   it("is unavailable on non-macOS platforms without spawning a host", () => {
     const r = rig({ platform: "win32" });
     const res = r.service.create(r.threadId, 80, 24);
@@ -364,10 +391,10 @@ describe("TerminalService — creation and ownership", () => {
     expect(hosts).toHaveLength(1); // no replacement spawn
   });
 
-  it("is unavailable for an unbound thread and a lost grant", () => {
+  it("creates for a standalone thread and is unavailable for a lost grant", () => {
     const r = rig();
     const loose = r.engine.createThread(null);
-    expect(r.service.create(loose.id, 80, 24).unavailable).toBe("unbound");
+    expect(r.service.create(loose.id, 80, 24).terminal).toBeTruthy();
     const orphan = r.engine.createProject("orphan");
     const t2 = r.engine.createThread(orphan.id);
     expect(r.service.create(t2.id, 80, 24).unavailable).toBe("no-grant");
@@ -407,6 +434,8 @@ describe("TerminalService — startup failure and incarnation fencing", () => {
       spawnHost: () => {
         throw new Error("boom");
       },
+      platform: "darwin",
+      isolatedHomeRoot: join(tmpdir(), "tivano-terminal-startup-home"),
     });
     const res = svc.create(r.threadId, 80, 24);
     expect(res.terminal).toBeTruthy();

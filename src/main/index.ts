@@ -750,7 +750,10 @@ bootstrap = app.whenReady().then(async () => {
     paths,
     threads: () => eng.snapshot().threads,
     mutable: () => !eng.readOnly,
-    emit: broadcast,
+    emit: (e) => {
+      if (e.type === "thread-directory") eng.announceThreadDirectory(e.threadId, e.directory);
+      else broadcast(e);
+    },
     spawnHost:
       process.platform === "win32"
         ? () => {

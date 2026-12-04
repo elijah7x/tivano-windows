@@ -1323,6 +1323,10 @@ export interface OpenDirectoryResult {
 export interface Snapshot {
   projects: Project[];
   threads: ChatThread[];
+  /** Ephemeral main-resolved execution directories for visible projectless
+   *  threads (the selection and its open helper). Null means no live
+   *  directory yet; absent only in test fixtures predating the map. */
+  threadDirectories?: Record<string, string | null>;
   settings: Settings;
   selectedThreadId: string | null;
   info: AppInfo;

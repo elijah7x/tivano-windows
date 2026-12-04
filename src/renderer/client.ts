@@ -701,6 +701,7 @@ export class ClientStore {
     this.drafts.delete(threadId);
     this.editTargets.delete(threadId);
     this.pendingSends.delete(threadId);
+    if (this.snapshot?.threadDirectories) delete this.snapshot.threadDirectories[threadId];
   }
 
   private rebuildWeatherFlashes(): void {
@@ -783,6 +784,9 @@ export class ClientStore {
           this.clearWeatherFlash(event.thread.id, false);
         }
         s.threads = s.threads.map((t) => (t.id === event.thread.id ? event.thread : t));
+        break;
+      case "thread-directory":
+        s.threadDirectories = { ...(s.threadDirectories ?? {}), [event.threadId]: event.directory };
         break;
       case "thread-removed":
         this.dropThreadState(event.threadId);
