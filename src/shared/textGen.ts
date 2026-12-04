@@ -125,11 +125,7 @@ export function resolveTextGenerationPlan(
     const modelID = settings.textGenerationModelID?.trim();
     if (!modelID) return resolveAutomatic();
     if (models === null) {
-      return {
-        enabled: true,
-        model: modelID,
-        ...(settings.textGenerationEffort ? { effort: settings.textGenerationEffort } : {}),
-      };
+      return { enabled: true, model: modelID };
     }
     const option = models.find((m) => m.id === modelID);
     if (!option) return resolveAutomatic();

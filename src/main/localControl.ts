@@ -33,6 +33,7 @@ import type { Engine } from "./engine";
 import type { ChatThread, LocalControlStatus } from "../shared/types";
 import { hydraPairForProvider, type HydraPair } from "../shared/hydra";
 import { resolveWeatherWindowMode } from "../shared/skylight";
+import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings";
 
 /** IPC endpoint for a dataRoot: POSIX AF_UNIX socket at
  *  `<dataRoot>/control/control.sock` or deterministic Windows Named Pipe
@@ -923,7 +924,7 @@ export class LocalControlService {
     ];
   }
 
-  private writeSettings(params: Record<string, unknown>) {
+  private async writeSettings(params: Record<string, unknown>) {
     const key = str(params, "key");
     if (!key || !["textGeneration", "showsSkylight"].includes(key))
       fail("invalidRequest");
@@ -938,10 +939,10 @@ export class LocalControlService {
         if (v === "codex") {
           if (this.engine.snapshot().info.mode !== "codex")
             fail("unsupported", "provider-specific text engine needs a signed-in CLI");
-          this.engine.setSettings({ textGeneration: "codex" });
+          await setSettingsWithValidatedTextGeneration(this.engine, { textGeneration: "codex" });
         } else {
           if (v !== "automatic" && v !== "off") fail("invalidRequest");
-          this.engine.setSettings({ textGeneration: v });
+          await setSettingsWithValidatedTextGeneration(this.engine, { textGeneration: v });
         }
       } else {
         const b = typeof params["bool"] === "boolean" ? params["bool"] : params["value"];
