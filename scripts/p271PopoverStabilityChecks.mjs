@@ -1,9 +1,11 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-71 e2e checks: thread overflow, header More controls, and model/effort
-// + combo lists capture a stable anchored layout on first open after idle,
-// settle without jumping during async font/data loads or background snapshot
-// ticks, and stay clamped inside constrained windows.
+// P2-71 e2e checks: the migrated thread overflow, header More controls,
+// model/effort/combo, branch, git-action, Hydra, context, downloads, and
+// pair-preset popovers capture a stable anchored layout on first open after
+// idle, settle without jumping during async font/data loads or background
+// snapshot ticks, follow real anchor movement, and stay clamped inside
+// constrained windows.
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -78,8 +80,8 @@ export async function runP271PopoverStabilityChecks({
 
     const downloadsDir = join(workspaceRoot, "p271-downloads");
     mkdirSync(downloadsDir, { recursive: true });
-    // A few hundred tiny synthetic files keep downloads:list occupied long
-    // enough for the popover's loading pass to be measured deterministically;
+    // A large deterministic set of tiny synthetic files keeps downloads:list
+    // occupied long enough for the popover's loading pass to be measured;
     // the report file is newest so it is inside the service's 15-row cap.
     const downloadBaseMs = 1_700_000_000_000;
     const downloadFillerCount = 10000;
@@ -833,8 +835,65 @@ export async function runP271PopoverStabilityChecks({
       ),
       { attachBtnBox, dlInitialState, dlAsyncState, dlMenuInitial, dlMenuAsync, dlMenuSettled },
     );
+
+    // Regression for the fixed-position lifecycle: sending a message replaces
+    // Send with Queue/Stop, translating the attach trigger while the already
+    // loaded downloads menu keeps the same dimensions. The popover must move
+    // with its trigger rather than being left at the old fixed coordinates.
+    await page.locator(".composer textarea").fill("move downloads anchor");
+    await page.keyboard.press("Enter");
+    let dlMovedAnchorBox = attachBtnSettledBox;
+    let dlMenuMoved = dlMenuSettled;
+    let dlAnchorDisplacement = 0;
+    for (let i = 0; i < 120; i += 1) {
+      dlMovedAnchorBox = await readRect(".attach-btn");
+      dlMenuMoved = await readRect(".dl-menu");
+      dlAnchorDisplacement = dlMovedAnchorBox
+        ? Math.max(
+            Math.abs(dlMovedAnchorBox.left - attachBtnSettledBox.left),
+            Math.abs(dlMovedAnchorBox.top - attachBtnSettledBox.top),
+          )
+        : 0;
+      if (
+        dlAnchorDisplacement >= 2 &&
+        dlMenuMoved &&
+        sameAnchoredGeometry(
+          { anchor: attachBtnSettledBox, popover: dlMenuSettled },
+          { anchor: dlMovedAnchorBox, popover: dlMenuMoved },
+          "top",
+          "end",
+        )
+      ) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    verify(
+      "PS-04j downloads popover follows trigger movement without a popover resize",
+      Boolean(
+        dlMovedAnchorBox &&
+          dlMenuMoved &&
+          dlAnchorDisplacement >= 2 &&
+          Math.abs(dlMenuMoved.width - dlMenuSettled.width) <= 1 &&
+          Math.abs(dlMenuMoved.height - dlMenuSettled.height) <= 1 &&
+          sameAnchoredGeometry(
+            { anchor: attachBtnSettledBox, popover: dlMenuSettled },
+            { anchor: dlMovedAnchorBox, popover: dlMenuMoved },
+            "top",
+            "end",
+          ) &&
+          insideViewport(dlMenuMoved),
+      ),
+      { attachBtnSettledBox, dlMenuSettled, dlMovedAnchorBox, dlMenuMoved, dlAnchorDisplacement },
+    );
     await page.locator(".attach-btn").click();
     await page.waitForSelector(".dl-menu", { state: "detached", timeout: 5000 });
+    for (let i = 0; i < 150; i += 1) {
+      const state = await page.evaluate(() => window.tivano.invoke("state:get", {}));
+      const active = state.threads.find((x) => x.id === threadIds[0]);
+      if (active?.turn?.status === "done") break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
 
     await page.locator(".sidebar-foot button.row").click();
     await page.waitForSelector(".modal", { timeout: 10000 });

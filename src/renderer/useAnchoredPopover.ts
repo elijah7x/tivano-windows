@@ -164,7 +164,7 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
       targetKeyRef.current = options.targetKey;
     }
     syncPosition();
-  }, [options.open, options.targetKey, options.layoutKey, options.initialAnchor, syncPosition]);
+  });
 
   useEffect(() => {
     if (!options.open) return;
@@ -182,6 +182,19 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
     const scroller = options.scrollContainer;
     scroller?.addEventListener("scroll", onSync, { passive: true });
 
+    let frame: number | null = null;
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+    if (typeof window.requestAnimationFrame === "function") {
+      const trackAnchor = (): void => {
+        if (!alive) return;
+        syncPosition();
+        frame = window.requestAnimationFrame(trackAnchor);
+      };
+      frame = window.requestAnimationFrame(trackAnchor);
+    } else {
+      fallbackTimer = setInterval(onSync, 100);
+    }
+
     if (typeof document !== "undefined" && document.fonts?.ready) {
       void document.fonts.ready.then(onSync);
     }
@@ -191,6 +204,10 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
       observer?.disconnect();
       window.removeEventListener("resize", onSync);
       scroller?.removeEventListener("scroll", onSync);
+      if (frame !== null && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(frame);
+      }
+      if (fallbackTimer !== null) clearInterval(fallbackTimer);
     };
   }, [options.open, options.scrollContainer, options.targetKey, syncPosition]);
 

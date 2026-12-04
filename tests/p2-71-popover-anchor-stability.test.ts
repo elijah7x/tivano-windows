@@ -342,6 +342,8 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     expect(layoutEffects[1]?.body).toContain("syncPosition()");
     expect(layoutEffects[0]!.index).toBeLessThan(layoutEffects[1]!.index);
     expect(hookSrc).toContain("[options.open, options.scrollContainer, options.targetKey, syncPosition]");
+    expect(hookSrc).toContain("window.requestAnimationFrame(trackAnchor)");
+    expect(hookSrc).toContain("window.cancelAnimationFrame(frame)");
   });
 
   it("renders popover-hosting components cleanly in SSR without window dimensions", () => {
