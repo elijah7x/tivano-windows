@@ -126,7 +126,7 @@ export async function runToolboxPanelChecks({
   );
   await page.screenshot({ path: join(outDir, "toolbox-panel-open.png") });
 
-  await page.mouse.click(32, Math.max(160, Math.floor((geometry?.innerHeight ?? 700) / 2)));
+  await page.locator(".chat-head h1").click();
   await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
   verify("TB-05 outside click closes the floating panel", true);
 
