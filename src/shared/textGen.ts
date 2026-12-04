@@ -7,16 +7,16 @@
 import type { CodexModelOption, Message, Settings } from "./types";
 
 /**
- * Maintainer decision (P2-18): Automatic Codex text generation targets a
- * mini-tier Codex model at low effort, named in a single constant.
- * Because `CodexModelOption` carries no pricing/cost metadata, selection
- * prefers `CODEX_AUTOMATIC_TEXT_MODEL` first and otherwise falls back to
- * the first catalog entry whose id or name matches `\bmini\b`.
+ * P2-18 baseline fallback: macOS v3.0.26 uses the first catalog model whose
+ * id or name contains `terra` for Automatic Codex text generation. Windows
+ * follows that baseline keyword unless a Windows maintainer records a different
+ * model and effort. The constant is the human-readable keyword used when no
+ * catalog row is loaded.
  */
-export const CODEX_AUTOMATIC_TEXT_MODEL = "gpt-5.1-codex-mini";
+export const CODEX_AUTOMATIC_TEXT_MODEL = "Terra";
 export const CODEX_AUTOMATIC_TEXT_EFFORT = "low";
 
-const MINI_TIER_RE = /\bmini\b/i;
+const TERRA_KEYWORD = CODEX_AUTOMATIC_TEXT_MODEL.toLowerCase();
 
 function effortRank(effort: string): number | undefined {
   return (
@@ -53,18 +53,19 @@ export function textGenEffortTitle(effort: string): string {
 }
 
 /**
- * Locate the Automatic mini-tier Codex model in a catalog: prefers the
- * maintainer-named constant first, then any mini-tier catalog entry.
+ * Locate the Automatic Terra Codex model in a catalog, matching the upstream
+ * v3.0.26 `fastTextModel` behavior: first row whose id or name contains the
+ * Terra keyword, in catalog order.
  */
 export function findAutomaticCodexTextModel(
   models: readonly CodexModelOption[],
 ): CodexModelOption | null {
-  const target = CODEX_AUTOMATIC_TEXT_MODEL.toLowerCase();
-  const exact = models.find((m) => m.id.toLowerCase() === target);
-  if (exact) return exact;
   return (
-    models.find((m) => MINI_TIER_RE.test(m.id) || MINI_TIER_RE.test(m.name)) ??
-    null
+    models.find(
+      (m) =>
+        m.id.toLowerCase().includes(TERRA_KEYWORD) ||
+        m.name.toLowerCase().includes(TERRA_KEYWORD),
+    ) ?? null
   );
 }
 
@@ -85,7 +86,7 @@ export type TextGenerationPlan =
  * Resolve which Codex model and reasoning effort should execute a background
  * text-generation call (titles, commit messages, predictions).
  * Never falls back to the Codex default model unless `allowsDefaultModel` is
- * true AND no mini-tier model exists in the catalog.
+ * true AND no Terra keyword match exists in the catalog.
  */
 export function resolveTextGenerationPlan(
   settings: {
@@ -101,10 +102,10 @@ export function resolveTextGenerationPlan(
 
   const resolveAutomatic = (): TextGenerationPlan => {
     if (models === null) return { enabled: true };
-    const mini = findAutomaticCodexTextModel(models);
-    if (mini) {
-      const effort = lowCodexEffort(mini);
-      return { enabled: true, model: mini.id, ...(effort ? { effort } : {}) };
+    const terra = findAutomaticCodexTextModel(models);
+    if (terra) {
+      const effort = lowCodexEffort(terra);
+      return { enabled: true, model: terra.id, ...(effort ? { effort } : {}) };
     }
     if (opts?.allowsDefaultModel !== false) {
       const fallback = models.find((m) => m.isDefault) ?? models[0];

@@ -990,9 +990,9 @@ rl.on("line", (line) => {
           ...(process.env.TIVANO_CODEX_FIXTURE_FAST_MODEL === "1"
             ? [
                 {
-                  id: "gpt-5.1-codex-mini",
-                  displayName: "GPT-5.1 Codex Mini",
-                  description: "the synthetic fast mini model",
+                  id: "gpt-5.6-terra",
+                  displayName: "GPT-5.6 Terra",
+                  description: "the synthetic fast Terra model",
                   hidden: false,
                   supportedReasoningEfforts: [
                     { reasoningEffort: "low" },
