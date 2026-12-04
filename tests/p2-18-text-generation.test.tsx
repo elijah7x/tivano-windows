@@ -692,6 +692,12 @@ function installPickerDom(
     patchEventTarget(el);
     setRuntimeProp(el, "focus", () => {});
     setRuntimeProp(el, "blur", () => {});
+    if (tag.toLowerCase() === "select") {
+      Object.defineProperty(el, "options", {
+        configurable: true,
+        get: () => el.getElementsByTagName("option"),
+      });
+    }
     return el;
   });
   const head = doc.createElement("head");
@@ -776,6 +782,105 @@ describe("P2-18 TextGenerationPicker UI", () => {
     expect(offZh).toContain("选择模型");
     expect(offZh).toContain("不生成对话标题、提交信息和输入框预测。");
   });
+
+  it("loads the pre-chat catalog into the picker without requiring a first turn", async () => {
+    let resolveCatalog: ((value: unknown) => void) | undefined;
+    const catalogRead = new Promise<unknown>((resolve) => {
+      resolveCatalog = resolve;
+    });
+    const calls: string[] = [];
+    const dom = installPickerDom(async (channel) => {
+      if (channel !== "models:list") throw new Error(`unexpected IPC channel ${channel}`);
+      calls.push(channel);
+      return catalogRead;
+    });
+    const container = dom.document.createElement("div");
+    patchEventTarget(container);
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(TextGenerationPicker, {
+              settings: { ...defaultSettings(), textGeneration: "automatic" },
+              providerMode: "codex",
+              initialOpen: true,
+            }),
+          ),
+        );
+      });
+      expect(calls.length).toBeGreaterThan(0);
+      expect(container.textContent ?? "").toContain("Loading model list…");
+      expect(container.textContent ?? "").not.toContain("Send a turn in Codex");
+
+      resolveCatalog?.({ state: "ready", models: CATALOG });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => Promise.resolve());
+
+      expect(container.textContent ?? "").toContain("GPT-5.6 Terra");
+      const select = Array.from(container.getElementsByTagName("select")).find(
+        (el) => el.getAttribute("data-testid") === "tg-model-select",
+      );
+      if (!select) throw new Error("text-generation model select missing");
+      const values = Array.from(select.getElementsByTagName("option")).map((el) =>
+        el.getAttribute("value"),
+      );
+      expect(values).toContain(TERRA_MODEL_ID);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.cleanup();
+    }
+  });
+
+  it("shows an honest catalog failure instead of a send-a-turn instruction", async () => {
+    const dom = installPickerDom(async (channel) => {
+      if (channel !== "models:list") throw new Error(`unexpected IPC channel ${channel}`);
+      return { state: "unavailable", reason: "synthetic catalog failure" };
+    });
+    const container = dom.document.createElement("div");
+    patchEventTarget(container);
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(TextGenerationPicker, {
+              settings: { ...defaultSettings(), textGeneration: "automatic" },
+              providerMode: "codex",
+              initialOpen: true,
+            }),
+          ),
+        );
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => Promise.resolve());
+
+      const text = container.textContent ?? "";
+      expect(text).toContain("synthetic catalog failure");
+      expect(text).not.toContain("Loading model list…");
+      expect(text).not.toContain("Send a turn in Codex");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.cleanup();
+    }
+  });
+
   it("clears a stale persisted effort through settings:set without clearing a valid one", async () => {
     const calls: { channel: string; payload: unknown }[] = [];
     const dom = installPickerDom(async (channel, payload) => {

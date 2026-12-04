@@ -171,6 +171,8 @@ export function TextGenerationPicker(
       textGenerationEffort: nextEffort || null,
     });
   };
+  const catalogLoading =
+    (catalog == null || catalog.state === "pending") && providerMode === "codex";
 
   return (
     <div className="tg-picker-block">
@@ -298,13 +300,10 @@ export function TextGenerationPicker(
                 <div className="tg-catalog-note">
                   {catalog?.state === "unavailable" ? (
                     <span>{translateError(t, catalog.reason)}</span>
+                  ) : catalogLoading ? (
+                    <span>{t("Loading model list…")}</span>
                   ) : (
-                    <span>
-                      {t("No models loaded for %@ yet.", t("Codex"))}
-                      {providerMode === "codex"
-                        ? ` ${t("Send a turn in Codex to load its models.")}`
-                        : ""}
-                    </span>
+                    <span>{t("No models loaded for %@ yet.", t("Codex"))}</span>
                   )}
                   {props.initialCatalog === undefined && (
                     <button

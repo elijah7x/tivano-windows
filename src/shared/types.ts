@@ -1148,8 +1148,8 @@ export interface CodexModelOption {
 /** Honest model-catalog answer for models:list — never a fabricated list. */
 export type CodexModelCatalog =
   | { state: "ready"; models: CodexModelOption[] }
-  /** No live Codex session yet — the catalog exists only once a session
-   *  binds; the picker can still carry a persisted selection meanwhile. */
+  /** A catalog probe is still pending; the picker can still carry a
+   *  persisted selection meanwhile. */
   | { state: "pending"; reason: string }
   | { state: "unavailable"; reason: string }
   | { state: "unsupported"; reason: string };
