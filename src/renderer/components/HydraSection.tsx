@@ -48,6 +48,7 @@ import {
 import { useT } from "../locale";
 import { api, tryCall } from "../client";
 import { CheckmarkSealIcon } from "./StatusIcons";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 type T = (key: string, ...vars: string[]) => string;
 
@@ -980,7 +981,7 @@ function effortPhraseText(t: T, pair: HydraPair): string | undefined {
 function CookbookPopover(props: {
   providers: CatalogProvider[];
   pairs: HydraPair[];
-  pos: { top: number; left: number; maxH: number };
+  anchorRef: React.RefObject<HTMLElement | null>;
   onAdd: (pair: HydraPair) => void;
 }): React.JSX.Element {
   const t = useT();
@@ -1008,13 +1009,37 @@ function CookbookPopover(props: {
     (e): e is { recipe: (typeof HYDRA_RECIPES)[number]; missing: string } =>
       e.missing !== undefined,
   );
+  const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const anchor = props.anchorRef.current;
+    setScrollContainer(
+      anchor && typeof anchor.closest === "function"
+        ? anchor.closest<HTMLElement>(".settings-pane")
+        : null,
+    );
+  }, [props.anchorRef]);
+  const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
+    open: true,
+    targetKey: "hydra-cookbook",
+    anchorRef: props.anchorRef,
+    estimatedSize: { width: 460, height: 540 },
+    preferredSide: "bottom",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 8,
+    maxWidth: 460,
+    maxHeight: 540,
+    scrollContainer,
+    layoutKey: `${ready.length}:${waiting.length}:${props.pairs.length}`,
+  });
 
   return (
     <div
+      ref={popRef}
       className="cook-pop"
       role="dialog"
       aria-label={t("Pair presets")}
-      style={{ top: props.pos.top, left: props.pos.left, maxHeight: props.pos.maxH }}
+      style={anchoredPopoverStyle(position)}
     >
       <div className="cook-head">
         <span className="cook-title">{t("Pair presets")}</span>
@@ -1126,20 +1151,10 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
   const providers = catalog?.providers ?? [];
   const pairs = settings.hydraPairs ?? [];
   const [presetsOpen, setPresetsOpen] = useState(false);
-  const [cookPos, setCookPos] = useState<{ top: number; left: number; maxH: number } | null>(null);
   const cookAnchor = useRef<HTMLSpanElement>(null);
+  const cookButtonRef = useRef<HTMLButtonElement>(null);
   const togglePresets = (): void => {
-    if (presetsOpen) return setPresetsOpen(false);
-    // Frozen HydraCookbookPanel: a fixed 460×540 panel below the button,
-    // clamped inside the viewport like every other popover here.
-    const r = cookAnchor.current?.querySelector(".cook-open")?.getBoundingClientRect();
-    if (r) {
-      const W = 460;
-      const left = Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8));
-      const maxH = Math.min(540, window.innerHeight - r.bottom - 16);
-      setCookPos({ top: r.bottom + 8, left, maxH: Math.max(180, maxH) });
-    }
-    setPresetsOpen(true);
+    setPresetsOpen((open) => !open);
   };
   useEffect(() => {
     if (!presetsOpen) return;
@@ -1244,6 +1259,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         <h4>{t("Pairs")}</h4>
         <span className="cook-anchor" ref={cookAnchor}>
           <button
+            ref={cookButtonRef}
             type="button"
             className="choice cook-open"
             aria-expanded={presetsOpen}
@@ -1251,11 +1267,11 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           >
             {t("Pair presets")}
           </button>
-          {presetsOpen && cookPos && (
+          {presetsOpen && (
             <CookbookPopover
               providers={providers}
               pairs={pairs}
-              pos={cookPos}
+              anchorRef={cookButtonRef}
               onAdd={(pair) => {
                 if (!isPairAdded(pair, pairs)) savePairs([...pairs, pair]);
               }}

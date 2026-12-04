@@ -11,6 +11,7 @@ import { callApi } from "../client";
 import { useT } from "../locale";
 import { CommitDialog } from "./CommitDialog";
 import { toolboxGitGate } from "./ToolboxGit";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 export function GitActionsMenu(props: {
   projectId: string;
@@ -25,6 +26,7 @@ export function GitActionsMenu(props: {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   // Outside click / Escape dismiss the menu — same convention as dialogs.
   useEffect(() => {
@@ -57,6 +59,17 @@ export function GitActionsMenu(props: {
   const pullRequestGate = props.snap
     ? toolboxGitGate(props.snap, { readOnly: props.readOnly === true }).pullRequest
     : { enabled: false as const, reason: "Git is not available for this project" };
+  const { popRef: menuRef, position: menuPos } = useAnchoredPopover<HTMLDivElement>({
+    open,
+    targetKey: open ? props.projectId : null,
+    anchorRef: buttonRef,
+    estimatedSize: { width: 230, height: 190 },
+    preferredSide: "bottom",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 4,
+    layoutKey: `${changed}:${branch ?? ""}:${remoteHttp ?? ""}:${busy}:${note?.text ?? ""}`,
+  });
 
   const push = (): void => {
     setBusy(true);
@@ -114,6 +127,7 @@ export function GitActionsMenu(props: {
   return (
     <div className="git-actions" ref={rootRef}>
       <button
+        ref={buttonRef}
         className="git-menu-btn"
         type="button"
         aria-haspopup="menu"
@@ -132,7 +146,12 @@ export function GitActionsMenu(props: {
         ⎇ ▾
       </button>
       {open && (
-        <div className="git-menu" role="menu">
+        <div
+          ref={menuRef}
+          className="git-menu"
+          role="menu"
+          style={anchoredPopoverStyle(menuPos)}
+        >
           <button
             type="button"
             role="menuitem"

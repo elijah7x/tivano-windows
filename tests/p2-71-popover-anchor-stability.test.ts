@@ -224,6 +224,41 @@ describe("P2-71 stable popover placement", () => {
     expect(resized.position.maxWidth).toBe(624);
   });
 
+  it("combines per-surface width and height caps with viewport clamping", () => {
+    const pos = anchorPopover({
+      anchor: { left: 460, right: 500, top: 400, bottom: 424, width: 40, height: 24 },
+      popover: { width: 600, height: 700 },
+      viewport: { width: 1000, height: 800 },
+      preferredSide: "top",
+      align: "end",
+      constrainSideHeight: true,
+      gap: 4,
+      maxWidth: 420,
+      maxHeight: 240,
+    });
+    expect(pos).toEqual({
+      left: 80,
+      top: 156,
+      maxWidth: 420,
+      maxHeight: 240,
+      side: "top",
+    });
+
+    const narrow = anchorPopover({
+      anchor: { left: 120, right: 160, top: 300, bottom: 324, width: 40, height: 24 },
+      popover: { width: 600, height: 700 },
+      viewport: { width: 300, height: 360 },
+      preferredSide: "top",
+      align: "end",
+      constrainSideHeight: true,
+      gap: 4,
+      maxWidth: 420,
+      maxHeight: 240,
+    });
+    expect(narrow.maxWidth).toBe(284);
+    expect(narrow.maxHeight).toBe(240);
+  });
+
   it("flips sticky bottom menu to top when async content grows in a constrained bottom slot", () => {
     const nearBottomBtn: AnchorRect = { left: 400, right: 432, top: 370, bottom: 398, width: 32, height: 28 };
     const viewport: ViewportBounds = { width: 800, height: 500 };
@@ -341,6 +376,9 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     expect(layoutEffects[0]?.body).toContain("optsRef.current = options;");
     expect(layoutEffects[1]?.body).toContain("syncPosition()");
     expect(layoutEffects[0]!.index).toBeLessThan(layoutEffects[1]!.index);
+    expect(hookSrc).toContain("[options.open, options.scrollContainer, options.targetKey, syncPosition]");
+    expect(hookSrc).toContain("window.requestAnimationFrame(trackAnchor)");
+    expect(hookSrc).toContain("window.cancelAnimationFrame(frame)");
   });
 
   it("renders popover-hosting components cleanly in SSR without window dimensions", () => {
@@ -464,14 +502,58 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     expect(modelListHtml).toContain("ml-settings");
   });
 
-  it("keeps box-sizing: border-box and overflow-y: auto on constrained popover surfaces", () => {
+  it("keeps box-sizing and scrolling constraints on migrated popover surfaces", () => {
     const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8");
-    for (const selector of [".row-menu", ".more-controls-menu", ".model-picker-pop", ".effort-pop"]) {
+    const ruleBody = (selector: string): string | undefined => {
       const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
-      expect(match?.[1], `missing CSS rule for ${selector}`).toBeTruthy();
-      expect(match?.[1]).toContain("box-sizing: border-box");
-      expect(match?.[1]).toContain("overflow-y: auto");
+      return css.match(new RegExp(`${escaped}(?:\\s*,\\s*\\.[-\\w]+)*\\s*\\{([^}]*)\\}`))?.[1];
+    };
+    for (const selector of [
+      ".row-menu",
+      ".more-controls-menu",
+      ".model-picker-pop",
+      ".effort-pop",
+      ".git-menu",
+      ".dl-menu",
+      ".ctx-pop",
+      ".hydra-mark-pop",
+    ]) {
+      const body = ruleBody(selector);
+      expect(body, `missing CSS rule for ${selector}`).toBeTruthy();
+      expect(body).toContain("box-sizing: border-box");
+      expect(body).toContain("overflow-y: auto");
     }
+    expect(ruleBody(".cook-pop")).toContain("box-sizing: border-box");
+    expect(ruleBody(".cook-pop")).toContain("max-height: 540px");
+    expect(ruleBody(".cook-list")).toContain("overflow-y: auto");
+  });
+
+  it("uses the shared anchored popover hook for the audit-listed button popovers", () => {
+    const readSrc = (file: string): string =>
+      readFileSync(resolve(process.cwd(), "src/renderer/components", file), "utf8");
+    for (const file of [
+      "BranchMenu.tsx",
+      "GitActionsMenu.tsx",
+      "Composer.tsx",
+      "HydraMark.tsx",
+      "HydraSection.tsx",
+    ]) {
+      const src = readSrc(file);
+      expect(src, `${file} should use the shared popover hook`).toContain("useAnchoredPopover");
+      expect(src, `${file} should apply the shared fixed-position style`).toContain(
+        "anchoredPopoverStyle(",
+      );
+    }
+    const composer = readSrc("Composer.tsx");
+    expect(composer).toContain('className="ctx-pop"');
+    expect(composer).toContain('className="suggest-menu dl-menu"');
+    expect(composer).toContain("ctxPopRef");
+    expect(composer).toContain("dlMenuRef");
+    expect(composer).toContain("maxWidth: 420");
+    expect(composer).toContain("maxHeight: 240");
+    expect(readSrc("HydraSection.tsx")).toContain('className="cook-pop"');
+    expect(readSrc("HydraSection.tsx")).toContain("maxWidth: 460");
+    expect(readSrc("HydraSection.tsx")).toContain("maxHeight: 540");
+    expect(readSrc("ModelListSettings.tsx")).toContain("maxWidth: 330");
   });
 });

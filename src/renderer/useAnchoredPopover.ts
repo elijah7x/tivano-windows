@@ -71,6 +71,10 @@ export interface UseAnchoredPopoverOptions {
   constrainSideHeight?: boolean | undefined;
   gap?: number | undefined;
   margin?: number | undefined;
+  /** Per-surface width ceiling in px; combined with the viewport ceiling. */
+  maxWidth?: number | undefined;
+  /** Per-surface height ceiling in px; combined with the viewport ceiling. */
+  maxHeight?: number | undefined;
   /** Scroll container whose scroll can move the anchor element. */
   scrollContainer?: HTMLElement | null | undefined;
   /** Called if getAnchorRect returns null while open. */
@@ -141,6 +145,8 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
       constrainSideHeight: cur.constrainSideHeight,
       gap: cur.gap,
       margin: cur.margin,
+      maxWidth: cur.maxWidth,
+      maxHeight: cur.maxHeight,
     });
     if (nextState === stableRef.current) return;
     stableRef.current = nextState;
@@ -164,7 +170,7 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
       targetKeyRef.current = options.targetKey;
     }
     syncPosition();
-  }, [options.open, options.targetKey, options.layoutKey, options.initialAnchor, syncPosition]);
+  });
 
   useEffect(() => {
     if (!options.open) return;
@@ -182,6 +188,19 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
     const scroller = options.scrollContainer;
     scroller?.addEventListener("scroll", onSync, { passive: true });
 
+    let frame: number | null = null;
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+    if (typeof window.requestAnimationFrame === "function") {
+      const trackAnchor = (): void => {
+        if (!alive) return;
+        syncPosition();
+        frame = window.requestAnimationFrame(trackAnchor);
+      };
+      frame = window.requestAnimationFrame(trackAnchor);
+    } else {
+      fallbackTimer = setInterval(onSync, 100);
+    }
+
     if (typeof document !== "undefined" && document.fonts?.ready) {
       void document.fonts.ready.then(onSync);
     }
@@ -191,8 +210,12 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
       observer?.disconnect();
       window.removeEventListener("resize", onSync);
       scroller?.removeEventListener("scroll", onSync);
+      if (frame !== null && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(frame);
+      }
+      if (fallbackTimer !== null) clearInterval(fallbackTimer);
     };
-  }, [options.open, options.scrollContainer, syncPosition]);
+  }, [options.open, options.scrollContainer, options.targetKey, syncPosition]);
 
   const matchedPos =
     posState !== null && posState.targetKey === options.targetKey ? posState.position : null;
@@ -211,6 +234,8 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
               constrainSideHeight: options.constrainSideHeight,
               gap: options.gap,
               margin: options.margin,
+              maxWidth: options.maxWidth,
+              maxHeight: options.maxHeight,
             })
           : null);
 

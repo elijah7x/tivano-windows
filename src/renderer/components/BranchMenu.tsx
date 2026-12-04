@@ -17,6 +17,7 @@ import type { BranchListResult, BranchOpResult, GitBranchRow } from "../../share
 import { callApi } from "../client";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 type Naming = "none" | "create" | "rename";
 
@@ -78,6 +79,18 @@ export function BranchMenu(props: {
   const [pushed, setPushed] = useState<{ name: string; upstream: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const { popRef: menuRef, position: menuPos } = useAnchoredPopover<HTMLDivElement>({
+    open,
+    targetKey: open ? `${props.threadId}:${props.directory ?? ""}` : null,
+    anchorRef: buttonRef,
+    estimatedSize: { width: 240, height: 320 },
+    preferredSide: "bottom",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 4,
+    layoutKey: `${rows.length}:${loaded}:${unavailable ?? ""}:${naming}:${pushed?.name ?? ""}:${note ?? ""}`,
+  });
   const threadRef = useRef(props.threadId);
   threadRef.current = props.threadId;
 
@@ -213,6 +226,7 @@ export function BranchMenu(props: {
   return (
     <div className="openin branch-menu" ref={rootRef}>
       <button
+        ref={buttonRef}
         className="openin-btn branch-btn"
         type="button"
         aria-haspopup="menu"
@@ -231,7 +245,13 @@ export function BranchMenu(props: {
         {props.worktree ? "◫" : "⎇"} {label} ▾
       </button>
       {open && (
-        <div className="openin-menu" role="menu" aria-label={t("Branch")}>
+        <div
+          ref={menuRef}
+          className="openin-menu branch-menu-pop"
+          role="menu"
+          aria-label={t("Branch")}
+          style={anchoredPopoverStyle(menuPos)}
+        >
           <div className="openin-section">{t("Switch branch")}</div>
           {!loaded && (
             <button type="button" role="menuitem" disabled>

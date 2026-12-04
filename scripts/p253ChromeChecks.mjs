@@ -7,17 +7,15 @@
 // HydraMark -> Hydra page), 28px/24px button sizing, and zh-Hans copy.
 
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,11 +24,11 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { boundedClose } from "./closeBound.mjs";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
+import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
 
 const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(SCRIPT_DIR, "..");
-const HELPER_BUILD_SCRIPT = join(ROOT, "scripts", "build-job-helper.ps1");
 
 function runGit(cwd, args) {
   return execFileSync(GIT, args, {
@@ -55,94 +53,6 @@ function recordCloseResult(ledger, result, outcome = result.outcome) {
     result.exited &&
     result.exitCode === 0 &&
     result.killed !== true;
-}
-
-// Build the real Windows job helper from this source tree and arrange it in
-// the synthetic packaged layout consumed by the explicit main-process test
-// hook. The app still performs the normal manifest/hash/containment/version
-// attestation before its checkpoint service may use the helper's --run mode.
-function buildPackagedHelperTestLayout() {
-  const buildDir = mkdtempSync(join(tmpdir(), "tivano-p253-helper-build-"));
-  const layoutRoot = mkdtempSync(join(tmpdir(), "tivano-p253-helper-layout-"));
-  try {
-    // A developer shell may inherit a PowerShell 7 module directory ahead of
-    // the Windows PowerShell 5.1 modules. Windows PowerShell then resolves an
-    // incompatible Microsoft.PowerShell.Utility copy and loses Get-FileHash.
-    // Give this build child the deterministic 5.1 module order instead.
-    const psEnv = { ...process.env };
-    for (const key of Object.keys(psEnv)) {
-      if (key.toLowerCase() === "psmodulepath") delete psEnv[key];
-    }
-    const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
-    psEnv.PSModulePath = [
-      `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\Modules`,
-      ...(process.env.USERPROFILE
-        ? [`${process.env.USERPROFILE}\\Documents\\WindowsPowerShell\\Modules`]
-        : []),
-      "C:\\Program Files\\WindowsPowerShell\\Modules",
-    ].join(";");
-    execFileSync(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        HELPER_BUILD_SCRIPT,
-        "-OutDir",
-        buildDir,
-      ],
-      {
-        cwd: ROOT,
-        env: psEnv,
-        encoding: "utf8",
-        maxBuffer: 4 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 10 * 60_000,
-      },
-    );
-    const builtExe = join(buildDir, "tivano-job-helper.exe");
-    const versionDoc = JSON.parse(
-      execFileSync(builtExe, ["--version"], {
-        encoding: "utf8",
-        timeout: 15_000,
-        maxBuffer: 64 * 1024,
-      }).trim(),
-    );
-    if (
-      versionDoc.helper !== "tivano-job-helper" ||
-      typeof versionDoc.version !== "string" ||
-      versionDoc.spec !== 1 ||
-      versionDoc.diagnosticOnly !== true ||
-      versionDoc.runExitBase !== 1024 ||
-      versionDoc.runExitMax !== 255
-    ) {
-      throw new Error("freshly built job-helper did not report the required --run contract");
-    }
-
-    const asarDist = join(layoutRoot, "app.asar", "dist");
-    const resourceDir = join(layoutRoot, "resources", "job-helper");
-    mkdirSync(asarDist, { recursive: true });
-    mkdirSync(resourceDir, { recursive: true });
-    const stagedExe = join(resourceDir, "tivano-job-helper.exe");
-    copyFileSync(builtExe, stagedExe);
-    const exeBytes = readFileSync(stagedExe);
-    const manifest = {
-      schema: "tivano-windows-job-helper-manifest/1",
-      file: "tivano-job-helper.exe",
-      bytes: statSync(stagedExe).size,
-      sha256: createHash("sha256").update(exeBytes).digest("hex"),
-      helperVersion: versionDoc.version,
-      specVersion: versionDoc.spec,
-    };
-    writeFileSync(join(asarDist, "job-helper-manifest.json"), JSON.stringify(manifest));
-    return { buildDir, layoutRoot };
-  } catch (error) {
-    rmSync(buildDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    rmSync(layoutRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    throw error;
-  }
 }
 
 export async function runP253ChromeChecks({

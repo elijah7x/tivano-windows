@@ -1419,6 +1419,7 @@ function EffortCard(props: {
     align: props.align ?? "start",
     constrainSideHeight: true,
     gap: 4,
+    maxWidth: 330,
     layoutKey: `${efforts.length}:${!!opt?.fastTier}`,
   });
   return (

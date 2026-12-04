@@ -15,6 +15,7 @@ import type { ChatThread, Settings } from "../../shared/types";
 import { callApi, clientStore } from "../client";
 import { useT } from "../locale";
 import type { SettingsPageId } from "./SettingsModal";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 type Pop = "intro" | "idle" | "switch";
 
@@ -116,7 +117,6 @@ export function HydraMark(props: {
   const internalBtnRef = useRef<HTMLButtonElement>(null);
   const btnRef = props.buttonRef ?? internalBtnRef;
   const [pop, setPop] = useState<Pop | null>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const settings = props.settings ?? clientStore.snapshot?.settings;
   const seenIntro = settings?.hasSeenHydraIntro === true;
   const globalOn = settings?.hydraEnabled !== false;
@@ -128,6 +128,19 @@ export function HydraMark(props: {
   const activeHeads = props.heads.filter((h) => !h.isArchived);
   const hasHeads = activeHeads.length > 0;
   const running = activeHeads.filter((h) => h.hydraHead?.status === "running").length;
+  const useSubagentCopy = isChimera || subagentMode === "adaptive";
+  const { popRef: hydraPopRef, position: hydraPopPos } = useAnchoredPopover<HTMLDivElement>({
+    open: pop !== null,
+    targetKey: pop === null ? null : `${props.thread.id}:${pop}`,
+    anchorRef: btnRef,
+    estimatedSize:
+      pop === "intro" ? { width: 420, height: 520 } : { width: 290, height: 210 },
+    preferredSide: "bottom",
+    align: "center",
+    constrainSideHeight: true,
+    gap: 8,
+    layoutKey: `${pop ?? "closed"}:${useSubagentCopy}:${globalOn}:${isOn}:${isChimera}`,
+  });
 
   useEffect(() => {
     setPop(null);
@@ -153,13 +166,6 @@ export function HydraMark(props: {
   );
 
   const openPop = (p: Pop): void => {
-    const r = btnRef.current?.getBoundingClientRect();
-    if (r) {
-      const W = p === "intro" ? 420 : 290;
-      const left = Math.max(8, Math.min(r.left + r.width / 2 - W / 2, window.innerWidth - W - 8));
-      const maxTop = window.innerHeight - 320 - 8;
-      setPos({ top: Math.min(r.bottom + 8, Math.max(8, maxTop)), left });
-    }
     setPop(p);
   };
 
@@ -261,8 +267,6 @@ export function HydraMark(props: {
     return parts.join(" · ");
   };
 
-  const useSubagentCopy = isChimera || subagentMode === "adaptive";
-
   const ariaLabel = (): string => {
     if (!isChimera) return useSubagentCopy ? t("Sub-agents") : t("Hydra");
     if (!hasHeads) return t("Sub-agents are on, no sub-agents out yet");
@@ -306,8 +310,14 @@ export function HydraMark(props: {
         )}
         {running > 0 && <span className="hydra-mark-badge">{running}</span>}
       </button>
-      {pop === "intro" && pos && (
-        <div className="hydra-mark-pop hydra-intro-pop" style={{ top: pos.top, left: pos.left }} role="dialog" aria-label={t("Meet Hydra")}>
+      {pop === "intro" && (
+        <div
+          ref={hydraPopRef}
+          className="hydra-mark-pop hydra-intro-pop"
+          style={anchoredPopoverStyle(hydraPopPos)}
+          role="dialog"
+          aria-label={t("Meet Hydra")}
+        >
           <div className="hi-head">
             <span className="hi-glyphs" aria-hidden="true">
               {[0, 1, 2, 3, 4].map((i) => (
@@ -374,10 +384,11 @@ export function HydraMark(props: {
           </div>
         </div>
       )}
-      {pop === "idle" && pos && (
+      {pop === "idle" && (
         <div
+          ref={hydraPopRef}
           className="hydra-mark-pop hydra-idle-pop"
-          style={{ top: pos.top, left: pos.left }}
+          style={anchoredPopoverStyle(hydraPopPos)}
           role="dialog"
           aria-label={isChimera ? t("Sub-agents") : t("Hydra")}
         >
@@ -408,8 +419,13 @@ export function HydraMark(props: {
           )}
         </div>
       )}
-      {pop === "switch" && pos && (
-        <div className="hydra-mark-pop hydra-switch-pop" style={{ top: pos.top, left: pos.left }} role="menu">
+      {pop === "switch" && (
+        <div
+          ref={hydraPopRef}
+          className="hydra-mark-pop hydra-switch-pop"
+          style={anchoredPopoverStyle(hydraPopPos)}
+          role="menu"
+        >
           {!globalOn ? (
             <>
               <div className="hmi-title">
