@@ -205,15 +205,17 @@ describe("local control dispatch (F34)", () => {
   });
 
   it("P2-23: gates local control on externalControlEnabled alone and migrates older stores", async () => {
-    // Socket-free dispatch/gate checks: alphaEnabled alone stays disabled,
-    // while externalControlEnabled alone enables info/dispatch without Alpha.
+    // Gate checks: alphaEnabled alone stays disabled, while
+    // externalControlEnabled alone enables the real handleExternal path without Alpha.
     const { engine, store, svc } = rig();
     await expect(svc.handleExternal("info", {}, "local")).rejects.toMatchObject({ code: "disabled" });
     engine.setSettings({ alphaEnabled: true });
     await expect(svc.handleExternal("info", {}, "local")).rejects.toMatchObject({ code: "disabled" });
 
     engine.setSettings({ alphaEnabled: false, externalControlEnabled: true });
-    const infoRes = (await call(svc, "info", {})) as { info: Record<string, unknown> };
+    await svc.refreshListening();
+    expect(svc.listening).toBe(true);
+    const infoRes = (await svc.handleExternal("info", {}, "local")) as { info: Record<string, unknown> };
     expect(infoRes.info.version).toBe(1);
     expect("alphaEnabled" in infoRes.info).toBe(false);
     svc.dispose();
@@ -259,7 +261,9 @@ describe("local control dispatch (F34)", () => {
       if (!c.expected) {
         await expect(lc.handleExternal("info", {}, "local")).rejects.toMatchObject({ code: "disabled" });
       } else {
-        const res = (await call(lc, "info", {})) as { info: { version: number } };
+        await lc.refreshListening();
+        expect(lc.listening, c.name).toBe(true);
+        const res = (await lc.handleExternal("info", {}, "local")) as { info: { version: number } };
         expect(res.info.version, c.name).toBe(1);
       }
       lc.dispose();
