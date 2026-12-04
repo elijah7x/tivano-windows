@@ -57,7 +57,7 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-function rig(catalog: CodexModelOption[] | null) {
+function rig(catalog: CodexModelOption[] | null | (() => Promise<CodexModelOption[] | null>)) {
   const root = mkdtempSync(join(tmpdir(), "tivano-p218-settings-"));
   dirs.push(root);
   const store = new Store(root);
@@ -67,7 +67,7 @@ function rig(catalog: CodexModelOption[] | null) {
     value: { id: "codex", label: "Codex (offline fixture)", mode: "codex", synthetic: true },
   });
   Object.defineProperty(provider, "modelCatalog", {
-    value: async () => catalog,
+    value: typeof catalog === "function" ? catalog : async () => catalog,
   });
   const engine = new Engine(store, provider, root, "0.0.0-test");
   const svc = new LocalControlService(engine, root, "dev");
@@ -163,6 +163,35 @@ describe("P2-18 text-generation settings validation", () => {
       store.close();
     }
   });
+
+  it.each(["off", "automatic"] as const)(
+    "serializes a %s write behind in-flight codex validation",
+    async (choice) => {
+      let releaseCatalog!: (models: CodexModelOption[]) => void;
+      let catalogCalls = 0;
+      const catalogGate = new Promise<CodexModelOption[]>((resolve) => {
+        releaseCatalog = resolve;
+      });
+      const { engine, store, invokeSettings } = rig(() => {
+        catalogCalls++;
+        return catalogGate;
+      });
+      try {
+        const codexWrite = invokeSettings({
+          textGeneration: "codex",
+          textGenerationModelID: "gpt-5.4-mini",
+          textGenerationEffort: "high",
+        });
+        await vi.waitFor(() => expect(catalogCalls).toBe(1));
+        const choiceWrite = invokeSettings({ textGeneration: choice });
+        releaseCatalog(CATALOG);
+        await Promise.all([codexWrite, choiceWrite]);
+        expect(engine.snapshot().settings.textGeneration).toBe(choice);
+      } finally {
+        store.close();
+      }
+    },
+  );
 
   it("local control preserves a valid effort and clears a stale one when re-saving codex", async () => {
     const { engine, store, svc, control } = rig(CATALOG);

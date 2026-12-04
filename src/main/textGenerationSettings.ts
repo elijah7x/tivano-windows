@@ -59,7 +59,7 @@ const textGenerationWriteChains = new WeakMap<Engine, Promise<void>>();
 
 function needsTextGenerationValidation(patch: SettingsPatch): boolean {
   return (
-    patch.textGeneration === "codex" ||
+    patch.textGeneration !== undefined ||
     patch.textGenerationModelID !== undefined ||
     patch.textGenerationEffort !== undefined
   );
