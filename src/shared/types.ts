@@ -237,8 +237,8 @@ export interface Settings {
   taskSleepMode?: TaskSleepMode;
   /**
    * P2-18: background text generation (thread titles, commit messages,
-   * composer predictions). "automatic" selects `CODEX_AUTOMATIC_TEXT_MODEL`
-   * (or else the first `\bmini\b` catalog match by id/name) at low effort;
+   * composer predictions). "automatic" selects the first catalog row whose
+   * id/name contains the Terra keyword at low effort;
    * "codex" uses the chosen textGenerationModelID / textGenerationEffort;
    * "off" disables all background text generation. Absent on old stores =
    * "automatic".

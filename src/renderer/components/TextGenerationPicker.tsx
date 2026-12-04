@@ -89,7 +89,7 @@ export function TextGenerationPicker(
   const choice = settings.textGeneration ?? "automatic";
   const models: CodexModelOption[] =
     catalog?.state === "ready" ? catalog.models : [];
-  const miniModel = findAutomaticCodexTextModel(models);
+  const automaticModel = findAutomaticCodexTextModel(models);
   const savedModelId = settings.textGenerationModelID ?? "";
   const selectedOption =
     savedModelId !== "" ? models.find((m) => m.id === savedModelId) : undefined;
@@ -111,7 +111,7 @@ export function TextGenerationPicker(
             selectedOption?.name ??
               (savedModelId !== ""
                 ? t("%@ (unavailable)", savedModelId)
-                : miniModel?.name ?? t("Default")),
+                : automaticModel?.name ?? t("Default")),
             effectiveEffort ? t(textGenEffortTitle(effectiveEffort)) : null,
           ]
             .filter(Boolean)
@@ -127,7 +127,7 @@ export function TextGenerationPicker(
           )
         : t(
             "Uses %@ at low effort. For thread titles, commit messages and composer predictions.",
-            miniModel?.name ?? CODEX_AUTOMATIC_TEXT_MODEL,
+            automaticModel?.name ?? CODEX_AUTOMATIC_TEXT_MODEL,
           );
 
   const selectModel = (nextModelId: string) => {

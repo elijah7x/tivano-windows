@@ -115,7 +115,40 @@ class ScriptedChild extends EventEmitter {
 }
 
 describe("P2-01 fast Codex prediction model resolution", () => {
-  it("selects mini-tier model with low effort or defaultEffort fallback and returns disabled when absent", () => {
+  it("selects the Terra keyword with low effort or defaultEffort fallback and returns disabled when absent", () => {
+    expect(
+      resolveTextGenerationPlan(
+        { textGeneration: "automatic" },
+        [
+          { id: "gpt-5.6", name: "GPT-5.6", efforts: ["low", "high"], isDefault: true },
+          {
+            id: "gpt-5.6-terra",
+            name: "GPT-5.6 Terra",
+            efforts: ["low", "medium"],
+            defaultEffort: "medium",
+            isDefault: false,
+          },
+        ],
+        { allowsDefaultModel: false },
+      ),
+    ).toEqual({ enabled: true, model: "gpt-5.6-terra", effort: "low" });
+
+    expect(
+      resolveTextGenerationPlan(
+        { textGeneration: "automatic" },
+        [
+          {
+            id: "fast-terra",
+            name: "Codex Terra",
+            efforts: ["medium", "high"],
+            defaultEffort: "medium",
+            isDefault: false,
+          },
+        ],
+        { allowsDefaultModel: false },
+      ),
+    ).toEqual({ enabled: true, model: "fast-terra", effort: "medium" });
+
     expect(
       resolveTextGenerationPlan(
         { textGeneration: "automatic" },
@@ -129,30 +162,6 @@ describe("P2-01 fast Codex prediction model resolution", () => {
             isDefault: false,
           },
         ],
-        { allowsDefaultModel: false },
-      ),
-    ).toEqual({ enabled: true, model: "gpt-5.1-codex-mini", effort: "low" });
-
-    expect(
-      resolveTextGenerationPlan(
-        { textGeneration: "automatic" },
-        [
-          {
-            id: "fast-mini",
-            name: "Codex Mini",
-            efforts: ["medium", "high"],
-            defaultEffort: "medium",
-            isDefault: false,
-          },
-        ],
-        { allowsDefaultModel: false },
-      ),
-    ).toEqual({ enabled: true, model: "fast-mini", effort: "medium" });
-
-    expect(
-      resolveTextGenerationPlan(
-        { textGeneration: "automatic" },
-        [{ id: "gpt-5.6", name: "GPT-5.6", efforts: ["low", "high"], isDefault: true }],
         { allowsDefaultModel: false },
       ),
     ).toEqual({ enabled: false });
@@ -324,8 +333,8 @@ describe("P2-01 CodexAppServerProvider.generateNextPrompt", () => {
             isDefault: true,
           },
           {
-            id: "gpt-5.1-codex-mini",
-            displayName: "GPT-5.1 Codex Mini",
+            id: "gpt-5.6-terra",
+            displayName: "GPT-5.6 Terra",
             hidden: false,
             supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }],
             defaultReasoningEffort: "medium",
@@ -338,7 +347,7 @@ describe("P2-01 CodexAppServerProvider.generateNextPrompt", () => {
 
     const threadReq = await c1.next();
     expect(threadReq.method).toBe("thread/start");
-    expect((threadReq.params as Record<string, unknown>).model).toBe("gpt-5.1-codex-mini");
+    expect((threadReq.params as Record<string, unknown>).model).toBe("gpt-5.6-terra");
     expect((threadReq.params as Record<string, unknown>).ephemeral).toBe(true);
     expect((threadReq.params as Record<string, unknown>).approvalPolicy).toBe("never");
     expect((threadReq.params as Record<string, unknown>).sandbox).toBe("read-only");
@@ -347,7 +356,7 @@ describe("P2-01 CodexAppServerProvider.generateNextPrompt", () => {
     const turnReq = await c1.next();
     expect(turnReq.method).toBe("turn/start");
     const tp = turnReq.params as Record<string, unknown>;
-    expect(tp.model).toBe("gpt-5.1-codex-mini");
+    expect(tp.model).toBe("gpt-5.6-terra");
     expect(tp.effort).toBe("low");
     expect(tp.approvalPolicy).toBe("never");
     expect(tp.sandboxPolicy).toEqual({ type: "readOnly" });

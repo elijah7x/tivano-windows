@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-26.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-18 text-generation Model picker & Codex background engine tests:
-//   - single named constant + mini-tier Automatic resolution
+//   - baseline Terra-keyword Automatic resolution
 //   - old store ("automatic" / "off") loading with identical effect
 //   - IPC settings:set validation for textGeneration / model / effort
 //   - fake Codex app-server transcript verifying exact model + effort on the wire
@@ -84,6 +84,8 @@ class FakeAppServerChild extends EventEmitter {
   }
 }
 
+const TERRA_MODEL_ID = "gpt-5.6-terra";
+
 const CATALOG: CodexModelOption[] = [
   {
     id: "gpt-5.4",
@@ -100,8 +102,8 @@ const CATALOG: CodexModelOption[] = [
     isDefault: false,
   },
   {
-    id: CODEX_AUTOMATIC_TEXT_MODEL,
-    name: "GPT-5.1 Codex Mini",
+    id: TERRA_MODEL_ID,
+    name: "GPT-5.6 Terra",
     efforts: ["low", "medium", "high"],
     defaultEffort: "medium",
     isDefault: false,
@@ -109,64 +111,64 @@ const CATALOG: CodexModelOption[] = [
 ];
 
 describe("P2-18 text generation resolution and validation", () => {
-  it("uses the single named constant mini-tier model at low effort for Automatic", () => {
+  it("uses the baseline Terra keyword at low effort for Automatic", () => {
+    expect(CODEX_AUTOMATIC_TEXT_MODEL.toLowerCase()).toBe("terra");
     expect(CODEX_AUTOMATIC_TEXT_EFFORT).toBe("low");
     const picked = findAutomaticCodexTextModel(CATALOG);
-    expect(picked?.id).toBe(CODEX_AUTOMATIC_TEXT_MODEL);
+    expect(picked?.id).toBe(TERRA_MODEL_ID);
 
     const plan = resolveTextGenerationPlan({ textGeneration: "automatic" }, CATALOG);
     expect(plan).toEqual({
       enabled: true,
-      model: CODEX_AUTOMATIC_TEXT_MODEL,
+      model: TERRA_MODEL_ID,
       effort: "low",
     });
 
-    // When the exact named model is absent, falls back to another mini-tier model before default.
-    const otherMini = CATALOG.filter((m) => m.id !== CODEX_AUTOMATIC_TEXT_MODEL);
-    expect(resolveTextGenerationPlan({ textGeneration: "automatic" }, otherMini)).toEqual({
-      enabled: true,
-      model: "gpt-5.4-mini",
-      effort: "low",
-    });
-
-    // Predictions (allowsDefaultModel=false) never fall back to the costly default when no mini exists.
-    const noMini = [CATALOG[0]!];
+    // Mini-tier rows are not a substitute for the upstream Terra keyword.
+    const withoutTerra = CATALOG.filter((m) => m.id !== TERRA_MODEL_ID);
     expect(
-      resolveTextGenerationPlan({ textGeneration: "automatic" }, noMini, {
+      resolveTextGenerationPlan({ textGeneration: "automatic" }, withoutTerra, {
         allowsDefaultModel: false,
       }),
     ).toEqual({ enabled: false });
+
+    // Callers that allow the default may still use it when no Terra row exists.
+    expect(resolveTextGenerationPlan({ textGeneration: "automatic" }, withoutTerra)).toEqual({
+      enabled: true,
+      model: "gpt-5.4",
+      effort: "low",
+    });
   });
 
-  it("matches CODEX_AUTOMATIC_TEXT_MODEL first, else the first word-boundary mini match in catalog order", () => {
-    const nameOnlyMini: CodexModelOption = {
-      id: "codex-small",
-      name: "Codex Mini Preview",
+  it("matches the first Terra substring in id or name in catalog order", () => {
+    const nameOnlyTerra: CodexModelOption = {
+      id: "codex-fast",
+      name: "Codex Terra Preview",
       efforts: ["low", "medium"],
       defaultEffort: "medium",
       isDefault: false,
     };
-    const nonWordMini: CodexModelOption = {
+    const miniOnly: CodexModelOption = {
       id: "minimax-1",
       name: "MiniMax",
       efforts: ["low", "high"],
       defaultEffort: "low",
       isDefault: false,
     };
-    const fallbackMini: CodexModelOption = {
-      id: "gpt-5.4-mini",
-      name: "GPT-5.4 Mini",
+    const idOnlyTerra: CodexModelOption = {
+      id: "gpt-terra-fast",
+      name: "GPT Fast",
       efforts: ["low", "medium", "high"],
       defaultEffort: "medium",
       isDefault: false,
     };
 
-    expect(findAutomaticCodexTextModel([nonWordMini, nameOnlyMini, fallbackMini])?.id).toBe(
-      "codex-small",
+    expect(findAutomaticCodexTextModel([miniOnly, nameOnlyTerra, idOnlyTerra])?.id).toBe(
+      "codex-fast",
     );
-    expect(findAutomaticCodexTextModel([nonWordMini])?.id).toBeUndefined();
-    expect(findAutomaticCodexTextModel([nonWordMini, fallbackMini, CATALOG[2]!])?.id).toBe(
-      CODEX_AUTOMATIC_TEXT_MODEL,
+    expect(findAutomaticCodexTextModel([miniOnly])?.id).toBeUndefined();
+    expect(findAutomaticCodexTextModel([miniOnly, idOnlyTerra, CATALOG[2]!])?.id).toBe(
+      "gpt-terra-fast",
     );
   });
 
@@ -378,14 +380,14 @@ describe("P2-18 fake Codex app-server transcript", () => {
     return { provider, store, engine, transcript };
   }
 
-  it("Automatic uses the mini-tier constant at low effort and Specific model uses exact selected model + effort", async () => {
+  it("Automatic uses the Terra keyword at low effort and Specific model uses exact selected model + effort", async () => {
     const { provider, store, engine, transcript } = setupTranscriptRig();
 
-    // 1. Automatic commit message: uses CODEX_AUTOMATIC_TEXT_MODEL at low effort, lightweight args, ephemeral read-only.
+    // 1. Automatic commit message: uses the first Terra catalog row at low effort, lightweight args, ephemeral read-only.
     const autoCommit = await engine.commitMessageFor("M src/a.ts", "diff --git a/src/a.ts b/src/a.ts");
     expect(autoCommit).toEqual({
       kind: "ok",
-      message: `Update parser (${CODEX_AUTOMATIC_TEXT_MODEL}/${CODEX_AUTOMATIC_TEXT_EFFORT})`,
+      message: `Update parser (${TERRA_MODEL_ID}/${CODEX_AUTOMATIC_TEXT_EFFORT})`,
     });
     expect(transcript).toHaveLength(1);
     expect(transcript[0]!.args).toEqual(["fake-codex-app-server.mjs", ...CODEX_ONE_SHOT_CONFIG_ARGS]);
@@ -394,8 +396,8 @@ describe("P2-18 fake Codex app-server transcript", () => {
     expect((autoThreadStart?.params as Record<string, unknown>)?.ephemeral).toBe(true);
     expect((autoThreadStart?.params as Record<string, unknown>)?.sandbox).toBe("read-only");
     expect((autoThreadStart?.params as Record<string, unknown>)?.approvalPolicy).toBe("never");
-    expect((autoThreadStart?.params as Record<string, unknown>)?.model).toBe(CODEX_AUTOMATIC_TEXT_MODEL);
-    expect((autoTurnStart?.params as Record<string, unknown>)?.model).toBe(CODEX_AUTOMATIC_TEXT_MODEL);
+    expect((autoThreadStart?.params as Record<string, unknown>)?.model).toBe(TERRA_MODEL_ID);
+    expect((autoTurnStart?.params as Record<string, unknown>)?.model).toBe(TERRA_MODEL_ID);
     expect((autoTurnStart?.params as Record<string, unknown>)?.effort).toBe(CODEX_AUTOMATIC_TEXT_EFFORT);
 
     // 2. Choose model + effort: sends exact selected model and effort, never the Codex default (gpt-5.4).
@@ -496,7 +498,7 @@ describe("P2-18 TextGenerationPicker UI", () => {
     expect(autoEn).toContain("Automatic");
     expect(autoEn).toContain("Specific model");
     expect(autoEn).toContain("Choose a model");
-    expect(autoEn).toContain("GPT-5.1 Codex Mini");
+    expect(autoEn).toContain("GPT-5.6 Terra");
     expect(autoEn).toContain("at low effort");
 
     const customEn = renderPicker(
