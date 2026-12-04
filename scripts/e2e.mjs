@@ -2242,6 +2242,7 @@ try {
     instances,
     codexFixture,
     workspaceRoot,
+    dataRoot,
     check,
     boundedClose,
   });

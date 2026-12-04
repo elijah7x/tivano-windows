@@ -23,6 +23,7 @@ import { AttachChip } from "./AttachChip";
 import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
 function fmtSize(n: number): string {
@@ -44,7 +45,19 @@ function fmtTokens(n: number): string {
 function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | null {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const usage = thread.contextUsage;
+  const { popRef: ctxPopRef, position: ctxPopPos } = useAnchoredPopover<HTMLDivElement>({
+    open: open && usage != null,
+    targetKey: open ? `${thread.id}:context` : null,
+    anchorRef: buttonRef,
+    estimatedSize: { width: 190, height: 96 },
+    preferredSide: "top",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 6,
+    layoutKey: `${usage?.usedTokens ?? ""}:${usage?.windowTokens ?? ""}`,
+  });
   if (!usage) return null;
   const fraction =
     usage.windowTokens && usage.windowTokens > 0
@@ -56,6 +69,7 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
   return (
     <span className="ctx-meter">
       <button
+        ref={buttonRef}
         className={`ctx-ring${pct !== null && pct > 85 ? " warn" : ""}`}
         title={
           pct !== null
@@ -82,7 +96,13 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
         </svg>
       </button>
       {open && (
-        <div className="ctx-pop" role="dialog" aria-label={t("Usage")}>
+        <div
+          ref={ctxPopRef}
+          className="ctx-pop"
+          role="dialog"
+          aria-label={t("Usage")}
+          style={anchoredPopoverStyle(ctxPopPos)}
+        >
           <div className="ctx-pop-head">{t("Usage")}</div>
           <div className="ctx-pop-row">
             {usage.windowTokens
@@ -144,6 +164,18 @@ export function Composer(props: {
     clientStore.snapshot?.settings.recentDownloadsPicker !== false;
   const [dlOpen, setDlOpen] = useState(false);
   const [dlItems, setDlItems] = useState<DownloadItem[] | null>(null);
+  const dlButtonRef = useRef<HTMLButtonElement>(null);
+  const { popRef: dlMenuRef, position: dlMenuPos } = useAnchoredPopover<HTMLDivElement>({
+    open: dlOpen && dlPicker,
+    targetKey: dlOpen ? `${thread.id}:downloads` : null,
+    anchorRef: dlButtonRef,
+    estimatedSize: { width: 380, height: 260 },
+    preferredSide: "top",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 4,
+    layoutKey: `${dlItems === null ? "loading" : dlItems.length}`,
+  });
   const toggleDownloads = async () => {
     if (dlOpen) {
       setDlOpen(false);
@@ -591,6 +623,7 @@ export function Composer(props: {
       {dlPicker ? (
         <span className="dl-anchor">
           <button
+            ref={dlButtonRef}
             className={`attach-btn${dlOpen ? " on" : ""}`}
             title={t("Attach files")}
             aria-label={t("Attach files")}
@@ -602,9 +635,11 @@ export function Composer(props: {
           </button>
           {dlOpen && (
             <div
+              ref={dlMenuRef}
               className="suggest-menu dl-menu"
               role="menu"
               aria-label={t("Recent downloads")}
+              style={anchoredPopoverStyle(dlMenuPos)}
             >
               <div className="suggest-head">{t("Recent downloads")}</div>
               {dlItems === null ? (

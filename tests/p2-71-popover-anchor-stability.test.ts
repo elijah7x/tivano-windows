@@ -464,14 +464,53 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     expect(modelListHtml).toContain("ml-settings");
   });
 
-  it("keeps box-sizing: border-box and overflow-y: auto on constrained popover surfaces", () => {
+  it("keeps box-sizing and scrolling constraints on migrated popover surfaces", () => {
     const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8");
-    for (const selector of [".row-menu", ".more-controls-menu", ".model-picker-pop", ".effort-pop"]) {
+    const ruleBody = (selector: string): string | undefined => {
       const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
-      expect(match?.[1], `missing CSS rule for ${selector}`).toBeTruthy();
-      expect(match?.[1]).toContain("box-sizing: border-box");
-      expect(match?.[1]).toContain("overflow-y: auto");
+      return css.match(new RegExp(`${escaped}(?:\\s*,\\s*\\.[-\\w]+)*\\s*\\{([^}]*)\\}`))?.[1];
+    };
+    for (const selector of [
+      ".row-menu",
+      ".more-controls-menu",
+      ".model-picker-pop",
+      ".effort-pop",
+      ".git-menu",
+      ".dl-menu",
+      ".ctx-pop",
+      ".hydra-mark-pop",
+    ]) {
+      const body = ruleBody(selector);
+      expect(body, `missing CSS rule for ${selector}`).toBeTruthy();
+      expect(body).toContain("box-sizing: border-box");
+      expect(body).toContain("overflow-y: auto");
     }
+    expect(ruleBody(".cook-pop")).toContain("box-sizing: border-box");
+    expect(ruleBody(".cook-pop")).toContain("max-height: 540px");
+    expect(ruleBody(".cook-list")).toContain("overflow-y: auto");
+  });
+
+  it("uses the shared anchored popover hook for the audit-listed button popovers", () => {
+    const readSrc = (file: string): string =>
+      readFileSync(resolve(process.cwd(), "src/renderer/components", file), "utf8");
+    for (const file of [
+      "BranchMenu.tsx",
+      "GitActionsMenu.tsx",
+      "Composer.tsx",
+      "HydraMark.tsx",
+      "HydraSection.tsx",
+    ]) {
+      const src = readSrc(file);
+      expect(src, `${file} should use the shared popover hook`).toContain("useAnchoredPopover");
+      expect(src, `${file} should apply the shared fixed-position style`).toContain(
+        "anchoredPopoverStyle(",
+      );
+    }
+    const composer = readSrc("Composer.tsx");
+    expect(composer).toContain('className="ctx-pop"');
+    expect(composer).toContain('className="suggest-menu dl-menu"');
+    expect(composer).toContain("ctxPopRef");
+    expect(composer).toContain("dlMenuRef");
+    expect(readSrc("HydraSection.tsx")).toContain('className="cook-pop"');
   });
 });
