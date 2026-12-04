@@ -322,9 +322,13 @@ describe("checkpoint-turn lifecycle", () => {
     expect(rec.status).toBe("complete");
     expect(rec.touchedPaths).toEqual([]);
     expect(rec.detectedPaths).toEqual(["notes/shell-only.md"]);
-    // The separation survives a ledger reload: undo-facing touchedPaths
-    // never absorb the whole-manifest delta.
+    // The separation survives a REAL ledger reload: dropping the parsed
+    // cache re-reads and re-validates the JSON document from disk, so
+    // validateRecord's detectedPaths deserialization is exercised —
+    // undo-facing touchedPaths never absorb the whole-manifest delta.
+    ledger.reloadForTest();
     const recAgain = ledger.byTurn("th-1", "tu-1")!;
+    expect(recAgain.touchedPaths).toEqual([]);
     expect(recAgain.detectedPaths).toEqual(["notes/shell-only.md"]);
   });
 
@@ -474,6 +478,10 @@ describe("coordinator rejection handling (P2L-REPAIR-01)", () => {
     const service = {
       capture: async () => ({ kind: "captured" as const, checkpointId: "ck" }),
       preview: async () => ({ kind: "unavailable" as const }),
+      // Present so captureEnd reaches safeUpdate against the broken
+      // ledger — the path this test exists to exercise — instead of
+      // short-circuiting on a TypeError inside the stub itself.
+      changedWorktreePaths: () => [] as string[],
       onProjectDeleted: () => {},
       onThreadDeleted: () => {},
       dispose: async () => ({ problems: [] as string[] }),
@@ -499,9 +507,13 @@ describe("coordinator rejection handling (P2L-REPAIR-01)", () => {
     coord.turnEnded("th-1", "tu-1", "done");
     await tick();
     await tick();
-    // No phantom complete — and the shadow failure is visible.
+    // No phantom complete — and the shadow failure is visible WITH the
+    // ledger reason, proving safeUpdate itself refused the broken root.
     expect(ledger.byTurn("th-1", "tu-1")?.status ?? "unavailable").not.toBe("complete");
-    expect(coord.list("th-1").some((r) => r.status === "unavailable")).toBe(true);
+    const shadow = coord.list("th-1").find((r) => r.status === "unavailable");
+    expect(shadow).toBeDefined();
+    expect(typeof shadow?.reason).toBe("string");
+    expect(shadow?.reason?.length).toBeGreaterThan(0);
   });
 
   it("closing and deletion against a broken ledger never throw", async () => {
