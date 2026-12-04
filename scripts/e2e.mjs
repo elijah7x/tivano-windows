@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-14.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-04.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // E2E on an isolated dev instance: real Electron process, temporary data
 // root, synthetic provider only. Assertions bind to real object identity —
@@ -27,7 +27,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
-import { awaitExit, boundedClose } from "./closeBound.mjs";
+import { awaitExit, boundedClose, hardKillOwned } from "./closeBound.mjs";
 import { runGitPanelChecks } from "./gitPanelChecks.mjs";
 import { runCheckpointChecks } from "./checkpointPreviewChecks.mjs";
 import { runWorktreeChecks } from "./worktreeChecks.mjs";
@@ -398,7 +398,7 @@ try {
   }
   check("pending approval persisted to disk before crash", approvalPersisted(crashTurnId));
 
-  proc.kill("SIGKILL");
+  hardKillOwned(proc);
   const exited = await awaitExit(proc, 5000);
   ledger.exited = exited;
   ledger.outcome = "sigkill";
@@ -640,7 +640,7 @@ try {
   );
   await page.screenshot({ path: join(outDir, "15-readonly-zh-hans.png") });
   // still alive — tear it down hard (its own lifecycle already refused)
-  proc.kill("SIGKILL");
+  hardKillOwned(proc);
   ledger.exited = await awaitExit(proc, 5000);
   ledger.outcome = "sigkill";
 

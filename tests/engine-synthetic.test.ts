@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-04.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Engine × synthetic-stdio integration: real controlled children behind the
 // real engine — workspace authorization, the workspace-not-configured path,
@@ -6,7 +6,7 @@
 // closing/read-only gates, and synchronous start failure handling.
 
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -119,6 +119,66 @@ describe("engine × synthetic-stdio", () => {
     const notice = t.messages.at(-1)!;
     expect(notice.kind).toBe("notice");
     expect(notice.content).toContain("WORKSPACE_NOT_CONFIGURED");
+  });
+
+  it("drives a standalone Just chat through its task workspace and rewinds", async () => {
+    const dataRoot = root();
+    const store = new Store(dataRoot);
+    store.open();
+    openStores.push(store);
+    const workspaceDirs: string[] = [];
+    const adapter = new SyntheticStdioProvider({
+      scenario: "chat",
+      runtimeInfo: { executable: NODE, version: process.version },
+      makeSpec: (dir, sc) => {
+        workspaceDirs.push(dir);
+        return {
+          executable: NODE,
+          args: [FIXTURE, `--scenario=${sc}`],
+          cwd: dir,
+          env: {},
+        };
+      },
+    });
+    const paths = new ProjectRuntimePaths([], undefined, dataRoot);
+    const engine = new Engine(store, adapter, dataRoot, "0.0.0-test", paths);
+    try {
+      const thread = engine.createThread(null, "Just chat", {
+        externalHydra: { enabled: false },
+      });
+      engine.sendTurn(thread.id, "hello from a standalone synthetic chat");
+      await waitFor(() => {
+        const t = engine.snapshot().threads.find((x) => x.id === thread.id)!;
+        return t.turn?.status === "done";
+      });
+
+      const expectedWorkspace = realpathSync(join(dataRoot, "task-workspaces", thread.id));
+      expect(workspaceDirs).toEqual([expectedWorkspace]);
+      expect(existsSync(expectedWorkspace)).toBe(true);
+      expect(engine.threadExecutionDirectory(thread.id)).toBe(expectedWorkspace);
+      const after = engine.snapshot().threads.find((x) => x.id === thread.id)!;
+      expect(after.projectId).toBeNull();
+      expect(after.messages.find((m) => m.role === "assistant")?.content).toContain(
+        "controlled local child process",
+      );
+
+      const firstTurnId = after.turn!.id;
+      await engine.revertTurn(thread.id, firstTurnId);
+      const rewound = engine.snapshot().threads.find((x) => x.id === thread.id)!;
+      expect(rewound.turn).toBeNull();
+      expect(rewound.messages.filter((m) => m.turnId === firstTurnId)).toHaveLength(0);
+      expect(rewound.messages.at(-1)?.content).toContain("Conversation rewound to before this turn");
+
+      engine.sendTurn(thread.id, "second standalone turn after rewind");
+      await waitFor(() => {
+        const t = engine.snapshot().threads.find((x) => x.id === thread.id)!;
+        return t.turn?.status === "done";
+      });
+      expect(workspaceDirs).toEqual([expectedWorkspace, expectedWorkspace]);
+    } finally {
+      engine.shutdown();
+      await adapter.dispose();
+    }
   });
 
   it("a thread with no project retains the send (WORKSPACE_NOT_CONFIGURED)", () => {

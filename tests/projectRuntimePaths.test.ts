@@ -1,9 +1,9 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-04.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Workspace authorization: register/verify/revoke, physical containment,
 // symlink/non-dir/relative rejection, and no name-derived paths.
 
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -239,6 +239,133 @@ describe("ProjectRuntimePaths persistence + restart restore", () => {
   });
 });
 
+
+describe("ProjectRuntimePaths standalone task workspaces", () => {
+  function taskHarness(): { dataRoot: string; paths: ProjectRuntimePaths } {
+    const dataRoot = ws();
+    return { dataRoot, paths: new ProjectRuntimePaths([], undefined, dataRoot) };
+  }
+
+  function linkDir(target: string, link: string, ctx: { skip: (reason?: string) => void }): boolean {
+    try {
+      symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "EPERM" || code === "ENOTSUP" || code === "EACCES") {
+        ctx.skip(`host cannot create a directory ${process.platform === "win32" ? "junction" : "symlink"}: ${code}`);
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  it("ensures, reuses and verifies the owner task workspace", () => {
+    const { dataRoot, paths } = taskHarness();
+    const id = "task-owner_1.2";
+    const grant = paths.ensureTaskWorkspace(id);
+    expect(grant.projectId).toBe("");
+    expect(grant.directory).toBe(realpathSync(join(dataRoot, "task-workspaces", id)));
+    expect(existsSync(grant.directory)).toBe(true);
+    expect(paths.ensureTaskWorkspace(id)).toEqual(grant);
+    expect(paths.taskWorkspaceIfExists(id)).toBe(grant.directory);
+    expect(paths.verifyTaskWorkspace(grant, id)).toEqual(grant);
+  });
+
+  it("rejects invalid owner ids before touching the filesystem", () => {
+    const { dataRoot, paths } = taskHarness();
+    const invalid = [
+      "",
+      ".",
+      "..",
+      "bad/id",
+      "bad\\id",
+      "bad:id",
+      `bad${String.fromCharCode(0)}id`,
+      "x".repeat(129),
+    ];
+    for (const id of invalid) {
+      expect(() => paths.ensureTaskWorkspace(id)).toThrowError(/invalid task workspace id/);
+      expect(() =>
+        paths.verifyTaskWorkspace({ projectId: "", directory: dataRoot }, id),
+      ).toThrowError(/invalid task workspace id/);
+    }
+    expect(existsSync(join(dataRoot, "task-workspaces"))).toBe(false);
+  });
+
+  it("requires an isolated data root", () => {
+    const paths = new ProjectRuntimePaths();
+    expect(() => paths.ensureTaskWorkspace("task-1")).toThrowError(/WORKSPACE_NOT_CONFIGURED/);
+    expect(() =>
+      paths.verifyTaskWorkspace({ projectId: "", directory: ws() }, "task-1"),
+    ).toThrowError(/WORKSPACE_NOT_CONFIGURED/);
+  });
+
+  it("rejects a non-directory task-workspaces base", () => {
+    const { dataRoot, paths } = taskHarness();
+    writeFileSync(join(dataRoot, "task-workspaces"), "not a directory");
+    expect(() => paths.ensureTaskWorkspace("task-1")).toThrowError(/task-workspaces root must be a real directory/);
+    expect(paths.taskWorkspaceIfExists("task-1")).toBeNull();
+    expect(() =>
+      paths.verifyTaskWorkspace({ projectId: "", directory: ws() }, "task-1"),
+    ).toThrowError(/task-workspaces root must be a real directory/);
+  });
+
+  it("rejects a symlinked or junctioned task-workspaces base", (ctx) => {
+    const { dataRoot, paths } = taskHarness();
+    const outside = ws();
+    const base = join(dataRoot, "task-workspaces");
+    if (!linkDir(outside, base, ctx)) return;
+    expect(() => paths.ensureTaskWorkspace("task-1")).toThrowError(/task-workspaces root must be a real directory/);
+    expect(paths.taskWorkspaceIfExists("task-1")).toBeNull();
+  });
+
+  it("rejects a symlinked or junctioned workspace leaf", (ctx) => {
+    const { dataRoot, paths } = taskHarness();
+    const id = "task-1";
+    const base = join(dataRoot, "task-workspaces");
+    mkdirSync(base);
+    const outside = ws();
+    const leaf = join(base, id);
+    if (!linkDir(outside, leaf, ctx)) return;
+    expect(() => paths.ensureTaskWorkspace(id)).toThrowError(/task workspace must be a real directory/);
+    expect(paths.taskWorkspaceIfExists(id)).toBeNull();
+    expect(() =>
+      paths.verifyTaskWorkspace({ projectId: "", directory: leaf }, id),
+    ).toThrowError(/task workspace must be a real directory/);
+  });
+
+  it("rejects a non-directory workspace leaf", () => {
+    const { dataRoot, paths } = taskHarness();
+    const id = "task-1";
+    const base = join(dataRoot, "task-workspaces");
+    mkdirSync(base);
+    writeFileSync(join(base, id), "not a directory");
+    expect(() => paths.ensureTaskWorkspace(id)).toThrowError(/task workspace must be a real directory/);
+    expect(paths.taskWorkspaceIfExists(id)).toBeNull();
+  });
+
+  it("verify refuses bindings outside the root, wrong leaves, missing paths and project bindings", () => {
+    const { dataRoot, paths } = taskHarness();
+    const id = "task-1";
+    const grant = paths.ensureTaskWorkspace(id);
+    const outside = ws();
+    expect(() => paths.verifyTaskWorkspace({ projectId: "", directory: outside }, id)).toThrowError(
+      /moved or escaped task-workspaces root/,
+    );
+    const other = paths.ensureTaskWorkspace("task-2");
+    expect(() => paths.verifyTaskWorkspace(other, id)).toThrowError(
+      /moved or escaped task-workspaces root/,
+    );
+    rmSync(grant.directory, { recursive: true });
+    expect(() => paths.verifyTaskWorkspace(grant, id)).toThrowError(/task workspace is missing/);
+    const fresh = paths.ensureTaskWorkspace(id);
+    expect(() => paths.verifyTaskWorkspace({ ...fresh, projectId: "project-1" }, id)).toThrowError(
+      /must not bind to a project/,
+    );
+    expect(grant.directory).toContain(realpathSync(join(dataRoot, "task-workspaces")));
+  });
+});
 
 describe("lead R2 workspace durability", () => {
   it("does not activate restored grants when the atomic save fails", () => {
