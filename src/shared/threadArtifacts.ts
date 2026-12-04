@@ -263,6 +263,9 @@ export interface ResolveOptions {
   statFile(path: string): number | null;
   limit?: number;
   statLimit?: number;
+  /** Absolute paths that never surface as outputs — the thread's own user
+   *  attachment copies (frozen excludedPaths). Exact resolved-path match. */
+  excludePaths?: readonly string[];
 }
 
 function resolveCandidate(raw: string, opts: ResolveOptions): string | null {
@@ -301,6 +304,11 @@ export function resolveArtifacts(
   let stats = opts.statLimit ?? ARTIFACT_STAT_LIMIT;
   const root = opts.workingDirectory ? p.resolve(opts.workingDirectory) : null;
   const seen = new Set<string>();
+  const excluded = new Set<string>();
+  for (const e of opts.excludePaths ?? []) {
+    if (typeof e !== "string" || e === "" || e.includes("\0")) continue;
+    excluded.add(fold(p.resolve(e)));
+  }
   const out: ResolvedArtifact[] = [];
   for (const c of candidates) {
     if (out.length >= limit || stats <= 0) break;
@@ -319,6 +327,7 @@ export function resolveArtifacts(
       const segments = path.split(/[\\/]/);
       if (EXCLUDED_SEGMENTS.some((s) => segments.includes(s))) continue;
       const key = fold(path);
+      if (excluded.has(key)) break;
       if (seen.has(key)) break;
       seen.add(key);
       stats--;

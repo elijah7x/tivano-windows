@@ -21,6 +21,9 @@ export interface ArtifactSources {
   directory: string | null;
   messages: readonly ArtifactSourceMessage[];
   turns: readonly { turnId: string; touchedPaths: readonly string[] }[];
+  /** Main-resolved library copies of the thread's user attachments —
+   *  never output artifacts, however often the assistant quotes them. */
+  excludePaths?: readonly string[];
 }
 
 /** Bounded so a long session with many chats cannot grow the id map. */
@@ -59,6 +62,7 @@ export class ArtifactsService {
         workingDirectory: sources.directory,
         home: this.opts.home !== undefined ? this.opts.home : homedir(),
         statFile: this.opts.statFile ?? statRegularFile,
+        ...(sources.excludePaths !== undefined ? { excludePaths: sources.excludePaths } : {}),
       },
     );
     const ids = new Map<string, string>();

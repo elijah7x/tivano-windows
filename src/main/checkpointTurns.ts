@@ -279,12 +279,27 @@ export class CheckpointCoordinator {
       return;
     }
     if (res.kind === "captured" && res.checkpointId) {
+      // Union the provider's structured edit attribution with the paths
+      // the checkpoint pair itself proves changed: a shell command
+      // creates files no fileChange event ever names, and the before/end
+      // manifests are the existing turn-scoped record of them (P1-41).
+      // Structured edits stay first; boundedTouched dedupes and caps.
+      const recordNow = this.deps.ledger.get(p.recordId);
+      const detected = recordNow?.baseCheckpointId
+        ? this.deps.service.changedWorktreePaths(
+            p.projectId,
+            p.threadId,
+            p.turnId,
+            recordNow.baseCheckpointId,
+            res.checkpointId,
+          )
+        : [];
       this.safeUpdate(
         p.recordId,
         {
           status: "complete",
           endCheckpointId: res.checkpointId,
-          touchedPaths: boundedTouched(edits),
+          touchedPaths: boundedTouched([...edits, ...detected]),
         },
         p.threadId,
         p.turnId,

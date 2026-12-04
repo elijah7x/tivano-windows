@@ -298,6 +298,7 @@ export function registerIpc(opts: IpcOptions): () => void {
       directory: engine.threadExecutionDirectory(p.threadId),
       messages: engine.threadMessages(p.threadId),
       turns: engine.listCheckpoints(p.threadId),
+      excludePaths: engine.threadAttachmentPaths(p.threadId),
     }),
   );
   handle("artifacts:open", async (p) => {

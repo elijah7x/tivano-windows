@@ -57,6 +57,10 @@ function rig(opts: {
     touchedPaths: string[],
     path: string,
   ) => Promise<{ kind: string; patch?: string; reason?: string }>;
+  changedImpl?: (
+    baseCheckpointId: string,
+    endCheckpointId: string,
+  ) => string[];
   grant?: WorkspaceGrant;
 } = {}) {
   const state = { threads: [thread()] as ChatThread[], projects: [project] };
@@ -95,6 +99,13 @@ function rig(opts: {
       (await opts.diffImpl?.(baseCheckpointId, endCheckpointId, touchedPaths, path)) ?? {
         kind: "empty" as const,
       },
+    changedWorktreePaths: (
+      _projectId: string,
+      _threadId: string,
+      _turnId: string,
+      baseCheckpointId: string,
+      endCheckpointId: string,
+    ) => opts.changedImpl?.(baseCheckpointId, endCheckpointId) ?? [],
     onProjectDeleted: () => {},
     onThreadDeleted: () => {},
     dispose: async () => ({ problems: [] as string[] }),
@@ -242,6 +253,72 @@ describe("checkpoint-turn lifecycle", () => {
     expect(rec.touchedPaths).toEqual(["src/a.ts"]);
     expect(rec.baseCheckpointId).toBe("ck-before-tu-1");
     expect(rec.endCheckpointId).toBe("ck-after-tu-1");
+  });
+
+  it("complete pair unions checkpoint-detected shell outputs with structured edits", async () => {
+    // A shell command creates files no fileChange event names: the
+    // before/end manifest comparison is the turn-scoped source that
+    // recovers them (P1-41). Structured edits stay first, duplicates
+    // collapse, and a turn WITHOUT structured edits still records the
+    // shell-created document.
+    const { coord, ledger, state } = rig({
+      changedImpl: (base, end) => {
+        expect(base).toBe("ck-before-tu-1");
+        expect(end).toBe("ck-after-tu-1");
+        return ["out/generated.md", "src/a.ts"];
+      },
+    });
+    const th = thread({
+      turn: {
+        id: "tu-1",
+        threadId: "th-1",
+        status: "running",
+        seq: 0,
+        startedAt: 1,
+        assistantMessageId: "m1",
+      },
+      messages: [
+        { id: "m1", role: "assistant", content: "", status: "done", ts: 1, turnId: "tu-1" },
+      ],
+    });
+    state.threads = [th];
+    expect(await coord.beginTurn(th, "tu-1")).toBe(true);
+    coord.recordEdits("tu-1", ["src/a.ts"]);
+    th.turn = null;
+    coord.turnEnded("th-1", "tu-1", "done");
+    await tick();
+    await tick();
+    const rec = ledger.byTurn("th-1", "tu-1")!;
+    expect(rec.status).toBe("complete");
+    expect(rec.touchedPaths).toEqual(["src/a.ts", "out/generated.md"]);
+  });
+
+  it("complete pair records shell-created outputs even with no structured edits", async () => {
+    const { coord, ledger, state } = rig({
+      changedImpl: () => ["notes/shell-only.md"],
+    });
+    const th = thread({
+      turn: {
+        id: "tu-1",
+        threadId: "th-1",
+        status: "running",
+        seq: 0,
+        startedAt: 1,
+        assistantMessageId: "m1",
+      },
+      messages: [
+        { id: "m1", role: "assistant", content: "", status: "done", ts: 1, turnId: "tu-1" },
+      ],
+    });
+    state.threads = [th];
+    expect(await coord.beginTurn(th, "tu-1")).toBe(true);
+    th.turn = null;
+    coord.turnEnded("th-1", "tu-1", "done");
+    await tick();
+    await tick();
+    const rec = ledger.byTurn("th-1", "tu-1")!;
+    expect(rec.status).toBe("complete");
+    expect(rec.touchedPaths).toEqual(["notes/shell-only.md"]);
   });
 
   it("cancelled turn invalidates instead of capturing end", async () => {

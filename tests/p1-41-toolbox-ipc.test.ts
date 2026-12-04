@@ -116,4 +116,86 @@ describe("P1-41 artifact IPC", () => {
       store.close();
     }
   });
+
+  it("excludes the thread's user attachment copies even when the assistant quotes them", async () => {
+    const root = freshRoot();
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], undefined, root);
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test", paths);
+    const allowedUrl = "file:///C:/app/index.html";
+    const externalLog = join(root, "external-open.log");
+    const unreg = registerIpc({
+      engine,
+      allowedUrl,
+      broadcast: () => {},
+      externalLog,
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: allowedUrl },
+    };
+
+    try {
+      const thread = engine.createThread(null, "attachments-not-outputs");
+      const workspace = paths.ensureTaskWorkspace(thread.id).directory;
+      mkdirSync(join(workspace, "out"));
+      writeFileSync(join(workspace, "out", "shell-generated.md"), "# synthetic shell output");
+
+      // The sent user message carries display-only attachment descriptors; the
+      // library copy lives under <dataRoot>/attachments/<id>/<name>. The
+      // assistant's reply quotes that copy path because the prompt carried it.
+      const attachDir = join(root, "attachments", "att-1");
+      mkdirSync(attachDir, { recursive: true });
+      const attachPath = join(attachDir, "input.pdf");
+      writeFileSync(attachPath, "synthetic attachment bytes");
+      store.update((d) => {
+        d.threads.find((t) => t.id === thread.id)?.messages.push(
+          {
+            id: "m-user",
+            role: "user",
+            content: "Summarize the attached spec.",
+            status: "done",
+            ts: Date.now(),
+            turnId: "turn-1",
+            attachments: [{ id: "att-1", name: "input.pdf", size: 27 }],
+          },
+          {
+            id: "m-assistant",
+            role: "assistant",
+            content: `Read \`${attachPath}\` and wrote \`out/shell-generated.md\`.`,
+            status: "done",
+            ts: Date.now(),
+            turnId: "turn-1",
+          },
+        );
+      });
+
+      const list = (await ipcHandlers.get("artifacts:list")!(event, { threadId: thread.id })) as ThreadArtifactItem[];
+      // The real output lists; the quoted attachment copy does not.
+      expect(list.map((i) => i.name)).toEqual(["shell-generated.md"]);
+      expect(engine.threadAttachmentPaths(thread.id)).toEqual([attachPath]);
+
+      // Control: the same assistant quote on a thread whose user message did
+      // NOT carry the attachment surfaces the copy — the exclusion, not the
+      // extraction, is what keeps a real attachment out of the outputs.
+      const control = engine.createThread(null, "control");
+      store.update((d) => {
+        d.threads.find((t) => t.id === control.id)?.messages.push({
+          id: "m-control",
+          role: "assistant",
+          content: `Read \`${attachPath}\` and wrote the summary.`,
+          status: "done",
+          ts: Date.now(),
+          turnId: "turn-1",
+        });
+      });
+      const controlList = (await ipcHandlers.get("artifacts:list")!(event, { threadId: control.id })) as ThreadArtifactItem[];
+      expect(controlList.map((i) => i.name)).toContain("input.pdf");
+    } finally {
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
 });
