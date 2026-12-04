@@ -28,7 +28,11 @@ import { requestValidators } from "../src/shared/ipc";
 import { Store, defaultSettings } from "../src/main/store";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
-import { CodexAppServerProvider, type ProviderThreadBinding } from "../src/main/codexAppServerProvider";
+import {
+  CodexAppServerProvider,
+  type CodexProviderLimits,
+  type ProviderThreadBinding,
+} from "../src/main/codexAppServerProvider";
 import { CODEX_ONE_SHOT_CONFIG_ARGS, type CodexRuntimeConfig } from "../src/main/codexRuntimeConfig";
 import { TextGenerationPicker } from "../src/renderer/components/TextGenerationPicker";
 import { LanguageContext } from "../src/renderer/locale";
@@ -304,7 +308,19 @@ describe("P2-18 old store migration", () => {
 });
 
 describe("P2-18 fake Codex app-server transcript", () => {
-  function setupTranscriptRig(opts?: { failTurnStart?: boolean }) {
+  type OneShotTurnScript =
+    | "complete"
+    | "twoAgentMessages"
+    | "failed"
+    | "interrupted"
+    | "closeMidTurn"
+    | "neverComplete";
+
+  function setupTranscriptRig(opts?: {
+    failTurnStart?: boolean;
+    turnScript?: OneShotTurnScript;
+    limits?: Partial<CodexProviderLimits>;
+  }) {
     const root = tmp("tivano-p218-codex-");
     const codexHome = join(root, "codex-home");
     mkdirSync(codexHome, { recursive: true });
@@ -325,6 +341,7 @@ describe("P2-18 fake Codex app-server transcript", () => {
     const bindings = new Map<string, ProviderThreadBinding>();
     const provider = new CodexAppServerProvider({
       config: cfg,
+      ...(opts?.limits ? { limits: opts.limits } : {}),
       lookupBinding: (t) => bindings.get(t),
       bindThread: async (t, b) => {
         bindings.set(t, b);
@@ -379,22 +396,41 @@ describe("P2-18 fake Codex app-server transcript", () => {
               ? `Update parser (${usedModel}/${usedEffort})`
               : `Refine ${usedModel} ${usedEffort}`;
             c.write({ id, result: { turn: { id: turnId, status: "inProgress" } } });
-            c.write({
-              method: "item/agentMessage/delta",
-              params: { threadId: "codex-t-1", turnId, itemId: "a1", delta: reply },
-            });
-            c.write({
-              method: "item/completed",
-              params: {
-                threadId: "codex-t-1",
-                turnId,
-                item: { type: "agentMessage", id: "a1", text: reply },
-              },
-            });
-            c.write({
-              method: "turn/completed",
-              params: { threadId: "codex-t-1", turn: { id: turnId, status: "completed" } },
-            });
+            const script = opts?.turnScript ?? "complete";
+            const writeMessage = (itemId: string, text: string) => {
+              c.write({
+                method: "item/agentMessage/delta",
+                params: { threadId: "codex-t-1", turnId, itemId, delta: text },
+              });
+              c.write({
+                method: "item/completed",
+                params: {
+                  threadId: "codex-t-1",
+                  turnId,
+                  item: { type: "agentMessage", id: itemId, text },
+                },
+              });
+            };
+            const writeTurnCompleted = (status: string) => {
+              c.write({
+                method: "turn/completed",
+                params: { threadId: "codex-t-1", turn: { id: turnId, status } },
+              });
+            };
+            if (script === "twoAgentMessages") {
+              writeMessage("a1", `Commentary before tool use (${usedModel})`);
+              writeMessage("a2", reply);
+              writeTurnCompleted("completed");
+            } else if (script === "failed" || script === "interrupted") {
+              writeTurnCompleted(script);
+            } else if (script === "closeMidTurn") {
+              c.kill();
+            } else if (script === "neverComplete") {
+              return;
+            } else {
+              writeMessage("a1", reply);
+              writeTurnCompleted("completed");
+            }
           }
         });
         return child as unknown as ChildProcess;
@@ -464,6 +500,96 @@ describe("P2-18 fake Codex app-server transcript", () => {
 
     await provider.dispose();
     store.close();
+  });
+
+  it("uses only the final agentMessage item as the one-shot text output", async () => {
+    const { provider, store } = setupTranscriptRig({ turnScript: "twoAgentMessages" });
+    try {
+      const title = await provider.generateTitle("fix crash", {
+        mode: "codex",
+        model: "gpt-5.4-mini",
+        effort: "low",
+      });
+      expect(title).toBe("Refine gpt-5.4-mini low");
+    } finally {
+      await provider.dispose();
+      store.close();
+    }
+  });
+
+  it.each(["failed", "interrupted"] as const)(
+    "returns null without unhandled rejections for a %s one-shot turn",
+    async (turnScript) => {
+      const { provider, store } = setupTranscriptRig({ turnScript });
+      let unhandled: unknown = null;
+      const onUnhandled = (reason: unknown) => {
+        unhandled = reason;
+      };
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const title = await provider.generateTitle("fix crash", {
+          mode: "codex",
+          model: "gpt-5.4-mini",
+          effort: "low",
+        });
+        expect(title).toBeNull();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(unhandled).toBeNull();
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+        await provider.dispose();
+        store.close();
+      }
+    },
+  );
+
+  it("returns null without unhandled rejections when the connection closes mid-turn", async () => {
+    const { provider, store } = setupTranscriptRig({ turnScript: "closeMidTurn" });
+    let unhandled: unknown = null;
+    const onUnhandled = (reason: unknown) => {
+      unhandled = reason;
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const title = await provider.generateTitle("fix crash", {
+        mode: "codex",
+        model: "gpt-5.4-mini",
+        effort: "low",
+      });
+      expect(title).toBeNull();
+      const commit = await provider.generateCommitMessage("M src/a.ts", "diff", "", {
+        mode: "codex",
+        model: "gpt-5.4-mini",
+        effort: "low",
+      });
+      expect(commit).toBeNull();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toBeNull();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await provider.dispose();
+      store.close();
+    }
+  });
+
+  it("uses predictionTimeoutMs as the one-shot text completion cap", async () => {
+    const { provider, store } = setupTranscriptRig({
+      turnScript: "neverComplete",
+      limits: { predictionTimeoutMs: 40, turnStartTimeoutMs: 5000 },
+    });
+    try {
+      const started = Date.now();
+      const title = await provider.generateTitle("fix crash", {
+        mode: "codex",
+        model: "gpt-5.4-mini",
+        effort: "low",
+      });
+      expect(title).toBeNull();
+      expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      await provider.dispose();
+      store.close();
+    }
   });
 
   it("handles turn/start RPC errors and connection close without unhandled rejections", async () => {
