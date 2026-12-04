@@ -175,9 +175,9 @@ async function launch(envOverrides = {}, label = "instance") {
   return { app, proc, ledger: entry };
 }
 
-/** Launch with a fresh isolated empty dataRoot (cleaned by caller after exit). */
-async function launchFresh(envOverrides = {}, label = "instance") {
-  const freshDataRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-fresh-"));
+/** Launch with a fresh isolated dataRoot (cleaned by caller after exit). */
+async function launchFresh(envOverrides = {}, label = "instance", seededDataRoot = null) {
+  const freshDataRoot = seededDataRoot ?? mkdtempSync(join(tmpdir(), "tivano-e2e-fresh-"));
   const app = await electron.launch({
     executablePath: electronBin,
     args: [root, `--data-root=${freshDataRoot}`],
@@ -1791,6 +1791,7 @@ try {
   // ---- session 21b: F33 local control (real Unix socket + ticket ledger)
   await runLocalControlChecks({
     launch,
+    launchFresh,
     instances,
     snap,
     check,

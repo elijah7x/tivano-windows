@@ -9,7 +9,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { connect } from "node:net";
-import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -61,7 +61,7 @@ function rpc(sock, helloBody, request) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function runLocalControlChecks({ launch: launchApp, instances, snap, check, boundedClose }) {
+export async function runLocalControlChecks({ launch: launchApp, launchFresh, instances, snap, check, boundedClose }) {
   const launch = (label) => launchApp({}, label);
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
@@ -80,6 +80,55 @@ export async function runLocalControlChecks({ launch: launchApp, instances, snap
   // F33 CLI install surface: redirect the bin dir so the real installer
   // runs without ever touching the host's ~/.local/bin.
   const cliDir = mkdtempSync(join(tmpdir(), "tivano-e2e-cli-"));
+
+  const legacyRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-legacy-control-"));
+  writeFileSync(
+    join(legacyRoot, "store.json"),
+    JSON.stringify(
+      {
+        schemaVersion: 1,
+        projects: [],
+        threads: [],
+        settings: {
+          theme: "breeze",
+          appearanceMode: "system",
+          language: "en",
+          alwaysAllow: [],
+          alphaEnabled: false,
+          externalControlEnabled: true,
+        },
+        ui: { selectedThreadId: null },
+      },
+      null,
+      2,
+    ),
+  );
+  const legacyInst = await launchFresh(
+    { TIVANO_TEST_CLI_DIR: cliDir },
+    "local-control-legacy-migration",
+    legacyRoot,
+  );
+  instances.push(legacyInst);
+  const legacyPage = await legacyInst.app.firstWindow();
+  await legacyPage.waitForSelector(".sidebar-head", { timeout: 15000 });
+  const legacyStatus = await legacyPage.evaluate(() => window.tivano.invoke("control:status", {}));
+  const legacySock = controlEndpoint(legacyRoot);
+  verify(
+    "LC-02a migrated-off legacy store keeps listener closed",
+    legacyStatus.enabled === false && legacyStatus.listening === false && !existsSync(legacySock),
+    legacyStatus,
+  );
+  const legacyClose = await boundedClose(legacyInst.app, legacyInst.proc);
+  verify("LC-02b migrated legacy instance clean shutdown", legacyClose.exited === true, legacyClose);
+  const legacyPersisted = JSON.parse(readFileSync(join(legacyRoot, "store.json"), "utf8"));
+  verify(
+    "LC-02c migrated-off legacy store persisted once",
+    legacyPersisted.settings?.externalControlEnabled === false &&
+      legacyPersisted.settings?.controlLeftAlpha === true,
+    legacyPersisted.settings,
+  );
+  if (legacyClose.exited) rmSync(legacyRoot, { recursive: true, force: true });
+
   const inst = await launchApp({ TIVANO_TEST_CLI_DIR: cliDir }, "local-control");
   instances.push(inst);
   const page = await inst.app.firstWindow();
