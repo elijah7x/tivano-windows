@@ -138,10 +138,11 @@ export function resolveTextGenerationPlan(
       option.efforts.includes(settings.textGenerationEffort)
         ? settings.textGenerationEffort
         : undefined;
+    const effort = chosenEffort ?? lowCodexEffort(option);
     return {
       enabled: true,
       model: option.id,
-      ...(chosenEffort ? { effort: chosenEffort } : {}),
+      ...(effort ? { effort } : {}),
     };
   }
 
