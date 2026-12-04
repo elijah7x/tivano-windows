@@ -302,7 +302,7 @@ describe("P1-41 ArtifactsService", () => {
     expect(svc.resolve("th1", again!.id)).toBeNull();
   });
 
-  it("lists a shell-created workspace file named only by turn touched paths, never the user attachment", () => {
+  it("lists a shell-created workspace file named only by turn detected paths, never the user attachment", () => {
     dir = mkdtempSync(join(tmpdir(), "tivano-artifacts-"));
     mkdirSync(join(dir, "out"));
     writeFileSync(join(dir, "out", "shell-generated.md"), "# synthetic shell output");
@@ -323,7 +323,7 @@ describe("P1-41 ArtifactsService", () => {
             turnId: "t1",
           },
         ],
-        turns: [{ turnId: "t1", touchedPaths: ["out/shell-generated.md"] }],
+        turns: [{ turnId: "t1", touchedPaths: [], detectedPaths: ["out/shell-generated.md"] }],
         excludePaths: [attachPath],
       });
       expect(list.map((i) => i.mentionPath)).toEqual(["out/shell-generated.md"]);
@@ -339,7 +339,7 @@ describe("P1-41 ArtifactsService", () => {
             turnId: "t1",
           },
         ],
-        turns: [{ turnId: "t1", touchedPaths: ["out/shell-generated.md"] }],
+        turns: [{ turnId: "t1", touchedPaths: [], detectedPaths: ["out/shell-generated.md"] }],
       });
       expect(unfiltered.map((i) => i.name)).toContain("input.pdf");
     } finally {

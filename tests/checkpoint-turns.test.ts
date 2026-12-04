@@ -255,12 +255,13 @@ describe("checkpoint-turn lifecycle", () => {
     expect(rec.endCheckpointId).toBe("ck-after-tu-1");
   });
 
-  it("complete pair unions checkpoint-detected shell outputs with structured edits", async () => {
+  it("complete pair records checkpoint-detected shell outputs apart from structured edits", async () => {
     // A shell command creates files no fileChange event names: the
     // before/end manifest comparison is the turn-scoped source that
-    // recovers them (P1-41). Structured edits stay first, duplicates
-    // collapse, and a turn WITHOUT structured edits still records the
-    // shell-created document.
+    // recovers them (P1-41). They persist in detectedPaths ONLY — the
+    // whole-worktree delta can include external concurrent edits, so
+    // touchedPaths (undo/preview/diff semantics) keeps the structured
+    // edit attribution exclusively.
     const { coord, ledger, state } = rig({
       changedImpl: (base, end) => {
         expect(base).toBe("ck-before-tu-1");
@@ -290,7 +291,8 @@ describe("checkpoint-turn lifecycle", () => {
     await tick();
     const rec = ledger.byTurn("th-1", "tu-1")!;
     expect(rec.status).toBe("complete");
-    expect(rec.touchedPaths).toEqual(["src/a.ts", "out/generated.md"]);
+    expect(rec.touchedPaths).toEqual(["src/a.ts"]);
+    expect(rec.detectedPaths).toEqual(["out/generated.md", "src/a.ts"]);
   });
 
   it("complete pair records shell-created outputs even with no structured edits", async () => {
@@ -318,7 +320,12 @@ describe("checkpoint-turn lifecycle", () => {
     await tick();
     const rec = ledger.byTurn("th-1", "tu-1")!;
     expect(rec.status).toBe("complete");
-    expect(rec.touchedPaths).toEqual(["notes/shell-only.md"]);
+    expect(rec.touchedPaths).toEqual([]);
+    expect(rec.detectedPaths).toEqual(["notes/shell-only.md"]);
+    // The separation survives a ledger reload: undo-facing touchedPaths
+    // never absorb the whole-manifest delta.
+    const recAgain = ledger.byTurn("th-1", "tu-1")!;
+    expect(recAgain.detectedPaths).toEqual(["notes/shell-only.md"]);
   });
 
   it("cancelled turn invalidates instead of capturing end", async () => {
