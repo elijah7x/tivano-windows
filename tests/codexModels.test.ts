@@ -512,6 +512,27 @@ describe("engine model selection (F17)", () => {
     await p.dispose();
   });
 
+  it("engine models:list reports a one-shot probe failure as unavailable", async () => {
+    const root = tmp("tivano-engmodel-");
+    const store = new Store(root);
+    store.open();
+    const { p } = provider();
+    const spy = vi
+      .spyOn(p, "fetchModelCatalogOneShot")
+      .mockRejectedValueOnce(new Error("synthetic catalog failure"));
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    const engine = new Engine(store, p, root, "0.0.0-test", paths);
+
+    const cat = await engine.codexModels();
+    expect(cat).toEqual({ state: "unavailable", reason: "synthetic catalog failure" });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockRestore();
+    engine.shutdown();
+    await p.dispose();
+    store.close();
+  });
+
   it("modelCatalog falls back to codexHome tmp when the OS temp directory is unsafe", async () => {
     const { p } = provider();
     const oldTemp = process.env.TEMP;
