@@ -3608,8 +3608,9 @@ export class CodexAppServerProvider implements ProviderAdapter {
     let admittedTurnId: string | null = null;
     let finished = false;
     const buffered: Array<{ method: string; params: unknown }> = [];
-    const deltas: string[] = [];
-    const finalTexts: string[] = [];
+    const deltaTextByItem = new Map<string, string>();
+    const completedAgentMessages: Array<{ id: string | null; text: string | null }> = [];
+    let lastDeltaItemKey: string | null = null;
     let resolveTurn: ((status: string) => void) | null = null;
     let rejectTurn: ((err: Error) => void) | null = null;
 
@@ -3625,7 +3626,11 @@ export class CodexAppServerProvider implements ProviderAdapter {
         const turnId = s(params.turnId);
         if (turnId && turnId !== admittedTurnId) return;
         const delta = s(params.delta);
-        if (delta) deltas.push(delta);
+        if (delta) {
+          const itemKey = s(params.itemId) ?? "";
+          deltaTextByItem.set(itemKey, (deltaTextByItem.get(itemKey) ?? "") + delta);
+          lastDeltaItemKey = itemKey;
+        }
         return;
       }
       if (method === "item/completed") {
@@ -3633,8 +3638,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
         if (turnId && turnId !== admittedTurnId) return;
         const item = isObj(params.item) ? params.item : null;
         if (item && s(item.type) === "agentMessage") {
-          const text = s(item.text);
-          if (text) finalTexts.push(text);
+          completedAgentMessages.push({ id: s(item.id), text: s(item.text) });
         }
         return;
       }
@@ -3698,16 +3702,15 @@ export class CodexAppServerProvider implements ProviderAdapter {
           rejectTurn = rejectP;
         });
         void completion.catch(() => {});
-        const turnTimeoutMs = options?.timeoutMs ?? this.limits.turnStartTimeoutMs;
+        const turnTimeoutMs = options?.timeoutMs ?? this.limits.predictionTimeoutMs;
+        const completionTimeoutError = new CodexProtocolError(
+          "CODEX_REQUEST_TIMEOUT: one-shot text turn timed out",
+          "CODEX_REQUEST_TIMEOUT",
+        );
         const timer = setTimeout(() => {
           if (!finished) {
             finished = true;
-            rejectTurn?.(
-              new CodexProtocolError(
-                "CODEX_REQUEST_TIMEOUT: one-shot text turn timed out",
-                "CODEX_REQUEST_TIMEOUT",
-              ),
-            );
+            rejectTurn?.(completionTimeoutError);
           }
         }, turnTimeoutMs);
         timer.unref?.();
@@ -3747,9 +3750,27 @@ export class CodexAppServerProvider implements ProviderAdapter {
           const pending = buffered.splice(0, buffered.length);
           for (const frame of pending) handleNotification(frame.method, frame.params);
 
-          const status = await completion;
+          let status: string;
+          try {
+            status = await completion;
+          } catch (err) {
+            if (
+              err === completionTimeoutError ||
+              (err instanceof CodexProtocolError && err.code === "CODEX_CONNECTION_CLOSED")
+            ) {
+              return null;
+            }
+            throw err;
+          }
           if (status !== "completed") return null;
-          const out = (finalTexts.length > 0 ? finalTexts.join("") : deltas.join("")).trim();
+          const lastCompleted = completedAgentMessages.at(-1);
+          const out = (
+            lastCompleted
+              ? (lastCompleted.text ?? deltaTextByItem.get(lastCompleted.id ?? "") ?? "")
+              : lastDeltaItemKey !== null
+                ? (deltaTextByItem.get(lastDeltaItemKey) ?? "")
+                : ""
+          ).trim();
           return out || null;
         } finally {
           finished = true;
