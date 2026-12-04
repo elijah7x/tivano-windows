@@ -3653,29 +3653,23 @@ export class CodexAppServerProvider implements ProviderAdapter {
       async (rpc) => {
         let chosenModel: string | undefined;
         let chosenEffort: string | undefined;
-        const explicitModel = options?.mode === "codex" ? options.model?.trim() : undefined;
-        if (explicitModel) {
-          chosenModel = explicitModel;
-          chosenEffort = options?.effort?.trim() || undefined;
-        } else {
-          const models =
-            this.cachedCatalog && this.cachedCatalog.length > 0
-              ? this.cachedCatalog
-              : await fetchModelList(rpc, this.limits.requestTimeoutMs);
-          this.cacheCatalog(models);
-          const plan = resolveTextGenerationPlan(
-            {
-              textGeneration: options?.mode ?? "automatic",
-              textGenerationModelID: options?.model,
-              textGenerationEffort: options?.effort,
-            },
-            models,
-            { allowsDefaultModel: options?.allowsDefaultModel },
-          );
-          if (!plan.enabled || !plan.model) return null;
-          chosenModel = plan.model;
-          chosenEffort = plan.effort;
-        }
+        const models =
+          this.cachedCatalog && this.cachedCatalog.length > 0
+            ? this.cachedCatalog
+            : await fetchModelList(rpc, this.limits.requestTimeoutMs);
+        this.cacheCatalog(models);
+        const plan = resolveTextGenerationPlan(
+          {
+            textGeneration: options?.mode ?? "automatic",
+            textGenerationModelID: options?.model,
+            textGenerationEffort: options?.effort,
+          },
+          models,
+          { allowsDefaultModel: options?.allowsDefaultModel },
+        );
+        if (!plan.enabled || !plan.model) return null;
+        chosenModel = plan.model;
+        chosenEffort = plan.effort;
 
         const threadRes = await rpc.request(
           "thread/start",

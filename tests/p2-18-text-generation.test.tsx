@@ -184,7 +184,7 @@ describe("P2-18 text generation resolution and validation", () => {
       ),
     ).toEqual({ enabled: true, model: "gpt-5.4-mini", effort: "high" });
 
-    // Default effort ("") omits effort rather than forcing low or default model.
+    // Default or invalid stored effort uses low when the model supports it.
     expect(
       resolveTextGenerationPlan(
         {
@@ -193,7 +193,33 @@ describe("P2-18 text generation resolution and validation", () => {
         },
         CATALOG,
       ),
-    ).toEqual({ enabled: true, model: "gpt-5.4-mini" });
+    ).toEqual({ enabled: true, model: "gpt-5.4-mini", effort: "low" });
+    expect(
+      resolveTextGenerationPlan(
+        {
+          textGeneration: "codex",
+          textGenerationModelID: "gpt-5.4-mini",
+          textGenerationEffort: "xhigh",
+        },
+        CATALOG,
+      ),
+    ).toEqual({ enabled: true, model: "gpt-5.4-mini", effort: "low" });
+
+    // Models without low use their own default effort instead.
+    const withoutLow = CATALOG.map((m) =>
+      m.id === "gpt-5.4-mini"
+        ? { ...m, efforts: ["medium", "high"], defaultEffort: "medium" }
+        : m,
+    );
+    expect(
+      resolveTextGenerationPlan(
+        {
+          textGeneration: "codex",
+          textGenerationModelID: "gpt-5.4-mini",
+        },
+        withoutLow,
+      ),
+    ).toEqual({ enabled: true, model: "gpt-5.4-mini", effort: "medium" });
 
     expect(
       resolveTextGenerationPlan(
@@ -415,7 +441,7 @@ describe("P2-18 fake Codex app-server transcript", () => {
     expect((customTurnStart?.params as Record<string, unknown>)?.model).toBe("gpt-5.4-mini");
     expect((customTurnStart?.params as Record<string, unknown>)?.effort).toBe("high");
 
-    // 3. Choose model with Default effort: omits effort on turn/start, keeps chosen model.
+    // 3. Choose model with Default effort: sends low effort for the chosen model on turn/start.
     engine.setSettings({
       textGeneration: "codex",
       textGenerationModelID: "gpt-5.4-mini",
@@ -425,10 +451,10 @@ describe("P2-18 fake Codex app-server transcript", () => {
       mode: "codex",
       model: "gpt-5.4-mini",
     });
-    expect(customTitle).toBe("Refine gpt-5.4-mini default");
+    expect(customTitle).toBe("Refine gpt-5.4-mini low");
     const defaultEffortTurn = transcript[2]!.messages.find((m) => m.method === "turn/start");
     expect((defaultEffortTurn?.params as Record<string, unknown>)?.model).toBe("gpt-5.4-mini");
-    expect((defaultEffortTurn?.params as Record<string, unknown>)?.effort).toBeUndefined();
+    expect((defaultEffortTurn?.params as Record<string, unknown>)?.effort).toBe("low");
 
     // 4. Off: spawns nothing for titles or commit messages.
     engine.setSettings({ textGeneration: "off" });
