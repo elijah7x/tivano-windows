@@ -13,8 +13,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { DOMImplementation } from "@xmldom/xmldom";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CODEX_AUTOMATIC_TEXT_EFFORT,
@@ -183,6 +185,18 @@ describe("P2-18 text generation resolution and validation", () => {
         CATALOG,
       ),
     ).toEqual({ enabled: true, model: "gpt-5.4-mini", effort: "high" });
+
+    // Without a catalog no effort is validated, so none is forwarded.
+    expect(
+      resolveTextGenerationPlan(
+        {
+          textGeneration: "codex",
+          textGenerationModelID: "gpt-5.4-mini",
+          textGenerationEffort: "high",
+        },
+        null,
+      ),
+    ).toEqual({ enabled: true, model: "gpt-5.4-mini" });
 
     // Default or invalid stored effort uses low when the model supports it.
     expect(
@@ -456,11 +470,23 @@ describe("P2-18 fake Codex app-server transcript", () => {
     expect((defaultEffortTurn?.params as Record<string, unknown>)?.model).toBe("gpt-5.4-mini");
     expect((defaultEffortTurn?.params as Record<string, unknown>)?.effort).toBe("low");
 
-    // 4. Off: spawns nothing for titles or commit messages.
+    // 4. A stale effort the chosen model does not list is dropped before turn/start;
+    // the low-effort rule supplies the replacement.
+    const staleTitle = await provider.generateTitle("fix login crash", {
+      mode: "codex",
+      model: "gpt-5.4-mini",
+      effort: "xhigh",
+    });
+    expect(staleTitle).toBe("Refine gpt-5.4-mini low");
+    const staleEffortTurn = transcript[3]!.messages.find((m) => m.method === "turn/start");
+    expect((staleEffortTurn?.params as Record<string, unknown>)?.model).toBe("gpt-5.4-mini");
+    expect((staleEffortTurn?.params as Record<string, unknown>)?.effort).toBe("low");
+
+    // 5. Off: spawns nothing for titles or commit messages.
     engine.setSettings({ textGeneration: "off" });
     const offCommit = await engine.commitMessageFor("M src/c.ts", "diff");
     expect(offCommit).toEqual({ kind: "unavailable", reason: "text-generation-off" });
-    expect(transcript).toHaveLength(3);
+    expect(transcript).toHaveLength(4);
 
     await provider.dispose();
     store.close();
@@ -498,6 +524,83 @@ describe("P2-18 fake Codex app-server transcript", () => {
   });
 });
 
+type GlobalDomSlots = {
+  window?: unknown;
+  document?: unknown;
+  IS_REACT_ACT_ENVIRONMENT?: boolean;
+};
+
+function setRuntimeProp(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, configurable: true });
+}
+
+function patchEventTarget(target: object): void {
+  setRuntimeProp(target, "addEventListener", () => {});
+  setRuntimeProp(target, "removeEventListener", () => {});
+  setRuntimeProp(target, "dispatchEvent", () => true);
+}
+
+function installPickerDom(
+  invoke: (channel: string, payload: unknown) => Promise<unknown>,
+): { document: Document; cleanup: () => void } {
+  const globals = globalThis as GlobalDomSlots;
+  const previousWindow = globals.window;
+  const previousDocument = globals.document;
+  const previousActEnvironment = globals.IS_REACT_ACT_ENVIRONMENT;
+  const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+  const originalCreateTextNode = doc.createTextNode.bind(doc);
+  setRuntimeProp(doc, "createTextNode", (data: string) => {
+    const node = originalCreateTextNode(data);
+    Object.defineProperty(node, "nodeValue", {
+      configurable: true,
+      get: () => node.data,
+      set: (value: string) => {
+        node.data = String(value);
+      },
+    });
+    return node;
+  });
+  const originalCreateElement = doc.createElement.bind(doc);
+  setRuntimeProp(doc, "createElement", (tag: string) => {
+    const el = originalCreateElement(tag);
+    patchEventTarget(el);
+    setRuntimeProp(el, "focus", () => {});
+    setRuntimeProp(el, "blur", () => {});
+    return el;
+  });
+  const head = doc.createElement("head");
+  const body = doc.createElement("body");
+  doc.documentElement.appendChild(head);
+  doc.documentElement.appendChild(body);
+  setRuntimeProp(doc, "head", head);
+  setRuntimeProp(doc, "body", body);
+  patchEventTarget(doc);
+  const testWindow = {
+    document: doc,
+    HTMLIFrameElement: function HTMLIFrameElement(): void {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => true,
+    setTimeout,
+    clearTimeout,
+    tivano: { platform: "win32", invoke, onEvent: () => () => {} },
+  };
+  setRuntimeProp(doc, "defaultView", testWindow);
+  globals.document = doc;
+  globals.window = testWindow;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  return {
+    document: doc,
+    cleanup: () => {
+      if (previousWindow === undefined) delete globals.window;
+      else globals.window = previousWindow;
+      if (previousDocument === undefined) delete globals.document;
+      else globals.document = previousDocument;
+      if (previousActEnvironment === undefined) delete globals.IS_REACT_ACT_ENVIRONMENT;
+      else globals.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    },
+  };
+}
 describe("P2-18 TextGenerationPicker UI", () => {
   function renderPicker(
     settingsPatch: Partial<Settings>,
@@ -546,5 +649,63 @@ describe("P2-18 TextGenerationPicker UI", () => {
     expect(offZh).toContain("指定模型");
     expect(offZh).toContain("选择模型");
     expect(offZh).toContain("不生成对话标题、提交信息和输入框预测。");
+  });
+  it("clears a stale persisted effort through settings:set without clearing a valid one", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const dom = installPickerDom(async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    });
+    const container = dom.document.createElement("div");
+    patchEventTarget(container);
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const render = (effort: string, modelID = "gpt-5.4-mini") =>
+      createElement(
+        LanguageContext.Provider,
+        { value: "en" },
+        createElement(TextGenerationPicker, {
+          settings: {
+            ...defaultSettings(),
+            textGeneration: "codex",
+            textGenerationModelID: modelID,
+            textGenerationEffort: effort,
+          },
+          providerMode: "codex",
+          initialCatalog: { state: "ready", models: CATALOG },
+        }),
+      );
+
+    try {
+      await act(async () => {
+        root.render(render("xhigh"));
+      });
+      await act(async () => Promise.resolve());
+      expect(calls).toContainEqual({
+        channel: "settings:set",
+        payload: { textGenerationEffort: null },
+      });
+
+      calls.length = 0;
+      await act(async () => {
+        root.render(render("high"));
+      });
+      await act(async () => Promise.resolve());
+      expect(calls).toEqual([]);
+
+      await act(async () => {
+        root.render(render("high", "missing-model"));
+      });
+      await act(async () => Promise.resolve());
+      expect(calls).toContainEqual({
+        channel: "settings:set",
+        payload: { textGenerationEffort: null },
+      });
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.cleanup();
+    }
   });
 });

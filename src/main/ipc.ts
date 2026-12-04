@@ -19,6 +19,7 @@ import type {
 } from "../shared/types";
 import { isHttpUrl, isTrustedSender } from "./security";
 import { resolveMarkdownLinkTarget } from "./markdownLinkTarget";
+import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings";
 import { probeMcpServer } from "./mcpService";
 
 export interface IpcOptions {
@@ -450,7 +451,7 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("questions:answer", (p) =>
     engine.answerQuestion(p.threadId, p.providerKey, p.answers),
   );
-  handle("settings:set", (p) => engine.setSettings(p));
+  handle("settings:set", (p) => setSettingsWithValidatedTextGeneration(engine, p));
   // F33: status read + retry for the Settings surface. Both await any
   // in-flight bind/stop so the response always reflects the settled
   // socket/pipe state — never an optimistic flag.

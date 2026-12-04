@@ -40,6 +40,7 @@ export function TextGenerationPicker(
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const gen = useRef(0);
+  const clearedStaleEffortKey = useRef("");
 
   const refresh = useCallback(() => {
     if (props.initialCatalog !== undefined) return;
@@ -101,6 +102,23 @@ export function TextGenerationPicker(
     efforts.includes(settings.textGenerationEffort)
       ? settings.textGenerationEffort
       : "";
+  const staleEffortKey =
+    choice === "codex" &&
+    catalog?.state === "ready" &&
+    settings.textGenerationEffort &&
+    (!selectedOption || !selectedOption.efforts.includes(settings.textGenerationEffort))
+      ? `${savedModelId}:${settings.textGenerationEffort}`
+      : "";
+
+  useEffect(() => {
+    if (!staleEffortKey) {
+      clearedStaleEffortKey.current = "";
+      return;
+    }
+    if (clearedStaleEffortKey.current === staleEffortKey) return;
+    clearedStaleEffortKey.current = staleEffortKey;
+    tryCall("settings:set", { textGenerationEffort: null });
+  }, [staleEffortKey]);
 
   const buttonTitle =
     choice === "off"
