@@ -30,7 +30,9 @@
 //   "ckptfile"       → REALLY writes fixture-checkpoint.txt (and appends
 //                      to tracked.txt when present) inside the granted
 //                      cwd, then reports a structured fileChange item —
-//                      the checkpoint-turn fixture path (P2L)
+//                      the checkpoint-turn fixture path (P2L);
+//                      "ckptfile-hold" keeps the started item observable
+//                      before completion
 //   "fail"           → error notification + turn/completed status "failed"
 //   "slow"           → many deltas spread over a longer schedule
 //   "sleep"          → never completes until turn/interrupt arrives
@@ -645,6 +647,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
       /* tracked.txt absent — only the created file is reported */
     }
     const itemId = `item-file-${turnId}`;
+    const completionDelayMs = lower.includes("ckptfile-hold") ? 800 : 30;
     schedule(() => {
       if (activeTurn !== t) return;
       notify("item/started", {
@@ -659,7 +662,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
         item: { type: "fileChange", id: itemId, changes, status: "completed" },
       });
       begin();
-    }, 30);
+    }, completionDelayMs);
     return;
   }
   if (/\breason\b/.test(lower)) {

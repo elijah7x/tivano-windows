@@ -6,6 +6,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const ipcHandlers = new Map<string, (event: unknown, raw: unknown) => unknown>();
@@ -22,6 +23,8 @@ vi.mock("electron", () => ({
   clipboard: { writeText: () => {} },
 }));
 
+import { CodexAppServerProvider } from "../src/main/codexAppServerProvider";
+import { resolveCodexHome, type CodexRuntimeConfig } from "../src/main/codexRuntimeConfig";
 import { Engine } from "../src/main/engine";
 import { registerIpc } from "../src/main/ipc";
 import { MockProvider } from "../src/main/mockProvider";
@@ -42,6 +45,14 @@ afterEach(() => {
 });
 
 describe("P1-41 artifact IPC", () => {
+  async function waitFor(cond: () => boolean, ms = 12000): Promise<void> {
+    const start = Date.now();
+    while (!cond()) {
+      if (Date.now() - start > ms) throw new Error("waitFor timed out");
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  }
+
   it("lists, opens and reveals structured multi-file edit outputs in a standalone task workspace", async () => {
     const root = freshRoot();
     const store = new Store(root);
@@ -113,6 +124,92 @@ describe("P1-41 artifact IPC", () => {
     } finally {
       unreg();
       engine.shutdown();
+      store.close();
+    }
+  });
+
+  it("persists real Codex fileChange paths and lists them as Toolbox artifacts", async () => {
+    const root = freshRoot();
+    const store = new Store(root);
+    store.open();
+    const { codexHome, codexHomeId } = resolveCodexHome(root);
+    const fixture = fileURLToPath(new URL("./fixtures/codex-app-server.mjs", import.meta.url));
+    const config: CodexRuntimeConfig = {
+      mode: "fixture",
+      configuredFrom: "fixture",
+      fixtureScript: fixture,
+      fixtureNode: process.execPath,
+      codexHome,
+      codexHomeId,
+      args: [],
+      env: { CODEX_HOME: codexHome },
+      treeCapability: { supported: false, platform: process.platform, reason: "fixture" },
+    };
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    let engine!: Engine;
+    const provider = new CodexAppServerProvider({
+      config,
+      lookupBinding: (threadId) => engine.lookupProviderThread(threadId),
+      bindThread: (threadId, binding) => engine.bindProviderThread(threadId, binding),
+      onThreadNotice: (threadId, text, level) => engine.onThreadNotice(threadId, text, level),
+    });
+    engine = new Engine(store, provider, root, "0.0.0-test", paths);
+    const allowedUrl = "file:///C:/app/index.html";
+    const externalLog = join(root, "external-open.log");
+    const unreg = registerIpc({
+      engine,
+      allowedUrl,
+      broadcast: () => {},
+      externalLog,
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: allowedUrl },
+    };
+
+    try {
+      const thread = engine.createThread(null, "codex-file-change-artifacts");
+      engine.sendTurn(thread.id, "ckptfile-hold");
+      await waitFor(() => {
+        const current = engine.snapshot().threads.find((t) => t.id === thread.id);
+        const edit = current?.messages.find((m) => m.kind === "tool" && m.tool?.kind === "edit");
+        return edit?.tool?.state === "running" && edit.tool.paths?.includes("fixture-checkpoint.txt") === true;
+      });
+      const started = engine.snapshot().threads.find((t) => t.id === thread.id)!;
+      const startedEdit = started.messages.find((m) => m.kind === "tool" && m.tool?.kind === "edit")!;
+      expect(startedEdit.tool?.paths).toEqual(["fixture-checkpoint.txt"]);
+      expect(startedEdit.tool?.state).toBe("running");
+
+      await waitFor(() => {
+        const current = engine.snapshot().threads.find((t) => t.id === thread.id);
+        return current?.turn?.status === "done";
+      });
+
+      const settled = engine.snapshot().threads.find((t) => t.id === thread.id)!;
+      const edits = settled.messages.filter((m) => m.kind === "tool" && m.tool?.kind === "edit");
+      expect(edits).toHaveLength(1);
+      expect(edits[0]!.tool?.paths).toEqual(["fixture-checkpoint.txt"]);
+      expect(edits[0]!.tool?.state).toBe("completed");
+      store.flushNow();
+      const persistedSegment = readFileSync(join(root, "turns", `${thread.id}.json`), "utf8");
+      expect(persistedSegment).toContain("fixture-checkpoint.txt");
+
+      const workspace = engine.threadExecutionDirectory(thread.id)!;
+      expect(workspace).not.toBeNull();
+      expect(readFileSync(join(workspace, "fixture-checkpoint.txt"), "utf8")).toContain("checkpoint fixture");
+
+      const list = (await ipcHandlers.get("artifacts:list")!(event, { threadId: thread.id })) as ThreadArtifactItem[];
+      expect(list).toHaveLength(1);
+      expect(list[0]).toEqual(expect.objectContaining({
+        name: "fixture-checkpoint.txt",
+        kind: "document",
+        mentionPath: "fixture-checkpoint.txt",
+      }));
+      expect(JSON.stringify(list[0]).includes(workspace)).toBe(false);
+    } finally {
+      unreg();
+      engine.shutdown();
+      await provider.dispose();
       store.close();
     }
   });

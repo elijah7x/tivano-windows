@@ -104,6 +104,10 @@ import {
   runP269ReplyHealChecks,
   runP269ReplyHealStandalone,
 } from "./p269ReplyHealChecks.mjs";
+import {
+  runToolboxPanelChecks,
+  runToolboxPanelStandalone,
+} from "./toolboxPanelChecks.mjs";
 
 const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
 if (onlySuite) {
@@ -121,6 +125,9 @@ if (onlySuite) {
   }
   if (onlySuite === "p269") {
     process.exit(await runP269ReplyHealStandalone());
+  }
+  if (onlySuite === "toolbox") {
+    process.exit(await runToolboxPanelStandalone());
   }
   console.error(`unknown --only suite: ${onlySuite}`);
   process.exit(2);
@@ -2241,6 +2248,18 @@ try {
 
   // ---- session 38: P2-69 Blank-reply watchdog & repaint healing ----------
   await runP269ReplyHealChecks({
+    launch,
+    instances,
+    snap,
+    codexFixture,
+    workspaceRoot,
+    outDir,
+    check,
+    boundedClose,
+  });
+
+  // ---- session 39: P1-41 floating Toolbox outputs walkthrough -----------
+  await runToolboxPanelChecks({
     launch,
     instances,
     snap,
