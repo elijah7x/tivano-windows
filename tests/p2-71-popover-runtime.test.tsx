@@ -504,6 +504,8 @@ async function mountSidebarWithOpenMenu(): Promise<OpenSidebarMenu> {
   const menu = elementsByClass(dom.document.body, "row-menu")[0];
   if (!menu) throw new Error("thread menu did not open");
   patchMenuRectFromStyle(menu);
+  expect(Number.isFinite(stylePx(menu, "left"))).toBe(true);
+  expect(Number.isFinite(stylePx(menu, "top"))).toBe(true);
   return { dom, root, container, row, button, threadList, menu };
 }
 
