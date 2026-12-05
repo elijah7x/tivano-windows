@@ -156,6 +156,24 @@ export async function runScrollFollowChecks({
   mm = await metrics();
   verify("SF-02", released.dist > 50 && mm.dist > 50, { released, after: mm });
 
+  // SF-02b: scrollbar/keyboard-style upward movement has no input event on
+  // the timeline. During streaming it must still release follow once the
+  // timeline's own measured writes are subtracted.
+  await tl.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.waitForTimeout(150);
+  await sendTurn("[mock:slow] scrollbar release check");
+  await page.waitForTimeout(300); // let the stream start
+  await tl.evaluate((el) => { el.scrollTop = Math.max(0, el.scrollTop - 520); });
+  await page.waitForTimeout(400); // chunks keep landing while released
+  const unexplainedReleased = await metrics();
+  await waitDone();
+  mm = await metrics();
+  verify(
+    "SF-02b unexplained upward movement releases follow",
+    unexplainedReleased.dist > 50 && mm.dist > 50,
+    { released: unexplainedReleased, after: mm },
+  );
+
   // SF-03: wheeling back down into the re-pin band re-follows growth.
   // The band is dist <= 8 — endGap is offset by the 18px pad so a
   // sentinel-aligned snap reads 0 while the wheel-to-bottom resting
@@ -259,35 +277,41 @@ export async function runScrollFollowChecks({
     paged !== null,
     { n0, n1: paged?.n1 },
   );
-  {
-    const { pre, preAnchor, post } = paged;
-    const prepend = post.h - pre.h;
-    const rowTop = await midTop(preAnchor.mid);
-    // viewTop' = viewTop − wheelDelta where wheelDelta = the scroll the
-    // wheel applied before the restore = (post.top − prepend) − pre.top.
-    // Equivalently: the anchor restore adds the prepended height back to
-    // scrollTop so the only residual motion is the wheel itself.
-    const wheelDelta = post.top - prepend - pre.top;
-    const expected = preAnchor.top - wheelDelta;
-    verify(
-      "SF-05c read spot held across the prepend",
-      prepend > 0 && Math.abs(rowTop - expected) <= 6,
-      { preAnchor, rowTop, expected, prepend, post },
-    );
-  }
-
-  // SF-05d: the frozen top pill taps a page itself. The pill is an
-  // in-flow row like frozen's, so the synthetic tap invokes its click
-  // handler directly rather than requiring it to float over the viewport.
+  // SF-05c/d: tap the in-flow pill once and independently measure the same
+  // visible row before and after the prepend. Because the tap itself does
+  // not scroll, the row's viewport position and the scrollTop shift must
+  // both remain fixed to the measured document growth; neither expectation
+  // is derived from the final reader position it is checking.
+  let pillPage = null;
   if ((await pill.count()) > 0) {
+    const before = await metrics();
+    const beforeAnchor = await topVisibleMid();
+    const beforeHidden = await pillHidden();
     await pill.evaluate((button) => button.click());
     await page.waitForTimeout(300);
+    const after = await metrics();
+    const afterHidden = await pillHidden();
+    const rowTop = beforeAnchor ? await midTop(beforeAnchor.mid) : null;
+    pillPage = { before, beforeAnchor, beforeHidden, after, afterHidden, rowTop };
   }
-  const n2 = await pillHidden();
+  verify(
+    "SF-05c read spot held across the prepend",
+    pillPage !== null &&
+      pillPage.beforeAnchor !== null &&
+      pillPage.rowTop !== null &&
+      pillPage.after.h > pillPage.before.h &&
+      Math.abs(pillPage.rowTop - pillPage.beforeAnchor.top) <= 6 &&
+      Math.abs(
+        (pillPage.after.top - pillPage.before.top) -
+          (pillPage.after.h - pillPage.before.h),
+      ) <= 6,
+    pillPage ?? {},
+  );
+  const n2 = pillPage?.afterHidden ?? -1;
   verify(
     "SF-05d pill tap pages earlier history",
-    n2 >= 0 && n2 < paged.n1,
-    { n1: paged.n1, n2 },
+    pillPage !== null && n2 >= 0 && n2 < pillPage.beforeHidden,
+    { n1: paged.n1, beforeHidden: pillPage?.beforeHidden, n2 },
   );
 
   // SF-05e: exact-top landings really bypass the page cooldown. One

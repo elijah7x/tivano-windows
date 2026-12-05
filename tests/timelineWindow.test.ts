@@ -48,9 +48,11 @@ describe("timelineWindow", () => {
     expect(timelineGrownOpen(20)).toBe(20);
   });
 
-  it("pages back one page at a time", () => {
-    expect(timelinePagedBack(12)).toBe(22);
-    expect(timelinePagedBack(22)).toBe(32);
+  it("pages back one page at a time, clamped at the thread head", () => {
+    expect(timelinePagedBack(12, 100)).toBe(22);
+    expect(timelinePagedBack(22, 100)).toBe(32);
+    expect(timelinePagedBack(92, 100)).toBe(100);
+    expect(timelinePagedBack(8, 4)).toBe(4);
   });
 
   it("grows the window to mount a jump target's row", () => {

@@ -33,10 +33,10 @@ export function timelineGrownOpen(visible: number): number {
   return Math.max(visible, TIMELINE_WINDOW.initial);
 }
 
-/** The window size after a scroll-back page — `page` more; `timelineSlice`
- *  clamps a count past the total to the head. */
-export function timelinePagedBack(visible: number): number {
-  return visible + TIMELINE_WINDOW.page;
+/** The window size after a scroll-back page — `page` more, clamped at the
+ *  thread's total so the final partial page still lands exactly at the head. */
+export function timelinePagedBack(visible: number, total: number): number {
+  return Math.min(visible + TIMELINE_WINDOW.page, Math.max(0, total));
 }
 
 /** The window size that mounts item `idx`: the tail reaching back to it,

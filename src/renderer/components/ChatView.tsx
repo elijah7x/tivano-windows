@@ -880,7 +880,7 @@ export function ChatView(props: {
     if (!el || windowedHidden === 0) return;
     timelineLastPageRef.current = Date.now();
     timelineAnchorRef.current = captureTimelineScrollAnchor(el);
-    setTimelineVisible((v) => timelinePagedBack(v));
+    setTimelineVisible((v) => timelinePagedBack(v, timelineItems.length));
   };
 
   // F22: the lead's resolved heads for the mark and the panel (frozen
@@ -1680,7 +1680,11 @@ export function ChatView(props: {
           const user = now < timelineWheelUntilRef.current || timelineInteractRef.current;
           const programmatic =
             now < timelineProgrammaticUntilRef.current || now < timelineJumpUntilRef.current;
-          const unexplainedUp = delta < -0.1 && !user && !programmatic;
+          // Scrollbar and keyboard movement often has no wheel/touch/pointer
+          // event. The residual after subtracting our own measured writes is
+          // still reader movement even while a stream keeps refreshing the
+          // programmatic settling window.
+          const unexplainedUp = delta < -0.1 && !user;
           timelineLastScrollRef.current = { top: scrollTop, dist, at: now };
           // A genuine wheel/touch/pointer scroll wins even while a
           // programmatic snap is settling; only unexplained movement is
@@ -1696,7 +1700,7 @@ export function ChatView(props: {
           // chained by one gesture; hard-top landings bypass the cooldown,
           // and the pill remains the fallback when no scroll event fires.
           if (
-            (!programmatic || user) &&
+            (!programmatic || user || unexplainedUp) &&
             shouldPageHistory({
               scrollTop,
               viewportHeight: el.clientHeight,
