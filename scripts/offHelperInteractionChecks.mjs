@@ -137,9 +137,23 @@ export async function runOffHelperInteractionChecks({
   );
 
   await page.evaluate(() =>
-    window.tivano.invoke("settings:set", { hydraAutoOpensPanels: true }),
+    window.tivano.invoke("settings:set", { hydraAutoOpensPanels: true, hydraMaxHeads: 3 }),
   );
   const leadPop = await newThread(page);
+  for (const text of ["outline warm-up one", "outline warm-up two"]) {
+    await page.evaluate(
+      (a) => window.tivano.invoke("turns:send", a),
+      { threadId: leadPop, text },
+    );
+    await waitSnap(
+      (state) => {
+        const thread = state.threads.find((t) => t.id === leadPop);
+        return thread?.messages.some((m) => m.role === "user" && m.content === text) === true &&
+          thread.turn?.status === "done";
+      },
+      10000,
+    );
+  }
   await page.evaluate(
     (a) => window.tivano.invoke("turns:send", a),
     { threadId: leadPop, text: "split it up [mock:hydra-waitmany]" },
@@ -152,6 +166,121 @@ export async function runOffHelperInteractionChecks({
     typeof poppedId === "string" && poppedId.length > 0,
     poppedId,
   );
+  await page.waitForFunction(() => {
+    const composer = document.querySelector(".composer");
+    return composer ? parseFloat(getComputedStyle(composer).paddingRight) > 100 : false;
+  }, { timeout: 5000 });
+  const popRoom = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const panel = rect(".helper-pop-layer .helper-panel");
+    const timeline = rect(".timeline");
+    const input = rect(".composer textarea");
+    const composer = document.querySelector(".composer");
+    return {
+      panelLeft: panel?.left ?? -1,
+      timelineRight: timeline?.right ?? Number.POSITIVE_INFINITY,
+      inputRight: input?.right ?? Number.POSITIVE_INFINITY,
+      composerPaddingRight: composer ? getComputedStyle(composer).paddingRight : null,
+    };
+  });
+  verify(
+    "P40-E2E-14 independent pop reserves timeline and composer room",
+    popRoom.panelLeft >= popRoom.timelineRight + 8 &&
+      popRoom.panelLeft >= popRoom.inputRight + 8,
+    popRoom,
+  );
+
+  await s.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 950);
+  });
+  await page.waitForFunction(() => {
+    const chat = document.querySelector(".chat");
+    return chat ? chat.clientWidth > 1224 : false;
+  }, { timeout: 5000 });
+  await page.waitForFunction(
+    () => document.querySelectorAll(".helper-pop-layer .helper-panel").length >= 2,
+    { timeout: 10000 },
+  );
+  const headBox = await popped.locator(".helper-head").boundingBox();
+  if (!headBox) throw new Error("P40-E2E-15 missing pop drag head");
+  await page.mouse.move(headBox.x + headBox.width / 2, headBox.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(headBox.x - 650, headBox.y + 90, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const composer = document.querySelector(".composer");
+    if (!composer) return false;
+    const style = getComputedStyle(composer);
+    return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
+  }, { timeout: 5000 });
+  const draggedRoom = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const panelEl = document.querySelector(".helper-pop-layer .helper-panel");
+    const panel = panelEl?.getBoundingClientRect();
+    const timeline = rect(".timeline");
+    const composer = document.querySelector(".composer");
+    const composerStyle = composer ? getComputedStyle(composer) : null;
+    const wrap = document.querySelector(".timeline-wrap");
+    const minimap = document.querySelector(".minimap-rail");
+    return {
+      corner: panelEl?.getAttribute("data-corner"),
+      panelRight: panel?.right ?? Number.POSITIVE_INFINITY,
+      timelineLeft: timeline?.left ?? -1,
+      composerPaddingLeft: composerStyle?.paddingLeft ?? null,
+      composerPaddingRight: composerStyle?.paddingRight ?? null,
+      wrapClass: wrap?.className ?? "",
+      minimapDisplay: minimap ? getComputedStyle(minimap).display : "missing",
+    };
+  });
+  verify(
+    "P40-E2E-15 dragged independent pop moves its side reserve and hides the minimap",
+    (draggedRoom.corner === "tl" || draggedRoom.corner === "bl") &&
+      draggedRoom.panelRight + 8 <= draggedRoom.timelineLeft &&
+      draggedRoom.wrapClass.includes("pop-reserve-left") &&
+      draggedRoom.minimapDisplay === "none",
+    draggedRoom,
+  );
+
+  await s.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 950);
+  });
+  await page.waitForFunction(() => {
+    const panels = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"));
+    const composer = document.querySelector(".composer");
+    if (panels.length < 2 || !composer) return false;
+    const style = getComputedStyle(composer);
+    return panels.every((panel) => {
+      const corner = panel.getAttribute("data-corner");
+      return corner === "tr" || corner === "br";
+    }) && parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) > 100;
+  }, { timeout: 8000 });
+  const narrowRoom = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const timeline = rect(".timeline");
+    const composer = document.querySelector(".composer");
+    const composerStyle = composer ? getComputedStyle(composer) : null;
+    const wrap = document.querySelector(".timeline-wrap");
+    return {
+      corners: Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel")).map(
+        (panel) => panel.getAttribute("data-corner"),
+      ),
+      timelineWidth: timeline?.width ?? 0,
+      composerPaddingLeft: composerStyle?.paddingLeft ?? null,
+      composerPaddingRight: composerStyle?.paddingRight ?? null,
+      wrapClass: wrap?.className ?? "",
+    };
+  });
+  verify(
+    "P40-E2E-16 narrowing collapses split pop reserves onto one usable side",
+    narrowRoom.corners.length >= 2 &&
+      narrowRoom.corners.every((corner) => corner === "tr" || corner === "br") &&
+      parseFloat(narrowRoom.composerPaddingRight) > 100 &&
+      parseFloat(narrowRoom.composerPaddingLeft) < 100 &&
+      !narrowRoom.wrapClass.includes("pop-reserve-left") &&
+      narrowRoom.timelineWidth >= 360,
+    narrowRoom,
+  );
+
   await popped.locator(".helper-close").click();
   await page.waitForSelector(
     `.helper-pop-layer .helper-panel .helper-timeline[data-chat-id="${poppedId}"]`,
@@ -197,6 +326,7 @@ export async function runOffHelperInteractionChecks({
     window.tivano.invoke("settings:set", {
       hydraAutoOpensPanels: false,
       hydraAutoPopsHeads: false,
+      hydraMaxHeads: null,
     }),
   );
   const leadAuto = await newThread(page);

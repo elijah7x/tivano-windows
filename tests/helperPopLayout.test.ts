@@ -3,7 +3,9 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  HELPER_PANEL_GAP,
   HELPER_PANEL_INSET,
+  HELPER_PANEL_SIDE_MARGIN,
   HELPER_POP_TITLE_STEP,
   helperPopLayout,
   type HelperPopPlacement,
@@ -42,13 +44,13 @@ const expectInsideSafeArea = (
 
 describe("helperPopLayout automatic independent panels", () => {
   it("pops nothing until a second running head exists", () => {
-    expect(layout(1100, 720, 0).placements).toHaveLength(0);
-    expect(layout(1100, 720, 1).placements).toHaveLength(0);
+    expect(layout(1300, 720, 0).placements).toHaveLength(0);
+    expect(layout(1300, 720, 1).placements).toHaveLength(0);
   });
 
   for (const runningHeads of [2, 3, 4, 5]) {
     it(`keeps ${runningHeads - 1} pop(s) inside a wide pane without overlaps`, () => {
-      const paneWidth = 1100;
+      const paneWidth = 1300;
       const paneHeight = 720;
       const out = layout(paneWidth, paneHeight, runningHeads);
       expect(out.mode).toBe("wide");
@@ -82,7 +84,7 @@ describe("helperPopLayout automatic independent panels", () => {
   it("starts below header plus docked team-panel chrome", () => {
     const teamChromeTop = CHROME_TOP + 35;
     const out = helperPopLayout({
-      paneWidth: 1100,
+      paneWidth: 1300,
       paneHeight: 720,
       chromeTop: teamChromeTop,
       composerBottom: COMPOSER_BOTTOM,
@@ -94,8 +96,60 @@ describe("helperPopLayout automatic independent panels", () => {
     }
   });
 
+  it("reserves only the occupied sides in a wide pane", () => {
+    const one = layout(1300, 720, 2);
+    const room = one.panelWidth + HELPER_PANEL_GAP + HELPER_PANEL_SIDE_MARGIN;
+    expect(one.reserve).toEqual({ left: 0, right: room });
+
+    const two = layout(1300, 720, 3);
+    expect(two.reserve).toEqual({ left: room, right: room });
+  });
+
+  it("keeps a one-sided cascade beside the composer when only one side fits", () => {
+    const out = layout(1100, 720, 3);
+    const room = out.panelWidth + HELPER_PANEL_GAP + HELPER_PANEL_SIDE_MARGIN;
+    expect(out.mode).toBe("narrow");
+    expect(out.sitsBesideComposer).toBe(true);
+    expect(out.fitsBothSides).toBe(false);
+    expect(out.placements.map((p) => p.corner)).toEqual(["tr", "tr"]);
+    expect(new Set(out.placements.map((p) => p.x)).size).toBe(1);
+    expect(out.reserve).toEqual({ left: 0, right: room });
+  });
+
+  it("does not squeeze the composer below its usable width", () => {
+    const out = layout(700, 720, 3);
+    expect(out.mode).toBe("narrow");
+    expect(out.sitsBesideComposer).toBe(false);
+    expect(out.reserve).toEqual({ left: 0, right: 0 });
+  });
+
   it("uses the frozen corner order in a wide pane", () => {
-    const out = layout(1100, 720, 5);
+    const out = layout(1300, 720, 5);
     expect(out.placements.map((p) => p.corner)).toEqual(["tr", "tl", "br", "bl"]);
+  });
+
+  it("keeps repeated wide-cascade title strips outside the next panel", () => {
+    const paneWidth = 1300;
+    const paneHeight = 720;
+    const out = layout(paneWidth, paneHeight, 8);
+    expect(out.mode).toBe("wide");
+    expect(out.placements).toHaveLength(7);
+    for (const p of out.placements) expectInsideSafeArea(p, paneWidth, paneHeight);
+    for (const corner of ["tr", "tl", "br"] as const) {
+      const repeats = out.placements.filter((p) => p.corner === corner);
+      expect(repeats).toHaveLength(2);
+      expect(repeats[1]!.x).toBe(repeats[0]!.x);
+      expect(repeats[1]!.y - repeats[0]!.y).toBeGreaterThanOrEqual(
+        HELPER_POP_TITLE_STEP,
+      );
+    }
+    for (const side of ["r", "l"] as const) {
+      const sequence = out.placements.filter((p) => p.corner.includes(side));
+      for (let i = 1; i < sequence.length; i += 1) {
+        expect(sequence[i]!.y - sequence[i - 1]!.y).toBeGreaterThanOrEqual(
+          HELPER_POP_TITLE_STEP,
+        );
+      }
+    }
   });
 });

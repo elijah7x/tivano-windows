@@ -3,7 +3,7 @@
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
 
-import { createElement, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, ThreadBranchOrigin, Turn } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
@@ -58,7 +58,7 @@ import type { SettingsPageId } from "./SettingsModal";
 import type { MessagePopoverState } from "./MessagePopover";
 import { peelQuotes, quoteExcerpt } from "../../shared/replyQuote";
 import { hydraPanelLayout } from "../../shared/hydra";
-import { helperPopLayout } from "../../shared/helperPopLayout";
+import { helperPopLayout, helperPopReserve, type HelperPopPlacement } from "../../shared/helperPopLayout";
 import {
   groupMessages,
   partitionGroup,
@@ -175,6 +175,7 @@ function AutoPopPanels(props: {
   settings?: Settings | undefined;
   popHeld: ReadonlySet<string>;
   onHold: (id: string) => void;
+  onReserve: (reserve: { left: number; right: number }) => void;
 }): React.JSX.Element | null {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const [metrics, setMetrics] = useState({
@@ -183,6 +184,22 @@ function AutoPopPanels(props: {
     chromeTop: 0,
     composerBottom: 0,
   });
+  const [manualSides, setManualSides] = useState<Record<string, "left" | "right">>({});
+  const updateManualSide = useCallback(
+    (id: string, dock: { side: "left" | "right"; px: number } | null) => {
+      setManualSides((prev) => {
+        if (!dock) {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        }
+        if (prev[id] === dock.side) return prev;
+        return { ...prev, [id]: dock.side };
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     const chat = layerRef.current?.parentElement;
@@ -190,11 +207,22 @@ function AutoPopPanels(props: {
     const read = () => {
       const header = chat.querySelector<HTMLElement>(":scope > .chat-head");
       const team = chat.querySelector<HTMLElement>(":scope > .hydra-panel:not(.floating)");
+      const timeline = chat.querySelector<HTMLElement>(":scope > .timeline-wrap");
       const composer = chat.querySelector<HTMLElement>(":scope > .composer");
+      const chatRect = chat.getBoundingClientRect();
+      const timelineRect = timeline?.getBoundingClientRect();
+      // Measure the timeline's real top so intermittent chrome (banners
+      // and helper strips) stays inside the safe area instead of requiring
+      // every such row to be enumerated here.
+      const measuredChromeTop = timelineRect
+        ? Math.max(0, timelineRect.top - chatRect.top)
+        : 0;
       const next = {
         width: chat.clientWidth,
         height: chat.clientHeight,
-        chromeTop: (header?.offsetHeight ?? 0) + (team?.offsetHeight ?? 0),
+        chromeTop: timelineRect
+          ? measuredChromeTop
+          : (header?.offsetHeight ?? 0) + (team?.offsetHeight ?? 0),
         composerBottom: composer?.offsetHeight ?? 0,
       };
       setMetrics((prev) =>
@@ -213,9 +241,11 @@ function AutoPopPanels(props: {
       ro?.observe(chat);
       const header = chat.querySelector<HTMLElement>(":scope > .chat-head");
       const team = chat.querySelector<HTMLElement>(":scope > .hydra-panel:not(.floating)");
+      const timeline = chat.querySelector<HTMLElement>(":scope > .timeline-wrap");
       const composer = chat.querySelector<HTMLElement>(":scope > .composer");
       if (header) ro?.observe(header);
       if (team) ro?.observe(team);
+      if (timeline) ro?.observe(timeline);
       if (composer) ro?.observe(composer);
       read();
     };
@@ -252,6 +282,64 @@ function AutoPopPanels(props: {
       }),
     [metrics, runningHeads.length, props.settings?.helperPanelSize],
   );
+  // The layout keeps every running head's slot stable while one pop is
+  // held closed, but only visible panels take room from the column. Once
+  // a drag overrides a side, that real side — not the automatic slot —
+  // owns the reservation.
+  const visiblePanels = useMemo(() => {
+    const out: Array<{
+      placement: HelperPopPlacement;
+      side: "left" | "right";
+    }> = [];
+    runningHeads.slice(1).forEach((h, i) => {
+      const placement = layout.placements[i];
+      if (!props.popHeld.has(h.id) && placement) {
+        const automaticSide =
+          placement.corner === "tl" || placement.corner === "bl" ? "left" : "right";
+        out.push({
+          placement,
+          side: manualSides[h.id] ?? automaticSide,
+        });
+      }
+    });
+    return out;
+  }, [runningHeads, props.popHeld, layout.placements, manualSides]);
+  // Narrow panes cannot afford panels on both sides. A lone dragged pop
+  // may keep the side the user chose, but once several pops would split
+  // across the chat they collapse back onto the automatic trailing-side
+  // column instead of reserving two gutters and crushing the composer.
+  const narrowLockSide = useMemo((): "left" | "right" | undefined => {
+    if (layout.fitsBothSides || visiblePanels.length <= 1) return undefined;
+    const sides = new Set(visiblePanels.map((p) => p.side));
+    return sides.size === 1 ? visiblePanels[0]!.side : "right";
+  }, [layout.fitsBothSides, visiblePanels]);
+  const visiblePlacements = useMemo(
+    () =>
+      visiblePanels.map(({ placement, side }): HelperPopPlacement => {
+        const effectiveSide = narrowLockSide ?? side;
+        return {
+          ...placement,
+          corner: effectiveSide === "left" ? "tl" : "tr",
+        };
+      }),
+    [visiblePanels, narrowLockSide],
+  );
+  const reserve = useMemo(
+    () =>
+      helperPopReserve(
+        visiblePlacements,
+        layout.panelWidth,
+        layout.sitsBesideComposer,
+      ),
+    [visiblePlacements, layout.panelWidth, layout.sitsBesideComposer],
+  );
+  useEffect(() => {
+    props.onReserve(reserve);
+  }, [props.onReserve, reserve]);
+  useEffect(
+    () => () => props.onReserve({ left: 0, right: 0 }),
+    [props.onReserve],
+  );
   return (
     <div
       ref={layerRef}
@@ -275,7 +363,8 @@ function AutoPopPanels(props: {
             chromeTop={metrics.chromeTop}
             composerBottom={metrics.composerBottom}
             overlay
-            onDock={() => {}}
+            lockSide={narrowLockSide}
+            onDock={(dock) => updateManualSide(h.id, dock)}
             onClose={() => props.onHold(h.id)}
           />
         );
@@ -775,6 +864,18 @@ export function ChatView(props: {
   // the head stays reachable in the team panel.
   const [popHeld, setPopHeld] = useState<ReadonlySet<string>>(new Set());
   const popsOn = hydraPanelLayout(props.settings ?? {}) === "independent";
+  // Frozen PanelReserve: while automatic pops sit beside the column,
+  // the timeline and composer leave their side room instead of sliding
+  // underneath them. The measured pop layer owns the value because the
+  // reserve depends on the live pane width.
+  const [popReserve, setPopReserve] = useState({ left: 0, right: 0 });
+  const updatePopReserve = useCallback(
+    (next: { left: number; right: number }) =>
+      setPopReserve((prev) =>
+        prev.left === next.left && prev.right === next.right ? prev : next,
+      ),
+    [],
+  );
 
   // P2-69 blank-reply watchdog & repaint healing: detect terminal assistant
   // replies that remain blank or unpainted after sub-agent dispatch,
@@ -1266,6 +1367,7 @@ export function ChatView(props: {
           settings={props.settings}
           popHeld={popHeld}
           onHold={(id) => setPopHeld((s) => new Set(s).add(id))}
+          onReserve={updatePopReserve}
         />
       )}
       {props.readOnly && (
@@ -1285,7 +1387,13 @@ export function ChatView(props: {
           {t("Error")}: {turn.error ? translateError(t, turn.error) : null}
         </div>
       )}
-      <div className="timeline-wrap">
+      <div
+        className={`timeline-wrap${popReserve.left > 0 ? " pop-reserve-left" : ""}`}
+        style={{
+          paddingLeft: popReserve.left || undefined,
+          paddingRight: popReserve.right || undefined,
+        }}
+      >
       <div
         className="timeline"
         role="log"
@@ -1783,6 +1891,10 @@ export function ChatView(props: {
         thread={thread}
         mode={props.mode}
         readOnly={!!props.readOnly}
+        style={{
+          paddingLeft: popReserve.left ? `${popReserve.left}px` : undefined,
+          paddingRight: popReserve.right ? `${popReserve.right}px` : undefined,
+        }}
       />
       {msgMenu && (
         <MessagePopover
