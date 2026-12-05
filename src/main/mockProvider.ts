@@ -28,6 +28,7 @@ export type { ProviderCallbacks, ProviderTurnHandle };
 const DEFAULT_TICK_MS = 12;
 
 function replyScript(prompt: string): string[] {
+  const unfinishedMatch = /\[mock:report-unfinished ([A-Za-z0-9._/-]+)\]/.exec(prompt);
   // The wire prompt may carry injected guidance (the Hydra
   // policy, forwarded context). Its echo is verbatim EXCEPT the fenced
   // hydra opener: a policy that teaches the block shape embeds one as
@@ -54,6 +55,11 @@ function replyScript(prompt: string): string[] {
     "- deterministic item two\n\n",
     "```ts\nconst synthetic = true; // mock output, not generated code\n```\n",
     "\nDone — nothing was executed.",
+    ...(unfinishedMatch
+      ? [
+          `\n\nDeviations: none\nUnfinished: need to change ${unfinishedMatch[1]}; it was not in my file list.\nUncertain: none`,
+        ]
+      : []),
     // P1-38 fixture: the lead answering an independent review gives one
     // verdict line per finding (accept the first, reject the rest), so
     // the card's accepted/rejected counts have a real reply to parse.
@@ -112,6 +118,7 @@ export class MockProvider implements ProviderAdapter {
    *  entry (one-shot latch); "ghost" names a head that never spawned. */
   private readonly hydraContinueLeads = new Set<string>();
   private readonly hydraContinueGhosts = new Set<string>();
+  private readonly hydraContinueFiles = new Map<string, string[]>();
 
   constructor(private readonly opts: MockProviderOptions = {}) {}
 
@@ -184,6 +191,12 @@ export class MockProvider implements ProviderAdapter {
     // budget) and `[mock:hydra-loop-fail]` the same with quiet-fail
     // heads (producedNothing refunds). Loops stick per lead thread —
     // the report turn itself carries no token.
+    // P2-05 fixtures: `[mock:hydra-nofiles]` — one entry missing its
+    // "files" array entirely (frozen missing-files refusal);
+    // `[mock:hydra-overlap]` — two entries claiming the same path
+    // (frozen overlap refusal on the later one).
+    const wantsHydraNoFiles = prompt.includes("[mock:hydra-nofiles]");
+    const wantsHydraOverlap = prompt.includes("[mock:hydra-overlap]");
     const wantsHydraRole = prompt.includes("[mock:hydra-role]");
     // P1-37 fixture: `[mock:hydra-identity]` = one delegation whose entry
     // carries the adaptive mode's `identity` number plus `role` title.
@@ -198,20 +211,56 @@ export class MockProvider implements ProviderAdapter {
       ? hydraPathMatch[1]!.replace(/^"|"$/g, "")
       : "";
     const hydraPathEntry = wantsHydraPath
-      ? `[{"task":"Folder work","prompt":"Try it.","project":${JSON.stringify(hydraPathArg)}}]`
+      ? `[{"task":"Folder work","prompt":"Try it.","project":${JSON.stringify(hydraPathArg)},"files":[]}]`
+      : "";
+    // P2-05 fixture: `[mock:hydra-path-files]<path>|<f1,f2>` — the entry
+    // routes at the folder like [mock:hydra-path] AND carries its owned
+    // "files" list, so a test drives the home-folder narrowing, the
+    // pre-brief backup and the report's diff. An optional third segment
+    // is the relative path the head touches in its (possibly narrowed)
+    // workspace; default is the first owned file.
+    const hydraPathFilesMatch = prompt.match(
+      /\[mock:hydra-path-files\]("[^"|]+"|[^\s|]+)\|([^\s|]+)(?:\|([^\s|]+))?/,
+    );
+    const wantsHydraPathFiles = hydraPathFilesMatch !== null;
+    const hydraPathFilesEntry = wantsHydraPathFiles
+      ? (() => {
+          // Quoted like [mock:hydra-path] — a path with a space must not
+          // truncate at its first space.
+          const p = hydraPathFilesMatch[1]!.replace(/^"|"$/g, "");
+          const files = hydraPathFilesMatch[2]!.split(",").filter(Boolean);
+          const touch = hydraPathFilesMatch[3] ?? files[0] ?? "touched.txt";
+          const ask = /\[mock:report-unfinished ([A-Za-z0-9._/-]+)\]/.exec(prompt)?.[1];
+          const askText = ask ? ` [mock:report-unfinished ${ask}]` : "";
+          return `[{"task":"Folder work","prompt":"Try it. [mock:touch ${touch}]${askText}","project":${JSON.stringify(p)},"files":${JSON.stringify(files)}}]`;
+        })()
       : "";
     // P1-12 fixture: `[mock:hydra-continue]` — the lead's reply to the
     // batch report emits one `"continue": "Hank"` entry, sending the
     // rework back into Hank's own session and copy (same job). It
     // latches like the loop fixtures and fires once.
+    // `[mock:hydra-continue-files]<f1,f2>` latches the same continue
+    // but carrying a "files" list — the owned files live under the
+    // head's own base, which is what a checkout-less lead's admission
+    // must resolve them against.
     const wantsHydraContinue = prompt.includes("[mock:hydra-continue]");
     const wantsHydraContinueGhost = prompt.includes("[mock:hydra-continue-ghost]");
+    const hydraContinueFilesMatch = prompt.match(
+      /\[mock:hydra-continue-files\]([^\s]+)/,
+    );
     if (wantsHydraContinue) this.hydraContinueLeads.add(ctx.threadId);
     if (wantsHydraContinueGhost) this.hydraContinueGhosts.add(ctx.threadId);
+    if (hydraContinueFilesMatch) {
+      this.hydraContinueFiles.set(
+        ctx.threadId,
+        hydraContinueFilesMatch[1]!.split(",").filter(Boolean),
+      );
+    }
     const continueReport =
       prompt.includes("Hydra reports:") &&
       (this.hydraContinueLeads.has(ctx.threadId) ||
-        this.hydraContinueGhosts.has(ctx.threadId));
+        this.hydraContinueGhosts.has(ctx.threadId) ||
+        this.hydraContinueFiles.has(ctx.threadId));
     const continueGhost = this.hydraContinueGhosts.has(ctx.threadId) && continueReport;
     if (continueReport) {
       this.hydraContinueLeads.delete(ctx.threadId);
@@ -275,47 +324,62 @@ export class MockProvider implements ProviderAdapter {
       wantsHydraQuiet || wantsHydraFailStart || wantsHydraFailAll ||
       wantsHydraFailTransient || wantsHydraRole || wantsHydraIdentity ||
       wantsHydraLoop || wantsHydraLoopFail || continueReport || looped ||
-      wantsHydraPath
+      wantsHydraPath || wantsHydraPathFiles || wantsHydraNoFiles ||
+      wantsHydraOverlap
     ) {
       const entries = wantsHydraWait || wantsHydraWaitMany || wantsHydraWaitRoute || wantsHydraWaitQ
         ? wantsHydraWaitMany
-          ? '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]"},{"task":"Part two","prompt":"Second part."},{"task":"Part three","prompt":"Third part."}]'
+          ? '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]","files":[]},{"task":"Part two","prompt":"Second part.","files":[]},{"task":"Part three","prompt":"Third part.","files":[]}]'
           : wantsHydraWaitRoute
-            ? '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]"},{"task":"Lost errand","prompt":"Try it.","project":"ghost-proj"}]'
+            ? '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]","files":[]},{"task":"Lost errand","prompt":"Try it.","project":"ghost-proj","files":[]}]'
           : wantsHydraWaitQ
-            ? '[{"task":"Ask something","prompt":"Work then ask. [mock:question]"}]'
-            : '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]"}]'
+            ? '[{"task":"Ask something","prompt":"Work then ask. [mock:question]","files":[]}]'
+            : '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]","files":[]}]'
         : wantsHydraTouch
-          ? '[{"task":"Write alpha","prompt":"Write the file. [mock:touch hydra-alpha.txt]"},{"task":"Write beta","prompt":"Write the file. [mock:touch hydra-beta.txt]"}]'
+          ? '[{"task":"Write alpha","prompt":"Write the file. [mock:touch hydra-alpha.txt]","files":["hydra-alpha.txt"]},{"task":"Write beta","prompt":"Write the file. [mock:touch hydra-beta.txt]","files":["hydra-beta.txt"]}]'
         : wantsHydraProfile
-          ? '[{"task":"Deep pass","prompt":"Deep work.","profile":"deep"},{"task":"Plain pass","prompt":"Plain work."}]'
+          ? '[{"task":"Deep pass","prompt":"Deep work.","profile":"deep","files":[]},{"task":"Plain pass","prompt":"Plain work.","files":[]}]'
         : wantsHydraBadRoute
-          ? '[{"task":"Lost errand","prompt":"Try it.","project":"ghost-proj"}]'
+          ? '[{"task":"Lost errand","prompt":"Try it.","project":"ghost-proj","files":[]}]'
         : wantsHydraDeadCheckout
-          ? '[{"task":"Dead checkout","prompt":"Try it.","project":"ghost-checkout"}]'
+          ? '[{"task":"Dead checkout","prompt":"Try it.","project":"ghost-checkout","files":[]}]'
+        : wantsHydraPathFiles
+          ? hydraPathFilesEntry
         : wantsHydraPath
           ? hydraPathEntry
+        : wantsHydraNoFiles
+          ? '[{"task":"No list","prompt":"Try it."}]'
+        : wantsHydraOverlap
+          ? '[{"task":"First claim","prompt":"Try it.","files":["claimed.txt"]},{"task":"Second claim","prompt":"Try it.","files":["claimed.txt"]}]'
         : wantsHydraQuiet
-          ? '[{"task":"Sit still","prompt":"Open up then sit silent. [mock:quiet]"}]'
+          ? '[{"task":"Sit still","prompt":"Open up then sit silent. [mock:quiet]","files":[]}]'
         : wantsHydraFailStart
-          ? '[{"task":"Quiet fail one","prompt":"Try it. [mock:fail-quiet]"},{"task":"Quiet fail two","prompt":"Try it. [mock:fail-quiet]"},{"task":"Steady part","prompt":"Normal work."}]'
+          ? '[{"task":"Quiet fail one","prompt":"Try it. [mock:fail-quiet]","files":[]},{"task":"Quiet fail two","prompt":"Try it. [mock:fail-quiet]","files":[]},{"task":"Steady part","prompt":"Normal work.","files":[]}]'
         : wantsHydraFailAll
-          ? '[{"task":"Quiet fail one","prompt":"Try it. [mock:fail-quiet]"},{"task":"Quiet fail two","prompt":"Try it. [mock:fail-quiet]"}]'
+          ? '[{"task":"Quiet fail one","prompt":"Try it. [mock:fail-quiet]","files":[]},{"task":"Quiet fail two","prompt":"Try it. [mock:fail-quiet]","files":[]}]'
         : wantsHydraFailTransient
-          ? '[{"task":"Flaky start","prompt":"Try it. [mock:fail-quiet-transient]"},{"task":"Steady part","prompt":"Normal work."}]'
+          ? '[{"task":"Flaky start","prompt":"Try it. [mock:fail-quiet-transient]","files":[]},{"task":"Steady part","prompt":"Normal work.","files":[]}]'
         : wantsHydraRole
-          ? '[{"role":"Outline it","prompt":"Normal work."}]'
+          ? '[{"role":"Outline it","prompt":"Normal work.","files":[]}]'
         : wantsHydraIdentity
-          ? '[{"role":"Scout","prompt":"Map the area.","identity":1},{"role":"No pick","prompt":"Plain work."}]'
+          ? '[{"role":"Scout","prompt":"Map the area.","identity":1,"files":[]},{"role":"No pick","prompt":"Plain work.","files":[]}]'
         : continueReport
           ? continueGhost
             ? '[{"task":"Rework Nova","prompt":"Try again.","continue":"Nova"}]'
-            : '[{"task":"Rework Hank","prompt":"Rework your part: tighten the intro.","continue":"Hank"}]'
+            : this.hydraContinueFiles.has(ctx.threadId)
+              ? (() => {
+                  const files = this.hydraContinueFiles.get(ctx.threadId);
+                  this.hydraContinueFiles.delete(ctx.threadId);
+                  const touch = files?.[files.length - 1];
+                  const touchText = touch ? ` [mock:touch ${touch}]` : "";
+                  return `[{"task":"Rework Hank","prompt":"Rework your part: tighten the intro.${touchText}","continue":"Hank","files":${JSON.stringify(files)}}]`;
+                })()
+              : '[{"task":"Rework Hank","prompt":"Rework your part: tighten the intro.","continue":"Hank"}]'
         : wantsHydraLoopFail || (looped && this.hydraLoops.get(ctx.threadId) === "fail")
-          ? '[{"task":"Quiet fail","prompt":"Try it. [mock:fail-quiet]"}]'
+          ? '[{"task":"Quiet fail","prompt":"Try it. [mock:fail-quiet]","files":[]}]'
         : wantsHydraLoop || looped
-          ? '[{"task":"Loop part","prompt":"Normal work."}]'
-          : '[{"task":"Draft the outline","prompt":"Write a short outline."},{"task":"Verify the numbers","prompt":"Check the arithmetic."}]';
+          ? '[{"task":"Loop part","prompt":"Normal work.","files":[]}]'
+          : '[{"task":"Draft the outline","prompt":"Write a short outline.","files":[]},{"task":"Verify the numbers","prompt":"Check the arithmetic.","files":[]}]';
       // Split so the first entry closes one chunk BEFORE the second —
       // deterministic incremental dispatch (a head spawns while the
       // block is still open), and a window exists to stop mid-block.

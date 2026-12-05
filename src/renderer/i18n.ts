@@ -5,6 +5,7 @@
 // phase-1-only keys are translated faithfully in the same style.
 
 import type { LanguageId } from "../shared/types";
+import { hydraBackupMessageTemplate } from "../shared/hydraBackupMessages";
 import { zhHant } from "./locales/zh-Hant";
 import { ja } from "./locales/ja";
 import { ko } from "./locales/ko";
@@ -1036,12 +1037,22 @@ const zhHans: Record<string, string> = {
     "Hydra：侧边栏中没有名为 %@ 的项目，因此 %@ 未启动。",
   "Hydra: %@ did not start because its checkout could not be read.":
     "Hydra：无法读取 %@ 的检出目录，因此未启动。",
+  "Hydra: %@ did not start because its backup could not finish (%@).":
+    "Hydra：%@ 的备份未能完成（%@），因此未启动。",
+  "Hydra: routed a head into %@, which joined the sidebar as project %@.":
+    "Hydra：将一个 head 路由至 %@，该文件夹已作为项目 %@ 加入侧边栏。",
   "Hydra: %@ is a system folder, so %@ did not start.":
     "Hydra：%@ 是系统文件夹，因此 %@ 未启动。",
+  "Hydra: %@ lists files outside %@, so %@ did not start.":
+    "Hydra：列出的路径 %@ 位于 %@ 之外，因此 %@ 未启动。",
   "Hydra: %@ is not a folder on this PC, so %@ did not start.":
     "Hydra：%@ 不是这台电脑上的文件夹，因此 %@ 未启动。",
   "Hydra: %@ is not a Git checkout Tivano can read, so %@ did not start.":
     "Hydra：%@ 不是 Tivano 可读取的 Git 检出目录，因此 %@ 未启动。",
+  "Hydra: the rework of %@ could not start: %@":
+    "Hydra：%@ 的返工无法启动：%@",
+  "Hydra: the rework of %@ could not start because its backup could not finish (%@).":
+    "Hydra：%@ 的备份未能完成（%@），因此其返工无法启动。",
   "The turn failed without a recorded error.": "这一轮失败了，但没有记录下错误。",
   "Partial output before the failure:\n\n%@": "失败前的部分输出：\n\n%@",
   " and ": " 和 ",
@@ -2443,11 +2454,11 @@ const dictionaries: Record<LanguageId, Record<string, string>> = {
 };
 
 export function translate(lang: LanguageId, key: string, vars?: string[]): string {
-  let s = dictionaries[lang][key] ?? key;
+  let s = dictionaries[lang][key] ?? hydraBackupMessageTemplate(lang, key) ?? key;
   // Upstream uses %@ for objects and %d for counts — both are positional.
   if (vars?.length) {
     let i = 0;
-    s = s.replace(/%@|%d/g, (m) => (i < vars.length ? vars[i++]! : m));
+    s = s.replace(/%lld|%@|%d/g, (m) => (i < vars.length ? vars[i++]! : m));
   }
   return s;
 }
@@ -2573,6 +2584,12 @@ const EXTRA_NOTICE_KEYS = [
   "Skipped sub-agent roles: %@",
   "Every sub-agent role was skipped.",
   "glob scan depth %@",
+  "%@ worked in place in %@. The diff of its listed files against the copies taken before it started is above; the originals are at %@. Restore any file from there if the change is wrong.",
+  "Cannot diff %@: it now resolves outside %@.",
+  "No changes to the backed-up or newly listed files.",
+  "Not backed up (size, unsupported path or copy failure): %@",
+  "[Diff truncated at 20,000 characters.]",
+  "Could not diff %@: %@",
 ] as const;
 
 const PATCH_LANDING_KEY =

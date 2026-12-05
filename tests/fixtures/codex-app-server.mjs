@@ -291,9 +291,10 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
       policy !== undefined ? ` [ap=${policy.ap} rev=${policy.rev} sb=${policy.sb}]` : "";
     const cmTag = collab !== undefined ? ` [cm=${collab}]` : "";
     const row = threads.get(threadId);
+    const diEcho = row?.developerInstructions?.replace(/```/g, "` ` `");
     const diTag =
       lower.includes("dicheck") && row
-        ? ` [di=${row.developerInstructions ?? "none"}]`
+        ? ` [di=${diEcho ?? "none"}]`
         : "";
     // "markdown-lists" → P2-70 list-continuation, nested lists, long markers,
     // checkboxes, and wrapped code (fixture only, still synthetic).
