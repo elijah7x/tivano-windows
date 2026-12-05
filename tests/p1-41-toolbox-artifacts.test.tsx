@@ -105,6 +105,28 @@ describe("P1-41 artifact capture order", () => {
       collectArtifactCandidates({ messages, touchedByTurn: new Map() }).map((c) => c.raw),
     ).toEqual(["site/index.html", "out/report.pdf"]);
   });
+
+  it("falls back to edit detail when structured paths are empty or blank", () => {
+    const messages: ArtifactSourceMessage[] = [
+      {
+        role: "system",
+        kind: "tool",
+        content: "",
+        turnId: "t4",
+        tool: { kind: "edit", paths: [], detail: "+4 −1  out/report.pdf" },
+      },
+      {
+        role: "system",
+        kind: "tool",
+        content: "",
+        turnId: "t5",
+        tool: { kind: "edit", paths: ["", "site/index.html"], detail: "+2 −0  ignored.md" },
+      },
+    ];
+    expect(
+      collectArtifactCandidates({ messages, touchedByTurn: new Map() }).map((c) => c.raw),
+    ).toEqual(["site/index.html", "out/report.pdf"]);
+  });
 });
 
 describe("P1-41 artifact resolution (win32)", () => {
@@ -154,6 +176,24 @@ describe("P1-41 artifact resolution (win32)", () => {
       { path: "C:\\Users\\dev\\Pictures\\shot.png", name: "shot.png", displayPath: "~\\Pictures\\shot.png", kind: "image", size: 5 },
       { path: "D:\\elsewhere\\clip.mp4", name: "clip.mp4", displayPath: "D:\\elsewhere\\clip.mp4", kind: "video", size: 9 },
     ]);
+  });
+
+  it("keeps dot-prefixed filenames inside the workspace and excludes case-folded system folders", () => {
+    const items = resolveArtifacts(
+      [{ raw: "..notes.md" }, { raw: "NODE_MODULES/pkg/readme.md" }, { raw: "DERIVEDDATA/out/report.pdf" }],
+      {
+        pathApi: win32,
+        workingDirectory: root,
+        home,
+        statFile: () => 1,
+      },
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      name: "..notes.md",
+      displayPath: "..notes.md",
+      mentionPath: "..notes.md",
+    });
   });
 
   it("never resolves a relative path without a working directory", () => {
@@ -221,6 +261,19 @@ describe("P1-41 artifact resolution (posix) and bounds", () => {
     const missing = Array.from({ length: 50 }, (_, i) => ({ raw: `gone${i}.png` }));
     resolveArtifacts(missing, { ...opts, statLimit: 7, statFile: () => (checks++, null) });
     expect(checks).toBe(7);
+  });
+
+  it("spends the filesystem-check budget across percent-decoded variants of one candidate", () => {
+    let checks = 0;
+    const rows = resolveArtifacts([{ raw: "%61.md" }], {
+      pathApi: posix,
+      workingDirectory: "/srv/proj",
+      home: null,
+      statLimit: 1,
+      statFile: () => (checks++, null),
+    });
+    expect(rows).toEqual([]);
+    expect(checks).toBe(1);
   });
 });
 
@@ -361,12 +414,18 @@ describe("P1-41 Toolbox panel view", () => {
     { id: "a", name: "report.pdf", displayPath: "out\\report.pdf", mentionPath: "out/report.pdf", kind: "document", turnIndex: 0, size: 2048 },
     { id: "b", name: "clip.mp4", displayPath: "D:\\elsewhere\\clip.mp4", kind: "video" },
   ];
-  const render = (state: ToolboxState, lang: "en" | "zh-Hans" = "en", filter: ThreadArtifactItem["kind"] | null = null) =>
+  const render = (
+    state: ToolboxState,
+    lang: "en" | "zh-Hans" = "en",
+    filter: ThreadArtifactItem["kind"] | null = null,
+    readOnly = false,
+  ) =>
     renderToStaticMarkup(
       createElement(ToolboxOutputs, {
         t: (k: string, ...v: string[]) => translate(lang, k, v),
         state,
         filter,
+        readOnly,
         revealLabel: translate(lang, "Reveal in File Explorer"),
         onFilter: () => {},
         onOpen: () => {},
@@ -384,6 +443,13 @@ describe("P1-41 Toolbox panel view", () => {
     expect(html.match(/Reveal in File Explorer/g)).toHaveLength(4);
     expect(html).not.toContain("Finder");
     expect(render({ kind: "ready", items }, "en", "image")).toContain("No outputs yet");
+  });
+
+  it("keeps open and reveal available in a read-only app while hiding composer mutation", () => {
+    const html = render({ kind: "ready", items }, "en", null, true);
+    expect(html).not.toContain("Reference in chat");
+    expect(html).toContain("report.pdf");
+    expect(html.match(/Reveal in File Explorer/g)).toHaveLength(4);
   });
 
   it("shows honest empty and error states in Simplified Chinese", () => {

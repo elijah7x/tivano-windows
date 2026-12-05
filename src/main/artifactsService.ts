@@ -86,6 +86,11 @@ export class ArtifactsService {
     return items;
   }
 
+  /** Drop cached ids for threads that no longer exist. */
+  clearThreads(threadIds: readonly string[]): void {
+    for (const id of threadIds) this.byThread.delete(id);
+  }
+
   /** Path for an id from this thread's latest listing, if it still exists. */
   resolve(threadId: string, id: string): string | null {
     const path = this.byThread.get(threadId)?.get(id);
