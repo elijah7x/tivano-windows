@@ -301,4 +301,40 @@ describe("helperPopLayout automatic independent panels", () => {
       );
     }
   });
+
+  it("divides same-side manual room before letting panels overlap", () => {
+    const out = helperPopDockedLayout({
+      paneWidth: 1300,
+      paneHeight: 720,
+      chromeTop: CHROME_TOP,
+      composerBottom: COMPOSER_BOTTOM,
+      panels: [
+        { id: "bottom", corner: "br" },
+        { id: "top", corner: "br" },
+      ],
+    });
+    const bottom = out.placements.find((p) => p.id === "bottom")!;
+    const top = out.placements.find((p) => p.id === "top")!;
+    expect(bottom.y).toBeGreaterThan(top.y);
+    expect(overlaps(bottom, top)).toBe(false);
+    expect(top.y + top.height + HELPER_PANEL_GAP).toBeLessThanOrEqual(bottom.y + 0.5);
+  });
+
+  it("paints a lower overlapped panel above the upper panel", () => {
+    const out = helperPopDockedLayout({
+      paneWidth: 1300,
+      paneHeight: 280,
+      chromeTop: CHROME_TOP,
+      composerBottom: COMPOSER_BOTTOM,
+      panels: [
+        { id: "bottom", corner: "br" },
+        { id: "top", corner: "br" },
+      ],
+    });
+    const bottom = out.placements.find((p) => p.id === "bottom")!;
+    const top = out.placements.find((p) => p.id === "top")!;
+    expect(bottom.y).toBeGreaterThan(top.y);
+    expect(overlaps(bottom, top)).toBe(true);
+    expect(bottom.zIndex).toBeGreaterThan(top.zIndex);
+  });
 });

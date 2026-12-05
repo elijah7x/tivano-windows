@@ -439,62 +439,62 @@ export function Composer(props: {
         </div>
       )}
       {attachNote && <div className="composer-note">{attachNote}</div>}
-      {suggestOpen && (
-        <div
-          className="suggest-menu"
-          role="listbox"
-          aria-label={
-            items.length > 0
-              ? t("Commands · Recently used first")
-              : t("Files")
-          }
-        >
-          {items.length > 0 ? (
-            <>
-              <div className="suggest-head">{t("Commands · Recently used first")}</div>
-              {items.map((c, i) => (
-                <button
-                  key={c.name}
-                  role="option"
-                  aria-selected={i === sel}
-                  className={`suggest-row${i === sel ? " sel" : ""}`}
-                  onMouseEnter={() => setSelIdx(i)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    pick(c);
-                  }}
-                >
-                  <span className="suggest-name">/{c.name}</span>
-                  <span className="suggest-detail">{t(c.detail)}</span>
-                </button>
-              ))}
-            </>
-          ) : (
-            <>
-              <div className="suggest-head">{t("Files")}</div>
-              {fileRows.map((p, i) => (
-                <button
-                  key={p}
-                  role="option"
-                  aria-selected={i === sel}
-                  className={`suggest-row${i === sel ? " sel" : ""}`}
-                  onMouseEnter={() => setSelIdx(i)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    pickFile(p);
-                  }}
-                >
-                  <span className="suggest-name">
-                    {p.slice(p.lastIndexOf("/") + 1)}
-                  </span>
-                  <span className="suggest-detail">{p}</span>
-                </button>
-              ))}
-            </>
-          )}
-        </div>
-      )}
       <div className="composer-input-wrap">
+        {suggestOpen && (
+          <div
+            className="suggest-menu"
+            role="listbox"
+            aria-label={
+              items.length > 0
+                ? t("Commands · Recently used first")
+                : t("Files")
+            }
+          >
+            {items.length > 0 ? (
+              <>
+                <div className="suggest-head">{t("Commands · Recently used first")}</div>
+                {items.map((c, i) => (
+                  <button
+                    key={c.name}
+                    role="option"
+                    aria-selected={i === sel}
+                    className={`suggest-row${i === sel ? " sel" : ""}`}
+                    onMouseEnter={() => setSelIdx(i)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pick(c);
+                    }}
+                  >
+                    <span className="suggest-name">/{c.name}</span>
+                    <span className="suggest-detail">{t(c.detail)}</span>
+                  </button>
+                ))}
+              </>
+            ) : (
+              <>
+                <div className="suggest-head">{t("Files")}</div>
+                {fileRows.map((p, i) => (
+                  <button
+                    key={p}
+                    role="option"
+                    aria-selected={i === sel}
+                    className={`suggest-row${i === sel ? " sel" : ""}`}
+                    onMouseEnter={() => setSelIdx(i)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pickFile(p);
+                    }}
+                  >
+                    <span className="suggest-name">
+                      {p.slice(p.lastIndexOf("/") + 1)}
+                    </span>
+                    <span className="suggest-detail">{p}</span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        )}
         <textarea
           ref={taRef}
           aria-label={t("Message")}

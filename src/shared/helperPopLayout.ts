@@ -10,6 +10,7 @@ export type HelperPopPlacement = {
   height: number;
   corner: HelperPopCorner;
   cascadeIndex: number;
+  zIndex: number;
   mode: "wide" | "narrow";
 };
 
@@ -60,6 +61,16 @@ export const HELPER_POP_TITLE_STEP = 56;
 
 const clamp = (n: number, lo: number, hi: number): number =>
   Math.min(Math.max(n, lo), Math.max(lo, hi));
+
+function withVerticalPopPaintOrder<T extends HelperPopPlacement>(placements: T[]): T[] {
+  const order = placements.map((placement, index) => ({ placement, index }));
+  order.sort((a, b) => a.placement.y - b.placement.y || a.index - b.index);
+  const out = placements.slice();
+  order.forEach((entry, rank) => {
+    out[entry.index] = { ...entry.placement, zIndex: 5 + rank };
+  });
+  return out;
+}
 
 /** Number of panels that can share one vertical side column while every
  *  title strip remains outside the next panel. A side with too little room
@@ -155,7 +166,7 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
     mode: "wide" | "narrow",
   ) => {
     return {
-      placements,
+      placements: withVerticalPopPaintOrder(placements),
       mode,
       safe,
       reserve: helperPopReserve(placements, base.width, sitsBesideComposer),
@@ -230,6 +241,7 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
         height,
         corner,
         cascadeIndex: round,
+        zIndex: 5,
         mode: "wide",
       });
     }
@@ -267,6 +279,7 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
       height,
       corner: "tr",
       cascadeIndex: i,
+      zIndex: 5,
       mode: "narrow",
     });
   }
@@ -315,8 +328,8 @@ export function helperPopDockedLayout(input: HelperPopDockedLayoutInput): {
   const rightCount = entries.length - leftCount;
   const maxSideCount = Math.max(1, leftCount, rightCount);
   const usableHeight = Math.max(0, safe.height - 2 * HELPER_PANEL_INSET);
-  const cascadeFitHeight =
-    usableHeight - (maxSideCount - 1) * HELPER_POP_TITLE_STEP;
+  const sharedHeight =
+    (usableHeight - (maxSideCount - 1) * HELPER_PANEL_GAP) / maxSideCount;
   // Manual gathering cannot be solved by dropping a pop the user is looking
   // at. Compact these panels down to one title-strip height before letting
   // their controls disappear under the next panel; automatic pops use the
@@ -324,7 +337,7 @@ export function helperPopDockedLayout(input: HelperPopDockedLayoutInput): {
   const maxHeight = Math.max(1, usableHeight);
   const compactMinHeight = Math.min(HELPER_POP_TITLE_STEP, maxHeight);
   const height = clamp(
-    Math.min(base.height, cascadeFitHeight),
+    Math.min(base.height, sharedHeight),
     compactMinHeight,
     maxHeight,
   );
@@ -364,6 +377,7 @@ export function helperPopDockedLayout(input: HelperPopDockedLayoutInput): {
         height,
         corner: entry.corner,
         cascadeIndex: slot,
+        zIndex: 5,
         mode: wide ? "wide" : "narrow",
       };
     }
@@ -373,7 +387,7 @@ export function helperPopDockedLayout(input: HelperPopDockedLayoutInput): {
     (placement): placement is HelperPopDockedPlacement => placement !== undefined,
   );
   return {
-    placements,
+    placements: withVerticalPopPaintOrder(placements),
     mode: wide ? "wide" : "narrow",
     safe,
     reserve: helperPopReserve(placements, base.width, sitsBesideComposer),

@@ -241,6 +241,18 @@ export async function runOffHelperInteractionChecks({
     draggedRoom,
   );
 
+  const lowerHeadBox = await popped.locator(".helper-head").boundingBox();
+  if (!lowerHeadBox) throw new Error("P40-E2E-17 missing lower pop drag head");
+  await page.mouse.move(lowerHeadBox.x + lowerHeadBox.width / 2, lowerHeadBox.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(lowerHeadBox.x + lowerHeadBox.width / 2, lowerHeadBox.y + 520, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForFunction((id) => {
+    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
+      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    return panel?.getAttribute("data-corner") === "bl";
+  }, poppedId, { timeout: 5000 });
+
   const dragCollision = await page.evaluate(() => {
     const entries = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel")).map((panel, index) => {
       const rect = panel.getBoundingClientRect();
@@ -357,6 +369,120 @@ export async function runOffHelperInteractionChecks({
       parseFloat(restoredRoom.composerPaddingRight) < 100,
     restoredRoom,
   );
+
+  await page.locator(".composer textarea").fill("/");
+  await page.waitForSelector(".suggest-menu", { timeout: 5000 });
+  const suggestRoom = await page.evaluate((id) => {
+    const rectOf = (el) => el?.getBoundingClientRect();
+    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
+      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    const menu = rectOf(document.querySelector(".suggest-menu"));
+    const input = rectOf(document.querySelector(".composer textarea"));
+    const panelRect = rectOf(panel);
+    return {
+      menuLeft: menu?.left ?? -1,
+      inputLeft: input?.left ?? Number.POSITIVE_INFINITY,
+      panelRight: panelRect?.right ?? Number.POSITIVE_INFINITY,
+      overlapsPanel: !!menu && !!panelRect &&
+        menu.left < panelRect.right && panelRect.left < menu.right,
+    };
+  }, poppedId);
+  verify(
+    "P40-E2E-19 composer suggestions follow the leading panel reserve",
+    suggestRoom.menuLeft + 1 >= suggestRoom.inputLeft &&
+      suggestRoom.menuLeft >= suggestRoom.panelRight - 1 &&
+      !suggestRoom.overlapsPanel,
+    suggestRoom,
+  );
+  await page.locator(".composer textarea").fill("");
+
+  const popIds = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
+      .map((panel) => panel.querySelector(".helper-timeline")?.getAttribute("data-chat-id"))
+      .filter(Boolean),
+  );
+  const otherPopId = popIds.find((id) => id !== poppedId);
+  if (!otherPopId) throw new Error("P40-E2E-20 missing second pop");
+  await page.evaluate((id) => {
+    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
+      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    panel?.querySelector(".helper-close")?.click();
+  }, otherPopId);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".helper-pop-layer .helper-panel").length === 1,
+    { timeout: 5000 },
+  );
+  await s.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(760, 850);
+  });
+  await page.waitForFunction(() => {
+    const composer = document.querySelector(".composer");
+    if (!composer) return false;
+    const style = getComputedStyle(composer);
+    return parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) < 100;
+  }, { timeout: 5000 });
+  await page.waitForFunction(
+    () => document.querySelector(".timeline-wrap")?.classList.contains("pop-reserve-left") === true,
+    { timeout: 5000 },
+  );
+  const narrowHeadBox = await page.locator(".helper-pop-layer .helper-panel .helper-head").first().boundingBox();
+  if (!narrowHeadBox) throw new Error("P40-E2E-20 missing narrow pop drag head");
+  await page.mouse.move(narrowHeadBox.x + narrowHeadBox.width / 2, narrowHeadBox.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(
+    narrowHeadBox.x + narrowHeadBox.width / 2,
+    Math.max(24, narrowHeadBox.y - 420),
+    { steps: 12 },
+  );
+  await page.mouse.up();
+  await page.waitForFunction((id) => {
+    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
+      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    return panel?.getAttribute("data-corner") === "tl";
+  }, poppedId, { timeout: 5000 });
+  const narrowRecovery = await page.evaluate((id) => {
+    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
+      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    return { id, corner: panel?.getAttribute("data-corner") };
+  }, poppedId);
+  verify(
+    "P40-E2E-20 narrow bottom-docked pop can drag back to the top",
+    narrowRecovery.corner === "tl",
+    narrowRecovery,
+  );
+
+  const narrowLeading = await page.evaluate((id) => {
+    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
+      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    const wrap = document.querySelector(".timeline-wrap");
+    const minimap = document.querySelector(".minimap-rail");
+    const composer = document.querySelector(".composer");
+    const composerStyle = composer ? getComputedStyle(composer) : null;
+    return {
+      corner: panel?.getAttribute("data-corner"),
+      wrapClass: wrap?.className ?? "",
+      minimapDisplay: minimap ? getComputedStyle(minimap).display : "missing",
+      composerPaddingLeft: composerStyle?.paddingLeft ?? null,
+      composerPaddingRight: composerStyle?.paddingRight ?? null,
+    };
+  }, poppedId);
+  verify(
+    "P40-E2E-21 narrow leading ownership hides the minimap without a positive reserve",
+    (narrowLeading.corner === "tl" || narrowLeading.corner === "bl") &&
+      narrowLeading.wrapClass.includes("pop-reserve-left") &&
+      narrowLeading.minimapDisplay === "none" &&
+      parseFloat(narrowLeading.composerPaddingLeft) < 100 &&
+      parseFloat(narrowLeading.composerPaddingRight) < 100,
+    narrowLeading,
+  );
+
+  await s.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 950);
+  });
+  await page.waitForFunction(() => {
+    const composer = document.querySelector(".composer");
+    return composer ? parseFloat(getComputedStyle(composer).paddingLeft) > 100 : false;
+  }, { timeout: 5000 });
 
   await popped.locator(".helper-close").click();
   await page.waitForSelector(

@@ -1438,7 +1438,7 @@ ol.md-list[data-digits] > li.md-task {
 .suggest-menu {
   position: absolute;
   bottom: 100%;
-  left: 18px;
+  left: 0;
   margin-bottom: 4px;
   min-width: 280px;
   max-width: 420px;

@@ -181,7 +181,10 @@ function AutoPopPanels(props: {
   settings?: Settings | undefined;
   popHeld: ReadonlySet<string>;
   onHold: (id: string) => void;
-  onReserve: (reserve: { left: number; right: number }) => void;
+  onReserve: (
+    reserve: { left: number; right: number },
+    occupiedSides: { left: boolean; right: boolean },
+  ) => void;
 }): React.JSX.Element | null {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const [metrics, setMetrics] = useState({
@@ -344,6 +347,13 @@ function AutoPopPanels(props: {
     const sides = new Set(visiblePanels.map((p) => p.side));
     return sides.size === 1 ? visiblePanels[0]!.side : "right";
   }, [layout.fitsBothSides, visiblePanels]);
+  const occupiedSides = useMemo((): { left: boolean; right: boolean } => {
+    const sides = { left: false, right: false };
+    for (const panel of visiblePanels) {
+      sides[narrowLockSide ?? panel.side] = true;
+    }
+    return sides;
+  }, [visiblePanels, narrowLockSide]);
   // Manual docking changes the corner set after the pure automatic layout has
   // already run. Once any panel has been dropped manually, re-slot the whole
   // visible set across each occupied side. This keeps a dragged panel from
@@ -400,10 +410,11 @@ function AutoPopPanels(props: {
     [visiblePlacements, layout.panelWidth, layout.sitsBesideComposer],
   );
   useEffect(() => {
-    props.onReserve(reserve);
-  }, [props.onReserve, reserve]);
+    props.onReserve(reserve, occupiedSides);
+  }, [props.onReserve, reserve, occupiedSides]);
   useEffect(
-    () => () => props.onReserve({ left: 0, right: 0 }),
+    () => () =>
+      props.onReserve({ left: 0, right: 0 }, { left: false, right: false }),
     [props.onReserve],
   );
   return (
@@ -437,7 +448,10 @@ function AutoPopPanels(props: {
             lockSide={narrowLockSide}
             onDock={(dock) => updateManualSide(h.id, dock)}
             onUserDockCorner={(corner) => updateManualCorner(h.id, corner)}
-            onClose={() => props.onHold(h.id)}
+            onClose={() => {
+              updateManualCorner(h.id, null);
+              props.onHold(h.id);
+            }}
           />
         );
       })}
@@ -940,12 +954,31 @@ export function ChatView(props: {
   // the timeline and composer leave their side room instead of sliding
   // underneath them. The measured pop layer owns the value because the
   // reserve depends on the live pane width.
-  const [popReserve, setPopReserve] = useState({ left: 0, right: 0 });
+  const [popReserve, setPopReserve] = useState({
+    left: 0,
+    right: 0,
+    ownsLeft: false,
+    ownsRight: false,
+  });
   const updatePopReserve = useCallback(
-    (next: { left: number; right: number }) =>
-      setPopReserve((prev) =>
-        prev.left === next.left && prev.right === next.right ? prev : next,
-      ),
+    (
+      next: { left: number; right: number },
+      occupiedSides: { left: boolean; right: boolean },
+    ) =>
+      setPopReserve((prev) => {
+        const value = {
+          left: next.left,
+          right: next.right,
+          ownsLeft: occupiedSides.left,
+          ownsRight: occupiedSides.right,
+        };
+        return prev.left === value.left &&
+          prev.right === value.right &&
+          prev.ownsLeft === value.ownsLeft &&
+          prev.ownsRight === value.ownsRight
+          ? prev
+          : value;
+      }),
     [],
   );
 
@@ -1460,7 +1493,7 @@ export function ChatView(props: {
         </div>
       )}
       <div
-        className={`timeline-wrap${popReserve.left > 0 ? " pop-reserve-left" : ""}`}
+        className={`timeline-wrap${popReserve.ownsLeft ? " pop-reserve-left" : ""}`}
         style={{
           paddingLeft: popReserve.left || undefined,
           paddingRight: popReserve.right || undefined,

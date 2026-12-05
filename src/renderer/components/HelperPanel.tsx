@@ -104,7 +104,6 @@ export function HelperPanel(props: {
   useEffect(() => {
     if (userDocked) userDockCornerRef.current?.(corner);
   }, [corner, userDocked]);
-  useEffect(() => () => userDockCornerRef.current?.(null), []);
 
   const placementCorner = props.placement?.corner;
   useEffect(() => {
@@ -159,10 +158,12 @@ export function HelperPanel(props: {
   const beside = pane.w - 2 * SIDE_MARGIN - w - GAP >= MIN_COMPOSER_W;
 
   // Docked origins: beside the chat column at pane corners when wide;
-  // too narrow → the frozen "corner above the box" (top of its side).
+  // an overlay too narrow still uses the measured corner above the composer.
   const docked = (c: Corner): { x: number; y: number } => ({
     x: sideOf(c) === "left" ? SIDE_MARGIN : pane.w - SIDE_MARGIN - w,
-    y: !beside || isTop(c) ? safeTop : pane.h - safeBottom - h,
+    y: isTop(c) || (!beside && props.overlay !== true)
+      ? safeTop
+      : pane.h - safeBottom - h,
   });
   const clamped = (o: { x: number; y: number }) => ({
     x: Math.min(Math.max(o.x, INSET), Math.max(INSET, pane.w - w - INSET)),
@@ -324,7 +325,13 @@ export function HelperPanel(props: {
       className={`helper-panel float${held ? " held" : ""}`}
       role="complementary"
       aria-label={t("Helper")}
-      style={{ left: pos.x, top: pos.y, width: w, height: h }}
+      style={{
+        left: pos.x,
+        top: pos.y,
+        width: w,
+        height: h,
+        zIndex: held ? 1000 : props.placement?.zIndex,
+      }}
       data-corner={displayCorner}
       data-dock-side={dock?.side ?? ""}
     >
