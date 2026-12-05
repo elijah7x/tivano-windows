@@ -15,6 +15,7 @@ import {
   scrollFollowRepin,
   scrollReaderDelta,
   shouldPageHistory,
+  timelinePrependTargetScrollTop,
 } from "../src/shared/timelineWindow";
 
 describe("timelineWindow", () => {
@@ -103,6 +104,18 @@ describe("scroll-follow release contract", () => {
     expect(scrollFollowRepin(8.1, 20)).toBe(false);
     // Moving away from the end never re-pins.
     expect(scrollFollowRepin(8, 4)).toBe(false);
+  });
+
+  it("preserves reader movement that arrives while a prepend is pending", () => {
+    // The anchor row moves down by 600 document units when the page mounts.
+    // If the reader wheel-scrolls 120px farther down before that commit,
+    // restoration adds only the document growth to the commit-time position.
+    expect(timelinePrependTargetScrollTop(1120, 2000, 2600)).toBe(1720);
+    // Upward pre-commit movement is likewise preserved rather than undone.
+    expect(timelinePrependTargetScrollTop(960, 2000, 2600)).toBe(1560);
+    // No movement collapses to the ordinary measured prepend shift.
+    expect(timelinePrependTargetScrollTop(1000, 2000, 2600)).toBe(1600);
+    expect(timelinePrependTargetScrollTop(100, 500, 450)).toBe(50);
   });
 
   it("pages once per gesture inside the top screenful, with a hard-top exception", () => {

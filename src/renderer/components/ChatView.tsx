@@ -84,6 +84,7 @@ import {
   scrollFollowRepin,
   scrollReaderDelta,
   shouldPageHistory,
+  timelinePrependTargetScrollTop,
 } from "../../shared/timelineWindow";
 
 /** F04 content ops: per-message copy of the raw markdown source. */
@@ -495,7 +496,7 @@ export function nextHydraPanelState(
 
 type TimelineScrollAnchor =
   | { kind: "bottom"; bottom: number }
-  | { kind: "row"; id: string; top: number; bottom: number };
+  | { kind: "row"; id: string; documentTop: number; bottom: number };
 
 function captureTimelineScrollAnchor(el: HTMLDivElement): TimelineScrollAnchor {
   const bottom = el.scrollHeight - el.scrollTop;
@@ -503,7 +504,12 @@ function captureTimelineScrollAnchor(el: HTMLDivElement): TimelineScrollAnchor {
   for (const row of el.querySelectorAll<HTMLElement>("[data-mid]")) {
     const rect = row.getBoundingClientRect();
     if (rect.bottom > viewportTop + 4 && row.dataset.mid) {
-      return { kind: "row", id: row.dataset.mid, top: rect.top, bottom };
+      return {
+        kind: "row",
+        id: row.dataset.mid,
+        documentTop: rect.top - viewportTop + el.scrollTop,
+        bottom,
+      };
     }
   }
   return { kind: "bottom", bottom };
@@ -847,7 +853,9 @@ export function ChatView(props: {
       if (anchor.kind === "row") {
         const row = el.querySelector<HTMLElement>(`[data-mid="${anchor.id}"]`);
         if (row) {
-          top = el.scrollTop + (row.getBoundingClientRect().top - anchor.top);
+          const documentTop =
+            row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+          top = timelinePrependTargetScrollTop(el.scrollTop, anchor.documentTop, documentTop);
         }
       }
       setTimelineProgrammaticTop(el, top);
@@ -1704,7 +1712,7 @@ export function ChatView(props: {
       >
         {windowedHidden > 0 && (
           <button type="button" className="history-pill" onClick={pageEarlier}>
-            {t("Show %lld earlier messages").replace("%lld", String(windowedHidden))}
+            {t("Show %lld earlier messages", String(windowedHidden))}
           </button>
         )}
         {thread.messages.length === 0 && !thread.branchOrigin && (

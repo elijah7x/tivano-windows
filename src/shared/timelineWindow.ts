@@ -58,6 +58,18 @@ export function timelineFollowReset(
     : visible;
 }
 
+/** Scroll target after a prepend, measured as document growth rather than
+ * a stale viewport offset. `currentScrollTop` is read at commit time, so
+ * wheel/touch movement that arrived while the prepend was pending remains
+ * instead of being undone by the restoration. */
+export function timelinePrependTargetScrollTop(
+  currentScrollTop: number,
+  beforeDocumentTop: number,
+  afterDocumentTop: number,
+): number {
+  return Math.max(0, currentScrollTop + afterDocumentTop - beforeDocumentTop);
+}
+
 /** Reader movement inside one scroll event: raw scrollTop movement minus
  * the displacement the timeline itself applied programmatically. Bottom
  * appends do not move scrollTop on their own, so this stays meaningful
