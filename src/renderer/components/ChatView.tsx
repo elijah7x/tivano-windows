@@ -283,22 +283,47 @@ function AutoPopPanels(props: {
     [metrics, runningHeads.length, props.settings?.helperPanelSize],
   );
   // The layout keeps every running head's slot stable while one pop is
-  // held closed, but only visible panels take room from the column.
-  const visiblePlacements = useMemo(() => {
-    const out: HelperPopPlacement[] = [];
+  // held closed, but only visible panels take room from the column. Once
+  // a drag overrides a side, that real side — not the automatic slot —
+  // owns the reservation.
+  const visiblePanels = useMemo(() => {
+    const out: Array<{
+      placement: HelperPopPlacement;
+      side: "left" | "right";
+    }> = [];
     runningHeads.slice(1).forEach((h, i) => {
       const placement = layout.placements[i];
       if (!props.popHeld.has(h.id) && placement) {
-        const manualSide = manualSides[h.id];
-        out.push(
-          manualSide
-            ? { ...placement, corner: manualSide === "left" ? "tl" : "tr" }
-            : placement,
-        );
+        const automaticSide =
+          placement.corner === "tl" || placement.corner === "bl" ? "left" : "right";
+        out.push({
+          placement,
+          side: manualSides[h.id] ?? automaticSide,
+        });
       }
     });
     return out;
   }, [runningHeads, props.popHeld, layout.placements, manualSides]);
+  // Narrow panes cannot afford panels on both sides. A lone dragged pop
+  // may keep the side the user chose, but once several pops would split
+  // across the chat they collapse back onto the automatic trailing-side
+  // column instead of reserving two gutters and crushing the composer.
+  const narrowLockSide = useMemo((): "left" | "right" | undefined => {
+    if (layout.fitsBothSides || visiblePanels.length <= 1) return undefined;
+    const sides = new Set(visiblePanels.map((p) => p.side));
+    return sides.size === 1 ? visiblePanels[0]!.side : "right";
+  }, [layout.fitsBothSides, visiblePanels]);
+  const visiblePlacements = useMemo(
+    () =>
+      visiblePanels.map(({ placement, side }): HelperPopPlacement => {
+        const effectiveSide = narrowLockSide ?? side;
+        return {
+          ...placement,
+          corner: effectiveSide === "left" ? "tl" : "tr",
+        };
+      }),
+    [visiblePanels, narrowLockSide],
+  );
   const reserve = useMemo(
     () =>
       helperPopReserve(
@@ -338,13 +363,7 @@ function AutoPopPanels(props: {
             chromeTop={metrics.chromeTop}
             composerBottom={metrics.composerBottom}
             overlay
-            lockSide={
-              layout.fitsBothSides
-                ? undefined
-                : placement && (placement.corner === "tl" || placement.corner === "bl")
-                  ? "left"
-                  : "right"
-            }
+            lockSide={narrowLockSide}
             onDock={(dock) => updateManualSide(h.id, dock)}
             onClose={() => props.onHold(h.id)}
           />

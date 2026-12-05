@@ -97,6 +97,13 @@ export function HelperPanel(props: {
     if (!userDocked && placementCorner) setCorner(placementCorner);
   }, [placementCorner, userDocked]);
 
+  useEffect(() => {
+    if (!props.lockSide || sideOf(corner) === props.lockSide) return;
+    setCorner(
+      `${isTop(corner) ? "t" : "b"}${props.lockSide === "left" ? "l" : "r"}` as Corner,
+    );
+  }, [props.lockSide, corner]);
+
   const busy =
     thread.turn?.status === "running" ||
     thread.turn?.status === "waiting-approval";
@@ -125,18 +132,19 @@ export function HelperPanel(props: {
   }, []);
 
   const fitted = helperPanelSizeForPane(pane.w, pane.h, props.size);
+  const safeTop = props.overlay === true ? (props.chromeTop ?? 0) + INSET : INSET;
+  const safeBottom = props.overlay === true ? (props.composerBottom ?? 0) + INSET : INSET;
+  const maxLiveHeight = Math.max(MIN_H, pane.h - safeTop - safeBottom);
   const w = sizeDrag
     ? Math.min(Math.max(sizeDrag.w, MIN_W), Math.max(MIN_W, pane.w - 2 * SIDE_MARGIN))
     : (props.placement?.width ?? fitted.width);
   const h = sizeDrag
-    ? Math.min(Math.max(sizeDrag.h, MIN_H), Math.max(MIN_H, pane.h - 2 * INSET))
+    ? Math.min(Math.max(sizeDrag.h, MIN_H), maxLiveHeight)
     : (props.placement?.height ?? fitted.height);
   const beside = pane.w - 2 * SIDE_MARGIN - w - GAP >= MIN_COMPOSER_W;
 
   // Docked origins: beside the chat column at pane corners when wide;
   // too narrow → the frozen "corner above the box" (top of its side).
-  const safeTop = props.overlay === true ? (props.chromeTop ?? 0) + INSET : INSET;
-  const safeBottom = props.overlay === true ? (props.composerBottom ?? 0) + INSET : INSET;
   const docked = (c: Corner): { x: number; y: number } => ({
     x: sideOf(c) === "left" ? SIDE_MARGIN : pane.w - SIDE_MARGIN - w,
     y: !beside || isTop(c) ? safeTop : pane.h - safeBottom - h,
@@ -167,7 +175,7 @@ export function HelperPanel(props: {
   // placement, but once one is dragged it reports the corner side the
   // user actually chose so the reservation can move with it.
   const dock: { side: "left" | "right"; px: number } | null =
-    !held && beside && (props.overlay !== true || userDocked)
+    beside && (props.overlay === true ? userDocked : !held)
       ? { side: sideOf(corner), px: w + GAP + (props.overlay === true ? SIDE_MARGIN : 0) }
       : null;
   useEffect(() => {
@@ -229,7 +237,7 @@ export function HelperPanel(props: {
     const up = (ev: PointerEvent) => {
       const fitted = {
         width: Math.round(Math.min(Math.max(sw + ev.clientX - sx, MIN_W), Math.max(MIN_W, pane.w - 2 * SIDE_MARGIN))),
-        height: Math.round(Math.min(Math.max(sh + ev.clientY - sy, MIN_H), Math.max(MIN_H, pane.h - 2 * INSET))),
+        height: Math.round(Math.min(Math.max(sh + ev.clientY - sy, MIN_H), maxLiveHeight)),
       };
       setSizeDrag(null);
       tryCall("settings:set", { helperPanelSize: fitted });

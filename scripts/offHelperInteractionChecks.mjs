@@ -137,7 +137,7 @@ export async function runOffHelperInteractionChecks({
   );
 
   await page.evaluate(() =>
-    window.tivano.invoke("settings:set", { hydraAutoOpensPanels: true, hydraMaxHeads: 2 }),
+    window.tivano.invoke("settings:set", { hydraAutoOpensPanels: true, hydraMaxHeads: 3 }),
   );
   const leadPop = await newThread(page);
   for (const text of ["outline warm-up one", "outline warm-up two"]) {
@@ -197,6 +197,10 @@ export async function runOffHelperInteractionChecks({
     const chat = document.querySelector(".chat");
     return chat ? chat.clientWidth > 1224 : false;
   }, { timeout: 5000 });
+  await page.waitForFunction(
+    () => document.querySelectorAll(".helper-pop-layer .helper-panel").length >= 2,
+    { timeout: 10000 },
+  );
   const headBox = await popped.locator(".helper-head").boundingBox();
   if (!headBox) throw new Error("P40-E2E-15 missing pop drag head");
   await page.mouse.move(headBox.x + headBox.width / 2, headBox.y + 12);
@@ -235,6 +239,46 @@ export async function runOffHelperInteractionChecks({
       draggedRoom.wrapClass.includes("pop-reserve-left") &&
       draggedRoom.minimapDisplay === "none",
     draggedRoom,
+  );
+
+  await s.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 950);
+  });
+  await page.waitForFunction(() => {
+    const panels = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"));
+    const composer = document.querySelector(".composer");
+    if (panels.length < 2 || !composer) return false;
+    const style = getComputedStyle(composer);
+    return panels.every((panel) => {
+      const corner = panel.getAttribute("data-corner");
+      return corner === "tr" || corner === "br";
+    }) && parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) > 100;
+  }, { timeout: 8000 });
+  const narrowRoom = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const timeline = rect(".timeline");
+    const composer = document.querySelector(".composer");
+    const composerStyle = composer ? getComputedStyle(composer) : null;
+    const wrap = document.querySelector(".timeline-wrap");
+    return {
+      corners: Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel")).map(
+        (panel) => panel.getAttribute("data-corner"),
+      ),
+      timelineWidth: timeline?.width ?? 0,
+      composerPaddingLeft: composerStyle?.paddingLeft ?? null,
+      composerPaddingRight: composerStyle?.paddingRight ?? null,
+      wrapClass: wrap?.className ?? "",
+    };
+  });
+  verify(
+    "P40-E2E-16 narrowing collapses split pop reserves onto one usable side",
+    narrowRoom.corners.length >= 2 &&
+      narrowRoom.corners.every((corner) => corner === "tr" || corner === "br") &&
+      parseFloat(narrowRoom.composerPaddingRight) > 100 &&
+      parseFloat(narrowRoom.composerPaddingLeft) < 100 &&
+      !narrowRoom.wrapClass.includes("pop-reserve-left") &&
+      narrowRoom.timelineWidth >= 360,
+    narrowRoom,
   );
 
   await popped.locator(".helper-close").evaluate((el) => el.click());
