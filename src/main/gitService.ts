@@ -145,6 +145,10 @@ interface Op {
   /** Grant directory bound at the first successful gate; a later rebind
    *  to a different directory cancels the op. */
   grantDir: string;
+  /** True only for operations whose argv uses absolute paths and no cwd
+   *  grant (`git diff --no-index` on backup pairs). They keep the same
+   *  dispose/cancel/deadline gate but do not require a project grant. */
+  noCwdGrant: boolean;
   cancelled: boolean;
   deadline: number;
   children: Set<GitRunHandle>;
@@ -271,12 +275,13 @@ export class GitService {
 
   // ---- operation tracking ---------------------------------------------------
 
-  private newOp(projectId: string, deadlineMs = OP_DEADLINE_MS): Op {
+  private newOp(projectId: string, deadlineMs = OP_DEADLINE_MS, noCwdGrant = false): Op {
     let settle!: () => void;
     const settled = new Promise<void>((r) => (settle = r));
     const op: Op = {
       projectId,
       grantDir: "",
+      noCwdGrant,
       cancelled: false,
       deadline: Date.now() + deadlineMs,
       children: new Set(),
@@ -298,6 +303,15 @@ export class GitService {
     if (!this.mutable)
       throw new EngineError("read-only: close failed or teardown is running");
     if (Date.now() > op.deadline) throw new EngineError("deadline exceeded");
+    if (op.noCwdGrant) {
+      // A backup diff is a cwd-less operation on two absolute file paths.
+      // When it is associated with a project, project deletion still
+      // cancels it; when the in-place head is projectless there is no
+      // grant to verify and none is needed by the spawned argv.
+      if (op.projectId !== "" && !this.deps.projects().some((p) => p.id === op.projectId))
+        throw new EngineError("operation cancelled"); // project gone
+      return { projectId: op.projectId, directory: "" };
+    }
     if (!this.deps.projects().some((p) => p.id === op.projectId))
       throw new EngineError("operation cancelled"); // project gone
     const verified = this.grantFor(op.projectId);
@@ -1523,6 +1537,56 @@ export class GitService {
         patch += d.stdout;
       }
       return { kind: "ok", diff: patch };
+    } catch (e) {
+      return fail(reason(e));
+    } finally {
+      if (acquired) this.release();
+      op.settle();
+    }
+  }
+
+  /** P2-05 (frozen `hydraBackupReport`'s diff step, bounded): one file
+   *  pair's `git diff --no-index` — the port's stand-in for
+   *  `/usr/bin/diff -ruN`, with the same exit contract (0 same,
+   *  1 differs, >1 error). Both paths are absolute and may live outside
+   *  any repository, so no cwd grant applies; the op still passes the
+   *  same dispose/cancel/deadline gate and semaphore. */
+  async hydraBackupDiff(
+    projectId: string | undefined,
+    before: string,
+    after: string,
+  ): Promise<
+    | { kind: "ok"; output: string; hitCap: boolean }
+    | { kind: "unavailable"; reason: string }
+  > {
+    const fail = (r: string) => ({ kind: "unavailable" as const, reason: r });
+    if (this.unavailableReason) return fail(this.unavailableReason);
+    const op = this.newOp(projectId ?? "", OP_DEADLINE_MS, true);
+    let acquired = false;
+    try {
+      await this.acquire(op);
+      acquired = true;
+      const r = await this.awaitOp(
+        op,
+        this.runOp(op, ["diff", "--no-index", "--no-ext-diff", "--", before, after], {
+          maxBytes: 80_000,
+        }),
+      );
+      // A capped >80 KB diff kills the process mid-stream (code null);
+      // the captured stdout is still a valid truncated diff — honor it.
+      if (r.overflowed && !r.timedOut && !r.cancelled && !r.spawnError)
+        return { kind: "ok", output: r.stdout, hitCap: true };
+      if (r.code === 0 || r.code === 1)
+        return {
+          kind: "ok",
+          output: r.stdout,
+          hitCap: r.overflowed === true || r.stdout.length >= 80_000,
+        };
+      return fail(
+        r.timedOut
+          ? "the diff timed out"
+          : r.stderr.trim() || r.spawnError || r.executorFailed || `diff exited ${r.code}`,
+      );
     } catch (e) {
       return fail(reason(e));
     } finally {
