@@ -8504,7 +8504,10 @@ export class Engine {
     const status = info.status === "running" ? "stopped" : info.status;
     const notes =
       status === "completed"
-        ? (info.reportNotes ?? parseHydraReportNotes(info.summary ?? ""))
+        ? (info.reportNotes ??
+          (info.backupPath === undefined
+            ? parseHydraReportNotes(info.summary ?? "")
+            : undefined))
         : undefined;
     // Frozen names where a routed head worked in its report — the
     // in-place footer's "worked in place in <dir>" already carries it;
