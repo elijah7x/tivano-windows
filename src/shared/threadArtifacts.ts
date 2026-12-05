@@ -245,7 +245,13 @@ export function collectArtifactCandidates(input: {
       for (const c of extractArtifactPaths(m.content)) push(c, m.turnId);
     } else if (m.role === "system" && m.kind === "tool" && m.tool?.kind === "edit") {
       if (m.tool.title) push(m.tool.title, m.turnId);
-      const edits = m.tool.paths ?? (m.tool.detail ? editDetailPaths(m.tool.detail) : []);
+      const structured = m.tool.paths?.filter((p) => p.trim() !== "");
+      const edits =
+        structured !== undefined && structured.length > 0
+          ? structured
+          : m.tool.detail
+            ? editDetailPaths(m.tool.detail)
+            : [];
       for (let j = edits.length - 1; j >= 0; j--) push(edits[j]!, m.turnId);
     }
     touched(m.turnId);
@@ -289,7 +295,7 @@ function resolveCandidate(raw: string, opts: ResolveOptions): string | null {
 
 function inside(p: PathApi, root: string, path: string): string | null {
   const rel = p.relative(root, path);
-  if (!rel || rel.startsWith("..") || p.isAbsolute(rel)) return null;
+  if (!rel || rel === ".." || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel)) return null;
   return rel;
 }
 
@@ -299,7 +305,8 @@ export function resolveArtifacts(
   opts: ResolveOptions,
 ): ResolvedArtifact[] {
   const p = opts.pathApi;
-  const fold = (s: string) => (p === p.win32 ? s.toLowerCase() : s);
+  const win32 = p.sep === "\\";
+  const fold = (s: string) => (win32 ? s.toLowerCase() : s);
   const limit = opts.limit ?? ARTIFACT_LIMIT;
   let stats = opts.statLimit ?? ARTIFACT_STAT_LIMIT;
   const root = opts.workingDirectory ? p.resolve(opts.workingDirectory) : null;
@@ -322,10 +329,11 @@ export function resolveArtifacts(
       /* not percent-encoded */
     }
     for (const v of variants) {
+      if (stats <= 0) break;
       const path = resolveCandidate(v, opts);
       if (!path) continue;
-      const segments = path.split(/[\\/]/);
-      if (EXCLUDED_SEGMENTS.some((s) => segments.includes(s))) continue;
+      const segments = path.split(/[\\/]/).map((s) => (win32 ? s.toLowerCase() : s));
+      if (EXCLUDED_SEGMENTS.some((s) => segments.includes(win32 ? s.toLowerCase() : s))) continue;
       const key = fold(path);
       if (excluded.has(key)) break;
       if (seen.has(key)) break;

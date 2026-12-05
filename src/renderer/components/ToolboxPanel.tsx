@@ -66,6 +66,7 @@ export function ToolboxOutputs(props: {
   revealLabel: string;
   actionError?: string | undefined;
   onFilter(kind: ArtifactKind | null): void;
+  readOnly?: boolean | undefined;
   onOpen(item: ThreadArtifactItem): void;
   onReveal(item: ThreadArtifactItem): void;
   onReference(item: ThreadArtifactItem): void;
@@ -122,7 +123,7 @@ export function ToolboxOutputs(props: {
                   <span className="toolbox-sub">{artifactSubtitle(t, item)}</span>
                 </span>
               </button>
-              {item.mentionPath !== undefined && (
+              {item.mentionPath !== undefined && props.readOnly !== true && (
                 <button
                   type="button"
                   className="head-action toolbox-action"
@@ -285,7 +286,6 @@ export function ToolboxPanel(props: {
         aria-expanded={open}
         aria-label={t("Toolbox")}
         title={t("Toolbox")}
-        disabled={props.readOnly === true}
         onClick={() => {
           setActionError(undefined);
           onPlacement({ type: "toggleToolbox" });
@@ -318,6 +318,7 @@ export function ToolboxPanel(props: {
               filter={filter}
               revealLabel={revealLabel}
               actionError={actionError}
+              readOnly={props.readOnly === true}
               onFilter={setFilter}
               onOpen={(item) => act("artifacts:open", item)}
               onReveal={(item) => act("artifacts:reveal", item)}

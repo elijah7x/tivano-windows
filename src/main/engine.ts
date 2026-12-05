@@ -5299,7 +5299,8 @@ export class Engine {
 
   /** P1-41 Toolbox outputs: one OWNED thread's timeline (read-only). */
   threadMessages(threadId: string): readonly Message[] {
-    return this.mustThread(threadId).messages;
+    this.mustThread(threadId);
+    return this.readThreadMessages(threadId);
   }
 
   /** P1-41 Toolbox outputs: main-side library copy paths of the thread's
@@ -5307,10 +5308,10 @@ export class Engine {
    *  assistant quotes these paths because the prompt carries them, but an
    *  input the user attached is never an output the chat produced. */
   threadAttachmentPaths(threadId: string): string[] {
-    const thread = this.mustThread(threadId);
+    this.mustThread(threadId);
     const root = join(this.dataRoot, "attachments");
     const out: string[] = [];
-    for (const m of thread.messages) {
+    for (const m of this.readThreadMessages(threadId)) {
       if (m.role !== "user") continue;
       for (const a of m.attachments ?? []) {
         if (!a.id || a.id === "." || a.id === ".." || /[\\/]/.test(a.id)) continue;
