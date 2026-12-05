@@ -328,6 +328,36 @@ export async function runOffHelperInteractionChecks({
     narrowRoom,
   );
 
+  await s.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 950);
+  });
+  await page.waitForFunction(() => {
+    const composer = document.querySelector(".composer");
+    if (!composer) return false;
+    const style = getComputedStyle(composer);
+    return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
+  }, { timeout: 8000 });
+  const restoredRoom = await page.evaluate((id) => {
+    const panelEl = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
+      .find((panel) => panel.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    const composer = document.querySelector(".composer");
+    const composerStyle = composer ? getComputedStyle(composer) : null;
+    return {
+      found: !!panelEl,
+      corner: panelEl?.getAttribute("data-corner"),
+      composerPaddingLeft: composerStyle?.paddingLeft ?? null,
+      composerPaddingRight: composerStyle?.paddingRight ?? null,
+    };
+  }, poppedId);
+  verify(
+    "P40-E2E-18 widening restores a dragged pop's chosen side",
+    restoredRoom.found &&
+      (restoredRoom.corner === "tl" || restoredRoom.corner === "bl") &&
+      parseFloat(restoredRoom.composerPaddingLeft) > 100 &&
+      parseFloat(restoredRoom.composerPaddingRight) < 100,
+    restoredRoom,
+  );
+
   await popped.locator(".helper-close").click();
   await page.waitForSelector(
     `.helper-pop-layer .helper-panel .helper-timeline[data-chat-id="${poppedId}"]`,

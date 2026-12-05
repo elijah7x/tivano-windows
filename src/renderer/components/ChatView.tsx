@@ -319,15 +319,22 @@ function AutoPopPanels(props: {
       if (!props.popHeld.has(h.id) && placement) {
         const automaticSide =
           placement.corner === "tl" || placement.corner === "bl" ? "left" : "right";
+        const manualCorner = manualCorners[h.id];
+        const manualCornerSide =
+          manualCorner === "tl" || manualCorner === "bl"
+            ? "left"
+            : manualCorner
+              ? "right"
+              : undefined;
         out.push({
           id: h.id,
           placement,
-          side: manualSides[h.id] ?? automaticSide,
+          side: manualCornerSide ?? manualSides[h.id] ?? automaticSide,
         });
       }
     });
     return out;
-  }, [runningHeads, props.popHeld, layout.placements, manualSides]);
+  }, [runningHeads, props.popHeld, layout.placements, manualSides, manualCorners]);
   // Narrow panes cannot afford panels on both sides. A lone dragged pop
   // may keep the side the user chose, but once several pops would split
   // across the chat they collapse back onto the automatic trailing-side
@@ -408,6 +415,10 @@ function AutoPopPanels(props: {
       {runningHeads.slice(1).map((h, i) => {
         if (props.popHeld.has(h.id)) return null;
         const automaticPlacement = layout.placements[i];
+        // Vertical space is a finite automatic-pop budget. Heads beyond the
+        // reachable slot capacity stay available in the team panel instead of
+        // stacking over another pop's controls.
+        if (metrics.width > 0 && !automaticPlacement) return null;
         const placement = coordinatedById.get(h.id) ?? automaticPlacement;
         return (
           <HelperPanel

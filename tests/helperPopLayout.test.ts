@@ -223,4 +223,82 @@ describe("helperPopLayout automatic independent panels", () => {
       }
     }
   });
+
+  it("caps a maximum team to reachable wide slots in a short supported window", () => {
+    const paneWidth = 1300;
+    const paneHeight = 560;
+    const out = layout(paneWidth, paneHeight, 8);
+    expect(out.mode).toBe("wide");
+    expect(out.placements.length).toBeLessThan(7);
+    expect(out.placements.length).toBeGreaterThan(0);
+    for (const p of out.placements) expectInsideSafeArea(p, paneWidth, paneHeight);
+    for (const side of ["l", "r"] as const) {
+      const sequence = out.placements
+        .filter((p) => p.corner.includes(side))
+        .sort((a, b) => a.y - b.y);
+      for (let i = 1; i < sequence.length; i += 1) {
+        expect(sequence[i]!.y - sequence[i - 1]!.y).toBeGreaterThanOrEqual(
+          HELPER_POP_TITLE_STEP,
+        );
+      }
+    }
+  });
+
+  it("caps a narrow cascade to reachable slots in a short supported window", () => {
+    const paneWidth = 700;
+    const paneHeight = 560;
+    const out = layout(paneWidth, paneHeight, 8);
+    expect(out.mode).toBe("narrow");
+    expect(out.placements.length).toBeLessThan(7);
+    expect(out.placements.length).toBeGreaterThan(0);
+    for (const p of out.placements) expectInsideSafeArea(p, paneWidth, paneHeight);
+    for (let i = 1; i < out.placements.length; i += 1) {
+      expect(out.placements[i]!.y - out.placements[i - 1]!.y).toBeGreaterThanOrEqual(
+        HELPER_POP_TITLE_STEP,
+      );
+    }
+  });
+
+  it("accounts for taller wide panels when capping an oversized team", () => {
+    const paneWidth = 1300;
+    const paneHeight = 688;
+    const out = layout(paneWidth, paneHeight, 13);
+    expect(out.mode).toBe("wide");
+    expect(out.placements.length).toBeLessThan(12);
+    for (const p of out.placements) expectInsideSafeArea(p, paneWidth, paneHeight);
+    for (const side of ["l", "r"] as const) {
+      const sequence = out.placements
+        .filter((p) => p.corner.includes(side))
+        .sort((a, b) => a.y - b.y);
+      for (let i = 1; i < sequence.length; i += 1) {
+        expect(sequence[i]!.y - sequence[i - 1]!.y).toBeGreaterThanOrEqual(
+          HELPER_POP_TITLE_STEP,
+        );
+      }
+    }
+  });
+
+  it("compacts manually gathered panels before hiding their title strips", () => {
+    const paneWidth = 1300;
+    const paneHeight = 560;
+    const out = helperPopDockedLayout({
+      paneWidth,
+      paneHeight,
+      chromeTop: CHROME_TOP,
+      composerBottom: COMPOSER_BOTTOM,
+      panels: Array.from({ length: 6 }, (_, index) => ({
+        id: `h${index}`,
+        corner: "tr" as const,
+      })),
+    });
+    expect(out.mode).toBe("wide");
+    expect(out.placements).toHaveLength(6);
+    const sequence = [...out.placements].sort((a, b) => a.y - b.y);
+    for (const p of sequence) expectInsideSafeArea(p, paneWidth, paneHeight);
+    for (let i = 1; i < sequence.length; i += 1) {
+      expect(sequence[i]!.y - sequence[i - 1]!.y).toBeGreaterThanOrEqual(
+        HELPER_POP_TITLE_STEP,
+      );
+    }
+  });
 });

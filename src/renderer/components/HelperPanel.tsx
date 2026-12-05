@@ -111,12 +111,13 @@ export function HelperPanel(props: {
     if (!userDocked && placementCorner) setCorner(placementCorner);
   }, [placementCorner, userDocked]);
 
-  useEffect(() => {
-    if (!props.lockSide || sideOf(corner) === props.lockSide) return;
-    setCorner(
-      `${isTop(corner) ? "t" : "b"}${props.lockSide === "left" ? "l" : "r"}` as Corner,
-    );
-  }, [props.lockSide, corner]);
+  // A narrow one-sided lock is display-only. Keep `corner` as the user's
+  // chosen dock so widening the pane can restore that choice instead of
+  // mistaking the temporary locked corner for a new manual drag.
+  const displayCorner: Corner =
+    props.lockSide && sideOf(corner) !== props.lockSide
+      ? (`${isTop(corner) ? "t" : "b"}${props.lockSide === "left" ? "l" : "r"}` as Corner)
+      : corner;
 
   const busy =
     thread.turn?.status === "running" ||
@@ -176,10 +177,10 @@ export function HelperPanel(props: {
     const bots = docked("bl").y;
     const my = (tops + bots + h) / 2;
     const freeSide =
-      cx - mx < -SLACK ? "left" : cx - mx >= SLACK ? "right" : sideOf(corner);
+      cx - mx < -SLACK ? "left" : cx - mx >= SLACK ? "right" : sideOf(displayCorner);
     const side = props.lockSide ?? freeSide;
     const top =
-      cy - my < -SLACK ? true : cy - my >= SLACK ? false : isTop(corner);
+      cy - my < -SLACK ? true : cy - my >= SLACK ? false : isTop(displayCorner);
     return ((top ? "t" : "b") + (side === "left" ? "l" : "r")) as Corner;
   };
 
@@ -190,7 +191,7 @@ export function HelperPanel(props: {
   // user actually chose so the reservation can move with it.
   const dock: { side: "left" | "right"; px: number } | null =
     beside && (props.overlay === true ? userDocked : !held)
-      ? { side: sideOf(corner), px: w + GAP + (props.overlay === true ? SIDE_MARGIN : 0) }
+      ? { side: sideOf(displayCorner), px: w + GAP + (props.overlay === true ? SIDE_MARGIN : 0) }
       : null;
   useEffect(() => {
     props.onDock(dock);
@@ -202,15 +203,15 @@ export function HelperPanel(props: {
   // The non-overlay fallback still cascades repeated corners, using the title
   // strip height so a lower panel never covers the previous panel's controls.
   const cascade = (props.cascadeIndex ?? 0) * HELPER_POP_TITLE_STEP;
-  const cascadeX = props.overlay === true ? 0 : sideOf(corner) === "right" ? -cascade : cascade;
+  const cascadeX = props.overlay === true ? 0 : sideOf(displayCorner) === "right" ? -cascade : cascade;
   const auto = props.overlay === true ? props.placement : undefined;
   const pos = held
     ? clamped(held)
     : auto
       ? clamped({ x: auto.x, y: auto.y })
       : clamped({
-          x: docked(corner).x + cascadeX,
-          y: docked(corner).y + (isTop(corner) ? cascade : -cascade),
+          x: docked(displayCorner).x + cascadeX,
+          y: docked(displayCorner).y + (isTop(displayCorner) ? cascade : -cascade),
         });
 
   const dragStart = (e: React.PointerEvent) => {
@@ -324,7 +325,7 @@ export function HelperPanel(props: {
       role="complementary"
       aria-label={t("Helper")}
       style={{ left: pos.x, top: pos.y, width: w, height: h }}
-      data-corner={corner}
+      data-corner={displayCorner}
       data-dock-side={dock?.side ?? ""}
     >
       <div

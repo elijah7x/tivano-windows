@@ -61,6 +61,17 @@ export const HELPER_POP_TITLE_STEP = 56;
 const clamp = (n: number, lo: number, hi: number): number =>
   Math.min(Math.max(n, lo), Math.max(lo, hi));
 
+/** Number of panels that can share one vertical side column while every
+ *  title strip remains outside the next panel. A side with too little room
+ *  for even one minimum-height panel has no automatic pop slots. */
+const verticalPopSlots = (usableHeight: number): number => {
+  if (usableHeight < HELPER_PANEL_MIN_HEIGHT) return 0;
+  return Math.max(
+    1,
+    Math.floor((usableHeight - HELPER_PANEL_MIN_HEIGHT) / HELPER_POP_TITLE_STEP) + 1,
+  );
+};
+
 /** The one panel-sizing rule shared by the floating helper and the
  *  automatic-pop layout (frozen SubagentPanelLayout.panelSize). */
 export function helperPanelSizeForPane(
@@ -159,16 +170,36 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
   }
 
   if (wide) {
-    const rows = Math.max(1, Math.ceil(Math.min(popCount, 4) / 2));
-    const sharedHeight =
-      (safe.height - 2 * HELPER_PANEL_INSET - (rows - 1) * HELPER_PANEL_GAP) / rows;
-    const height = Math.max(
-      HELPER_PANEL_MIN_HEIGHT,
-      Math.min(base.height, sharedHeight),
-    );
+    const usableHeight = Math.max(0, safe.height - 2 * HELPER_PANEL_INSET);
+    const heightFor = (count: number): number => {
+      const rows = Math.max(1, Math.ceil(Math.min(count, 4) / 2));
+      const sharedHeight = (usableHeight - (rows - 1) * HELPER_PANEL_GAP) / rows;
+      return Math.max(
+        HELPER_PANEL_MIN_HEIGHT,
+        Math.min(base.height, sharedHeight),
+      );
+    };
+    // Capacity is exact rather than a fixed maximum: taller panels leave less
+    // cascade travel, so count down until the widest side's top-to-top spacing
+    // keeps every title strip outside the next panel.
+    let visiblePopCount = 0;
+    let height = HELPER_PANEL_MIN_HEIGHT;
+    if (usableHeight >= HELPER_PANEL_MIN_HEIGHT) {
+      for (let candidate = popCount; candidate >= 1; candidate -= 1) {
+        const candidateHeight = heightFor(candidate);
+        const sideCount = Math.ceil(candidate / 2);
+        const travel = usableHeight - candidateHeight;
+        const titleStep = sideCount > 1 ? travel / (sideCount - 1) : Number.POSITIVE_INFINITY;
+        if (titleStep >= HELPER_POP_TITLE_STEP) {
+          visiblePopCount = candidate;
+          height = candidateHeight;
+          break;
+        }
+      }
+    }
     const corners: HelperPopCorner[] = ["tr", "tl", "br", "bl"];
-    const rightCount = Math.ceil(popCount / 2);
-    const leftCount = Math.floor(popCount / 2);
+    const rightCount = Math.ceil(visiblePopCount / 2);
+    const leftCount = Math.floor(visiblePopCount / 2);
     const cascadeTop = HELPER_PANEL_INSET;
     const cascadeBottom = Math.max(
       cascadeTop,
@@ -178,7 +209,7 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
       if (sideCount <= 1) return cascadeTop;
       return cascadeTop + ((cascadeBottom - cascadeTop) / (sideCount - 1)) * sideIndex;
     };
-    for (let i = 0; i < popCount; i += 1) {
+    for (let i = 0; i < visiblePopCount; i += 1) {
       const corner = corners[i % corners.length]!;
       const round = Math.floor(i / corners.length);
       const left = corner === "tl" || corner === "bl";
@@ -206,8 +237,9 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
   }
 
   const usableHeight = Math.max(0, safe.height - 2 * HELPER_PANEL_INSET);
+  const visiblePopCount = Math.min(popCount, verticalPopSlots(usableHeight));
   const cascadeFitHeight =
-    usableHeight - (popCount - 1) * HELPER_POP_TITLE_STEP;
+    usableHeight - (visiblePopCount - 1) * HELPER_POP_TITLE_STEP;
   const maxHeight = Math.max(HELPER_PANEL_MIN_HEIGHT, usableHeight);
   const height = clamp(
     Math.min(base.height, cascadeFitHeight),
@@ -215,7 +247,8 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
     maxHeight,
   );
   const spareY = Math.max(0, usableHeight - height);
-  const stepY = popCount > 1 ? Math.min(HELPER_POP_TITLE_STEP, spareY / (popCount - 1)) : 0;
+  const stepY =
+    visiblePopCount > 1 ? Math.min(HELPER_POP_TITLE_STEP, spareY / (visiblePopCount - 1)) : 0;
   const xMax = safe.width - HELPER_PANEL_SIDE_MARGIN - base.width;
   const xMin = HELPER_PANEL_SIDE_MARGIN;
   const spareX = Math.max(0, xMax - xMin);
@@ -223,8 +256,10 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
   // reserved column. Only an overlaying too-narrow pane uses horizontal
   // separation as a last resort for reachability.
   const stepX =
-    sitsBesideComposer || popCount <= 1 ? 0 : Math.min(28, spareX / (popCount - 1));
-  for (let i = 0; i < popCount; i += 1) {
+    sitsBesideComposer || visiblePopCount <= 1
+      ? 0
+      : Math.min(28, spareX / (visiblePopCount - 1));
+  for (let i = 0; i < visiblePopCount; i += 1) {
     placements.push({
       x: safe.x + clamp(xMax - stepX * i, xMin, xMax),
       y: safe.y + clamp(HELPER_PANEL_INSET + stepY * i, HELPER_PANEL_INSET, safe.height - height - HELPER_PANEL_INSET),
@@ -282,10 +317,15 @@ export function helperPopDockedLayout(input: HelperPopDockedLayoutInput): {
   const usableHeight = Math.max(0, safe.height - 2 * HELPER_PANEL_INSET);
   const cascadeFitHeight =
     usableHeight - (maxSideCount - 1) * HELPER_POP_TITLE_STEP;
-  const maxHeight = Math.max(HELPER_PANEL_MIN_HEIGHT, usableHeight);
+  // Manual gathering cannot be solved by dropping a pop the user is looking
+  // at. Compact these panels down to one title-strip height before letting
+  // their controls disappear under the next panel; automatic pops use the
+  // slotted capacity above instead of becoming this small by themselves.
+  const maxHeight = Math.max(1, usableHeight);
+  const compactMinHeight = Math.min(HELPER_POP_TITLE_STEP, maxHeight);
   const height = clamp(
     Math.min(base.height, cascadeFitHeight),
-    Math.min(HELPER_PANEL_MIN_HEIGHT, maxHeight),
+    compactMinHeight,
     maxHeight,
   );
   const minY = safe.y + HELPER_PANEL_INSET;
