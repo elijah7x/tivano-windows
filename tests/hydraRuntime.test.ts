@@ -1848,11 +1848,24 @@ describe("P2-76 model-assignment waits as attention", () => {
     const lead = engine.createThread(null, "queued-follow-up");
     engine.setSubagentMode(lead.id, "adaptive");
 
+    let queuedAfterCasting = false;
+    const stopCastingWatch = engine.onEvent((ev) => {
+      if (
+        queuedAfterCasting ||
+        ev.type !== "thread-updated" ||
+        ev.thread.id !== lead.id ||
+        (ev.thread.chimeraCasting?.rows.length ?? 0) === 0
+      )
+        return;
+      queuedAfterCasting = true;
+      engine.enqueueFollowUp(lead.id, "queued after casting");
+    });
     engine.sendTurn(lead.id, "cast [mock:hydra-identity]");
-    await waitFor(
-      () => (thread(engine, lead.id).chimeraCasting?.rows.length ?? 0) === 1,
-    );
-    engine.enqueueFollowUp(lead.id, "queued after casting");
+    try {
+      await waitFor(() => queuedAfterCasting);
+    } finally {
+      stopCastingWatch();
+    }
 
     await waitFor(() => thread(engine, lead.id).turn?.status === "done");
     expect(thread(engine, lead.id).chimeraCasting?.rows).toHaveLength(2);
