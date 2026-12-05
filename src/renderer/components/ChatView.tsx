@@ -62,6 +62,7 @@ import {
   helperPopDockedLayout,
   helperPopLayout,
   helperPopReserve,
+  visibleHelperPopPanels,
   type HelperPopCorner,
   type HelperPopPlacement,
 } from "../../shared/helperPopLayout";
@@ -311,33 +312,19 @@ function AutoPopPanels(props: {
   // held closed, but only visible panels take room from the column. Once
   // a drag overrides a side, that real side — not the automatic slot —
   // owns the reservation.
-  const visiblePanels = useMemo(() => {
-    const out: Array<{
-      id: string;
-      placement: HelperPopPlacement;
-      side: "left" | "right";
-    }> = [];
-    runningHeads.slice(1).forEach((h, i) => {
-      const placement = layout.placements[i];
-      if (!props.popHeld.has(h.id) && placement) {
-        const automaticSide =
-          placement.corner === "tl" || placement.corner === "bl" ? "left" : "right";
-        const manualCorner = manualCorners[h.id];
-        const manualCornerSide =
-          manualCorner === "tl" || manualCorner === "bl"
-            ? "left"
-            : manualCorner
-              ? "right"
-              : undefined;
-        out.push({
-          id: h.id,
-          placement,
-          side: manualCornerSide ?? manualSides[h.id] ?? automaticSide,
-        });
-      }
-    });
-    return out;
-  }, [runningHeads, props.popHeld, layout.placements, manualSides, manualCorners]);
+  const visiblePanels = useMemo(
+    () =>
+      visibleHelperPopPanels({
+        headIds: runningHeads.slice(1).map((h) => h.id),
+        automaticPlacements: layout.placements,
+        heldIds: props.popHeld,
+        manualCorners,
+        manualSides,
+        panelWidth: layout.panelWidth,
+        mode: layout.mode,
+      }),
+    [runningHeads, props.popHeld, layout, manualSides, manualCorners],
+  );
   // Narrow panes cannot afford panels on both sides. A lone dragged pop
   // may keep the side the user chose, but once several pops would split
   // across the chat they collapse back onto the automatic trailing-side
@@ -428,8 +415,10 @@ function AutoPopPanels(props: {
         const automaticPlacement = layout.placements[i];
         // Vertical space is a finite automatic-pop budget. Heads beyond the
         // reachable slot capacity stay available in the team panel instead of
-        // stacking over another pop's controls.
-        if (metrics.width > 0 && !automaticPlacement) return null;
+        // stacking over another pop's controls — unless the user docked the
+        // panel by hand, in which case the coordinated layout compacts it
+        // instead of letting it vanish on a vertical resize.
+        if (metrics.width > 0 && !automaticPlacement && !manualCorners[h.id]) return null;
         const placement = coordinatedById.get(h.id) ?? automaticPlacement;
         return (
           <HelperPanel

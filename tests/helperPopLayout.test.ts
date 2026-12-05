@@ -9,6 +9,7 @@ import {
   HELPER_POP_TITLE_STEP,
   helperPopDockedLayout,
   helperPopLayout,
+  visibleHelperPopPanels,
   type HelperPopCorner,
   type HelperPopPlacement,
 } from "../src/shared/helperPopLayout";
@@ -336,5 +337,82 @@ describe("helperPopLayout automatic independent panels", () => {
     expect(bottom.y).toBeGreaterThan(top.y);
     expect(overlaps(bottom, top)).toBe(true);
     expect(bottom.zIndex).toBeGreaterThan(top.zIndex);
+  });
+});
+
+describe("visibleHelperPopPanels vertical resize survival", () => {
+  it("keeps a manually docked pop when resize removes its automatic slot", () => {
+    // Tall pane: both pops own automatic slots.
+    const tall = layout(1300, 720, 3);
+    expect(tall.placements).toHaveLength(2);
+    // Vertically shrunk pane: the automatic capacity budget is empty.
+    const short = layout(1300, 340, 3);
+    expect(short.placements).toHaveLength(0);
+    const visible = visibleHelperPopPanels({
+      headIds: ["h1", "h2"],
+      automaticPlacements: short.placements,
+      heldIds: new Set<string>(),
+      manualCorners: { h2: "br" },
+      manualSides: {},
+      panelWidth: short.panelWidth,
+      mode: short.mode,
+    });
+    // The untouched automatic pop stays in the team panel while the docked
+    // one survives for the coordinated layout to compact.
+    expect(visible.map((p) => p.id)).toEqual(["h2"]);
+    const docked = helperPopDockedLayout({
+      paneWidth: 1300,
+      paneHeight: 340,
+      chromeTop: CHROME_TOP,
+      composerBottom: COMPOSER_BOTTOM,
+      panels: visible.map((p) => ({ id: p.id, corner: "br" as const })),
+    });
+    expect(docked.placements).toHaveLength(1);
+    expectInsideSafeArea(docked.placements[0]!, 1300, 340);
+  });
+
+  it("derives a slotless docked pop's side from its manual corner", () => {
+    const visible = visibleHelperPopPanels({
+      headIds: ["h1"],
+      automaticPlacements: [undefined],
+      heldIds: new Set<string>(),
+      manualCorners: { h1: "bl" },
+      manualSides: {},
+      panelWidth: 400,
+      mode: "wide",
+    });
+    expect(visible).toHaveLength(1);
+    expect(visible[0]!.side).toBe("left");
+    expect(visible[0]!.placement.corner).toBe("bl");
+  });
+
+  it("still drops slotless automatic pops and held panels", () => {
+    const visible = visibleHelperPopPanels({
+      headIds: ["h1", "h2", "h3"],
+      automaticPlacements: [undefined, undefined, undefined],
+      heldIds: new Set(["h3"]),
+      manualCorners: { h2: "tr", h3: "tr" },
+      manualSides: {},
+      panelWidth: 400,
+      mode: "narrow",
+    });
+    expect(visible.map((p) => p.id)).toEqual(["h2"]);
+  });
+
+  it("keeps the automatic slot side when the pop was never docked", () => {
+    const tall = layout(1300, 720, 3);
+    const visible = visibleHelperPopPanels({
+      headIds: ["h1", "h2"],
+      automaticPlacements: tall.placements,
+      heldIds: new Set<string>(),
+      manualCorners: {},
+      manualSides: {},
+      panelWidth: tall.panelWidth,
+      mode: tall.mode,
+    });
+    expect(visible).toHaveLength(2);
+    expect(visible[0]!.side).toBe("right");
+    expect(visible[1]!.side).toBe("left");
+    expect(visible[0]!.placement).toBe(tall.placements[0]);
   });
 });

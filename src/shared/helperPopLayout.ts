@@ -123,6 +123,49 @@ export function helperPopReserve(
   };
 }
 
+/** Visible floating-pop set. Automatic pops beyond the vertical capacity
+ *  budget stay available in the team panel, but a panel the user docked by
+ *  hand belongs to them rather than to that budget: it survives a vertical
+ *  resize that removes its automatic slot so the coordinated docked layout
+ *  can compact it instead of letting it vanish. The synthesized fallback
+ *  placement only carries the docked corner forward; rendering always
+ *  prefers the coordinated placement for such a panel. */
+export function visibleHelperPopPanels(input: {
+  /** Running head ids after the first, in stable spawn order. */
+  headIds: ReadonlyArray<string>;
+  /** Automatic slots from helperPopLayout, indexed like headIds. */
+  automaticPlacements: ReadonlyArray<HelperPopPlacement | undefined>;
+  heldIds: ReadonlySet<string>;
+  manualCorners: Readonly<Record<string, HelperPopCorner | undefined>>;
+  manualSides: Readonly<Record<string, "left" | "right" | undefined>>;
+  panelWidth: number;
+  mode: "wide" | "narrow";
+}): Array<{ id: string; placement: HelperPopPlacement; side: "left" | "right" }> {
+  const out: Array<{ id: string; placement: HelperPopPlacement; side: "left" | "right" }> = [];
+  input.headIds.forEach((id, i) => {
+    const placement = input.automaticPlacements[i];
+    const manualCorner = input.manualCorners[id];
+    if (input.heldIds.has(id) || (!placement && !manualCorner)) return;
+    const corner = manualCorner ?? placement?.corner ?? "tr";
+    const side = corner === "tl" || corner === "bl" ? "left" : "right";
+    out.push({
+      id,
+      placement: placement ?? {
+        x: 0,
+        y: 0,
+        width: input.panelWidth,
+        height: HELPER_PANEL_MIN_HEIGHT,
+        corner,
+        cascadeIndex: i,
+        zIndex: 5,
+        mode: input.mode,
+      },
+      side: manualCorner ? side : input.manualSides[id] ?? side,
+    });
+  });
+  return out;
+}
+
 /** Pure automatic-pop placement. Coordinates are relative to the whole
  *  chat pane, with the header and composer heights excluded up front.
  *  Wide panes use both side columns and divide vertical room instead of
