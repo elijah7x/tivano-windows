@@ -169,7 +169,7 @@ export async function runOffHelperInteractionChecks({
   await page.waitForFunction(() => {
     const composer = document.querySelector(".composer");
     return composer ? parseFloat(getComputedStyle(composer).paddingRight) > 100 : false;
-  }, { timeout: 5000 });
+  }, null, { timeout: 5000 });
   const popRoom = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
     const panel = rect(".helper-pop-layer .helper-panel");
@@ -196,9 +196,10 @@ export async function runOffHelperInteractionChecks({
   await page.waitForFunction(() => {
     const chat = document.querySelector(".chat");
     return chat ? chat.clientWidth > 1224 : false;
-  }, { timeout: 5000 });
+  }, null, { timeout: 5000 });
   await page.waitForFunction(
     () => document.querySelectorAll(".helper-pop-layer .helper-panel").length >= 2,
+    null,
     { timeout: 10000 },
   );
   const headBox = await popped.locator(".helper-head").boundingBox();
@@ -212,7 +213,7 @@ export async function runOffHelperInteractionChecks({
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
-  }, { timeout: 5000 });
+  }, null, { timeout: 5000 });
   const draggedRoom = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
     const panelEl = document.querySelector(".helper-pop-layer .helper-panel");
@@ -312,7 +313,7 @@ export async function runOffHelperInteractionChecks({
       const corner = panel.getAttribute("data-corner");
       return corner === "tr" || corner === "br";
     }) && parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) > 100;
-  }, { timeout: 8000 });
+  }, null, { timeout: 8000 });
   const narrowRoom = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
     const timeline = rect(".timeline");
@@ -348,7 +349,7 @@ export async function runOffHelperInteractionChecks({
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
-  }, { timeout: 8000 });
+  }, null, { timeout: 8000 });
   const restoredRoom = await page.evaluate((id) => {
     const panelEl = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
       .find((panel) => panel.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
@@ -410,6 +411,7 @@ export async function runOffHelperInteractionChecks({
   }, otherPopId);
   await page.waitForFunction(
     () => document.querySelectorAll(".helper-pop-layer .helper-panel").length === 1,
+    null,
     { timeout: 5000 },
   );
   await s.app.evaluate(({ BrowserWindow }) => {
@@ -420,9 +422,10 @@ export async function runOffHelperInteractionChecks({
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) < 100;
-  }, { timeout: 5000 });
+  }, null, { timeout: 5000 });
   await page.waitForFunction(
     () => document.querySelector(".timeline-wrap")?.classList.contains("pop-reserve-left") === true,
+    null,
     { timeout: 5000 },
   );
   const narrowHeadBox = await page.locator(".helper-pop-layer .helper-panel .helper-head").first().boundingBox();
@@ -482,7 +485,7 @@ export async function runOffHelperInteractionChecks({
   await page.waitForFunction(() => {
     const composer = document.querySelector(".composer");
     return composer ? parseFloat(getComputedStyle(composer).paddingLeft) > 100 : false;
-  }, { timeout: 5000 });
+  }, null, { timeout: 5000 });
 
   await popped.locator(".helper-close").click();
   await page.waitForSelector(
