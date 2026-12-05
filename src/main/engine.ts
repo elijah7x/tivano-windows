@@ -1813,6 +1813,14 @@ export class Engine {
       d.threads = d.threads.filter((t) => t.id !== id);
       if (d.ui.selectedThreadId === id) d.ui.selectedThreadId = null;
     });
+    try {
+      const backupsRoot = resolve(this.dataRoot, "hydra-backups");
+      const backupDir = resolve(backupsRoot, id);
+      if (dirname(backupDir) === backupsRoot)
+        rmSync(backupDir, { recursive: true, force: true });
+    } catch {
+      /* best-effort Hydra backup cleanup */
+    }
     this.syncAttentionHook();
     this.emit({ type: "thread-removed", threadId: id });
   }

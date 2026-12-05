@@ -828,6 +828,28 @@ describe("P2-05 owned-files contract (frozen v2)", () => {
     expect(existsSync(join(folder, "sub", "b.txt"))).toBe(true);
   }, 20_000);
 
+  it("deleting a non-Git head removes its backup folder", async () => {
+    const { engine } = rig();
+    const folder = tmp("tivano-delete-backup-");
+    mkdirSync(join(folder, "sub"), { recursive: true });
+    writeFileSync(join(folder, "sub", "a.txt"), "before\n");
+    engine.attachWorktrees(fakeWorktreesStub() as never);
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(
+      lead.id,
+      `do it [mock:hydra-path-files]${folder}|sub|sub/a.txt`,
+    );
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    const info = head.hydraHead!;
+    await waitFor(() => info.status !== "running");
+    expect(info.status).toBe("completed");
+    const backup = info.backupPath!;
+    expect(existsSync(join(backup, "sub", "a.txt"))).toBe(true);
+    engine.deleteThread(head.id);
+    expect(existsSync(backup)).toBe(false);
+  }, 20_000);
+
   it("backup diff context cannot fabricate a head's report notes", async () => {
     const { engine } = rig();
     const folder = tmp("tivano-note-diff-");
