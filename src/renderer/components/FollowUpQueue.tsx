@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F08 follow-up queue bar (FollowUpQueueTab parity, bounded): queued
 // prompts go out in order once the running turn completes; a stopped
@@ -8,7 +8,7 @@
 import { useState } from "react";
 import type { ChatThread, FollowUpItem } from "../../shared/types";
 import { useT } from "../locale";
-import { tryCall } from "../client";
+import { callApi, clientStore, tryCall } from "../client";
 
 /** Display number for each item: a bundle shares its first member's. */
 function rowNumbers(items: FollowUpItem[]): (number | null)[] {
@@ -138,7 +138,13 @@ export function FollowUpQueue(props: {
               className="followup-btn followup-send"
               title={t("Send now — stops the running turn first")}
               disabled={disabled}
-              onClick={() => call("followUps:send-now", { threadId: thread.id, id: item.id })}
+              onClick={() => {
+                // P2-30: Send now is an attended send once main accepts it —
+                // unlike a queue drain, it deliberately fetches the reader.
+                void callApi("followUps:send-now", { threadId: thread.id, id: item.id })
+                  .then(() => clientStore.markAttendedSend(thread.id))
+                  .catch(() => {});
+              }}
             >
               ▶
             </button>

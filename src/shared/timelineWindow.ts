@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-22.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P1-26 (frozen TimelineWindow): chat history pages — the window opens on
 // a handful of blocks for the first paint, grows to its resting size a
@@ -56,4 +56,43 @@ export function timelineFollowReset(
   return following && visible > TIMELINE_WINDOW.eagerLimit
     ? TIMELINE_WINDOW.initial
     : visible;
+}
+
+/** Frozen `shouldUnfollow`: only a genuine upward reader move — or an
+ * upward scrollbar/keyboard move no input event explains — releases the
+ * pin. Content growth, layout settling and programmatic snaps never do. */
+export function scrollFollowRelease(
+  distanceFromBottom: number,
+  delta: number,
+  userScrolling: boolean,
+  unexplainedUp = false,
+): boolean {
+  return (userScrolling || unexplainedUp) &&
+    distanceFromBottom > 0.5 &&
+    delta < -0.1;
+}
+
+/** Frozen 8px re-pin band: scrolling down into it re-arms follow. */
+export function scrollFollowRepin(
+  distanceFromBottom: number,
+  previousDistance: number,
+): boolean {
+  return distanceFromBottom < previousDistance && distanceFromBottom <= 8;
+}
+
+/** Frozen one-page-per-scroll-gesture history trigger. Exact-top landings
+ * bypass the cooldown so hard-top arrivals still load when wheel input
+ * keeps producing scroll events; the top pill covers the no-event case. */
+export function shouldPageHistory(args: {
+  scrollTop: number;
+  viewportHeight: number;
+  delta: number;
+  hidden: number;
+  lastPageAt: number;
+  now: number;
+}): boolean {
+  const { scrollTop, viewportHeight, delta, hidden, lastPageAt, now } = args;
+  if (hidden <= 0 || scrollTop >= viewportHeight) return false;
+  if (!(delta < -0.1 || scrollTop <= 0)) return false;
+  return scrollTop <= 0 || now - lastPageAt >= 450;
 }

@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Korean (ko) translation catalog (P2-49).
 
@@ -139,6 +139,7 @@ export const ko: Record<string, string> = {
   "Show 1 earlier step": "이전 단계 1개 표시",
   "Show %@ earlier steps": "이전 단계 %@개 표시",
   "Show %@ earlier steps (%@ hidden)": "이전 단계 %@개 표시(%@개 숨김)",
+  "Show %lld earlier messages": "이전 메시지 %lld개 표시",
   "Ask %@ to build, fix or explain. @ for files, / for commands": "%@에게 구현, 수정 또는 설명을 요청하세요. @로 파일 지정, /로 명령 실행",
   "Delete \"%@\"?": "\"%@\" 항목을 삭제하시겠습니까?",
   "Turn failed": "턴 실패",

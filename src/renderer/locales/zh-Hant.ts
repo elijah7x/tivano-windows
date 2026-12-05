@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Traditional Chinese (zh-Hant) translation catalog (P2-49).
 
@@ -139,6 +139,7 @@ export const zhHant: Record<string, string> = {
   "Show 1 earlier step": "顯示 1 個較早的步驟",
   "Show %@ earlier steps": "顯示 %@ 個較早的步驟",
   "Show %@ earlier steps (%@ hidden)": "顯示 %@ 個較早的步驟（已隱藏 %@ 個）",
+  "Show %lld earlier messages": "顯示較早的 %lld 則訊息",
   "Ask %@ to build, fix or explain. @ for files, / for commands": "讓 %@ 建置、修正或說明。@ 引用檔案，/ 呼叫指令",
   "Delete \"%@\"?": "要刪除「%@」嗎？",
   "Turn failed": "本輪失敗",

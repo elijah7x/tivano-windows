@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
@@ -80,6 +80,9 @@ import {
   timelineJumpWindow,
   timelinePagedBack,
   timelineSlice,
+  scrollFollowRelease,
+  scrollFollowRepin,
+  shouldPageHistory,
 } from "../../shared/timelineWindow";
 
 /** F04 content ops: per-message copy of the raw markdown source. */
@@ -590,6 +593,19 @@ export function ChatView(props: {
   const timelineJumpRef = useRef<string | null>(null);
   const timelineLastPageRef = useRef(0);
   const timelineVisibleRef = useRef(timelineVisible);
+  /** P2-30 frozen follow state: pinned until a genuine upward reader move
+   *  releases it; wheel/touch/pointer input marks what counts as genuine. */
+  const timelineFollowingRef = useRef(true);
+  const timelineInteractRef = useRef(false);
+  const timelineWheelUntilRef = useRef(0);
+  const timelineProgrammaticUntilRef = useRef(0);
+  const timelineJumpUntilRef = useRef(0);
+  const timelineLastScrollRef = useRef<{ top: number; height: number; at: number } | null>(null);
+  const timelineWaitRef = useRef<string | null>(null);
+  const waitKey =
+    thread?.turn?.question?.status === "pending"
+      ? `${thread.turn.id}:${thread.turn.question.providerKey}`
+      : null;
   const timelineItems = useMemo(
     () => (thread ? groupMessages(thread.messages) : []),
     [thread?.messages, thread],
@@ -682,6 +698,10 @@ export function ChatView(props: {
   }, [threadId]);
 
   useEffect(() => {
+    // Opening another thread starts pinned to its live tail again.
+    timelineFollowingRef.current = true;
+    timelineInteractRef.current = false;
+    timelineLastScrollRef.current = null;
     const t = window.setTimeout(() => {
       // The open grow prepends too — hold the bottom spot through the
       // same measured shift as a scroll-back page rather than trusting
@@ -696,6 +716,24 @@ export function ChatView(props: {
     return () => window.clearTimeout(t);
   }, [threadId]);
 
+  // P2-30: an accepted attended send fetches even a paged-back reader.
+  // Queued follow-ups and engine-injected turns deliberately do not emit
+  // this signal — only the user's own send does.
+  useEffect(() => {
+    if (!threadId) return;
+    return clientStore.onAttendedSend((sentThreadId) => {
+      if (sentThreadId === threadId) timelineFollowingRef.current = true;
+    });
+  }, [threadId]);
+
+  // P2-30: a newly-outstanding question re-pins (the turn waits on the
+  // reader); approvals never do — frozen ThreadTimeline lastEntryID behavior.
+  useEffect(() => {
+    const prev = timelineWaitRef.current;
+    timelineWaitRef.current = waitKey;
+    if (waitKey !== null && waitKey !== prev) timelineFollowingRef.current = true;
+  }, [waitKey]);
+
   // P2-34: clearing a selection inside the timeline forces one full
   // repaint — fractional line boxes strand a thin line under the first
   // selected line otherwise (frozen LinkParagraphView needsDisplay on
@@ -709,13 +747,47 @@ export function ChatView(props: {
     // first launch with no selection).
   }, [thread != null]);
 
+  const snapTimelineToEnd = useCallback(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    const now = performance.now();
+    timelineProgrammaticUntilRef.current = now + 500;
+    timelineLastScrollRef.current = { top: el.scrollTop, height: el.scrollHeight, at: now };
+    el.scrollTop = el.scrollHeight;
+  }, []);
+  const endTimelineInteraction = useCallback(() => {
+    timelineInteractRef.current = false;
+    // A pin that was armed while the press held takes effect when the
+    // press ends; it never interrupts the held scroll itself.
+    if (timelineFollowingRef.current) snapTimelineToEnd();
+  }, [snapTimelineToEnd]);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    const end = () => endTimelineInteraction();
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    return () => {
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    // The handler reads refs only; binding it once keeps releases outside
+    // the scrollport from leaving the timeline permanently "held".
+  }, [endTimelineInteraction]);
+
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    // P2-30: growth lands at the end only while the follow pin is armed
+    // and the reader is not actively holding/clicking the timeline. Snap
+    // to the scrollport's true bottom — not the sentinel's top edge —
+    // so bottom padding never leaves a false unread gap.
+    if (timelineFollowingRef.current && !timelineInteractRef.current) {
+      snapTimelineToEnd();
+    }
     // Following the live tail past the eager limit collapses the window
     // (frozen): a reader who paged back keeps what they loaded only while
     // nothing new pins them to the end.
-    setTimelineVisible((v) => timelineFollowReset(v, true));
-  }, [thread?.messages.length, thread?.turn?.seq, thread?.turn?.status]);
+    setTimelineVisible((v) => timelineFollowReset(v, timelineFollowingRef.current));
+  }, [threadId, thread?.messages.length, thread?.turn?.seq, thread?.turn?.status, waitKey, snapTimelineToEnd]);
 
   // A page landing prepends rows: hold the reader's spot by measuring the
   // document growth and shifting scrollTop by the same amount (frozen
@@ -728,16 +800,28 @@ export function ChatView(props: {
     const anchor = timelineAnchorRef.current;
     if (el && anchor !== null) {
       timelineAnchorRef.current = null;
+      timelineProgrammaticUntilRef.current = performance.now() + 500;
       el.scrollTop = el.scrollHeight - anchor;
     }
     const jumpId = timelineJumpRef.current;
     if (el && jumpId !== null) {
       timelineJumpRef.current = null;
+      const now = performance.now();
+      timelineProgrammaticUntilRef.current = now + 500;
+      timelineJumpUntilRef.current = now + 1500;
       el
         .querySelector<HTMLElement>(`[data-mid="${jumpId}"]`)
         ?.scrollIntoView({ block: "start" });
     }
   }, [timelineVisible]);
+
+  const pageEarlier = () => {
+    const el = timelineRef.current;
+    if (!el || windowedHidden === 0) return;
+    timelineLastPageRef.current = Date.now();
+    timelineAnchorRef.current = el.scrollHeight - el.scrollTop;
+    setTimelineVisible((v) => timelinePagedBack(v));
+  };
 
   // F22: the lead's resolved heads for the mark and the panel (frozen
   // HydraButton.panelHeads). Runtime-only panel visibility — a new head
@@ -1093,6 +1177,7 @@ export function ChatView(props: {
     const el = timelineRef.current;
     if (!saved || !el) return;
     healScrollRef.current = null;
+    timelineProgrammaticUntilRef.current = performance.now() + 500;
     if (saved.wasAtBottom) {
       el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
     } else {
@@ -1494,25 +1579,81 @@ export function ChatView(props: {
         aria-live="polite"
         ref={timelineRef}
         data-chat-id={thread.id}
+        onWheel={() => {
+          timelineWheelUntilRef.current = performance.now() + 650;
+        }}
+        onTouchStart={() => {
+          timelineWheelUntilRef.current = performance.now() + 900;
+        }}
+        onTouchMove={() => {
+          timelineWheelUntilRef.current = performance.now() + 900;
+        }}
+        onTouchEnd={() => {
+          timelineWheelUntilRef.current = performance.now() + 450;
+        }}
+        onTouchCancel={() => {
+          timelineWheelUntilRef.current = 0;
+        }}
+        onPointerDown={() => {
+          timelineInteractRef.current = true;
+          timelineWheelUntilRef.current = performance.now() + 650;
+        }}
+        onPointerUp={endTimelineInteraction}
+        onPointerCancel={endTimelineInteraction}
+        onPointerLeave={(ev) => {
+          if (ev.buttons === 0) endTimelineInteraction();
+        }}
         onScroll={() => {
-          // P1-26: nearing the top with unrendered history pages a chunk
-          // in (frozen page=10); the anchor ref holds the measured spot
-          // so the prepend lands without moving the reader. One page per
-          // gesture — a wheel burst near the top must not pull several
-          // chunks in one motion.
           const el = timelineRef.current;
+          if (!el) return;
+          const now = performance.now();
+          const scrollTop = el.scrollTop;
+          const scrollHeight = el.scrollHeight;
+          const dist = scrollHeight - scrollTop - el.clientHeight;
+          const prev = timelineLastScrollRef.current;
+          // Deltas are meaningful only across the same document height;
+          // growth/layout shifts are content movement, never reader input.
+          const delta = prev && prev.height === scrollHeight ? scrollTop - prev.top : 0;
+          const user = now < timelineWheelUntilRef.current || timelineInteractRef.current;
+          const programmatic =
+            now < timelineProgrammaticUntilRef.current || now < timelineJumpUntilRef.current;
+          const unexplainedUp = delta < -0.1 && !user && !programmatic;
+          timelineLastScrollRef.current = { top: scrollTop, height: scrollHeight, at: now };
+          // A genuine wheel/touch/pointer scroll wins even while a
+          // programmatic snap is settling; only unexplained movement is
+          // suppressed for that settling window.
+          if (scrollFollowRelease(dist, delta, user, unexplainedUp)) {
+            timelineFollowingRef.current = false;
+          }
+          const prevDist = prev
+            ? scrollHeight - prev.top - el.clientHeight
+            : Number.POSITIVE_INFINITY;
+          if ((user || !programmatic) && delta > 0.1 && scrollFollowRepin(dist, prevDist)) {
+            timelineFollowingRef.current = true;
+          }
+          // P1-26/P2-30: page one chunk inside the top screenful, never
+          // chained by one gesture; hard-top landings bypass the cooldown,
+          // and the pill remains the fallback when no scroll event fires.
           if (
-            !el ||
-            el.scrollTop >= 120 ||
-            windowedHidden === 0 ||
-            Date.now() - timelineLastPageRef.current < 250
-          )
-            return;
-          timelineLastPageRef.current = Date.now();
-          timelineAnchorRef.current = el.scrollHeight - el.scrollTop;
-          setTimelineVisible((v) => timelinePagedBack(v));
+            (!programmatic || user) &&
+            shouldPageHistory({
+              scrollTop,
+              viewportHeight: el.clientHeight,
+              delta,
+              hidden: windowedHidden,
+              lastPageAt: timelineLastPageRef.current,
+              now: Date.now(),
+            })
+          ) {
+            pageEarlier();
+          }
         }}
       >
+        {windowedHidden > 0 && (
+          <button type="button" className="history-pill" onClick={pageEarlier}>
+            {t("Show %lld earlier messages").replace("%lld", String(windowedHidden))}
+          </button>
+        )}
         {thread.messages.length === 0 && !thread.branchOrigin && (
           <NewThreadPrompt
             thread={thread}
@@ -1966,6 +2107,14 @@ export function ChatView(props: {
               : it.messages.some((m) => m.id === id),
           );
           if (idx < 0) return;
+          // A jump is deliberate navigation: it never counts as the
+          // upward reader scroll that releases follow. Landing in the
+          // newest timeline block re-pins; older blocks release it
+          // (frozen ThreadTimeline.jump).
+          const now = performance.now();
+          timelineProgrammaticUntilRef.current = now + 500;
+          timelineJumpUntilRef.current = now + 1500;
+          timelineFollowingRef.current = idx === timelineItems.length - 1;
           // Only when the target sits above the window does the row need
           // mounting first — stash the pending jump so the layout effect
           // scrolls once it lands. An already-mounted target scrolls in

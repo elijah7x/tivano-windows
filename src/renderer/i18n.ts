@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // English source is the key (upstream convention). zh-Hans values follow the
 // frozen baseline's Localizable.xcstrings where the key exists upstream;
@@ -155,6 +155,7 @@ const zhHans: Record<string, string> = {
   "Show 1 earlier step": "显示 1 个更早的步骤",
   "Show %@ earlier steps": "显示 %@ 个更早的步骤",
   "Show %@ earlier steps (%@ hidden)": "显示 %@ 个更早的步骤（共 %@ 个已隐藏）",
+  "Show %lld earlier messages": "显示更早的 %lld 条消息",
   "Ask %@ to build, fix or explain. @ for files, / for commands":
     "让 %@ 构建、修复或解释。@ 引用文件，/ 调用命令",
   "Delete \"%@\"?": "要删除“%@”吗？",

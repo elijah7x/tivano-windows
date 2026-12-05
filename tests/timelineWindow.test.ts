@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-22.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P1-26 timeline paging: frozen TimelineWindow sizes (3/12/10/96), tail
 // slicing, the open grow, scroll-back paging and the follow collapse.
@@ -11,6 +11,9 @@ import {
   timelineJumpWindow,
   timelinePagedBack,
   timelineSlice,
+  scrollFollowRelease,
+  scrollFollowRepin,
+  shouldPageHistory,
 } from "../src/shared/timelineWindow";
 
 describe("timelineWindow", () => {
@@ -66,5 +69,48 @@ describe("timelineWindow", () => {
     // At the limit exactly, the window holds.
     expect(timelineFollowReset(96, true)).toBe(96);
     expect(timelineFollowReset(12, true)).toBe(12);
+  });
+});
+
+describe("scroll-follow release contract", () => {
+  it("releases only on genuine upward user scrolling away from the end", () => {
+    expect(scrollFollowRelease(40, -12, true)).toBe(true);
+    // No upward motion: content growth, layout settling and snaps stay pinned.
+    expect(scrollFollowRelease(40, 0, true)).toBe(false);
+    expect(scrollFollowRelease(40, 12, true)).toBe(false);
+    // Upward motion without a reader gesture is not a release.
+    expect(scrollFollowRelease(40, -12, false)).toBe(false);
+    // Still pinned at the end: tiny upward jitter must not disengage.
+    expect(scrollFollowRelease(0.4, -12, true)).toBe(false);
+    // Scrollbar/keyboard movement no wheel/touch event explains still counts.
+    expect(scrollFollowRelease(40, -12, false, true)).toBe(true);
+  });
+
+  it("re-pins only while moving down into the frozen 8px band", () => {
+    expect(scrollFollowRepin(8, 20)).toBe(true);
+    expect(scrollFollowRepin(4, 20)).toBe(true);
+    expect(scrollFollowRepin(8.1, 20)).toBe(false);
+    // Moving away from the end never re-pins.
+    expect(scrollFollowRepin(8, 4)).toBe(false);
+  });
+
+  it("pages once per gesture inside the top screenful, with a hard-top exception", () => {
+    const base = {
+      scrollTop: 100,
+      viewportHeight: 600,
+      delta: -30,
+      hidden: 20,
+      lastPageAt: 1000,
+      now: 1600,
+    };
+    expect(shouldPageHistory(base)).toBe(true);
+    // Cooldown blocks chained paging from one gesture outside hard-top.
+    expect(shouldPageHistory({ ...base, now: 1200 })).toBe(false);
+    // At exact top the cooldown does not strand the reader.
+    expect(shouldPageHistory({ ...base, scrollTop: 0, now: 1200 })).toBe(true);
+    // No hidden history, downward motion, or outside the top screenful: no page.
+    expect(shouldPageHistory({ ...base, hidden: 0 })).toBe(false);
+    expect(shouldPageHistory({ ...base, delta: 30, scrollTop: 100 })).toBe(false);
+    expect(shouldPageHistory({ ...base, scrollTop: 600 })).toBe(false);
   });
 });
