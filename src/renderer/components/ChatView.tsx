@@ -184,6 +184,22 @@ function AutoPopPanels(props: {
     chromeTop: 0,
     composerBottom: 0,
   });
+  const [manualSides, setManualSides] = useState<Record<string, "left" | "right">>({});
+  const updateManualSide = useCallback(
+    (id: string, dock: { side: "left" | "right"; px: number } | null) => {
+      setManualSides((prev) => {
+        if (!dock) {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        }
+        if (prev[id] === dock.side) return prev;
+        return { ...prev, [id]: dock.side };
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     const chat = layerRef.current?.parentElement;
@@ -225,9 +241,11 @@ function AutoPopPanels(props: {
       ro?.observe(chat);
       const header = chat.querySelector<HTMLElement>(":scope > .chat-head");
       const team = chat.querySelector<HTMLElement>(":scope > .hydra-panel:not(.floating)");
+      const timeline = chat.querySelector<HTMLElement>(":scope > .timeline-wrap");
       const composer = chat.querySelector<HTMLElement>(":scope > .composer");
       if (header) ro?.observe(header);
       if (team) ro?.observe(team);
+      if (timeline) ro?.observe(timeline);
       if (composer) ro?.observe(composer);
       read();
     };
@@ -270,10 +288,17 @@ function AutoPopPanels(props: {
     const out: HelperPopPlacement[] = [];
     runningHeads.slice(1).forEach((h, i) => {
       const placement = layout.placements[i];
-      if (!props.popHeld.has(h.id) && placement) out.push(placement);
+      if (!props.popHeld.has(h.id) && placement) {
+        const manualSide = manualSides[h.id];
+        out.push(
+          manualSide
+            ? { ...placement, corner: manualSide === "left" ? "tl" : "tr" }
+            : placement,
+        );
+      }
     });
     return out;
-  }, [runningHeads, props.popHeld, layout.placements]);
+  }, [runningHeads, props.popHeld, layout.placements, manualSides]);
   const reserve = useMemo(
     () =>
       helperPopReserve(
@@ -313,7 +338,14 @@ function AutoPopPanels(props: {
             chromeTop={metrics.chromeTop}
             composerBottom={metrics.composerBottom}
             overlay
-            onDock={() => {}}
+            lockSide={
+              layout.fitsBothSides
+                ? undefined
+                : placement && (placement.corner === "tl" || placement.corner === "bl")
+                  ? "left"
+                  : "right"
+            }
+            onDock={(dock) => updateManualSide(h.id, dock)}
             onClose={() => props.onHold(h.id)}
           />
         );
@@ -1841,8 +1873,8 @@ export function ChatView(props: {
         mode={props.mode}
         readOnly={!!props.readOnly}
         style={{
-          paddingLeft: popReserve.left ? `calc(18px + ${popReserve.left}px)` : undefined,
-          paddingRight: popReserve.right ? `calc(18px + ${popReserve.right}px)` : undefined,
+          paddingLeft: popReserve.left ? `${popReserve.left}px` : undefined,
+          paddingRight: popReserve.right ? `${popReserve.right}px` : undefined,
         }}
       />
       {msgMenu && (

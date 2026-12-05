@@ -73,9 +73,13 @@ export function HelperPanel(props: {
   /** Overlay-safe vertical chrome measurements in the layer's coordinates. */
   chromeTop?: number | undefined;
   composerBottom?: number | undefined;
-  /** Auto-popped panels overlay the pane like the frozen floats: they
-   *  never reserve chat-column width. */
+  /** Auto-popped panels overlay the pane like the frozen floats. Their
+   *  automatic side room is owned by the pop layer; after a manual drag
+   *  they report the side they actually occupy back to that layer. */
   overlay?: boolean;
+  /** Automatic pops in a one-sided pane stay in their reserved column;
+   *  a drag may choose top/bottom but cannot snap across the chat. */
+  lockSide?: "left" | "right" | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { thread, parentTitle, readOnly, onClose } = props;
@@ -149,20 +153,22 @@ export function HelperPanel(props: {
     const tops = docked("tl").y;
     const bots = docked("bl").y;
     const my = (tops + bots + h) / 2;
-    const side =
+    const freeSide =
       cx - mx < -SLACK ? "left" : cx - mx >= SLACK ? "right" : sideOf(corner);
+    const side = props.lockSide ?? freeSide;
     const top =
       cy - my < -SLACK ? true : cy - my >= SLACK ? false : isTop(corner);
     return ((top ? "t" : "b") + (side === "left" ? "l" : "r")) as Corner;
   };
 
-  // The chat column reserves the panel's room on its docked side —
-  // only while docked (not held), the pane leaves a box worth typing
-  // in (frozen sitsBesideComposer), and the panel is not an
-  // auto-popped overlay (frozen floats take no column width).
+  // The chat column reserves a manually docked helper's room on its
+  // docked side while the pane leaves a box worth typing in. Automatic
+  // pops normally let their layer calculate that room from the pure
+  // placement, but once one is dragged it reports the corner side the
+  // user actually chose so the reservation can move with it.
   const dock: { side: "left" | "right"; px: number } | null =
-    !held && beside && props.overlay !== true
-      ? { side: sideOf(corner), px: w + GAP }
+    !held && beside && (props.overlay !== true || userDocked)
+      ? { side: sideOf(corner), px: w + GAP + (props.overlay === true ? SIDE_MARGIN : 0) }
       : null;
   useEffect(() => {
     props.onDock(dock);
@@ -172,6 +178,7 @@ export function HelperPanel(props: {
   // Auto-popped panels follow the pure placement helper until the user
   // drags one; after that the normal nearest-corner dock owns it.
   const cascade = (props.cascadeIndex ?? 0) * 26;
+  const cascadeX = props.overlay === true ? 0 : sideOf(corner) === "right" ? -cascade : cascade;
   const auto =
     props.overlay === true && !userDocked ? props.placement : undefined;
   const pos = held
@@ -179,7 +186,7 @@ export function HelperPanel(props: {
     : auto
       ? clamped({ x: auto.x, y: auto.y })
       : clamped({
-          x: docked(corner).x + (sideOf(corner) === "right" ? -cascade : cascade),
+          x: docked(corner).x + cascadeX,
           y: docked(corner).y + (isTop(corner) ? cascade : -cascade),
         });
 

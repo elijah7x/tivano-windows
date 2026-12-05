@@ -127,4 +127,29 @@ describe("helperPopLayout automatic independent panels", () => {
     const out = layout(1300, 720, 5);
     expect(out.placements.map((p) => p.corner)).toEqual(["tr", "tl", "br", "bl"]);
   });
+
+  it("keeps repeated wide-cascade title strips outside the next panel", () => {
+    const paneWidth = 1300;
+    const paneHeight = 720;
+    const out = layout(paneWidth, paneHeight, 8);
+    expect(out.mode).toBe("wide");
+    expect(out.placements).toHaveLength(7);
+    for (const p of out.placements) expectInsideSafeArea(p, paneWidth, paneHeight);
+    for (const corner of ["tr", "tl", "br"] as const) {
+      const repeats = out.placements.filter((p) => p.corner === corner);
+      expect(repeats).toHaveLength(2);
+      expect(repeats[1]!.x).toBe(repeats[0]!.x);
+      expect(repeats[1]!.y - repeats[0]!.y).toBeGreaterThanOrEqual(
+        HELPER_POP_TITLE_STEP,
+      );
+    }
+    for (const side of ["r", "l"] as const) {
+      const sequence = out.placements.filter((p) => p.corner.includes(side));
+      for (let i = 1; i < sequence.length; i += 1) {
+        expect(sequence[i]!.y - sequence[i - 1]!.y).toBeGreaterThanOrEqual(
+          HELPER_POP_TITLE_STEP,
+        );
+      }
+    }
+  });
 });

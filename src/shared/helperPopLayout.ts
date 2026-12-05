@@ -149,22 +149,31 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
       Math.min(base.height, sharedHeight),
     );
     const corners: HelperPopCorner[] = ["tr", "tl", "br", "bl"];
+    const rightCount = Math.ceil(popCount / 2);
+    const leftCount = Math.floor(popCount / 2);
+    const cascadeTop = HELPER_PANEL_INSET;
+    const cascadeBottom = Math.max(
+      cascadeTop,
+      safe.height - HELPER_PANEL_INSET - height,
+    );
+    const cascadeY = (sideIndex: number, sideCount: number): number => {
+      if (sideCount <= 1) return cascadeTop;
+      return cascadeTop + ((cascadeBottom - cascadeTop) / (sideCount - 1)) * sideIndex;
+    };
     for (let i = 0; i < popCount; i += 1) {
       const corner = corners[i % corners.length]!;
       const round = Math.floor(i / corners.length);
       const left = corner === "tl" || corner === "bl";
-      const top = corner === "tl" || corner === "tr";
-      // Wide panes reserve the whole side column. Repeated panels cascade
-      // vertically in that column instead of stepping inward over the
-      // conversation they are supposed to leave clear.
+      // Wide panes reserve the whole side column. Panels on each side
+      // cascade downward in creation order, using the available height
+      // instead of stepping inward over the conversation. Because every
+      // later panel starts below the previous title strip when space
+      // permits, overlapping cascade bodies never cover a close button.
       const x = left
         ? HELPER_PANEL_SIDE_MARGIN
         : safe.width - HELPER_PANEL_SIDE_MARGIN - base.width;
-      const y =
-        (top
-          ? HELPER_PANEL_INSET
-          : safe.height - HELPER_PANEL_INSET - height) +
-        (round === 0 ? 0 : top ? round * HELPER_POP_TITLE_STEP : -round * HELPER_POP_TITLE_STEP);
+      const sideIndex = Math.floor(i / 2);
+      const y = cascadeY(sideIndex, left ? leftCount : rightCount);
       placements.push({
         x: safe.x + clamp(x, HELPER_PANEL_INSET, safe.width - base.width - HELPER_PANEL_INSET),
         y: safe.y + clamp(y, HELPER_PANEL_INSET, safe.height - height - HELPER_PANEL_INSET),
