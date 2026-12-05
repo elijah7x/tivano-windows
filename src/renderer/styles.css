@@ -4731,6 +4731,10 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   overflow: hidden;
 }
 .timeline-wrap > .timeline { flex: 1; }
+/* A leading floating panel owns the edge the minimap would float over
+   (frozen showsMinimap gate); the conversation keeps the rail hidden
+   while that side is reserved. */
+.timeline-wrap.pop-reserve-left .minimap-rail { display: none; }
 .minimap-rail {
   position: absolute;
   left: 0;

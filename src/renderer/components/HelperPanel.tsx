@@ -26,9 +26,11 @@ import { hydraPanelDragBegun } from "./HydraPanel";
 import {
   HELPER_PANEL_GAP,
   HELPER_PANEL_INSET,
+  HELPER_PANEL_MIN_COMPOSER_WIDTH,
   HELPER_PANEL_MIN_HEIGHT,
   HELPER_PANEL_MIN_WIDTH,
   HELPER_PANEL_SIDE_MARGIN,
+  HELPER_POP_TITLE_STEP,
   helperPanelSizeForPane,
   type HelperPopPlacement,
 } from "../../shared/helperPopLayout";
@@ -39,7 +41,7 @@ const MIN_H = HELPER_PANEL_MIN_HEIGHT;
 const GAP = HELPER_PANEL_GAP;
 const SIDE_MARGIN = HELPER_PANEL_SIDE_MARGIN;
 const SLACK = 56;
-const MIN_COMPOSER_W = 360;
+const MIN_COMPOSER_W = HELPER_PANEL_MIN_COMPOSER_WIDTH;
 const INSET = HELPER_PANEL_INSET;
 
 export type Corner = "tl" | "tr" | "bl" | "br";
@@ -72,9 +74,17 @@ export function HelperPanel(props: {
   /** Overlay-safe vertical chrome measurements in the layer's coordinates. */
   chromeTop?: number | undefined;
   composerBottom?: number | undefined;
-  /** Auto-popped panels overlay the pane like the frozen floats: they
-   *  never reserve chat-column width. */
+  /** Auto-popped panels overlay the pane like the frozen floats. Their
+   *  automatic side room is owned by the pop layer; after a manual drag
+   *  they report the side they actually occupy back to that layer. */
   overlay?: boolean;
+  /** Automatic pops in a one-sided pane stay in their reserved column;
+   *  a drag may choose top/bottom but cannot snap across the chat. */
+  lockSide?: "left" | "right" | undefined;
+  /** Automatic-pop layers coordinate same-side slots. The panel reports the
+   *  corner chosen when the user drops it (and null when it unmounts) so the
+   *  layer can re-slot every panel instead of letting one hide another. */
+  onUserDockCorner?: ((corner: Corner | null) => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { thread, parentTitle, readOnly, onClose } = props;
@@ -86,11 +96,27 @@ export function HelperPanel(props: {
   const [held, setHeld] = useState<{ x: number; y: number } | null>(null);
   const [sizeDrag, setSizeDrag] = useState<{ w: number; h: number } | null>(null);
   const [userDocked, setUserDocked] = useState(false);
+  const userDockCornerRef = useRef(props.onUserDockCorner);
+
+  useEffect(() => {
+    userDockCornerRef.current = props.onUserDockCorner;
+  });
+  useEffect(() => {
+    if (userDocked) userDockCornerRef.current?.(corner);
+  }, [corner, userDocked]);
+  useEffect(() => () => userDockCornerRef.current?.(null), []);
 
   const placementCorner = props.placement?.corner;
   useEffect(() => {
     if (!userDocked && placementCorner) setCorner(placementCorner);
   }, [placementCorner, userDocked]);
+
+  useEffect(() => {
+    if (!props.lockSide || sideOf(corner) === props.lockSide) return;
+    setCorner(
+      `${isTop(corner) ? "t" : "b"}${props.lockSide === "left" ? "l" : "r"}` as Corner,
+    );
+  }, [props.lockSide, corner]);
 
   const busy =
     thread.turn?.status === "running" ||
@@ -120,18 +146,19 @@ export function HelperPanel(props: {
   }, []);
 
   const fitted = helperPanelSizeForPane(pane.w, pane.h, props.size);
+  const safeTop = props.overlay === true ? (props.chromeTop ?? 0) + INSET : INSET;
+  const safeBottom = props.overlay === true ? (props.composerBottom ?? 0) + INSET : INSET;
+  const maxLiveHeight = Math.max(MIN_H, pane.h - safeTop - safeBottom);
   const w = sizeDrag
     ? Math.min(Math.max(sizeDrag.w, MIN_W), Math.max(MIN_W, pane.w - 2 * SIDE_MARGIN))
     : (props.placement?.width ?? fitted.width);
   const h = sizeDrag
-    ? Math.min(Math.max(sizeDrag.h, MIN_H), Math.max(MIN_H, pane.h - 2 * INSET))
+    ? Math.min(Math.max(sizeDrag.h, MIN_H), maxLiveHeight)
     : (props.placement?.height ?? fitted.height);
   const beside = pane.w - 2 * SIDE_MARGIN - w - GAP >= MIN_COMPOSER_W;
 
   // Docked origins: beside the chat column at pane corners when wide;
   // too narrow → the frozen "corner above the box" (top of its side).
-  const safeTop = props.overlay === true ? (props.chromeTop ?? 0) + INSET : INSET;
-  const safeBottom = props.overlay === true ? (props.composerBottom ?? 0) + INSET : INSET;
   const docked = (c: Corner): { x: number; y: number } => ({
     x: sideOf(c) === "left" ? SIDE_MARGIN : pane.w - SIDE_MARGIN - w,
     y: !beside || isTop(c) ? safeTop : pane.h - safeBottom - h,
@@ -148,37 +175,41 @@ export function HelperPanel(props: {
     const tops = docked("tl").y;
     const bots = docked("bl").y;
     const my = (tops + bots + h) / 2;
-    const side =
+    const freeSide =
       cx - mx < -SLACK ? "left" : cx - mx >= SLACK ? "right" : sideOf(corner);
+    const side = props.lockSide ?? freeSide;
     const top =
       cy - my < -SLACK ? true : cy - my >= SLACK ? false : isTop(corner);
     return ((top ? "t" : "b") + (side === "left" ? "l" : "r")) as Corner;
   };
 
-  // The chat column reserves the panel's room on its docked side —
-  // only while docked (not held), the pane leaves a box worth typing
-  // in (frozen sitsBesideComposer), and the panel is not an
-  // auto-popped overlay (frozen floats take no column width).
+  // The chat column reserves a manually docked helper's room on its
+  // docked side while the pane leaves a box worth typing in. Automatic
+  // pops normally let their layer calculate that room from the pure
+  // placement, but once one is dragged it reports the corner side the
+  // user actually chose so the reservation can move with it.
   const dock: { side: "left" | "right"; px: number } | null =
-    !held && beside && props.overlay !== true
-      ? { side: sideOf(corner), px: w + GAP }
+    beside && (props.overlay === true ? userDocked : !held)
+      ? { side: sideOf(corner), px: w + GAP + (props.overlay === true ? SIDE_MARGIN : 0) }
       : null;
   useEffect(() => {
     props.onDock(dock);
     return () => props.onDock(null);
   }, [dock === null ? null : `${dock.side}:${dock.px}`]);
 
-  // Auto-popped panels follow the pure placement helper until the user
-  // drags one; after that the normal nearest-corner dock owns it.
-  const cascade = (props.cascadeIndex ?? 0) * 26;
-  const auto =
-    props.overlay === true && !userDocked ? props.placement : undefined;
+  // Auto-popped panels follow the layer's coordinated placement both before
+  // and after a drag; `held` alone owns the in-progress pointer position.
+  // The non-overlay fallback still cascades repeated corners, using the title
+  // strip height so a lower panel never covers the previous panel's controls.
+  const cascade = (props.cascadeIndex ?? 0) * HELPER_POP_TITLE_STEP;
+  const cascadeX = props.overlay === true ? 0 : sideOf(corner) === "right" ? -cascade : cascade;
+  const auto = props.overlay === true ? props.placement : undefined;
   const pos = held
     ? clamped(held)
     : auto
       ? clamped({ x: auto.x, y: auto.y })
       : clamped({
-          x: docked(corner).x + (sideOf(corner) === "right" ? -cascade : cascade),
+          x: docked(corner).x + cascadeX,
           y: docked(corner).y + (isTop(corner) ? cascade : -cascade),
         });
 
@@ -199,8 +230,10 @@ export function HelperPanel(props: {
       const o = { x: ev.clientX - rect.left - dx, y: ev.clientY - rect.top - dy };
       setHeld(null);
       if (moved) {
-        setCorner(dockCorner(clamped(o)));
+        const nextCorner = dockCorner(clamped(o));
+        setCorner(nextCorner);
         setUserDocked(true);
+        userDockCornerRef.current?.(nextCorner);
       }
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
@@ -221,7 +254,7 @@ export function HelperPanel(props: {
     const up = (ev: PointerEvent) => {
       const fitted = {
         width: Math.round(Math.min(Math.max(sw + ev.clientX - sx, MIN_W), Math.max(MIN_W, pane.w - 2 * SIDE_MARGIN))),
-        height: Math.round(Math.min(Math.max(sh + ev.clientY - sy, MIN_H), Math.max(MIN_H, pane.h - 2 * INSET))),
+        height: Math.round(Math.min(Math.max(sh + ev.clientY - sy, MIN_H), maxLiveHeight)),
       };
       setSizeDrag(null);
       tryCall("settings:set", { helperPanelSize: fitted });
