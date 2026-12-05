@@ -152,6 +152,29 @@ export async function runOffHelperInteractionChecks({
     typeof poppedId === "string" && poppedId.length > 0,
     poppedId,
   );
+  await page.waitForFunction(() => {
+    const composer = document.querySelector(".composer");
+    return composer ? parseFloat(getComputedStyle(composer).paddingRight) > 100 : false;
+  }, { timeout: 5000 });
+  const popRoom = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const panel = rect(".helper-pop-layer .helper-panel");
+    const timeline = rect(".timeline");
+    const input = rect(".composer textarea");
+    const composer = document.querySelector(".composer");
+    return {
+      panelLeft: panel?.left ?? -1,
+      timelineRight: timeline?.right ?? Number.POSITIVE_INFINITY,
+      inputRight: input?.right ?? Number.POSITIVE_INFINITY,
+      composerPaddingRight: composer ? getComputedStyle(composer).paddingRight : null,
+    };
+  });
+  verify(
+    "P40-E2E-14 independent pop reserves timeline and composer room",
+    popRoom.panelLeft >= popRoom.timelineRight + 8 &&
+      popRoom.panelLeft >= popRoom.inputRight + 8,
+    popRoom,
+  );
   await popped.locator(".helper-close").click();
   await page.waitForSelector(
     `.helper-pop-layer .helper-panel .helper-timeline[data-chat-id="${poppedId}"]`,

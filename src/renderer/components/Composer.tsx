@@ -6,7 +6,7 @@
 // draft lives in the client store keyed by thread id — switching
 // threads, remounts and failed sends never lose text.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ChatThread, DownloadItem } from "../../shared/types";
 import {
   builtinSlashCommands,
@@ -124,6 +124,9 @@ export function Composer(props: {
   thread: ChatThread;
   mode?: "mock" | "synthetic-stdio" | "codex";
   readOnly?: boolean;
+  /** Horizontal room reserved for docked floating sub-agent panels
+   *  (frozen PanelReserve); undefined leaves the composer's base padding. */
+  style?: CSSProperties | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { thread } = props;
@@ -343,6 +346,7 @@ export function Composer(props: {
   return (
     <div
       className="composer"
+      style={props.style}
       onDragOver={(e) => {
         if (!readOnly && e.dataTransfer?.types?.includes("Files")) e.preventDefault();
       }}

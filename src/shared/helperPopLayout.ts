@@ -31,6 +31,10 @@ export const HELPER_PANEL_MIN_HEIGHT = 220;
 export const HELPER_PANEL_GAP = 12;
 export const HELPER_PANEL_SIDE_MARGIN = 20;
 export const HELPER_PANEL_INSET = 8;
+/** The narrowest chat column worth typing in; below it a panel sits
+ *  above the composer instead of taking horizontal room (frozen
+ *  SubagentPanelLayout.minComposerWidth). */
+export const HELPER_PANEL_MIN_COMPOSER_WIDTH = 360;
 /** Vertical offset that keeps a covered panel's title strip and close
  *  button outside the next panel in a narrow cascade.
  *  Matches the measured 52px helper-head strip with slack. */
@@ -59,6 +63,26 @@ export function helperPanelSizeForPane(
   return { width, height };
 }
 
+/** Horizontal reserve for a set of visible pop placements. Windows keeps
+ *  automatic pops on the pane's edge rather than recomputing them from
+ *  the centred composer column, so the reserve includes that edge margin
+ *  as well as the frozen panel+gap room. */
+export function helperPopReserve(
+  placements: ReadonlyArray<Pick<HelperPopPlacement, "corner">>,
+  panelWidth: number,
+  sitsBesideComposer: boolean,
+): { left: number; right: number } {
+  const sideRoom = sitsBesideComposer
+    ? panelWidth + HELPER_PANEL_GAP + HELPER_PANEL_SIDE_MARGIN
+    : 0;
+  const hasLeft = placements.some((p) => p.corner === "tl" || p.corner === "bl");
+  const hasRight = placements.some((p) => p.corner === "tr" || p.corner === "br");
+  return {
+    left: hasLeft ? sideRoom : 0,
+    right: hasRight ? sideRoom : 0,
+  };
+}
+
 /** Pure automatic-pop placement. Coordinates are relative to the whole
  *  chat pane, with the header and composer heights excluded up front.
  *  Wide panes use both side columns and divide vertical room instead of
@@ -70,6 +94,13 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
   placements: HelperPopPlacement[];
   mode: "wide" | "narrow";
   safe: { x: number; y: number; width: number; height: number };
+  /** Horizontal room the timeline and composer leave for docked pops
+   *  while one can still sit beside a usable composer (frozen
+   *  PanelReserve/composerReserve). */
+  reserve: { left: number; right: number };
+  panelWidth: number;
+  sitsBesideComposer: boolean;
+  fitsBothSides: boolean;
 } {
   const chromeTop = Math.max(0, input.chromeTop ?? 0);
   const composerBottom = Math.max(0, input.composerBottom ?? 0);
@@ -83,12 +114,30 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
   };
   const popCount = Math.max(0, Math.floor(input.runningHeads) - 1);
   const base = helperPanelSizeForPane(safe.width, safe.height, input.preferredSize);
-  const wide =
-    safe.width >=
-    base.width * 2 + 2 * HELPER_PANEL_SIDE_MARGIN + HELPER_PANEL_GAP;
+  const sitsBesideComposer =
+    safe.width - 2 * HELPER_PANEL_SIDE_MARGIN - base.width - HELPER_PANEL_GAP >=
+    HELPER_PANEL_MIN_COMPOSER_WIDTH;
+  const fitsBothSides =
+    safe.width - 2 * HELPER_PANEL_SIDE_MARGIN - 2 * (base.width + HELPER_PANEL_GAP) >=
+    HELPER_PANEL_MIN_COMPOSER_WIDTH;
+  const wide = fitsBothSides;
+  const finish = (
+    placements: HelperPopPlacement[],
+    mode: "wide" | "narrow",
+  ) => {
+    return {
+      placements,
+      mode,
+      safe,
+      reserve: helperPopReserve(placements, base.width, sitsBesideComposer),
+      panelWidth: base.width,
+      sitsBesideComposer,
+      fitsBothSides,
+    };
+  };
   const placements: HelperPopPlacement[] = [];
   if (popCount === 0 || safe.width <= 0 || safe.height <= 0) {
-    return { placements, mode: wide ? "wide" : "narrow", safe };
+    return finish(placements, wide ? "wide" : "narrow");
   }
 
   if (wide) {
@@ -105,11 +154,12 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
       const round = Math.floor(i / corners.length);
       const left = corner === "tl" || corner === "bl";
       const top = corner === "tl" || corner === "tr";
-      const x =
-        (left
-          ? HELPER_PANEL_SIDE_MARGIN
-          : safe.width - HELPER_PANEL_SIDE_MARGIN - base.width) +
-        (round === 0 ? 0 : left ? round * HELPER_POP_TITLE_STEP : -round * HELPER_POP_TITLE_STEP);
+      // Wide panes reserve the whole side column. Repeated panels cascade
+      // vertically in that column instead of stepping inward over the
+      // conversation they are supposed to leave clear.
+      const x = left
+        ? HELPER_PANEL_SIDE_MARGIN
+        : safe.width - HELPER_PANEL_SIDE_MARGIN - base.width;
       const y =
         (top
           ? HELPER_PANEL_INSET
@@ -125,7 +175,7 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
         mode: "wide",
       });
     }
-    return { placements, mode: "wide", safe };
+    return finish(placements, "wide");
   }
 
   const usableHeight = Math.max(0, safe.height - 2 * HELPER_PANEL_INSET);
@@ -142,7 +192,11 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
   const xMax = safe.width - HELPER_PANEL_SIDE_MARGIN - base.width;
   const xMin = HELPER_PANEL_SIDE_MARGIN;
   const spareX = Math.max(0, xMax - xMin);
-  const stepX = popCount > 1 ? Math.min(28, spareX / (popCount - 1)) : 0;
+  // When one side fits beside the composer, keep the cascade inside that
+  // reserved column. Only an overlaying too-narrow pane uses horizontal
+  // separation as a last resort for reachability.
+  const stepX =
+    sitsBesideComposer || popCount <= 1 ? 0 : Math.min(28, spareX / (popCount - 1));
   for (let i = 0; i < popCount; i += 1) {
     placements.push({
       x: safe.x + clamp(xMax - stepX * i, xMin, xMax),
@@ -154,5 +208,5 @@ export function helperPopLayout(input: HelperPopLayoutInput): {
       mode: "narrow",
     });
   }
-  return { placements, mode: "narrow", safe };
+  return finish(placements, "narrow");
 }
