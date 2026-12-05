@@ -121,6 +121,13 @@ describe("P1-41 artifact IPC", () => {
       await expect(
         Promise.resolve().then(() => ipcHandlers.get("artifacts:open")!(event, { threadId: thread.id, id: list[0]!.id })),
       ).rejects.toThrow("no longer available");
+
+      // Deleting the owner invalidates even its newest ids; a deleted-thread
+      // row can never become a confused-deputy shell open primitive.
+      ipcHandlers.get("threads:delete")!(event, { id: thread.id });
+      await expect(
+        Promise.resolve().then(() => ipcHandlers.get("artifacts:open")!(event, { threadId: thread.id, id: relisted[0]!.id })),
+      ).rejects.toThrow("no longer available");
     } finally {
       unreg();
       engine.shutdown();
@@ -268,10 +275,18 @@ describe("P1-41 artifact IPC", () => {
         );
       });
 
+      // P2-63 memory pressure may release this timeline from RAM. Toolbox
+      // reads must use the persisted segment rather than silently becoming
+      // empty (which would also drop the attachment exclusion).
+      store.flushNow();
+      expect(store.releaseThreadHistory(thread.id)).toBe(true);
+      expect(store.isThreadHistoryReleased(thread.id)).toBe(true);
+
       const list = (await ipcHandlers.get("artifacts:list")!(event, { threadId: thread.id })) as ThreadArtifactItem[];
       // The real output lists; the quoted attachment copy does not.
       expect(list.map((i) => i.name)).toEqual(["shell-generated.md"]);
       expect(engine.threadAttachmentPaths(thread.id)).toEqual([attachPath]);
+      expect(store.isThreadHistoryReleased(thread.id)).toBe(true);
 
       // Control: the same assistant quote on a thread whose user message did
       // NOT carry the attachment surfaces the copy — the exclusion, not the

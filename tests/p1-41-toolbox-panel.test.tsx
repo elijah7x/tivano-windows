@@ -183,6 +183,7 @@ function tree(
   refreshKey: string,
   onPlacement: (action: PlacementAction) => void,
   placement: TerminalPlacement = openOutputs,
+  readOnly = false,
 ): ReactElement {
   return createElement(
     LanguageContext.Provider,
@@ -192,6 +193,7 @@ function tree(
       refreshKey,
       placement,
       onPlacement,
+      readOnly,
     }),
   );
 }
@@ -326,6 +328,36 @@ describe("P1-41 mounted Toolbox outputs panel", () => {
 
       dom.fireDocument("keydown", { key: "Escape", target: { closest: () => null } });
       expect(closeCount()).toBe(2);
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("opens read-only outputs for inspection without composer-reference mutation", async () => {
+    const dom = installMountedDom();
+    try {
+      clientMock.callApi.mockImplementation((channel: string) => {
+        if (channel === "artifacts:list") return Promise.resolve([artifact("readonly.pdf")]);
+        return Promise.resolve(null);
+      });
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+
+      await act(async () => {
+        root.render(tree("0", () => {}, openOutputs, true));
+      });
+      expect(container.textContent ?? "").toContain("readonly.pdf");
+      const buttons = Array.from(container.getElementsByTagName("button"));
+      const toolboxButton = buttons.find((b) => b.getAttribute("aria-label") === "Toolbox");
+      expect(toolboxButton).toBeDefined();
+      expect((reactProps(toolboxButton!) as { disabled?: boolean } | undefined)?.disabled).not.toBe(true);
+      expect(buttons.filter((b) => b.getAttribute("aria-label") === "Reference in chat")).toHaveLength(0);
+      expect(buttons.filter((b) => b.getAttribute("aria-label") === "Reveal in File Explorer")).toHaveLength(1);
 
       await act(async () => {
         root.unmount();

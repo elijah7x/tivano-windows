@@ -160,6 +160,8 @@ export function registerIpc(opts: IpcOptions): () => void {
     return true;
   };
 
+  const artifacts = new ArtifactsService();
+
   handle("state:get", async () => {
     await engine.whenReady();
     return engine.snapshot();
@@ -195,6 +197,7 @@ export function registerIpc(opts: IpcOptions): () => void {
       .threads.filter((t) => t.projectId === p.id)
       .map((t) => t.id);
     const r = engine.deleteProject(p.id);
+    artifacts.clearThreads(threadIds);
     opts.terminals?.onThreadsDeleted(threadIds);
     opts.git?.onProjectDeleted(p.id);
     return r;
@@ -287,7 +290,6 @@ export function registerIpc(opts: IpcOptions): () => void {
     if (!opts.downloads) throw new Error("downloads are not available in this build");
     return opts.downloads.reveal();
   });
-  const artifacts = new ArtifactsService();
   const artifactPath = (threadId: string, id: string): string => {
     const path = artifacts.resolve(threadId, id);
     if (path === null) throw new EngineError("this output is no longer available");
@@ -425,11 +427,13 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("threads:unarchive", (p) => engine.unarchiveThread(p.id));
   handle("threads:delete", (p) => {
     const r = engine.deleteThread(p.id);
+    artifacts.clearThreads([p.id]);
     opts.terminals?.onThreadsDeleted([p.id]);
     return r;
   });
   handle("threads:delete-archived", (p) => {
     const deleted = engine.deleteArchivedThreads(p.ids);
+    artifacts.clearThreads(deleted);
     if (deleted.length) opts.terminals?.onThreadsDeleted(deleted);
     return { deleted };
   });
