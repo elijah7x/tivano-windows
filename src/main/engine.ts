@@ -368,6 +368,10 @@ export class Engine {
    *  during one still finishes the head immediately, but its report's
    *  diff waits for the copy bookkeeping to settle instead of racing it. */
   private readonly hydraBackupInFlight = new Map<string, Promise<void>>();
+  /** P2-05: deferred backup-report generation per head. Re-arming the
+   *  head invalidates every diff still in flight, so a stale report can
+   *  never rewrite the fresh turn's summary, notes, or landing state. */
+  private readonly hydraBackupReportGens = new Map<string, number>();
   /**
    * F05: draft attachments pending on a thread — main-side records
    * holding the library copy path; the renderer only ever sees the
@@ -1785,6 +1789,7 @@ export class Engine {
     this.provider.endSession?.(id);
     this.checkpoints?.threadDeleted(id);
     this.pendingAttachments.delete(id);
+    this.hydraBackupReportGens.delete(id);
     // F22: a deleted lead's runtime Hydra state dies with it — queued
     // delegations never spawn into a removed checkout.
     this.cleanupRemovedLeadHydraState(id);
@@ -2107,7 +2112,16 @@ export class Engine {
       info.landing = undefined;
       info.mergedAt = undefined;
       info.finishedAt = undefined;
+      info.reportNotes = undefined;
       info.backupReportAppended = undefined;
+      if (info.isNonGitCheckout === true && steeredHead.worktreeDir === undefined) {
+        // A deferred in-place backup report belongs to the turn the user
+        // steered away from. Its landing flag must not survive into the
+        // fresh turn, where it would be indistinguishable from the next
+        // report's own pending flag.
+        info.landingPending = undefined;
+      }
+      this.bumpHydraBackupReportGen(steeredHead.id);
       const lead = this.store.state.threads.find((t) => t.id === info.leadId);
       if (lead) this.recordHydraJobOpen(lead, info.batchId);
       // A kept copy stays bound — a stopped head's half-done edits are
@@ -6386,6 +6400,10 @@ export class Engine {
       info.landing = undefined;
       info.reportNotes = undefined;
       info.backupReportAppended = undefined;
+      if (info.isNonGitCheckout === true && target.worktreeDir === undefined) {
+        info.landingPending = undefined;
+      }
+      this.bumpHydraBackupReportGen(target.id);
       info.batchId = batchId;
       this.recordHydraJobOpen(lead, batchId);
       this.store.update(() => {});
@@ -7492,30 +7510,55 @@ export class Engine {
     }
   }
 
+  /** Advance the deferred-report generation for one head. Every re-arm
+   *  and every finished-turn report gets its own generation, so an older
+   *  async diff can overlap a newer one only as inert work. */
+  private bumpHydraBackupReportGen(headId: string): number {
+    const next = (this.hydraBackupReportGens.get(headId) ?? 0) + 1;
+    this.hydraBackupReportGens.set(headId, next);
+    return next;
+  }
+
+  private hydraBackupReportIsCurrent(headId: string, generation: number): boolean {
+    return this.hydraBackupReportGens.get(headId) === generation;
+  }
+
   /** Wait for every backup copy currently registered for a head before
    *  diffing it. The ledger is re-read after each await so a continuation
    *  backup that starts while an earlier one settles cannot race the
-   *  report either. */
-  private async hydraBackupReportWhenSettled(headId: string): Promise<void> {
+   *  report either. A re-arm invalidates the wait itself: the fresh run
+   *  owns whatever report comes next. */
+  private async hydraBackupReportWhenSettled(
+    headId: string,
+    generation: number,
+  ): Promise<void> {
     const seen = new Set<Promise<void>>();
     for (;;) {
+      if (!this.hydraBackupReportIsCurrent(headId, generation)) return;
       const run = this.hydraBackupInFlight.get(headId);
       if (run === undefined || seen.has(run)) break;
       seen.add(run);
       await run.catch(() => {});
     }
-    await this.hydraBackupReportThenLand(headId);
+    await this.hydraBackupReportThenLand(headId, generation);
   }
 
   /** Frozen `hydraHeadFinished`'s deferred half: an in-place head's
    *  report waits for the diff of its backed-up files, then joins the
    *  batch like any other — landingPending holds the batch open the
    *  same way a copy's landing does. */
-  private async hydraBackupReportThenLand(headId: string): Promise<void> {
+  private async hydraBackupReportThenLand(
+    headId: string,
+    generation: number,
+  ): Promise<void> {
+    if (!this.hydraBackupReportIsCurrent(headId, generation)) return;
     const head = this.store.state.threads.find((t) => t.id === headId);
     const info = head?.hydraHead;
     if (!head || !info || info.backupPath === undefined) {
-      return this.finishHydraLanding(headId);
+      if (this.hydraBackupReportIsCurrent(headId, generation)) {
+        return this.finishHydraLanding(headId);
+      }
+      return;
     }
     // Exact-home routing intentionally has no project binding. Even when
     // the head row inherited the lead's project id for grouping, that id
@@ -7550,6 +7593,7 @@ export class Engine {
               (key, vars) =>
                 translateHydraBackupMessage(this.store.state.settings.language, key, vars),
             );
+      if (!this.hydraBackupReportIsCurrent(headId, generation)) return;
       const cur = this.store.state.threads.find((t) => t.id === headId);
       if (cur?.hydraHead) {
         // Parse the head's own notes before the diff joins its summary —
@@ -7579,9 +7623,14 @@ export class Engine {
         cur.hydraHead.backupReportAppended = true;
       }
     } finally {
-      // Whatever the report did, the landing always finishes — a wedged
-      // landingPending would hold the whole batch's reports forever.
-      this.finishHydraLanding(headId);
+      // Whatever the report did, its own landing finishes — but only the
+      // live generation may clear that flag. A superseded report's head
+      // was re-armed (or its next report started) already, so finishing
+      // here would either resurrect the abandoned report or clear the
+      // fresh report's pending flag from under it.
+      if (this.hydraBackupReportIsCurrent(headId, generation)) {
+        this.finishHydraLanding(headId);
+      }
     }
   }
 
@@ -8478,9 +8527,10 @@ export class Engine {
       head.worktreeDir === undefined
     ) {
       info.landingPending = true;
-      void this.hydraBackupReportWhenSettled(head.id).catch(() => {
-        // hydraBackupReportThenLand's finally already finished the
-        // landing — calling it again here would queue a second report.
+      const reportGeneration = this.bumpHydraBackupReportGen(head.id);
+      void this.hydraBackupReportWhenSettled(head.id, reportGeneration).catch(() => {
+        // The report path finishes its own landing while its generation
+        // is live; a superseded one is inert and must not queue a report.
       });
       this.store.update(() => {});
       this.emit({ type: "thread-updated", thread: head });

@@ -1035,6 +1035,80 @@ describe("P2-05 owned-files contract (frozen v2)", () => {
     expect(stub.diffs.length).toBeGreaterThan(0);
   }, 20_000);
 
+  it("a steer during a deferred backup diff invalidates the stale report and clears old notes", async () => {
+    const { engine } = rig();
+    const folder = tmp("tivano-steer-backup-race-");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.txt"), "one\n");
+    const stub = fakeWorktreesStub();
+    let diffCalls = 0;
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    stub.hydraBackupDiff = async (project, before, after) => {
+      diffCalls += 1;
+      stub.diffProjects.push(project);
+      stub.diffs.push([before, after]);
+      if (diffCalls === 2) {
+        await secondGate;
+        return {
+          kind: "ok" as const,
+          output: "STALE-BACKUP-DIFF-2",
+          hitCap: false,
+        };
+      }
+      return {
+        kind: "ok" as const,
+        output: `BACKUP-DIFF-${diffCalls}`,
+        hitCap: false,
+      };
+    };
+    engine.attachWorktrees(stub as never);
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(
+      lead.id,
+      `do it [mock:hydra-path-files]${folder}|a.txt [mock:report-unfinished b.txt]`,
+    );
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    const info = head.hydraHead!;
+    await waitFor(() => info.status !== "running");
+    expect(info.status).toBe("completed");
+    await waitFor(() => (info.reportNotes?.unfinished ?? "").includes("b.txt"));
+    expect(info.reportNotes?.unfinished).toContain("b.txt");
+
+    // A user steer re-arms the same head as a fresh report generation: the
+    // parsed Unfinished flag from the report it leaves behind cannot follow it.
+    engine.sendTurn(head.id, "take over the first rework");
+    expect(info.status).toBe("running");
+    expect(info.reportNotes).toBeUndefined();
+    await waitFor(() => info.status !== "running");
+    expect(info.status).toBe("completed");
+    await waitFor(() => diffCalls === 2);
+    expect(info.landingPending).toBe(true);
+
+    // Steer again while that second report's diff is still awaiting. The
+    // fresh run owns the head now; the blocked diff may finish only as inert work.
+    engine.sendTurn(head.id, "take over the second rework");
+    expect(info.status).toBe("running");
+    expect(info.reportNotes).toBeUndefined();
+    expect(info.landingPending).toBeUndefined();
+    await waitFor(() => info.status !== "running");
+    expect(info.status).toBe("completed");
+    await waitFor(() => diffCalls >= 3);
+    await waitFor(() => (info.summary ?? "").includes("BACKUP-DIFF-3"));
+
+    releaseSecond();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(info.summary ?? "").toContain("BACKUP-DIFF-3");
+    expect(info.summary ?? "").not.toContain("STALE-BACKUP-DIFF-2");
+    expect((info.summary ?? "").match(/worked in place in/g) ?? []).toHaveLength(1);
+    expect(info.reportNotes).toBeUndefined();
+    expect(info.backupReportAppended).toBe(true);
+    expect(info.landingPending).toBeUndefined();
+  }, 20_000);
+
   it("a continuation keeps the same backup folder and re-arms the same head", async () => {
     const { engine } = rig();
     const folder = tmp("tivano-owned-cont-");
