@@ -2611,7 +2611,8 @@ function buildNoticeTemplates(): { key: string; re: RegExp }[] {
         k.split(/%@|%d/).join("").trim().length >= 12,
     ),
   );
-  for (const k of EXTRA_NOTICE_KEYS) if (k in zhHans) keys.add(k);
+  for (const k of EXTRA_NOTICE_KEYS)
+    if (k in zhHans || hydraBackupMessageTemplate("zh-Hans", k)) keys.add(k);
   return [...keys]
     .sort(
       (a, b) =>

@@ -16,6 +16,8 @@ const catalogs: Record<Exclude<LanguageId, "en">, Record<string, string>> = {
     "Not backed up (size, unsupported path or copy failure): %@": "未备份（文件过大、路径不受支持或复制失败）：%@",
     "[Diff truncated at 20,000 characters.]": "[差异已截断至 20,000 个字符。]",
     "Could not diff %@: %@": "无法比较 %@：%@",
+    "and %lld more": "以及另外 %lld 个",
+    "Diff budget reached before %lld more file(s): %@": "差异预算在还有 %lld 个文件未比较时用完：%@",
   },
   "zh-Hant": {
     "Added: %lld; removed: %lld.": "已新增：%lld；已移除：%lld。",
@@ -26,6 +28,8 @@ const catalogs: Record<Exclude<LanguageId, "en">, Record<string, string>> = {
     "Not backed up (size, unsupported path or copy failure): %@": "未備份（檔案過大、路徑不支援或複製失敗）：%@",
     "[Diff truncated at 20,000 characters.]": "[差異已截斷至 20,000 個字元。]",
     "Could not diff %@: %@": "無法比較 %@：%@",
+    "and %lld more": "以及另外 %lld 個",
+    "Diff budget reached before %lld more file(s): %@": "差異預算在還有 %lld 個檔案未比較時用完：%@",
   },
   ja: {
     "Added: %lld; removed: %lld.": "追加：%lld、削除：%lld。",
@@ -36,6 +40,8 @@ const catalogs: Record<Exclude<LanguageId, "en">, Record<string, string>> = {
     "Not backed up (size, unsupported path or copy failure): %@": "バックアップ対象外（サイズ超過、非対応パス、またはコピー失敗）：%@",
     "[Diff truncated at 20,000 characters.]": "[差分は 20,000 文字で切り詰められました。]",
     "Could not diff %@: %@": "%@ の差分を取得できませんでした：%@",
+    "and %lld more": "ほか %lld 件",
+    "Diff budget reached before %lld more file(s): %@": "差分の予算は残り %lld 個のファイルで上限に達しました: %@",
   },
   ko: {
     "Added: %lld; removed: %lld.": "추가됨: %lld, 제거됨: %lld.",
@@ -46,6 +52,8 @@ const catalogs: Record<Exclude<LanguageId, "en">, Record<string, string>> = {
     "Not backed up (size, unsupported path or copy failure): %@": "백업되지 않음(크기 초과, 지원되지 않는 경로 또는 복사 실패): %@",
     "[Diff truncated at 20,000 characters.]": "[차이 내용이 20,000자에서 잘렸습니다.]",
     "Could not diff %@: %@": "%@의 차이를 비교할 수 없습니다: %@",
+    "and %lld more": "외 %lld개",
+    "Diff budget reached before %lld more file(s): %@": "나머지 %lld개 파일을 비교하기 전에 diff 예산이 소진되었습니다: %@",
   },
   fr: {
     "Added: %lld; removed: %lld.": "Ajoutés : %lld ; supprimés : %lld.",
@@ -56,6 +64,8 @@ const catalogs: Record<Exclude<LanguageId, "en">, Record<string, string>> = {
     "Not backed up (size, unsupported path or copy failure): %@": "Non sauvegardé (taille, chemin non pris en charge ou échec de copie) : %@",
     "[Diff truncated at 20,000 characters.]": "[Diff tronqué à 20 000 caractères.]",
     "Could not diff %@: %@": "Impossible de comparer %@ : %@",
+    "and %lld more": "et %lld autres",
+    "Diff budget reached before %lld more file(s): %@": "Le budget de diff est épuisé avant %lld fichier(s) restants : %@",
   },
 };
 

@@ -135,6 +135,19 @@ export function hydraOwnershipPath(
   return p === r || p.startsWith(r + "\\") ? path : undefined;
 }
 
+/** Catalog lookup for the report's user-facing lines — the engine feeds
+ *  the active UI language, while tests and callers without one keep the
+ *  English source keys. */
+export type HydraBackupTranslator = (
+  key: string,
+  vars?: string[],
+) => string;
+
+const sourceTranslator: HydraBackupTranslator = (key, vars = []) => {
+  let i = 0;
+  return key.replace(/%lld|%@|%d/g, (m) => (i < vars.length ? vars[i++]! : m));
+};
+
 /** Frozen `hydraFileListing`: the first 50 paths of a report list,
  *  plus how many were left out. `charCap` additionally bounds the
  *  shown characters so a few long paths cannot run the report past
@@ -143,6 +156,7 @@ export function hydraFileListing(
   files: string[],
   limit = LISTING_LIMIT,
   charCap = Number.POSITIVE_INFINITY,
+  translate: HydraBackupTranslator = sourceTranslator,
 ): string {
   const shown: string[] = [];
   let used = 0;
@@ -154,7 +168,8 @@ export function hydraFileListing(
   }
   let text = shown.join(", ");
   const rest = files.length - shown.length;
-  if (rest > 0) text += `${shown.length ? "\nand " : ""}${rest} more`;
+  if (rest > 0)
+    text += `${shown.length ? "\n" : ""}${translate("and %lld more", [String(rest)])}`;
   return text;
 }
 
@@ -278,19 +293,6 @@ export type HydraDiffRunner = (
   hitCap?: boolean | undefined;
 }>;
 
-/** Catalog lookup for the report's user-facing lines — the engine feeds
- *  the active UI language, while tests and callers without one keep the
- *  English source keys. */
-export type HydraBackupTranslator = (
-  key: string,
-  vars?: string[],
-) => string;
-
-const sourceTranslator: HydraBackupTranslator = (key, vars = []) => {
-  let i = 0;
-  return key.replace(/%lld|%@|%d/g, (m) => (i < vars.length ? vars[i++]! : m));
-};
-
 /** The fields `hydraBackupReport` reads — a plain shape so a test can
  *  drive it without a whole head record. */
 export interface HydraBackupReportInfo {
@@ -391,7 +393,10 @@ export async function hydraBackupReport(
       // what tells the reader the diff list is incomplete, so push it
       // whole and mark the report truncated.
       parts.push(
-        `Diff budget reached before ${paths.length - idx + 1} more file(s): ${hydraFileListing(paths.slice(idx - 1), LISTING_LIMIT, 4000)}`,
+        translate("Diff budget reached before %lld more file(s): %@", [
+          String(paths.length - idx + 1),
+          hydraFileListing(paths.slice(idx - 1), LISTING_LIMIT, 4000, translate),
+        ]),
       );
       truncated = true;
       break;
@@ -437,7 +442,7 @@ export async function hydraBackupReport(
   // persisted-path bound of 2K).
   if (skipped.length) {
     parts.push(
-      translate("Not backed up (size, unsupported path or copy failure): %@", [hydraFileListing(skipped, LISTING_LIMIT, 4000)]),
+      translate("Not backed up (size, unsupported path or copy failure): %@", [hydraFileListing(skipped, LISTING_LIMIT, 4000, translate)]),
     );
   }
   parts.push(translate("Added: %lld; removed: %lld.", [String(added), String(removed)]));

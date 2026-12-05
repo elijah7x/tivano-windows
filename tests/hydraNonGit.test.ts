@@ -16,6 +16,7 @@ import {
   copyHydraOwnedFiles,
   hydraBackupReport,
   hydraCanonical,
+  hydraFileListing,
   hydraOwnedDirectory,
   hydraOwnedPathIsSafe,
   hydraOwnershipPath,
@@ -1369,6 +1370,22 @@ describe("P2-05 hydraBackup module (frozen AppModel+HydraBackup)", () => {
     );
     expect(trunc).toContain("[Diff truncated at 20,000 characters.]");
     expect(trunc!.length).toBeLessThan(30_000);
+  });
+
+  it("hydraFileListing renders its overflow suffix in the active language", () => {
+    const files = Array.from({ length: 8 }, (_, i) => `file-${i}.txt`);
+    const rendered = hydraFileListing(files, 3, 4000, (key, vars) =>
+      translateHydraBackupMessage("zh-Hans", key, vars),
+    );
+    expect(rendered).toContain("以及另外 5 个");
+    expect(rendered).not.toContain("and 5 more");
+    expect(
+      translateHydraBackupMessage(
+        "zh-Hans",
+        "Diff budget reached before %lld more file(s): %@",
+        ["5", rendered],
+      ),
+    ).toContain("差异预算在还有 5 个文件未比较时用完");
   });
 
   it("hydraBackupReport renders its catalog strings in the active language", async () => {
