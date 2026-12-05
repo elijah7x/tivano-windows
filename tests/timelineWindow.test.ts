@@ -13,6 +13,7 @@ import {
   timelineSlice,
   scrollFollowRelease,
   scrollFollowRepin,
+  scrollReaderDelta,
   shouldPageHistory,
 } from "../src/shared/timelineWindow";
 
@@ -84,6 +85,16 @@ describe("scroll-follow release contract", () => {
     expect(scrollFollowRelease(0.4, -12, true)).toBe(false);
     // Scrollbar/keyboard movement no wheel/touch event explains still counts.
     expect(scrollFollowRelease(40, -12, false, true)).toBe(true);
+  });
+
+  it("separates reader movement from a coalesced programmatic snap", () => {
+    // A 650px snap and a 50px upward wheel landing in one coalesced
+    // scroll event still expose the reader's -50px part.
+    expect(scrollReaderDelta(1600, 1000, 650)).toBe(-50);
+    // The same snap plus a deliberate downward wheel exposes re-pin travel.
+    expect(scrollReaderDelta(1700, 1000, 650)).toBe(50);
+    // Content growth alone contributes no reader movement.
+    expect(scrollReaderDelta(1000, 1000, 0)).toBe(0);
   });
 
   it("re-pins only while moving down into the frozen 8px band", () => {

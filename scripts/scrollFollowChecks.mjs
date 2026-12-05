@@ -44,11 +44,14 @@ export async function runScrollFollowChecks({
     ...extra,
   });
   const messages = [];
-  for (let i = 1; i <= 26; i++) {
+  for (let i = 1; i <= 50; i++) {
     // Real post-A22 rows carry the turn they belong to; grouping them is
     // what makes the frozen 12-block window hide a pageable tail here.
+    // The oldest turns stay short so the exact-top cooldown-bypass check
+    // can cross one final prepended page inside a single fast wheel gesture.
     messages.push(m(`u${i}`, "user", `prompt ${i}`, { turnId: `seed-turn-${i}` }));
-    messages.push(m(`a${i}`, "assistant", `reply ${i} ` + "x".repeat(2500), { turnId: `seed-turn-${i}` }));
+    const reply = i <= 14 ? `short reply ${i}` : `reply ${i} ` + "x".repeat(2500);
+    messages.push(m(`a${i}`, "assistant", reply, { turnId: `seed-turn-${i}` }));
   }
   const storePath = join(dataRoot, "store.json");
   if (!existsSync(storePath)) {
@@ -273,9 +276,11 @@ export async function runScrollFollowChecks({
     );
   }
 
-  // SF-05d: the frozen top pill taps a page itself.
+  // SF-05d: the frozen top pill taps a page itself. The pill is an
+  // in-flow row like frozen's, so the synthetic tap invokes its click
+  // handler directly rather than requiring it to float over the viewport.
   if ((await pill.count()) > 0) {
-    await pill.click();
+    await pill.evaluate((button) => button.click());
     await page.waitForTimeout(300);
   }
   const n2 = await pillHidden();
@@ -285,21 +290,33 @@ export async function runScrollFollowChecks({
     { n1: paged.n1, n2 },
   );
 
-  // SF-05e: history is never stranded — wheel landings into the top
-  // screenful (or exactly onto scrollTop 0 inside the cooldown) keep
-  // paging, and the pill remains the tap-through fallback at a hard
-  // top where a wheel produces no scroll event.
-  for (let i = 0; i < 12; i++) {
-    await wheelUp(2, -1200, 50);
-    await page.waitForTimeout(120);
-    if ((await pillHidden()) === 0) break;
-    if ((await pill.count()) > 0) await pill.click();
-    await page.waitForTimeout(160);
+  // SF-05e: exact-top landings really bypass the page cooldown. One
+  // setup pill page leaves the twelve oldest (short) blocks hidden. Wheel
+  // input alone then pages ten of them; the same fast gesture crosses that
+  // short prepended page, lands exactly on scrollTop 0 inside 450ms, and
+  // must load the final rows instead of stranding them. No pill click is
+  // inside this loop, so a broken wheel-at-top path cannot be masked.
+  if ((await pill.count()) > 0) {
+    await pill.evaluate((button) => button.click());
+    await page.waitForTimeout(300);
   }
+  const setupHidden = await pillHidden();
+  const drops = [];
+  for (let i = 0; i < 16 && (await pillHidden()) > 0; i++) {
+    const before = await pillHidden();
+    await wheelUp(1, -1600, 0);
+    await page.waitForTimeout(50);
+    const after = await pillHidden();
+    if (after >= 0 && after < before) {
+      drops.push({ at: Date.now(), before, after, top: (await metrics()).top });
+    }
+  }
+  const rapidExactTopPage =
+    drops.length >= 2 && drops[1].at - drops[0].at >= 0 && drops[1].at - drops[0].at < 450;
   verify(
-    "SF-05e no stranding at scrollTop 0",
-    (await pillHidden()) === 0,
-    { pill: await pill.count() },
+    "SF-05e exact-top wheel paging is not stranded",
+    setupHidden > 10 && setupHidden <= 14 && (await pillHidden()) === 0 && rapidExactTopPage,
+    { setupHidden, drops, pill: await pillHidden() },
   );
 
   // SF-06: a held pointer suppresses the growth snap even with the pin

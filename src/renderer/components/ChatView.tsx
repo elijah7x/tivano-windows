@@ -82,6 +82,7 @@ import {
   timelineSlice,
   scrollFollowRelease,
   scrollFollowRepin,
+  scrollReaderDelta,
   shouldPageHistory,
 } from "../../shared/timelineWindow";
 
@@ -492,6 +493,22 @@ export function nextHydraPanelState(
   }
 }
 
+type TimelineScrollAnchor =
+  | { kind: "bottom"; bottom: number }
+  | { kind: "row"; id: string; top: number; bottom: number };
+
+function captureTimelineScrollAnchor(el: HTMLDivElement): TimelineScrollAnchor {
+  const bottom = el.scrollHeight - el.scrollTop;
+  const viewportTop = el.getBoundingClientRect().top;
+  for (const row of el.querySelectorAll<HTMLElement>("[data-mid]")) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > viewportTop + 4 && row.dataset.mid) {
+      return { kind: "row", id: row.dataset.mid, top: rect.top, bottom };
+    }
+  }
+  return { kind: "bottom", bottom };
+}
+
 export function ChatView(props: {
   thread: ChatThread | null;
   /** F22: every thread — the Hydra panel resolves a lead's heads and a
@@ -589,7 +606,7 @@ export function ChatView(props: {
     setWindowThreadId(threadId);
     setTimelineVisible(TIMELINE_WINDOW.firstPaint);
   }
-  const timelineAnchorRef = useRef<number | null>(null);
+  const timelineAnchorRef = useRef<TimelineScrollAnchor | null>(null);
   const timelineJumpRef = useRef<string | null>(null);
   const timelineLastPageRef = useRef(0);
   const timelineVisibleRef = useRef(timelineVisible);
@@ -600,7 +617,8 @@ export function ChatView(props: {
   const timelineWheelUntilRef = useRef(0);
   const timelineProgrammaticUntilRef = useRef(0);
   const timelineJumpUntilRef = useRef(0);
-  const timelineLastScrollRef = useRef<{ top: number; height: number; at: number } | null>(null);
+  const timelineProgrammaticDeltaRef = useRef(0);
+  const timelineLastScrollRef = useRef<{ top: number; dist: number; at: number } | null>(null);
   const timelineWaitRef = useRef<string | null>(null);
   const waitKey =
     thread?.turn?.question?.status === "pending"
@@ -614,6 +632,24 @@ export function ChatView(props: {
     () => timelineSlice(timelineItems, timelineVisible),
     [timelineItems, timelineVisible],
   );
+  const noteTimelineProgrammaticScroll = useCallback((delta: number) => {
+    timelineProgrammaticDeltaRef.current += delta;
+  }, []);
+  const setTimelineProgrammaticTop = useCallback(
+    (el: HTMLDivElement, top: number) => {
+      const before = el.scrollTop;
+      el.scrollTop = top;
+      noteTimelineProgrammaticScroll(el.scrollTop - before);
+    },
+    [noteTimelineProgrammaticScroll],
+  );
+  const snapTimelineToEnd = useCallback(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    const now = performance.now();
+    timelineProgrammaticUntilRef.current = now + 500;
+    setTimelineProgrammaticTop(el, Math.max(0, el.scrollHeight - el.clientHeight));
+  }, [setTimelineProgrammaticTop]);
   const mdLabels = useMemo<MarkdownLabels>(
     () => ({
       copy: t("Copy"),
@@ -710,7 +746,10 @@ export function ChatView(props: {
       // window change would apply.
       const el = timelineRef.current;
       if (el && timelineVisibleRef.current < TIMELINE_WINDOW.initial)
-        timelineAnchorRef.current = el.scrollHeight - el.scrollTop;
+        timelineAnchorRef.current = {
+          kind: "bottom",
+          bottom: el.scrollHeight - el.scrollTop,
+        };
       setTimelineVisible((v) => timelineGrownOpen(v));
     }, 40);
     return () => window.clearTimeout(t);
@@ -722,9 +761,14 @@ export function ChatView(props: {
   useEffect(() => {
     if (!threadId) return;
     return clientStore.onAttendedSend((sentThreadId) => {
-      if (sentThreadId === threadId) timelineFollowingRef.current = true;
+      if (sentThreadId !== threadId) return;
+      timelineFollowingRef.current = true;
+      // Main may have emitted the new-turn events before the accepting IPC
+      // resolved. Snap now as well as on later growth so an attended send
+      // never waits for first text to fetch the reader.
+      if (!timelineInteractRef.current) snapTimelineToEnd();
     });
-  }, [threadId]);
+  }, [threadId, snapTimelineToEnd]);
 
   // P2-30: a newly-outstanding question re-pins (the turn waits on the
   // reader); approvals never do — frozen ThreadTimeline lastEntryID behavior.
@@ -747,19 +791,15 @@ export function ChatView(props: {
     // first launch with no selection).
   }, [thread != null]);
 
-  const snapTimelineToEnd = useCallback(() => {
-    const el = timelineRef.current;
-    if (!el) return;
-    const now = performance.now();
-    timelineProgrammaticUntilRef.current = now + 500;
-    timelineLastScrollRef.current = { top: el.scrollTop, height: el.scrollHeight, at: now };
-    el.scrollTop = el.scrollHeight;
-  }, []);
   const endTimelineInteraction = useCallback(() => {
+    if (!timelineInteractRef.current) return;
     timelineInteractRef.current = false;
     // A pin that was armed while the press held takes effect when the
     // press ends; it never interrupts the held scroll itself.
-    if (timelineFollowingRef.current) snapTimelineToEnd();
+    if (timelineFollowingRef.current) {
+      snapTimelineToEnd();
+      setTimelineVisible((v) => timelineFollowReset(v, true));
+    }
   }, [snapTimelineToEnd]);
   useEffect(() => {
     const end = () => endTimelineInteraction();
@@ -786,7 +826,9 @@ export function ChatView(props: {
     // Following the live tail past the eager limit collapses the window
     // (frozen): a reader who paged back keeps what they loaded only while
     // nothing new pins them to the end.
-    setTimelineVisible((v) => timelineFollowReset(v, timelineFollowingRef.current));
+    setTimelineVisible((v) =>
+      timelineFollowReset(v, timelineFollowingRef.current && !timelineInteractRef.current),
+    );
   }, [threadId, thread?.messages.length, thread?.turn?.seq, thread?.turn?.status, waitKey, snapTimelineToEnd]);
 
   // A page landing prepends rows: hold the reader's spot by measuring the
@@ -801,7 +843,14 @@ export function ChatView(props: {
     if (el && anchor !== null) {
       timelineAnchorRef.current = null;
       timelineProgrammaticUntilRef.current = performance.now() + 500;
-      el.scrollTop = el.scrollHeight - anchor;
+      let top = el.scrollHeight - anchor.bottom;
+      if (anchor.kind === "row") {
+        const row = el.querySelector<HTMLElement>(`[data-mid="${anchor.id}"]`);
+        if (row) {
+          top = el.scrollTop + (row.getBoundingClientRect().top - anchor.top);
+        }
+      }
+      setTimelineProgrammaticTop(el, top);
     }
     const jumpId = timelineJumpRef.current;
     if (el && jumpId !== null) {
@@ -809,9 +858,12 @@ export function ChatView(props: {
       const now = performance.now();
       timelineProgrammaticUntilRef.current = now + 500;
       timelineJumpUntilRef.current = now + 1500;
-      el
-        .querySelector<HTMLElement>(`[data-mid="${jumpId}"]`)
-        ?.scrollIntoView({ block: "start" });
+      const row = el.querySelector<HTMLElement>(`[data-mid="${jumpId}"]`);
+      if (row) {
+        const before = el.scrollTop;
+        row.scrollIntoView({ block: "start" });
+        noteTimelineProgrammaticScroll(el.scrollTop - before);
+      }
     }
   }, [timelineVisible]);
 
@@ -819,7 +871,7 @@ export function ChatView(props: {
     const el = timelineRef.current;
     if (!el || windowedHidden === 0) return;
     timelineLastPageRef.current = Date.now();
-    timelineAnchorRef.current = el.scrollHeight - el.scrollTop;
+    timelineAnchorRef.current = captureTimelineScrollAnchor(el);
     setTimelineVisible((v) => timelinePagedBack(v));
   };
 
@@ -1179,9 +1231,9 @@ export function ChatView(props: {
     healScrollRef.current = null;
     timelineProgrammaticUntilRef.current = performance.now() + 500;
     if (saved.wasAtBottom) {
-      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+      setTimelineProgrammaticTop(el, Math.max(0, el.scrollHeight - el.clientHeight));
     } else {
-      el.scrollTop = saved.scrollTop;
+      setTimelineProgrammaticTop(el, saved.scrollTop);
     }
     auditAndHealTimeline(el, { repaintVisible: true });
   }, [healEpochs]);
@@ -1611,23 +1663,24 @@ export function ChatView(props: {
           const scrollHeight = el.scrollHeight;
           const dist = scrollHeight - scrollTop - el.clientHeight;
           const prev = timelineLastScrollRef.current;
-          // Deltas are meaningful only across the same document height;
-          // growth/layout shifts are content movement, never reader input.
-          const delta = prev && prev.height === scrollHeight ? scrollTop - prev.top : 0;
+          // Bottom growth does not move scrollTop by itself. Subtract the
+          // movement our own snaps/restores applied since the last scroll
+          // event so a coalesced event still exposes the reader's part.
+          const programmaticDelta = timelineProgrammaticDeltaRef.current;
+          timelineProgrammaticDeltaRef.current = 0;
+          const delta = prev ? scrollReaderDelta(scrollTop, prev.top, programmaticDelta) : 0;
           const user = now < timelineWheelUntilRef.current || timelineInteractRef.current;
           const programmatic =
             now < timelineProgrammaticUntilRef.current || now < timelineJumpUntilRef.current;
           const unexplainedUp = delta < -0.1 && !user && !programmatic;
-          timelineLastScrollRef.current = { top: scrollTop, height: scrollHeight, at: now };
+          timelineLastScrollRef.current = { top: scrollTop, dist, at: now };
           // A genuine wheel/touch/pointer scroll wins even while a
           // programmatic snap is settling; only unexplained movement is
           // suppressed for that settling window.
           if (scrollFollowRelease(dist, delta, user, unexplainedUp)) {
             timelineFollowingRef.current = false;
           }
-          const prevDist = prev
-            ? scrollHeight - prev.top - el.clientHeight
-            : Number.POSITIVE_INFINITY;
+          const prevDist = prev ? prev.dist : Number.POSITIVE_INFINITY;
           if ((user || !programmatic) && delta > 0.1 && scrollFollowRepin(dist, prevDist)) {
             timelineFollowingRef.current = true;
           }
@@ -2052,9 +2105,9 @@ export function ChatView(props: {
               className="continue-btn"
               disabled={props.readOnly === true}
               onClick={() =>
-                void callApi("turns:continue", { threadId: thread.id }).catch(
-                  () => {},
-                )
+                void callApi("turns:continue", { threadId: thread.id })
+                  .then(() => clientStore.markAttendedSend(thread.id))
+                  .catch(() => {})
               }
             >
               {t("Continue")}
@@ -2100,6 +2153,7 @@ export function ChatView(props: {
       <TimelineMinimap
         messages={thread.messages}
         scrollRef={timelineRef}
+        onProgrammaticScroll={noteTimelineProgrammaticScroll}
         onJumpToMessage={(id) => {
           const idx = timelineItems.findIndex((it) =>
             it.kind === "lone"

@@ -58,6 +58,18 @@ export function timelineFollowReset(
     : visible;
 }
 
+/** Reader movement inside one scroll event: raw scrollTop movement minus
+ * the displacement the timeline itself applied programmatically. Bottom
+ * appends do not move scrollTop on their own, so this stays meaningful
+ * even when streaming growth changed scrollHeight since the previous event. */
+export function scrollReaderDelta(
+  scrollTop: number,
+  previousTop: number,
+  programmaticDelta: number,
+): number {
+  return scrollTop - previousTop - programmaticDelta;
+}
+
 /** Frozen `shouldUnfollow`: only a genuine upward reader move — or an
  * upward scrollbar/keyboard move no input event explains — releases the
  * pin. Content growth, layout settling and programmatic snaps never do. */
