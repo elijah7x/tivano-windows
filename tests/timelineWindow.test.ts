@@ -6,6 +6,8 @@
 import { describe, expect, it } from "vitest";
 import {
   TIMELINE_WINDOW,
+  isTimelineScrollKey,
+  timelineAnchoredSlice,
   timelineFollowReset,
   timelineGrownOpen,
   timelineJumpWindow,
@@ -14,6 +16,7 @@ import {
   scrollFollowRelease,
   scrollFollowRepin,
   scrollReaderDelta,
+  scrollUnexplainedUp,
   shouldPageHistory,
   timelinePrependTargetScrollTop,
 } from "../src/shared/timelineWindow";
@@ -38,6 +41,36 @@ describe("timelineWindow", () => {
     // A window past the total shows everything and hides nothing.
     expect(timelineSlice(items, 40)).toEqual({ shown: items, hidden: 0 });
     expect(timelineSlice([], 12)).toEqual({ shown: [], hidden: 0 });
+  });
+
+  it("anchors the mounted window start by identity when rows append", () => {
+    const keyOf = (item: number) => `row-${item}`;
+    const items = Array.from({ length: 30 }, (_, i) => i);
+    const initial = timelineAnchoredSlice(items, 12, "row-18", keyOf);
+    expect(initial.shown[0]).toBe(18);
+    expect(initial.hidden).toBe(18);
+
+    // Appending a row must not evict row 18 from the front of the mounted
+    // window just because the fixed suffix count stayed unchanged.
+    const appended = timelineAnchoredSlice([...items, 30], 12, "row-18", keyOf);
+    expect(appended.shown[0]).toBe(18);
+    expect(appended.hidden).toBe(18);
+    expect(appended.shown).toHaveLength(13);
+    expect(appended.startKey).toBe("row-18");
+  });
+
+  it("falls back to the newest tail when an anchored row disappears", () => {
+    const keyOf = (item: number) => `row-${item}`;
+    const items = Array.from({ length: 30 }, (_, i) => i);
+    const missing = timelineAnchoredSlice(items, 12, "row-not-present", keyOf);
+    expect(missing.startIndex).toBe(18);
+    expect(missing.shown).toEqual(items.slice(18));
+    expect(timelineAnchoredSlice([], 12, null, keyOf)).toEqual({
+      shown: [],
+      hidden: 0,
+      startIndex: 0,
+      startKey: null,
+    });
   });
 
   it("grows firstPaint to initial a beat after open", () => {
@@ -98,6 +131,43 @@ describe("scroll-follow release contract", () => {
     expect(scrollReaderDelta(1700, 1000, 650)).toBe(50);
     // Content growth alone contributes no reader movement.
     expect(scrollReaderDelta(1000, 1000, 0)).toBe(0);
+  });
+
+  it("uses the pre-snap distance for a deterministic single-input coalesced release", () => {
+    // One upward wheel moves the reader 50px away from the end, then a
+    // streaming snap returns the scrollport before the coalesced scroll
+    // event is evaluated. The post-snap distance is zero, but the pre-snap
+    // distance proves the reader had left the bottom.
+    const readerDelta = scrollReaderDelta(1600, 1000, 650);
+    expect(readerDelta).toBe(-50);
+    expect(scrollFollowRelease(0, readerDelta, true, false, 50)).toBe(true);
+    // Without that preserved pre-snap position the same coalesced event
+    // would incorrectly keep the pin armed.
+    expect(scrollFollowRelease(0, readerDelta, true)).toBe(false);
+  });
+
+  it("does not treat programmatic settling or shrink clamping as unexplained reader input", () => {
+    const base = {
+      delta: -20,
+      userScrolling: false,
+      programmatic: false,
+      heightShrank: false,
+    };
+    // A true residual can still be a scrollbar move whose input event was
+    // not delivered to the timeline.
+    expect(scrollUnexplainedUp(base)).toBe(true);
+    expect(scrollUnexplainedUp({ ...base, programmatic: true })).toBe(false);
+    expect(scrollUnexplainedUp({ ...base, heightShrank: true })).toBe(false);
+    expect(scrollUnexplainedUp({ ...base, userScrolling: true })).toBe(false);
+    expect(scrollUnexplainedUp({ ...base, delta: 20 })).toBe(false);
+  });
+
+  it("recognizes the keyboard keys that scroll a focused timeline", () => {
+    expect(isTimelineScrollKey("PageUp")).toBe(true);
+    expect(isTimelineScrollKey("ArrowDown")).toBe(true);
+    expect(isTimelineScrollKey("Home")).toBe(true);
+    expect(isTimelineScrollKey("a")).toBe(false);
+    expect(isTimelineScrollKey("Enter")).toBe(false);
   });
 
   it("re-pins only while moving down into the frozen 8px band", () => {

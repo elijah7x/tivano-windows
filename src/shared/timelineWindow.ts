@@ -27,6 +27,32 @@ export function timelineSlice<T>(
   return { shown: items.slice(hidden), hidden };
 }
 
+/** The mounted window anchored by item identity rather than by a fixed
+ * suffix. Once `startKey` points at an item, appending rows at the end keeps
+ * that same first row mounted; a missing key falls back to the newest tail so
+ * rewound or regrouped history cannot strand the window. */
+export function timelineAnchoredSlice<T>(
+  items: readonly T[],
+  visible: number,
+  startKey: string | null,
+  keyOf: (item: T) => string,
+): { shown: T[]; hidden: number; startIndex: number; startKey: string | null } {
+  const tailStart = Math.max(0, items.length - Math.max(0, visible));
+  let startIndex = tailStart;
+  if (startKey !== null) {
+    const anchored = items.findIndex((item) => keyOf(item) === startKey);
+    if (anchored >= 0) startIndex = anchored;
+  }
+  if (startIndex >= items.length) startIndex = tailStart;
+  const first = items[startIndex];
+  return {
+    shown: items.slice(startIndex),
+    hidden: startIndex,
+    startIndex,
+    startKey: first === undefined ? null : keyOf(first),
+  };
+}
+
 /** The window size after the open paint: firstPaint → initial, unless the
  *  reader already paged back further. */
 export function timelineGrownOpen(visible: number): number {
@@ -84,16 +110,49 @@ export function scrollReaderDelta(
 
 /** Frozen `shouldUnfollow`: only a genuine upward reader move — or an
  * upward scrollbar/keyboard move no input event explains — releases the
- * pin. Content growth, layout settling and programmatic snaps never do. */
+ * pin. Content growth, layout settling and programmatic snaps never do.
+ * `preProgrammaticDistanceFromBottom` preserves how far the reader had moved
+ * away from the end before a coalesced snap wrote the scrollport back to it. */
 export function scrollFollowRelease(
   distanceFromBottom: number,
   delta: number,
   userScrolling: boolean,
   unexplainedUp = false,
+  preProgrammaticDistanceFromBottom = 0,
 ): boolean {
+  const releaseDistance = Math.max(distanceFromBottom, preProgrammaticDistanceFromBottom);
   return (userScrolling || unexplainedUp) &&
-    distanceFromBottom > 0.5 &&
+    releaseDistance > 0.5 &&
     delta < -0.1;
+}
+
+/** Residual upward movement counts as scrollbar/keyboard input only when it
+ * is not already explained by a deliberate input event, a settling
+ * programmatic scroll, or a document shrink clamping scrollTop. Those cases
+ * are layout/scroll machinery, not reader intent. */
+export function scrollUnexplainedUp(args: {
+  delta: number;
+  userScrolling: boolean;
+  programmatic: boolean;
+  heightShrank: boolean;
+}): boolean {
+  return args.delta < -0.1 &&
+    !args.userScrolling &&
+    !args.programmatic &&
+    !args.heightShrank;
+}
+
+/** Keys Chromium uses for scrollport navigation when the timeline itself has
+ * focus. Marking them as reader input keeps keyboard scrolling distinct from
+ * layout clamping without treating every unexplained layout move as input. */
+export function isTimelineScrollKey(key: string): boolean {
+  return key === "PageUp" ||
+    key === "PageDown" ||
+    key === "ArrowUp" ||
+    key === "ArrowDown" ||
+    key === "Home" ||
+    key === "End" ||
+    key === " ";
 }
 
 /** Frozen 8px re-pin band: scrolling down into it re-arms follow. */

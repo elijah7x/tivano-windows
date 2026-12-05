@@ -31,9 +31,11 @@ export async function runScrollFollowChecks({
     if (!ok) throw new Error(name);
   };
 
-  // Seed a thread long enough to overflow the windowed tail (26 tall
-  // messages > the 12-block initial window), with earlier history left
-  // hidden so scroll-back paging has rows to load.
+  // Seed a thread long enough to overflow the windowed tail (54 turn blocks,
+  // far beyond the 12-block initial window), with earlier history left hidden
+  // so scroll-back paging has rows to load. The count leaves exactly twelve
+  // short head blocks hidden after the fixed setup pages below, which is what
+  // the exact-top cooldown-bypass check needs.
   const tid = randomUUID();
   const m = (id, role, content, extra = {}) => ({
     id,
@@ -44,7 +46,7 @@ export async function runScrollFollowChecks({
     ...extra,
   });
   const messages = [];
-  for (let i = 1; i <= 50; i++) {
+  for (let i = 1; i <= 54; i++) {
     // Real post-A22 rows carry the turn they belong to; grouping them is
     // what makes the frozen 12-block window hide a pageable tail here.
     // The oldest turns stay short so the exact-top cooldown-bypass check
@@ -156,22 +158,24 @@ export async function runScrollFollowChecks({
   mm = await metrics();
   verify("SF-02", released.dist > 50 && mm.dist > 50, { released, after: mm });
 
-  // SF-02b: scrollbar/keyboard-style upward movement has no input event on
-  // the timeline. During streaming it must still release follow once the
-  // timeline's own measured writes are subtracted.
+  // SF-02b: keyboard scrolling the focused timeline is explicit reader
+  // input even while streaming snaps keep landing. During streaming it must
+  // still release follow once the timeline's own measured writes are
+  // subtracted.
   await tl.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await tl.focus();
   await page.waitForTimeout(150);
-  await sendTurn("[mock:slow] scrollbar release check");
+  await sendTurn("[mock:slow] keyboard release check");
   await page.waitForTimeout(300); // let the stream start
-  await tl.evaluate((el) => { el.scrollTop = Math.max(0, el.scrollTop - 520); });
+  await page.keyboard.press("PageUp");
   await page.waitForTimeout(400); // chunks keep landing while released
-  const unexplainedReleased = await metrics();
+  const keyboardReleased = await metrics();
   await waitDone();
   mm = await metrics();
   verify(
-    "SF-02b unexplained upward movement releases follow",
-    unexplainedReleased.dist > 50 && mm.dist > 50,
-    { released: unexplainedReleased, after: mm },
+    "SF-02b keyboard upward movement releases follow",
+    keyboardReleased.dist > 50 && mm.dist > 50,
+    { released: keyboardReleased, after: mm },
   );
 
   // SF-03: wheeling back down into the re-pin band re-follows growth.
@@ -252,6 +256,119 @@ export async function runScrollFollowChecks({
       return m ? m.getBoundingClientRect().top : null;
     }, mid);
 
+  // SF-02c: reproduce the coalesced single-input race deterministically.
+  // The approval hold makes the next stream chunk test-controlled. A
+  // MutationObserver runs in the microtask immediately after that chunk's
+  // DOM commit — before the passive follow effect can snap — dispatches one
+  // upward wheel through the real React input path, and applies the scroll
+  // movement Chromium would have produced for it. Both that movement and
+  // the follow snap therefore land before the next browser scroll event;
+  // the recorder must see exactly one coalesced scroll event rather than
+  // proving release through an earlier, separate event.
+  await sendTurn("[mock:slow] [mock:approval] coalesced release race");
+  const raceApprovalState = await waitSnap(
+    (st) => st.threads.find((x) => x.id === tid)?.turn?.approval?.status === "pending",
+    "coalesced-race approval pending",
+  );
+  const raceApprovalId = raceApprovalState.threads.find((x) => x.id === tid)?.turn?.approval?.id;
+  await page.waitForTimeout(180);
+  await tl.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.waitForTimeout(120);
+  const raceStart = await tl.evaluate((el, args) => {
+    const streaming = el.querySelector("article.msg.assistant.streaming[data-mid]");
+    if (!streaming) return { error: "streaming row missing" };
+    const race = {
+      scrolls: [],
+      mutations: [],
+      wheelAt: null,
+      wheelTop: null,
+      resolveError: null,
+      mid: streaming.dataset.mid,
+    };
+    window.__scrollRace = race;
+    const recordScroll = () => {
+      if (race.scrolls.length < 8) {
+        race.scrolls.push({
+          t: performance.now(),
+          top: el.scrollTop,
+          dist: el.scrollHeight - el.scrollTop - el.clientHeight,
+          h: el.scrollHeight,
+        });
+      }
+    };
+    el.addEventListener("scroll", recordScroll);
+    const observer = new MutationObserver((muts) => {
+      if (race.wheelAt !== null) return;
+      const row = el.querySelector(`[data-mid="${race.mid}"]`);
+      if (!row) return;
+      const touchesStream = muts.some((mu) =>
+        row.contains(mu.target) ||
+        Array.from(mu.addedNodes).some((node) => row.contains(node)),
+      );
+      if (!touchesStream) return;
+      race.mutations.push({ t: performance.now(), top: el.scrollTop, h: el.scrollHeight });
+      el.dispatchEvent(new WheelEvent("wheel", {
+        deltaY: -240,
+        bubbles: true,
+        cancelable: true,
+      }));
+      el.scrollTop = Math.max(0, el.scrollTop - 96);
+      race.wheelAt = performance.now();
+      race.wheelTop = el.scrollTop;
+      observer.disconnect();
+    });
+    observer.observe(el, { childList: true, subtree: true, characterData: true });
+    race.cleanup = () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", recordScroll);
+      delete window.__scrollRace;
+    };
+    void window.tivano.invoke("approvals:resolve", {
+      threadId: args.tid,
+      approvalId: args.approvalId,
+      optionId: "once",
+    }).catch((err) => { race.resolveError = String(err); });
+    return {
+      top: el.scrollTop,
+      dist: el.scrollHeight - el.scrollTop - el.clientHeight,
+      h: el.scrollHeight,
+    };
+  }, { tid, approvalId: raceApprovalId });
+  if (!raceStart.error) {
+    await page.waitForFunction(
+      () => window.__scrollRace?.wheelAt !== null && window.__scrollRace?.wheelAt !== undefined,
+      null,
+      { timeout: 5000 },
+    );
+    await page.waitForTimeout(420);
+  }
+  const raceOutcome = await tl.evaluate((el) => {
+    const race = window.__scrollRace;
+    const out = race
+      ? {
+          scrolls: race.scrolls,
+          mutations: race.mutations,
+          wheelAt: race.wheelAt,
+          wheelTop: race.wheelTop,
+          resolveError: race.resolveError,
+        }
+      : null;
+    if (race?.cleanup) race.cleanup();
+    return out;
+  });
+  mm = await metrics();
+  verify(
+    "SF-02c coalesced upward input releases streaming follow",
+    !raceStart.error &&
+      raceOutcome !== null &&
+      raceOutcome.resolveError === null &&
+      raceOutcome.mutations.length === 1 &&
+      raceOutcome.scrolls.length === 1 &&
+      mm.dist > 50,
+    { start: raceStart, race: raceOutcome, after: mm },
+  );
+  await waitDone();
+
   // SF-05a/b/c: scroll-back paging mounts earlier rows ahead of the
   // viewport while the anchor holds the read position. Frozen pages
   // only inside the top screenful — wheel up until a wheel's landing
@@ -314,7 +431,34 @@ export async function runScrollFollowChecks({
     { n1: paged.n1, beforeHidden: pillPage?.beforeHidden, n2 },
   );
 
-  // SF-05e: exact-top landings really bypass the page cooldown. One
+  // SF-05e: the window start is anchored by row identity. A new unattended
+  // turn appended at the end must not evict the oldest mounted row while the
+  // reader is paged back (fixed-suffix windowing otherwise shifts the whole
+  // viewport upward by that row's height).
+  const appendProbe = await tl.evaluate((el) => {
+    const row = el.querySelector("[data-mid]");
+    if (!row) return null;
+    return { mid: row.dataset.mid, top: row.getBoundingClientRect().top };
+  });
+  await sendTurn("[mock:slow] append while paged back");
+  await waitDone();
+  await page.waitForTimeout(150);
+  const appendProbeAfter = appendProbe
+    ? await tl.evaluate((el, id) => {
+        const row = el.querySelector(`[data-mid="${id}"]`);
+        return row ? { present: true, top: row.getBoundingClientRect().top } : { present: false, top: null };
+      }, appendProbe.mid)
+    : { present: false, top: null };
+  verify(
+    "SF-05e end append keeps the anchored first row mounted",
+    appendProbe !== null &&
+      appendProbeAfter.present === true &&
+      appendProbeAfter.top !== null &&
+      Math.abs(appendProbeAfter.top - appendProbe.top) <= 2,
+    { before: appendProbe, after: appendProbeAfter },
+  );
+
+  // SF-05f: exact-top landings really bypass the page cooldown. One
   // setup pill page leaves the twelve oldest (short) blocks hidden. Wheel
   // input alone then pages ten of them; the same fast gesture crosses that
   // short prepended page, lands exactly on scrollTop 0 inside 450ms, and
@@ -338,7 +482,7 @@ export async function runScrollFollowChecks({
   const rapidExactTopPage =
     drops.length >= 2 && drops[1].at - drops[0].at >= 0 && drops[1].at - drops[0].at < 450;
   verify(
-    "SF-05e exact-top wheel paging is not stranded",
+    "SF-05f exact-top wheel paging is not stranded",
     setupHidden > 10 && setupHidden <= 14 && (await pillHidden()) === 0 && rapidExactTopPage,
     { setupHidden, drops, pill: await pillHidden() },
   );
