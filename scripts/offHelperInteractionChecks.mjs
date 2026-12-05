@@ -281,7 +281,7 @@ export async function runOffHelperInteractionChecks({
     narrowRoom,
   );
 
-  await popped.locator(".helper-close").evaluate((el) => el.click());
+  await popped.locator(".helper-close").click();
   await page.waitForSelector(
     `.helper-pop-layer .helper-panel .helper-timeline[data-chat-id="${poppedId}"]`,
     { state: "detached", timeout: 5000 },
