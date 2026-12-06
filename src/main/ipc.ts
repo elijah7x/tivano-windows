@@ -331,8 +331,9 @@ export function registerIpc(opts: IpcOptions): () => void {
     visible: opts.quick?.isVisible() ?? false,
   }));
   handle("quick:send", (p) => {
-    // P2-42: a preset picked in Quick chat wins; a picked model starts a
-    // plain chat; neither follows the Settings › Conversation default.
+    // P2-42/P2-43: a preset or plain model picked in Quick chat is part
+    // of the new thread's first state, never a later correction racing
+    // the automatic default or Last-selection pair.
     const explicitLastSelection = p.model === null && p.pairId === null;
     const thread = engine.createThread(null, undefined, {
       newChatDefault: true,
@@ -341,18 +342,30 @@ export function registerIpc(opts: IpcOptions): () => void {
         : p.model || explicitLastSelection
           ? { presetPairId: null }
           : {}),
+      ...(p.model ? { quickModelId: p.model } : {}),
     });
-    const onPreset = !!p.pairId && thread.hydraPairId === p.pairId;
-    // A quick-chat override is one-off: suppress the pair only on this new
-    // thread and never wipe the remembered Last-selection pair globally.
-    if (!onPreset && (p.model || explicitLastSelection))
-      engine.setThreadModel(thread.id, p.model ?? null, null, null, null, false);
     engine.sendTurn(thread.id, p.text);
     opts.quick?.hide();
     if (p.openApp) opts.focusWindow?.();
     return { threadId: thread.id };
   });
-  handle("quick:expand", (p) => opts.quick?.expand(p.text));
+  handle("quick:expand", (p) => {
+    // Frozen expand starts the full chat the draft belongs to, with the
+    // same one-off Quick-chat model choice as a send; the draft event
+    // follows the selection event it creates here.
+    const explicitLastSelection = p.model === null && p.pairId === null;
+    const thread = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      ...(p.pairId
+        ? { presetPairId: p.pairId }
+        : p.model || explicitLastSelection
+          ? { presetPairId: null }
+          : {}),
+      ...(p.model ? { quickModelId: p.model } : {}),
+    });
+    opts.quick?.expand(p.text);
+    return { threadId: thread.id };
+  });
   handle("projects:set-shelved", (p) => {
     engine.setProjectShelved(p.id, p.shelved);
     return { ok: true };

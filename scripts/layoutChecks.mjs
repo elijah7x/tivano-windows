@@ -530,17 +530,35 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   const kept = await quick2.inputValue(".quick-input");
   verify("QC-03 Esc hides and the draft is kept", kept === "draft survives", { kept });
 
-  // QC-04: expand carries the draft into the main composer.
+  // QC-04: expand starts the full chat the draft belongs to and carries
+  // the text into its composer on the first click.
+  const expandBefore = await snap(page);
   await quick2.locator(".quick-act", { hasText: "⤢" }).click();
+  await page.waitForFunction(
+    (n) => window.tivano.invoke("state:get", {}).then((s) => s.threads.length > n),
+    expandBefore.threads.length,
+    { timeout: 8000 },
+  );
   await page.waitForFunction(
     () => document.querySelector(".composer textarea")?.value === "draft survives",
     null,
     { timeout: 8000 },
   );
+  const expandedSnap = await snap(page);
+  const expandedThread = expandedSnap.threads.find(
+    (t) => !expandBefore.threads.some((x) => x.id === t.id),
+  );
   const draft = await page.evaluate(
     () => document.querySelector(".composer textarea")?.value,
   );
-  verify("QC-04 expand carries the draft into the composer", draft === "draft survives", { draft });
+  verify(
+    "QC-04 expand carries the draft into a new full chat",
+    draft === "draft survives" &&
+      !!expandedThread &&
+      expandedSnap.selectedThreadId === expandedThread.id &&
+      expandedThread.messages.length === 0,
+    { draft, id: expandedThread?.id, selected: expandedSnap.selectedThreadId },
+  );
   await mkdirSync(join(outDir, "shots"), { recursive: true });
   await quick2.screenshot({ path: join(outDir, "shots", "quick-chat.png") }).catch(() => undefined);
   await page.screenshot({ path: join(outDir, "shots", "quick-expanded.png") });
