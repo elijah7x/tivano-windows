@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientStore, OFFSCREEN_FLUSH_MS, PANEL_FLUSH_MS } from "../src/renderer/client";
 import {
   EMPTY_CHAT_COLUMN_ORDER,
+  chatColumnStreamRenderSeq,
   memoryPressureChatColumnOrder,
   nextChatColumnOrder,
   pruneChatColumnOrder,
@@ -851,6 +852,120 @@ describe("P2-32 component shown-timeline wiring", () => {
       hiddenMoreDisabled: true,
       hiddenToolboxDisabled: true,
     });
+  });
+
+  it("includes dependent helper and Hydra sequences in active-column invalidation only", () => {
+    const parent = streamingThread("t-parent-render", "u-parent", "m-parent");
+    const helper: ChatThread = {
+      ...streamingThread("t-helper-render", "u-helper", "m-helper"),
+      parentThreadId: parent.id,
+    };
+    const head = {
+      ...streamingThread("t-head-render", "u-head", "m-head"),
+      hydraHead: {
+        leadId: parent.id,
+        headIndex: 0,
+        name: "Relay",
+        task: "stream child updates",
+        batchId: "batch-render",
+        status: "running",
+      },
+    } as ChatThread;
+    const unrelated = streamingThread("t-unrelated-render", "u-unrelated", "m-unrelated");
+    const threads = [parent, helper, head, unrelated];
+    const seqs = new Map([
+      [parent.id, 3],
+      [helper.id, 5],
+      [head.id, 7],
+      [unrelated.id, 11],
+    ]);
+    const seqFor = (id: string) => seqs.get(id) ?? 0;
+
+    expect(chatColumnStreamRenderSeq(threads, parent.id, seqFor, true)).toBe(15);
+    expect(chatColumnStreamRenderSeq(threads, parent.id, seqFor, true, (id) => id !== helper.id)).toBe(10);
+    expect(chatColumnStreamRenderSeq(threads, parent.id, seqFor, false)).toBe(3);
+
+    const hiddenBefore = chatColumnStreamRenderSeq(threads, parent.id, seqFor, false);
+    const activeBefore = chatColumnStreamRenderSeq(threads, parent.id, seqFor, true);
+    seqs.set(head.id, 8);
+    expect(chatColumnStreamRenderSeq(threads, parent.id, seqFor, false)).toBe(hiddenBefore);
+    expect(chatColumnStreamRenderSeq(threads, parent.id, seqFor, true)).toBeGreaterThan(activeBefore);
+    const afterHeadAdvance = chatColumnStreamRenderSeq(threads, parent.id, seqFor, true);
+    seqs.set(unrelated.id, 12);
+    expect(chatColumnStreamRenderSeq(threads, parent.id, seqFor, true)).toBe(afterHeadAdvance);
+
+    // Exercise the real ClientStore publication path for the same shapes of
+    // events a nested panel receives: stream chunks, approval-carrying full
+    // thread updates, and turn-status changes. The active column input moves
+    // for the direct child while the hidden-column input stays parent-only.
+    vi.useFakeTimers();
+    const backgroundHelper: ChatThread = {
+      ...streamingThread("t-background-helper-render", "u-background-helper", "m-background-helper"),
+      parentThreadId: parent.id,
+    };
+    const store = new ClientStore(async () => ({}));
+    store.hydrate(
+      makeSnap(1, [parent, helper, head, backgroundHelper], parent.id),
+      store.beginHydration(),
+    );
+    store.noteTimelineShown(head.id, true);
+    store.noteTimelineShown(helper.id, true);
+    const columnSeq = (includeDependentPanels: boolean) => chatColumnStreamRenderSeq(
+      store.snapshot!.threads,
+      parent.id,
+      (id) => store.threadRenderSeq(id),
+      includeDependentPanels,
+      (id) => store.timelineShown(id),
+    );
+    const streamBase = columnSeq(true);
+    const hiddenBase = columnSeq(false);
+    store.onBridgeEvent(chunk(head.id, "u-head", 1, "stream", 2));
+    expect(columnSeq(true)).toBe(streamBase);
+    vi.advanceTimersByTime(PANEL_FLUSH_MS);
+    const afterStream = columnSeq(true);
+    expect(afterStream).toBeGreaterThan(streamBase);
+    expect(columnSeq(false)).toBe(hiddenBase);
+
+    const approvalThread = store.thread(helper.id)!;
+    store.onBridgeEvent({
+      type: "thread-updated",
+      thread: {
+        ...approvalThread,
+        updatedAt: 3,
+        turn: { ...approvalThread.turn!, status: "waiting-approval" as const },
+      },
+      rev: 3,
+    });
+    expect(columnSeq(true)).toBe(afterStream);
+    vi.advanceTimersByTime(PANEL_FLUSH_MS);
+    const afterApproval = columnSeq(true);
+    expect(afterApproval).toBeGreaterThan(afterStream);
+
+    store.onBridgeEvent({
+      type: "turn-status",
+      threadId: head.id,
+      turnId: "u-head",
+      status: "waiting-approval",
+      rev: 4,
+    });
+    expect(columnSeq(true)).toBeGreaterThan(afterApproval);
+    expect(columnSeq(false)).toBe(hiddenBase);
+
+    const beforeBackgroundStatus = columnSeq(true);
+    store.onBridgeEvent({
+      type: "turn-status",
+      threadId: backgroundHelper.id,
+      turnId: "u-background-helper",
+      status: "waiting-approval",
+      rev: 5,
+    });
+    expect(store.threadRenderSeq(backgroundHelper.id)).toBeGreaterThan(0);
+    expect(columnSeq(true)).toBe(beforeBackgroundStatus);
+
+    const appSource = readFileSync(join(root, "src/renderer/app.tsx"), "utf8");
+    expect(appSource).toContain("streamRenderSeq={chatColumnStreamRenderSeq(");
+    expect(appSource).toContain("(id) => store.threadRenderSeq(id)");
+    expect(appSource).toContain("(id) => store.timelineShown(id)");
   });
 
   it("memoized hidden columns ignore in-place thread mutations until their own publication sequence", () => {

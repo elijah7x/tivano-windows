@@ -8,6 +8,7 @@ import { api, clientStore, tryCall } from "./client";
 import { setModalCovered, subscribeMemoryPressure } from "./appActivity";
 import {
   EMPTY_CHAT_COLUMN_ORDER,
+  chatColumnStreamRenderSeq,
   memoryPressureChatColumnOrder,
   nextChatColumnOrder,
   pruneChatColumnOrder,
@@ -721,7 +722,13 @@ export function App(): React.JSX.Element {
                 key={chatThread.id}
                 thread={chatThread}
                 active={active}
-                streamRenderSeq={store.threadRenderSeq(chatThread.id)}
+                streamRenderSeq={chatColumnStreamRenderSeq(
+                  snapshot.threads,
+                  chatThread.id,
+                  (id) => store.threadRenderSeq(id),
+                  active,
+                  (id) => store.timelineShown(id),
+                )}
                 threads={snapshot.threads}
                 project={
                   chatThread.projectId

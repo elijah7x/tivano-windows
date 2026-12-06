@@ -117,3 +117,30 @@ export function retainedChatColumns(
     )
     .slice(0, limit);
 }
+
+/** Render-sequence input for one retained column. The selected column also
+ *  listens to its direct helper and Hydra-head children because their panels
+ *  live inside that column while their thread objects mutate independently.
+ *  Hidden columns deliberately ignore those dependent sequences: their panels
+ *  are inactive or unmounted, and activation itself repaints with the latest
+ *  graph. Structural child additions/removals also replace the active shell's
+ *  threads array, while the sum carries later in-place child publications. */
+export function chatColumnStreamRenderSeq(
+  threads: readonly ChatThread[],
+  threadId: string,
+  renderSeq: (threadId: string) => number,
+  includeDependentPanels: boolean,
+  dependentVisible: (threadId: string) => boolean = () => true,
+): number {
+  let seq = renderSeq(threadId);
+  if (!includeDependentPanels) return seq;
+  for (const thread of threads) {
+    if (thread.id === threadId || thread.isArchived === true) continue;
+    if (
+      (thread.parentThreadId === threadId || thread.hydraHead?.leadId === threadId) &&
+      dependentVisible(thread.id)
+    )
+      seq += renderSeq(thread.id);
+  }
+  return seq;
+}

@@ -240,6 +240,11 @@ export class ClientStore {
     return this.renderSeqs.get(threadId) ?? 0;
   }
 
+  /** Whether any mounted timeline currently reports this thread as visible. */
+  timelineShown(threadId: string): boolean {
+    return this.shownThreads.has(threadId);
+  }
+
   private bumpThreadRenderSeq(threadId: string): void {
     this.renderSeqs.set(threadId, (this.renderSeqs.get(threadId) ?? 0) + 1);
   }
