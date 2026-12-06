@@ -43,6 +43,7 @@ import {
   isStreamingMessageCopyControl,
   messageBody,
   ownedMessageSelectionText,
+  watchStreamingSelection,
   watchTextCursorHygiene,
 } from "../src/renderer/textSelection";
 import type { ChatThread, Project, Settings } from "../src/shared/types";
@@ -243,6 +244,7 @@ class FakeMutationObserver {
 
 class FakeWindow extends FakeEventTarget {
   readonly MutationObserver = FakeMutationObserver;
+  selection: unknown = null;
   private nextFrame = 1;
   private readonly frames = new Map<number, () => void>();
 
@@ -254,6 +256,10 @@ class FakeWindow extends FakeEventTarget {
 
   cancelAnimationFrame(id: number): void {
     this.frames.delete(id);
+  }
+
+  getSelection(): unknown {
+    return this.selection;
   }
 
   runNextFrame(): void {
@@ -293,6 +299,7 @@ class FakeDocument extends FakeEventTarget {
 class FakeWatcherRoot extends FakeEventTarget {
   readonly style = { cursor: "" };
   readonly parentElement: FakeElement | null = null;
+  private readonly childNodes: Array<FakeElement | FakeText> = [];
   constructor(readonly ownerDocument: FakeDocument) {
     super();
   }
@@ -302,8 +309,20 @@ class FakeWatcherRoot extends FakeEventTarget {
   }
 
   appendChild<T extends FakeElement | FakeText>(child: T): T {
+    this.childNodes.push(child);
     child.parentElement = this as unknown as FakeElement;
     return child;
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    const out: FakeElement[] = [];
+    const walk = (node: FakeElement | FakeText): void => {
+      if (!(node instanceof FakeElement)) return;
+      if (node.matches(selector)) out.push(node);
+      for (const child of node.children) walk(child);
+    };
+    for (const child of this.childNodes) walk(child);
+    return out;
   }
 
   contains(node: unknown): boolean {
@@ -437,6 +456,45 @@ describe("P2-45 streaming selection and copy guards", () => {
     };
     expect(clearSelectionTouchingStreaming(timeline as unknown as Element, sel)).toBe(false);
     expect(removals).toBe(0);
+  });
+
+  it("clears selections created after streaming already started on selection changes and mutations", () => {
+    FakeMutationObserver.instances = [];
+    const streaming = messageFixture("streaming");
+    const doc = new FakeDocument(streaming.p, streaming.text, 1);
+    const root = new FakeWatcherRoot(doc);
+    root.appendChild(streaming.article);
+    const win = doc.defaultView;
+    let removals = 0;
+    const makeSelection = () => {
+      const sel = {
+        isCollapsed: false,
+        anchorNode: streaming.text as unknown as Node,
+        focusNode: streaming.text as unknown as Node,
+        removeAllRanges: () => {
+          removals++;
+          sel.isCollapsed = true;
+        },
+      };
+      return sel;
+    };
+    win.selection = null;
+    const stop = watchStreamingSelection(root as unknown as HTMLElement);
+    win.runNextFrame();
+    expect(removals).toBe(0);
+
+    win.selection = makeSelection();
+    doc.dispatch("selectionchange", {});
+    win.runNextFrame();
+    expect(removals).toBe(1);
+
+    win.selection = makeSelection();
+    FakeMutationObserver.instances[0]?.trigger();
+    win.runNextFrame();
+    expect(removals).toBe(2);
+
+    stop();
+    expect(doc.listenerCount("selectionchange")).toBe(0);
   });
 
   it("blocks code-copy controls inside any streaming message row", () => {
@@ -810,6 +868,20 @@ describe("P2-45 streaming copy affordance component state", () => {
     expect(html).toContain('class="md"');
   });
 
+  it("wraps HelperPanel system prose in the same selectable msg-body boundary", () => {
+    const thread = makeThread("helper-system", "done");
+    thread.messages = [{
+      id: "helper-system-m1",
+      role: "system",
+      content: "synthetic system note",
+      status: "done",
+      ts: 1,
+    }];
+    const html = renderHelper(thread);
+    expect(html).toMatch(/<article[^>]*class="msg system done"/);
+    expect(html).toContain('class="msg-body"');
+  });
+
   it("places streaming plan markdown inside the shared msg-body selection boundary", () => {
     const html = renderChat(makePlanThread("plan-stream", "streaming"));
     expect(html).toMatch(/<details[^>]*class="msg plan-block streaming"/);
@@ -866,9 +938,10 @@ describe("P2-45 production cursor and streaming rules", () => {
     const helper = readFileSync("src/renderer/components/HelperPanel.tsx", "utf8");
     const selection = readFileSync("src/renderer/textSelection.ts", "utf8");
     expect(app).toContain("isStreamingMessageCopyControl(btn)");
-    expect(chat).toContain("clearSelectionTouchingStreaming(el, window.getSelection())");
+    expect(chat).toContain("watchStreamingSelection(el)");
+    expect(chat).toContain('if (m.status === "streaming") return;');
     expect(helper).toContain("watchTextCursorHygiene(el)");
-    expect(helper).toContain("clearSelectionTouchingStreaming(el, window.getSelection())");
+    expect(helper).toContain("watchStreamingSelection(el)");
     expect(selection).toContain("cursorKindAtPoint(doc, lastX, lastY, root)");
   });
 });

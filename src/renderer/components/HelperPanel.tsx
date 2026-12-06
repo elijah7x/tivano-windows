@@ -12,13 +12,13 @@
 // at a time — helpers are per-parent and only the selected parent's
 // shows, so the frozen stack depth is honestly 1.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChatThread, Message, Settings } from "../../shared/types";
 import { useT } from "../locale";
 import { renderMarkdown } from "../markdown";
 import { tryCall } from "../client";
 import { watchSelectionResidue } from "../selectionRepaint";
-import { clearSelectionTouchingStreaming, watchTextCursorHygiene } from "../textSelection";
+import { watchStreamingSelection, watchTextCursorHygiene } from "../textSelection";
 import { translateNotice } from "../i18n";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
@@ -155,16 +155,13 @@ export function HelperPanel(props: {
     return watchTextCursorHygiene(el);
   }, []);
 
-  const streamingMessageKey = thread.messages
-    .filter((m) => m.status === "streaming")
-    .map((m) => `${m.id}:${m.status}`)
-    .join("\0");
-  useLayoutEffect(() => {
-    if (!streamingMessageKey) return;
+  // Match the main timeline: selections crossing an already streaming helper
+  // row are reconciled live, not only when a streaming id first appears.
+  useEffect(() => {
     const el = timelineRef.current;
     if (!el) return;
-    clearSelectionTouchingStreaming(el, window.getSelection());
-  }, [streamingMessageKey]);
+    return watchStreamingSelection(el);
+  }, []);
 
   const fitted = helperPanelSizeForPane(pane.w, pane.h, props.size);
   const safeTop = props.overlay === true ? (props.chromeTop ?? 0) + INSET : INSET;
@@ -302,9 +299,9 @@ export function HelperPanel(props: {
   const renderMessage = (m: Message): React.JSX.Element | null => {
     if (m.role === "system")
       return (
-        <div key={m.id} className="msg system">
-          {translateNotice(t, m.content)}
-        </div>
+        <article key={m.id} className={`msg system ${m.status}`}>
+          <div className="msg-body">{translateNotice(t, m.content)}</div>
+        </article>
       );
     // Frozen TimelineGroup.build: thinking never renders as a row — it
     // only lives behind the running indicator's chevron below.

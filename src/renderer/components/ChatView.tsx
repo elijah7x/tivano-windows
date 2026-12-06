@@ -51,8 +51,8 @@ import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
 import { watchSelectionResidue } from "../selectionRepaint";
 import {
-  clearSelectionTouchingStreaming,
   ownedMessageSelectionText,
+  watchStreamingSelection,
   watchTextCursorHygiene,
 } from "../textSelection";
 import { auditAndHealTimeline } from "../replyPaintHeal";
@@ -661,14 +661,6 @@ export function ChatView(props: {
     () => (thread ? groupMessages(thread.messages) : []),
     [thread?.messages, thread],
   );
-  const streamingMessageKey = useMemo(
-    () =>
-      (thread?.messages ?? [])
-        .filter((m) => m.status === "streaming")
-        .map((m) => m.id)
-        .join("\u0000"),
-    [thread?.messages],
-  );
   const {
     shown: windowedItems,
     hidden: windowedHidden,
@@ -894,15 +886,15 @@ export function ChatView(props: {
     return watchTextCursorHygiene(el);
   }, [thread != null]);
 
-  // Streaming rows are non-selectable. If a status change or a rerender
-  // leaves an endpoint inside one, drop that stale endpoint state instead
-  // of letting a ghost selection survive inside text the reader cannot own.
-  useLayoutEffect(() => {
-    if (!streamingMessageKey) return;
+  // Streaming rows are non-selectable. Reconcile on every selection change
+  // and streaming mutation, not only when the streaming-id key first appears:
+  // a reader can start a valid settled-reply drag after streaming has begun
+  // and then cross the live row. The watcher stays scoped to this timeline.
+  useEffect(() => {
     const el = timelineRef.current;
     if (!el) return;
-    clearSelectionTouchingStreaming(el, window.getSelection());
-  }, [streamingMessageKey]);
+    return watchStreamingSelection(el);
+  }, [thread != null]);
 
   const endTimelineInteraction = useCallback(() => {
     if (!timelineInteractRef.current) return;
@@ -2011,6 +2003,10 @@ export function ChatView(props: {
             if (m.hydraBrief === true || m.hydraHeads !== undefined) return;
             const el = e.target as HTMLElement;
             if (el.closest("a[data-md-link]")) return;
+            // Streaming prose is not copyable yet. Suppress the message
+            // popover entirely here rather than exposing Copy/Copy all on
+            // a partial body through the context menu.
+            if (m.status === "streaming") return;
             e.preventDefault();
             const article = el.closest("article.msg");
             const sel = window.getSelection();

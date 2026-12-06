@@ -113,6 +113,54 @@ export function clearSelectionTouchingStreaming(
   return touchesStreaming;
 }
 
+/** Reconcile live selections against streaming rows whenever the selection
+ *  or the streaming DOM changes. Depending only on a React streaming-id key
+ *  misses the common case where streaming has already begun and the reader
+ *  then drags a range across it; selectionchange catches that drag, while
+ *  mutations catch streaming rows appearing or changing underneath it. The
+ *  observer is scoped to this timeline so the main and helper timelines do
+ *  not clear or redraw each other's state. */
+export function watchStreamingSelection(root: HTMLElement): () => void {
+  const doc = root.ownerDocument;
+  const win = doc.defaultView;
+  let frame: number | null = null;
+  let disposed = false;
+
+  const clear = (): void => {
+    frame = null;
+    if (disposed) return;
+    clearSelectionTouchingStreaming(root, win?.getSelection() ?? null);
+  };
+  const schedule = (): void => {
+    if (disposed || frame !== null) return;
+    if (win) frame = win.requestAnimationFrame(clear);
+    else clear();
+  };
+
+  doc.addEventListener("selectionchange", schedule);
+  const Observer = win?.MutationObserver ?? globalThis.MutationObserver;
+  const observer = Observer
+    ? new Observer(() => {
+        schedule();
+      })
+    : null;
+  observer?.observe(root, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  schedule();
+
+  return () => {
+    disposed = true;
+    observer?.disconnect();
+    doc.removeEventListener("selectionchange", schedule);
+    if (frame !== null && win) win.cancelAnimationFrame(frame);
+  };
+}
+
 /** Programmatic and keyboard activation must follow the same streaming rule
  *  as pointer activation, regardless of whether the row element is rendered
  *  as an article in the main timeline or in the floating helper timeline. */
