@@ -522,6 +522,10 @@ describe("P2-45 cursor hit-testing", () => {
       "hydra-report-pill",
       "hb-pop-head",
       "hr-pop-head",
+      "hr-card-head",
+      "hr-intro",
+      "hr-landing",
+      "hr-flags",
       "md-delegation",
       "hydra-delegation",
       "quote-chip",
@@ -536,7 +540,7 @@ describe("P2-45 cursor hit-testing", () => {
       expect(cursorKindAtPoint(doc, 4, 6)).toBe("default");
     }
 
-    for (const className of ["hb-pop-body", "hr-intro", "hr-landing", "hr-flags", "hr-body"]) {
+    for (const className of ["hb-pop-body", "hr-body"]) {
       const { body } = messageFixture();
       const prose = new FakeElement("div", [className]);
       const reportText = new FakeText("synthetic report");
@@ -825,6 +829,7 @@ describe("P2-45 production cursor and streaming rules", () => {
     expect(css).toMatch(/a\[href\]\s*\{[^}]*cursor:\s*pointer/s);
     const controlCursorBlock = css.match(/button,[\s\S]*?\[role="radio"\]\s*\{[^}]*cursor:\s*default !important;\s*\}/)?.[0] ?? "";
     expect(controlCursorBlock).not.toBe("");
+    expect(controlCursorBlock).toContain("label");
     expect(controlCursorBlock).not.toContain('input:not([type])');
   });
 
@@ -839,6 +844,10 @@ describe("P2-45 production cursor and streaming rules", () => {
       ".msg .hydra-report-pill",
       ".msg .hb-pop-head",
       ".msg .hr-pop-head",
+      ".msg .hr-card-head",
+      ".msg .hr-intro",
+      ".msg .hr-landing",
+      ".msg .hr-flags",
       ".msg .md-delegation",
       ".msg .hydra-delegation",
       ".msg .quote-chip",

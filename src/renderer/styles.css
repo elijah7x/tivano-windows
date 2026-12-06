@@ -149,6 +149,7 @@ a[href] {
    rewriting every component surface. Editable text inputs stay exempt. */
 button,
 summary,
+label,
 select,
 input[type="checkbox"],
 input[type="radio"],
@@ -1102,6 +1103,14 @@ button.primary:hover {
 .msg .hb-pop-head *,
 .msg .hr-pop-head,
 .msg .hr-pop-head *,
+.msg .hr-card-head,
+.msg .hr-card-head *,
+.msg .hr-intro,
+.msg .hr-intro *,
+.msg .hr-landing,
+.msg .hr-landing *,
+.msg .hr-flags,
+.msg .hr-flags *,
 .msg .md-delegation,
 .msg .md-delegation *,
 .msg .hydra-delegation,
@@ -1114,17 +1123,11 @@ button.primary:hover {
 }
 
 .msg .hb-pop-body,
-.msg .hydra-report-pop .hr-intro,
-.msg .hydra-report-pop .hr-landing,
-.msg .hydra-report-pop .hr-flags,
 .msg .hydra-report-pop .hr-body {
   user-select: text;
 }
 
 .msg.streaming .hb-pop-body,
-.msg.streaming .hydra-report-pop .hr-intro,
-.msg.streaming .hydra-report-pop .hr-landing,
-.msg.streaming .hydra-report-pop .hr-flags,
 .msg.streaming .hydra-report-pop .hr-body {
   user-select: none;
 }
