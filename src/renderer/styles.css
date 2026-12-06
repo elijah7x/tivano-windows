@@ -1,4 +1,4 @@
-/* Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+/* Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
    Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
    Themes mirror the frozen v3.0.0 accent catalog (AppTheme.swift): named
    accent families pair dark/light hexes, System Accent follows the host
@@ -951,11 +951,27 @@ button.primary:hover {
 .timeline {
   flex: 1;
   overflow-y: auto;
+  overflow-anchor: none;
   padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
+
+/* P2-30: frozen history pill — an in-flow row at the loaded window's head;
+   it pages one chunk of earlier rows on tap (the wheel path pages landings). */
+.history-pill {
+  align-self: center;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--surface-3);
+  color: var(--text-2);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: calc(12px + var(--fs-ui-off));
+  cursor: pointer;
+}
+.history-pill:hover { color: var(--text); }
 
 .msg {
   max-width: 78%;

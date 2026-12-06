@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Renderer-side mirror of the main-process store. Hydration subscribes to
 // the event channel FIRST and buffers, then applies only events stamped
@@ -178,6 +178,9 @@ export class ClientStore {
   /** P2-01: per-thread next-prompt predictions + sequence tokens to drop stale replies. */
   private predictions = new Map<string, string>();
   private predictionSeq = new Map<string, number>();
+  /** P2-30: attended sends — UI scroll-follow listens here so queued or
+   *  engine-injected turns never count as a user's deliberate send. */
+  private attendedSendListeners = new Set<(threadId: string) => void>();
   private readonly invoke: InvokeFn;
 
   constructor(invoke?: InvokeFn) {
@@ -200,6 +203,17 @@ export class ClientStore {
   private notify(): void {
     this.publish();
     for (const fn of this.listeners) fn();
+  }
+
+  /** P2-30: subscribe to accepted attended sends for a thread. */
+  onAttendedSend(fn: (threadId: string) => void): () => void {
+    this.attendedSendListeners.add(fn);
+    return () => this.attendedSendListeners.delete(fn);
+  }
+
+  /** P2-30: main accepted a send the user deliberately submitted. */
+  markAttendedSend(threadId: string): void {
+    for (const fn of this.attendedSendListeners) fn(threadId);
   }
 
   /** Open a hydration cycle: events buffer until hydrate() lands the snapshot. */
@@ -631,8 +645,10 @@ export class ClientStore {
           // F09 resend: rewind to before the edited turn, then send.
           await this.invoke("threads:resend", { threadId, turnId: target.turnId, text });
           this.editTargets.delete(threadId);
+          this.markAttendedSend(threadId);
         } else {
           await this.invoke("turns:send", { threadId, text });
+          this.markAttendedSend(threadId);
         }
       }
       const cur = this.drafts.get(threadId);
@@ -658,6 +674,7 @@ export class ClientStore {
     this.notify();
     try {
       await this.invoke(channel, { threadId, text });
+      if (channel === "followUps:interrupt-send") this.markAttendedSend(threadId);
       const cur = this.drafts.get(threadId);
       if (cur && cur.version === version) this.drafts.delete(threadId);
     } catch (e) {

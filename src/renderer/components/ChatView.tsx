@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
@@ -75,11 +75,20 @@ import {
 } from "../messageGroups";
 import {
   TIMELINE_WINDOW,
-  timelineFollowReset,
+  isTimelineScrollKey,
+  timelineAnchoredSlice,
   timelineGrownOpen,
   timelineJumpWindow,
   timelinePagedBack,
-  timelineSlice,
+  scrollFollowRelease,
+  scrollFollowRepin,
+  scrollPreReaderDistanceFromBottom,
+  scrollReaderDelta,
+  scrollShrinkClampDelta,
+  scrollUnexplainedUp,
+  scrollWriteExplained,
+  shouldPageHistory,
+  timelinePrependTargetScrollTop,
 } from "../../shared/timelineWindow";
 
 /** F04 content ops: per-message copy of the raw markdown source. */
@@ -489,6 +498,36 @@ export function nextHydraPanelState(
   }
 }
 
+type TimelineScrollAnchor =
+  | { kind: "bottom"; bottom: number }
+  | { kind: "row"; id: string; documentTop: number; bottom: number };
+
+/** Identity used for the mounted window's first block. The first row id is
+ * stable even when an older untagged user row is later folded into its turn
+ * group, so an append cannot silently evict the row the reader is on. */
+function timelineItemKey(item: TimelineItem): string {
+  return item.kind === "turn"
+    ? item.messages[0]?.id ?? item.turnId
+    : item.message.id;
+}
+
+function captureTimelineScrollAnchor(el: HTMLDivElement): TimelineScrollAnchor {
+  const bottom = el.scrollHeight - el.scrollTop;
+  const viewportTop = el.getBoundingClientRect().top;
+  for (const row of el.querySelectorAll<HTMLElement>("[data-mid]")) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > viewportTop + 4 && row.dataset.mid) {
+      return {
+        kind: "row",
+        id: row.dataset.mid,
+        documentTop: rect.top - viewportTop + el.scrollTop,
+        bottom,
+      };
+    }
+  }
+  return { kind: "bottom", bottom };
+}
+
 export function ChatView(props: {
   thread: ChatThread | null;
   /** F22: every thread — the Hydra panel resolves a lead's heads and a
@@ -575,29 +614,102 @@ export function ChatView(props: {
   });
   // P1-26 (frozen TimelineWindow): the rendered tail — opens on firstPaint,
   // grows to initial a beat later, pages back while the reader scrolls up,
-  // and collapses to initial when the live tail outgrows eagerLimit.
+  // and collapses to initial when the live tail outgrows eagerLimit. Once the
+  // resting window exists its start is anchored by row identity (frozen
+  // windowStartID): appending a new row must not evict the oldest mounted row.
   const [timelineVisible, setTimelineVisible] = useState<number>(
     TIMELINE_WINDOW.firstPaint,
   );
+  const [timelineWindowStartId, setTimelineWindowStartId] = useState<string | null>(null);
   // A thread switch resets the window during render so the old thread's
   // tail never over-mounts on the new one.
   const [windowThreadId, setWindowThreadId] = useState(threadId);
   if (windowThreadId !== threadId) {
     setWindowThreadId(threadId);
     setTimelineVisible(TIMELINE_WINDOW.firstPaint);
+    setTimelineWindowStartId(null);
   }
-  const timelineAnchorRef = useRef<number | null>(null);
+  const timelineAnchorRef = useRef<TimelineScrollAnchor | null>(null);
   const timelineJumpRef = useRef<string | null>(null);
   const timelineLastPageRef = useRef(0);
   const timelineVisibleRef = useRef(timelineVisible);
+  /** P2-30 frozen follow state: pinned until a genuine upward reader move
+   *  releases it; wheel/touch/pointer input marks what counts as genuine. */
+  const timelineFollowingRef = useRef(true);
+  const timelineInteractRef = useRef(false);
+  const timelineWheelUntilRef = useRef(0);
+  const timelineProgrammaticDeltaRef = useRef(0);
+  const timelineProgrammaticWritesRef = useRef(0);
+  const timelinePreProgrammaticDistRef = useRef(0);
+  const timelineCollapseRef = useRef<{ top: number; height: number; clientHeight: number } | null>(null);
+  const timelineLastScrollRef = useRef<{ top: number; height: number } | null>(null);
+  const timelineWindowModelRef = useRef<{ items: TimelineItem[]; startIndex: number }>({
+    items: [],
+    startIndex: 0,
+  });
+  const timelineWaitRef = useRef<string | null>(null);
+  const waitKey =
+    thread?.turn?.question?.status === "pending"
+      ? `${thread.turn.id}:${thread.turn.question.providerKey}`
+      : null;
   const timelineItems = useMemo(
     () => (thread ? groupMessages(thread.messages) : []),
     [thread?.messages, thread],
   );
-  const { shown: windowedItems, hidden: windowedHidden } = useMemo(
-    () => timelineSlice(timelineItems, timelineVisible),
-    [timelineItems, timelineVisible],
+  const {
+    shown: windowedItems,
+    hidden: windowedHidden,
+    startIndex: windowedStartIndex,
+  } = useMemo(
+    () => timelineAnchoredSlice(
+      timelineItems,
+      timelineVisible,
+      timelineWindowStartId,
+      timelineItemKey,
+    ),
+    [timelineItems, timelineVisible, timelineWindowStartId],
   );
+  useLayoutEffect(() => {
+    timelineWindowModelRef.current = { items: timelineItems, startIndex: windowedStartIndex };
+  }, [timelineItems, windowedStartIndex]);
+  const collapseTimelineWindowIfNeeded = useCallback(() => {
+    const { items, startIndex } = timelineWindowModelRef.current;
+    if (items.length === 0 || items.length - startIndex <= TIMELINE_WINDOW.eagerLimit) return;
+    const el = timelineRef.current;
+    if (el) {
+      timelineCollapseRef.current = {
+        top: el.scrollTop,
+        height: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      };
+    }
+    const tailStart = Math.max(0, items.length - TIMELINE_WINDOW.initial);
+    const first = items[tailStart];
+    if (first) setTimelineWindowStartId(timelineItemKey(first));
+    setTimelineVisible(TIMELINE_WINDOW.initial);
+  }, []);
+  const noteTimelineProgrammaticScroll = useCallback((delta: number) => {
+    if (Math.abs(delta) <= 0.01) return;
+    timelineProgrammaticDeltaRef.current += delta;
+    timelineProgrammaticWritesRef.current += 1;
+  }, []);
+  const setTimelineProgrammaticTop = useCallback(
+    (el: HTMLDivElement, top: number) => {
+      const before = el.scrollTop;
+      const beforeDist = el.scrollHeight - before - el.clientHeight;
+      if (beforeDist > timelinePreProgrammaticDistRef.current) {
+        timelinePreProgrammaticDistRef.current = beforeDist;
+      }
+      el.scrollTop = top;
+      noteTimelineProgrammaticScroll(el.scrollTop - before);
+    },
+    [noteTimelineProgrammaticScroll],
+  );
+  const snapTimelineToEnd = useCallback(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    setTimelineProgrammaticTop(el, Math.max(0, el.scrollHeight - el.clientHeight));
+  }, [setTimelineProgrammaticTop]);
   const mdLabels = useMemo<MarkdownLabels>(
     () => ({
       copy: t("Copy"),
@@ -682,6 +794,14 @@ export function ChatView(props: {
   }, [threadId]);
 
   useEffect(() => {
+    // Opening another thread starts pinned to its live tail again.
+    timelineFollowingRef.current = true;
+    timelineInteractRef.current = false;
+    timelineLastScrollRef.current = null;
+    timelineProgrammaticDeltaRef.current = 0;
+    timelineProgrammaticWritesRef.current = 0;
+    timelinePreProgrammaticDistRef.current = 0;
+    timelineCollapseRef.current = null;
     const t = window.setTimeout(() => {
       // The open grow prepends too — hold the bottom spot through the
       // same measured shift as a scroll-back page rather than trusting
@@ -690,11 +810,53 @@ export function ChatView(props: {
       // window change would apply.
       const el = timelineRef.current;
       if (el && timelineVisibleRef.current < TIMELINE_WINDOW.initial)
-        timelineAnchorRef.current = el.scrollHeight - el.scrollTop;
+        timelineAnchorRef.current = {
+          kind: "bottom",
+          bottom: el.scrollHeight - el.scrollTop,
+        };
       setTimelineVisible((v) => timelineGrownOpen(v));
     }, 40);
     return () => window.clearTimeout(t);
   }, [threadId]);
+
+  // Seed the resting window start only after the first-paint slice has grown.
+  // Seeding earlier would pin the intentionally tiny cold slice in place and
+  // prevent the open expansion itself from prepending the resting rows.
+  useEffect(() => {
+    if (!threadId || timelineWindowStartId !== null || timelineItems.length === 0) return;
+    if (
+      timelineVisible < TIMELINE_WINDOW.initial &&
+      timelineItems.length > TIMELINE_WINDOW.firstPaint
+    ) {
+      return;
+    }
+    const start = Math.max(0, timelineItems.length - timelineVisible);
+    const first = timelineItems[start];
+    if (first) setTimelineWindowStartId(timelineItemKey(first));
+  }, [threadId, timelineItems, timelineVisible, timelineWindowStartId]);
+
+  // P2-30: an accepted attended send fetches even a paged-back reader.
+  // Queued follow-ups and engine-injected turns deliberately do not emit
+  // this signal — only the user's own send does.
+  useEffect(() => {
+    if (!threadId) return;
+    return clientStore.onAttendedSend((sentThreadId) => {
+      if (sentThreadId !== threadId) return;
+      timelineFollowingRef.current = true;
+      // Main may have emitted the new-turn events before the accepting IPC
+      // resolved. Snap now as well as on later growth so an attended send
+      // never waits for first text to fetch the reader.
+      if (!timelineInteractRef.current) snapTimelineToEnd();
+    });
+  }, [threadId, snapTimelineToEnd]);
+
+  // P2-30: a newly-outstanding question re-pins (the turn waits on the
+  // reader); approvals never do — frozen ThreadTimeline lastEntryID behavior.
+  useEffect(() => {
+    const prev = timelineWaitRef.current;
+    timelineWaitRef.current = waitKey;
+    if (waitKey !== null && waitKey !== prev) timelineFollowingRef.current = true;
+  }, [waitKey]);
 
   // P2-34: clearing a selection inside the timeline forces one full
   // repaint — fractional line boxes strand a thin line under the first
@@ -709,13 +871,46 @@ export function ChatView(props: {
     // first launch with no selection).
   }, [thread != null]);
 
+  const endTimelineInteraction = useCallback(() => {
+    if (!timelineInteractRef.current) return;
+    timelineInteractRef.current = false;
+    // A pin that was armed while the press held takes effect when the
+    // press ends; it never interrupts the held scroll itself.
+    if (timelineFollowingRef.current) {
+      snapTimelineToEnd();
+      collapseTimelineWindowIfNeeded();
+    }
+  }, [snapTimelineToEnd, collapseTimelineWindowIfNeeded]);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    const end = () => endTimelineInteraction();
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    return () => {
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    // The handler reads refs only; binding it once keeps releases outside
+    // the scrollport from leaving the timeline permanently "held".
+  }, [endTimelineInteraction]);
+
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    // P2-30: growth lands at the end only while the follow pin is armed
+    // and the reader is not actively holding/clicking the timeline. Snap
+    // to the scrollport's true bottom — not the sentinel's top edge —
+    // so bottom padding never leaves a false unread gap.
+    if (timelineFollowingRef.current && !timelineInteractRef.current) {
+      snapTimelineToEnd();
+    }
     // Following the live tail past the eager limit collapses the window
     // (frozen): a reader who paged back keeps what they loaded only while
-    // nothing new pins them to the end.
-    setTimelineVisible((v) => timelineFollowReset(v, true));
-  }, [thread?.messages.length, thread?.turn?.seq, thread?.turn?.status]);
+    // nothing new pins them to the end. The collapse re-anchors the start at
+    // the newest initial-sized tail instead of dropping rows by count alone.
+    if (timelineFollowingRef.current && !timelineInteractRef.current) {
+      collapseTimelineWindowIfNeeded();
+    }
+  }, [threadId, thread?.messages.length, thread?.turn?.seq, thread?.turn?.status, waitKey, snapTimelineToEnd, collapseTimelineWindowIfNeeded]);
 
   // A page landing prepends rows: hold the reader's spot by measuring the
   // document growth and shifting scrollTop by the same amount (frozen
@@ -728,16 +923,57 @@ export function ChatView(props: {
     const anchor = timelineAnchorRef.current;
     if (el && anchor !== null) {
       timelineAnchorRef.current = null;
-      el.scrollTop = el.scrollHeight - anchor;
+      let top = el.scrollHeight - anchor.bottom;
+      if (anchor.kind === "row") {
+        const row = el.querySelector<HTMLElement>(`[data-mid="${anchor.id}"]`);
+        if (row) {
+          const documentTop =
+            row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+          top = timelinePrependTargetScrollTop(el.scrollTop, anchor.documentTop, documentTop);
+        }
+      }
+      setTimelineProgrammaticTop(el, top);
     }
     const jumpId = timelineJumpRef.current;
     if (el && jumpId !== null) {
       timelineJumpRef.current = null;
-      el
-        .querySelector<HTMLElement>(`[data-mid="${jumpId}"]`)
-        ?.scrollIntoView({ block: "start" });
+      const row = el.querySelector<HTMLElement>(`[data-mid="${jumpId}"]`);
+      if (row) {
+        const before = el.scrollTop;
+        row.scrollIntoView({ block: "start" });
+        noteTimelineProgrammaticScroll(el.scrollTop - before);
+      }
     }
-  }, [timelineVisible]);
+    const collapse = timelineCollapseRef.current;
+    if (el && collapse !== null) {
+      timelineCollapseRef.current = null;
+      // Collapsing the live-tail window unmounts rows above the viewport.
+      // When Chromium clamps the offset to the new maximum, that movement is
+      // a measured consequence of the collapse — not an upward reader scroll.
+      const clampDelta = scrollShrinkClampDelta({
+        previousTop: collapse.top,
+        previousHeight: collapse.height,
+        nextHeight: el.scrollHeight,
+        viewportHeight: collapse.clientHeight,
+      });
+      noteTimelineProgrammaticScroll(clampDelta);
+    }
+  }, [timelineVisible, timelineWindowStartId, noteTimelineProgrammaticScroll]);
+
+  const pageEarlier = () => {
+    const el = timelineRef.current;
+    if (!el || windowedHidden === 0) return;
+    timelineLastPageRef.current = Date.now();
+    timelineAnchorRef.current = captureTimelineScrollAnchor(el);
+    // Page backward from the anchored start actually on screen, not from a
+    // suffix count that may have grown since the reader left the live tail.
+    const currentWindowSize = timelineItems.length - windowedStartIndex;
+    const nextVisible = timelinePagedBack(currentWindowSize, timelineItems.length);
+    const targetStart = Math.max(0, timelineItems.length - nextVisible);
+    const first = timelineItems[targetStart];
+    if (first) setTimelineWindowStartId(timelineItemKey(first));
+    setTimelineVisible(nextVisible);
+  };
 
   // F22: the lead's resolved heads for the mark and the panel (frozen
   // HydraButton.panelHeads). Runtime-only panel visibility — a new head
@@ -1094,9 +1330,9 @@ export function ChatView(props: {
     if (!saved || !el) return;
     healScrollRef.current = null;
     if (saved.wasAtBottom) {
-      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+      setTimelineProgrammaticTop(el, Math.max(0, el.scrollHeight - el.clientHeight));
     } else {
-      el.scrollTop = saved.scrollTop;
+      setTimelineProgrammaticTop(el, saved.scrollTop);
     }
     auditAndHealTimeline(el, { repaintVisible: true });
   }, [healEpochs]);
@@ -1494,25 +1730,111 @@ export function ChatView(props: {
         aria-live="polite"
         ref={timelineRef}
         data-chat-id={thread.id}
+        tabIndex={0}
+        onKeyDown={(ev) => {
+          if (isTimelineScrollKey(ev.key)) {
+            timelineWheelUntilRef.current = performance.now() + 650;
+          }
+        }}
+        onWheel={() => {
+          timelineWheelUntilRef.current = performance.now() + 650;
+        }}
+        onTouchStart={() => {
+          timelineWheelUntilRef.current = performance.now() + 900;
+        }}
+        onTouchMove={() => {
+          timelineWheelUntilRef.current = performance.now() + 900;
+        }}
+        onTouchEnd={() => {
+          timelineWheelUntilRef.current = performance.now() + 450;
+        }}
+        onTouchCancel={() => {
+          timelineWheelUntilRef.current = 0;
+        }}
+        onPointerDown={() => {
+          timelineInteractRef.current = true;
+          timelineWheelUntilRef.current = performance.now() + 650;
+        }}
+        onPointerUp={endTimelineInteraction}
+        onPointerCancel={endTimelineInteraction}
+        onPointerLeave={(ev) => {
+          if (ev.buttons === 0) endTimelineInteraction();
+        }}
         onScroll={() => {
-          // P1-26: nearing the top with unrendered history pages a chunk
-          // in (frozen page=10); the anchor ref holds the measured spot
-          // so the prepend lands without moving the reader. One page per
-          // gesture — a wheel burst near the top must not pull several
-          // chunks in one motion.
           const el = timelineRef.current;
+          if (!el) return;
+          const now = performance.now();
+          const scrollTop = el.scrollTop;
+          const scrollHeight = el.scrollHeight;
+          const dist = scrollHeight - scrollTop - el.clientHeight;
+          const prev = timelineLastScrollRef.current;
+          // Bottom growth does not move scrollTop by itself. Subtract the
+          // movement our own snaps/restores applied since the last scroll
+          // event so a coalesced event still exposes the reader's part. The
+          // pre-write distance is kept separately: a wheel-up that is
+          // coalesced with the follow snap otherwise gets evaluated only at
+          // the post-snap bottom and can never release the pin.
+          const programmaticDelta = timelineProgrammaticDeltaRef.current;
+          const pendingProgrammaticWrites = timelineProgrammaticWritesRef.current;
+          const preProgrammaticDist = timelinePreProgrammaticDistRef.current;
+          timelineProgrammaticDeltaRef.current = 0;
+          timelineProgrammaticWritesRef.current = 0;
+          timelinePreProgrammaticDistRef.current = 0;
+          const delta = prev ? scrollReaderDelta(scrollTop, prev.top, programmaticDelta) : 0;
+          const user = now < timelineWheelUntilRef.current || timelineInteractRef.current;
+          // Writes are acknowledged by the movement they actually applied,
+          // never by a time window. If a scrollbar drag coalesces with a
+          // streaming snap, the residual after subtracting that snap remains
+          // visible here as reader movement instead of being suppressed for
+          // as long as streaming keeps snapping.
+          const writeExplained = scrollWriteExplained(delta, pendingProgrammaticWrites);
+          const heightShrank = prev !== null && scrollHeight < prev.height;
+          // Scrollbar movement can still lack a usable input event, but a
+          // residual is reader input only when neither the measured write
+          // nor a document shrink clamp explains it. Keyboard scrolling is
+          // explicit input through onKeyDown instead.
+          const unexplainedUp = scrollUnexplainedUp({
+            delta,
+            userScrolling: user,
+            programmatic: writeExplained,
+            heightShrank,
+          });
+          timelineLastScrollRef.current = { top: scrollTop, height: scrollHeight };
+          // A genuine wheel/touch/pointer/keyboard scroll wins even while a
+          // programmatic snap is settling; a measured shrink clamp never does.
+          if (scrollFollowRelease(dist, delta, user, unexplainedUp, preProgrammaticDist)) {
+            timelineFollowingRef.current = false;
+          }
+          const preReaderDist = scrollPreReaderDistanceFromBottom(dist, delta);
+          if (delta > 0.1 && scrollFollowRepin(dist, preReaderDist)) {
+            timelineFollowingRef.current = true;
+          }
+          // P1-26/P2-30: page one chunk inside the top screenful, never
+          // chained by one gesture; hard-top landings bypass the cooldown,
+          // and the pill remains the fallback when no scroll event fires. A
+          // measured programmatic landing does not chain another page, but
+          // real input exposed in the residual still does.
           if (
-            !el ||
-            el.scrollTop >= 120 ||
-            windowedHidden === 0 ||
-            Date.now() - timelineLastPageRef.current < 250
-          )
-            return;
-          timelineLastPageRef.current = Date.now();
-          timelineAnchorRef.current = el.scrollHeight - el.scrollTop;
-          setTimelineVisible((v) => timelinePagedBack(v));
+            !heightShrank &&
+            (!writeExplained || user || unexplainedUp) &&
+            shouldPageHistory({
+              scrollTop,
+              viewportHeight: el.clientHeight,
+              delta,
+              hidden: windowedHidden,
+              lastPageAt: timelineLastPageRef.current,
+              now: Date.now(),
+            })
+          ) {
+            pageEarlier();
+          }
         }}
       >
+        {windowedHidden > 0 && (
+          <button type="button" className="history-pill" onClick={pageEarlier}>
+            {t("Show %lld earlier messages", String(windowedHidden))}
+          </button>
+        )}
         {thread.messages.length === 0 && !thread.branchOrigin && (
           <NewThreadPrompt
             thread={thread}
@@ -1911,9 +2233,9 @@ export function ChatView(props: {
               className="continue-btn"
               disabled={props.readOnly === true}
               onClick={() =>
-                void callApi("turns:continue", { threadId: thread.id }).catch(
-                  () => {},
-                )
+                void callApi("turns:continue", { threadId: thread.id })
+                  .then(() => clientStore.markAttendedSend(thread.id))
+                  .catch(() => {})
               }
             >
               {t("Continue")}
@@ -1959,6 +2281,7 @@ export function ChatView(props: {
       <TimelineMinimap
         messages={thread.messages}
         scrollRef={timelineRef}
+        onProgrammaticScroll={noteTimelineProgrammaticScroll}
         onJumpToMessage={(id) => {
           const idx = timelineItems.findIndex((it) =>
             it.kind === "lone"
@@ -1966,6 +2289,11 @@ export function ChatView(props: {
               : it.messages.some((m) => m.id === id),
           );
           if (idx < 0) return;
+          // A jump is deliberate navigation: it never counts as the
+          // upward reader scroll that releases follow. Landing in the
+          // newest timeline block re-pins; older blocks release it
+          // (frozen ThreadTimeline.jump).
+          timelineFollowingRef.current = idx === timelineItems.length - 1;
           // Only when the target sits above the window does the row need
           // mounting first — stash the pending jump so the layout effect
           // scrolls once it lands. An already-mounted target scrolls in
@@ -1973,9 +2301,11 @@ export function ChatView(props: {
           // marking it pending here would leave a stale jump that fires
           // on the next unrelated window change.
           const need = timelineJumpWindow(timelineItems.length, idx);
-          if (need > timelineVisible) {
+          if (idx < windowedStartIndex) {
             timelineJumpRef.current = id;
-            setTimelineVisible(need);
+            const first = timelineItems[idx];
+            if (first) setTimelineWindowStartId(timelineItemKey(first));
+            setTimelineVisible((v) => Math.max(v, need));
           }
         }}
       />

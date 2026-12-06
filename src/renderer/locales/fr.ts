@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // French (fr) translation catalog (P2-49).
 
@@ -139,6 +139,7 @@ export const fr: Record<string, string> = {
   "Show 1 earlier step": "Afficher 1 étape précédente",
   "Show %@ earlier steps": "Afficher %@ étapes précédentes",
   "Show %@ earlier steps (%@ hidden)": "Afficher %@ étapes précédentes (%@ masquées)",
+  "Show %lld earlier messages": "Afficher %lld messages précédents",
   "Ask %@ to build, fix or explain. @ for files, / for commands": "Demandez à %@ de créer, corriger ou expliquer. @ pour les fichiers, / pour les commandes",
   "Delete \"%@\"?": "Supprimer « %@ » ?",
   "Turn failed": "Échec du tour",

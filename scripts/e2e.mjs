@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-14.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // E2E on an isolated dev instance: real Electron process, temporary data
 // root, synthetic provider only. Assertions bind to real object identity —
@@ -108,6 +108,10 @@ import {
   runToolboxPanelChecks,
   runToolboxPanelStandalone,
 } from "./toolboxPanelChecks.mjs";
+import {
+  runScrollFollowChecks,
+  runScrollFollowStandalone,
+} from "./scrollFollowChecks.mjs";
 
 const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
 if (onlySuite) {
@@ -128,6 +132,9 @@ if (onlySuite) {
   }
   if (onlySuite === "toolbox") {
     process.exit(await runToolboxPanelStandalone());
+  }
+  if (onlySuite === "scroll" || onlySuite === "scroll-follow") {
+    process.exit(await runScrollFollowStandalone());
   }
   console.error(`unknown --only suite: ${onlySuite}`);
   process.exit(2);
@@ -2269,6 +2276,16 @@ try {
     outDir,
     check,
     boundedClose,
+  });
+
+  // ---- session 40: P2-30 pinned-follow scroll contract ------------------
+  await runScrollFollowChecks({
+    launch,
+    instances,
+    snap,
+    check,
+    boundedClose,
+    dataRoot,
   });
 } catch (err) {
   runError = err;
