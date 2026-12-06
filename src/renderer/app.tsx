@@ -10,6 +10,7 @@ import {
   EMPTY_CHAT_COLUMN_ORDER,
   memoryPressureChatColumnOrder,
   nextChatColumnOrder,
+  pruneChatColumnOrder,
   retainedChatColumns,
 } from "./chatColumns";
 import type { ChatThread, RemoteMcpApprovalRequest, RemoteMcpStatus, Snapshot } from "../shared/types";
@@ -238,6 +239,13 @@ export function App(): React.JSX.Element {
     if (!id) return;
     setChatColumnOrder((order) => nextChatColumnOrder(order, id));
   }, [snapshot?.selectedThreadId]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    setChatColumnOrder((order) =>
+      pruneChatColumnOrder(order, snapshot.threads, snapshot.selectedThreadId ?? null),
+    );
+  }, [snapshot?.threads, snapshot?.selectedThreadId]);
 
   // A link menu is transient chrome for the column it was opened from.
   // Changing chats hides the previous column, so the menu must not keep

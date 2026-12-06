@@ -252,11 +252,10 @@ export class ClientStore {
       const count = (this.shownThreads.get(threadId) ?? 0) + 1;
       this.shownThreads.set(threadId, count);
       if (count === 1) {
-        // A retained hidden column needs a catch-up generation even when it
-        // has no pending publication backlog; when it does, flushUnseen
-        // supplies that generation.
-        if (!this.unseenRenderDirty.has(threadId)) this.bumpThreadRenderSeq(threadId);
-        this.flushUnseen();
+        // Frozen noteTimeline(shown:) catches up only the runtime that just
+        // became visible. Other off-screen streams must keep their own
+        // one-second publication isolation instead of riding this switch.
+        if (this.flushThreadStreamBacklog(threadId)) this.notify();
       }
     } else {
       const count = Math.max(0, (this.shownThreads.get(threadId) ?? 0) - 1);
@@ -293,7 +292,7 @@ export class ClientStore {
    *  by that publication as well. Drop it explicitly: leaving the stale
    *  timer armed would otherwise produce one redundant render pass after
    *  the immediate status/approval/selection event. */
-  private flushThreadStreamBacklog(threadId: string): void {
+  private flushThreadStreamBacklog(threadId: string): boolean {
     const hadUnseen = this.unseenRenderDirty.delete(threadId);
     if (this.unseenRenderDirty.size === 0 && this.unseenTimer !== null) {
       clearTimeout(this.unseenTimer);
@@ -306,6 +305,7 @@ export class ClientStore {
       this.pacedNotifyTimers.delete(threadId);
     }
     if (hadUnseen || hadPanel) this.bumpThreadRenderSeq(threadId);
+    return hadUnseen || hadPanel;
   }
 
   private flushPanelPacing(): boolean {

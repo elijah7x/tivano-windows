@@ -146,6 +146,7 @@ export function BranchMenu(props: {
       });
   };
   useEffect(() => {
+    if (!columnActive) return;
     setOpen(false);
     setNaming("none");
     setPushed(null);
@@ -155,7 +156,7 @@ export function BranchMenu(props: {
     setUnavailable(null);
     setLoaded(false);
     refresh();
-  }, [props.threadId, props.worktree, props.directory]);
+  }, [props.threadId, props.worktree, props.directory, columnActive]);
   useEffect(() => {
     if (open) refresh();
   }, [open]);

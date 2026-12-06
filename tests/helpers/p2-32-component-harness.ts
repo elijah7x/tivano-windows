@@ -10,6 +10,9 @@
 import { appActivity } from "../../src/renderer/appActivity";
 import { clientStore } from "../../src/renderer/client";
 import { ChatView } from "../../src/renderer/components/ChatView";
+import { ChimeraCastingCard } from "../../src/renderer/components/ChimeraCastingCard";
+import { NewThreadPrompt } from "../../src/renderer/components/NewThreadPrompt";
+import { TimelineMinimap } from "../../src/renderer/components/TimelineMinimap";
 import { HelperPanel } from "../../src/renderer/components/HelperPanel";
 import { HydraPanel } from "../../src/renderer/components/HydraPanel";
 import { ToolboxPanel } from "../../src/renderer/components/ToolboxPanel";
@@ -382,6 +385,103 @@ export function probeChatCoordinatorReuse(threadId = "t-main"): {
     firstPresent: first !== undefined,
     sameMap: firstMap === secondMap,
     sameCoordinator: first !== undefined && first === second,
+  };
+}
+
+type BridgeProbe = {
+  invokeCount: number;
+  eventCount: number;
+  cleanupIsFunction: boolean;
+};
+
+/** Run the real checkpoint effect captured from a real ChatView body under a
+ *  minimal bridge. The hidden path must return before any IPC registration;
+ *  the active path must load once and subscribe once. */
+export function probeCheckpointEffectGate(threadId = "t-ckpt-gate"): {
+  hidden: BridgeProbe;
+  active: BridgeProbe;
+} {
+  const run = (active: boolean): BridgeProbe => {
+    reset();
+    const th = thread(threadId);
+    ChatView({ ...chatProps(th), active });
+    const effect = capturedEffects().find((candidate) =>
+      candidate.fn.toString().includes("checkpoints-changed") &&
+      candidate.fn.toString().includes("checkpoints:list"));
+    if (!effect) throw new Error("checkpoint effect was not captured");
+    const g = globalThis as Record<string, unknown>;
+    const hadWindow = Object.prototype.hasOwnProperty.call(g, "window");
+    const oldWindow = g.window;
+    let invokeCount = 0;
+    let eventCount = 0;
+    g.window = {
+      tivano: {
+        platform: "win32",
+        invoke: () => {
+          invokeCount += 1;
+          return Promise.resolve([]);
+        },
+        onEvent: () => {
+          eventCount += 1;
+          return () => {};
+        },
+      },
+    };
+    let cleanup: unknown;
+    try {
+      cleanup = effect.fn();
+    } finally {
+      if (hadWindow) g.window = oldWindow;
+      else delete g.window;
+    }
+    return {
+      invokeCount,
+      eventCount,
+      cleanupIsFunction: typeof cleanup === "function",
+    };
+  };
+  return { hidden: run(false), active: run(true) };
+}
+
+/** Hidden retained columns pass inert state into their interactive children
+ *  and do not create the active-column minimap at all. */
+export function probeInteractiveActiveProps(threadId = "t-interactive-gate"): {
+  hiddenNewThreadActive: unknown;
+  hiddenChimeraActive: unknown;
+  hiddenMinimapCount: number;
+  activeNewThreadActive: unknown;
+  activeChimeraActive: unknown;
+  activeMinimapCount: number;
+} {
+  const casting = {
+    batchId: "batch-1",
+    rows: [{ id: "row-1", role: "implementer", task: "synthetic task" }],
+  };
+  const render = (active: boolean) => {
+    reset();
+    const th = thread(threadId, { chimeraCasting: casting } as Partial<ChatThread>);
+    return ChatView({ ...chatProps(th), active });
+  };
+  const collectByType = (tree: unknown, type: unknown) => {
+    const out: Array<{ props?: Record<string, unknown> }> = [];
+    collectElements(tree, (el) => el.type === type, out);
+    return out;
+  };
+  const hiddenTree = render(false);
+  const activeTree = render(true);
+  const hiddenPrompt = collectByType(hiddenTree, NewThreadPrompt);
+  const hiddenChimera = collectByType(hiddenTree, ChimeraCastingCard);
+  const hiddenMinimap = collectByType(hiddenTree, TimelineMinimap);
+  const activePrompt = collectByType(activeTree, NewThreadPrompt);
+  const activeChimera = collectByType(activeTree, ChimeraCastingCard);
+  const activeMinimap = collectByType(activeTree, TimelineMinimap);
+  return {
+    hiddenNewThreadActive: hiddenPrompt[0]?.props?.active,
+    hiddenChimeraActive: hiddenChimera[0]?.props?.active,
+    hiddenMinimapCount: hiddenMinimap.length,
+    activeNewThreadActive: activePrompt[0]?.props?.active,
+    activeChimeraActive: activeChimera[0]?.props?.active,
+    activeMinimapCount: activeMinimap.length,
   };
 }
 

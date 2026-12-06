@@ -314,6 +314,7 @@ export function WorkingIndicator({
           messages={turnMessages}
           tint="var(--accent)"
           status="running"
+          active={columnActive}
         />
       )}
       {expanded && canExpand && (

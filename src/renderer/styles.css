@@ -5992,8 +5992,11 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   visibility: hidden;
   pointer-events: none;
 }
-.chat-row > .chat[data-column-active="false"] * {
+.chat-row > .chat[data-column-active="false"] *,
+.chat-row > .chat[data-column-active="false"] *::before,
+.chat-row > .chat[data-column-active="false"] *::after {
   animation-play-state: paused !important;
+  will-change: auto !important;
 }
 .helper-pop-layer {
   position: absolute;

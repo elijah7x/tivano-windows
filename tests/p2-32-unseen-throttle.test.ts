@@ -16,6 +16,7 @@ import {
   EMPTY_CHAT_COLUMN_ORDER,
   memoryPressureChatColumnOrder,
   nextChatColumnOrder,
+  pruneChatColumnOrder,
   retainedChatColumns,
 } from "../src/renderer/chatColumns";
 import {
@@ -152,6 +153,18 @@ type HarnessExports = {
     hiddenToolboxPops: number;
     hiddenMoreDisabled: boolean;
     hiddenToolboxDisabled: boolean;
+  };
+  probeCheckpointEffectGate(threadId?: string): {
+    hidden: { invokeCount: number; eventCount: number; cleanupIsFunction: boolean };
+    active: { invokeCount: number; eventCount: number; cleanupIsFunction: boolean };
+  };
+  probeInteractiveActiveProps(threadId?: string): {
+    hiddenNewThreadActive: unknown;
+    hiddenChimeraActive: unknown;
+    hiddenMinimapCount: number;
+    activeNewThreadActive: unknown;
+    activeChimeraActive: unknown;
+    activeMinimapCount: number;
   };
 };
 
@@ -290,6 +303,32 @@ describe("P2-32 ClientStore unseen-stream pacing", () => {
     expect(notifications).toBe(3);
     vi.advanceTimersByTime(OFFSCREEN_FLUSH_MS);
     expect(notifications).toBe(4);
+  });
+
+  it("flushes only the newly shown thread's off-screen backlog", () => {
+    vi.useFakeTimers();
+    const active = streamingThread("t-active-targeted", "u-active-targeted", "m-active-targeted");
+    const shownNext = streamingThread("t-shown-targeted", "u-shown-targeted", "m-shown-targeted");
+    const stillHidden = streamingThread("t-hidden-targeted", "u-hidden-targeted", "m-hidden-targeted");
+    const store = new ClientStore(async () => ({}));
+    store.hydrate(makeSnap(1, [active, shownNext, stillHidden], active.id), store.beginHydration());
+    let notifications = 0;
+    store.subscribe(() => {
+      notifications += 1;
+    });
+
+    store.onBridgeEvent(chunk(shownNext.id, "u-shown-targeted", 1, "shown", 2));
+    store.onBridgeEvent(chunk(stillHidden.id, "u-hidden-targeted", 1, "hidden", 3));
+    expect(notifications).toBe(0);
+
+    store.noteTimelineShown(shownNext.id, true);
+    expect(notifications).toBe(1);
+    expect(store.threadRenderSeq(shownNext.id)).toBe(1);
+    expect(store.threadRenderSeq(stillHidden.id)).toBe(0);
+
+    vi.advanceTimersByTime(OFFSCREEN_FLUSH_MS);
+    expect(notifications).toBe(2);
+    expect(store.threadRenderSeq(stillHidden.id)).toBe(1);
   });
 
   it("does not expose hidden stream mutations through an unrelated visible publish", () => {
@@ -642,6 +681,23 @@ describe("P2-32 retained chat columns", () => {
     expect(firstPaint).toHaveLength(9);
   });
 
+  it("prunes deleted and inactive archived columns before they can evict live columns", () => {
+    const live = streamingThread("live", "u-live", "m-live");
+    const archived = { ...streamingThread("archived", "u-archived", "m-archived"), isArchived: true };
+    const state = {
+      order: ["dead-1", "archived", "live", "dead-2"],
+      recent: ["live", "dead-2", "archived", "dead-1"],
+    };
+    expect(pruneChatColumnOrder(state, [live, archived], "live")).toEqual({
+      order: ["live"],
+      recent: ["live"],
+    });
+    expect(pruneChatColumnOrder(state, [live, archived], "archived").order).toEqual([
+      "archived",
+      "live",
+    ]);
+  });
+
   it("swallows changes-toggle transitions consumed by a hidden retained column without replaying them on reactivation", () => {
     expect(changesToggleTransition(1, 2, true)).toEqual({ lastSeq: 2, toggle: true });
 
@@ -809,12 +865,34 @@ describe("P2-32 component shown-timeline wiring", () => {
     })).toBe(false);
   });
 
+  it("executes checkpoint listener wiring only for active columns", () => {
+    expect(harness.probeCheckpointEffectGate("t-ckpt-gate")).toEqual({
+      hidden: { invokeCount: 0, eventCount: 0, cleanupIsFunction: false },
+      active: { invokeCount: 1, eventCount: 1, cleanupIsFunction: true },
+    });
+  });
+
+  it("passes inactive state into retained interactive children and omits the hidden minimap", () => {
+    expect(harness.probeInteractiveActiveProps("t-interactive-gate")).toEqual({
+      hiddenNewThreadActive: false,
+      hiddenChimeraActive: false,
+      hiddenMinimapCount: 0,
+      activeNewThreadActive: true,
+      activeChimeraActive: true,
+      activeMinimapCount: 1,
+    });
+  });
+
   it("keeps Hydra auto-panels and checkpoint change listeners active-column-only", () => {
     const chatSource = readFileSync(join(root, "src/renderer/components/ChatView.tsx"), "utf8");
     expect(chatSource).toContain(
       "{columnActive && thread && !thread.hydraHead && popsOn && !hydraPanelHidden && (",
     );
     expect(chatSource).toContain("active={columnActive}");
+    expect(chatSource).toContain("if (!threadId || !columnActive) return;");
+    expect(chatSource).toContain("}, [threadId, columnActive]);");
+    expect(chatSource).toContain("if (!columnActive) return;");
+    expect(chatSource).toContain("const el = timelineRef.current;");
     const changesSource = readFileSync(
       join(root, "src/renderer/components/ThreadChangesTab.tsx"),
       "utf8",

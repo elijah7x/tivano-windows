@@ -20,6 +20,8 @@ export function NewThreadPrompt(props: {
   thread: ChatThread;
   project: Project | null;
   projects: Project[];
+  /** P2-32: false while the owning chat column is retained hidden. */
+  active?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { thread, project, projects } = props;
@@ -27,9 +29,18 @@ export function NewThreadPrompt(props: {
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
+  const columnActive = props.active !== false;
+  const visibleChoosing = choosing && columnActive;
 
   useEffect(() => {
-    if (!choosing) return;
+    if (!columnActive) {
+      setChoosing(false);
+      setAdding(false);
+    }
+  }, [columnActive]);
+
+  useEffect(() => {
+    if (!visibleChoosing) return;
     const onDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setChoosing(false);
@@ -48,7 +59,7 @@ export function NewThreadPrompt(props: {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [choosing]);
+  }, [visibleChoosing]);
 
   const move = (projectId: string | null) => {
     if ((thread.projectId ?? null) === projectId) {
@@ -141,12 +152,13 @@ export function NewThreadPrompt(props: {
         title={title}
         aria-label={title}
         aria-haspopup="menu"
-        aria-expanded={choosing}
+        aria-expanded={visibleChoosing}
+        disabled={!columnActive}
         onClick={() => setChoosing((c) => !c)}
       >
         {title}
       </button>
-      {choosing && menu}
+      {visibleChoosing && menu}
     </span>
   );
 

@@ -58,6 +58,25 @@ export function nextChatColumnOrder(
   return { order, recent };
 }
 
+/** Remove ids whose threads no longer exist, plus archived threads that are
+ *  not the active selection. Without this pruning dead ids can occupy the
+ *  recent list and cause a later overflow eviction to drop a live column. */
+export function pruneChatColumnOrder(
+  state: ChatColumnOrderState,
+  threads: readonly ChatThread[],
+  selectedThreadId: string | null,
+): ChatColumnOrderState {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const keep = (id: string): boolean => {
+    const thread = byId.get(id);
+    return thread !== undefined && (id === selectedThreadId || thread.isArchived !== true);
+  };
+  const order = state.order.filter(keep);
+  const recent = state.recent.filter(keep);
+  if (sameIds(order, state.order) && sameIds(recent, state.recent)) return state;
+  return { order, recent };
+}
+
 /** Frozen memory-pressure policy: critical pressure drops every hidden
  *  column; ordinary pressure keeps at most two hidden columns. The survivors
  *  keep their existing DOM order. */

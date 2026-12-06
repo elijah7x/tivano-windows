@@ -14,9 +14,13 @@ export function ChimeraCastingCard(props: {
   casting: ChimeraCasting;
   mode: "mock" | "synthetic-stdio" | "codex";
   readOnly?: boolean | undefined;
+  /** P2-32: false while the owning chat column is retained hidden. */
+  active?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { casting, threadId, readOnly } = props;
+  const columnActive = props.active !== false;
+  const interactionReadOnly = readOnly === true || !columnActive;
   const rowSignature = casting.rows.map((r) => r.id).join("\0");
 
   const [picks, setPicks] = useState<Record<string, ChimeraPick>>(() => {
@@ -44,6 +48,7 @@ export function ChimeraCastingCard(props: {
       setModels([]);
       return;
     }
+    if (!columnActive) return;
     let active = true;
     void api()
       .invoke("models:list", {})
@@ -56,7 +61,7 @@ export function ChimeraCastingCard(props: {
     return () => {
       active = false;
     };
-  }, [props.mode, rowSignature]);
+  }, [props.mode, rowSignature, columnActive]);
 
   const sendCount = useMemo(
     () => casting.rows.filter((r) => !skipped.has(r.id)).length,
@@ -99,12 +104,12 @@ export function ChimeraCastingCard(props: {
   };
 
   const sendNone = () => {
-    if (readOnly) return;
+    if (interactionReadOnly) return;
     tryCall("hydra:confirm-casting", { threadId, picks: {} });
   };
 
   const sendSelected = () => {
-    if (readOnly || sendCount === 0) return;
+    if (interactionReadOnly || sendCount === 0) return;
     const payload: Record<string, ChimeraPick | null> = {};
     for (const row of casting.rows) {
       if (skipped.has(row.id)) {
@@ -152,7 +157,7 @@ export function ChimeraCastingCard(props: {
               <div className="casting-controls">
                 <select
                   aria-label={row.role}
-                  disabled={readOnly || isSkipped}
+                  disabled={interactionReadOnly || isSkipped}
                   value={selectedModel}
                   onChange={(e) => setModel(row.id, e.target.value)}
                 >
@@ -171,7 +176,7 @@ export function ChimeraCastingCard(props: {
                 {modelOpt && modelOpt.efforts.length > 0 && (
                   <select
                     aria-label={t("%@ effort", row.role)}
-                    disabled={readOnly || isSkipped}
+                    disabled={interactionReadOnly || isSkipped}
                     value={pick.effort ?? modelOpt.defaultEffort ?? ""}
                     onChange={(e) => setEffort(row.id, e.target.value)}
                   >
@@ -185,7 +190,7 @@ export function ChimeraCastingCard(props: {
                 <input
                   type="checkbox"
                   checked={!isSkipped}
-                  disabled={readOnly}
+                  disabled={interactionReadOnly}
                   aria-label={t("Send %@", row.role)}
                   onChange={(e) => toggleRow(row.id, e.target.checked)}
                 />
@@ -195,13 +200,13 @@ export function ChimeraCastingCard(props: {
         })}
       </div>
       <div className="actions">
-        <button type="button" disabled={readOnly} onClick={sendNone}>
+        <button type="button" disabled={interactionReadOnly} onClick={sendNone}>
           {t("Send none")}
         </button>
         <button
           type="button"
           className="primary"
-          disabled={readOnly || sendCount === 0}
+          disabled={interactionReadOnly || sendCount === 0}
           onClick={sendSelected}
         >
           {sendCount === 1 ? t("Send 1") : t("Send %d", String(sendCount))}

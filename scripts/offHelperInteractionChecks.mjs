@@ -168,15 +168,16 @@ export async function runOffHelperInteractionChecks({
     poppedId,
   );
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     return composer ? parseFloat(getComputedStyle(composer).paddingRight) > 100 : false;
   }, null, { timeout: 5000 });
   const popRoom = await page.evaluate(() => {
-    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const chatRoot = document.querySelector('.chat[data-column-active="true"]');
+    const rect = (selector) => chatRoot?.querySelector(selector)?.getBoundingClientRect();
     const panel = rect(".helper-pop-layer .helper-panel");
     const timeline = rect(".timeline");
     const input = rect(".composer textarea");
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     return {
       panelLeft: panel?.left ?? -1,
       timelineRight: timeline?.right ?? Number.POSITIVE_INFINITY,
@@ -195,7 +196,7 @@ export async function runOffHelperInteractionChecks({
     BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 950);
   });
   await page.waitForFunction(() => {
-    const chat = document.querySelector(".chat");
+    const chat = document.querySelector('.chat[data-column-active="true"]');
     return chat ? chat.clientWidth > 1224 : false;
   }, null, { timeout: 5000 });
   await page.waitForFunction(
@@ -210,20 +211,21 @@ export async function runOffHelperInteractionChecks({
   await page.mouse.move(headBox.x - 650, headBox.y + 90, { steps: 10 });
   await page.mouse.up();
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
   }, null, { timeout: 5000 });
   const draggedRoom = await page.evaluate(() => {
-    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const chatRoot = document.querySelector('.chat[data-column-active="true"]');
+    const rect = (selector) => chatRoot?.querySelector(selector)?.getBoundingClientRect();
     const panelEl = document.querySelector(".helper-pop-layer .helper-panel");
     const panel = panelEl?.getBoundingClientRect();
     const timeline = rect(".timeline");
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     const composerStyle = composer ? getComputedStyle(composer) : null;
-    const wrap = document.querySelector(".timeline-wrap");
-    const minimap = document.querySelector(".minimap-rail");
+    const wrap = document.querySelector('.chat[data-column-active="true"] .timeline-wrap');
+    const minimap = document.querySelector('.chat[data-column-active="true"] .minimap-rail');
     return {
       corner: panelEl?.getAttribute("data-corner"),
       panelRight: panel?.right ?? Number.POSITIVE_INFINITY,
@@ -307,7 +309,7 @@ export async function runOffHelperInteractionChecks({
   });
   await page.waitForFunction(() => {
     const panels = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"));
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     if (panels.length < 2 || !composer) return false;
     const style = getComputedStyle(composer);
     return panels.every((panel) => {
@@ -316,11 +318,12 @@ export async function runOffHelperInteractionChecks({
     }) && parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) > 100;
   }, null, { timeout: 8000 });
   const narrowRoom = await page.evaluate(() => {
-    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const chatRoot = document.querySelector('.chat[data-column-active="true"]');
+    const rect = (selector) => chatRoot?.querySelector(selector)?.getBoundingClientRect();
     const timeline = rect(".timeline");
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     const composerStyle = composer ? getComputedStyle(composer) : null;
-    const wrap = document.querySelector(".timeline-wrap");
+    const wrap = document.querySelector('.chat[data-column-active="true"] .timeline-wrap');
     return {
       corners: Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel")).map(
         (panel) => panel.getAttribute("data-corner"),
@@ -346,7 +349,7 @@ export async function runOffHelperInteractionChecks({
     BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 950);
   });
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
@@ -354,7 +357,7 @@ export async function runOffHelperInteractionChecks({
   const restoredRoom = await page.evaluate((id) => {
     const panelEl = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
       .find((panel) => panel.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     const composerStyle = composer ? getComputedStyle(composer) : null;
     return {
       found: !!panelEl,
@@ -378,8 +381,8 @@ export async function runOffHelperInteractionChecks({
     const rectOf = (el) => el?.getBoundingClientRect();
     const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
       .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
-    const menu = rectOf(document.querySelector(".suggest-menu"));
-    const input = rectOf(document.querySelector(".composer textarea"));
+    const menu = rectOf(document.querySelector('.chat[data-column-active="true"] .suggest-menu'));
+    const input = rectOf(document.querySelector('.chat[data-column-active="true"] .composer textarea'));
     const panelRect = rectOf(panel);
     return {
       menuLeft: menu?.left ?? -1,
@@ -419,13 +422,13 @@ export async function runOffHelperInteractionChecks({
     BrowserWindow.getAllWindows()[0]?.setContentSize(760, 850);
   });
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) < 100;
   }, null, { timeout: 5000 });
   await page.waitForFunction(
-    () => document.querySelector(".timeline-wrap")?.classList.contains("pop-reserve-left") === true,
+    () => document.querySelector('.chat[data-column-active="true"] .timeline-wrap')?.classList.contains("pop-reserve-left") === true,
     null,
     { timeout: 5000 },
   );
@@ -458,9 +461,9 @@ export async function runOffHelperInteractionChecks({
   const narrowLeading = await page.evaluate((id) => {
     const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
       .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
-    const wrap = document.querySelector(".timeline-wrap");
-    const minimap = document.querySelector(".minimap-rail");
-    const composer = document.querySelector(".composer");
+    const wrap = document.querySelector('.chat[data-column-active="true"] .timeline-wrap');
+    const minimap = document.querySelector('.chat[data-column-active="true"] .minimap-rail');
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     const composerStyle = composer ? getComputedStyle(composer) : null;
     return {
       corner: panel?.getAttribute("data-corner"),
@@ -484,7 +487,7 @@ export async function runOffHelperInteractionChecks({
     BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 950);
   });
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector('.chat[data-column-active="true"] .composer');
     return composer ? parseFloat(getComputedStyle(composer).paddingLeft) > 100 : false;
   }, null, { timeout: 5000 });
 

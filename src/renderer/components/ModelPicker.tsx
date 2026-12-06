@@ -177,8 +177,12 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     (popTrigger === "effort" ? effortTriggerRef.current : triggerRef.current)?.focus();
 
   // First fetch on mount/thread switch; the dropdown ALSO refreshes on
-  // open so "no session yet" self-heals once a turn binds one.
-  useEffect(refresh, [thread.id, props.initialCatalog]);
+  // open so "no session yet" self-heals once a turn binds one. Hidden
+  // retained columns neither probe the provider nor keep a stale probe
+  // result from repainting them in the background.
+  useEffect(() => {
+    if (columnActive) refresh();
+  }, [thread.id, props.initialCatalog, columnActive]);
 
   useEffect(() => {
     if (!columnActive) setPopOpen(false);

@@ -66,6 +66,8 @@ export function HydraStaveBar(props: {
   tint: string;
   status?: "running" | "completed" | "failed" | "stopped";
   height?: number;
+  /** P2-32: false while the owning chat column is retained hidden. */
+  active?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();
   const height = props.height ?? 18;
@@ -74,13 +76,14 @@ export function HydraStaveBar(props: {
   const [hover, setHover] = useState<Stave | null>(null);
 
   useEffect(() => {
+    if (props.active === false) return;
     const el = wrapRef.current;
     if (!el) return;
     const ro = new ResizeObserver((es) => setWidth(es[0]!.contentRect.width));
     ro.observe(el);
     setWidth(el.clientWidth);
     return () => ro.disconnect();
-  }, []);
+  }, [props.active]);
 
   const events = useMemo(
     () => stavesOf(props.messages, t("Replied")),

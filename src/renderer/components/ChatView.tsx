@@ -810,9 +810,9 @@ function ChatViewImpl(props: {
   const wasPausedRef = useRef(appPaused);
 
   useEffect(() => {
+    if (!threadId || !columnActive) return;
     setCkpts([]);
     setPreviewTurn(null);
-    if (!threadId) return;
     const g = ++ckptGen.current;
     const refetch = () => {
       const mine = g;
@@ -828,7 +828,7 @@ function ChatViewImpl(props: {
     return api().onEvent((e) => {
       if (e.type === "checkpoints-changed" && e.threadId === threadId) refetch();
     });
-  }, [threadId]);
+  }, [threadId, columnActive]);
 
   useEffect(() => {
     // Opening a fresh column starts pinned to its live tail. Retained hidden
@@ -902,13 +902,14 @@ function ChatViewImpl(props: {
   // selected line otherwise (frozen LinkParagraphView needsDisplay on
   // had→cleared).
   useEffect(() => {
+    if (!columnActive) return;
     const el = timelineRef.current;
     if (!el) return;
     return watchSelectionResidue(el);
     // The timeline element only exists while a thread is open — the
     // watcher must rebind when it mounts again (archived/deleted thread,
     // first launch with no selection).
-  }, [thread != null]);
+  }, [thread != null, columnActive]);
 
   const endTimelineInteraction = useCallback(() => {
     if (!timelineInteractRef.current) return;
@@ -921,6 +922,10 @@ function ChatViewImpl(props: {
     }
   }, [snapTimelineToEnd, collapseTimelineWindowIfNeeded]);
   useEffect(() => {
+    if (!columnActive) {
+      endTimelineInteraction();
+      return;
+    }
     const end = () => endTimelineInteraction();
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
@@ -930,7 +935,7 @@ function ChatViewImpl(props: {
     };
     // The handler reads refs only; binding it once keeps releases outside
     // the scrollport from leaving the timeline permanently "held".
-  }, [endTimelineInteraction]);
+  }, [endTimelineInteraction, columnActive]);
 
   useEffect(() => {
     const el = timelineRef.current;
@@ -1919,6 +1924,7 @@ function ChatViewImpl(props: {
             thread={thread}
             project={props.project ?? null}
             projects={props.projects ?? []}
+            active={columnActive}
           />
         )}
         {(() => {
@@ -2228,6 +2234,7 @@ function ChatViewImpl(props: {
                       messages={g.messages}
                       tint="var(--accent)"
                       status={staveStatus}
+                      active={columnActive}
                     />
                   </span>
                 </summary>
@@ -2304,6 +2311,7 @@ function ChatViewImpl(props: {
             casting={thread.chimeraCasting}
             mode={props.mode}
             readOnly={props.readOnly}
+            active={columnActive}
           />
         )}
         {props.limitResumeAt !== undefined && (
@@ -2362,6 +2370,7 @@ function ChatViewImpl(props: {
       </div>
       {/* F03: frozen TimelineMinimap — one tick per user message on the
           timeline's leading edge, shown only when at least two exist. */}
+      {columnActive && (
       <TimelineMinimap
         messages={thread.messages}
         scrollRef={timelineRef}
@@ -2393,6 +2402,7 @@ function ChatViewImpl(props: {
           }
         }}
       />
+      )}
       </div>
       <Composer
         key={thread.id}
