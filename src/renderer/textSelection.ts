@@ -22,6 +22,14 @@ const MESSAGE_CHROME_SELECTOR = [
   ".msg-copy",
   ".md-copy",
   ".status-line",
+  ".hydra-brief",
+  ".hydra-brief-pop",
+  ".hydra-report",
+  ".hydra-report-pop",
+  ".md-delegation",
+  ".hydra-delegation",
+  ".quote-chip",
+  ".ckpt-card",
 ].join(",");
 
 interface CaretPosition {
@@ -174,9 +182,14 @@ function selectableArticle(article: Element | null): boolean {
 /** Resolve the pointer cursor for one viewport point. Hit-testing exact
  *  glyphs keeps the I-beam off margins, line gaps and whitespace; explicit
  *  UI chrome keeps its own cursor. */
-export function cursorKindAtPoint(doc: Document, x: number, y: number): TextCursorKind {
+export function cursorKindAtPoint(
+  doc: Document,
+  x: number,
+  y: number,
+  root?: Element,
+): TextCursorKind {
   const target = doc.elementFromPoint(x, y);
-  if (!target) return "default";
+  if (!target || (root && !root.contains(target))) return "default";
   const article = target.closest(".msg");
   const body = target.closest(".msg-body");
   if (!article || !selectableArticle(article) || !body || !article.contains(body)) return "default";
@@ -216,7 +229,7 @@ export function watchTextCursorHygiene(root: HTMLElement): () => void {
   const update = (): void => {
     frame = null;
     if (disposed) return;
-    apply(hasPoint ? cursorKindAtPoint(doc, lastX, lastY) : "default");
+    apply(hasPoint ? cursorKindAtPoint(doc, lastX, lastY, root) : "default");
   };
   const schedule = (): void => {
     if (disposed || frame !== null) return;
@@ -262,7 +275,7 @@ export function watchTextCursorHygiene(root: HTMLElement): () => void {
         if (hasPoint) schedule();
       })
     : null;
-  observer?.observe(root, {
+  observer?.observe(doc.body ?? root, {
     subtree: true,
     childList: true,
     characterData: true,

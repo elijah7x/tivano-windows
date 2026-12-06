@@ -115,6 +115,23 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
+  cursor: default;
+}
+
+textarea,
+input:not([type]),
+input[type="text"],
+input[type="search"],
+input[type="password"],
+input[type="email"],
+input[type="url"],
+input[type="tel"],
+input[type="number"],
+input[type="date"],
+input[type="datetime-local"],
+input[type="month"],
+input[type="time"],
+input[type="week"] {
   cursor: text;
 }
 
@@ -1048,6 +1065,16 @@ button.primary:hover {
 .md-pre-head,
 .md-pre-head *,
 .msg .status-line,
+.msg .hydra-brief,
+.msg .hydra-brief *,
+.msg .hydra-report,
+.msg .hydra-report *,
+.msg .md-delegation,
+.msg .md-delegation *,
+.msg .hydra-delegation,
+.msg .hydra-delegation *,
+.msg .quote-chip,
+.msg .quote-chip *,
 .ckpt-card,
 .ckpt-card * {
   user-select: none;

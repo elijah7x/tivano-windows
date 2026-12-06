@@ -292,8 +292,27 @@ class FakeDocument extends FakeEventTarget {
 
 class FakeWatcherRoot extends FakeEventTarget {
   readonly style = { cursor: "" };
+  readonly parentElement: FakeElement | null = null;
   constructor(readonly ownerDocument: FakeDocument) {
     super();
+  }
+
+  matches(): boolean {
+    return false;
+  }
+
+  appendChild<T extends FakeElement | FakeText>(child: T): T {
+    child.parentElement = this as unknown as FakeElement;
+    return child;
+  }
+
+  contains(node: unknown): boolean {
+    let cur: FakeElement | FakeText | null = node as FakeElement | FakeText | null;
+    while (cur) {
+      if ((cur as unknown) === this) return true;
+      cur = cur.parentElement;
+    }
+    return false;
   }
 }
 
@@ -302,6 +321,7 @@ function watcherFixture() {
   const message = messageFixture();
   const doc = new FakeDocument(message.p, message.text, 1);
   const root = new FakeWatcherRoot(doc);
+  root.appendChild(message.article);
   return { doc, message, root, win: doc.defaultView };
 }
 
@@ -495,6 +515,27 @@ describe("P2-45 cursor hit-testing", () => {
     const outsideDoc = cursorDocument(panel, text, 1);
     expect(cursorKindAtPoint(outsideDoc, 4, 6)).toBe("default");
   });
+
+  it("resolves arrow over popovers and cards embedded in reply bodies", () => {
+    for (const className of [
+      "hydra-brief",
+      "hydra-brief-pop",
+      "hydra-report",
+      "hydra-report-pop",
+      "md-delegation",
+      "hydra-delegation",
+      "quote-chip",
+      "ckpt-card",
+    ]) {
+      const { body } = messageFixture();
+      const card = new FakeElement("div", [className]);
+      const cardText = new FakeText("synthetic card");
+      body.appendChild(card);
+      card.appendChild(cardText);
+      const doc = cursorDocument(card, cardText, 1);
+      expect(cursorKindAtPoint(doc, 4, 6)).toBe("default");
+    }
+  });
 });
 
 describe("P2-45 live cursor hygiene watcher", () => {
@@ -506,7 +547,7 @@ describe("P2-45 live cursor hygiene watcher", () => {
     doc.dispatch("pointermove", pointerEvent(4, 6));
     win.runNextFrame();
     expect(root.style.cursor).toBe("text");
-    expect(FakeMutationObserver.instances[0]?.observedTarget).toBe(root);
+    expect(FakeMutationObserver.instances[0]?.observedTarget).toBe(doc.body);
 
     doc.documentElement.dispatch(
       "pointerleave",
@@ -562,6 +603,29 @@ describe("P2-45 live cursor hygiene watcher", () => {
     expect(root.style.cursor).toBe("default");
 
     stop();
+  });
+
+  it("scopes concurrent main and helper watchers to their own timeline roots", () => {
+    FakeMutationObserver.instances = [];
+    const mainMessage = messageFixture();
+    const helperMessage = messageFixture();
+    const doc = new FakeDocument(helperMessage.p, helperMessage.text, 1);
+    const mainRoot = new FakeWatcherRoot(doc);
+    const helperRoot = new FakeWatcherRoot(doc);
+    mainRoot.appendChild(mainMessage.article);
+    helperRoot.appendChild(helperMessage.article);
+    const stopMain = watchTextCursorHygiene(mainRoot as unknown as HTMLElement);
+    const stopHelper = watchTextCursorHygiene(helperRoot as unknown as HTMLElement);
+
+    doc.dispatch("pointermove", pointerEvent(4, 6));
+    doc.defaultView.runNextFrame();
+    doc.defaultView.runNextFrame();
+
+    expect(mainRoot.style.cursor).toBe("default");
+    expect(helperRoot.style.cursor).toBe("text");
+
+    stopMain();
+    stopHelper();
   });
 });
 
@@ -729,7 +793,9 @@ describe("P2-45 production cursor and streaming rules", () => {
   it("gives chrome an explicit arrow while editable text and links keep their native cursors", () => {
     const css = readFileSync("src/renderer/styles.css", "utf8");
     expect(css).toMatch(/body\s*\{[^}]*cursor:\s*default/s);
-    expect(css).toMatch(/input,\s*\n?textarea\s*\{[^}]*cursor:\s*text/s);
+    expect(css).toMatch(/input,\s*\n?textarea\s*\{[^}]*cursor:\s*default/s);
+    expect(css).toMatch(/textarea,\s*\n?input:not\(\[type\]\),[\s\S]*?input\[type="week"\]\s*\{[^}]*cursor:\s*text/s);
+    expect(css).not.toMatch(/input,\s*\n?textarea\s*\{[^}]*cursor:\s*text/s);
     expect(css).toMatch(/\[contenteditable="true"\]\s*\{[^}]*cursor:\s*text/s);
     expect(css).toMatch(/a\[href\]\s*\{[^}]*cursor:\s*pointer/s);
   });
@@ -739,15 +805,27 @@ describe("P2-45 production cursor and streaming rules", () => {
     expect(css).toMatch(/\.msg\.streaming \.msg-body\s*\{[^}]*user-select:\s*none/s);
     expect(css).toMatch(/\.ckpt-card,\s*\n\.ckpt-card \*\s*\{[^}]*user-select:\s*none/s);
     expect(css).toMatch(/\.msg\.streaming \.md-copy\s*\{[^}]*visibility:\s*hidden/s);
+    const chromeBlock = css.match(/\.msg-copy,[\s\S]*?user-select:\s*none;\s*\}/)?.[0] ?? "";
+    for (const selector of [
+      ".msg .hydra-brief",
+      ".msg .hydra-report",
+      ".msg .md-delegation",
+      ".msg .hydra-delegation",
+      ".msg .quote-chip",
+    ]) {
+      expect(chromeBlock).toContain(selector);
+    }
   });
 
   it("wires the shared streaming copy guard and live timeline watchers into production components", () => {
     const app = readFileSync("src/renderer/app.tsx", "utf8");
     const chat = readFileSync("src/renderer/components/ChatView.tsx", "utf8");
     const helper = readFileSync("src/renderer/components/HelperPanel.tsx", "utf8");
+    const selection = readFileSync("src/renderer/textSelection.ts", "utf8");
     expect(app).toContain("isStreamingMessageCopyControl(btn)");
     expect(chat).toContain("clearSelectionTouchingStreaming(el, window.getSelection())");
     expect(helper).toContain("watchTextCursorHygiene(el)");
     expect(helper).toContain("clearSelectionTouchingStreaming(el, window.getSelection())");
+    expect(selection).toContain("cursorKindAtPoint(doc, lastX, lastY, root)");
   });
 });
