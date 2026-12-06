@@ -123,6 +123,16 @@ describe("links:open-external handler (P2-31)", () => {
     expect(mocks.beep).not.toHaveBeenCalled();
   });
 
+  it("an explicit open action uses the same passive-open route", async () => {
+    const dir = makeTempDir();
+    const target = join(dir, "note.txt");
+    writeFileSync(target, "hi");
+    const { invoke } = register(dir, false);
+    await invoke(target, undefined, "open");
+    expect(mocks.openPath).toHaveBeenCalledWith(target);
+    expect(mocks.beep).not.toHaveBeenCalled();
+  });
+
   it("an interpreter file is revealed, never opened through its association", async () => {
     const dir = makeTempDir();
     const target = join(dir, "script.py");
@@ -162,6 +172,8 @@ describe("links:open-external handler (P2-31)", () => {
     const base = join(dir, "proj");
     mkdirSync(base, { recursive: true });
     writeFileSync(join(base, "note.txt"), "hi");
+    writeFileSync(join(base, "run.exe"), "synthetic");
+    mkdirSync(join(base, "folder"));
     const tid = "11111111-2222-4333-8444-555555555555";
     register(dir, true, (id) => (id === tid ? base : null));
     const resolveLink = (url: string, threadId?: string) =>
@@ -170,6 +182,8 @@ describe("links:open-external handler (P2-31)", () => {
         threadId === undefined ? { url } : { url, threadId },
       ) as Promise<{ kind: string }> | { kind: string };
     expect(resolveLink("note.txt:12", tid)).toEqual({ kind: "file" });
+    expect(resolveLink("folder", tid)).toEqual({ kind: "file" });
+    expect(resolveLink("run.exe", tid)).toEqual({ kind: "missing" });
     expect(resolveLink("missing.txt", tid)).toEqual({ kind: "missing" });
     expect(resolveLink("\\\\nas\\share\\note.txt", tid)).toEqual({ kind: "missing" });
     expect(resolveLink("https://example.com/note.txt", tid)).toEqual({ kind: "web" });

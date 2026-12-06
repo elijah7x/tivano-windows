@@ -579,10 +579,14 @@ export function App(): React.JSX.Element {
         });
     };
     document.addEventListener("mousedown", cancelPending, true);
+    document.addEventListener("wheel", cancelPending, true);
+    document.addEventListener("touchmove", cancelPending, true);
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("contextmenu", onMenu);
     return () => {
       document.removeEventListener("mousedown", cancelPending, true);
+      document.removeEventListener("wheel", cancelPending, true);
+      document.removeEventListener("touchmove", cancelPending, true);
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("contextmenu", onMenu);
     };

@@ -198,6 +198,10 @@ describe("resolveMarkdownLinkTarget (P2-31, frozen MarkdownLinkTarget)", () => {
       kind: "file",
       path: stripped,
     });
+    expect(resolve("//?/C:/work/proj/a.txt", undefined, statWith([stripped]))).toEqual({
+      kind: "file",
+      path: stripped,
+    });
     expect(resolve("\\x", undefined, statWith([]))).toEqual({
       kind: "missing",
     });

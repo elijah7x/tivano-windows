@@ -16,6 +16,7 @@ describe("local path autolink candidates", () => {
       "C:\\tmp\\image.png",
       "C:/tmp/video.mp4",
       "\\\\?\\C:\\tmp\\page.html",
+      "//?/C:/tmp/page.html",
       "\\\\nas\\share\\document.pdf",
       "~\\docs\\report.pdf",
       "/tmp/report.pdf",
@@ -63,6 +64,25 @@ describe("local path autolink candidates", () => {
     expect(matches.map((m) => m.text)).toEqual(["out/a.pdf", "out/b.md", "C:\\tmp\\c.png"]);
   });
 
+  it("allows CJK prose to abut a path while ASCII words stay opaque", () => {
+    expect(
+      findBareLocalPathMatches("保存在C:\\tmp\\shot.png，请查看").map((m) => m.text),
+    ).toEqual(["C:\\tmp\\shot.png"]);
+    expect(
+      findBareLocalPathMatches("保存在~\\docs\\report.pdf，请查看").map((m) => m.text),
+    ).toEqual(["~\\docs\\report.pdf"]);
+    expect(
+      findBareLocalPathMatches("保存在/tmp/report.pdf，请查看").map((m) => m.text),
+    ).toEqual(["/tmp/report.pdf"]);
+    expect(
+      findBareLocalPathMatches("详见docs/preview/index.html，检查预览").map((m) => m.text),
+    ).toEqual(["docs/preview/index.html"]);
+    expect(
+      findBareLocalPathMatches("详见./docs/preview/index.html，检查预览").map((m) => m.text),
+    ).toEqual(["./docs/preview/index.html"]);
+    expect(findBareLocalPathMatches("abcC:\\tmp\\shot.png")).toEqual([]);
+  });
+
   it("covers upstream-style media, webpage, document, data and code extensions", () => {
     const valid = [
       "out/photo.heic", "out/video.mkv", "out/page.xhtml", "out/book.epub",
@@ -101,6 +121,7 @@ describe("local path autolink candidates", () => {
       "src/main.ts",
       "src\\main.ts:12",
       "C:\\tmp\\image.png",
+      "//?/C:/tmp/page.html",
       "~/docs/report.pdf",
       "file:///C:/tmp/report.pdf",
     ];

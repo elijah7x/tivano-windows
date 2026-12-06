@@ -404,7 +404,7 @@ function isNetworkTargetSpelling(path: string): boolean {
 }
 
 function stripDriveDevicePrefix(path: string): string | undefined {
-  const device = path.match(/^\\\\[.?]\\([a-zA-Z]:[\\/].*)$/);
+  const device = path.match(/^[\\/]{2}[.?][\\/]([a-zA-Z]:[\\/].*)$/);
   if (device?.[1] !== undefined) return device[1];
   const ntDrive = path.match(/^\\\?\?\\([a-zA-Z]:[\\/].*)$/);
   return ntDrive?.[1];

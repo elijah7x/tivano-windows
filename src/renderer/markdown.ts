@@ -191,7 +191,6 @@ function renderInline(
             rel: "noreferrer",
             "data-md-link": "1",
             "data-md-local": "1",
-            ...(t.kind === "code-link" ? { className: "md-codepath" } : {}),
           },
           t.kind === "code-link" ? createElement("code", {}, t.text) : t.text,
         );

@@ -54,13 +54,14 @@ function md(source: string): ReactNode[] {
 interface Found {
   types: string[];
   hrefs: (string | null)[];
+  localHrefs: (string | null)[];
   classes: (string | undefined)[];
   text: string;
 }
 
 function walk(
   node: ReactNode,
-  acc: Found = { types: [], hrefs: [], classes: [], text: "" },
+  acc: Found = { types: [], hrefs: [], localHrefs: [], classes: [], text: "" },
 ): Found {
   if (node == null || typeof node === "boolean") return acc;
   if (typeof node === "string" || typeof node === "number") {
@@ -75,7 +76,10 @@ function walk(
     const el = node as ReactElement<Record<string, unknown>>;
     const t = typeof el.type === "string" ? el.type : "component";
     acc.types.push(t);
-    if (t === "a") acc.hrefs.push((el.props.href as string) ?? null);
+    if (t === "a") {
+      acc.hrefs.push((el.props.href as string) ?? null);
+      if (el.props["data-md-local"] === "1") acc.localHrefs.push((el.props.href as string) ?? null);
+    }
     if (el.props.className !== undefined) acc.classes.push(el.props.className as string);
     walk(el.props.children as ReactNode, acc);
   }
@@ -147,8 +151,17 @@ describe("safe markdown rendering", () => {
       "report.pdf",
       "C:\\tmp files\\report final.txt",
     ]);
+    expect(found.localHrefs).toEqual(found.hrefs);
     expect(found.types).toContain("code");
     expect(found.text).toContain("Open");
+  });
+
+  it("autolinks bare local paths inside strong, emphasis and deletion runs", () => {
+    const found = walk(md("**out/report.pdf** *C:\\tmp\\shot.png* ~~docs/spec.md~~"));
+    expect(found.hrefs).toEqual(["out/report.pdf", "C:\\tmp\\shot.png", "docs/spec.md"]);
+    expect(found.types).toContain("strong");
+    expect(found.types).toContain("em");
+    expect(found.types).toContain("del");
   });
 
   it("autolinks rooted, UNC and file URL path forms without treating web URLs as files", () => {

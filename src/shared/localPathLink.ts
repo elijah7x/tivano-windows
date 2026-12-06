@@ -59,7 +59,9 @@ function isStop(ch: string): boolean {
 function isBoundary(text: string, index: number): boolean {
   if (index <= 0) return true;
   const before = text[index - 1]!;
-  return !/[\p{L}\p{N}\p{M}@._~:\\/-]/u.test(before);
+  // Mirror the frozen ASCII lookbehind: CJK prose often abuts a path
+  // without whitespace, while ASCII alphanumeric words stay opaque.
+  return !/[A-Za-z0-9@._~:\\/-]/.test(before);
 }
 
 function startsPathPrefix(text: string, index: number): boolean {
@@ -100,6 +102,43 @@ function consumeCandidateEnd(text: string, start: number, runEnd: number): numbe
   return end;
 }
 
+function isExplicitPathStart(text: string, index: number): boolean {
+  const rest = text.slice(index, index + 8);
+  const two = text.slice(index, index + 2);
+  if (/^file:\/\//i.test(rest) || two === "~/" || two === "~\\") return true;
+  if (/^[a-zA-Z]:[\\/]/.test(text.slice(index, index + 3))) return true;
+  if (/^\.\.?[\\/]/.test(text.slice(index, index + 3))) return true;
+  return (text[index] === "/" || text[index] === "\\") && isBoundary(text, index);
+}
+
+function findNestedExplicitPathStart(text: string, start: number, end: number): number {
+  for (let cursor = start + 1; cursor < end; cursor++) {
+    if (isExplicitPathStart(text, cursor)) return cursor;
+  }
+  return -1;
+}
+
+/** A relative path abutting CJK prose is ambiguous because both prose and
+ *  legitimate filenames use Unicode letters. Prefer the conservative visible
+ *  boundary: when the first component starts with non-ASCII text and then
+ *  switches into ASCII path characters (`详见docs/…`), treat that switch as
+ *  the path start. Pure ASCII and pure non-ASCII components are unchanged. */
+function mixedCjkAsciiBoundary(text: string, start: number, end: number): number {
+  if (/[A-Za-z0-9_.~-]/.test(text[start] ?? "")) return -1;
+  let separator = end;
+  for (let cursor = start; cursor < end; cursor++) {
+    if (text[cursor] === "/" || text[cursor] === "\\") {
+      separator = cursor;
+      break;
+    }
+  }
+  if (separator === end) return -1;
+  for (let cursor = start + 1; cursor < separator; cursor++) {
+    if (/[A-Za-z0-9_]/.test(text[cursor]!)) return cursor;
+  }
+  return -1;
+}
+
 function consumeWebUrlEnd(text: string, start: number, runEnd: number): number {
   let end = start;
   while (end < runEnd && !isSpaceLike(text[end]!) &&
@@ -111,6 +150,34 @@ function trimCandidateEnd(text: string, start: number, end: number): number {
   let out = end;
   while (out > start && TRAILING_PUNCTUATION.test(text[out - 1]!)) out--;
   return out;
+}
+
+/** Recover the end of an extension-terminated path when non-ASCII prose
+ *  abuts it without whitespace (common in CJK text). The known extension
+ *  vocabulary is ASCII, so a valid extension prefix followed by non-ASCII
+ *  prose is a clearer boundary than treating the whole no-whitespace run as
+ *  part of the filename. ASCII letters/digits after the extension keep the
+ *  run opaque and do not create a nested false positive. */
+function recoverExtensionEnd(text: string, start: number, end: number): number {
+  const leafStart = Math.max(
+    text.lastIndexOf("\\", end - 1),
+    text.lastIndexOf("/", end - 1),
+  ) + 1;
+  for (let dot = end - 1; dot > Math.max(start, leafStart); dot--) {
+    if (text[dot] !== ".") continue;
+    let scan = dot + 1;
+    while (scan < end && /[A-Za-z0-9]/.test(text[scan]!)) scan++;
+    const run = text.slice(dot + 1, scan);
+    for (let length = run.length; length > 0; length--) {
+      const ext = run.slice(0, length).toLowerCase();
+      if (!AUTOLINK_EXTENSIONS.has(ext)) continue;
+      const candidateEnd = dot + 1 + length;
+      const next = text[candidateEnd];
+      if (next !== undefined && /[A-Za-z0-9@._~:\\/-]/.test(next)) continue;
+      return candidateEnd;
+    }
+  }
+  return end;
 }
 
 function decodePathEscapes(raw: string): string {
@@ -189,7 +256,7 @@ function pathShape(raw: string): {
   multiSegment: boolean;
 } {
   const normalized = raw.replace(/\//g, "\\");
-  const drive = /^[a-zA-Z]:[\\/]/.test(raw) || /^\\\\[.?]\\[a-zA-Z]:[\\/]/i.test(raw);
+  const drive = /^[a-zA-Z]:[\\/]/.test(raw) || /^\\\\[.?]\\[a-zA-Z]:[\\/]/i.test(normalized);
   return {
     file: /^file:\/\//i.test(raw),
     tilde: /^~[\\/]/.test(raw),
@@ -213,7 +280,7 @@ function hasIllegalColon(raw: string): boolean {
   }
   const noLocation = stripNumericLocationSuffixes(stripReferenceSuffix(raw));
   let rest = noLocation;
-  const deviceDrive = rest.match(/^\\\\[.?]\\([a-zA-Z]:[\\/].*)$/i);
+  const deviceDrive = rest.replace(/\//g, "\\").match(/^\\\\[.?]\\([a-zA-Z]:[\\/].*)$/i);
   if (deviceDrive?.[1] !== undefined) rest = deviceDrive[1];
   if (/^[a-zA-Z]:[\\/]/.test(rest)) rest = rest.slice(2);
   return rest.includes(":");
@@ -297,11 +364,34 @@ export function findBareLocalPathMatches(text: string): LocalPathMatch[] {
         pos++;
         continue;
       }
-      const end = trimCandidateEnd(text, pos, consumedEnd);
-      const raw = text.slice(pos, end);
-      if (validBareLocalPathCandidate(raw)) matches.push({ start: pos, end, text: raw });
-      // Continue after the delimiter that ended this candidate. Jumping at
-      // least one full candidate keeps hostile punctuation/input linear.
+      if (!isExplicitPathStart(text, pos)) {
+        const nested = findNestedExplicitPathStart(text, pos, consumedEnd);
+        if (nested >= 0) {
+          pos = nested;
+          continue;
+        }
+        const mixedBoundary = mixedCjkAsciiBoundary(text, pos, consumedEnd);
+        if (mixedBoundary >= 0) {
+          pos = mixedBoundary;
+          continue;
+        }
+      }
+      let end = trimCandidateEnd(text, pos, consumedEnd);
+      let raw = text.slice(pos, end);
+      if (!validBareLocalPathCandidate(raw)) {
+        const recoveredEnd = recoverExtensionEnd(text, pos, end);
+        if (recoveredEnd !== end) {
+          end = recoveredEnd;
+          raw = text.slice(pos, end);
+        }
+      }
+      if (validBareLocalPathCandidate(raw)) {
+        matches.push({ start: pos, end, text: raw });
+        // Continue after the delimiter that ended this candidate. Jumping at
+        // least one full candidate keeps hostile punctuation/input linear.
+        pos = Math.max(consumedEnd + 1, pos + 1);
+        continue;
+      }
       pos = Math.max(consumedEnd + 1, pos + 1);
     }
   }

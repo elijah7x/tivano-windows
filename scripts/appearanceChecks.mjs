@@ -6,7 +6,6 @@
 // retired Performance Mode absence.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export async function runAppearanceChecks({
@@ -30,9 +29,18 @@ export async function runAppearanceChecks({
     }
     throw new Error("Timed out waiting for the expected application state");
   };
+  const waitFor = async (read, predicate, timeout = 5000) => {
+    const deadline = Date.now() + timeout;
+    let value = await read();
+    while (!predicate(value) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+      value = await read();
+    }
+    return value;
+  };
 
   const openLog = join(outDir, "appearance-external-opens.jsonl");
-  const targetDir = join(tmpdir(), `tivano-p265-link-${Date.now()}`);
+  const targetDir = join(outDir, `p265-link-target-${Date.now()}`);
   mkdirSync(targetDir, { recursive: true });
   writeFileSync(join(targetDir, "target.txt"), "synthetic");
   const localTarget = join(targetDir, "target.txt");
@@ -141,31 +149,42 @@ export async function runAppearanceChecks({
 
   await page.locator(".link-pop .suggest-row", { hasText: "Copy Path" }).click();
   await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
-  const copiedPath = await page.evaluate(() =>
-    navigator.clipboard.readText().catch((e) => `err:${e}`),
+  const copiedPath = await waitFor(
+    () => page.evaluate(() => navigator.clipboard.readText().catch((e) => `err:${e}`)),
+    (value) => value === localTarget,
   );
   verify("LP-08 Copy Path wrote the resolved path", copiedPath === localTarget, copiedPath);
+
+  const readOpenLog = () => {
+    try {
+      return readFileSync(openLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    } catch {
+      return [];
+    }
+  };
 
   await localLink.click({ button: "right" });
   await page.waitForSelector(".link-pop", { timeout: 5000 });
   await page.locator(".link-pop .suggest-row", { hasText: "Show in File Explorer" }).click();
   await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
-  const revealSeen = readFileSync(openLog, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .some((rec) => rec.action === "showItemInFolder" && rec.target === localTarget);
+  const revealSeen = await waitFor(
+    () => readOpenLog().some((rec) => rec.action === "showItemInFolder" && rec.target === localTarget),
+    Boolean,
+  );
   verify("LP-09 reveal recorded the passive Explorer route", revealSeen, localTarget);
 
   await localLink.click({ button: "right" });
   await page.waitForSelector(".link-pop", { timeout: 5000 });
   await page.locator(".link-pop .suggest-row", { hasText: "Open" }).click();
   await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
-  const openSeen = readFileSync(openLog, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .some((rec) => rec.action === "openPath" && rec.target === localTarget);
+  const openSeen = await waitFor(
+    () => readOpenLog().some((rec) => rec.action === "openPath" && rec.target === localTarget),
+    Boolean,
+  );
   verify("LP-10 Open recorded the passive file open", openSeen, localTarget);
   const localAnchorCount = await page.locator("a[data-md-local]").count();
   verify("LP-11 bare local path stayed anchored", localAnchorCount >= 2, localAnchorCount);
