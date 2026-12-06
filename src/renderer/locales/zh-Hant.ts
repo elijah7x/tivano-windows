@@ -272,6 +272,8 @@ export const zhHant: Record<string, string> = {
   "Copied": "已拷貝",
   "Copy path": "拷貝路徑",
   "Link": "連結",
+  "Open": "開啟",
+  "Copy Path": "複製路徑",
   "Open Link": "開啟連結",
   "Copy Link": "複製連結",
   "Skylight": "晴天窗",

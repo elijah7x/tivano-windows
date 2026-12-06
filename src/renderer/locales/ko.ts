@@ -272,6 +272,8 @@ export const ko: Record<string, string> = {
   "Copied": "복사됨",
   "Copy path": "경로 복사",
   "Link": "링크",
+  "Open": "열기",
+  "Copy Path": "경로 복사",
   "Open Link": "링크 열기",
   "Copy Link": "링크 복사",
   "Skylight": "스카이라이트",

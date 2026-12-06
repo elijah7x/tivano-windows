@@ -535,23 +535,19 @@ export function registerIpc(opts: IpcOptions): () => void {
     if (r.state === "absent") engine.setSettings({ cliInstallationTarget: null });
     return r;
   });
-  handle("links:open-external", async (p) => {
-    // P2-31 (frozen MarkdownLinkOpener.open): the clicked URL resolves
-    // against the owning chat's working directory — an existing local
-    // path opens in its default app, a web URL in the browser, and a
-    // path that names nothing just beeps.
+  const markdownLinkTarget = (url: string, threadId: string | undefined) => {
     // A deleted or unknown threadId must not surface an engine error —
     // absolute and web links still resolve baseless, and a relative
     // name just beeps like a missing path.
     let base: string | null = null;
-    if (p.threadId) {
+    if (threadId) {
       try {
-        base = engine.threadExecutionDirectory(p.threadId);
+        base = engine.threadExecutionDirectory(threadId);
       } catch {
         base = null;
       }
     }
-    const target = resolveMarkdownLinkTarget(p.url, base ?? undefined, (path) => {
+    return resolveMarkdownLinkTarget(url, base ?? undefined, (path) => {
       try {
         const st = statSync(path);
         return st.isDirectory() ? "dir" : "file";
@@ -559,8 +555,40 @@ export function registerIpc(opts: IpcOptions): () => void {
         return "none";
       }
     });
+  };
+  handle("links:resolve", (p) => {
+    const target = markdownLinkTarget(p.url, p.threadId);
+    return { kind: target.kind };
+  });
+  handle("links:open-external", async (p) => {
+    // P2-31 (frozen MarkdownLinkOpener.open): the clicked URL resolves
+    // against the owning chat's working directory — an existing local
+    // path opens in its default app, a web URL in the browser, and a
+    // path that names nothing just beeps.
+    const target = markdownLinkTarget(p.url, p.threadId);
     if (target.kind === "missing") {
       shell.beep();
+      return;
+    }
+    // P2-65 file rows: Copy Path and Show in File Explorer are passive
+    // actions over the SAME main-resolved target. They never hand a source,
+    // script, executable, UNC or missing spelling to the shell; unresolved
+    // or web targets get the frozen quiet beep.
+    if (p.action === "copy-path") {
+      if (target.kind !== "file") {
+        shell.beep();
+        return;
+      }
+      clipboard.writeText(target.path);
+      return;
+    }
+    if (p.action === "reveal") {
+      if (target.kind !== "file") {
+        shell.beep();
+        return;
+      }
+      if (openLogged({ action: "showItemInFolder", target: target.path })) return;
+      shell.showItemInFolder(target.path);
       return;
     }
     if (target.kind === "file") {

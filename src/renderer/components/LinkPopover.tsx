@@ -23,6 +23,27 @@ export interface LinkPopoverState {
   /** F25: the chat whose timeline the link sits in — the helper's
    *  parent (frozen MergeRequestTarget.chatID). */
   chatId?: string | undefined;
+  /** P2-65: renderer classification only — main still resolves whether the
+   *  target exists and which passive action is allowed. */
+  local?: boolean | undefined;
+}
+
+function LinkPopoverRow(props: {
+  icon: string;
+  label: string;
+  onClick: () => void;
+}): React.JSX.Element {
+  return (
+    <button
+      role="menuitem"
+      className="suggest-row"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={props.onClick}
+    >
+      <span className="dl-icon" aria-hidden="true">{props.icon}</span>
+      <span className="suggest-name">{props.label}</span>
+    </button>
+  );
 }
 
 export function LinkPopover(props: {
@@ -59,14 +80,25 @@ export function LinkPopover(props: {
     };
   }, [onClose]);
 
-  // Keep the menu inside the window (frozen relies on NSPopover's own
-  // edge flipping — a plain clamp is the honest equivalent here).
-  const x = Math.min(state.x, Math.max(8, window.innerWidth - 200));
-  const y = Math.min(state.y, Math.max(8, window.innerHeight - 96));
   // Frozen: a merge/PR link earns the "Merge {label}" row at the top —
   // only when a chat owns the link (a chat timeline always does).
   const merge =
-    state.chatId !== undefined ? parseMergeRequestLink(state.href) : undefined;
+    !state.local && state.chatId !== undefined ? parseMergeRequestLink(state.href) : undefined;
+  // Keep the menu inside the window (frozen relies on NSPopover's own
+  // edge flipping — a plain clamp is the honest equivalent here).
+  const x = Math.min(state.x, Math.max(8, window.innerWidth - 220));
+  // Three file rows need more bottom clearance than the two web rows;
+  // keep the same simple clamp instead of letting the transient menu clip.
+  const menuHeight = state.local ? 132 : merge ? 128 : 96;
+  const y = Math.min(state.y, Math.max(8, window.innerHeight - menuHeight));
+  const invokeLocal = (action: "open" | "reveal" | "copy-path") => {
+    onClose();
+    tryCall("links:open-external", {
+      url: state.href,
+      threadId: state.chatId,
+      action,
+    });
+  };
   return (
     <div
       className="link-pop"
@@ -96,35 +128,29 @@ export function LinkPopover(props: {
           <div className="link-pop-sep" role="separator" />
         </>
       )}
-      <button
-        role="menuitem"
-        className="suggest-row"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
-          onClose();
-          // P2-31: the popover's chatId is the chat whose timeline held
-          // the link — its working directory resolves a relative file.
-          tryCall("links:open-external", {
-            url: state.href,
-            threadId: state.chatId,
-          });
-        }}
-      >
-        <span className="dl-icon" aria-hidden="true">🌐</span>
-        <span className="suggest-name">{t("Open Link")}</span>
-      </button>
-      <button
-        role="menuitem"
-        className="suggest-row"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
-          onClose();
-          void navigator.clipboard.writeText(state.href);
-        }}
-      >
-        <span className="dl-icon" aria-hidden="true">🔗</span>
-        <span className="suggest-name">{t("Copy Link")}</span>
-      </button>
+      {state.local ? (
+        <>
+          <LinkPopoverRow icon="📄" label={t("Open")} onClick={() => invokeLocal("open")} />
+          <LinkPopoverRow icon="📁" label={t("Show in File Explorer")} onClick={() => invokeLocal("reveal")} />
+          <LinkPopoverRow icon="🔗" label={t("Copy Path")} onClick={() => invokeLocal("copy-path")} />
+        </>
+      ) : (
+        <>
+          <LinkPopoverRow icon="🌐" label={t("Open Link")} onClick={() => {
+            onClose();
+            // P2-31: the popover's chatId is the chat whose timeline held
+            // the link — its working directory resolves a relative file.
+            tryCall("links:open-external", {
+              url: state.href,
+              threadId: state.chatId,
+            });
+          }} />
+          <LinkPopoverRow icon="🔗" label={t("Copy Link")} onClick={() => {
+            onClose();
+            void navigator.clipboard.writeText(state.href);
+          }} />
+        </>
+      )}
     </div>
   );
 }

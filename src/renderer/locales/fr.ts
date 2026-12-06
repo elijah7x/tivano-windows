@@ -272,6 +272,8 @@ export const fr: Record<string, string> = {
   "Copied": "Copié",
   "Copy path": "Copier le chemin",
   "Link": "Lien",
+  "Open": "Ouvrir",
+  "Copy Path": "Copier le chemin",
   "Open Link": "Ouvrir le lien",
   "Copy Link": "Copier le lien",
   "Skylight": "Verrière",

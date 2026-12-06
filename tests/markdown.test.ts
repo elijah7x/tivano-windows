@@ -136,6 +136,52 @@ describe("safe markdown rendering", () => {
     }
   });
 
+  it("autolinks bare local paths and path-bearing inline code spans", () => {
+    const found = walk(md(
+      "Open out/report.pdf, inspect C:\\tmp\\shot.png, then `src/main.ts:12`, `report.pdf` and `C:\\tmp files\\report final.txt`.",
+    ));
+    expect(found.hrefs).toEqual([
+      "out/report.pdf",
+      "C:\\tmp\\shot.png",
+      "src/main.ts:12",
+      "report.pdf",
+      "C:\\tmp files\\report final.txt",
+    ]);
+    expect(found.types).toContain("code");
+    expect(found.text).toContain("Open");
+  });
+
+  it("autolinks rooted, UNC and file URL path forms without treating web URLs as files", () => {
+    const source = [
+      "file:///C:/tmp/report.pdf",
+      "\\\\nas\\share\\document.pdf",
+      "/tmp/report.pdf",
+      "~/docs/report.pdf",
+      "https://example.com/report.pdf",
+    ].join(" ");
+    const found = walk(md(source));
+    expect(found.hrefs).toEqual([
+      "file:///C:/tmp/report.pdf",
+      "\\\\nas\\share\\document.pdf",
+      "/tmp/report.pdf",
+      "~/docs/report.pdf",
+    ]);
+  });
+
+  it("does not autolink commands, traversal executables, unsafe schemes or fence contents", () => {
+    const found = walk(md(
+      [
+        "`rm -rf src/main.ts`",
+        "..\\..\\Windows\\System32\\calc.exe",
+        "`https://example.com/report.pdf`",
+        "[js](javascript:alert(1))",
+        "```txt\nout/report.pdf\n```",
+      ].join("\n"),
+    ));
+    expect(found.hrefs).toEqual([]);
+    expect(found.text).toContain("rm -rf src/main.ts");
+    expect(found.text).toContain("out/report.pdf");
+  });
   it("drops credential-bearing URLs", () => {
     expect(isSafeLink("https://user:pw@example.com")).toBe(false);
     expect(isSafeLink("https://example.com")).toBe(true);

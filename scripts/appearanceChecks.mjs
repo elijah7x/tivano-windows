@@ -5,6 +5,10 @@
 // Merge row needs a forge target, intentionally absent) and P2-62
 // retired Performance Mode absence.
 
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 export async function runAppearanceChecks({
   launch,
   instances,
@@ -27,7 +31,13 @@ export async function runAppearanceChecks({
     throw new Error("Timed out waiting for the expected application state");
   };
 
-  const s1 = await launch({}, "appearance-main");
+  const openLog = join(outDir, "appearance-external-opens.jsonl");
+  const targetDir = join(tmpdir(), `tivano-p265-link-${Date.now()}`);
+  mkdirSync(targetDir, { recursive: true });
+  writeFileSync(join(targetDir, "target.txt"), "synthetic");
+  const localTarget = join(targetDir, "target.txt");
+  const missingTarget = join(targetDir, "missing.txt");
+  const s1 = await launch({ TIVANO_TEST_EXTERNAL_OPEN: openLog }, "appearance-main");
   instances.push(s1);
   const { app, proc } = s1;
   const page = await app.firstWindow();
@@ -107,6 +117,69 @@ export async function runAppearanceChecks({
   );
   await page.keyboard.press("Escape");
 
+  // P2-65 LP-07..11: a bare local file path autolinks and earns the frozen
+  // file rows. The external-open seam makes Open/Reveal observable without
+  // launching Explorer or a file association.
+  await page
+    .locator("textarea[aria-label='Message']")
+    .fill(`open ${localTarget} then ${missingTarget} please`);
+  await page.locator("button.primary").click();
+  await waitSnap(
+    page,
+    (s) => s.threads.find((x) => x.id === tid)?.turn?.status === "done",
+  );
+  const localLink = page.locator("a[data-md-local]", { hasText: localTarget }).first();
+  await localLink.waitFor();
+  await localLink.click({ button: "right" });
+  await page.waitForSelector(".link-pop", { timeout: 5000 });
+  const localRows = await page.locator(".link-pop .suggest-row .suggest-name").allInnerTexts();
+  verify(
+    "LP-07 local path rows",
+    localRows.join("|") === "Open|Show in File Explorer|Copy Path",
+    localRows,
+  );
+
+  await page.locator(".link-pop .suggest-row", { hasText: "Copy Path" }).click();
+  await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
+  const copiedPath = await page.evaluate(() =>
+    navigator.clipboard.readText().catch((e) => `err:${e}`),
+  );
+  verify("LP-08 Copy Path wrote the resolved path", copiedPath === localTarget, copiedPath);
+
+  await localLink.click({ button: "right" });
+  await page.waitForSelector(".link-pop", { timeout: 5000 });
+  await page.locator(".link-pop .suggest-row", { hasText: "Show in File Explorer" }).click();
+  await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
+  const revealSeen = readFileSync(openLog, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .some((rec) => rec.action === "showItemInFolder" && rec.target === localTarget);
+  verify("LP-09 reveal recorded the passive Explorer route", revealSeen, localTarget);
+
+  await localLink.click({ button: "right" });
+  await page.waitForSelector(".link-pop", { timeout: 5000 });
+  await page.locator(".link-pop .suggest-row", { hasText: "Open" }).click();
+  await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
+  const openSeen = readFileSync(openLog, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .some((rec) => rec.action === "openPath" && rec.target === localTarget);
+  verify("LP-10 Open recorded the passive file open", openSeen, localTarget);
+  const localAnchorCount = await page.locator("a[data-md-local]").count();
+  verify("LP-11 bare local path stayed anchored", localAnchorCount >= 2, localAnchorCount);
+
+  const missingLink = page.locator("a[data-md-local]", { hasText: missingTarget }).first();
+  await missingLink.click({ button: "right" });
+  await page.waitForSelector(".link-pop", { timeout: 5000 });
+  const missingRows = await page.locator(".link-pop .suggest-row .suggest-name").allInnerTexts();
+  verify(
+    "LP-12 missing local path keeps the honest web/missing rows",
+    missingRows.join("|") === "Open Link|Copy Link",
+    missingRows,
+  );
+  await page.keyboard.press("Escape");
   // ---- P2-62: Performance Mode switch is retired -----------------------
   await page.locator(".sidebar-foot button.row").click();
   await page.waitForSelector(".modal", { timeout: 8000 });

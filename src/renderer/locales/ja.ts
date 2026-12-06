@@ -272,6 +272,8 @@ export const ja: Record<string, string> = {
   "Copied": "コピー済み",
   "Copy path": "パスをコピー",
   "Link": "リンク",
+  "Open": "開く",
+  "Copy Path": "パスをコピー",
   "Open Link": "リンクを開く",
   "Copy Link": "リンクをコピー",
   "Skylight": "スカイライト",

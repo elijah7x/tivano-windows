@@ -16,10 +16,11 @@ const mocks = vi.hoisted(() => ({
   openPath: vi.fn((_path: string) => Promise.resolve("")),
   showItemInFolder: vi.fn(),
   openExternal: vi.fn((_url: string) => Promise.resolve()),
+  clipboardWrite: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
-  clipboard: { writeText: vi.fn(), readText: vi.fn(() => "") },
+  clipboard: { writeText: mocks.clipboardWrite, readText: vi.fn(() => "") },
   ipcMain: {
     handle: (channel: string, fn: (event: unknown, raw: unknown) => unknown) =>
       mocks.handlers.set(channel, fn),
@@ -71,10 +72,14 @@ function register(
   });
   return {
     externalLog,
-    invoke: (url: string, threadId?: string) =>
+    invoke: (url: string, threadId?: string, action?: "open" | "reveal" | "copy-path") =>
       mocks.handlers.get("links:open-external")!(
         event,
-        threadId === undefined ? { url } : { url, threadId },
+        {
+          url,
+          ...(threadId === undefined ? {} : { threadId }),
+          ...(action === undefined ? {} : { action }),
+        },
       ),
   };
 }
@@ -85,6 +90,7 @@ describe("links:open-external handler (P2-31)", () => {
     mocks.openPath.mockClear();
     mocks.showItemInFolder.mockClear();
     mocks.openExternal.mockClear();
+    mocks.clipboardWrite.mockClear();
   });
 
   afterEach(() => {
@@ -141,6 +147,97 @@ describe("links:open-external handler (P2-31)", () => {
     expect(JSON.parse(seam)).toMatchObject({ action: "showItemInFolder", target });
   });
 
+  it("links:resolve classifies an existing local file without exposing its path", async () => {
+    const dir = makeTempDir();
+    const target = join(dir, "note.txt");
+    writeFileSync(target, "hi");
+    register(dir);
+    const result = await mocks.handlers.get("links:resolve")!(event, { url: target }) as { kind?: string; path?: string };
+    expect(result).toEqual({ kind: "file" });
+    expect(result.path).toBeUndefined();
+  });
+
+  it("links:resolve resolves relative paths and quietly classifies missing, UNC and web input", async () => {
+    const dir = makeTempDir();
+    const base = join(dir, "proj");
+    mkdirSync(base, { recursive: true });
+    writeFileSync(join(base, "note.txt"), "hi");
+    const tid = "11111111-2222-4333-8444-555555555555";
+    register(dir, true, (id) => (id === tid ? base : null));
+    const resolveLink = (url: string, threadId?: string) =>
+      mocks.handlers.get("links:resolve")!(
+        event,
+        threadId === undefined ? { url } : { url, threadId },
+      ) as Promise<{ kind: string }> | { kind: string };
+    expect(resolveLink("note.txt:12", tid)).toEqual({ kind: "file" });
+    expect(resolveLink("missing.txt", tid)).toEqual({ kind: "missing" });
+    expect(resolveLink("\\\\nas\\share\\note.txt", tid)).toEqual({ kind: "missing" });
+    expect(resolveLink("https://example.com/note.txt", tid)).toEqual({ kind: "web" });
+  });
+  it("the reveal action uses Explorer's passive reveal route for an existing file", async () => {
+    const dir = makeTempDir();
+    const target = join(dir, "note.txt");
+    writeFileSync(target, "hi");
+    const { invoke } = register(dir, false);
+    await invoke(target, undefined, "reveal");
+    expect(mocks.showItemInFolder).toHaveBeenCalledWith(target);
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+    expect(mocks.beep).not.toHaveBeenCalled();
+  });
+
+  it("the reveal action records the external-open seam when armed", async () => {
+    const dir = makeTempDir();
+    const target = join(dir, "note.txt");
+    writeFileSync(target, "hi");
+    const { externalLog, invoke } = register(dir, true);
+    await invoke(target, undefined, "reveal");
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+    const seam = readFileSync(externalLog, "utf8").trim();
+    expect(JSON.parse(seam)).toMatchObject({ action: "showItemInFolder", target });
+  });
+
+  it("copy-path writes the resolved canonical file path to the clipboard", async () => {
+    const dir = makeTempDir();
+    const target = join(dir, "note.txt");
+    writeFileSync(target, "hi");
+    const { invoke } = register(dir, false);
+    await invoke(target, undefined, "copy-path");
+    expect(mocks.clipboardWrite).toHaveBeenCalledWith(target);
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+    expect(mocks.beep).not.toHaveBeenCalled();
+  });
+
+  it("copy-path resolves a relative line link against the owning thread before copying", async () => {
+    const dir = makeTempDir();
+    const base = join(dir, "proj");
+    mkdirSync(base, { recursive: true });
+    const target = join(base, "note.txt");
+    writeFileSync(target, "hi");
+    const tid = "11111111-2222-4333-8444-555555555555";
+    const { invoke } = register(dir, false, (id) =>
+      id === tid ? base : null,
+    );
+    await invoke("note.txt:12", tid, "copy-path");
+    expect(mocks.clipboardWrite).toHaveBeenCalledWith(target);
+    expect(mocks.beep).not.toHaveBeenCalled();
+  });
+  it("copy-path and reveal beep for missing, web and refused UNC targets", async () => {
+    const dir = makeTempDir();
+    const { invoke } = register(dir, false);
+    for (const action of ["copy-path", "reveal"] as const) {
+      await invoke(join(dir, "missing.txt"), undefined, action);
+      await invoke("https://example.com/note.txt", undefined, action);
+      await invoke("\\\\nas\\share\\note.txt", undefined, action);
+    }
+    expect(mocks.beep).toHaveBeenCalledTimes(6);
+    expect(mocks.clipboardWrite).not.toHaveBeenCalled();
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
   it("an http link records the openExternal seam when armed", async () => {
     const dir = makeTempDir();
     const { externalLog, invoke } = register(dir, true);

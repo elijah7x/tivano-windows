@@ -9,6 +9,7 @@
 // plain text.
 
 import { createElement, type ReactNode } from "react";
+import { findBareLocalPathMatches, inlineCodeLocalPath } from "../shared/localPathLink";
 
 function isSafeLink(url: string): boolean {
   const trimmed = url.trim();
@@ -54,6 +55,8 @@ type Token =
   | { kind: "em"; text: string }
   | { kind: "del"; text: string }
   | { kind: "code"; text: string }
+  | { kind: "autolink"; text: string; url: string }
+  | { kind: "code-link"; text: string; url: string }
   | { kind: "link"; text: string; url: string }
   | { kind: "img"; alt: string; url: string };
 
@@ -82,7 +85,55 @@ function inlineTokens(text: string): Token[] {
     last = m.index + m[0].length;
   }
   if (last < text.length) tokens.push({ kind: "text", text: text.slice(last) });
-  return tokens;
+
+  // P2-65: autolinking is tokenization, not HTML rewriting. Bare paths in
+  // plain runs become their own anchor tokens; inline code spans link only
+  // when the whole span is one conservative path candidate. Explicit
+  // markdown links, fenced blocks and image URLs are never re-scanned.
+  const expanded: Token[] = [];
+  for (const token of tokens) {
+    if (token.kind === "code") {
+      const local = inlineCodeLocalPath(token.text);
+      expanded.push(local === null ? token : { kind: "code-link", text: token.text, url: local });
+      continue;
+    }
+    if (token.kind !== "text") {
+      expanded.push(token);
+      continue;
+    }
+    let cursor = 0;
+    for (const match of findBareLocalPathMatches(token.text)) {
+      if (match.start > cursor) expanded.push({ kind: "text", text: token.text.slice(cursor, match.start) });
+      expanded.push({ kind: "autolink", text: match.text, url: match.text });
+      cursor = match.end;
+    }
+    if (cursor < token.text.length) expanded.push({ kind: "text", text: token.text.slice(cursor) });
+  }
+  return expanded;
+}
+
+function renderBareLocalText(text: string, keyBase: string): ReactNode {
+  const matches = findBareLocalPathMatches(text);
+  if (matches.length === 0) return text;
+  const out: ReactNode[] = [];
+  let cursor = 0;
+  matches.forEach((match, index) => {
+    if (match.start > cursor) out.push(text.slice(cursor, match.start));
+    out.push(createElement(
+      "a",
+      {
+        key: `${keyBase}-p${index}`,
+        href: match.text,
+        rel: "noreferrer",
+        "data-md-link": "1",
+        "data-md-local": "1",
+      },
+      match.text,
+    ));
+    cursor = match.end;
+  });
+  if (cursor < text.length) out.push(text.slice(cursor));
+  return out;
 }
 
 /**
@@ -123,21 +174,43 @@ function renderInline(
       case "text":
         return t.text;
       case "strong":
-        return createElement("strong", { key: k }, t.text);
+        return createElement("strong", { key: k }, renderBareLocalText(t.text, k));
       case "em":
-        return createElement("em", { key: k }, t.text);
+        return createElement("em", { key: k }, renderBareLocalText(t.text, k));
       case "del":
-        return createElement("del", { key: k }, t.text);
+        return createElement("del", { key: k }, renderBareLocalText(t.text, k));
       case "code":
         return createElement("code", { key: k }, t.text);
-      case "link":
-        if (!isSafeLink(t.url) && !isLocalLink(t.url))
-          return createElement("span", { key: k }, t.text);
+      case "autolink":
+      case "code-link":
         return createElement(
           "a",
-          { key: k, href: t.url, rel: "noreferrer", "data-md-link": "1" },
+          {
+            key: k,
+            href: t.url,
+            rel: "noreferrer",
+            "data-md-link": "1",
+            "data-md-local": "1",
+            ...(t.kind === "code-link" ? { className: "md-codepath" } : {}),
+          },
+          t.kind === "code-link" ? createElement("code", {}, t.text) : t.text,
+        );
+      case "link": {
+        if (!isSafeLink(t.url) && !isLocalLink(t.url))
+          return createElement("span", { key: k }, t.text);
+        const local = isLocalLink(t.url);
+        return createElement(
+          "a",
+          {
+            key: k,
+            href: t.url,
+            rel: "noreferrer",
+            "data-md-link": "1",
+            ...(local ? { "data-md-local": "1" } : {}),
+          },
           t.text,
         );
+      }
       case "img":
         // Same gate as links: only http/https ever becomes a fetch; file,
         // data and script schemes degrade to the alt text.

@@ -343,6 +343,19 @@ describe("IPC request validators", () => {
     expect(() =>
       requestValidators["links:open-external"]({ url: "out/report.pdf", threadId: "../bad" }),
     ).toThrow(ValidationError);
+    const reveal = requestValidators["links:open-external"]({
+      url: "out/report.pdf",
+      action: "reveal",
+    });
+    expect(reveal.action).toBe("reveal");
+    expect(() =>
+      requestValidators["links:open-external"]({ url: "out/report.pdf", action: "execute" }),
+    ).toThrow(ValidationError);
+    const resolved = requestValidators["links:resolve"]({ url: "out/report.pdf", threadId: uuid });
+    expect(resolved.threadId).toBe(uuid);
+    expect(() =>
+      requestValidators["links:resolve"]({ url: "out/report.pdf", threadId: "../bad" }),
+    ).toThrow(ValidationError);
   });
 });
 

@@ -259,6 +259,7 @@ export const REQUEST_CHANNELS = [
   "approvals:resolve",
   "settings:set",
   "links:open-external",
+  "links:resolve",
   "terminals:list",
   "terminals:create",
   "terminals:select",
@@ -636,6 +637,17 @@ export const requestValidators = {
     // P2-31: the chat whose timeline held the link — its working
     // directory resolves a relative local-file target (frozen
     // markdownLinkBase).
+    threadId: vOptional(vId),
+    // P2-65: file-link rows reuse the one bounded link channel. `open` is
+    // the default; reveal/copy never execute the target and still require
+    // main to resolve it to an existing local file or directory.
+    action: vOptional(vEnum(["open", "reveal", "copy-path"])),
+  }),
+  // P2-65: read-only target classification for the link popover. It returns
+  // only a kind, never a filesystem path, and main applies the same UNC /
+  // device / reparse refusals as the opening path.
+  "links:resolve": vObject({
+    url: vNonEmptyString(2048),
     threadId: vOptional(vId),
   }),
   // Embedded terminal. No shell/command/path keys exist anywhere in these

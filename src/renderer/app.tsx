@@ -531,6 +531,13 @@ export function App(): React.JSX.Element {
   // the link's own bounds (Open Link / Copy Link). A re-open on another
   // link just moves the menu there.
   useEffect(() => {
+    let menuSeq = 0;
+    const cancelPending = () => {
+      menuSeq += 1;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") cancelPending();
+    };
     const onMenu = (e: MouseEvent) => {
       const a = (e.target as HTMLElement).closest("a[data-md-link]");
       if (!a) return;
@@ -543,10 +550,42 @@ export function App(): React.JSX.Element {
       // MergeRequestTarget per chat view).
       const host = a.closest("[data-chat-id]");
       const chatId = host?.getAttribute("data-chat-id") ?? undefined;
-      setLinkPop({ href, x: rect.left, y: rect.bottom + 4, chatId });
+      const show = (local: boolean) => {
+        setLinkPop({
+          href,
+          x: rect.left,
+          y: rect.bottom + 4,
+          chatId,
+          local,
+        });
+      };
+      const ticket = ++menuSeq;
+      if (a.getAttribute("data-md-local") !== "1") {
+        show(false);
+        return;
+      }
+      // Frozen LinkPopover resolves before choosing rows: only an existing
+      // local file/directory earns Open / reveal / Copy Path. The resolver
+      // is main-owned, so UNC and device spellings are refused before stat.
+      setLinkPop(null);
+      void api().invoke("links:resolve", { url: href, threadId: chatId })
+        .then((result) => {
+          if (ticket !== menuSeq) return;
+          const kind = (result as { kind?: unknown }).kind;
+          show(kind === "file");
+        })
+        .catch(() => {
+          if (ticket === menuSeq) show(false);
+        });
     };
+    document.addEventListener("mousedown", cancelPending, true);
+    document.addEventListener("keydown", onKey, true);
     document.addEventListener("contextmenu", onMenu);
-    return () => document.removeEventListener("contextmenu", onMenu);
+    return () => {
+      document.removeEventListener("mousedown", cancelPending, true);
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("contextmenu", onMenu);
+    };
   }, []);
 
   if (fatal) {

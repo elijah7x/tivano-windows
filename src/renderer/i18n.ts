@@ -307,6 +307,8 @@ const zhHans: Record<string, string> = {
   "Copy path": "复制路径",
   // F04 link popover (frozen verbatim).
   "Link": "链接",
+  "Open": "打开",
+  "Copy Path": "复制路径",
   "Open Link": "打开链接",
   "Copy Link": "复制链接",
   // F26 Skylight (frozen verbatim zh-Hans).
