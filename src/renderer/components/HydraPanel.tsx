@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F22: Hydra head strip — frozen HydraPanel parity, bounded. A lead
 // thread lists its heads (roster colour, name, task, status); a head
@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { personaAt } from "../../shared/hydraDelegation";
 import type { HydraReview } from "../../shared/hydraReview";
 import type { ChatThread } from "../../shared/types";
-import { callApi, clientStore } from "../client";
+import { callApi } from "../client";
 import { useT } from "../locale";
 import { HydraStaveBar } from "./HydraStaveBar";
 import { MiniSpinner } from "./SpinnerCells";
@@ -237,17 +237,11 @@ export function HydraPanel(props: {
     [props.threads, ownHead],
   );
 
-  // P2-32: while the strip is mounted its heads are visible alongside the
-  // lead chat, so their stream keeps the panel cadence rather than falling
-  // into off-screen mode.
-  const shownHeadKey = heads.map((h) => h.id).join("\0");
-  useEffect(() => {
-    const ids = shownHeadKey ? shownHeadKey.split("\0") : [];
-    for (const id of ids) clientStore.noteTimelineShown(id, true);
-    return () => {
-      for (const id of ids) clientStore.noteTimelineShown(id, false);
-    };
-  }, [shownHeadKey]);
+  // P2-32: the strip itself shows status rows, not the heads' streaming
+  // Markdown timelines. It deliberately does NOT mark heads shown; opening a
+  // head chat or a full floating helper panel does that instead, while chunk
+  // streams for collapsed rows stay on the off-screen cadence. Status changes
+  // still arrive immediately through their separate turn-status events.
 
   // Frozen DotFieldSweep: when a head leaves "running", one wave of its
   // persona colour flows through the panel once. The prev-status map

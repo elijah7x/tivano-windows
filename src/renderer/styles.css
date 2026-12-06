@@ -5980,8 +5980,18 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   display: flex;
   flex-direction: row;
   min-height: 0;
+  position: relative;
 }
 .chat-row > .chat { flex: 1; min-width: 0; }
+/* P2-32 frozen ThreadColumns: switched-away chats stay mounted and laid
+   out behind the active column, preserving their scroll, window and
+   incremental Markdown state without receiving input or counting as shown. */
+.chat-row > .chat[data-column-active="false"] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
 .helper-pop-layer {
   position: absolute;
   inset: 0;

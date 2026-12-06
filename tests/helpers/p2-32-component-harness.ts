@@ -2,16 +2,23 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 
 /**
- * P2-32 shallow component harness. The test bundles this file with a tiny
- * React hook stub: invoking a component captures its effects without needing
- * a browser DOM. The assertions run only the shown-timeline effects, while
- * the component bodies still execute their real wiring decisions.
+ * P2-32 shallow component harness. The test bundles this file with a small
+ * React hook stub because the repository has no DOM test renderer. Component
+ * bodies still execute their real production wiring, and the shown-timeline
+ * probes drive the real ClientStore instance bundled here rather than a mock.
  */
+import { appActivity } from "../../src/renderer/appActivity";
 import { clientStore } from "../../src/renderer/client";
 import { ChatView } from "../../src/renderer/components/ChatView";
 import { HelperPanel } from "../../src/renderer/components/HelperPanel";
 import { HydraPanel } from "../../src/renderer/components/HydraPanel";
-import type { ChatThread } from "../../src/shared/types";
+import { SettledMarkdown } from "../../src/renderer/markdown";
+import {
+  clearMdCoordCache,
+  mdCoordCacheSize,
+  mdCoordMapFor,
+} from "../../src/renderer/markdownCoordinatorCache";
+import type { ChatThread, Snapshot } from "../../src/shared/types";
 
 type CapturedEffect = {
   fn: () => unknown;
@@ -22,12 +29,6 @@ type CaptureState = {
   __p32Effects?: CapturedEffect[];
 };
 
-export const shownCalls: string[] = [];
-
-clientStore.noteTimelineShown = (threadId: string, shown: boolean) => {
-  shownCalls.push(`${shown ? "+" : "-"}${threadId}`);
-};
-
 function capturedEffects(): CapturedEffect[] {
   const g = globalThis as CaptureState;
   if (!g.__p32Effects) g.__p32Effects = [];
@@ -36,7 +37,6 @@ function capturedEffects(): CapturedEffect[] {
 
 function reset(): void {
   capturedEffects().length = 0;
-  shownCalls.length = 0;
 }
 
 function runShownEffects(): () => void {
@@ -65,10 +65,30 @@ function thread(id: string, extra?: Partial<ChatThread>): ChatThread {
   } as ChatThread;
 }
 
-export function renderChatShown(threadId = "t-main"): () => void {
-  reset();
-  const th = thread(threadId);
-  ChatView({
+function streamingThread(id: string, content = "first\n\nstable\n\ntail"): ChatThread {
+  const turnId = `u-${id}`;
+  return thread(id, {
+    messages: [{
+      id: "m1",
+      role: "assistant",
+      content,
+      status: "streaming",
+      ts: 1,
+      turnId,
+    }],
+    turn: {
+      id: turnId,
+      threadId: id,
+      status: "running",
+      seq: 0,
+      startedAt: 1,
+      assistantMessageId: "m1",
+    },
+  } as Partial<ChatThread>);
+}
+
+function chatProps(th: ChatThread): Parameters<typeof ChatView>[0] {
+  return {
     thread: th,
     threads: [th],
     projects: [],
@@ -76,17 +96,24 @@ export function renderChatShown(threadId = "t-main"): () => void {
     providerLabel: "Mock",
     mode: "mock",
     settings: { theme: "breeze", language: "en", alwaysAllow: [] },
-  } as Parameters<typeof ChatView>[0]);
+  } as Parameters<typeof ChatView>[0];
+}
+
+export function renderChatShown(threadId = "t-main", active = true): () => void {
+  reset();
+  const th = thread(threadId);
+  ChatView({ ...chatProps(th), active });
   return runShownEffects();
 }
 
-export function renderHelperShown(threadId = "t-help"): () => void {
+export function renderHelperShown(threadId = "t-help", active = true): () => void {
   reset();
   const th = thread(threadId);
   HelperPanel({
     thread: th,
     parentTitle: "parent",
     readOnly: false,
+    active,
     onDock: () => {},
     onClose: () => {},
   });
@@ -109,4 +136,208 @@ export function renderHydraShown(headIds: string[]): () => void {
   );
   HydraPanel({ thread: lead, threads: [lead, ...heads], readOnly: false });
   return runShownEffects();
+}
+
+function hydrateStreaming(targetId: string): void {
+  const active = streamingThread("t-active");
+  const target = streamingThread(targetId);
+  const snap = {
+    projects: [],
+    threads: [active, target],
+    settings: { theme: "breeze", language: "en", alwaysAllow: [] },
+    selectedThreadId: active.id,
+    info: {
+      appVersion: "t",
+      baselineTag: "v3.0.0",
+      baselineCommit: "15e03374f077343e500e8e5e3574c8c598162171",
+      dataRoot: "/tmp",
+      providerId: "mock",
+      providerLabel: "Mock",
+      mock: true,
+      mode: "mock",
+      realCli: { status: "not-configured" },
+      home: "/tmp",
+      worktreesDir: "/tmp/worktrees",
+    },
+    rev: 1,
+    tokenActivity: {},
+  } as Snapshot;
+  clientStore.hydrate(snap, clientStore.beginHydration());
+}
+
+function shownCount(threadId: string): number {
+  const internals = clientStore as unknown as {
+    shownThreads?: Map<string, number>;
+  };
+  return internals.shownThreads?.get(threadId) ?? 0;
+}
+
+/** Drive a real store backlog, then run the component's real shown effect.
+ *  The immediate publish is observable behavior, not a mocked method call. */
+export function probeShownCatchup(
+  surface: "chat" | "helper" | "hydra",
+  threadId: string,
+): {
+  beforeShow: number;
+  afterShow: number;
+  shownWhileMounted: number;
+  shownAfterCleanup: number;
+} {
+  hydrateStreaming(threadId);
+  let notifications = 0;
+  const unsubscribe = clientStore.subscribe(() => {
+    notifications += 1;
+  });
+  clientStore.onBridgeEvent({
+    type: "turn-chunk",
+    threadId,
+    turnId: `u-${threadId}`,
+    seq: 1,
+    delta: "x",
+    rev: 2,
+  });
+  const beforeShow = notifications;
+  const cleanup = surface === "chat"
+    ? renderChatShown(threadId)
+    : surface === "helper"
+      ? renderHelperShown(threadId)
+      : renderHydraShown([threadId]);
+  const afterShow = notifications;
+  const shownWhileMounted = shownCount(threadId);
+  cleanup();
+  const shownAfterCleanup = shownCount(threadId);
+  unsubscribe();
+  return { beforeShow, afterShow, shownWhileMounted, shownAfterCleanup };
+}
+
+/** Hidden retained columns must not count as shown; activating them must
+ *  register through the same production effect. */
+export function probeColumnActiveGate(
+  surface: "chat" | "helper",
+  threadId: string,
+): {
+  hiddenShown: number;
+  activeShown: number;
+  afterCleanup: number;
+} {
+  hydrateStreaming(threadId);
+  if (surface === "chat") renderChatShown(threadId, false);
+  else renderHelperShown(threadId, false);
+  const hiddenShown = shownCount(threadId);
+  const cleanup = surface === "chat"
+    ? renderChatShown(threadId, true)
+    : renderHelperShown(threadId, true);
+  const activeShown = shownCount(threadId);
+  cleanup();
+  return { hiddenShown, activeShown, afterCleanup: shownCount(threadId) };
+}
+
+function collectSettledMarkdown(node: unknown, out: string[]): void {
+  if (Array.isArray(node)) {
+    for (const child of node) collectSettledMarkdown(child, out);
+    return;
+  }
+  if (!node || typeof node !== "object") return;
+  const element = node as {
+    type?: unknown;
+    props?: { children?: unknown; source?: unknown };
+  };
+  if (element.type === SettledMarkdown && typeof element.props?.source === "string") {
+    out.push(element.props.source);
+  }
+  collectSettledMarkdown(element.props?.children, out);
+}
+
+/** Verify that real chat/helper component trees route settled Markdown
+ *  through the memoized production component rather than invoking the whole
+ *  renderer inline on every parent render. */
+export function probeSettledMarkdownUse(
+  surface: "chat" | "helper",
+  threadId: string,
+  content: string,
+): { sources: string[] } {
+  reset();
+  const done = thread(threadId, {
+    messages: [{
+      id: "m-settled",
+      role: "assistant",
+      content,
+      status: "done",
+      ts: 1,
+    }],
+  } as Partial<ChatThread>);
+  const tree = surface === "chat"
+    ? ChatView(chatProps(done))
+    : HelperPanel({
+        thread: done,
+        parentTitle: "parent",
+        readOnly: false,
+        onDock: () => {},
+        onClose: () => {},
+      });
+  const sources: string[] = [];
+  collectSettledMarkdown(tree, sources);
+  return { sources };
+}
+
+/** Render the same streaming ChatView twice through the production cache
+ *  wiring and report whether the second mount received the same coordinator. */
+export function probeChatCoordinatorReuse(threadId = "t-main"): {
+  firstPresent: boolean;
+  sameMap: boolean;
+  sameCoordinator: boolean;
+} {
+  reset();
+  clearMdCoordCache();
+  const th = streamingThread(threadId);
+  const props = chatProps(th);
+  ChatView(props);
+  const firstMap = mdCoordMapFor(threadId);
+  const first = firstMap.get("m1");
+  ChatView(props);
+  const secondMap = mdCoordMapFor(threadId);
+  const second = secondMap.get("m1");
+  return {
+    firstPresent: first !== undefined,
+    sameMap: firstMap === secondMap,
+    sameCoordinator: first !== undefined && first === second,
+  };
+}
+
+/** Run ChatView's memory-pressure effect registration, emit the real app-
+ *  level pressure signal, and report the production cache state afterwards. */
+export function probeChatMemoryPressure(threadId = "t-pressure"): {
+  effectFound: boolean;
+  hadCoordinator: boolean;
+  coordinatorDisposed: boolean;
+  mapSize: number;
+  cacheSize: number;
+} {
+  reset();
+  clearMdCoordCache();
+  const th = streamingThread(threadId);
+  ChatView(chatProps(th));
+  const map = mdCoordMapFor(threadId);
+  const coord = map.get("m1");
+  const effect = capturedEffects().find((candidate) =>
+    candidate.fn.toString().includes("subscribeMemoryPressure"));
+  if (!effect) {
+    return {
+      effectFound: false,
+      hadCoordinator: coord !== undefined,
+      coordinatorDisposed: coord?.isDisposed ?? false,
+      mapSize: map.size,
+      cacheSize: mdCoordCacheSize(),
+    };
+  }
+  const cleanup = effect.fn();
+  appActivity.emitMemoryPressure(true);
+  if (typeof cleanup === "function") cleanup();
+  return {
+    effectFound: true,
+    hadCoordinator: coord !== undefined,
+    coordinatorDisposed: coord?.isDisposed ?? false,
+    mapSize: map.size,
+    cacheSize: mdCoordCacheSize(),
+  };
 }

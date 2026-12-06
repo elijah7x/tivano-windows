@@ -10,7 +10,12 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ClientStore, OFFSCREEN_FLUSH_MS } from "../src/renderer/client";
+import { ClientStore, OFFSCREEN_FLUSH_MS, PANEL_FLUSH_MS } from "../src/renderer/client";
+import {
+  memoryPressureChatColumnOrder,
+  nextChatColumnOrder,
+  retainedChatColumns,
+} from "../src/renderer/chatColumns";
 import {
   clearMdCoordCache,
   clearMdCoordCacheForMemoryPressure,
@@ -18,8 +23,13 @@ import {
   mdCoordCacheSize,
   mdCoordEntry,
   mdCoordMapFor,
+  touchMdCoordThread,
 } from "../src/renderer/markdownCoordinatorCache";
-import { StreamingMarkdownCoordinator } from "../src/renderer/markdown";
+import {
+  renderMarkdown,
+  settledMarkdownPropsEqual,
+  StreamingMarkdownCoordinator,
+} from "../src/renderer/markdown";
 import type { ChatThread, Snapshot } from "../src/shared/types";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -36,6 +46,7 @@ exports.useReducer = (_reducer, initial) => [initial, () => {}];
 exports.useRef = (initial) => ({ current: initial });
 exports.useMemo = (fn) => fn();
 exports.useCallback = (fn) => fn;
+exports.memo = (fn) => fn;
 exports.useSyncExternalStore = (_subscribe, getSnapshot) => getSnapshot();
 exports.useContext = (context) => context && context.defaultValue;
 exports.createContext = (defaultValue) => ({ defaultValue, Provider: { $$typeof: "provider" }, Consumer: { $$typeof: "consumer" } });
@@ -101,10 +112,32 @@ const harnessBundle = (await build({
 })).outputFiles[0]!.text;
 
 type HarnessExports = {
-  renderChatShown(threadId?: string): () => void;
-  renderHelperShown(threadId?: string): () => void;
-  renderHydraShown(headIds: string[]): () => void;
-  shownCalls: string[];
+  probeShownCatchup(surface: "chat" | "helper" | "hydra", threadId: string): {
+    beforeShow: number;
+    afterShow: number;
+    shownWhileMounted: number;
+    shownAfterCleanup: number;
+  };
+  probeChatCoordinatorReuse(threadId?: string): {
+    firstPresent: boolean;
+    sameMap: boolean;
+    sameCoordinator: boolean;
+  };
+  probeChatMemoryPressure(threadId?: string): {
+    effectFound: boolean;
+    hadCoordinator: boolean;
+    coordinatorDisposed: boolean;
+    mapSize: number;
+    cacheSize: number;
+  };
+  probeColumnActiveGate(surface: "chat" | "helper", threadId: string): {
+    hiddenShown: number;
+    activeShown: number;
+    afterCleanup: number;
+  };
+  probeSettledMarkdownUse(surface: "chat" | "helper", threadId: string, content: string): {
+    sources: string[];
+  };
 };
 
 const sandbox = {
@@ -180,6 +213,16 @@ function chunk(threadId: string, turnId: string, seq: number, delta: string, rev
   return { type: "turn-chunk" as const, threadId, turnId, seq, delta, rev };
 }
 
+function countLinkAnchors(node: unknown): number {
+  if (Array.isArray(node)) return node.reduce((n, child) => n + countLinkAnchors(child), 0);
+  if (!node || typeof node !== "object") return 0;
+  const element = node as {
+    type?: unknown;
+    props?: { children?: unknown };
+  };
+  return (element.type === "a" ? 1 : 0) + countLinkAnchors(element.props?.children);
+}
+
 afterEach(() => {
   vi.useRealTimers();
   clearMdCoordCache();
@@ -233,6 +276,49 @@ describe("P2-32 ClientStore unseen-stream pacing", () => {
     vi.advanceTimersByTime(OFFSCREEN_FLUSH_MS);
     expect(notifications).toBe(4);
   });
+
+  it("does not stack a second renderer deferral on main-paced chunks", () => {
+    vi.useFakeTimers();
+    const active = streamingThread("t-active-paced", "u-active-paced", "m-active-paced");
+    const offscreen = streamingThread("t-off-paced", "u-off-paced", "m-off-paced");
+    const panel = streamingThread("t-panel-paced", "u-panel-paced", "m-panel-paced");
+    const store = new ClientStore(async () => ({}));
+    store.hydrate(makeSnap(1, [active, offscreen, panel], active.id), store.beginHydration());
+    let notifications = 0;
+    store.subscribe(() => {
+      notifications += 1;
+    });
+
+    // Main already held this off-screen flush for one second: publishing it
+    // immediately keeps the end-to-end cadence at one second instead of two.
+    store.onBridgeEvent({
+      ...chunk(offscreen.id, "u-off-paced", 1, "", 2),
+      content: "one second",
+      paceMs: OFFSCREEN_FLUSH_MS,
+    });
+    expect(notifications).toBe(1);
+
+    // A raw rapid delta still proves the renderer fallback exists for any
+    // future unpaced bridge.
+    store.onBridgeEvent(chunk(offscreen.id, "u-off-paced", 2, "raw", 3));
+    expect(notifications).toBe(1);
+    vi.advanceTimersByTime(OFFSCREEN_FLUSH_MS);
+    expect(notifications).toBe(2);
+
+    // Visible panels use the same rule at 90 ms: main-paced panel events
+    // publish on arrival; only unpaced bursts take the renderer fallback.
+    store.noteTimelineShown(panel.id, true);
+    store.onBridgeEvent({
+      ...chunk(panel.id, "u-panel-paced", 1, "", 4),
+      content: "panel paced",
+      paceMs: PANEL_FLUSH_MS,
+    });
+    expect(notifications).toBe(3);
+    store.onBridgeEvent(chunk(panel.id, "u-panel-paced", 2, "raw", 5));
+    expect(notifications).toBe(3);
+    vi.advanceTimersByTime(PANEL_FLUSH_MS);
+    expect(notifications).toBe(4);
+  });
 });
 
 describe("P2-32 streaming markdown coordinator cache", () => {
@@ -257,11 +343,16 @@ describe("P2-32 streaming markdown coordinator cache", () => {
   it("evicts only the least-recently-used thread beyond the small cache cap", () => {
     clearMdCoordCache();
     const maps = new Map<string, Map<string, StreamingMarkdownCoordinator>>();
-    for (const id of ["t-a", "t-b", "t-c", "t-d"]) maps.set(id, mdCoordMapFor(id));
+    for (const id of ["t-a", "t-b", "t-c", "t-d"]) {
+      maps.set(id, mdCoordMapFor(id));
+      touchMdCoordThread(id);
+    }
     const evictedCoord = mdCoordEntry(maps.get("t-b")!, "m", () => {});
-    // Refresh t-a, then insert a fifth thread: t-b is now the oldest entry.
+    // Refresh t-a, then commit a fifth thread: t-b is now the oldest entry.
     expect(mdCoordMapFor("t-a")).toBe(maps.get("t-a"));
+    touchMdCoordThread("t-a");
     mdCoordMapFor("t-e");
+    touchMdCoordThread("t-e");
     expect(mdCoordCacheSize()).toBe(MD_COORD_CACHE_MAX);
     expect(evictedCoord.isDisposed).toBe(true);
     expect(mdCoordMapFor("t-a")).toBe(maps.get("t-a"));
@@ -272,7 +363,7 @@ describe("P2-32 streaming markdown coordinator cache", () => {
   it("keeps a long link paragraph's stable leading nodes reused across appended stream chunks", () => {
     const longLinkParagraph =
       "Leading [reference](https://example.com/reference) " +
-      "with https://example.com/a-very-long-link-path?x=1 and prose words ".repeat(80) +
+      "with [long link](https://example.com/a-very-long-link-path?x=1) and prose words ".repeat(80) +
       "\n\n";
     let text = longLinkParagraph + "second finalized paragraph\n\ntail";
     const coord = new StreamingMarkdownCoordinator(() => {}, (fn) => fn());
@@ -301,25 +392,139 @@ describe("P2-32 streaming markdown coordinator cache", () => {
   });
 });
 
+describe("P2-32 settled long-link rendering", () => {
+  it("keeps a finished long-link paragraph anchored, cached and memo-gated across repeat conversation renders", () => {
+    const longLinkParagraph =
+      "Leading prose [long link](https://example.com/a-very-long-link-path?x=1) with trailing words ".repeat(80);
+    const source = `${longLinkParagraph}\n\nsettled following paragraph`;
+    const labels = { copy: "Copy", copied: "Copied" };
+    const first = renderMarkdown(source, labels);
+    const anchors = countLinkAnchors(first);
+    expect(anchors).toBe(80);
+
+    const timings: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      const started = performance.now();
+      const again = renderMarkdown(source, { copy: "Copy", copied: "Copied" });
+      timings.push(performance.now() - started);
+      // The settled cache returns the identical node array, and the memo
+      // gate below keeps even that lookup/reconciliation off unrelated
+      // conversation renders once the component is mounted.
+      expect(again).toBe(first);
+    }
+    expect(settledMarkdownPropsEqual(
+      { source, labels },
+      { source, labels: { copy: "Copy", copied: "Copied" } },
+    )).toBe(true);
+    expect(settledMarkdownPropsEqual(
+      { source, labels },
+      { source: `${source} `, labels },
+    )).toBe(false);
+    expect(settledMarkdownPropsEqual(
+      { source, labels },
+      { source, labels: { copy: "Copy", copied: "Different" } },
+    )).toBe(false);
+
+    const maxMs = Math.max(...timings);
+    const totalMs = timings.reduce((a, b) => a + b, 0);
+    console.log(`P2-32_METRICS ${JSON.stringify({
+      settledLinkParagraphChars: longLinkParagraph.length,
+      settledAnchors: anchors,
+      repeatConversationRenders: timings.length,
+      totalSettledLookupMs: Number(totalMs.toFixed(3)),
+      maxSettledLookupMs: Number(maxMs.toFixed(3)),
+      settledNodeArrayReused: true,
+      memoGate: true,
+    })}`);
+  });
+});
+
+describe("P2-32 retained chat columns", () => {
+  it("keeps the active plus bounded recent columns, drops removed or archived hidden columns, and shrinks under memory pressure", () => {
+    let order: string[] = [];
+    order = nextChatColumnOrder(order, "t-a");
+    order = nextChatColumnOrder(order, "t-b");
+    order = nextChatColumnOrder(order, "t-c");
+    expect(order).toEqual(["t-c", "t-b", "t-a"]);
+    order = nextChatColumnOrder(order, "t-b");
+    expect(order).toEqual(["t-b", "t-c", "t-a"]);
+    for (let i = 0; i < 20; i++) order = nextChatColumnOrder(order, `t-extra-${i}`);
+    expect(order).toHaveLength(9);
+    expect(order[0]).toBe("t-extra-19");
+    expect(new Set(order).size).toBe(order.length);
+
+    const threads = [
+      streamingThread("t-active", "u-a", "m-a"),
+      streamingThread("t-hidden", "u-h", "m-h"),
+      { ...streamingThread("t-archived", "u-ar", "m-ar"), isArchived: true },
+    ];
+    const retained = retainedChatColumns(threads, "t-active", [
+      "t-active",
+      "t-hidden",
+      "t-archived",
+      "t-deleted",
+    ]);
+    expect(retained.map((thread) => thread.id)).toEqual(["t-active", "t-hidden"]);
+
+    expect(memoryPressureChatColumnOrder(["a", "b", "c", "d"], false)).toEqual(["a", "b", "c"]);
+    expect(memoryPressureChatColumnOrder(["a", "b", "c", "d"], true)).toEqual(["a"]);
+  });
+});
+
 describe("P2-32 component shown-timeline wiring", () => {
-  it("ChatView marks its mounted timeline shown and unmarks it on cleanup", () => {
-    const cleanup = harness.renderChatShown("t-main");
-    expect(harness.shownCalls).toEqual(["+t-main"]);
-    cleanup();
-    expect(harness.shownCalls).toEqual(["+t-main", "-t-main"]);
+  it.each([
+    ["chat", "t-main"],
+    ["helper", "t-help"],
+  ] as const)("%s flushes a real off-screen backlog immediately when mounted and unmarks on cleanup", (surface, threadId) => {
+    const probe = harness.probeShownCatchup(surface, threadId);
+    expect(probe.beforeShow).toBe(0);
+    expect(probe.afterShow).toBe(1);
+    expect(probe.shownWhileMounted).toBe(1);
+    expect(probe.shownAfterCleanup).toBe(0);
   });
 
-  it("HelperPanel marks its helper timeline shown while mounted", () => {
-    const cleanup = harness.renderHelperShown("t-help");
-    expect(harness.shownCalls).toEqual(["+t-help"]);
-    cleanup();
-    expect(harness.shownCalls).toEqual(["+t-help", "-t-help"]);
+  it("Hydra status rows do not mark their heads' full timelines shown", () => {
+    const probe = harness.probeShownCatchup("hydra", "t-head-status-only");
+    expect(probe.beforeShow).toBe(0);
+    expect(probe.afterShow).toBe(0);
+    expect(probe.shownWhileMounted).toBe(0);
+    expect(probe.shownAfterCleanup).toBe(0);
   });
 
-  it("HydraPanel marks every visible head timeline shown while mounted", () => {
-    const cleanup = harness.renderHydraShown(["t-head-a", "t-head-b"]);
-    expect(harness.shownCalls).toEqual(["+t-head-a", "+t-head-b"]);
-    cleanup();
-    expect(harness.shownCalls).toEqual(["+t-head-a", "+t-head-b", "-t-head-a", "-t-head-b"]);
+  it.each([
+    ["chat", "t-column-chat"],
+    ["helper", "t-column-helper"],
+  ] as const)("%s hidden retained column stays unshown and activation registers exactly once", (surface, threadId) => {
+    expect(harness.probeColumnActiveGate(surface, threadId)).toEqual({
+      hiddenShown: 0,
+      activeShown: 1,
+      afterCleanup: 0,
+    });
+  });
+
+  it.each([
+    ["chat", "t-settled-chat"],
+    ["helper", "t-settled-helper"],
+  ] as const)("%s routes settled long-link markdown through the memoized production component", (surface, threadId) => {
+    const content = "Prose [long link](https://example.com/a-very-long-link-path?x=1) tail";
+    const probe = harness.probeSettledMarkdownUse(surface, threadId, content);
+    expect(probe.sources).toContain(content);
+  });
+
+  it("ChatView reuses the same streaming markdown coordinator across a remount", () => {
+    expect(harness.probeChatCoordinatorReuse("t-main")).toEqual({
+      firstPresent: true,
+      sameMap: true,
+      sameCoordinator: true,
+    });
+  });
+
+  it("ChatView memory-pressure wiring disposes and clears the thread's coordinator state", () => {
+    const probe = harness.probeChatMemoryPressure("t-pressure");
+    expect(probe.effectFound).toBe(true);
+    expect(probe.hadCoordinator).toBe(true);
+    expect(probe.coordinatorDisposed).toBe(true);
+    expect(probe.mapSize).toBe(0);
+    expect(probe.cacheSize).toBeGreaterThan(0);
   });
 });

@@ -15,6 +15,7 @@ import { translate } from "./i18n";
 import { playFinishChime } from "./finishChime";
 import { emitMemoryPressure, setWindowActive } from "./appActivity";
 import { clearMarkdownCache } from "./markdown";
+import { dropMdCoordThread } from "./markdownCoordinatorCache";
 
 /** F28: OS notification on a turn's completion — only for an UNSEEN
  *  result: the finished thread isn't the one on screen, or the window
@@ -30,6 +31,8 @@ const NOTIFY_BODY = {
 /** P2-32 (frozen ThreadRuntime.offscreenFlushMilliseconds): how often an
  *  off-screen timeline publishes accumulated stream deltas. */
 export const OFFSCREEN_FLUSH_MS = 1000;
+/** P2-63/P2-32: cadence for a streaming timeline visible in a side panel. */
+export const PANEL_FLUSH_MS = 90;
 
 function isThreadUnseen(store: ClientStore, thread: ChatThread): boolean {
   const s = store.snapshot;
@@ -214,13 +217,16 @@ export class ClientStore {
   }
 
   private notify(): void {
-    // Any publish lands pending off-screen mutations too (they share the
-    // snapshot object graph), so the deferred flag and timer clear with it.
+    // Any publish lands pending stream mutations too (they share the
+    // snapshot object graph), so deferred panel/off-screen timers clear
+    // with it instead of firing a duplicate render afterwards.
     if (this.unseenTimer !== null) {
       clearTimeout(this.unseenTimer);
       this.unseenTimer = null;
     }
     this.unseenDirty = false;
+    for (const id of this.pacedNotifyTimers.values()) clearTimeout(id);
+    this.pacedNotifyTimers.clear();
     this.publish();
     for (const fn of this.listeners) fn();
   }
@@ -781,6 +787,7 @@ export class ClientStore {
     this.editTargets.delete(threadId);
     this.pendingSends.delete(threadId);
     this.shownThreads.delete(threadId);
+    dropMdCoordThread(threadId);
     if (this.snapshot?.threadDirectories) delete this.snapshot.threadDirectories[threadId];
   }
 
@@ -907,16 +914,27 @@ export class ClientStore {
         // while a mounted helper/Hydra panel keeps its P2-63 ~90 ms cadence.
         if (s.selectedThreadId !== t.id) {
           if (!this.shownThreads.has(t.id)) {
+            // Main reports the cadence it already applied. An off-screen
+            // flush at one second is published now rather than after a
+            // stacked second deferral; a panel-paced event whose full
+            // timeline is not actually shown still joins the slower shared
+            // off-screen timer.
+            if ((event.paceMs ?? 0) >= OFFSCREEN_FLUSH_MS) break;
             this.snapshot = { ...s, rev: this.snapshotRev };
             this.deferUnseen();
             return;
           }
           this.snapshot = { ...s, rev: this.snapshotRev };
+          // A main-process panel flush already waited the panel cadence;
+          // publish it now. Only unpaced bursts need the renderer fallback
+          // timer, keeping the end-to-end panel cadence at ~90 ms rather
+          // than up to twice that.
+          if ((event.paceMs ?? 0) >= PANEL_FLUSH_MS) break;
           if (!this.pacedNotifyTimers.has(t.id)) {
             const id = setTimeout(() => {
               this.pacedNotifyTimers.delete(t.id);
               this.notify();
-            }, 90);
+            }, PANEL_FLUSH_MS);
             this.pacedNotifyTimers.set(t.id, id);
           }
           return;
