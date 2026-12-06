@@ -18,6 +18,7 @@ import { useT } from "../locale";
 import { renderMarkdown } from "../markdown";
 import { tryCall } from "../client";
 import { watchSelectionResidue } from "../selectionRepaint";
+import { watchStreamingSelection, watchTextCursorHygiene } from "../textSelection";
 import { translateNotice } from "../i18n";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
@@ -143,6 +144,23 @@ export function HelperPanel(props: {
     const el = timelineRef.current;
     if (!el) return;
     return watchSelectionResidue(el);
+  }, []);
+
+  // P2-45: the floating helper has a second live reply timeline, so it uses
+  // the same hit-tested cursor hygiene as the main chat rather than leaving
+  // Chromium's inherited auto cursor over its prose and gaps.
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    return watchTextCursorHygiene(el);
+  }, []);
+
+  // Match the main timeline: selections crossing an already streaming helper
+  // row are reconciled live, not only when a streaming id first appears.
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    return watchStreamingSelection(el);
   }, []);
 
   const fitted = helperPanelSizeForPane(pane.w, pane.h, props.size);
@@ -281,9 +299,9 @@ export function HelperPanel(props: {
   const renderMessage = (m: Message): React.JSX.Element | null => {
     if (m.role === "system")
       return (
-        <div key={m.id} className="msg system">
-          {translateNotice(t, m.content)}
-        </div>
+        <article key={m.id} className={`msg system ${m.status}`}>
+          <div className="msg-body">{translateNotice(t, m.content)}</div>
+        </article>
       );
     // Frozen TimelineGroup.build: thinking never renders as a row — it
     // only lives behind the running indicator's chevron below.
@@ -306,16 +324,18 @@ export function HelperPanel(props: {
       );
     }
     return (
-      <div key={m.id} className={`msg ${m.role} ${m.status}`}>
-        {m.role === "assistant" ? (
-          <div className="md">
-            {renderMarkdown(m.content, { copy: t("Copy"), copied: t("Copied") }, m.status === "streaming")}
-          </div>
-        ) : (
-          m.content
-        )}
+      <article key={m.id} className={`msg ${m.role} ${m.status}`}>
+        <div className="msg-body">
+          {m.role === "assistant" ? (
+            <div className="md">
+              {renderMarkdown(m.content, { copy: t("Copy"), copied: t("Copied") }, m.status === "streaming")}
+            </div>
+          ) : (
+            m.content
+          )}
+        </div>
         {m.status === "streaming" && <span className="dots" aria-hidden="true" />}
-      </div>
+      </article>
     );
   };
 

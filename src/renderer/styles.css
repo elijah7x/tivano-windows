@@ -76,6 +76,7 @@ body {
   background: var(--surface);
   color: var(--text);
   overflow: hidden;
+  cursor: default;
 }
 
 button {
@@ -85,7 +86,7 @@ button {
   border: 1px solid var(--border);
   border-radius: 7px;
   padding: 4px 10px;
-  cursor: pointer;
+  cursor: default;
 }
 
 button:hover {
@@ -114,6 +115,60 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
+  cursor: default;
+}
+
+textarea,
+input:not([type]),
+input[type="text"],
+input[type="search"],
+input[type="password"],
+input[type="email"],
+input[type="url"],
+input[type="tel"],
+input[type="number"],
+input[type="date"],
+input[type="datetime-local"],
+input[type="month"],
+input[type="time"],
+input[type="week"] {
+  cursor: text;
+}
+
+[contenteditable="true"] {
+  cursor: text;
+}
+
+a[href] {
+  cursor: pointer;
+}
+
+/* P2-45: macOS chrome uses the arrow over controls; only real links wear
+   the pointing hand. Older component rules still say pointer for click
+   affordance, so normalize actual control elements once here instead of
+   rewriting every component surface. Editable text inputs stay exempt. */
+button,
+summary,
+label,
+select,
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"],
+input[type="button"],
+input[type="submit"],
+input[type="reset"],
+input[type="file"],
+input[type="color"],
+input[type="image"],
+[role="button"],
+[role="menuitem"],
+[role="menuitemradio"],
+[role="option"],
+[role="tab"],
+[role="switch"],
+[role="checkbox"],
+[role="radio"] {
+  cursor: default !important;
 }
 
 button.primary {
@@ -1018,6 +1073,68 @@ button.primary:hover {
 
 .msg p {
   margin: 0.55em 0;
+}
+
+/* P2-45: settled message text is selectable across reply boundaries in
+   one document drag. A still-streaming row is not selectable or copyable;
+   when the status class leaves, the same content becomes selectable again. */
+.msg:not(.streaming) .msg-body {
+  user-select: text;
+}
+
+.msg.streaming .msg-body {
+  user-select: none;
+}
+
+/* Copy affordances and embedded UI chrome are controls, not reply prose:
+   they must neither join a drag selection nor borrow the text cursor. The
+   Hydra selectors stay narrow on purpose: pill and popover chrome is UI,
+   while the opened brief/report prose remains selectable and copyable. */
+.msg-copy,
+.md-copy,
+.md-pre-head,
+.md-pre-head *,
+.msg .status-line,
+.msg .hydra-brief-pill,
+.msg .hydra-brief-pill *,
+.msg .hydra-report-pill,
+.msg .hydra-report-pill *,
+.msg .hb-pop-head,
+.msg .hb-pop-head *,
+.msg .hr-pop-head,
+.msg .hr-pop-head *,
+.msg .hr-card-head,
+.msg .hr-card-head *,
+.msg .hr-intro,
+.msg .hr-intro *,
+.msg .hr-landing,
+.msg .hr-landing *,
+.msg .hr-flags,
+.msg .hr-flags *,
+.msg .md-delegation,
+.msg .md-delegation *,
+.msg .hydra-delegation,
+.msg .hydra-delegation *,
+.msg .quote-chip,
+.msg .quote-chip *,
+.ckpt-card,
+.ckpt-card * {
+  user-select: none;
+}
+
+.msg .hb-pop-body,
+.msg .hydra-report-pop .hr-body {
+  user-select: text;
+}
+
+.msg.streaming .hb-pop-body,
+.msg.streaming .hydra-report-pop .hr-body {
+  user-select: none;
+}
+
+.msg.streaming .md-copy {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .msg h1,

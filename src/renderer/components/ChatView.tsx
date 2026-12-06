@@ -50,6 +50,11 @@ import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
 import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
 import { watchSelectionResidue } from "../selectionRepaint";
+import {
+  ownedMessageSelectionText,
+  watchStreamingSelection,
+  watchTextCursorHygiene,
+} from "../textSelection";
 import { auditAndHealTimeline } from "../replyPaintHeal";
 import { MessagePopover } from "./MessagePopover";
 import { NewThreadPrompt } from "./NewThreadPrompt";
@@ -869,6 +874,26 @@ export function ChatView(props: {
     // The timeline element only exists while a thread is open — the
     // watcher must rebind when it mounts again (archived/deleted thread,
     // first launch with no selection).
+  }, [thread != null]);
+
+  // P2-45: pointer hygiene is hit-tested rather than inherited — hand on
+  // links, I-beam only over settled selectable glyphs, arrow in gaps,
+  // whitespace and UI chrome. The watcher also recomputes after streaming
+  // mutations, scrolls and popover openings so cursor state cannot stick.
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    return watchTextCursorHygiene(el);
+  }, [thread != null]);
+
+  // Streaming rows are non-selectable. Reconcile on every selection change
+  // and streaming mutation, not only when the streaming-id key first appears:
+  // a reader can start a valid settled-reply drag after streaming has begun
+  // and then cross the live row. The watcher stays scoped to this timeline.
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    return watchStreamingSelection(el);
   }, [thread != null]);
 
   const endTimelineInteraction = useCallback(() => {
@@ -1923,7 +1948,7 @@ export function ChatView(props: {
                     </span>
                   )}
                 </summary>
-                <div className="plan-body">
+                <div className="msg-body plan-body">
                   {mdFor(m, m.content, mdLabels, veilFor(m))}
                 </div>
               </details>
@@ -1978,13 +2003,19 @@ export function ChatView(props: {
             if (m.hydraBrief === true || m.hydraHeads !== undefined) return;
             const el = e.target as HTMLElement;
             if (el.closest("a[data-md-link]")) return;
+            // Streaming prose is not copyable yet. Suppress the message
+            // popover entirely here rather than exposing Copy/Copy all on
+            // a partial body through the context menu.
+            if (m.status === "streaming") return;
             e.preventDefault();
             const article = el.closest("article.msg");
             const sel = window.getSelection();
-            const selection =
-              sel && !sel.isCollapsed && article && article.contains(sel.anchorNode)
-                ? sel.toString()
-                : null;
+            // A drag may validly span several replies in the document. It
+            // is still not THIS reply's owned selection: quoting or Copy
+            // must never borrow neighbouring words, so cross-reply drags
+            // fall back to the whole message exactly like frozen
+            // SelectionCopy's owner check.
+            const selection = sel ? ownedMessageSelectionText(sel, article) : null;
             const canBranch =
               m.turnId !== undefined &&
               props.readOnly !== true &&
@@ -2023,9 +2054,8 @@ export function ChatView(props: {
               className={`msg ${m.role} ${m.status}`}
               onContextMenu={openMsgMenu}
             >
-              {(m.role === "assistant" || m.role === "user") && (
-                <MsgCopyButton text={m.content} />
-              )}
+              {(m.role === "assistant" || m.role === "user") &&
+                m.status !== "streaming" && <MsgCopyButton text={m.content} />}
               {m.role === "assistant" ? (
                 <div
                   key={healEpoch > 0 ? `body-h${healEpoch}` : "body"}
