@@ -169,9 +169,19 @@ function QuickChatInner() {
   const expand = () => {
     const text = areaRef.current?.value ?? "";
     void api()
-      .invoke("quick:expand", { text })
+      .invoke("quick:expand", {
+        text,
+        ...(choice.kind === "model"
+          ? { model: choice.id, pairId: null }
+          : choice.kind === "pair"
+            ? { model: null, pairId: choice.pair.id }
+            : choice.kind === "none"
+              ? { model: null, pairId: null }
+              : {}),
+      })
       .then(() => {
         if (areaRef.current) areaRef.current.value = "";
+        setChoice(AUTO_CHOICE);
       })
       .catch(() => undefined);
   };
@@ -206,7 +216,18 @@ function QuickChatInner() {
           type="button"
           className="quick-act"
           title={t("Carry draft into Tivano")}
-          onClick={expand}
+          // Frozen acceptsFirstMouse: a press into the floating panel is
+          // the expansion itself, not merely the click that keys the
+          // panel. Mouse activation runs on mouse-down before any focus
+          // or blur rearrangement; detail 0 keeps keyboard activation.
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            expand();
+          }}
+          onClick={(e) => {
+            if (e.detail === 0) expand();
+          }}
         >
           ⤢
         </button>

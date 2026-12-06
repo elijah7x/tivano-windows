@@ -383,7 +383,11 @@ export const requestValidators = {
     model: vOptional(vNullable(vNonEmptyString(160))),
     pairId: vOptional(vNullable(vNonEmptyString(120))),
   }),
-  "quick:expand": vObject({ text: vString }),
+  "quick:expand": vObject({
+    text: vString,
+    model: vOptional(vNullable(vNonEmptyString(160))),
+    pairId: vOptional(vNullable(vNonEmptyString(120))),
+  }),
   "projects:delete": vObject({ id: vId }),
   "threads:create": vObject({
     projectId: vNullable(vId),
