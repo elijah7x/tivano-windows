@@ -32,6 +32,7 @@ import { GitPanel } from "./components/GitPanel";
 import { INITIAL_PLACEMENT, placementReducer } from "./terminalPlacement";
 import { WeatherWindowLayer } from "./components/Skylight";
 import { resolveWeatherWindowMode } from "../shared/skylight";
+import { isStreamingMessageCopyControl } from "./textSelection";
 
 const store = clientStore;
 
@@ -499,7 +500,7 @@ export function App(): React.JSX.Element {
         e.preventDefault();
         // P2-45: streaming prose is not copyable yet. The button is hidden
         // as well; this guard keeps programmatic/keyboard activation honest.
-        if (btn.closest("article.msg.streaming")) return;
+        if (isStreamingMessageCopyControl(btn)) return;
         const code = btn.closest(".md-preblock")?.querySelector("code")?.textContent ?? "";
         void navigator.clipboard.writeText(code);
         const copied = btn.getAttribute("data-label-copied") ?? "Copied";

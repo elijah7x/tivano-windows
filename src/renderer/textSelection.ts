@@ -70,6 +70,44 @@ export function ownedMessageSelectionText(
   return text.length > 0 ? text : null;
 }
 
+/** Streaming prose is intentionally not selectable. When a row enters the
+ *  streaming state underneath an existing drag, drop that stale selection in
+ *  any live chat timeline (main or helper) instead of leaving a ghost range
+ *  anchored in content the reader cannot copy or own. */
+export function clearSelectionTouchingStreaming(
+  root: Element,
+  sel:
+    | (Pick<Selection, "isCollapsed" | "anchorNode" | "focusNode"> & {
+        removeAllRanges(): void;
+        rangeCount?: number;
+        getRangeAt?: (index: number) => Range;
+      })
+    | null,
+): boolean {
+  if (!sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return false;
+  const touchesStreaming = Array.from(root.querySelectorAll(".msg.streaming")).some((row) => {
+    if (typeof sel.getRangeAt === "function" && (sel.rangeCount ?? 0) > 0) {
+      for (let i = 0; i < (sel.rangeCount ?? 0); i++) {
+        try {
+          if (sel.getRangeAt(i).intersectsNode(row)) return true;
+        } catch {
+          continue;
+        }
+      }
+    }
+    return row.contains(sel.anchorNode) || row.contains(sel.focusNode);
+  });
+  if (touchesStreaming) sel.removeAllRanges();
+  return touchesStreaming;
+}
+
+/** Programmatic and keyboard activation must follow the same streaming rule
+ *  as pointer activation, regardless of whether the row element is rendered
+ *  as an article in the main timeline or in the floating helper timeline. */
+export function isStreamingMessageCopyControl(button: Element): boolean {
+  return button.closest(".msg.streaming") != null;
+}
+
 function caretPositionAt(doc: Document, x: number, y: number): CaretPosition | null {
   const d = doc as CaretDocument;
   if (typeof d.caretRangeFromPoint === "function") {
@@ -83,55 +121,44 @@ function caretPositionAt(doc: Document, x: number, y: number): CaretPosition | n
   return null;
 }
 
-function charWidthAt(text: string, pos: number): number {
-  const c = text.charCodeAt(pos);
-  if (c >= 0xd800 && c <= 0xdbff && pos + 1 < text.length) {
-    const next = text.charCodeAt(pos + 1);
-    if (next >= 0xdc00 && next <= 0xdfff) return 2;
-  }
-  return 1;
-}
-
 function pointInsideRect(x: number, y: number, rect: DOMRect): boolean {
   return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 }
 
-/** Whether the point is over a real non-whitespace glyph, not merely over
- *  the paragraph/line box. The caret hit-test uses the character before or
- *  after the caret because either side may be the glyph actually under the
- *  pointer. */
+/** Whether the point is inside the used text run, including the spaces
+ *  between words but excluding leading/trailing empty space. Chromium line
+ *  boxes have no direct line-fragment API, so the closest bounded hit test is
+ *  the text node's own used range: its client rectangles follow the wrapped
+ *  line fragments instead of the paragraph padding or inter-line gaps. */
 export function pointHitsTextGlyph(
   doc: Document,
   node: Node,
-  offset: number,
   x: number,
   y: number,
 ): boolean {
   if (node.nodeType !== 3) return false;
   const text = node.nodeValue ?? "";
   if (text.length === 0) return false;
-  const candidates = new Set<number>();
-  if (offset >= 0 && offset < text.length) candidates.add(offset);
-  if (offset > 0 && offset <= text.length) candidates.add(offset - 1);
-  for (const index of candidates) {
-    const ch = text[index]!;
-    if (/\s/.test(ch)) continue;
-    const range = doc.createRange();
-    const end = Math.min(text.length, index + charWidthAt(text, index));
-    try {
-      range.setStart(node, index);
-      range.setEnd(node, end);
-    } catch {
-      continue;
-    }
-    for (const rect of Array.from(range.getClientRects())) {
-      if (pointInsideRect(x, y, rect)) {
-        range.detach();
-        return true;
-      }
-    }
+  let start = 0;
+  while (start < text.length && /\s/.test(text[start]!)) start++;
+  let end = text.length;
+  while (end > start && /\s/.test(text[end - 1]!)) end--;
+  if (start >= end) return false;
+  const range = doc.createRange();
+  try {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+  } catch {
     range.detach();
+    return false;
   }
+  for (const rect of Array.from(range.getClientRects())) {
+    if (pointInsideRect(x, y, rect)) {
+      range.detach();
+      return true;
+    }
+  }
+  range.detach();
   return false;
 }
 
@@ -150,9 +177,9 @@ function selectableArticle(article: Element | null): boolean {
 export function cursorKindAtPoint(doc: Document, x: number, y: number): TextCursorKind {
   const target = doc.elementFromPoint(x, y);
   if (!target) return "default";
-  const article = target.closest("article.msg");
+  const article = target.closest(".msg");
   const body = target.closest(".msg-body");
-  if (!selectableArticle(article) || !body) return "default";
+  if (!article || !selectableArticle(article) || !body || !article.contains(body)) return "default";
   const link = target.closest("a[href]");
   if (link && body.contains(link)) return "link";
   if (target.closest(MESSAGE_CHROME_SELECTOR)) return "default";
@@ -160,7 +187,7 @@ export function cursorKindAtPoint(doc: Document, x: number, y: number): TextCurs
   if (!caret || !body.contains(caret.node) || insideMessageChrome(caret.node)) {
     return "default";
   }
-  return pointHitsTextGlyph(doc, caret.node, caret.offset, x, y) ? "text" : "default";
+  return pointHitsTextGlyph(doc, caret.node, x, y) ? "text" : "default";
 }
 
 /** Watches the live timeline/document and applies the resolved cursor on
@@ -212,13 +239,21 @@ export function watchTextCursorHygiene(root: HTMLElement): () => void {
   };
   const onScroll = (): void => schedule();
   const onMenu = (): void => reset();
+  const onDocumentPointerLeave = (e: PointerEvent): void => {
+    // pointerleave does not bubble, but a capture listener on the document
+    // element still sees every descendant's leave event while crossing nested
+    // inline nodes. Only the document element's own leave means the pointer
+    // really left the page.
+    if (e.target === doc.documentElement && e.relatedTarget == null) reset();
+  };
 
+  apply("default");
   doc.addEventListener("pointermove", onPointer, true);
   doc.addEventListener("pointerdown", onPointer, true);
   doc.addEventListener("pointerup", onPointer, true);
-  doc.documentElement.addEventListener("pointerleave", reset, true);
+  doc.documentElement.addEventListener("pointerleave", onDocumentPointerLeave, true);
   win?.addEventListener("blur", reset);
-  root.addEventListener("scroll", onScroll, { passive: true });
+  root.addEventListener("scroll", onScroll, { passive: true, capture: true });
   root.addEventListener("contextmenu", onMenu, true);
 
   const Observer = win?.MutationObserver ?? globalThis.MutationObserver;
@@ -227,15 +262,13 @@ export function watchTextCursorHygiene(root: HTMLElement): () => void {
         if (hasPoint) schedule();
       })
     : null;
-  if (observer && doc.body) {
-    observer.observe(doc.body, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["class", "style", "hidden", "open"],
-    });
-  }
+  observer?.observe(root, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["class", "style", "hidden", "open"],
+  });
 
   return () => {
     disposed = true;
@@ -243,9 +276,9 @@ export function watchTextCursorHygiene(root: HTMLElement): () => void {
     doc.removeEventListener("pointermove", onPointer, true);
     doc.removeEventListener("pointerdown", onPointer, true);
     doc.removeEventListener("pointerup", onPointer, true);
-    doc.documentElement.removeEventListener("pointerleave", reset, true);
+    doc.documentElement.removeEventListener("pointerleave", onDocumentPointerLeave, true);
     win?.removeEventListener("blur", reset);
-    root.removeEventListener("scroll", onScroll);
+    root.removeEventListener("scroll", onScroll, true);
     root.removeEventListener("contextmenu", onMenu, true);
     if (frame !== null && win) win.cancelAnimationFrame(frame);
     appliedKind = null;

@@ -50,7 +50,11 @@ import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
 import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
 import { watchSelectionResidue } from "../selectionRepaint";
-import { ownedMessageSelectionText, watchTextCursorHygiene } from "../textSelection";
+import {
+  clearSelectionTouchingStreaming,
+  ownedMessageSelectionText,
+  watchTextCursorHygiene,
+} from "../textSelection";
 import { auditAndHealTimeline } from "../replyPaintHeal";
 import { MessagePopover } from "./MessagePopover";
 import { NewThreadPrompt } from "./NewThreadPrompt";
@@ -896,12 +900,8 @@ export function ChatView(props: {
   useLayoutEffect(() => {
     if (!streamingMessageKey) return;
     const el = timelineRef.current;
-    const sel = window.getSelection();
-    if (!el || !sel || sel.isCollapsed) return;
-    const touchesStreaming = Array.from(el.querySelectorAll("article.msg.streaming")).some(
-      (article) => article.contains(sel.anchorNode) || article.contains(sel.focusNode),
-    );
-    if (touchesStreaming) sel.removeAllRanges();
+    if (!el) return;
+    clearSelectionTouchingStreaming(el, window.getSelection());
   }, [streamingMessageKey]);
 
   const endTimelineInteraction = useCallback(() => {

@@ -76,6 +76,7 @@ body {
   background: var(--surface);
   color: var(--text);
   overflow: hidden;
+  cursor: default;
 }
 
 button {
@@ -114,6 +115,15 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
+  cursor: text;
+}
+
+[contenteditable="true"] {
+  cursor: text;
+}
+
+a[href] {
+  cursor: pointer;
 }
 
 button.primary {
@@ -1037,7 +1047,9 @@ button.primary:hover {
 .md-copy,
 .md-pre-head,
 .md-pre-head *,
-.msg .status-line {
+.msg .status-line,
+.ckpt-card,
+.ckpt-card * {
   user-select: none;
 }
 
