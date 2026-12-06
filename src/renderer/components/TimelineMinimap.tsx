@@ -88,6 +88,9 @@ export function TimelineMinimap(props: {
   /** P1-26: fired before every jump so the host can mount a windowed-off
    *  target first; the host performs the scroll once the row lands. */
   onJumpToMessage?: (id: string) => void;
+  /** Reports the instant scroll this rail applies itself, so the host's
+   *  reader-delta accounting can separate it from a reader's own input. */
+  onProgrammaticScroll?: (delta: number) => void;
 }): React.JSX.Element | null {
   const t = useT();
   const railRef = useRef<HTMLDivElement>(null);
@@ -183,9 +186,13 @@ export function TimelineMinimap(props: {
   // post-mount layout step performs the scroll when the row lands.
   const jump = (id: string) => {
     props.onJumpToMessage?.(id);
-    props.scrollRef.current
-      ?.querySelector(`[data-mid="${id}"]`)
+    const scroller = props.scrollRef.current;
+    if (!scroller) return;
+    const before = scroller.scrollTop;
+    scroller
+      .querySelector(`[data-mid="${id}"]`)
       ?.scrollIntoView({ block: "start" });
+    props.onProgrammaticScroll?.(scroller.scrollTop - before);
   };
 
   const previewAt = (clientY: number) => {
