@@ -80,6 +80,15 @@ describe("local path autolink candidates", () => {
     expect(
       findBareLocalPathMatches("详见./docs/preview/index.html，检查预览").map((m) => m.text),
     ).toEqual(["./docs/preview/index.html"]);
+    expect(
+      findBareLocalPathMatches("详见 Docs/产品/欢迎.md。").map((m) => m.text),
+    ).toEqual(["Docs/产品/欢迎.md"]);
+    expect(
+      findBareLocalPathMatches("详见Docs/产品/欢迎.md。").map((m) => m.text),
+    ).toEqual(["Docs/产品/欢迎.md"]);
+    expect(
+      findBareLocalPathMatches("打开 文档/报告.md。").map((m) => m.text),
+    ).toEqual(["文档/报告.md"]);
     expect(findBareLocalPathMatches("abcC:\\tmp\\shot.png")).toEqual([]);
   });
 

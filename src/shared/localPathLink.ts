@@ -112,8 +112,29 @@ function isExplicitPathStart(text: string, index: number): boolean {
 }
 
 function findNestedExplicitPathStart(text: string, start: number, end: number): number {
+  // Nested recovery exists for non-ASCII prose abutting an explicit path.
+  // ASCII text is deliberately opaque (`abcC:\x` must not link), and an
+  // ASCII path start such as `Docs/产品/欢迎.md` must not treat a later
+  // slash after a CJK component as a new rooted path.
+  if (/[A-Za-z0-9_.~-]/.test(text[start] ?? "")) return -1;
   for (let cursor = start + 1; cursor < end; cursor++) {
-    if (isExplicitPathStart(text, cursor)) return cursor;
+    const rest = text.slice(cursor, Math.min(cursor + 8, end));
+    const two = text.slice(cursor, cursor + 2);
+    if (/^file:\/\//i.test(rest) || two === "~/" || two === "~\\" ||
+      /^[a-zA-Z]:[\\/]/.test(text.slice(cursor, cursor + 3)) ||
+      /^\.\.?[\\/]/.test(text.slice(cursor, cursor + 3))) {
+      return cursor;
+    }
+    if ((text[cursor] === "/" || text[cursor] === "\\") && isBoundary(text, cursor)) {
+      const next = text[cursor + 1];
+      // UNC/device spellings are explicit even when the host component is
+      // non-ASCII. A single slash is ambiguous with a separator inside a
+      // CJK relative path, so require the visible ASCII-shaped root
+      // component used by the frozen rooted-path cases.
+      if (next === text[cursor] || (next !== undefined && /[A-Za-z0-9_.~-]/.test(next))) {
+        return cursor;
+      }
+    }
   }
   return -1;
 }
