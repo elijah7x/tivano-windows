@@ -586,6 +586,28 @@ function makeThread(id: string, status: "streaming" | "done"): ChatThread {
   } as ChatThread;
 }
 
+function makePlanThread(id: string, status: "streaming" | "done"): ChatThread {
+  return {
+    id,
+    projectId: "proj-1",
+    title: "Selection chat",
+    createdAt: 1,
+    updatedAt: 1,
+    messages: [
+      {
+        id: `${id}-plan`,
+        role: "system",
+        kind: "plan",
+        content: "streaming **synthetic** plan",
+        status,
+        ts: 1,
+      },
+    ],
+    turn: null,
+    sessionGrants: [],
+  } as ChatThread;
+}
+
 const sampleProject: Project = {
   id: "proj-1",
   name: "Demo",
@@ -694,6 +716,12 @@ describe("P2-45 streaming copy affordance component state", () => {
     expect(html).toMatch(/<article[^>]*class="msg assistant streaming"/);
     expect(html).toContain('class="msg-body"');
     expect(html).toContain('class="md"');
+  });
+
+  it("places streaming plan markdown inside the shared msg-body selection boundary", () => {
+    const html = renderChat(makePlanThread("plan-stream", "streaming"));
+    expect(html).toMatch(/<details[^>]*class="msg plan-block streaming"/);
+    expect(html).toContain('class="msg-body plan-body"');
   });
 });
 

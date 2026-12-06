@@ -1956,7 +1956,7 @@ export function ChatView(props: {
                     </span>
                   )}
                 </summary>
-                <div className="plan-body">
+                <div className="msg-body plan-body">
                   {mdFor(m, m.content, mdLabels, veilFor(m))}
                 </div>
               </details>
