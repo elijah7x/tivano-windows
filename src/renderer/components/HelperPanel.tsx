@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F25 helper panel — frozen SubagentPanel/PlacedPanel bounded port: a
 // small floating panel over the chat pane with the helper's own
@@ -12,11 +12,18 @@
 // at a time — helpers are per-parent and only the selected parent's
 // shows, so the frozen stack depth is honestly 1.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChatThread, Message, Settings } from "../../shared/types";
 import { useT } from "../locale";
-import { renderMarkdown } from "../markdown";
-import { tryCall } from "../client";
+import { SettledMarkdown, type MarkdownLabels } from "../markdown";
+import {
+  mdCoordEntry,
+  mdCoordMapFor,
+  releaseMdCoordThread,
+  retainMdCoordThread,
+  touchMdCoordThread,
+} from "../markdownCoordinatorCache";
+import { clientStore, tryCall } from "../client";
 import { watchSelectionResidue } from "../selectionRepaint";
 import { translateNotice } from "../i18n";
 import { ApprovalCard } from "./ApprovalCard";
@@ -85,6 +92,9 @@ export function HelperPanel(props: {
    *  corner chosen when the user drops it (and null when it unmounts) so the
    *  layer can re-slot every panel instead of letting one hide another. */
   onUserDockCorner?: ((corner: Corner | null) => void) | undefined;
+  /** P2-32: false while the owning chat column is retained hidden behind
+   *  another thread. */
+  active?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { thread, parentTitle, readOnly, onClose } = props;
@@ -97,6 +107,31 @@ export function HelperPanel(props: {
   const [sizeDrag, setSizeDrag] = useState<{ w: number; h: number } | null>(null);
   const [userDocked, setUserDocked] = useState(false);
   const userDockCornerRef = useRef(props.onUserDockCorner);
+  // P2-32: helper timelines use the same per-thread incremental parse
+  // coordinators as the main chat. A streaming helper no longer reparses
+  // its whole reply for every visible 90 ms flush, and the state survives
+  // panel close/reopen while the thread remains in the small cache.
+  const mdMap = useMemo(() => mdCoordMapFor(thread.id), [thread.id]);
+  const [, mdBump] = useReducer((x: number) => x + 1, 0);
+  const mdCoordFor = (id: string) => mdCoordEntry(mdMap, id, () => mdBump());
+  useEffect(() => {
+    retainMdCoordThread(thread.id, mdMap);
+    return () => releaseMdCoordThread(thread.id, mdMap);
+  }, [thread.id, mdMap]);
+  const mdLabels: MarkdownLabels = {
+    copy: t("Copy"),
+    copied: t("Copied"),
+  };
+
+  // P2-32: a mounted helper panel is visible alongside its parent only when
+  // that parent column itself is active. Hidden retained columns leave helper
+  // streams on the shared one-second off-screen cadence.
+  useEffect(() => {
+    if (props.active === false) return;
+    touchMdCoordThread(thread.id);
+    clientStore.noteTimelineShown(thread.id, true);
+    return () => clientStore.noteTimelineShown(thread.id, false);
+  }, [thread.id, props.active]);
 
   useEffect(() => {
     userDockCornerRef.current = props.onUserDockCorner;
@@ -278,6 +313,18 @@ export function HelperPanel(props: {
     });
   };
 
+  const mdFor = (m: Message): React.ReactNode => {
+    if (m.status !== "streaming") {
+      const coord = mdMap.get(m.id);
+      if (coord) {
+        coord.dispose();
+        mdMap.delete(m.id);
+      }
+      return <SettledMarkdown source={m.content} labels={mdLabels} />;
+    }
+    return mdCoordFor(m.id).parse(m.content, mdLabels, null);
+  };
+
   const renderMessage = (m: Message): React.JSX.Element | null => {
     if (m.role === "system")
       return (
@@ -309,7 +356,7 @@ export function HelperPanel(props: {
       <div key={m.id} className={`msg ${m.role} ${m.status}`}>
         {m.role === "assistant" ? (
           <div className="md">
-            {renderMarkdown(m.content, { copy: t("Copy"), copied: t("Copied") }, m.status === "streaming")}
+            {mdFor(m)}
           </div>
         ) : (
           m.content

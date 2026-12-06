@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F22: Hydra head strip — frozen HydraPanel parity, bounded. A lead
 // thread lists its heads (roster colour, name, task, status); a head
@@ -236,6 +236,12 @@ export function HydraPanel(props: {
         : null,
     [props.threads, ownHead],
   );
+
+  // P2-32: the strip itself shows status rows, not the heads' streaming
+  // Markdown timelines. It deliberately does NOT mark heads shown; opening a
+  // head chat or a full floating helper panel does that instead, while chunk
+  // streams for collapsed rows stay on the off-screen cadence. Status changes
+  // still arrive immediately through their separate turn-status events.
 
   // Frozen DotFieldSweep: when a head leaves "running", one wave of its
   // persona colour flows through the panel once. The prev-status map

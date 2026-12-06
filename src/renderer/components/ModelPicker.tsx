@@ -119,6 +119,8 @@ const EMPTY_SECTIONS: NonNullable<
 export interface ModelPickerProps {
   thread: ChatThread;
   readOnly?: boolean;
+  /** P2-32: false while the owning chat column is retained hidden. */
+  active?: boolean | undefined;
   initialCatalog?: CodexModelCatalog | null;
   initialOpen?: boolean;
   initialModelsExpanded?: boolean;
@@ -134,6 +136,8 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     props.initialCatalog ?? null,
   );
   const [popOpen, setPopOpen] = useState(props.initialOpen ?? false);
+  const columnActive = props.active !== false;
+  const visiblePopOpen = popOpen && columnActive;
   const [modelsExpanded, setModelsExpanded] = useState(
     props.initialModelsExpanded ?? (props.initialOpen ? true : false),
   );
@@ -177,7 +181,11 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   useEffect(refresh, [thread.id, props.initialCatalog]);
 
   useEffect(() => {
-    if (!popOpen) return;
+    if (!columnActive) setPopOpen(false);
+  }, [columnActive]);
+
+  useEffect(() => {
+    if (!visiblePopOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -196,7 +204,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
     };
-  }, [popOpen, popTrigger]);
+  }, [visiblePopOpen, popTrigger]);
 
   const models: CodexModelOption[] =
     catalog?.state === "ready" ? catalog.models : EMPTY_MODELS;
@@ -287,8 +295,8 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     [modelsExpanded, hasUserGroups, twoColumns],
   );
   const { popRef: dialogRef, position: dialogPos } = useAnchoredPopover<HTMLDivElement>({
-    open: popOpen,
-    targetKey: popOpen ? `${thread.id}:${popTrigger}` : null,
+    open: visiblePopOpen,
+    targetKey: visiblePopOpen ? `${thread.id}:${popTrigger}` : null,
     initialAnchor: openAnchor,
     anchorRef: activeTriggerRef,
     estimatedSize: pickerEstimatedSize,
@@ -299,7 +307,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     layoutKey: `${modelsExpanded}:${hasUserGroups}:${twoColumns}:${models.length}:${pairs.length}:${pickerQuery}:${pickerCategoryKey(activeCategory)}:${catalog?.state ?? "null"}`,
   });
 
-  const isOpenExpanded = popOpen && modelsExpanded;
+  const isOpenExpanded = visiblePopOpen && modelsExpanded;
   useLayoutEffect(() => {
     if (isOpenExpanded && !prevOpenExpandedRef.current) {
       searchRef.current?.focus({ preventScroll: true });
@@ -1146,7 +1154,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           <span aria-hidden="true">▾</span>
         </button>
 
-        {popOpen && (
+        {visiblePopOpen && (
           <div
             ref={dialogRef}
             className={`model-picker-pop${

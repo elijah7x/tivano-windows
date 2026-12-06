@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
 import { boundedClose } from "./closeBound.mjs";
+import { wrapChatElectronApp } from "./chatColumnScope.mjs";
 
 /**
  * Real Electron interaction coverage for the P2-40 follow-up paths:
@@ -640,7 +641,7 @@ export async function runOffHelperInteractionStandalone() {
     const attach = (p) => p.on("pageerror", (e) => pageErrors.push(String(e)));
     app.on("window", attach);
     for (const p of app.windows()) attach(p);
-    return { app, proc, ledger: entry };
+    return { app: wrapChatElectronApp(app), proc, ledger: entry };
   };
   const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
 

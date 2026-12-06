@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { boundedClose } from "./closeBound.mjs";
+import { wrapChatElectronApp } from "./chatColumnScope.mjs";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
 
 export async function runWelcomeChecks({
@@ -336,7 +337,7 @@ export async function runWelcomeStandalone() {
     const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
     app.on("window", attach);
     for (const page of app.windows()) attach(page);
-    return { app, proc, ledger, freshDataRoot };
+    return { app: wrapChatElectronApp(app), proc, ledger, freshDataRoot };
   };
 
   let runErr = null;

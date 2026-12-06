@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Application service layer: owns projects, threads, turns and approvals.
 // Every mutation flows through the Store; every stream event is checked
@@ -596,6 +596,7 @@ export class Engine {
       threadId: buf.threadId,
       turnId: buf.turnId,
       seq: buf.seq,
+      paceMs: buf.delayMs,
       ...(msg !== undefined
         ? { content: msg.content }
         : buf.content !== undefined

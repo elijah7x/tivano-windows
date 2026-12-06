@@ -93,10 +93,18 @@ function landingView(landing: Landing, t: (k: string, ...v: string[]) => string)
 export function HydraReportRow(props: {
   heads: number[];
   content: string;
+  /** P2-32: false while the owning chat column is retained hidden. */
+  active?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const columnActive = props.active !== false;
+  const visibleOpen = open && columnActive;
+
+  useEffect(() => {
+    if (!columnActive) setOpen(false);
+  }, [columnActive]);
   // Fixed-position popover (frozen badgePopover): measured off the
   // pill's rect and clamped inside the window — an absolute child
   // would be clipped by the timeline's scroll box once it grows past
@@ -136,13 +144,13 @@ export function HydraReportRow(props: {
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!visibleOpen) return;
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
+  }, [visibleOpen]);
 
   const title = reportSummary(digest.heads, t);
   const collapsible = digest.heads.length > 1;
@@ -192,6 +200,7 @@ export function HydraReportRow(props: {
         type="button"
         className="hydra-report-pill"
         aria-expanded={open}
+        disabled={!columnActive}
         onClick={toggleOpen}
       >
         <span className="hr-glyphs" aria-hidden="true">
@@ -206,7 +215,7 @@ export function HydraReportRow(props: {
         <span className="hr-title">{title}</span>
         <span className="hr-pill-chev" aria-hidden="true" />
       </button>
-      {open && pos && (
+      {visibleOpen && pos && (
         <div
           className="hydra-report-pop"
           role="dialog"

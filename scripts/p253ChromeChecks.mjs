@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { boundedClose } from "./closeBound.mjs";
+import { wrapChatElectronApp } from "./chatColumnScope.mjs";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
 import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
 
@@ -193,19 +194,24 @@ export async function runP253ChromeChecks({
   );
 
   // P253-E2E-02: Lean top bar & overflow menu (⋯).
-  const topBarCounts = await page.evaluate(() => ({
-    controls: document.querySelectorAll(".chat-top-controls").length,
-    hydra: document.querySelectorAll(".chat-top-controls .hydra-mark").length,
-    capsule: document.querySelectorAll(".chat-top-controls .chrome-capsule").length,
-    capsuleBtns: document.querySelectorAll(".chat-top-controls .chrome-capsule .term-toggle").length,
-    moreBtn: document.querySelectorAll(".chat-top-controls .more-controls-btn").length,
-    composerAnchor: document.querySelectorAll(".composer-changes-anchor").length,
-    standaloneForward: document.querySelectorAll('.chat-top-controls > button[title="Forward to new thread"]').length,
-    standaloneOpenIn: [...document.querySelectorAll(".chat-top-controls > .openin")].filter(
-      (el) => !el.classList.contains("more-controls") && !el.classList.contains("branch-menu"),
-    ).length,
-    openinClasses: [...document.querySelectorAll(".chat-top-controls > .openin")].map((el) => el.className),
-  }));
+  const topBarCounts = await page.evaluate(() => {
+    // Raw DOM queries bypass Playwright's :visible wrapper, so scope them to
+    // the one active retained chat column explicitly.
+    const scope = document.querySelector('.chat[data-column-active="true"]') ?? document;
+    return {
+      controls: scope.querySelectorAll(".chat-top-controls").length,
+      hydra: scope.querySelectorAll(".chat-top-controls .hydra-mark").length,
+      capsule: scope.querySelectorAll(".chat-top-controls .chrome-capsule").length,
+      capsuleBtns: scope.querySelectorAll(".chat-top-controls .chrome-capsule .term-toggle").length,
+      moreBtn: scope.querySelectorAll(".chat-top-controls .more-controls-btn").length,
+      composerAnchor: scope.querySelectorAll(".composer-changes-anchor").length,
+      standaloneForward: scope.querySelectorAll('.chat-top-controls > button[title="Forward to new thread"]').length,
+      standaloneOpenIn: [...scope.querySelectorAll(".chat-top-controls > .openin")].filter(
+        (el) => !el.classList.contains("more-controls") && !el.classList.contains("branch-menu"),
+      ).length,
+      openinClasses: [...scope.querySelectorAll(".chat-top-controls > .openin")].map((el) => el.className),
+    };
+  });
   verify(
     "P253-E2E-02a top bar keeps only daily controls and removes standalone secondary buttons",
     topBarCounts.controls === 1 &&
@@ -832,7 +838,7 @@ export async function runP253ChromeStandalone() {
     const attach = (page) => page.on("pageerror", (error) => pageErrors.push(String(error)));
     app.on("window", attach);
     for (const page of app.windows()) attach(page);
-    return { app, proc, ledger };
+    return { app: wrapChatElectronApp(app), proc, ledger };
   };
 
   console.log(`evidence dir: ${outDir}`);

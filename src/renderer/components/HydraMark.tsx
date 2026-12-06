@@ -106,6 +106,9 @@ export function HydraMark(props: {
   /** Live settings snapshot from ChatView (falls back to clientStore for standalone callers). */
   settings?: Settings | undefined;
   readOnly?: boolean;
+  /** P2-32: false while the owning chat column is retained hidden. Hidden
+   *  columns close transient popovers and never arm document-level input. */
+  active?: boolean | undefined;
   /** Frozen runtime.isHydraPanelHidden — the mark's click toggles it. */
   panelHidden: boolean;
   onTogglePanel: () => void;
@@ -129,12 +132,14 @@ export function HydraMark(props: {
   const hasHeads = activeHeads.length > 0;
   const running = activeHeads.filter((h) => h.hydraHead?.status === "running").length;
   const useSubagentCopy = isChimera || subagentMode === "adaptive";
+  const columnActive = props.active !== false;
+  const visiblePop = columnActive ? pop : null;
   const { popRef: hydraPopRef, position: hydraPopPos } = useAnchoredPopover<HTMLDivElement>({
-    open: pop !== null,
-    targetKey: pop === null ? null : `${props.thread.id}:${pop}`,
+    open: visiblePop !== null,
+    targetKey: visiblePop === null ? null : `${props.thread.id}:${visiblePop}`,
     anchorRef: btnRef,
     estimatedSize:
-      pop === "intro" ? { width: 420, height: 520 } : { width: 290, height: 210 },
+      visiblePop === "intro" ? { width: 420, height: 520 } : { width: 290, height: 210 },
     preferredSide: "bottom",
     align: "center",
     constrainSideHeight: true,
@@ -159,11 +164,15 @@ export function HydraMark(props: {
         seenIntro,
         isOn,
         isChimera,
-        readOnly: props.readOnly === true,
+        readOnly: props.readOnly === true || props.active === false,
         onOpen: () => openPop("intro"),
       }),
-    [seenIntro, isOn, isChimera, props.readOnly],
+    [seenIntro, isOn, isChimera, props.readOnly, props.active],
   );
+
+  useEffect(() => {
+    if (props.active === false) setPop(null);
+  }, [props.active]);
 
   const openPop = (p: Pop): void => {
     setPop(p);
@@ -179,16 +188,16 @@ export function HydraMark(props: {
   // can never linger over the timeline and eat covered clicks. The intro
   // still auto-opens once and never again once seen.
   useEffect(() => {
-    if (!pop) return;
+    if (!visiblePop) return;
     const onDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        if (pop === "intro") seen();
+        if (visiblePop === "intro") seen();
         else setPop(null);
       }
     };
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") {
-        if (pop === "intro") seen();
+        if (visiblePop === "intro") seen();
         else setPop(null);
       }
     };
@@ -198,7 +207,7 @@ export function HydraMark(props: {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [pop]);
+  }, [visiblePop]);
 
   const flip = (enabled: boolean): void => {
     setPop(null);
@@ -285,12 +294,12 @@ export function HydraMark(props: {
         data-subagent-mode={isOn ? subagentMode : "off"}
         title={markTitle()}
         aria-label={ariaLabel()}
-        aria-expanded={hasHeads ? !props.panelHidden : pop !== null}
-        disabled={props.readOnly === true}
+        aria-expanded={hasHeads ? !props.panelHidden : visiblePop !== null}
+        disabled={props.readOnly === true || props.active === false}
         onClick={onClick}
         onContextMenu={(e) => {
           e.preventDefault();
-          if (!props.readOnly) openPop("switch");
+          if (!props.readOnly && props.active !== false) openPop("switch");
         }}
       >
         {isChimera ? (
@@ -310,7 +319,7 @@ export function HydraMark(props: {
         )}
         {running > 0 && <span className="hydra-mark-badge">{running}</span>}
       </button>
-      {pop === "intro" && (
+      {visiblePop === "intro" && (
         <div
           ref={hydraPopRef}
           className="hydra-mark-pop hydra-intro-pop"
@@ -384,7 +393,7 @@ export function HydraMark(props: {
           </div>
         </div>
       )}
-      {pop === "idle" && (
+      {visiblePop === "idle" && (
         <div
           ref={hydraPopRef}
           className="hydra-mark-pop hydra-idle-pop"
@@ -419,7 +428,7 @@ export function HydraMark(props: {
           )}
         </div>
       )}
-      {pop === "switch" && (
+      {visiblePop === "switch" && (
         <div
           ref={hydraPopRef}
           className="hydra-mark-pop hydra-switch-pop"

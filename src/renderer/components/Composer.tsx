@@ -42,14 +42,19 @@ function fmtTokens(n: number): string {
 /** F19 context ring — the last provider-reported context-window reading.
  *  Click opens a small popover with the raw numbers. Absent entirely
  *  until a provider reports (no fabricated ring). */
-function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | null {
+function ContextMeter({ thread, active }: { thread: ChatThread; active?: boolean | undefined }): React.JSX.Element | null {
   const t = useT();
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const usage = thread.contextUsage;
+  const columnActive = active !== false;
+  const visibleOpen = open && columnActive;
+  useEffect(() => {
+    if (!columnActive) setOpen(false);
+  }, [columnActive]);
   const { popRef: ctxPopRef, position: ctxPopPos } = useAnchoredPopover<HTMLDivElement>({
-    open: open && usage != null,
-    targetKey: open ? `${thread.id}:context` : null,
+    open: visibleOpen && usage != null,
+    targetKey: visibleOpen ? `${thread.id}:context` : null,
     anchorRef: buttonRef,
     estimatedSize: { width: 190, height: 96 },
     preferredSide: "top",
@@ -95,7 +100,7 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
           )}
         </svg>
       </button>
-      {open && (
+      {visibleOpen && (
         <div
           ref={ctxPopRef}
           className="ctx-pop"
@@ -124,6 +129,9 @@ export function Composer(props: {
   thread: ChatThread;
   mode?: "mock" | "synthetic-stdio" | "codex";
   readOnly?: boolean;
+  /** P2-32: false while the owning chat column is retained hidden. Hidden
+   *  composers are read-only and close their transient popovers/menus. */
+  active?: boolean | undefined;
   /** Horizontal room reserved for docked floating sub-agent panels
    *  (frozen PanelReserve); undefined leaves the composer's base padding. */
   style?: CSSProperties | undefined;
@@ -141,7 +149,8 @@ export function Composer(props: {
   // the next sendDraft reroutes to threads:resend and rewinds first.
   const editTarget = clientStore.editTarget(thread.id);
   const pending = clientStore.isPending(thread.id);
-  const readOnly = !!props.readOnly;
+  const columnActive = props.active !== false;
+  const readOnly = !!props.readOnly || !columnActive;
   const [attachNote, setAttachNote] = useState<string | null>(null);
 
   const attachNoteFor = (dropped: number) =>
@@ -168,9 +177,10 @@ export function Composer(props: {
   const [dlOpen, setDlOpen] = useState(false);
   const [dlItems, setDlItems] = useState<DownloadItem[] | null>(null);
   const dlButtonRef = useRef<HTMLButtonElement>(null);
+  const dlVisibleOpen = dlOpen && dlPicker && columnActive;
   const { popRef: dlMenuRef, position: dlMenuPos } = useAnchoredPopover<HTMLDivElement>({
-    open: dlOpen && dlPicker,
-    targetKey: dlOpen ? `${thread.id}:downloads` : null,
+    open: dlVisibleOpen,
+    targetKey: dlVisibleOpen ? `${thread.id}:downloads` : null,
     anchorRef: dlButtonRef,
     estimatedSize: { width: 380, height: 260 },
     preferredSide: "top",
@@ -229,6 +239,11 @@ export function Composer(props: {
   const [caret, setCaret] = useState(0);
   const [selIdx, setSelIdx] = useState(0);
   const [dismissedText, setDismissedText] = useState<string | null>(null);
+  useEffect(() => {
+    if (columnActive) return;
+    setDlOpen(false);
+    setDismissedText(text);
+  }, [columnActive, text]);
   const slash = readOnly ? null : slashQueryAt(text, caret);
   const mention = readOnly || slash ? null : mentionQueryAt(text, caret);
   const mode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
@@ -376,9 +391,9 @@ export function Composer(props: {
             </button>
           ))}
         </div>
-        {props.mode === "codex" && <ModelPicker thread={thread} readOnly={readOnly} />}
+        {props.mode === "codex" && <ModelPicker thread={thread} readOnly={readOnly} active={columnActive} />}
         <span className="composer-modes-end">
-          <ContextMeter thread={thread} />
+          <ContextMeter thread={thread} active={columnActive} />
         </span>
       </div>
       {editTarget && (
@@ -433,6 +448,7 @@ export function Composer(props: {
               name={a.name}
               size={a.size}
               readOnly={readOnly}
+              active={columnActive}
               onRemove={() => void clientStore.removeDraftAttachment(thread.id, a.id)}
             />
           ))}
@@ -639,7 +655,7 @@ export function Composer(props: {
           >
             📎
           </button>
-          {dlOpen && (
+          {dlVisibleOpen && (
             <div
               ref={dlMenuRef}
               className="suggest-menu dl-menu"

@@ -112,6 +112,7 @@ import {
   runScrollFollowChecks,
   runScrollFollowStandalone,
 } from "./scrollFollowChecks.mjs";
+import { wrapChatElectronApp } from "./chatColumnScope.mjs";
 
 const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
 if (onlySuite) {
@@ -186,7 +187,7 @@ async function launch(envOverrides = {}, label = "instance") {
   const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
   app.on("window", attach);
   for (const page of app.windows()) attach(page);
-  return { app, proc, ledger: entry };
+  return { app: wrapChatElectronApp(app), proc, ledger: entry };
 }
 
 /** Launch with a fresh isolated dataRoot (cleaned by caller after exit). */
@@ -209,7 +210,7 @@ async function launchFresh(envOverrides = {}, label = "instance", seededDataRoot
   const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
   app.on("window", attach);
   for (const page of app.windows()) attach(page);
-  return { app, proc, ledger: entry, freshDataRoot };
+  return { app: wrapChatElectronApp(app), proc, ledger: entry, freshDataRoot };
 }
 
 /** state:get via the page bridge — real ids and states, not DOM guesses. */

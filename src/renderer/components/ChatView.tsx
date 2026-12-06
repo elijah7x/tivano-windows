@@ -3,7 +3,7 @@
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
 
-import { createElement, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, ThreadBranchOrigin, Turn } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
@@ -15,10 +15,18 @@ import { translateError, translateNotice } from "../i18n";
 import {
   invalidateMarkdownCache,
   prewarmMarkdown,
-  renderMarkdown,
-  StreamingMarkdownCoordinator,
+  SettledMarkdown,
   type MarkdownLabels,
 } from "../markdown";
+import {
+  clearMdCoordCacheForMemoryPressure,
+  mdCoordEntry,
+  mdCoordMapFor,
+  releaseMdCoordThread,
+  retainMdCoordThread,
+  touchMdCoordThread,
+  type MdCoordMap,
+} from "../markdownCoordinatorCache";
 import { appActivity, subscribeMemoryPressure, useAppPaused, useInView } from "../appActivity";
 import { visibleThreads } from "../../shared/threadOrder";
 import { api, callApi, clientStore } from "../client";
@@ -91,15 +99,25 @@ import {
   timelinePrependTargetScrollTop,
 } from "../../shared/timelineWindow";
 
+const EMPTY_MD_MAP: MdCoordMap = new Map();
+
 /** F04 content ops: per-message copy of the raw markdown source. */
 /** F20: the row a limit-waiting thread shows — honest countdown target,
  *  cancel, and hand-off to a new chat (frozen AutoContinue controls). */
-function LimitWaitRow({ threadId, resumeAt }: { threadId: string; resumeAt: number }): React.JSX.Element {
+function LimitWaitRow({
+  threadId,
+  resumeAt,
+  columnActive = true,
+}: {
+  threadId: string;
+  resumeAt: number;
+  columnActive?: boolean;
+}): React.JSX.Element {
   const t = useT();
   const rowRef = useRef<HTMLDivElement>(null);
   const appPaused = useAppPaused();
   const inView = useInView(rowRef);
-  const paused = appPaused || !inView;
+  const paused = appPaused || !inView || !columnActive;
   const [, forceTick] = useState(0);
   useEffect(() => {
     if (paused) return;
@@ -187,6 +205,7 @@ const delegationCard = (body: string, sent: boolean): React.ReactNode =>
 function AutoPopPanels(props: {
   heads: ChatThread[];
   parentTitle: string;
+  active?: boolean | undefined;
   readOnly: boolean;
   settings?: Settings | undefined;
   popHeld: ReadonlySet<string>;
@@ -433,6 +452,7 @@ function AutoPopPanels(props: {
           <HelperPanel
             key={h.id}
             thread={h}
+            active={props.active !== false}
             parentTitle={props.parentTitle}
             readOnly={props.readOnly}
             settings={props.settings}
@@ -528,7 +548,7 @@ function captureTimelineScrollAnchor(el: HTMLDivElement): TimelineScrollAnchor {
   return { kind: "bottom", bottom };
 }
 
-export function ChatView(props: {
+function ChatViewImpl(props: {
   thread: ChatThread | null;
   /** F22: every thread — the Hydra panel resolves a lead's heads and a
    *  head's lead from it (heads never enter the sidebar). */
@@ -573,12 +593,24 @@ export function ChatView(props: {
   ) => void;
   /** Hydra intro's "Set up in Settings" & WelcomeView's Manage — the modal lives on the shell. */
   onOpenSettings?: ((page?: SettingsPageId) => void) | undefined;
+  /** P2-32: false while the shell keeps this thread's column mounted behind
+   *  another chat (frozen ThreadColumns). Hidden columns keep their scroll,
+   *  window and incremental Markdown state but do not count as shown
+   *  streaming timelines. */
+  active?: boolean | undefined;
+  /** P2-32: per-thread publication sequence. ChatThread objects are
+   *  intentionally mutated in place by ClientStore, so this changing prop is
+   *  what lets a memoized retained column repaint its own stream while
+   *  unrelated columns remain asleep. */
+  streamRenderSeq?: number | undefined;
 }): React.JSX.Element {
   const t = useT();
   const endRef = useRef<HTMLDivElement>(null);
   // F03: scroll container for the conversation-outline rail.
   const timelineRef = useRef<HTMLDivElement>(null);
   const { thread } = props;
+  const columnActive = props.active !== false;
+  const rootRef = useRef<HTMLElement | null>(null);
 
   // Per-turn checkpoint records — fetched by ledger identity, refetched
   // on "checkpoints-changed". A generation guard keeps late responses
@@ -590,6 +622,10 @@ export function ChatView(props: {
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const [localMoreOpen, setLocalMoreOpen] = useState(false);
   const moreOpen = props.topControlsExpanded ?? localMoreOpen;
+  // The expanded state is shared across columns, but only the active column
+  // may render or listen for its popover. Hidden retained columns otherwise
+  // treat every click inside the active menu as their own outside-click.
+  const moreVisibleOpen = columnActive && moreOpen;
   const setMoreOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     if (props.onSetTopControlsExpanded) props.onSetTopControlsExpanded(next);
     else setLocalMoreOpen(next);
@@ -601,8 +637,8 @@ export function ChatView(props: {
   const ckptGen = useRef(0);
   const threadId = thread?.id ?? null;
   const { popRef: moreMenuRef, position: moreMenuPos } = useAnchoredPopover<HTMLDivElement>({
-    open: moreOpen && thread !== null,
-    targetKey: moreOpen ? "more-controls" : null,
+    open: moreVisibleOpen && thread !== null,
+    targetKey: moreVisibleOpen ? "more-controls" : null,
     initialAnchor: moreAnchor,
     anchorRef: moreBtnRef,
     estimatedSize: { width: 210, height: 200 },
@@ -621,8 +657,8 @@ export function ChatView(props: {
     TIMELINE_WINDOW.firstPaint,
   );
   const [timelineWindowStartId, setTimelineWindowStartId] = useState<string | null>(null);
-  // A thread switch resets the window during render so the old thread's
-  // tail never over-mounts on the new one.
+  // Retained columns normally make a same-component thread reuse impossible;
+  // reset the window anyway if props ever change so the old tail cannot mount.
   const [windowThreadId, setWindowThreadId] = useState(threadId);
   if (windowThreadId !== threadId) {
     setWindowThreadId(threadId);
@@ -782,8 +818,9 @@ export function ChatView(props: {
       const mine = g;
       callApi("checkpoints:list", { threadId })
         .then((r) => {
-          if (mine === ckptGen.current && Array.isArray(r))
+          if (mine === ckptGen.current && Array.isArray(r)) {
             setCkpts(r as CheckpointRecordView[]);
+          }
         })
         .catch(() => {});
     };
@@ -794,7 +831,8 @@ export function ChatView(props: {
   }, [threadId]);
 
   useEffect(() => {
-    // Opening another thread starts pinned to its live tail again.
+    // Opening a fresh column starts pinned to its live tail. Retained hidden
+    // columns do not rerun this effect, so their reader state survives as-is.
     timelineFollowingRef.current = true;
     timelineInteractRef.current = false;
     timelineLastScrollRef.current = null;
@@ -818,6 +856,7 @@ export function ChatView(props: {
     }, 40);
     return () => window.clearTimeout(t);
   }, [threadId]);
+
 
   // Seed the resting window start only after the first-paint slice has grown.
   // Seeding earlier would pin the intentionally tiny cold slice in place and
@@ -960,6 +999,7 @@ export function ChatView(props: {
     }
   }, [timelineVisible, timelineWindowStartId, noteTimelineProgrammaticScroll]);
 
+
   const pageEarlier = () => {
     const el = timelineRef.current;
     if (!el || windowedHidden === 0) return;
@@ -1039,21 +1079,49 @@ export function ChatView(props: {
       }
     >(),
   );
-  // P1-29/P1-31-follow-up (frozen StreamingParseCoordinator): per-message
-  // incremental parse — stable leading blocks are reused element-for-
-  // element and just the tail re-renders per chunk; a tail past the sync
-  // bound parses deferred and paints the last landed result meanwhile,
-  // so a giant open block never stalls a render.
-  const mdCoordRef = useRef(new Map<string, StreamingMarkdownCoordinator>());
+  // P2-32 (frozen MarkdownView parse-cache reuse): parse coordinators live
+  // per thread in the small cache rather than inside this component mount.
+  // Leaving and re-opening a running chat therefore resumes the stream's
+  // incremental parse state instead of rebuilding the whole timeline.
+  const mdMap = useMemo(() => (threadId ? mdCoordMapFor(threadId) : null), [threadId]);
   const [, mdBump] = useReducer((x: number) => x + 1, 0);
-  const mdCoordFor = (id: string): StreamingMarkdownCoordinator => {
-    let c = mdCoordRef.current.get(id);
-    if (!c) {
-      c = new StreamingMarkdownCoordinator(() => mdBump());
-      mdCoordRef.current.set(id, c);
+  const mdCoordFor = (id: string) => mdCoordEntry(mdMap ?? EMPTY_MD_MAP, id, () => mdBump());
+  // A mounted column pins its per-thread map even when retained hidden. LRU
+  // eviction may uncache cold entries, but it must never dispose or orphan a
+  // map this component can still render with.
+  useEffect(() => {
+    if (!threadId || !mdMap) return;
+    retainMdCoordThread(threadId, mdMap);
+    return () => releaseMdCoordThread(threadId, mdMap);
+  }, [threadId, mdMap]);
+  // Frozen ThreadRuntime.noteShown/noteHidden plus ThreadColumns retention:
+  // only the active column is a shown stream. A hidden retained column keeps
+  // receiving the one-second off-screen publication; when it becomes active
+  // again this first-shown transition flushes its backlog immediately.
+  useEffect(() => {
+    if (!threadId || !columnActive) return;
+    touchMdCoordThread(threadId);
+    clientStore.noteTimelineShown(threadId, true);
+    return () => clientStore.noteTimelineShown(threadId, false);
+  }, [threadId, columnActive]);
+  // Frozen ThreadColumns.show: hiding a column resigns focus inside it, so a
+  // kept composer cannot hold invisible focus or receive keystrokes. Transient
+  // popovers/dialogs also close: otherwise their document-level Escape and
+  // outside-click listeners would keep handling input meant for the visible
+  // column. The shared More expansion itself intentionally survives for the
+  // next active column (P2-51).
+  useEffect(() => {
+    if (columnActive) return;
+    setMsgMenu(null);
+    setPreviewTurn(null);
+    setWorktreeOpen(false);
+    setScriptsOpen(false);
+    if (!props.onSetTopControlsExpanded) setLocalMoreOpen(false);
+    if (typeof document !== "undefined") {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && rootRef.current?.contains(active)) active.blur();
     }
-    return c;
-  };
+  }, [columnActive, props.onSetTopControlsExpanded]);
   useEffect(() => {
     setPanelState((s) =>
       nextHydraPanelState(
@@ -1069,8 +1137,6 @@ export function ChatView(props: {
     headCount.current = heads.length;
     setPopHeld(new Set());
     veilRef.current.clear();
-    mdCoordRef.current.forEach((c) => c.dispose());
-    mdCoordRef.current.clear();
     healAttemptsRef.current.clear();
     healScrollRef.current = null;
     setHealEpochs({});
@@ -1084,7 +1150,7 @@ export function ChatView(props: {
     }
   }, [props.settings?.hydraAutoOpensPanels]);
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!moreVisibleOpen) return;
     const down = (e: MouseEvent): void => {
       const target = e.target as Element | null;
       if (
@@ -1106,12 +1172,13 @@ export function ChatView(props: {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("keydown", key);
     };
-  }, [moreOpen]);
+  }, [moreVisibleOpen]);
   useEffect(() => {
     return subscribeMemoryPressure(() => {
       veilRef.current.clear();
-      mdCoordRef.current.forEach((c) => c.dispose());
-      mdCoordRef.current.clear();
+      // Memory pressure drops parse state process-wide, but the cache keeps
+      // each thread's map shell so mounted components retain map identity.
+      clearMdCoordCacheForMemoryPressure();
     });
   }, []);
   const threadsRef = useRef(props.threads);
@@ -1122,7 +1189,7 @@ export function ChatView(props: {
   useEffect(() => {
     const threads = threadsRef.current;
     const projects = projectsRef.current;
-    if (!threadId || !threads || !projects) return;
+    if (!threadId || !columnActive || !threads || !projects) return;
     const timer = window.setTimeout(() => {
       if (appActivity.paused) return;
       const curThreads = threadsRef.current;
@@ -1156,7 +1223,7 @@ export function ChatView(props: {
       prewarmMarkdown(sources, labels);
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [threadId, props.threads?.length, props.projects?.length, t]);
+  }, [threadId, columnActive, props.threads?.length, props.projects?.length, t]);
   // P2-40: panels open on their own only under the Single/Independent
   // layouts (frozen hydraAutoOpensPanels); Off shows the working pill.
   // Only a new head count may auto-open — the layout flip alone never
@@ -1241,6 +1308,11 @@ export function ChatView(props: {
 
   const runReplyHealRef = useRef<(repaintVisible: boolean) => void>(() => {});
   runReplyHealRef.current = (repaintVisible: boolean) => {
+    // A retained hidden column is deliberately visibility:hidden while it
+    // keeps its timeline DOM. Paint healing is only meaningful for the
+    // visible column; running it hidden misreads that intentional inherited
+    // visibility as a paint failure and remounts healthy Markdown.
+    if (!columnActive) return;
     const el = timelineRef.current;
     if (!el) return;
     const curThread = threadRef.current;
@@ -1325,6 +1397,7 @@ export function ChatView(props: {
   };
 
   useLayoutEffect(() => {
+    if (!columnActive) return;
     const saved = healScrollRef.current;
     const el = timelineRef.current;
     if (!saved || !el) return;
@@ -1335,22 +1408,23 @@ export function ChatView(props: {
       setTimelineProgrammaticTop(el, saved.scrollTop);
     }
     auditAndHealTimeline(el, { repaintVisible: true });
-  }, [healEpochs]);
+  }, [healEpochs, columnActive]);
 
   useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !columnActive) return;
     scheduleReplyHealRef.current(true, true);
-  }, [threadId, terminalAssistantsKey, headsLayoutKey, foldedTurnKey, timelineVisible]);
+  }, [threadId, columnActive, terminalAssistantsKey, headsLayoutKey, foldedTurnKey, timelineVisible]);
 
   useEffect(() => {
     const wasPaused = wasPausedRef.current;
     wasPausedRef.current = appPaused;
-    if (wasPaused && !appPaused && threadId) {
+    if (wasPaused && !appPaused && threadId && columnActive) {
       scheduleReplyHealRef.current(true, true);
     }
-  }, [appPaused, threadId]);
+  }, [appPaused, threadId, columnActive]);
 
   useEffect(() => {
+    if (!columnActive) return;
     const el = timelineRef.current;
     if (!el) return;
     let lastW = el.clientWidth;
@@ -1398,7 +1472,7 @@ export function ChatView(props: {
         tm.watch2 = undefined;
       }
     };
-  }, [thread != null, threadId]);
+  }, [thread != null, threadId, columnActive]);
 
   if (!thread) {
     const isFirstLaunch =
@@ -1482,7 +1556,7 @@ export function ChatView(props: {
   const terminalActive = terminalShown(placement);
 
   return (
-    <main className="chat">
+    <main ref={rootRef} className="chat" data-column-active={columnActive ? "true" : "false"}>
       <header className="chat-head">
         {props.sidebarCollapsed && props.onToggleSidebar && (
           <button
@@ -1512,6 +1586,7 @@ export function ChatView(props: {
             settings={props.settings}
             buttonRef={hydraMarkBtnRef}
             readOnly={props.readOnly === true}
+            active={columnActive}
             panelHidden={hydraPanelHidden}
             onTogglePanel={() =>
               setPanelState((s) =>
@@ -1552,6 +1627,7 @@ export function ChatView(props: {
               directory={props.directory}
               running={turn?.status === "running" || turn?.status === "waiting-approval"}
               readOnly={props.readOnly === true}
+              active={columnActive}
               onWorktree={() => setWorktreeOpen(true)}
             />
           )}
@@ -1576,19 +1652,19 @@ export function ChatView(props: {
               </button>
             </div>
           )}
-          <ThreadChangesTab threadId={thread.id} toggleSeq={props.changesToggleSeq} />
+          <ThreadChangesTab threadId={thread.id} toggleSeq={props.changesToggleSeq} active={columnActive} />
           <div className="openin more-controls" ref={moreRef}>
             <button
               ref={moreBtnRef}
               type="button"
-              className={`head-action more-controls-btn${moreOpen ? " active" : ""}`}
+              className={`head-action more-controls-btn${moreVisibleOpen ? " active" : ""}`}
               aria-haspopup="menu"
-              aria-expanded={moreOpen}
+              aria-expanded={moreVisibleOpen}
               aria-label={t("More controls")}
               title={t("More controls")}
-              disabled={props.readOnly === true}
+              disabled={props.readOnly === true || !columnActive}
               onClick={(e) => {
-                if (!moreOpen) {
+                if (!moreVisibleOpen) {
                   setMoreAnchor(rectToAnchor(e.currentTarget.getBoundingClientRect()));
                 }
                 setMoreOpen((o) => !o);
@@ -1596,7 +1672,7 @@ export function ChatView(props: {
             >
               ⋯
             </button>
-            {moreOpen && (
+            {moreVisibleOpen && (
               <div
                 ref={moreMenuRef}
                 className="openin-menu more-controls-menu"
@@ -1640,7 +1716,7 @@ export function ChatView(props: {
                 <OpenInItems
                   threadId={thread.id}
                   hasDirectory={hasDirectory}
-                  open={moreOpen}
+                  open={moreVisibleOpen}
                   onClose={() => setMoreOpen(false)}
                   itemProps={{ "data-openin-item": "true" }}
                 />
@@ -1649,6 +1725,7 @@ export function ChatView(props: {
           </div>
           <ToolboxPanel
             thread={thread}
+            active={columnActive}
             placement={placement}
             onPlacement={onPlacement}
             refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}
@@ -1665,7 +1742,7 @@ export function ChatView(props: {
           />
         </div>
       </header>
-      {thread && props.threads && (!hydraPanelHidden || !!thread.hydraHead) && (
+      {columnActive && thread && props.threads && (!hydraPanelHidden || !!thread.hydraHead) && (
         <HydraPanel
           thread={thread}
           threads={props.threads}
@@ -1689,10 +1766,11 @@ export function ChatView(props: {
           }}
         />
       )}
-      {thread && !thread.hydraHead && popsOn && !hydraPanelHidden && (
+      {columnActive && thread && !thread.hydraHead && popsOn && !hydraPanelHidden && (
         <AutoPopPanels
           heads={heads}
           parentTitle={thread.title}
+          active={columnActive}
           readOnly={!!props.readOnly}
           settings={props.settings}
           popHeld={popHeld}
@@ -1828,6 +1906,7 @@ export function ChatView(props: {
           ) {
             pageEarlier();
           }
+          
         }}
       >
         {windowedHidden > 0 && (
@@ -1889,12 +1968,14 @@ export function ChatView(props: {
             veil: { chars: number; ms: number } | null,
           ): React.ReactNode => {
             if (m.status !== "streaming") {
-              const c = mdCoordRef.current.get(m.id);
-              if (c) {
-                c.dispose();
-                mdCoordRef.current.delete(m.id);
+              if (mdMap) {
+                const c = mdMap.get(m.id);
+                if (c) {
+                  c.dispose();
+                  mdMap.delete(m.id);
+                }
               }
-              return renderMarkdown(source, labels);
+              return createElement(SettledMarkdown, { source, labels });
             }
             return mdCoordFor(m.id).parse(source, labels, veil);
           };
@@ -2044,6 +2125,7 @@ export function ChatView(props: {
                     thread={thread}
                     {...(m.turnId !== undefined ? { turnId: m.turnId } : {})}
                     content={m.content}
+                    active={columnActive}
                   />
                 </div>
               ) : m.hydraHeads !== undefined ? (
@@ -2051,7 +2133,7 @@ export function ChatView(props: {
                 // on the user's side — the digest lives in its popover,
                 // not in a raw-text bubble.
                 <div className="msg-body">
-                  <HydraReportRow heads={m.hydraHeads} content={m.content} />
+                  <HydraReportRow heads={m.hydraHeads} content={m.content} active={columnActive} />
                 </div>
               ) : (
                 <div className="msg-body">
@@ -2075,6 +2157,7 @@ export function ChatView(props: {
                       name={a.name}
                       size={a.size}
                       ro
+                      active={columnActive}
                     />
                   ))}
                 </span>
@@ -2210,6 +2293,7 @@ export function ChatView(props: {
             turn={turn}
             showsCard={props.settings?.showsWorkingCard !== false}
             showReasoning={props.settings?.showReasoning === true}
+            columnActive={columnActive}
           />
         )}
         {turn?.approval && <ApprovalCard threadId={thread.id} approval={turn.approval} />}
@@ -2223,7 +2307,7 @@ export function ChatView(props: {
           />
         )}
         {props.limitResumeAt !== undefined && (
-          <LimitWaitRow threadId={thread.id} resumeAt={props.limitResumeAt} />
+          <LimitWaitRow threadId={thread.id} resumeAt={props.limitResumeAt} columnActive={columnActive} />
         )}
         {/* P1-35: frozen Continue button on a failed or stopped turn —
             resumes the same provider session via turns:continue. */}
@@ -2315,27 +2399,28 @@ export function ChatView(props: {
         thread={thread}
         mode={props.mode}
         readOnly={!!props.readOnly}
+        active={columnActive}
         style={{
           paddingLeft: popReserve.left ? `${popReserve.left}px` : undefined,
           paddingRight: popReserve.right ? `${popReserve.right}px` : undefined,
         }}
       />
-      {msgMenu && (
+      {columnActive && msgMenu && (
         <MessagePopover
           key={`${msgMenu.messageId}:${msgMenu.x}:${msgMenu.y}`}
           state={msgMenu}
           onClose={() => setMsgMenu(null)}
         />
       )}
-      {previewTurn && (
+      {columnActive && previewTurn && (
         <CheckpointPreviewDialog
           threadId={thread.id}
           turnId={previewTurn}
           onClose={() => setPreviewTurn(null)}
         />
       )}
-      {worktreeOpen && <WorktreeDialog thread={thread} onClose={() => setWorktreeOpen(false)} />}
-      {scriptsOpen && props.project && (
+      {columnActive && worktreeOpen && <WorktreeDialog thread={thread} onClose={() => setWorktreeOpen(false)} />}
+      {columnActive && scriptsOpen && props.project && (
         <ScriptsDialog
           thread={thread}
           project={props.project}
@@ -2346,6 +2431,40 @@ export function ChatView(props: {
     </main>
   );
 }
+
+type ChatViewProps = Parameters<typeof ChatViewImpl>[0];
+
+/** While a column is hidden its exact thread object graph is irrelevant: it
+ *  cannot be read or interacted with, and activation itself is a prop change
+ *  that repaints with the latest objects. Ignoring thread/threads identity in
+ *  that state is what lets ClientStore apply off-screen stream objects now
+ *  without an unrelated visible publish tearing through every retained
+ *  column. `streamRenderSeq` remains the controlled publication signal. */
+export function chatViewPropsEqual(prev: ChatViewProps, next: ChatViewProps): boolean {
+  const keys = new Set([
+    ...(Object.keys(prev) as (keyof ChatViewProps)[]),
+    ...(Object.keys(next) as (keyof ChatViewProps)[]),
+  ]);
+  for (const key of keys) {
+    if (key === "thread" || key === "threads" || key === "streamRenderSeq") continue;
+    if (!Object.is(prev[key], next[key])) return false;
+  }
+  const wasActive = prev.active !== false;
+  const isActive = next.active !== false;
+  if (wasActive || isActive) {
+    return (
+      Object.is(prev.thread, next.thread) &&
+      Object.is(prev.threads, next.threads) &&
+      prev.streamRenderSeq === next.streamRenderSeq
+    );
+  }
+  return prev.streamRenderSeq === next.streamRenderSeq;
+}
+
+/** Retained hidden columns must not rerender for every visible chat chunk.
+ *  The shell passes a per-thread publication sequence for in-place stream
+ *  mutations; ordinary React props cover every snapshot object replacement. */
+export const ChatView = memo(ChatViewImpl, chatViewPropsEqual);
 
 /** P1-44 provenance line under a branch's copied history (v3.0.26
  *  ThreadTimeline branch divider): opens the original chat while it

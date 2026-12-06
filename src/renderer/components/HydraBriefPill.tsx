@@ -21,11 +21,19 @@ export function HydraBriefPill(props: {
   /** The brief message's turn — "cooking" while it has no output. */
   turnId?: string;
   content: string;
+  /** P2-32: false while the owning chat column is retained hidden. */
+  active?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();
   const rootRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; maxH: number } | null>(null);
+  const columnActive = props.active !== false;
+  const visibleOpen = open && columnActive;
+
+  useEffect(() => {
+    if (!columnActive) setOpen(false);
+  }, [columnActive]);
 
   const head = props.thread.hydraHead;
   const persona = personaAt(head?.headIndex ?? 0);
@@ -60,13 +68,13 @@ export function HydraBriefPill(props: {
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!visibleOpen) return;
     const onDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
+  }, [visibleOpen]);
 
   return (
     <span className="hydra-brief" ref={rootRef}>
@@ -75,13 +83,14 @@ export function HydraBriefPill(props: {
         className={`hydra-brief-pill${cooking ? " cooking" : ""}`}
         aria-expanded={open}
         title={t("Show the brief")}
+        disabled={!columnActive}
         onClick={toggle}
       >
         <span className="hydra-dot" style={{ background: hex(persona.hex) }} />
         <span className="hb-title">{title}</span>
         <span className="hb-chev" aria-hidden="true">›</span>
       </button>
-      {open && pos && (
+      {visibleOpen && pos && (
         <div
           className="hydra-brief-pop"
           style={{ top: pos.top, left: pos.left, maxHeight: pos.maxH }}

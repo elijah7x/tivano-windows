@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Safe markdown subset renderer: produces React elements directly (never
 // innerHTML), so every byte of source text is escaped by React itself.
@@ -8,7 +8,7 @@
 // Dangerous schemes, data: blobs and non-http scheme:// URLs degrade to
 // plain text.
 
-import { createElement, type ReactNode } from "react";
+import { createElement, Fragment, memo, type ReactNode } from "react";
 
 function isSafeLink(url: string): boolean {
   const trimmed = url.trim();
@@ -770,6 +770,40 @@ export function renderMarkdown(
   return renderBlocks(lines, 0, 0, labels, streaming, v).nodes;
 }
 
+/** Settled Markdown inputs whose rendered tree may stay untouched. Labels
+ *  are often rebuilt by the parent, so equality looks at their effective
+ *  fields rather than object identity. */
+export function settledMarkdownPropsEqual(
+  prev: { source: string; labels?: MarkdownLabels | undefined },
+  next: { source: string; labels?: MarkdownLabels | undefined },
+): boolean {
+  const a = prev.labels;
+  const b = next.labels;
+  return (
+    prev.source === next.source &&
+    (a?.copy ?? "") === (b?.copy ?? "") &&
+    (a?.copied ?? "") === (b?.copied ?? "") &&
+    a?.renderDelegation === b?.renderDelegation
+  );
+}
+
+/**
+ * P2-32 (frozen LinkParagraphView coordinator input gating): a settled
+ * paragraph whose Markdown source and effective labels did not change is
+ * not rendered again at all. Long link paragraphs therefore keep their DOM
+ * nodes and do not pay another React reconciliation or browser layout pass
+ * whenever an unrelated row/stream flush re-renders the conversation.
+ */
+export const SettledMarkdown = memo(
+  function SettledMarkdown(props: {
+    source: string;
+    labels?: MarkdownLabels | undefined;
+  }): React.JSX.Element {
+    return createElement(Fragment, null, renderMarkdown(props.source, props.labels));
+  },
+  settledMarkdownPropsEqual,
+);
+
 /**
  * The block pass behind renderMarkdown. `lines[start..]` is walked
  * top-down; `keyBase` seeds element keys so a resumed parse keeps the key
@@ -1167,7 +1201,7 @@ export class StreamingMarkdownCoordinator {
   private running = false;
   private disposed = false;
   private generation = 0;
-  private readonly onLanded: () => void;
+  private onLanded: () => void;
   private readonly schedule: (fn: () => void) => void;
 
   constructor(
@@ -1216,6 +1250,17 @@ export class StreamingMarkdownCoordinator {
   dispose(): void {
     this.disposed = true;
     this.pending = null;
+  }
+
+  /** P2-32 cache eviction separates disposal observation from mutation. */
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Rebind the post-parse publisher — a cached coordinator survives a
+   *  component remount, and the new mount must own the bump callback. */
+  setOnLanded(fn: () => void): void {
+    this.onLanded = fn;
   }
 
   private startNext(): void {

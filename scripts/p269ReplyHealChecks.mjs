@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
 import { boundedClose } from "./closeBound.mjs";
+import { wrapChatElectronApp } from "./chatColumnScope.mjs";
 
 export async function runP269ReplyHealChecks({
   launch: launchApp,
@@ -342,7 +343,7 @@ export async function runP269ReplyHealStandalone() {
     const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
     app.on("window", attach);
     for (const page of app.windows()) attach(page);
-    return { app, proc, ledger };
+    return { app: wrapChatElectronApp(app), proc, ledger };
   };
   const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
 

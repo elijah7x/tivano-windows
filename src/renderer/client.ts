@@ -15,6 +15,7 @@ import { translate } from "./i18n";
 import { playFinishChime } from "./finishChime";
 import { emitMemoryPressure, setWindowActive } from "./appActivity";
 import { clearMarkdownCache } from "./markdown";
+import { dropMdCoordThread } from "./markdownCoordinatorCache";
 
 /** F28: OS notification on a turn's completion — only for an UNSEEN
  *  result: the finished thread isn't the one on screen, or the window
@@ -26,6 +27,12 @@ const NOTIFY_BODY = {
   stopped: "Stopped.",
   failed: "Stopped with an error.",
 } as const;
+
+/** P2-32 (frozen ThreadRuntime.offscreenFlushMilliseconds): how often an
+ *  off-screen timeline publishes accumulated stream deltas. */
+export const OFFSCREEN_FLUSH_MS = 1000;
+/** P2-63/P2-32: cadence for a streaming timeline visible in a side panel. */
+export const PANEL_FLUSH_MS = 90;
 
 function isThreadUnseen(store: ClientStore, thread: ChatThread): boolean {
   const s = store.snapshot;
@@ -168,7 +175,24 @@ export class ClientStore {
   private sentVersions = new Map<string, number>();
   /** F20: threads waiting for a usage-limit reset (ephemeral mirror). */
   limitResumes: Record<string, number> = {};
-  /** P2-63: paced notification timers for non-visible streaming panels/threads. */
+  /** P2-32 (frozen ThreadRuntime.shownTimelines): count of mounted
+   *  timelines per thread — the selected chat, an open helper panel, and
+   *  panel heads can overlap. Stream chunks landing on any other thread
+   *  coalesce their re-render to `OFFSCREEN_FLUSH_MS` instead of
+   *  notifying per chunk. */
+  private readonly shownThreads = new Map<string, number>();
+  /** Per-thread render input for memoized retained chat columns. Streamed
+   *  messages and turns are mutated in place, so object identity alone
+   *  cannot tell React when this thread has a publishable change. */
+  private readonly renderSeqs = new Map<string, number>();
+  /** Off-screen threads whose already-applied stream mutation awaits the
+   *  shared one-second publication. Tracking ids lets a visible publish for
+   *  one chat leave every other chat's backlog deferred. */
+  private readonly unseenRenderDirty = new Set<string>();
+  private unseenTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Shown panel threads whose mutation awaits the 90 ms publication. */
+  private readonly panelRenderDirty = new Set<string>();
+  /** P2-63: paced notification timers for shown-but-not-selected panels. */
   private pacedNotifyTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** P2-47: transient weather flashes for on-screen turn completions. */
   private flashTimers = new Map<string, { status: WeatherFlashStatus; timer: ReturnType<typeof setTimeout> }>();
@@ -201,8 +225,94 @@ export class ClientStore {
   }
 
   private notify(): void {
+    // Stream mutations are published through per-thread render sequences.
+    // A publish for a visible chat must therefore not cancel or implicitly
+    // flush hidden/panel pacing: memoized retained columns cannot see those
+    // in-place mutations until their own sequence advances.
     this.publish();
     for (const fn of this.listeners) fn();
+  }
+
+  /** Render input observed by memoized chat columns. The thread object is
+   *  intentionally mutated in place by the store, so this sequence is the
+   *  only reliable per-stream render signal. */
+  threadRenderSeq(threadId: string): number {
+    return this.renderSeqs.get(threadId) ?? 0;
+  }
+
+  private bumpThreadRenderSeq(threadId: string): void {
+    this.renderSeqs.set(threadId, (this.renderSeqs.get(threadId) ?? 0) + 1);
+  }
+
+  /** P2-32 (frozen noteShown/noteHidden): a timeline reports whether it
+   *  is on screen. Becoming shown flushes coalesced off-screen updates
+   *  at once — the chat "catches up" the moment it is opened. */
+  noteTimelineShown(threadId: string, shown: boolean): void {
+    if (shown) {
+      const count = (this.shownThreads.get(threadId) ?? 0) + 1;
+      this.shownThreads.set(threadId, count);
+      if (count === 1) {
+        // A retained hidden column needs a catch-up generation even when it
+        // has no pending publication backlog; when it does, flushUnseen
+        // supplies that generation.
+        if (!this.unseenRenderDirty.has(threadId)) this.bumpThreadRenderSeq(threadId);
+        this.flushUnseen();
+      }
+    } else {
+      const count = Math.max(0, (this.shownThreads.get(threadId) ?? 0) - 1);
+      if (count === 0) this.shownThreads.delete(threadId);
+      else this.shownThreads.set(threadId, count);
+    }
+  }
+
+  /** Frozen offscreenFlushMilliseconds: unseen timelines flush at ~1 s.
+   *  One shared timer covers every off-screen thread — many streaming
+   *  chats still cost at most one render pass per interval. */
+  private deferUnseen(threadId: string): void {
+    this.unseenRenderDirty.add(threadId);
+    if (this.unseenTimer !== null) return;
+    this.unseenTimer = setTimeout(() => {
+      this.unseenTimer = null;
+      this.flushUnseen();
+    }, OFFSCREEN_FLUSH_MS);
+  }
+
+  private flushUnseen(): void {
+    if (this.unseenTimer !== null) {
+      clearTimeout(this.unseenTimer);
+      this.unseenTimer = null;
+    }
+    if (this.unseenRenderDirty.size === 0) return;
+    for (const threadId of this.unseenRenderDirty) this.bumpThreadRenderSeq(threadId);
+    this.unseenRenderDirty.clear();
+    this.notify();
+  }
+
+  /** An immediate event for a thread publishes the same already-mutated
+   *  object graph, so any paced backlog for that thread has been flushed
+   *  by that publication as well. Drop it explicitly: leaving the stale
+   *  timer armed would otherwise produce one redundant render pass after
+   *  the immediate status/approval/selection event. */
+  private flushThreadStreamBacklog(threadId: string): void {
+    const hadUnseen = this.unseenRenderDirty.delete(threadId);
+    if (this.unseenRenderDirty.size === 0 && this.unseenTimer !== null) {
+      clearTimeout(this.unseenTimer);
+      this.unseenTimer = null;
+    }
+    const hadPanel = this.panelRenderDirty.delete(threadId);
+    const panelTimer = this.pacedNotifyTimers.get(threadId);
+    if (panelTimer !== undefined) {
+      clearTimeout(panelTimer);
+      this.pacedNotifyTimers.delete(threadId);
+    }
+    if (hadUnseen || hadPanel) this.bumpThreadRenderSeq(threadId);
+  }
+
+  private flushPanelPacing(): boolean {
+    if (this.panelRenderDirty.size === 0) return false;
+    for (const threadId of this.panelRenderDirty) this.bumpThreadRenderSeq(threadId);
+    this.panelRenderDirty.clear();
+    return true;
   }
 
   /** P2-30: subscribe to accepted attended sends for a thread. */
@@ -260,6 +370,14 @@ export class ClientStore {
     if (gen !== this.hydrateGen) return; // superseded cycle (StrictMode replay)
     for (const id of this.pacedNotifyTimers.values()) clearTimeout(id);
     this.pacedNotifyTimers.clear();
+    // Same for a pending off-screen deferral — it must not straddle the
+    // hydration cycle (the trailing notify() already publishes).
+    if (this.unseenTimer !== null) {
+      clearTimeout(this.unseenTimer);
+      this.unseenTimer = null;
+    }
+    this.unseenRenderDirty.clear();
+    this.panelRenderDirty.clear();
     this.clearAllWeatherFlashes();
     this.clearAllPredictions();
     this.snapshot =
@@ -307,7 +425,10 @@ export class ClientStore {
   private clearPrediction(threadId: string, notifyAfter: boolean): void {
     this.predictionSeq.set(threadId, (this.predictionSeq.get(threadId) ?? 0) + 1);
     const had = this.predictions.delete(threadId);
-    if (had && notifyAfter) this.notify();
+    if (had && notifyAfter) {
+      this.bumpThreadRenderSeq(threadId);
+      this.notify();
+    }
   }
 
   private clearAllPredictions(): void {
@@ -364,6 +485,7 @@ export class ClientStore {
             if ((this.predictionSeq.get(threadId) ?? 0) !== seq) return;
             if (!this.canShowPrediction(threadId, turnId)) return;
             this.predictions.set(threadId, pred);
+            this.bumpThreadRenderSeq(threadId);
             this.notify();
           })
           .catch(() => {});
@@ -404,6 +526,7 @@ export class ClientStore {
     } else {
       return;
     }
+    this.bumpThreadRenderSeq(threadId);
     this.notify();
   }
 
@@ -428,6 +551,7 @@ export class ClientStore {
       ...(prev?.attachments ? { attachments: prev.attachments } : {}),
       quotes: [...(prev?.quotes ?? []), makeQuote(text)],
     });
+    this.bumpThreadRenderSeq(threadId);
     this.notify();
   }
 
@@ -441,6 +565,7 @@ export class ClientStore {
       ...(prev.attachments ? { attachments: prev.attachments } : {}),
       quotes: prev.quotes!.filter((q) => q.id !== id),
     });
+    this.bumpThreadRenderSeq(threadId);
     this.notify();
   }
 
@@ -467,6 +592,7 @@ export class ClientStore {
           attachments: [...(prev?.attachments ?? []), ...r.attached],
           ...(prev?.quotes ? { quotes: prev.quotes } : {}),
         });
+        this.bumpThreadRenderSeq(threadId);
         this.notify();
       }
       return r;
@@ -497,6 +623,7 @@ export class ClientStore {
           attachments: [...(prev?.attachments ?? []), ...r.attached],
           ...(prev?.quotes ? { quotes: prev.quotes } : {}),
         });
+        this.bumpThreadRenderSeq(threadId);
         this.notify();
       }
       return r;
@@ -529,6 +656,7 @@ export class ClientStore {
           attachments: [...(prev?.attachments ?? []), ...r.attached],
           ...(prev?.quotes ? { quotes: prev.quotes } : {}),
         });
+        this.bumpThreadRenderSeq(threadId);
         this.notify();
       }
       return r;
@@ -548,6 +676,7 @@ export class ClientStore {
         attachments: prev.attachments.filter((a) => a.id !== id),
         ...(prev.quotes ? { quotes: prev.quotes } : {}),
       });
+      this.bumpThreadRenderSeq(threadId);
       this.notify();
     }
     try {
@@ -572,6 +701,7 @@ export class ClientStore {
       ...(prev?.attachments ? { attachments: prev.attachments } : {}),
       ...(prev?.quotes ? { quotes: prev.quotes } : {}),
     });
+    this.bumpThreadRenderSeq(threadId);
     this.notify();
   }
 
@@ -591,6 +721,7 @@ export class ClientStore {
         ? { attachments: attachments.map((a) => ({ ...a })) }
         : {}),
     });
+    this.bumpThreadRenderSeq(threadId);
     this.notify();
   }
 
@@ -617,6 +748,7 @@ export class ClientStore {
     const version = d!.version;
     this.pendingSends.add(threadId);
     this.sentVersions.set(threadId, version);
+    this.bumpThreadRenderSeq(threadId);
     this.notify();
     // F09/F06 local commands — frozen handleLocalCommand: "/plan" toggles
     // the interaction mode on every provider; "/compact" runs only where
@@ -658,6 +790,7 @@ export class ClientStore {
     } finally {
       this.pendingSends.delete(threadId);
       this.sentVersions.delete(threadId);
+      this.bumpThreadRenderSeq(threadId);
       this.notify();
     }
   }
@@ -671,6 +804,7 @@ export class ClientStore {
     this.clearPrediction(threadId, false);
     const version = d!.version;
     this.pendingSends.add(threadId);
+    this.bumpThreadRenderSeq(threadId);
     this.notify();
     try {
       await this.invoke(channel, { threadId, text });
@@ -681,6 +815,7 @@ export class ClientStore {
       this.reportError(e instanceof Error ? e.message : String(e));
     } finally {
       this.pendingSends.delete(threadId);
+      this.bumpThreadRenderSeq(threadId);
       this.notify();
     }
   }
@@ -690,6 +825,7 @@ export class ClientStore {
   beginEdit(threadId: string, turnId: string, messageId: string, text: string): void {
     this.editTargets.set(threadId, { turnId, messageId });
     this.setDraft(threadId, text);
+    this.bumpThreadRenderSeq(threadId);
     this.notify();
   }
 
@@ -698,7 +834,10 @@ export class ClientStore {
   }
 
   clearEditTarget(threadId: string): void {
-    if (this.editTargets.delete(threadId)) this.notify();
+    if (this.editTargets.delete(threadId)) {
+      this.bumpThreadRenderSeq(threadId);
+      this.notify();
+    }
   }
 
   /** Queue the draft behind the running turn (Cmd/Ctrl+Enter parity). */
@@ -718,6 +857,11 @@ export class ClientStore {
     this.drafts.delete(threadId);
     this.editTargets.delete(threadId);
     this.pendingSends.delete(threadId);
+    this.shownThreads.delete(threadId);
+    this.renderSeqs.delete(threadId);
+    this.unseenRenderDirty.delete(threadId);
+    this.panelRenderDirty.delete(threadId);
+    dropMdCoordThread(threadId);
     if (this.snapshot?.threadDirectories) delete this.snapshot.threadDirectories[threadId];
   }
 
@@ -801,6 +945,34 @@ export class ClientStore {
           this.clearWeatherFlash(event.thread.id, false);
         }
         s.threads = s.threads.map((t) => (t.id === event.thread.id ? event.thread : t));
+        // Codex reasoning/tool/plan/todo/usage activity arrives as full
+        // thread-updated events rather than turn-chunk events. Treat a
+        // running non-selected thread as part of the same stream surface:
+        // apply the object now, but publish hidden timelines once a second
+        // and visible side panels at the panel cadence. Memoized retained
+        // columns keep unrelated visible publishes from exposing the
+        // already-applied object early.
+        if (
+          (event.thread.turn?.status === "running" ||
+            event.thread.turn?.status === "waiting-approval") &&
+          s.selectedThreadId !== event.thread.id
+        ) {
+          this.snapshot = { ...s, rev: this.snapshotRev };
+          if (!this.shownThreads.has(event.thread.id)) {
+            this.deferUnseen(event.thread.id);
+            return;
+          }
+          this.panelRenderDirty.add(event.thread.id);
+          if (!this.pacedNotifyTimers.has(event.thread.id)) {
+            const id = setTimeout(() => {
+              this.pacedNotifyTimers.delete(event.thread.id);
+              if (this.flushPanelPacing()) this.notify();
+            }, PANEL_FLUSH_MS);
+            this.pacedNotifyTimers.set(event.thread.id, id);
+          }
+          return;
+        }
+        this.flushThreadStreamBacklog(event.thread.id);
         break;
       case "thread-directory":
         s.threadDirectories = { ...(s.threadDirectories ?? {}), [event.threadId]: event.directory };
@@ -812,7 +984,7 @@ export class ClientStore {
       case "thread-selected":
         s.selectedThreadId = event.threadId;
         if (event.threadId) {
-          this.clearPacedTimer(event.threadId);
+          this.flushThreadStreamBacklog(event.threadId);
           this.clearWeatherFlash(event.threadId, false);
         }
         break;
@@ -838,27 +1010,42 @@ export class ClientStore {
           if (event.content !== undefined) m.content = event.content;
           else if (event.delta !== undefined) m.content += event.delta;
         }
-        // P2-63: non-visible panels/threads coalesce renderer notifications
-        // (90ms for an open panel beside the chat, 1000ms for offscreen threads).
-        if (s.selectedThreadId !== t.id) {
-          const isOpenPanel =
-            (t.isInPanel === true && t.parentThreadId === s.selectedThreadId) ||
-            (t.hydraHead !== undefined && t.hydraHead.leadId === s.selectedThreadId);
-          const delayMs = isOpenPanel ? 90 : 1000;
-          this.snapshot = { ...s, rev: this.snapshotRev };
-          if (!this.pacedNotifyTimers.has(t.id)) {
-            const id = setTimeout(() => {
-              this.pacedNotifyTimers.delete(t.id);
-              this.notify();
-            }, delayMs);
-            this.pacedNotifyTimers.set(t.id, id);
+        if (s.selectedThreadId === t.id) {
+          this.bumpThreadRenderSeq(t.id);
+          break;
+        }
+        // P2-32/P2-63: non-selected timelines coalesce renderer notifications.
+        // A genuinely off-screen timeline shares one one-second timer; a
+        // mounted helper/Hydra panel keeps its ~90 ms cadence. Main reports
+        // pacing it already applied through `paceMs`, so a real stream never
+        // waits for two stacked coalescing intervals.
+        this.snapshot = { ...s, rev: this.snapshotRev };
+        if (!this.shownThreads.has(t.id)) {
+          if ((event.paceMs ?? 0) >= OFFSCREEN_FLUSH_MS) {
+            this.flushThreadStreamBacklog(t.id);
+            this.bumpThreadRenderSeq(t.id);
+            break;
           }
+          this.deferUnseen(t.id);
           return;
         }
-        break;
+        if ((event.paceMs ?? 0) >= PANEL_FLUSH_MS) {
+          this.flushThreadStreamBacklog(t.id);
+          this.bumpThreadRenderSeq(t.id);
+          break;
+        }
+        this.panelRenderDirty.add(t.id);
+        if (!this.pacedNotifyTimers.has(t.id)) {
+          const id = setTimeout(() => {
+            this.pacedNotifyTimers.delete(t.id);
+            if (this.flushPanelPacing()) this.notify();
+          }, PANEL_FLUSH_MS);
+          this.pacedNotifyTimers.set(t.id, id);
+        }
+        return;
       }
       case "turn-status": {
-        this.clearPacedTimer(event.threadId);
+        this.flushThreadStreamBacklog(event.threadId);
         this.clearPrediction(event.threadId, false);
         if (event.status === "running" || event.status === "waiting-approval") {
           this.clearWeatherFlash(event.threadId, false);
@@ -871,6 +1058,7 @@ export class ClientStore {
         const m = t.messages.find((x) => x.id === turn.assistantMessageId);
         if (m && m.status === "streaming" && event.status !== "running" && event.status !== "waiting-approval")
           m.status = event.status === "done" ? "done" : event.status;
+        this.bumpThreadRenderSeq(event.threadId);
         if (event.status === "done") this.schedulePrediction(event.threadId, event.turnId);
         break;
       }
@@ -879,6 +1067,7 @@ export class ClientStore {
         // stillWorking/userStopped gates; here remains the on-screen check.
         // P2-47: also pulse a transient finish flash so the currently viewed
         // thread brings sun on finish / rain on failure without persisting unread.
+        this.flushThreadStreamBacklog(event.threadId);
         if (event.chime) playFinishChime();
         const t = this.thread(event.threadId);
         if (event.notify && t) maybeNotifyDone(this, t, event.notify, event.silent);
@@ -894,6 +1083,7 @@ export class ClientStore {
         break;
       }
       case "attention-signal": {
+        this.flushThreadStreamBacklog(event.threadId);
         const t = this.thread(event.threadId);
         if (t) maybeNotifyAttention(this, t);
         break;
@@ -905,17 +1095,21 @@ export class ClientStore {
         break;
       }
       case "approval-requested": {
+        this.flushThreadStreamBacklog(event.threadId);
         const t = this.thread(event.threadId);
         const turn = t?.turn;
         if (!t || !turn || turn.id !== event.turnId) return;
         turn.approval = event.approval;
+        this.bumpThreadRenderSeq(event.threadId);
         break;
       }
       case "approval-resolved": {
+        this.flushThreadStreamBacklog(event.threadId);
         const t = this.thread(event.threadId);
         const turn = t?.turn;
         if (!t || !turn || turn.id !== event.turnId) return;
         turn.approval = event.approval;
+        this.bumpThreadRenderSeq(event.threadId);
         break;
       }
       case "limit-wait": {
@@ -955,6 +1149,7 @@ export class ClientStore {
           d.version === (this.sentVersions.get(event.threadId) ?? -1);
         if (selfRollback) {
           this.drafts.set(event.threadId, { ...d, version: d.version + 1 });
+          this.bumpThreadRenderSeq(event.threadId);
           break;
         }
         const composerBusy =
@@ -991,6 +1186,7 @@ export class ClientStore {
             ...(cur?.quotes ? { quotes: cur.quotes } : {}),
           });
         }
+        this.bumpThreadRenderSeq(event.threadId);
         break;
       }
     }
@@ -1004,13 +1200,26 @@ export class ClientStore {
       clearTimeout(id);
       this.pacedNotifyTimers.delete(threadId);
     }
+    this.panelRenderDirty.delete(threadId);
   }
 
   flushStreamPacing(): void {
-    if (this.pacedNotifyTimers.size === 0) return;
-    for (const id of this.pacedNotifyTimers.values()) clearTimeout(id);
-    this.pacedNotifyTimers.clear();
-    this.notify();
+    let pending = false;
+    if (this.pacedNotifyTimers.size > 0) {
+      for (const id of this.pacedNotifyTimers.values()) clearTimeout(id);
+      this.pacedNotifyTimers.clear();
+    }
+    pending = this.flushPanelPacing() || pending;
+    if (this.unseenTimer !== null) {
+      clearTimeout(this.unseenTimer);
+      this.unseenTimer = null;
+    }
+    if (this.unseenRenderDirty.size > 0) {
+      for (const threadId of this.unseenRenderDirty) this.bumpThreadRenderSeq(threadId);
+      this.unseenRenderDirty.clear();
+      pending = true;
+    }
+    if (pending) this.notify();
   }
 
   thread(id: string): ChatThread | undefined {

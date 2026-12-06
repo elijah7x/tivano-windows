@@ -65,6 +65,8 @@ export function BranchMenu(props: {
   /** A live turn freezes switch/create (frozen `!runtime.isRunning`). */
   running: boolean;
   readOnly?: boolean;
+  /** P2-32: false while the owning chat column is retained hidden. */
+  active?: boolean | undefined;
   /** Opens the thread worktree dialog. */
   onWorktree?: () => void;
 }): React.JSX.Element {
@@ -80,9 +82,11 @@ export function BranchMenu(props: {
   const [note, setNote] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const columnActive = props.active !== false;
+  const visibleOpen = open && columnActive;
   const { popRef: menuRef, position: menuPos } = useAnchoredPopover<HTMLDivElement>({
-    open,
-    targetKey: open ? `${props.threadId}:${props.directory ?? ""}` : null,
+    open: visibleOpen,
+    targetKey: visibleOpen ? `${props.threadId}:${props.directory ?? ""}` : null,
     anchorRef: buttonRef,
     estimatedSize: { width: 240, height: 320 },
     preferredSide: "bottom",
@@ -95,7 +99,11 @@ export function BranchMenu(props: {
   threadRef.current = props.threadId;
 
   useEffect(() => {
-    if (!open) return;
+    if (props.active === false) setOpen(false);
+  }, [props.active]);
+
+  useEffect(() => {
+    if (!visibleOpen) return;
     const down = (e: MouseEvent): void => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -108,7 +116,7 @@ export function BranchMenu(props: {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("keydown", key);
     };
-  }, [open]);
+  }, [visibleOpen]);
 
   // Branch rows are fetched on mount (the button wears the current name)
   // and again on each open — like the frozen live git refresh.
@@ -234,7 +242,7 @@ export function BranchMenu(props: {
         title={t("Branch")}
         aria-label={t("Branch")}
         data-worktree={props.worktree ? "true" : undefined}
-        disabled={props.readOnly === true}
+        disabled={props.readOnly === true || props.active === false}
         onClick={() => {
           setNote(null);
           setNaming("none");
@@ -244,7 +252,7 @@ export function BranchMenu(props: {
       >
         {props.worktree ? "◫" : "⎇"} {label} ▾
       </button>
-      {open && (
+      {visibleOpen && (
         <div
           ref={menuRef}
           className="openin-menu branch-menu-pop"

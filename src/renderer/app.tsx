@@ -1,12 +1,18 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shell: hydrates the snapshot, subscribes to the event channel, applies
 // theme + language, and delegates link clicks to the http/https gate.
 
-import { useEffect, useReducer, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import { api, clientStore, tryCall } from "./client";
-import { setModalCovered } from "./appActivity";
-import type { RemoteMcpApprovalRequest, RemoteMcpStatus, Snapshot } from "../shared/types";
+import { setModalCovered, subscribeMemoryPressure } from "./appActivity";
+import {
+  EMPTY_CHAT_COLUMN_ORDER,
+  memoryPressureChatColumnOrder,
+  nextChatColumnOrder,
+  retainedChatColumns,
+} from "./chatColumns";
+import type { ChatThread, RemoteMcpApprovalRequest, RemoteMcpStatus, Snapshot } from "../shared/types";
 import {
   SHORTCUT_COMMANDS,
   chordFromEvent,
@@ -171,18 +177,25 @@ export function App(): React.JSX.Element {
   const [fatal, setFatal] = useState<string | null>(null);
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | null>(null);
   const settingsOpen = settingsPage !== null;
-  const openSettings = (page: SettingsPageId = "appearance") => setSettingsPage(page);
+  const openSettings = useCallback(
+    (page: SettingsPageId = "appearance") => setSettingsPage(page),
+    [],
+  );
   /** One dock slot shared by the terminal and Git panels — hiding the
    *  terminal never stops its sessions (they live in the registry pool). */
   const [placement, place] = useReducer(placementReducer, INITIAL_PLACEMENT);
   const dock = placement.dock;
-  const toggleDock = (name: "terminal" | "git") =>
-    place({ type: name === "terminal" ? "toggleTerminal" : "toggleGit" });
+  const toggleDock = useCallback(
+    (name: "terminal" | "git") =>
+      place({ type: name === "terminal" ? "toggleTerminal" : "toggleGit" }),
+    [],
+  );
   const [changesToggleSeq, setChangesToggleSeq] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   /** F27: sidebar visibility is a window-level toggle (frozen
    *  toggleSidebar, ⌘B) — collapsing never touches thread state. */
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const toggleSidebar = useCallback(() => setSidebarCollapsed((v) => !v), []);
   /** A81: the sidebar's edge drag (frozen SidebarLayout) — live width
    *  while held, settled/persisted only on release; <110 collapses. */
   const [edgeDrag, setEdgeDrag] = useState<number | null>(null);
@@ -205,6 +218,11 @@ export function App(): React.JSX.Element {
     side: "left" | "right";
     px: number;
   } | null>(null);
+  /** P2-32: most-recently selected thread ids whose columns stay mounted
+   *  behind the active one. Retention is what lets a running chat resume its
+   *  scroll/window/incremental Markdown state instead of rebuilding on
+   *  switch-back; only the active column counts as shown. */
+  const [chatColumnOrder, setChatColumnOrder] = useState(EMPTY_CHAT_COLUMN_ORDER);
   const { snapshot, lastError, weatherFlashes } = useSyncExternalStore(
     (fn) => store.subscribe(fn),
     () => store.view,
@@ -214,6 +232,30 @@ export function App(): React.JSX.Element {
     setModalCovered(settingsOpen || paletteOpen);
     return () => setModalCovered(false);
   }, [settingsOpen, paletteOpen]);
+
+  useEffect(() => {
+    const id = snapshot?.selectedThreadId;
+    if (!id) return;
+    setChatColumnOrder((order) => nextChatColumnOrder(order, id));
+  }, [snapshot?.selectedThreadId]);
+
+  // A link menu is transient chrome for the column it was opened from.
+  // Changing chats hides the previous column, so the menu must not keep
+  // its document-level dismissal listeners alive behind the new column.
+  useEffect(() => {
+    setLinkPop(null);
+  }, [snapshot?.selectedThreadId]);
+
+  // Frozen ThreadColumns memory pressure: critical pressure drops every
+  // hidden column; ordinary pressure keeps only two hidden columns. Markdown
+  // coordinators are separately bounded and pressure-aware.
+  useEffect(
+    () =>
+      subscribeMemoryPressure((critical) => {
+        setChatColumnOrder((order) => memoryPressureChatColumnOrder(order, critical));
+      }),
+    [],
+  );
 
   useEffect(() => {
     // Subscribe FIRST (events buffer), then fetch the snapshot: its rev
@@ -561,15 +603,20 @@ export function App(): React.JSX.Element {
   }
 
   const selected = snapshot.threads.find((t) => t.id === snapshot.selectedThreadId) ?? null;
-  const selectedDirectory = selected
-    ? selected.projectId
+  const directoryFor = (thread: ChatThread): string | null =>
+    thread.projectId
       ? (snapshot.projects.find(
-          (p) => p.id === selected.projectId && p.directoryStatus === "available",
+          (p) => p.id === thread.projectId && p.directoryStatus === "available",
         )?.directory ?? null)
-      : snapshot.threadDirectories && Object.prototype.hasOwnProperty.call(snapshot.threadDirectories, selected.id)
-        ? (snapshot.threadDirectories[selected.id] ?? null)
-        : null
-    : null;
+      : snapshot.threadDirectories && Object.prototype.hasOwnProperty.call(snapshot.threadDirectories, thread.id)
+        ? (snapshot.threadDirectories[thread.id] ?? null)
+        : null;
+  const selectedDirectory = selected ? directoryFor(selected) : null;
+  const columnThreads = retainedChatColumns(
+    snapshot.threads,
+    selected?.id ?? null,
+    chatColumnOrder,
+  );
   // F25: the selected chat's helper, while its panel is open (frozen
   // SubagentPanel — closed helpers drop to the sidebar instead).
   const helper = selected
@@ -659,37 +706,71 @@ export function App(): React.JSX.Element {
                   : undefined
             }
           >
-          <ChatView
-            thread={selected}
-            threads={snapshot.threads}
-            project={
-              selected?.projectId
-                ? (snapshot.projects.find((p) => p.id === selected.projectId) ?? null)
-                : null
-            }
-            directory={selectedDirectory}
-            providerLabel={snapshot.info.providerLabel}
-            mode={snapshot.info.mode}
-            {...(snapshot.info.codex ? { codex: snapshot.info.codex } : {})}
-            info={snapshot.info}
-            settingsOpen={settingsOpen}
-            readOnly={!!snapshot.readOnly}
-            projects={snapshot.projects}
-            dock={dock}
-            onToggleDock={toggleDock}
-            placement={placement}
-            onPlacement={place}
-            changesToggleSeq={changesToggleSeq}
-            sidebarCollapsed={sidebarLive === 0}
-            onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
-            {...(selected && store.limitResumes[selected.id]
-              ? { limitResumeAt: store.limitResumes[selected.id] }
-              : {})}
-            settings={snapshot.settings}
-            topControlsExpanded={topControlsExpanded}
-            onSetTopControlsExpanded={setTopControlsExpanded}
-            onOpenSettings={(page) => openSettings(page)}
-          />
+          {columnThreads.map((chatThread) => {
+            const active = chatThread.id === selected?.id;
+            return (
+              <ChatView
+                key={chatThread.id}
+                thread={chatThread}
+                active={active}
+                streamRenderSeq={store.threadRenderSeq(chatThread.id)}
+                threads={snapshot.threads}
+                project={
+                  chatThread.projectId
+                    ? (snapshot.projects.find((p) => p.id === chatThread.projectId) ?? null)
+                    : null
+                }
+                directory={directoryFor(chatThread)}
+                providerLabel={snapshot.info.providerLabel}
+                mode={snapshot.info.mode}
+                {...(snapshot.info.codex ? { codex: snapshot.info.codex } : {})}
+                info={snapshot.info}
+                settingsOpen={settingsOpen}
+                readOnly={!!snapshot.readOnly}
+                projects={snapshot.projects}
+                dock={dock}
+                onToggleDock={toggleDock}
+                placement={placement}
+                onPlacement={place}
+                changesToggleSeq={changesToggleSeq}
+                sidebarCollapsed={sidebarLive === 0}
+                onToggleSidebar={toggleSidebar}
+                {...(store.limitResumes[chatThread.id]
+                  ? { limitResumeAt: store.limitResumes[chatThread.id] }
+                  : {})}
+                settings={snapshot.settings}
+                topControlsExpanded={topControlsExpanded}
+                onSetTopControlsExpanded={setTopControlsExpanded}
+                onOpenSettings={openSettings}
+              />
+            );
+          })}
+          {!selected && (
+            <ChatView
+              thread={null}
+              threads={snapshot.threads}
+              project={null}
+              directory={selectedDirectory}
+              providerLabel={snapshot.info.providerLabel}
+              mode={snapshot.info.mode}
+              {...(snapshot.info.codex ? { codex: snapshot.info.codex } : {})}
+              info={snapshot.info}
+              settingsOpen={settingsOpen}
+              readOnly={!!snapshot.readOnly}
+              projects={snapshot.projects}
+              dock={dock}
+              onToggleDock={toggleDock}
+              placement={placement}
+              onPlacement={place}
+              changesToggleSeq={changesToggleSeq}
+              sidebarCollapsed={sidebarLive === 0}
+              onToggleSidebar={toggleSidebar}
+              settings={snapshot.settings}
+              topControlsExpanded={topControlsExpanded}
+              onSetTopControlsExpanded={setTopControlsExpanded}
+              onOpenSettings={openSettings}
+            />
+          )}
           </div>
           {helper && (
             <HelperPanel

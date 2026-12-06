@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Explicit IPC contract: the only channels the preload bridge may expose and
 // the only payload shapes main will accept. There is intentionally no channel
@@ -871,6 +871,11 @@ type AppEventPayload =
       delta?: string;
       /** Whole-content replacement (Codex deduplicated composition). */
       content?: string;
+      /** P2-32: main already coalesced this chunk and reports the cadence
+       *  it used. The renderer never adds a second deferral at the same or a
+       *  longer cadence; it may still slow a panel-paced event whose timeline
+       *  is not actually shown. */
+      paceMs?: number;
     }
   | {
       type: "turn-status";

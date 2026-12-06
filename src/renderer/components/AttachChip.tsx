@@ -41,10 +41,17 @@ export function AttachChip(props: {
    *  the thumbnail keeps its tap target (frozen message thumbs preview
    *  too). */
   ro?: boolean;
+  /** P2-32: false while the owning chat column is retained hidden. */
+  active?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
+  const columnActive = props.active !== false;
+
+  useEffect(() => {
+    if (!columnActive) setPreview(null);
+  }, [columnActive]);
 
   useEffect(() => {
     let live = true;
@@ -72,6 +79,7 @@ export function AttachChip(props: {
           type="button"
           className="attach-thumb-btn"
           aria-label={t("Preview attachment")}
+          disabled={!columnActive}
           onClick={openPreview}
         >
           <img className="attach-thumb" src={dataUrl} alt="" />
@@ -91,7 +99,7 @@ export function AttachChip(props: {
           ×
         </button>
       )}
-      {preview !== null && (
+      {columnActive && preview !== null && (
         <AttachPreview
           threadId={props.threadId}
           id={props.id}

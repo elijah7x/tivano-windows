@@ -250,17 +250,22 @@ export function WorkingIndicator({
   turn,
   showsCard,
   showReasoning,
+  columnActive = true,
 }: {
   thread: ChatThread;
   turn: Turn;
   showsCard: boolean;
   showReasoning: boolean;
+  /** P2-32: false in a retained hidden column. `visibility:hidden` still
+   *  intersects in Chromium, so visibility alone must not keep the one-
+   *  second elapsed/timer leaves running off screen. */
+  columnActive?: boolean;
 }): React.JSX.Element {
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const appPaused = useAppPaused();
   const inView = useInView(rootRef);
-  const paused = appPaused || !inView;
+  const paused = appPaused || !inView || !columnActive;
   const [expanded, setExpanded] = useState(false);
   const [stepLimit, setStepLimit] = useState(60);
   const turnMessages = useMemo(
