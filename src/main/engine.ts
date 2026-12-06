@@ -1443,6 +1443,10 @@ export class Engine {
       /** P2-42: Quick chat's own pick — a preset id, or null for a
        *  plain model (no preset); undefined follows the saved default. */
       presetPairId?: string | null;
+      /** P2-43: Quick chat's explicit plain model. It is seeded before
+       *  the first thread event, ahead of every automatic preset or
+       *  Last-selection pair default. */
+      quickModelId?: string;
     },
   ): ChatThread {
     this.assertMutable();
@@ -1459,16 +1463,28 @@ export class Engine {
       ),
     };
     const useNewChatDefault = opts?.newChatDefault === true && !opts.externalHydra;
+    const quickModelId = opts?.quickModelId;
+    if (
+      quickModelId !== undefined &&
+      (quickModelId.length === 0 || quickModelId.length > 200)
+    )
+      throw new EngineError("invalid model id");
+    // An explicit Quick-chat choice is not a hint to be corrected after
+    // creation: it suppresses every automatic pair source before the
+    // thread is stored or emitted. A plain model wins over both the
+    // saved new-chat preset and Last selection, just as the frozen
+    // overridingModel wins over the project's pair.
+    const explicitQuickChoice = quickModelId !== undefined || opts?.presetPairId !== undefined;
+    const requestedPresetId =
+      quickModelId !== undefined
+        ? undefined
+        : opts?.presetPairId === undefined
+          ? settings.newThreadDefaultPairId
+          : (opts.presetPairId ?? undefined);
     const preset = useNewChatDefault
-      ? resolveNewChatPreset(
-          opts.presetPairId === undefined
-            ? settings.newThreadDefaultPairId
-            : (opts.presetPairId ?? undefined),
-          settings.hydraPairs ?? [],
-          newChatCtx,
-        )
+      ? resolveNewChatPreset(requestedPresetId, settings.hydraPairs ?? [], newChatCtx)
       : undefined;
-    const lastSelectionPair = useNewChatDefault
+    const lastSelectionPair = useNewChatDefault && !explicitQuickChoice
       ? resolveNewChatPreset(settings.lastHydraPairId, settings.hydraPairs ?? [], newChatCtx)
       : undefined;
     const thread: ChatThread = {
@@ -1502,6 +1518,7 @@ export class Engine {
           : {}
         : settings.lastHydraPairId &&
             settings.subagentModeDefault !== "same" &&
+            !explicitQuickChoice &&
             (!useNewChatDefault || lastSelectionPair !== undefined)
           ? { hydraPairId: settings.lastHydraPairId }
           : {}),
@@ -1521,6 +1538,13 @@ export class Engine {
       if (preset.orchestratorModel) thread.codexModel = preset.orchestratorModel;
       if (preset.orchestratorEffort) thread.codexEffort = preset.orchestratorEffort;
     }
+    if (quickModelId !== undefined) {
+      delete thread.hydraPairId;
+      delete thread.codexEffort;
+      thread.codexModel = quickModelId;
+    }
+    if (!thread.hydraPairId && thread.subagentMode === "preset")
+      delete thread.subagentMode;
     this.store.update((d) => {
       d.threads.push(thread);
       d.ui.selectedThreadId = thread.id;

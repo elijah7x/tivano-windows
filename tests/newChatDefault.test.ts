@@ -29,6 +29,7 @@ import { MockProvider } from "../src/main/mockProvider";
 import { Store } from "../src/main/store";
 import { newHydraPair } from "../src/shared/hydra";
 import { requestValidators } from "../src/shared/ipc";
+import type { AppEvent } from "../src/shared/ipc";
 import {
   newChatPresetChoices,
   newChatPresetStatus,
@@ -239,6 +240,9 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
       requestValidators["quick:send"]({ text: "hi", openApp: false, model: null, pairId: "p-1" }),
     ).not.toThrow();
     expect(() =>
+      requestValidators["quick:expand"]({ text: "hi", model: "gpt-plain", pairId: null }),
+    ).not.toThrow();
+    expect(() =>
       requestValidators["settings:set"]({ newThreadDefaultPairId: null }),
     ).not.toThrow();
   });
@@ -304,6 +308,73 @@ describe("P2-42 quick:send and Codex availability", () => {
       expect(engine.snapshot().settings.lastHydraPairId).toBe(pair.id);
       expect(engine.snapshot().settings.lastNewChatPairId).toBe(pair.id);
     } finally {
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
+  it("seeds the picked model in the first thread event and expands into that new chat", async () => {
+    const { engine, store } = make();
+    const pair = preset();
+    engine.setSettings({
+      hydraEnabled: true,
+      hydraPairs: [pair],
+      newThreadDefaultPairId: pair.id,
+      lastHydraPairId: pair.id,
+      lastNewChatPairId: pair.id,
+    });
+    const events: AppEvent[] = [];
+    const order: string[] = [];
+    const offEvents = engine.onEvent((e) => {
+      events.push(e);
+      if (e.type === "thread-added") order.push(`added:${e.thread.codexModel ?? "none"}`);
+    });
+    let expanded = "";
+    const unreg = registerIpc({
+      engine,
+      allowedUrl: "file:///app/index.html",
+      broadcast: () => {},
+      quick: {
+        show: () => {},
+        hide: () => {},
+        expand: (text) => {
+          expanded = text;
+          order.push("expand");
+        },
+        isVisible: () => true,
+      },
+      focusWindow: () => {},
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: "file:///app/index.html" },
+    };
+    try {
+      await ipcHandlers.get("quick:send")!(event, {
+        text: "synthetic explicit send",
+        openApp: false,
+        model: "gpt-first-event",
+        pairId: null,
+      });
+      const sent = events.find((e): e is Extract<AppEvent, { type: "thread-added" }> => e.type === "thread-added");
+      expect(sent?.thread.codexModel).toBe("gpt-first-event");
+      expect(sent?.thread.hydraPairId).toBeUndefined();
+      expect(sent?.thread.subagentMode).not.toBe("preset");
+
+      await ipcHandlers.get("quick:expand")!(event, {
+        text: "synthetic expand draft",
+        model: "gpt-expanded",
+        pairId: null,
+      });
+      expect(expanded).toBe("synthetic expand draft");
+      const expandedThread = engine.snapshot().threads.find((t) => t.codexModel === "gpt-expanded");
+      expect(expandedThread).toBeDefined();
+      expect(expandedThread?.hydraPairId).toBeUndefined();
+      expect(order).toContain("added:gpt-expanded");
+      expect(order.indexOf("added:gpt-expanded")).toBeLessThan(order.indexOf("expand"));
+    } finally {
+      offEvents();
       unreg();
       engine.shutdown();
       store.close();
