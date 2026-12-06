@@ -50,6 +50,11 @@ import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
 import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
 import { watchSelectionResidue } from "../selectionRepaint";
+import {
+  clearSelectionTouchingStreaming,
+  ownedMessageSelectionText,
+  watchTextCursorHygiene,
+} from "../textSelection";
 import { auditAndHealTimeline } from "../replyPaintHeal";
 import { MessagePopover } from "./MessagePopover";
 import { NewThreadPrompt } from "./NewThreadPrompt";
@@ -656,6 +661,14 @@ export function ChatView(props: {
     () => (thread ? groupMessages(thread.messages) : []),
     [thread?.messages, thread],
   );
+  const streamingMessageKey = useMemo(
+    () =>
+      (thread?.messages ?? [])
+        .filter((m) => m.status === "streaming")
+        .map((m) => m.id)
+        .join("\u0000"),
+    [thread?.messages],
+  );
   const {
     shown: windowedItems,
     hidden: windowedHidden,
@@ -870,6 +883,26 @@ export function ChatView(props: {
     // watcher must rebind when it mounts again (archived/deleted thread,
     // first launch with no selection).
   }, [thread != null]);
+
+  // P2-45: pointer hygiene is hit-tested rather than inherited — hand on
+  // links, I-beam only over settled selectable glyphs, arrow in gaps,
+  // whitespace and UI chrome. The watcher also recomputes after streaming
+  // mutations, scrolls and popover openings so cursor state cannot stick.
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    return watchTextCursorHygiene(el);
+  }, [thread != null]);
+
+  // Streaming rows are non-selectable. If a status change or a rerender
+  // leaves an endpoint inside one, drop that stale endpoint state instead
+  // of letting a ghost selection survive inside text the reader cannot own.
+  useLayoutEffect(() => {
+    if (!streamingMessageKey) return;
+    const el = timelineRef.current;
+    if (!el) return;
+    clearSelectionTouchingStreaming(el, window.getSelection());
+  }, [streamingMessageKey]);
 
   const endTimelineInteraction = useCallback(() => {
     if (!timelineInteractRef.current) return;
@@ -1923,7 +1956,7 @@ export function ChatView(props: {
                     </span>
                   )}
                 </summary>
-                <div className="plan-body">
+                <div className="msg-body plan-body">
                   {mdFor(m, m.content, mdLabels, veilFor(m))}
                 </div>
               </details>
@@ -1981,10 +2014,12 @@ export function ChatView(props: {
             e.preventDefault();
             const article = el.closest("article.msg");
             const sel = window.getSelection();
-            const selection =
-              sel && !sel.isCollapsed && article && article.contains(sel.anchorNode)
-                ? sel.toString()
-                : null;
+            // A drag may validly span several replies in the document. It
+            // is still not THIS reply's owned selection: quoting or Copy
+            // must never borrow neighbouring words, so cross-reply drags
+            // fall back to the whole message exactly like frozen
+            // SelectionCopy's owner check.
+            const selection = sel ? ownedMessageSelectionText(sel, article) : null;
             const canBranch =
               m.turnId !== undefined &&
               props.readOnly !== true &&
@@ -2023,9 +2058,8 @@ export function ChatView(props: {
               className={`msg ${m.role} ${m.status}`}
               onContextMenu={openMsgMenu}
             >
-              {(m.role === "assistant" || m.role === "user") && (
-                <MsgCopyButton text={m.content} />
-              )}
+              {(m.role === "assistant" || m.role === "user") &&
+                m.status !== "streaming" && <MsgCopyButton text={m.content} />}
               {m.role === "assistant" ? (
                 <div
                   key={healEpoch > 0 ? `body-h${healEpoch}` : "body"}

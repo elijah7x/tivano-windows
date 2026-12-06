@@ -12,12 +12,13 @@
 // at a time — helpers are per-parent and only the selected parent's
 // shows, so the frozen stack depth is honestly 1.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatThread, Message, Settings } from "../../shared/types";
 import { useT } from "../locale";
 import { renderMarkdown } from "../markdown";
 import { tryCall } from "../client";
 import { watchSelectionResidue } from "../selectionRepaint";
+import { clearSelectionTouchingStreaming, watchTextCursorHygiene } from "../textSelection";
 import { translateNotice } from "../i18n";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
@@ -144,6 +145,26 @@ export function HelperPanel(props: {
     if (!el) return;
     return watchSelectionResidue(el);
   }, []);
+
+  // P2-45: the floating helper has a second live reply timeline, so it uses
+  // the same hit-tested cursor hygiene as the main chat rather than leaving
+  // Chromium's inherited auto cursor over its prose and gaps.
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    return watchTextCursorHygiene(el);
+  }, []);
+
+  const streamingMessageKey = thread.messages
+    .filter((m) => m.status === "streaming")
+    .map((m) => `${m.id}:${m.status}`)
+    .join("\0");
+  useLayoutEffect(() => {
+    if (!streamingMessageKey) return;
+    const el = timelineRef.current;
+    if (!el) return;
+    clearSelectionTouchingStreaming(el, window.getSelection());
+  }, [streamingMessageKey]);
 
   const fitted = helperPanelSizeForPane(pane.w, pane.h, props.size);
   const safeTop = props.overlay === true ? (props.chromeTop ?? 0) + INSET : INSET;
@@ -306,16 +327,18 @@ export function HelperPanel(props: {
       );
     }
     return (
-      <div key={m.id} className={`msg ${m.role} ${m.status}`}>
-        {m.role === "assistant" ? (
-          <div className="md">
-            {renderMarkdown(m.content, { copy: t("Copy"), copied: t("Copied") }, m.status === "streaming")}
-          </div>
-        ) : (
-          m.content
-        )}
+      <article key={m.id} className={`msg ${m.role} ${m.status}`}>
+        <div className="msg-body">
+          {m.role === "assistant" ? (
+            <div className="md">
+              {renderMarkdown(m.content, { copy: t("Copy"), copied: t("Copied") }, m.status === "streaming")}
+            </div>
+          ) : (
+            m.content
+          )}
+        </div>
         {m.status === "streaming" && <span className="dots" aria-hidden="true" />}
-      </div>
+      </article>
     );
   };
 
