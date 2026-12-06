@@ -33,9 +33,19 @@ type SummaryState =
   | { kind: "error"; message: string }
   | { kind: "ready"; summary: Summary | null };
 
+export function changesToggleTransition(
+  lastSeq: number,
+  nextSeq: number,
+  active: boolean,
+): { lastSeq: number; toggle: boolean } {
+  if (nextSeq === lastSeq) return { lastSeq, toggle: false };
+  return { lastSeq: nextSeq, toggle: active };
+}
+
 export function ThreadChangesTab(props: {
   threadId: string;
   toggleSeq?: number | undefined;
+  active?: boolean | undefined;
   embedded?: boolean | undefined;
   /** P1-42: checkpoint capture is intentionally absent for worktree chats. */
   unavailable?: boolean | undefined;
@@ -48,6 +58,7 @@ export function ThreadChangesTab(props: {
   const rootRef = useRef<HTMLDivElement>(null);
   const lastToggleSeq = useRef(props.toggleSeq ?? 0);
   const { threadId } = props;
+  const active = props.active !== false;
   const unavailable = props.unavailable === true;
 
   useEffect(() => {
@@ -74,16 +85,14 @@ export function ThreadChangesTab(props: {
   }, [threadId, unavailable]);
 
   useEffect(() => {
-    const seq = props.toggleSeq ?? 0;
-    if (seq !== lastToggleSeq.current) {
-      lastToggleSeq.current = seq;
-      setOpen((o) => !o);
-    }
-  }, [props.toggleSeq]);
+    const transition = changesToggleTransition(lastToggleSeq.current, props.toggleSeq ?? 0, active);
+    lastToggleSeq.current = transition.lastSeq;
+    if (transition.toggle) setOpen((o) => !o);
+  }, [props.toggleSeq, active]);
 
   // Outside-click and Escape close the popover, same as the other chat popovers.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !active) return;
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
@@ -96,7 +105,7 @@ export function ThreadChangesTab(props: {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, active]);
 
   const summary = summaryState.kind === "ready" ? summaryState.summary : null;
   const hasFiles = !!summary && summary.files.length > 0;

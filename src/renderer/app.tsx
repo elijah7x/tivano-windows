@@ -721,7 +721,7 @@ export function App(): React.JSX.Element {
                 onToggleDock={toggleDock}
                 placement={placement}
                 onPlacement={place}
-                changesToggleSeq={active ? changesToggleSeq : 0}
+                changesToggleSeq={changesToggleSeq}
                 sidebarCollapsed={sidebarLive === 0}
                 onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
                 {...(store.limitResumes[chatThread.id]

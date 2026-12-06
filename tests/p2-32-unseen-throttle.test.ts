@@ -34,6 +34,7 @@ import {
   settledMarkdownPropsEqual,
   StreamingMarkdownCoordinator,
 } from "../src/renderer/markdown";
+import { changesToggleTransition } from "../src/renderer/components/ThreadChangesTab";
 // @ts-expect-error plain .mjs module — tested source of truth for e2e chat selector scoping.
 import { visibleChatSelector, wrapChatPage } from "../scripts/chatColumnScope.mjs";
 import type { ChatThread, Snapshot } from "../src/shared/types";
@@ -534,6 +535,28 @@ describe("P2-32 retained chat columns", () => {
 
     expect(memoryPressureChatColumnOrder(["a", "b", "c", "d"], false)).toEqual(["a", "b", "c"]);
     expect(memoryPressureChatColumnOrder(["a", "b", "c", "d"], true)).toEqual(["a"]);
+  });
+
+  it("swallows changes-toggle transitions consumed by a hidden retained column without replaying them on reactivation", () => {
+    expect(changesToggleTransition(1, 2, true)).toEqual({ lastSeq: 2, toggle: true });
+
+    const hiddenConsumption = changesToggleTransition(1, 2, false);
+    expect(hiddenConsumption).toEqual({ lastSeq: 2, toggle: false });
+    expect(changesToggleTransition(hiddenConsumption.lastSeq, 2, true)).toEqual({
+      lastSeq: 2,
+      toggle: false,
+    });
+    expect(changesToggleTransition(hiddenConsumption.lastSeq, 3, true)).toEqual({
+      lastSeq: 3,
+      toggle: true,
+    });
+
+    const appSource = readFileSync(join(root, "src/renderer/app.tsx"), "utf8");
+    expect(appSource).toContain("changesToggleSeq={changesToggleSeq}");
+    expect(appSource).not.toContain("changesToggleSeq={active ? changesToggleSeq : 0}");
+    expect(readFileSync(join(root, "src/renderer/components/ChatView.tsx"), "utf8")).toContain(
+      "toggleSeq={props.changesToggleSeq} active={columnActive}",
+    );
   });
 });
 

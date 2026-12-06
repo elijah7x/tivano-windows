@@ -1626,7 +1626,7 @@ export function ChatView(props: {
               </button>
             </div>
           )}
-          <ThreadChangesTab threadId={thread.id} toggleSeq={props.changesToggleSeq} />
+          <ThreadChangesTab threadId={thread.id} toggleSeq={props.changesToggleSeq} active={columnActive} />
           <div className="openin more-controls" ref={moreRef}>
             <button
               ref={moreBtnRef}
