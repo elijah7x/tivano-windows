@@ -497,6 +497,9 @@ export function App(): React.JSX.Element {
       const btn = el.closest("button[data-md-copy]");
       if (btn) {
         e.preventDefault();
+        // P2-45: streaming prose is not copyable yet. The button is hidden
+        // as well; this guard keeps programmatic/keyboard activation honest.
+        if (btn.closest("article.msg.streaming")) return;
         const code = btn.closest(".md-preblock")?.querySelector("code")?.textContent ?? "";
         void navigator.clipboard.writeText(code);
         const copied = btn.getAttribute("data-label-copied") ?? "Copied";
