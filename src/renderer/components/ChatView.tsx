@@ -1090,7 +1090,13 @@ function ChatViewImpl(props: {
   // incremental parse state instead of rebuilding the whole timeline.
   const mdMap = useMemo(() => (threadId ? mdCoordMapFor(threadId) : null), [threadId]);
   const [, mdBump] = useReducer((x: number) => x + 1, 0);
-  const mdCoordFor = (id: string) => mdCoordEntry(mdMap ?? EMPTY_MD_MAP, id, () => mdBump());
+  const mdCoordFor = (id: string) =>
+    mdCoordEntry(mdMap ?? EMPTY_MD_MAP, id, () => {
+      // A deferred parse landing is a publication too: hidden retained columns
+      // pick the landed nodes up on the stream's normal render sequence rather
+      // than rerendering at parse latency outside the off-screen cadence.
+      if (columnActive) mdBump();
+    });
   // A mounted column pins its per-thread map even when retained hidden. LRU
   // eviction may uncache cold entries, but it must never dispose or orphan a
   // map this component can still render with.

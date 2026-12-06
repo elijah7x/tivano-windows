@@ -52,7 +52,13 @@ const capture = () => {
 exports.useEffect = (fn, deps) => capture().push({ fn, deps });
 exports.useLayoutEffect = exports.useEffect;
 exports.useState = (initial) => [typeof initial === "function" ? initial() : initial, () => {}];
-exports.useReducer = (_reducer, initial) => [initial, () => {}];
+exports.useReducer = (reducer, initial) => {
+  if (!globalThis.__p32Reducers) globalThis.__p32Reducers = [];
+  const record = { reducer, initial, calls: 0, dispatch: null };
+  record.dispatch = () => { record.calls += 1; };
+  globalThis.__p32Reducers.push(record);
+  return [initial, record.dispatch];
+};
 exports.useRef = (initial) => ({ current: initial });
 exports.useMemo = (fn) => fn();
 exports.useCallback = (fn) => fn;
@@ -132,6 +138,12 @@ type HarnessExports = {
     firstPresent: boolean;
     sameMap: boolean;
     sameCoordinator: boolean;
+  };
+  probeHiddenMarkdownLandedGate(threadId?: string): {
+    hiddenCallbackPresent: boolean;
+    hiddenDispatchCalls: number;
+    activeCallbackPresent: boolean;
+    activeDispatchCalls: number;
   };
   probeChatMemoryPressure(threadId?: string): {
     effectFound: boolean;
@@ -462,6 +474,14 @@ describe("P2-32 ClientStore unseen-stream pacing", () => {
 });
 
 describe("P2-32 streaming markdown coordinator cache", () => {
+  it("gates deferred parse landing repaints to the active column", () => {
+    const probe = harness.probeHiddenMarkdownLandedGate();
+    expect(probe.hiddenCallbackPresent).toBe(true);
+    expect(probe.activeCallbackPresent).toBe(true);
+    expect(probe.hiddenDispatchCalls).toBe(0);
+    expect(probe.activeDispatchCalls).toBe(1);
+  });
+
   it("reuses a thread's coordinator across remounts and replaces disposed state after memory pressure", () => {
     clearMdCoordCache();
     const firstMap = mdCoordMapFor("t-a");

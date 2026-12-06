@@ -29,8 +29,16 @@ type CapturedEffect = {
   deps?: unknown;
 };
 
+type ReducerRecord = {
+  reducer: unknown;
+  initial: unknown;
+  calls: number;
+  dispatch: () => void;
+};
+
 type CaptureState = {
   __p32Effects?: CapturedEffect[];
+  __p32Reducers?: ReducerRecord[];
 };
 
 function capturedEffects(): CapturedEffect[] {
@@ -41,6 +49,8 @@ function capturedEffects(): CapturedEffect[] {
 
 function reset(): void {
   capturedEffects().length = 0;
+  const g = globalThis as CaptureState;
+  if (g.__p32Reducers) g.__p32Reducers.length = 0;
 }
 
 function runShownEffects(): () => void {
@@ -385,6 +395,45 @@ export function probeChatCoordinatorReuse(threadId = "t-main"): {
     firstPresent: first !== undefined,
     sameMap: firstMap === secondMap,
     sameCoordinator: first !== undefined && first === second,
+  };
+}
+
+/** Drive the exact post-parse callback stored in the production coordinator.
+ *  A large first tail takes the deferred-parse path; hidden retained columns
+ *  must leave that landing unpublished until the stream's normal publication
+ *  cadence, while the active column still repaints immediately. */
+export function probeHiddenMarkdownLandedGate(threadId = "t-md-gate"): {
+  hiddenCallbackPresent: boolean;
+  hiddenDispatchCalls: number;
+  activeCallbackPresent: boolean;
+  activeDispatchCalls: number;
+} {
+  const content = `stable\n\n${"tail ".repeat(1100)}`;
+  const run = (active: boolean): { callbackPresent: boolean; dispatchCalls: number } => {
+    reset();
+    clearMdCoordCache();
+    const id = `${threadId}-${active ? "active" : "hidden"}`;
+    const th = streamingThread(id, content);
+    ChatView({ ...chatProps(th), active });
+    const coord = mdCoordMapFor(id).get("m1") as
+      | ({ onLanded?: () => void } & object)
+      | undefined;
+    const mdBump = ((globalThis as CaptureState).__p32Reducers ?? []).find(
+      (record) => record.initial === 0,
+    );
+    coord?.onLanded?.();
+    return {
+      callbackPresent: typeof coord?.onLanded === "function",
+      dispatchCalls: mdBump?.calls ?? -1,
+    };
+  };
+  const hidden = run(false);
+  const active = run(true);
+  return {
+    hiddenCallbackPresent: hidden.callbackPresent,
+    hiddenDispatchCalls: hidden.dispatchCalls,
+    activeCallbackPresent: active.callbackPresent,
+    activeDispatchCalls: active.dispatchCalls,
   };
 }
 
