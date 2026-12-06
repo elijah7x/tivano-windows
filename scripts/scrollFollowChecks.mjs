@@ -377,18 +377,32 @@ export async function runScrollFollowChecks({
     if (race?.cleanup) race.cleanup();
     return out;
   });
+  const raceReleased = await metrics();
+  const raceMidState = await snap(page);
+  const raceStillRunning = raceMidState.threads.find((x) => x.id === tid)?.turn?.status === "running";
+  // Regression for the stale previous-distance case: the coalesced release
+  // records bottom as its last scroll position, then unpinned streaming growth
+  // emits no scroll event. A single jump back to the end must still re-pin so
+  // later chunks keep snapping while this same stream is still running.
+  await tl.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.waitForTimeout(420);
+  const raceRepinned = await metrics();
+  await waitDone();
   mm = await metrics();
   verify(
-    "SF-02c coalesced upward input releases streaming follow",
+    "SF-02c coalesced upward input releases and re-pins streaming follow",
     !raceStart.error &&
       raceOutcome !== null &&
       raceOutcome.resolveError === null &&
       raceOutcome.mutations.length === 1 &&
       raceOutcome.scrolls.length === 1 &&
-      mm.dist > 50,
-    { start: raceStart, race: raceOutcome, after: mm },
+      raceReleased.dist > 50 &&
+      raceStillRunning &&
+      raceRepinned.h > raceReleased.h &&
+      raceRepinned.dist <= 2 &&
+      mm.dist <= 2,
+    { start: raceStart, race: raceOutcome, released: raceReleased, repinned: raceRepinned, after: mm },
   );
-  await waitDone();
 
   // SF-02d: scrollbar movement can reach Chromium without a wheel/pointer
   // input event on the timeline. Applying that upward movement directly while

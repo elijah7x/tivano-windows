@@ -15,6 +15,7 @@ import {
   timelineSlice,
   scrollFollowRelease,
   scrollFollowRepin,
+  scrollPreReaderDistanceFromBottom,
   scrollReaderDelta,
   scrollShrinkClampDelta,
   scrollUnexplainedUp,
@@ -218,6 +219,26 @@ describe("scroll-follow release contract", () => {
     expect(scrollFollowRepin(8.1, 20)).toBe(false);
     // Moving away from the end never re-pins.
     expect(scrollFollowRepin(8, 4)).toBe(false);
+  });
+
+  it("measures the pre-move bottom distance against the current document height", () => {
+    // Streaming growth while unpinned emits no scroll event, so a jump back
+    // to the end can be the first event since the reader was at dist 0. The
+    // 140px downward residual reconstructs the actual pre-move distance.
+    const repinPrevious = scrollPreReaderDistanceFromBottom(0, 140);
+    expect(repinPrevious).toBe(140);
+    expect(scrollFollowRepin(0, repinPrevious)).toBe(true);
+
+    // After a small upward release to dist 4, another 20px of streaming
+    // growth makes the pre-move distance 24 when scrolling back down 18px
+    // into the band at dist 6.
+    const bandPrevious = scrollPreReaderDistanceFromBottom(6, 18);
+    expect(bandPrevious).toBe(24);
+    expect(scrollFollowRepin(6, bandPrevious)).toBe(true);
+
+    // Distances cannot be negative even when a coalesced upward residual is
+    // evaluated after a snap has already returned the scrollport to the end.
+    expect(scrollPreReaderDistanceFromBottom(0, -50)).toBe(0);
   });
 
   it("preserves reader movement that arrives while a prepend is pending", () => {

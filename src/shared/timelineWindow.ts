@@ -184,6 +184,18 @@ export function isTimelineScrollKey(key: string): boolean {
     key === " ";
 }
 
+/** Distance from the end just before the reader residual in the current
+ * scroll event, measured against the current document height. Bottom growth
+ * while unpinned does not emit a DOM scroll event, so the previous event's
+ * distance can be stale; `distanceFromBottom + readerDelta` reconstructs the
+ * pre-move distance without depending on that stale record. */
+export function scrollPreReaderDistanceFromBottom(
+  distanceFromBottom: number,
+  readerDelta: number,
+): number {
+  return Math.max(0, distanceFromBottom + readerDelta);
+}
+
 /** Frozen 8px re-pin band: scrolling down into it re-arms follow. */
 export function scrollFollowRepin(
   distanceFromBottom: number,

@@ -82,6 +82,7 @@ import {
   timelinePagedBack,
   scrollFollowRelease,
   scrollFollowRepin,
+  scrollPreReaderDistanceFromBottom,
   scrollReaderDelta,
   scrollShrinkClampDelta,
   scrollUnexplainedUp,
@@ -641,7 +642,7 @@ export function ChatView(props: {
   const timelineProgrammaticWritesRef = useRef(0);
   const timelinePreProgrammaticDistRef = useRef(0);
   const timelineCollapseRef = useRef<{ top: number; height: number; clientHeight: number } | null>(null);
-  const timelineLastScrollRef = useRef<{ top: number; dist: number; height: number; at: number } | null>(null);
+  const timelineLastScrollRef = useRef<{ top: number; height: number } | null>(null);
   const timelineWindowModelRef = useRef<{ items: TimelineItem[]; startIndex: number }>({
     items: [],
     startIndex: 0,
@@ -1798,14 +1799,14 @@ export function ChatView(props: {
             programmatic: writeExplained,
             heightShrank,
           });
-          timelineLastScrollRef.current = { top: scrollTop, dist, height: scrollHeight, at: now };
+          timelineLastScrollRef.current = { top: scrollTop, height: scrollHeight };
           // A genuine wheel/touch/pointer/keyboard scroll wins even while a
           // programmatic snap is settling; a measured shrink clamp never does.
           if (scrollFollowRelease(dist, delta, user, unexplainedUp, preProgrammaticDist)) {
             timelineFollowingRef.current = false;
           }
-          const prevDist = prev ? prev.dist : Number.POSITIVE_INFINITY;
-          if (delta > 0.1 && scrollFollowRepin(dist, prevDist)) {
+          const preReaderDist = scrollPreReaderDistanceFromBottom(dist, delta);
+          if (delta > 0.1 && scrollFollowRepin(dist, preReaderDist)) {
             timelineFollowingRef.current = true;
           }
           // P1-26/P2-30: page one chunk inside the top screenful, never

@@ -467,13 +467,25 @@ export class MockProvider implements ProviderAdapter {
         });
       });
       // Post-approval chunks are queued only after resume(true); see below.
+      // A slow turn keeps them piecemeal so tests can exercise streaming
+      // after the hold; ordinary approval turns retain the one-step tail.
       const tail = chunks.slice(2);
-      driver.queue.push(() => {
-        // Reached only when resumed; emits the remaining chunks then done.
-        for (const delta of tail) cb.onChunk(++driver.seq, delta);
-        emitUsage();
-        cb.onDone();
-      });
+      if (wantsSlow) {
+        for (const delta of tail) {
+          driver.queue.push(() => cb.onChunk(++driver.seq, delta));
+        }
+        driver.queue.push(() => {
+          emitUsage();
+          cb.onDone();
+        });
+      } else {
+        driver.queue.push(() => {
+          // Reached only when resumed; emits the remaining chunks then done.
+          for (const delta of tail) cb.onChunk(++driver.seq, delta);
+          emitUsage();
+          cb.onDone();
+        });
+      }
     } else if (wantsQuestion) {
       driver.queue.push(() => {
         driver.paused = true;
