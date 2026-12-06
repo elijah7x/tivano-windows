@@ -16,7 +16,13 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChatThread, Message, Settings } from "../../shared/types";
 import { useT } from "../locale";
 import { SettledMarkdown, type MarkdownLabels } from "../markdown";
-import { mdCoordEntry, mdCoordMapFor, touchMdCoordThread } from "../markdownCoordinatorCache";
+import {
+  mdCoordEntry,
+  mdCoordMapFor,
+  releaseMdCoordThread,
+  retainMdCoordThread,
+  touchMdCoordThread,
+} from "../markdownCoordinatorCache";
 import { clientStore, tryCall } from "../client";
 import { watchSelectionResidue } from "../selectionRepaint";
 import { translateNotice } from "../i18n";
@@ -108,6 +114,10 @@ export function HelperPanel(props: {
   const mdMap = useMemo(() => mdCoordMapFor(thread.id), [thread.id]);
   const [, mdBump] = useReducer((x: number) => x + 1, 0);
   const mdCoordFor = (id: string) => mdCoordEntry(mdMap, id, () => mdBump());
+  useEffect(() => {
+    retainMdCoordThread(thread.id, mdMap);
+    return () => releaseMdCoordThread(thread.id, mdMap);
+  }, [thread.id, mdMap]);
   const mdLabels: MarkdownLabels = {
     copy: t("Copy"),
     copied: t("Copied"),

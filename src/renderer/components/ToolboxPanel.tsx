@@ -182,6 +182,10 @@ export function ToolboxPanel(props: {
   /** Changes whenever the timeline grows or a turn settles. */
   refreshKey: string;
   readOnly?: boolean;
+  /** P2-32: false while this chat column is retained hidden. The shared
+   *  placement state may still say the toolbox is open; only the active
+   *  column may render its popover, load artifacts, or listen for dismissal. */
+  active?: boolean | undefined;
   /** P1-42: live Git context for project-folder chats; worktree chats are honestly unavailable. */
   git?: { projectId: string; worktree: boolean; running: boolean } | undefined;
   placement: TerminalPlacement;
@@ -190,7 +194,8 @@ export function ToolboxPanel(props: {
   const t = useT();
   const threadId = props.thread.id;
   const { placement, onPlacement } = props;
-  const open = placement.toolboxOpen;
+  const columnActive = props.active !== false;
+  const open = placement.toolboxOpen && columnActive;
   const tab = placement.toolboxTab;
   const [state, setState] = useState<ToolboxState>({ kind: "loading" });
   const [filter, setFilter] = useState<ArtifactKind | null>(null);
@@ -206,10 +211,11 @@ export function ToolboxPanel(props: {
   });
 
   useEffect(() => {
+    if (!columnActive) return;
     placeRef.current({ type: "threadSwitched" });
     setFilter(null);
     setState({ kind: "loading" });
-  }, [threadId]);
+  }, [threadId, columnActive]);
 
   const outputsShown = open && tab === "outputs";
   useEffect(() => {
@@ -286,6 +292,7 @@ export function ToolboxPanel(props: {
         aria-expanded={open}
         aria-label={t("Toolbox")}
         title={t("Toolbox")}
+        disabled={!columnActive}
         onClick={() => {
           setActionError(undefined);
           onPlacement({ type: "toggleToolbox" });

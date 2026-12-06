@@ -4,6 +4,7 @@
 // chat is shown again, per-thread streaming-markdown cache reuse, and the
 // component wiring that reports visible timelines.
 
+import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,10 +20,13 @@ import {
 import {
   clearMdCoordCache,
   clearMdCoordCacheForMemoryPressure,
+  dropMdCoordThread,
   MD_COORD_CACHE_MAX,
   mdCoordCacheSize,
   mdCoordEntry,
   mdCoordMapFor,
+  releaseMdCoordThread,
+  retainMdCoordThread,
   touchMdCoordThread,
 } from "../src/renderer/markdownCoordinatorCache";
 import {
@@ -30,6 +34,8 @@ import {
   settledMarkdownPropsEqual,
   StreamingMarkdownCoordinator,
 } from "../src/renderer/markdown";
+// @ts-expect-error plain .mjs module — tested source of truth for e2e chat selector scoping.
+import { visibleChatSelector, wrapChatPage } from "../scripts/chatColumnScope.mjs";
 import type { ChatThread, Snapshot } from "../src/shared/types";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -137,6 +143,12 @@ type HarnessExports = {
   };
   probeSettledMarkdownUse(surface: "chat" | "helper", threadId: string, content: string): {
     sources: string[];
+  };
+  probeHiddenSharedChrome(threadId?: string): {
+    hiddenMoreMenus: number;
+    hiddenToolboxPops: number;
+    hiddenMoreDisabled: boolean;
+    hiddenToolboxDisabled: boolean;
   };
 };
 
@@ -360,6 +372,60 @@ describe("P2-32 streaming markdown coordinator cache", () => {
     expect(mdCoordMapFor("t-b")).not.toBe(maps.get("t-b"));
   });
 
+  it("keeps an evicted mounted map registered through StrictMode effect replay, memory pressure, thread drop and release", () => {
+    clearMdCoordCache();
+    const strictMap = mdCoordMapFor("t-strict");
+    // React StrictMode replays mount effects as retain -> release -> retain;
+    // the net single live reference must survive the replay without dropping
+    // the map or double-freeing it on the final cleanup.
+    retainMdCoordThread("t-strict", strictMap);
+    releaseMdCoordThread("t-strict", strictMap);
+    retainMdCoordThread("t-strict", strictMap);
+    touchMdCoordThread("t-strict");
+    let coord = mdCoordEntry(strictMap, "m1", () => {});
+
+    // Four newer threads push the still-mounted column out of the small LRU.
+    for (const id of ["t-b", "t-c", "t-d", "t-e"]) {
+      mdCoordMapFor(id);
+      touchMdCoordThread(id);
+    }
+    expect(mdCoordCacheSize()).toBe(MD_COORD_CACHE_MAX);
+    expect(coord.isDisposed).toBe(false);
+
+    // Memory pressure reaches even pinned maps no longer present in the LRU,
+    // but keeps the mounted map shell and thread registration alive.
+    clearMdCoordCacheForMemoryPressure();
+    expect(coord.isDisposed).toBe(true);
+    expect(strictMap.size).toBe(0);
+    coord = mdCoordEntry(strictMap, "m1", () => {});
+    expect(coord.isDisposed).toBe(false);
+
+    // Thread removal wins over retention and disposes the live replacement;
+    // the later component cleanup tolerates the already-unregistered shell.
+    dropMdCoordThread("t-strict");
+    expect(coord.isDisposed).toBe(true);
+    releaseMdCoordThread("t-strict", strictMap);
+    expect(mdCoordMapFor("t-strict")).not.toBe(strictMap);
+  });
+
+  it("disposes an evicted pinned map when its final mounted column releases it", () => {
+    clearMdCoordCache();
+    const hiddenMap = mdCoordMapFor("t-hidden");
+    retainMdCoordThread("t-hidden", hiddenMap);
+    touchMdCoordThread("t-hidden");
+    const coord = mdCoordEntry(hiddenMap, "m1", () => {});
+    for (const id of ["t-b", "t-c", "t-d", "t-e"]) {
+      mdCoordMapFor(id);
+      touchMdCoordThread(id);
+    }
+    // The hidden map is outside the LRU but pinned, so eviction itself is not
+    // disposal. Releasing its last mounted column is the ownership boundary.
+    expect(coord.isDisposed).toBe(false);
+    releaseMdCoordThread("t-hidden", hiddenMap);
+    expect(coord.isDisposed).toBe(true);
+    expect(mdCoordMapFor("t-hidden")).not.toBe(hiddenMap);
+  });
+
   it("keeps a long link paragraph's stable leading nodes reused across appended stream chunks", () => {
     const longLinkParagraph =
       "Leading [reference](https://example.com/reference) " +
@@ -471,6 +537,67 @@ describe("P2-32 retained chat columns", () => {
   });
 });
 
+describe("P2-32 E2E visible-column selector scoping", () => {
+  it("wraps chat-owned Playwright selectors and every standalone suite launch", () => {
+    expect(visibleChatSelector(".timeline")).toBe(".timeline:visible");
+    expect(visibleChatSelector(".sidebar")).toBe(".sidebar");
+    expect(visibleChatSelector(".timeline, .composer textarea")).toBe(
+      ".timeline:visible, .composer textarea:visible",
+    );
+
+    const calls: string[] = [];
+    const locator = {
+      locator(selector: string) {
+        calls.push(`nested:${selector}`);
+        return { selector };
+      },
+    };
+    const page = {
+      locator(selector: string) {
+        calls.push(`page:${selector}`);
+        return locator;
+      },
+      waitForSelector(selector: string) {
+        calls.push(`wait:${selector}`);
+        return Promise.resolve(null);
+      },
+    };
+    const wrapped = wrapChatPage(page);
+    wrapped.locator(".timeline").locator(".msg");
+    void wrapped.waitForSelector(".composer textarea");
+    expect(calls).toEqual([
+      "page:.timeline:visible",
+      "nested:.msg:visible",
+      "wait:.composer textarea:visible",
+    ]);
+
+    const e2eSource = readFileSync(join(root, "scripts/e2e.mjs"), "utf8");
+    expect(e2eSource).toContain('import { wrapChatElectronApp } from "./chatColumnScope.mjs";');
+    expect(
+      (e2eSource.match(/app: wrapChatElectronApp\(app\)/g) ?? []).length,
+    ).toBeGreaterThanOrEqual(2);
+    for (const file of [
+      "offHelperInteractionChecks.mjs",
+      "p253ChromeChecks.mjs",
+      "p269ReplyHealChecks.mjs",
+      "p279ChimeraChecks.mjs",
+      "scrollFollowChecks.mjs",
+      "toolboxPanelChecks.mjs",
+      "welcomeChecks.mjs",
+    ]) {
+      const source = readFileSync(join(root, "scripts", file), "utf8");
+      expect(source, file).toContain("./chatColumnScope.mjs");
+      expect(source, file).toContain("app: wrapChatElectronApp(app)");
+    }
+    expect(readFileSync(join(root, "scripts/p253ChromeChecks.mjs"), "utf8")).toContain(
+      '.chat[data-column-active="true"]',
+    );
+    expect(readFileSync(join(root, "scripts/scrollFollowChecks.mjs"), "utf8")).toContain(
+      '.chat[data-column-active="true"] .history-pill',
+    );
+  });
+});
+
 describe("P2-32 component shown-timeline wiring", () => {
   it.each([
     ["chat", "t-main"],
@@ -509,6 +636,15 @@ describe("P2-32 component shown-timeline wiring", () => {
     const content = "Prose [long link](https://example.com/a-very-long-link-path?x=1) tail";
     const probe = harness.probeSettledMarkdownUse(surface, threadId, content);
     expect(probe.sources).toContain(content);
+  });
+
+  it("hidden retained columns suppress shared More-controls and Toolbox popovers", () => {
+    expect(harness.probeHiddenSharedChrome("t-hidden-chrome")).toEqual({
+      hiddenMoreMenus: 0,
+      hiddenToolboxPops: 0,
+      hiddenMoreDisabled: true,
+      hiddenToolboxDisabled: true,
+    });
   });
 
   it("ChatView reuses the same streaming markdown coordinator across a remount", () => {

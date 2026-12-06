@@ -12,6 +12,7 @@ import { clientStore } from "../../src/renderer/client";
 import { ChatView } from "../../src/renderer/components/ChatView";
 import { HelperPanel } from "../../src/renderer/components/HelperPanel";
 import { HydraPanel } from "../../src/renderer/components/HydraPanel";
+import { ToolboxPanel } from "../../src/renderer/components/ToolboxPanel";
 import { SettledMarkdown } from "../../src/renderer/markdown";
 import {
   clearMdCoordCache,
@@ -230,6 +231,86 @@ export function probeColumnActiveGate(
   const activeShown = shownCount(threadId);
   cleanup();
   return { hiddenShown, activeShown, afterCleanup: shownCount(threadId) };
+}
+
+function collectElements(
+  node: unknown,
+  predicate: (element: { type?: unknown; props?: Record<string, unknown> }) => boolean,
+  out: Array<{ type?: unknown; props?: Record<string, unknown> }>,
+): void {
+  if (Array.isArray(node)) {
+    for (const child of node) collectElements(child, predicate, out);
+    return;
+  }
+  if (!node || typeof node !== "object") return;
+  const element = node as {
+    type?: unknown;
+    props?: Record<string, unknown> & { children?: unknown };
+  };
+  if (predicate(element)) out.push(element);
+  collectElements(element.props?.children, predicate, out);
+}
+
+function classIncludes(element: { props?: Record<string, unknown> }, token: string): boolean {
+  return String(element.props?.className ?? "").split(/\s+/).includes(token);
+}
+
+/** Shared More-controls and Toolbox state must belong to the active column
+ *  only; hidden retained columns cannot render or activate those popovers. */
+export function probeHiddenSharedChrome(threadId = "t-hidden-chrome"): {
+  hiddenMoreMenus: number;
+  hiddenToolboxPops: number;
+  hiddenMoreDisabled: boolean;
+  hiddenToolboxDisabled: boolean;
+} {
+  reset();
+  const th = thread(threadId);
+  const tree = ChatView({
+    ...chatProps(th),
+    active: false,
+    topControlsExpanded: true,
+    placement: { dock: null, toolboxOpen: true, toolboxTab: "outputs", prefersDocked: true },
+    onPlacement: () => {},
+    onSetTopControlsExpanded: () => {},
+  });
+  const placement = { dock: null, toolboxOpen: true, toolboxTab: "outputs", prefersDocked: true } as const;
+  const g = globalThis as Record<string, unknown>;
+  const hadWindow = Object.prototype.hasOwnProperty.call(g, "window");
+  const oldWindow = g.window;
+  g.window = {
+    tivano: {
+      platform: "win32",
+      invoke: () => Promise.resolve({}),
+      onEvent: () => () => {},
+    },
+  };
+  let toolboxTree: unknown;
+  try {
+    toolboxTree = ToolboxPanel({
+      thread: th,
+      active: false,
+      placement,
+      onPlacement: () => {},
+      refreshKey: "0",
+    });
+  } finally {
+    if (hadWindow) g.window = oldWindow;
+    else delete g.window;
+  }
+  const moreMenus: Array<{ props?: Record<string, unknown> }> = [];
+  const toolboxPops: Array<{ props?: Record<string, unknown> }> = [];
+  const moreButtons: Array<{ props?: Record<string, unknown> }> = [];
+  const toolboxButtons: Array<{ props?: Record<string, unknown> }> = [];
+  collectElements(tree, (el) => classIncludes(el, "more-controls-menu"), moreMenus);
+  collectElements(toolboxTree, (el) => classIncludes(el, "toolbox-pop"), toolboxPops);
+  collectElements(tree, (el) => classIncludes(el, "more-controls-btn"), moreButtons);
+  collectElements(toolboxTree, (el) => classIncludes(el, "toolbox-btn"), toolboxButtons);
+  return {
+    hiddenMoreMenus: moreMenus.length,
+    hiddenToolboxPops: toolboxPops.length,
+    hiddenMoreDisabled: moreButtons.length === 1 && moreButtons[0]?.props?.disabled === true,
+    hiddenToolboxDisabled: toolboxButtons.length === 1 && toolboxButtons[0]?.props?.disabled === true,
+  };
 }
 
 function collectSettledMarkdown(node: unknown, out: string[]): void {

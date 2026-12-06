@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
 import { boundedClose as closeBound } from "./closeBound.mjs";
+import { wrapChatElectronApp } from "./chatColumnScope.mjs";
 
 export async function runScrollFollowChecks({
   launch: launchApp,
@@ -645,7 +646,8 @@ export async function runScrollFollowChecks({
   const collapseBeforeHidden = await pillHidden();
   await sendTurn("[mock:slow] eager collapse", collapseTid);
   await page.waitForFunction(
-    () => document.querySelector(".history-pill") !== null,
+    () =>
+      document.querySelector('.chat[data-column-active="true"] .history-pill') !== null,
     null,
     { timeout: 10000 },
   );
@@ -716,7 +718,7 @@ export async function runScrollFollowStandalone() {
     const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
     app.on("window", attach);
     for (const page of app.windows()) attach(page);
-    return { app, proc, ledger };
+    return { app: wrapChatElectronApp(app), proc, ledger };
   };
   const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
 

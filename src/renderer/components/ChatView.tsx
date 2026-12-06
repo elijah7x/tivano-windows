@@ -22,6 +22,8 @@ import {
   clearMdCoordCacheForMemoryPressure,
   mdCoordEntry,
   mdCoordMapFor,
+  releaseMdCoordThread,
+  retainMdCoordThread,
   touchMdCoordThread,
   type MdCoordMap,
 } from "../markdownCoordinatorCache";
@@ -607,6 +609,10 @@ export function ChatView(props: {
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const [localMoreOpen, setLocalMoreOpen] = useState(false);
   const moreOpen = props.topControlsExpanded ?? localMoreOpen;
+  // The expanded state is shared across columns, but only the active column
+  // may render or listen for its popover. Hidden retained columns otherwise
+  // treat every click inside the active menu as their own outside-click.
+  const moreVisibleOpen = columnActive && moreOpen;
   const setMoreOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     if (props.onSetTopControlsExpanded) props.onSetTopControlsExpanded(next);
     else setLocalMoreOpen(next);
@@ -618,8 +624,8 @@ export function ChatView(props: {
   const ckptGen = useRef(0);
   const threadId = thread?.id ?? null;
   const { popRef: moreMenuRef, position: moreMenuPos } = useAnchoredPopover<HTMLDivElement>({
-    open: moreOpen && thread !== null,
-    targetKey: moreOpen ? "more-controls" : null,
+    open: moreVisibleOpen && thread !== null,
+    targetKey: moreVisibleOpen ? "more-controls" : null,
     initialAnchor: moreAnchor,
     anchorRef: moreBtnRef,
     estimatedSize: { width: 210, height: 200 },
@@ -1067,6 +1073,14 @@ export function ChatView(props: {
   const mdMap = useMemo(() => (threadId ? mdCoordMapFor(threadId) : null), [threadId]);
   const [, mdBump] = useReducer((x: number) => x + 1, 0);
   const mdCoordFor = (id: string) => mdCoordEntry(mdMap ?? EMPTY_MD_MAP, id, () => mdBump());
+  // A mounted column pins its per-thread map even when retained hidden. LRU
+  // eviction may uncache cold entries, but it must never dispose or orphan a
+  // map this component can still render with.
+  useEffect(() => {
+    if (!threadId || !mdMap) return;
+    retainMdCoordThread(threadId, mdMap);
+    return () => releaseMdCoordThread(threadId, mdMap);
+  }, [threadId, mdMap]);
   // Frozen ThreadRuntime.noteShown/noteHidden plus ThreadColumns retention:
   // only the active column is a shown stream. A hidden retained column keeps
   // receiving the one-second off-screen publication; when it becomes active
@@ -1112,7 +1126,7 @@ export function ChatView(props: {
     }
   }, [props.settings?.hydraAutoOpensPanels]);
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!moreVisibleOpen) return;
     const down = (e: MouseEvent): void => {
       const target = e.target as Element | null;
       if (
@@ -1134,7 +1148,7 @@ export function ChatView(props: {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("keydown", key);
     };
-  }, [moreOpen]);
+  }, [moreVisibleOpen]);
   useEffect(() => {
     return subscribeMemoryPressure(() => {
       veilRef.current.clear();
@@ -1270,6 +1284,11 @@ export function ChatView(props: {
 
   const runReplyHealRef = useRef<(repaintVisible: boolean) => void>(() => {});
   runReplyHealRef.current = (repaintVisible: boolean) => {
+    // A retained hidden column is deliberately visibility:hidden while it
+    // keeps its timeline DOM. Paint healing is only meaningful for the
+    // visible column; running it hidden misreads that intentional inherited
+    // visibility as a paint failure and remounts healthy Markdown.
+    if (!columnActive) return;
     const el = timelineRef.current;
     if (!el) return;
     const curThread = threadRef.current;
@@ -1354,6 +1373,7 @@ export function ChatView(props: {
   };
 
   useLayoutEffect(() => {
+    if (!columnActive) return;
     const saved = healScrollRef.current;
     const el = timelineRef.current;
     if (!saved || !el) return;
@@ -1364,22 +1384,23 @@ export function ChatView(props: {
       setTimelineProgrammaticTop(el, saved.scrollTop);
     }
     auditAndHealTimeline(el, { repaintVisible: true });
-  }, [healEpochs]);
+  }, [healEpochs, columnActive]);
 
   useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !columnActive) return;
     scheduleReplyHealRef.current(true, true);
-  }, [threadId, terminalAssistantsKey, headsLayoutKey, foldedTurnKey, timelineVisible]);
+  }, [threadId, columnActive, terminalAssistantsKey, headsLayoutKey, foldedTurnKey, timelineVisible]);
 
   useEffect(() => {
     const wasPaused = wasPausedRef.current;
     wasPausedRef.current = appPaused;
-    if (wasPaused && !appPaused && threadId) {
+    if (wasPaused && !appPaused && threadId && columnActive) {
       scheduleReplyHealRef.current(true, true);
     }
-  }, [appPaused, threadId]);
+  }, [appPaused, threadId, columnActive]);
 
   useEffect(() => {
+    if (!columnActive) return;
     const el = timelineRef.current;
     if (!el) return;
     let lastW = el.clientWidth;
@@ -1427,7 +1448,7 @@ export function ChatView(props: {
         tm.watch2 = undefined;
       }
     };
-  }, [thread != null, threadId]);
+  }, [thread != null, threadId, columnActive]);
 
   if (!thread) {
     const isFirstLaunch =
@@ -1610,14 +1631,14 @@ export function ChatView(props: {
             <button
               ref={moreBtnRef}
               type="button"
-              className={`head-action more-controls-btn${moreOpen ? " active" : ""}`}
+              className={`head-action more-controls-btn${moreVisibleOpen ? " active" : ""}`}
               aria-haspopup="menu"
-              aria-expanded={moreOpen}
+              aria-expanded={moreVisibleOpen}
               aria-label={t("More controls")}
               title={t("More controls")}
-              disabled={props.readOnly === true}
+              disabled={props.readOnly === true || !columnActive}
               onClick={(e) => {
-                if (!moreOpen) {
+                if (!moreVisibleOpen) {
                   setMoreAnchor(rectToAnchor(e.currentTarget.getBoundingClientRect()));
                 }
                 setMoreOpen((o) => !o);
@@ -1625,7 +1646,7 @@ export function ChatView(props: {
             >
               ⋯
             </button>
-            {moreOpen && (
+            {moreVisibleOpen && (
               <div
                 ref={moreMenuRef}
                 className="openin-menu more-controls-menu"
@@ -1669,7 +1690,7 @@ export function ChatView(props: {
                 <OpenInItems
                   threadId={thread.id}
                   hasDirectory={hasDirectory}
-                  open={moreOpen}
+                  open={moreVisibleOpen}
                   onClose={() => setMoreOpen(false)}
                   itemProps={{ "data-openin-item": "true" }}
                 />
@@ -1678,6 +1699,7 @@ export function ChatView(props: {
           </div>
           <ToolboxPanel
             thread={thread}
+            active={columnActive}
             placement={placement}
             onPlacement={onPlacement}
             refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}

@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { boundedClose } from "./closeBound.mjs";
+import { wrapChatElectronApp } from "./chatColumnScope.mjs";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -182,7 +183,7 @@ export async function runToolboxPanelStandalone() {
     const attach = (page) => page.on("pageerror", (error) => pageErrors.push(String(error)));
     app.on("window", attach);
     for (const page of app.windows()) attach(page);
-    return { app, proc, ledger };
+    return { app: wrapChatElectronApp(app), proc, ledger };
   };
 
   console.log(`evidence dir: ${outDir}`);
