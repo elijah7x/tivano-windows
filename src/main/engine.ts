@@ -1469,12 +1469,13 @@ export class Engine {
       (quickModelId.length === 0 || quickModelId.length > 200)
     )
       throw new EngineError("invalid model id");
-    // An explicit Quick-chat choice is not a hint to be corrected after
-    // creation: it suppresses every automatic pair source before the
-    // thread is stored or emitted. A plain model wins over both the
-    // saved new-chat preset and Last selection, just as the frozen
-    // overridingModel wins over the project's pair.
-    const explicitQuickChoice = quickModelId !== undefined || opts?.presetPairId !== undefined;
+    // An explicit plain Quick-chat choice is not a hint to be corrected
+    // after creation: it suppresses Last selection before the thread is
+    // stored or emitted, just as the frozen overridingModel wins over the
+    // project's pair. An explicit preset only wins when it still resolves;
+    // if it was deleted or became unavailable, the frozen fall-through to
+    // Last selection remains intact.
+    const suppressLastSelection = quickModelId !== undefined || opts?.presetPairId === null;
     const requestedPresetId =
       quickModelId !== undefined
         ? undefined
@@ -1484,7 +1485,7 @@ export class Engine {
     const preset = useNewChatDefault
       ? resolveNewChatPreset(requestedPresetId, settings.hydraPairs ?? [], newChatCtx)
       : undefined;
-    const lastSelectionPair = useNewChatDefault && !explicitQuickChoice
+    const lastSelectionPair = useNewChatDefault && !suppressLastSelection
       ? resolveNewChatPreset(settings.lastHydraPairId, settings.hydraPairs ?? [], newChatCtx)
       : undefined;
     const thread: ChatThread = {
@@ -1518,7 +1519,7 @@ export class Engine {
           : {}
         : settings.lastHydraPairId &&
             settings.subagentModeDefault !== "same" &&
-            !explicitQuickChoice &&
+            !suppressLastSelection &&
             (!useNewChatDefault || lastSelectionPair !== undefined)
           ? { hydraPairId: settings.lastHydraPairId }
           : {}),

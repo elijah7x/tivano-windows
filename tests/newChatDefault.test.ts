@@ -235,6 +235,56 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
     store.close();
   });
 
+  it("an unresolvable picked preset falls back to Last selection", () => {
+    const { engine, store } = make();
+    const fallback = preset();
+    const savedDefault = {
+      ...preset(),
+      name: "Saved default team",
+      orchestratorModel: "mock-default",
+    };
+    const elsewhere = {
+      ...preset(),
+      name: "Elsewhere team",
+      provider: "other-provider",
+    };
+    engine.setSettings({
+      hydraEnabled: true,
+      hydraPairs: [fallback, savedDefault, elsewhere],
+      newThreadDefaultPairId: savedDefault.id,
+      lastHydraPairId: fallback.id,
+    });
+
+    const deleted = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      presetPairId: "synthetic-deleted",
+    });
+    expect(deleted.hydraPairId).toBe(fallback.id);
+    expect(deleted.hydraPairId).not.toBe(savedDefault.id);
+
+    const unavailable = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      presetPairId: elsewhere.id,
+    });
+    expect(unavailable.hydraPairId).toBe(fallback.id);
+    expect(unavailable.hydraPairId).not.toBe(savedDefault.id);
+
+    const noPreset = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      presetPairId: null,
+    });
+    expect(noPreset.hydraPairId).toBeUndefined();
+
+    const plain = engine.createThread(null, undefined, {
+      newChatDefault: true,
+      presetPairId: null,
+      quickModelId: "mock-plain",
+    });
+    expect(plain.hydraPairId).toBeUndefined();
+    expect(plain.codexModel).toBe("mock-plain");
+    store.close();
+  });
+
   it("the IPC schemas accept the new fields", () => {
     expect(() =>
       requestValidators["quick:send"]({ text: "hi", openApp: false, model: null, pairId: "p-1" }),
