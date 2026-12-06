@@ -76,6 +76,7 @@ body {
   background: var(--surface);
   color: var(--text);
   overflow: hidden;
+  cursor: default;
 }
 
 button {
@@ -114,6 +115,15 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
+  cursor: text;
+}
+
+[contenteditable="true"] {
+  cursor: text;
+}
+
+a[href] {
+  cursor: pointer;
 }
 
 button.primary {
@@ -1018,6 +1028,34 @@ button.primary:hover {
 
 .msg p {
   margin: 0.55em 0;
+}
+
+/* P2-45: settled message text is selectable across reply boundaries in
+   one document drag. A still-streaming row is not selectable or copyable;
+   when the status class leaves, the same content becomes selectable again. */
+.msg:not(.streaming) .msg-body {
+  user-select: text;
+}
+
+.msg.streaming .msg-body {
+  user-select: none;
+}
+
+/* Copy affordances and code-block chrome are controls, not reply prose:
+   they must neither join a drag selection nor borrow the text cursor. */
+.msg-copy,
+.md-copy,
+.md-pre-head,
+.md-pre-head *,
+.msg .status-line,
+.ckpt-card,
+.ckpt-card * {
+  user-select: none;
+}
+
+.msg.streaming .md-copy {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .msg h1,
