@@ -16,9 +16,14 @@ import {
   invalidateMarkdownCache,
   prewarmMarkdown,
   renderMarkdown,
-  StreamingMarkdownCoordinator,
   type MarkdownLabels,
 } from "../markdown";
+import {
+  clearMdCoordCacheForMemoryPressure,
+  mdCoordEntry,
+  mdCoordMapFor,
+  type MdCoordMap,
+} from "../markdownCoordinatorCache";
 import { appActivity, subscribeMemoryPressure, useAppPaused, useInView } from "../appActivity";
 import { visibleThreads } from "../../shared/threadOrder";
 import { api, callApi, clientStore } from "../client";
@@ -90,6 +95,8 @@ import {
   shouldPageHistory,
   timelinePrependTargetScrollTop,
 } from "../../shared/timelineWindow";
+
+const EMPTY_MD_MAP: MdCoordMap = new Map();
 
 /** F04 content ops: per-message copy of the raw markdown source. */
 /** F20: the row a limit-waiting thread shows — honest countdown target,
@@ -1039,21 +1046,21 @@ export function ChatView(props: {
       }
     >(),
   );
-  // P1-29/P1-31-follow-up (frozen StreamingParseCoordinator): per-message
-  // incremental parse — stable leading blocks are reused element-for-
-  // element and just the tail re-renders per chunk; a tail past the sync
-  // bound parses deferred and paints the last landed result meanwhile,
-  // so a giant open block never stalls a render.
-  const mdCoordRef = useRef(new Map<string, StreamingMarkdownCoordinator>());
+  // P2-32 (frozen MarkdownView parse-cache reuse): parse coordinators live
+  // per thread in the small cache rather than inside this component mount.
+  // Leaving and re-opening a running chat therefore resumes the stream's
+  // incremental parse state instead of rebuilding the whole timeline.
+  const mdMap = useMemo(() => (threadId ? mdCoordMapFor(threadId) : null), [threadId]);
   const [, mdBump] = useReducer((x: number) => x + 1, 0);
-  const mdCoordFor = (id: string): StreamingMarkdownCoordinator => {
-    let c = mdCoordRef.current.get(id);
-    if (!c) {
-      c = new StreamingMarkdownCoordinator(() => mdBump());
-      mdCoordRef.current.set(id, c);
-    }
-    return c;
-  };
+  const mdCoordFor = (id: string) => mdCoordEntry(mdMap ?? EMPTY_MD_MAP, id, () => mdBump());
+  // Frozen ThreadRuntime.noteShown/noteHidden: the mounted timeline is a
+  // shown stream — off-screen chunks for other threads coalesce, while
+  // re-entering this one flushes its backlog immediately.
+  useEffect(() => {
+    if (!threadId) return;
+    clientStore.noteTimelineShown(threadId, true);
+    return () => clientStore.noteTimelineShown(threadId, false);
+  }, [threadId]);
   useEffect(() => {
     setPanelState((s) =>
       nextHydraPanelState(
@@ -1069,8 +1076,6 @@ export function ChatView(props: {
     headCount.current = heads.length;
     setPopHeld(new Set());
     veilRef.current.clear();
-    mdCoordRef.current.forEach((c) => c.dispose());
-    mdCoordRef.current.clear();
     healAttemptsRef.current.clear();
     healScrollRef.current = null;
     setHealEpochs({});
@@ -1110,8 +1115,9 @@ export function ChatView(props: {
   useEffect(() => {
     return subscribeMemoryPressure(() => {
       veilRef.current.clear();
-      mdCoordRef.current.forEach((c) => c.dispose());
-      mdCoordRef.current.clear();
+      // Memory pressure drops parse state process-wide, but the cache keeps
+      // each thread's map shell so mounted components retain map identity.
+      clearMdCoordCacheForMemoryPressure();
     });
   }, []);
   const threadsRef = useRef(props.threads);
@@ -1889,10 +1895,12 @@ export function ChatView(props: {
             veil: { chars: number; ms: number } | null,
           ): React.ReactNode => {
             if (m.status !== "streaming") {
-              const c = mdCoordRef.current.get(m.id);
-              if (c) {
-                c.dispose();
-                mdCoordRef.current.delete(m.id);
+              if (mdMap) {
+                const c = mdMap.get(m.id);
+                if (c) {
+                  c.dispose();
+                  mdMap.delete(m.id);
+                }
               }
               return renderMarkdown(source, labels);
             }

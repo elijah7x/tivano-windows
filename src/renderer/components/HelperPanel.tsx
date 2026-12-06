@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatThread, Message, Settings } from "../../shared/types";
 import { useT } from "../locale";
 import { renderMarkdown } from "../markdown";
-import { tryCall } from "../client";
+import { clientStore, tryCall } from "../client";
 import { watchSelectionResidue } from "../selectionRepaint";
 import { translateNotice } from "../i18n";
 import { ApprovalCard } from "./ApprovalCard";
@@ -97,6 +97,13 @@ export function HelperPanel(props: {
   const [sizeDrag, setSizeDrag] = useState<{ w: number; h: number } | null>(null);
   const [userDocked, setUserDocked] = useState(false);
   const userDockCornerRef = useRef(props.onUserDockCorner);
+
+  // P2-32: a mounted helper panel is visible alongside its parent, so its
+  // stream keeps the panel cadence instead of falling into off-screen mode.
+  useEffect(() => {
+    clientStore.noteTimelineShown(thread.id, true);
+    return () => clientStore.noteTimelineShown(thread.id, false);
+  }, [thread.id]);
 
   useEffect(() => {
     userDockCornerRef.current = props.onUserDockCorner;

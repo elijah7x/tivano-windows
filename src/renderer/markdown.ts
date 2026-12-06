@@ -1167,7 +1167,7 @@ export class StreamingMarkdownCoordinator {
   private running = false;
   private disposed = false;
   private generation = 0;
-  private readonly onLanded: () => void;
+  private onLanded: () => void;
   private readonly schedule: (fn: () => void) => void;
 
   constructor(
@@ -1216,6 +1216,17 @@ export class StreamingMarkdownCoordinator {
   dispose(): void {
     this.disposed = true;
     this.pending = null;
+  }
+
+  /** P2-32 cache eviction separates disposal observation from mutation. */
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Rebind the post-parse publisher — a cached coordinator survives a
+   *  component remount, and the new mount must own the bump callback. */
+  setOnLanded(fn: () => void): void {
+    this.onLanded = fn;
   }
 
   private startNext(): void {

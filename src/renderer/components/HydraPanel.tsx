@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { personaAt } from "../../shared/hydraDelegation";
 import type { HydraReview } from "../../shared/hydraReview";
 import type { ChatThread } from "../../shared/types";
-import { callApi } from "../client";
+import { callApi, clientStore } from "../client";
 import { useT } from "../locale";
 import { HydraStaveBar } from "./HydraStaveBar";
 import { MiniSpinner } from "./SpinnerCells";
@@ -236,6 +236,18 @@ export function HydraPanel(props: {
         : null,
     [props.threads, ownHead],
   );
+
+  // P2-32: while the strip is mounted its heads are visible alongside the
+  // lead chat, so their stream keeps the panel cadence rather than falling
+  // into off-screen mode.
+  const shownHeadKey = heads.map((h) => h.id).join("\0");
+  useEffect(() => {
+    const ids = shownHeadKey ? shownHeadKey.split("\0") : [];
+    for (const id of ids) clientStore.noteTimelineShown(id, true);
+    return () => {
+      for (const id of ids) clientStore.noteTimelineShown(id, false);
+    };
+  }, [shownHeadKey]);
 
   // Frozen DotFieldSweep: when a head leaves "running", one wave of its
   // persona colour flows through the panel once. The prev-status map
