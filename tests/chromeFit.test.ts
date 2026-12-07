@@ -69,6 +69,10 @@ describe("window chrome fit geometry", () => {
     const css = readFileSync(join(__dirname, "..", "src", "renderer", "styles.css"), "utf8");
     expect(css).toContain(".chat-top-controls .branch-menu");
     expect(css).toContain(".chat-top-controls .branch-btn");
+    const branchButton = css.match(/\.chat-top-controls \.branch-btn\s*\{[^}]+\}/)?.[0] ?? "";
+    expect(branchButton).toContain("flex: 1 1 auto");
+    expect(branchButton).toContain("min-width: 0");
+    expect(branchButton).toContain("max-width: 220px");
     expect(css).toContain(".chat:is(.chrome-fit-1, .chrome-fit-2, .chrome-fit-3, .chrome-fit-4)");
     expect(css).toContain(".chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)");
     expect(css).toContain(".chat:is(.chrome-fit-3, .chrome-fit-4) .chat-head > .badge");
