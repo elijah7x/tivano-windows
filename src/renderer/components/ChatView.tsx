@@ -22,6 +22,14 @@ import {
 import { appActivity, subscribeMemoryPressure, useAppPaused, useInView } from "../appActivity";
 import { visibleThreads } from "../../shared/threadOrder";
 import { api, callApi, clientStore } from "../client";
+import {
+  applyChromeFitLevel,
+  chromeFitClassName,
+  firstFittingChromeFitLevel,
+  headerControlsOverlapCaption,
+  readCaptionMetrics,
+  type ChromeFitLevel,
+} from "../chromeFit";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { ChimeraCastingCard } from "./ChimeraCastingCard";
@@ -78,6 +86,7 @@ import {
   type TimelineItem,
   type TurnGroup,
 } from "../messageGroups";
+
 import {
   TIMELINE_WINDOW,
   isTimelineScrollKey,
@@ -95,6 +104,13 @@ import {
   shouldPageHistory,
   timelinePrependTargetScrollTop,
 } from "../../shared/timelineWindow";
+
+function childElements(el: HTMLElement): HTMLElement[] {
+  if (el.children) return Array.from(el.children) as HTMLElement[];
+  return Array.from(el.childNodes ?? []).filter(
+    (node): node is HTMLElement => node.nodeType === 1,
+  ) as HTMLElement[];
+}
 
 /** F04 content ops: per-message copy of the raw markdown source. */
 /** F20: the row a limit-waiting thread shows — honest countdown target,
@@ -583,6 +599,8 @@ export function ChatView(props: {
   const endRef = useRef<HTMLDivElement>(null);
   const chatRef = useRef<HTMLElement | null>(null);
   const [narrowChrome, setNarrowChrome] = useState(false);
+  const [chromeFitLevel, setChromeFitLevel] = useState<ChromeFitLevel>(0);
+  const chromeFitLevelRef = useRef<ChromeFitLevel>(0);
   // F03: scroll container for the conversation-outline rail.
   const timelineRef = useRef<HTMLDivElement>(null);
   const { thread } = props;
@@ -603,6 +621,87 @@ export function ChatView(props: {
       window.removeEventListener("resize", read);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const root = chatRef.current;
+    if (!root) return;
+    let measuring = false;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const measure = () => {
+      if (measuring) return;
+      const header = childElements(root).find((el) =>
+        el.classList.contains("chat-head"),
+      ) as HTMLElement | undefined;
+      if (!header) return;
+      measuring = true;
+      try {
+        const caption = readCaptionMetrics(window);
+        const chosen = firstFittingChromeFitLevel((level) => {
+          applyChromeFitLevel(root, level);
+          return !headerControlsOverlapCaption(header, caption);
+        });
+        applyChromeFitLevel(root, chosen);
+        if (chromeFitLevelRef.current !== chosen) {
+          chromeFitLevelRef.current = chosen;
+          setChromeFitLevel(chosen);
+        }
+      } finally {
+        measuring = false;
+      }
+    };
+    const scheduleMeasure = () => {
+      measure();
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        measure();
+      }, 90);
+    };
+    const header = childElements(root).find((el) =>
+      el.classList.contains("chat-head"),
+    ) as HTMLElement | undefined;
+    scheduleMeasure();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleMeasure);
+    ro?.observe(root);
+    if (header) {
+      ro?.observe(header);
+      const topControls = header.querySelector(".chat-top-controls");
+      if (topControls) ro?.observe(topControls);
+      for (const child of childElements(header)) {
+        if (child.classList.contains("badge")) ro?.observe(child);
+      }
+    }
+    const currentHeader = () =>
+      childElements(root).find((el) => el.classList.contains("chat-head")) as
+        | HTMLElement
+        | undefined;
+    const mo =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver((mutations) => {
+            const relevant = mutations.some((mutation) => {
+              if (mutation.target === root && mutation.type === "attributes") return false;
+              if (mutation.target === root && mutation.type === "childList") return true;
+              return currentHeader()?.contains(mutation.target) === true;
+            });
+            if (relevant) scheduleMeasure();
+          });
+    mo?.observe(root, {
+      attributes: true,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    window.addEventListener("resize", scheduleMeasure);
+    window.addEventListener("window:chrome", scheduleMeasure);
+    return () => {
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener("resize", scheduleMeasure);
+      window.removeEventListener("window:chrome", scheduleMeasure);
+    };
+  }, [thread?.id]);
 
   // Per-turn checkpoint records — fetched by ledger identity, refetched
   // on "checkpoints-changed". A generation guard keeps late responses
@@ -1444,6 +1543,8 @@ export function ChatView(props: {
     };
   }, [thread != null, threadId]);
 
+  const chatClassName = `chat${narrowChrome ? " chrome-narrow" : ""}${chromeFitClassName(chromeFitLevel)}`;
+
   if (!thread) {
     const isFirstLaunch =
       (props.projects?.length ?? 0) === 0 && (props.threads?.length ?? 0) === 0;
@@ -1454,7 +1555,7 @@ export function ChatView(props: {
       ...(props.codex ? { codex: props.codex } : {}),
     };
     return (
-      <main ref={chatRef} className={`chat${narrowChrome ? " chrome-narrow" : ""}`}>
+      <main ref={chatRef} className={chatClassName}>
         {props.sidebarCollapsed && props.onToggleSidebar && (
           <header className="chat-head chat-head-empty">
             <button
@@ -1526,7 +1627,7 @@ export function ChatView(props: {
   const terminalActive = terminalShown(placement);
 
   return (
-    <main ref={chatRef} className={`chat${narrowChrome ? " chrome-narrow" : ""}`}>
+    <main ref={chatRef} className={chatClassName}>
       <header className="chat-head">
         {props.sidebarCollapsed && props.onToggleSidebar && (
           <button
@@ -1540,7 +1641,7 @@ export function ChatView(props: {
           </button>
         )}
         <h1>{thread.title}</h1>
-        <span className="badge mock" title={badgeTitle}>
+        <span className="badge mock chat-status-badge" title={badgeTitle}>
           {badgeText}
         </span>
         {turn && (turn.status === "running" || waiting) && (
@@ -1549,6 +1650,7 @@ export function ChatView(props: {
             {!waiting && <span className="dots" aria-hidden="true" />}
           </span>
         )}
+        <div className="chat-head-drag-space" aria-hidden="true" />
         <div className="chat-top-controls">
           <HydraMark
             thread={thread}
@@ -1569,7 +1671,7 @@ export function ChatView(props: {
             {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})}
           />
           {offTopHelper && (
-            <div className="chrome-capsule">
+            <div className="chrome-capsule chat-helper-capsule">
               <button
                 type="button"
                 className="helper-working-btn"

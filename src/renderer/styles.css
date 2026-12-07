@@ -755,6 +755,29 @@ button, input, textarea, select, a, summary, label,
   display: none;
 }
 
+.chat:is(.chrome-fit-1, .chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
+  .chat-top-controls
+  .chat-helper-capsule {
+  display: none;
+}
+
+.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
+  .chat-top-controls
+  .terminal-dock-capsule,
+.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
+  .chat-top-controls
+  .thread-changes {
+  display: none;
+}
+
+.chat:is(.chrome-fit-3, .chrome-fit-4) .chat-head > .badge {
+  display: none;
+}
+
+.chat.chrome-fit-4 .chat-top-controls .hydra-mark-root {
+  display: none;
+}
+
 .chat-head.chat-head-empty {
   border-bottom: 0;
 }
@@ -769,12 +792,43 @@ button, input, textarea, select, a, summary, label,
   white-space: nowrap;
 }
 
+.chat-head-drag-space {
+  flex: 1 1 32px;
+  min-width: 28px;
+  height: 100%;
+  -webkit-app-region: drag;
+}
+
 .chat-top-controls {
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.chat-top-controls .hydra-mark-root,
+.chat-top-controls .chrome-capsule,
+.chat-top-controls .thread-changes,
+.chat-top-controls .more-controls,
+.chat-top-controls .toolbox {
+  flex: 0 0 auto;
+}
+
+.chat-top-controls .branch-menu {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 34px;
+  max-width: 100%;
+}
+
+.chat-top-controls .branch-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chrome-capsule {

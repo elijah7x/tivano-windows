@@ -456,7 +456,7 @@ export function App(): React.JSX.Element {
           if (seq !== chromeSeq) return;
           // P0-03: the Windows caption buttons and the window background follow
           // the app's scheme, also when it differs from the system setting.
-          void api().invoke("window:chrome", { scheme: t.scheme }).catch(() => {});
+          void api().invoke("window:chrome", { scheme: t.scheme, mode: appearanceMode }).catch(() => {});
         });
       });
     };

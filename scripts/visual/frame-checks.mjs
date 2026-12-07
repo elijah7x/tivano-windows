@@ -25,6 +25,7 @@ import {
 import { tmpdir, release } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildPackagedHelperTestLayout } from "../packagedHelperTestLayout.mjs";
 
 const USAGE = `usage: node scripts/visual/frame-checks.mjs --out <folder> [options]
 
@@ -34,6 +35,7 @@ const USAGE = `usage: node scripts/visual/frame-checks.mjs --out <folder> [optio
   --scale <n>         force a device scale factor (an approximation of a
                       display-scaling setting; the manifest records both)
   --replace           first remove files an earlier run listed in manifest.json
+  --stress-only       run only the stressed header/caption matrix
 
 Runs on a real, unlocked Windows desktop. It moves the real mouse and presses
 real keys in the tested window; do not use the machine while it runs.`;
@@ -44,7 +46,7 @@ function die(message) {
 }
 
 function parseArgs(argv) {
-  const o = { repo: null, out: null, scale: null, replace: false };
+  const o = { repo: null, out: null, scale: null, replace: false, stressOnly: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => {
@@ -56,6 +58,7 @@ function parseArgs(argv) {
     else if (a === "--out") o.out = value();
     else if (a === "--scale") o.scale = Number(value());
     else if (a === "--replace") o.replace = true;
+    else if (a === "--stress-only") o.stressOnly = true;
     else if (a === "--help" || a === "-h") {
       console.log(USAGE);
       process.exit(0);
@@ -168,10 +171,24 @@ function input(action, args = {}) {
   if (r.status !== 0) throw new Error(`input ${action} failed: ${(r.stderr || r.stdout).trim()}`);
 }
 
-function seedStore(dataRoot, wsDir, mode) {
+function gitIn(dir, args) {
+  const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", timeout: 10_000 });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
+}
+
+function seedStore(dataRoot, wsDir, mode, stressBranch = false) {
   mkdirSync(dataRoot, { recursive: true });
   mkdirSync(wsDir, { recursive: true });
   writeFileSync(join(wsDir, "README.md"), "# synthetic frame-check project\n");
+  if (stressBranch) {
+    gitIn(wsDir, ["init", "-q"]);
+    gitIn(wsDir, ["config", "user.name", "Synthetic Frame Check"]);
+    gitIn(wsDir, ["config", "user.email", "frame-checks@example.invalid"]);
+    gitIn(wsDir, ["add", "README.md"]);
+    gitIn(wsDir, ["commit", "-q", "-m", "synthetic baseline"]);
+    gitIn(wsDir, ["checkout", "-q", "-b", "feature/p0-03-window-chrome-caption-clearance-long-branch-name"]);
+  }
   const now = Date.now();
   const min = 60_000;
   const project = "44444444-4444-4444-8444-444444444444";
@@ -213,30 +230,52 @@ function seedStore(dataRoot, wsDir, mode) {
     join(dataRoot, "workspace-grants.json"),
     JSON.stringify({ version: 1, grants: {}, userGrants: { [project]: wsDir } }),
   );
+  return { projectId: project, threadId };
 }
 
 const instances = [];
-async function launch(mode) {
+let helperArtifacts = null;
+function ensureHelperArtifacts() {
+  if (!helperArtifacts) helperArtifacts = buildPackagedHelperTestLayout();
+  return helperArtifacts;
+}
+
+function cleanupHelperArtifacts() {
+  if (!helperArtifacts) return;
+  for (const dir of [helperArtifacts.buildDir, helperArtifacts.layoutRoot]) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    } catch (error) {
+      log(`warning: helper artifact cleanup deferred: ${String(error?.message ?? error).split("\n")[0]}`);
+    }
+  }
+  helperArtifacts = null;
+}
+
+async function launch(mode, scaleOverride = undefined, stressBranch = false) {
+  const artifacts = stressBranch ? ensureHelperArtifacts() : null;
   const base = mkdtempSync(join(tmpdir(), "tivano-frame-"));
   const dataRoot = join(base, "data");
-  seedStore(dataRoot, join(base, "project"), mode);
+  const ids = seedStore(dataRoot, join(base, "project"), mode, stressBranch);
   mkdirSync(join(base, "downloads"), { recursive: true });
   mkdirSync(join(base, "bin"), { recursive: true });
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith("TIVANO_")));
   const env = {
     ...inherited,
     TIVANO_PROVIDER: "mock",
-    TIVANO_MOCK_TICK_MS: "3",
+    TIVANO_MOCK_TICK_MS: "350",
     TIVANO_WORKSPACE_ROOT: base,
     TIVANO_TEST_CLI_DIR: join(base, "bin"),
     TIVANO_DOWNLOADS_DIR: join(base, "downloads"),
+    ...(artifacts ? { TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT: artifacts.layoutRoot } : {}),
   };
   delete env.ELECTRON_RUN_AS_NODE;
   const args = [repo, `--data-root=${dataRoot}`];
-  if (opts.scale) args.push(`--force-device-scale-factor=${opts.scale}`);
+  const scale = scaleOverride ?? opts.scale;
+  if (scale) args.push(`--force-device-scale-factor=${scale}`);
   const app = await electron.launch({ executablePath: electronBin, args, env, timeout: 60_000 });
   const page = await app.firstWindow();
-  const inst = { app, page, base, mode, closed: false };
+  const inst = { app, page, base, mode, ids, closed: false };
   instances.push(inst);
   app.process()?.once("exit", () => {
     inst.closed = true;
@@ -244,18 +283,45 @@ async function launch(mode) {
   return inst;
 }
 
-async function closeInstance(inst) {
-  if (!inst || inst.closed) return;
-  await Promise.race([inst.app.close(), sleep(7000)]).catch(() => {});
-  if (!inst.closed) {
-    try {
-      inst.app.process()?.kill();
-    } catch {
-      /* already gone */
-    }
+function terminateProcessTree(proc) {
+  if (!proc?.pid) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { stdio: "ignore" });
+    return;
   }
-  inst.closed = true;
-  rmSync(inst.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+  try {
+    proc.kill();
+  } catch {
+    /* already gone */
+  }
+}
+
+async function closeInstance(inst) {
+  if (!inst || inst.cleaned) return;
+  let proc = null;
+  try {
+    proc = inst.app.process();
+  } catch {
+    proc = null;
+  }
+  const exited = inst.closed
+    ? Promise.resolve()
+    : new Promise((resolve) => {
+        if (!proc) resolve();
+        else proc.once("exit", resolve);
+      });
+  if (!inst.closed) {
+    await Promise.race([inst.app.close(), sleep(7000)]).catch(() => {});
+    if (!inst.closed) terminateProcessTree(proc);
+    inst.closed = true;
+  }
+  await Promise.race([exited, sleep(2500)]);
+  try {
+    rmSync(inst.base, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+  } catch (error) {
+    log(`warning: temporary data cleanup deferred: ${String(error?.message ?? error).split("\n")[0]}`);
+  }
+  inst.cleaned = true;
 }
 
 async function focusWindow(app) {
@@ -276,6 +342,14 @@ async function emptyChromePoint(inst, selector = ".chat-head") {
     const el = document.querySelector(sel);
     if (!el) return null;
     const r = el.getBoundingClientRect();
+    const dragSpace = el.querySelector(":scope > .chat-head-drag-space");
+    if (dragSpace) {
+      const d = dragSpace.getBoundingClientRect();
+      const safeRight = Math.max(d.left, Math.min(d.right, captionLeft) - 4);
+      if (d.width >= 20 && safeRight - d.left >= 20) {
+        return { x: (d.left + 4 + safeRight) / 2, y: r.top + Math.min(18, r.height / 2), width: safeRight - d.left - 4 };
+      }
+    }
     const blocks = [...el.children]
       .map((child) => child.getBoundingClientRect())
       .filter((x) => x.width > 0 && x.height > 0)
@@ -311,7 +385,7 @@ async function primeFocus(inst) {
 }
 
 async function geometry(app, page) {
-  const native = await app.evaluate(({ BrowserWindow, screen, Menu }) => {
+  const native = await app.evaluate(({ BrowserWindow, screen, Menu, nativeTheme }) => {
     const w = BrowserWindow.getAllWindows()[0];
     if (!w) return { error: "no window" };
     const b = w.getBounds();
@@ -324,6 +398,7 @@ async function geometry(app, page) {
       minimized: w.isMinimized(),
       title: w.getTitle(),
       menuIsNull: Menu.getApplicationMenu() === null,
+      themeSource: nativeTheme.themeSource,
     };
   });
   if (native.error) throw new Error(native.error);
@@ -454,6 +529,17 @@ async function capture(app, page, name, rel = null, allowObscured = false) {
         lum += 0.2126 * bits[i + 2] + 0.7152 * bits[i + 1] + 0.0722 * bits[i];
         lumN++;
       }
+      const raw = cropped.toBitmap();
+      let darkPixels = 0;
+      let lightPixels = 0;
+      let rawN = 0;
+      for (let i = 0; i + 3 < raw.length; i += 4) {
+        if (raw[i + 3] < 128) continue;
+        const l = 0.2126 * raw[i + 2] + 0.7152 * raw[i + 1] + 0.0722 * raw[i];
+        if (l < 90) darkPixels++;
+        if (l > 165) lightPixels++;
+        rawN++;
+      }
       return {
         png: cropped.toPNG().toString("base64"),
         sample: Buffer.from(bits).toString("base64"),
@@ -461,6 +547,8 @@ async function capture(app, page, name, rel = null, allowObscured = false) {
         pixels: cropped.getSize(),
         mismatch: off / (SW * SH),
         meanLuminance: lumN ? lum / lumN : 0,
+        darkPixelRatio: rawN ? darkPixels / rawN : 0,
+        lightPixelRatio: rawN ? lightPixels / rawN : 0,
       };
     } finally {
       w.setAlwaysOnTop(false);
@@ -507,11 +595,224 @@ async function editingValue(page) {
   });
 }
 
+async function invokeApi(inst, channel, payload = {}) {
+  return inst.page.evaluate(async ({ channel: ch, payload: body }) => {
+    if (!globalThis.tivano) throw new Error("the renderer bridge is unavailable");
+    return globalThis.tivano.invoke(ch, body);
+  }, { channel, payload });
+}
+
+async function waitForThread(inst, threadId, predicate, label, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    const snap = await invokeApi(inst, "state:get");
+    last = snap.threads.find((t) => t.id === threadId) ?? null;
+    if (last && predicate(last)) return last;
+    await sleep(120);
+  }
+  throw new Error(`timed out waiting for ${label}; last=${JSON.stringify(last?.turn?.status ?? last)}`);
+}
+
+async function waitForHelper(inst, parentId, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    const snap = await invokeApi(inst, "state:get");
+    last = snap.threads.find((t) => t.parentThreadId === parentId) ?? null;
+    if (
+      last &&
+      (last.turn?.status === "running" ||
+        last.turn?.status === "waiting-approval" ||
+        last.turn?.status === "stopping")
+    ) {
+      return last;
+    }
+    await sleep(120);
+  }
+  throw new Error(`timed out waiting for a running helper; last=${JSON.stringify(last?.turn?.status ?? last)}`);
+}
+
+async function waitForCheckpointComplete(inst, threadId, turnId, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    const records = await invokeApi(inst, "checkpoints:list", { threadId });
+    last = records.find((r) => r.turnId === turnId) ?? null;
+    if (last?.status === "complete") return last;
+    if (last && last.status !== "capturing") {
+      throw new Error(`checkpoint capture ended as ${last.status}: ${last.reason ?? "no reason"}`);
+    }
+    await sleep(120);
+  }
+  throw new Error(`timed out waiting for checkpoint capture; last=${JSON.stringify(last)}`);
+}
+
+async function prepareCaptionStress(inst) {
+  const threadId = inst.ids.threadId;
+  await invokeApi(inst, "settings:set", { hydraAutoOpensPanels: false });
+  const before = await invokeApi(inst, "state:get");
+  const seededTurnId = before.threads.find((t) => t.id === threadId)?.turn?.id;
+  await invokeApi(inst, "turns:send", {
+    threadId,
+    text: "[mock:touch caption-stress.txt] prepare the synthetic checkpoint",
+  });
+  const prepared = await waitForThread(
+    inst,
+    threadId,
+    (t) => t.turn?.id !== seededTurnId && t.turn?.status === "done",
+    "the checkpoint preparation turn",
+    15_000,
+  );
+  await waitForCheckpointComplete(inst, threadId, prepared.turn.id);
+  const changeSummary = await invokeApi(inst, "checkpoints:changes", { threadId });
+  if (!changeSummary?.files?.length) {
+    const records = await invokeApi(inst, "checkpoints:list", { threadId }).catch((e) => String(e?.message ?? e));
+    throw new Error(`no checkpoint change summary: ${JSON.stringify({ changeSummary, records }).slice(0, 700)}`);
+  }
+  await invokeApi(inst, "threads:select", { id: null });
+  await sleep(140);
+  await invokeApi(inst, "threads:select", { id: threadId });
+  await inst.page.waitForSelector(".thread-changes", { timeout: 8000 }).catch((e) => {
+    throw new Error(`thread-changes capsule did not appear: ${String(e?.message ?? e).split("\n")[0]}`);
+  });
+  await invokeApi(inst, "turns:send", {
+    threadId,
+    text: "[mock:slow] [mock:approval] caption stress parent",
+  });
+  await waitForThread(
+    inst,
+    threadId,
+    (t) =>
+      t.turn?.id !== prepared.turn?.id &&
+      (t.turn?.status === "running" || t.turn?.status === "waiting-approval"),
+    "the stressed parent turn",
+  );
+  await invokeApi(inst, "threads:spawn-helper", {
+    parentId: threadId,
+    title: "Caption stress helper",
+    prompt: "[mock:slow] caption stress helper",
+  });
+  const helper = await waitForHelper(inst, threadId);
+  await inst.page.waitForSelector(".chat-helper-capsule", { timeout: 8000 }).catch((e) => {
+    throw new Error(`off-panel helper capsule did not appear: ${String(e?.message ?? e).split("\n")[0]}`);
+  });
+  await inst.page.waitForFunction(
+    () => document.querySelector(".branch-btn")?.textContent?.includes("p0-03-window-chrome"),
+    undefined,
+    { timeout: 8000 },
+  );
+  return { threadId, helperId: helper.id };
+}
+
+async function captionOverlapState(inst) {
+  const g = await geometry(inst.app, inst.page);
+  const state = await inst.page.evaluate((cap) => {
+    const header = document.querySelector(".chat-head");
+    const chat = document.querySelector(".chat");
+    if (!header || !chat) return { error: "no populated chat header" };
+    const popoverSelector = "[role='menu'], [role='dialog'], .openin-menu, .toolbox-pop, .hydra-mark-pop";
+    const rows = [];
+    let visible = 0;
+    for (const el of header.querySelectorAll("button, .badge")) {
+      if (el.closest(popoverSelector)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      visible++;
+      const crosses =
+        r.bottom > 0 &&
+        r.top < cap.height &&
+        r.right > cap.x + 0.5 &&
+        r.left < cap.x + cap.width - 0.5;
+      if (crosses) {
+        rows.push(
+          `${el.tagName.toLowerCase()}.${String(el.className).split(/\s+/)[0]}@${Math.round(r.left)},${Math.round(r.right)}`,
+        );
+      }
+    }
+    const missing = [];
+    for (const sel of [".branch-btn", ".more-controls-btn", ".toolbox-btn"]) {
+      const el = header.querySelector(sel);
+      const r = el?.getBoundingClientRect();
+      if (!el || !r || r.width < 12 || r.height < 12) missing.push(sel);
+    }
+    const level = [...chat.classList].find((c) => c.startsWith("chrome-fit-")) ?? "chrome-fit-0";
+    return { visible, overlaps: rows, missing, level };
+  }, g.caption);
+  if (state.error) throw new Error(state.error);
+  return { ...state, caption: g.caption, viewport: g.viewport };
+}
+
+async function exerciseCaptionStress(inst, label, captureEvidence = true) {
+  await inst.page.waitForSelector(".app", { timeout: 20_000 });
+  const stress = await prepareCaptionStress(inst);
+  const rows = [];
+  try {
+    for (const width of [860, 1000]) {
+      for (const sidebarWidth of [210, 268, 440]) {
+        await invokeApi(inst, "settings:set", { sidebarWidth });
+        await setWindowBounds(inst.app, width, 700);
+        await sleep(650);
+        const state = await captionOverlapState(inst);
+        assert(
+          state.overlaps.length === 0,
+          `${label} ${width}px/sidebar ${sidebarWidth}: ${state.overlaps.slice(0, 4).join("; ")}`,
+        );
+        assert(
+          state.missing.length === 0,
+          `${label} ${width}px/sidebar ${sidebarWidth}: required controls missing ${state.missing.join(",")}`,
+        );
+        rows.push(
+          `${width}/${sidebarWidth}:${state.level}:${Math.round(state.caption.x)}`,
+        );
+        if (captureEvidence && width === 860 && sidebarWidth === 440) {
+          const safeLabel = label.replace(/[^a-z0-9.-]+/gi, "-");
+          await capture(inst.app, inst.page, `caption-stress-${safeLabel}-860-440.png`);
+        }
+      }
+    }
+  } finally {
+    await invokeApi(inst, "turns:cancel", { threadId: stress.threadId }).catch(() => {});
+    await invokeApi(inst, "turns:cancel", { threadId: stress.helperId }).catch(() => {});
+    await invokeApi(inst, "settings:set", { sidebarWidth: 268, hydraAutoOpensPanels: true }).catch(() => {});
+  }
+  return rows.join(", ");
+}
+
+function captionStressScales() {
+  if (opts.scale) return [{ value: opts.scale, label: `forced-${opts.scale}` }];
+  return [
+    { value: 1, label: "forced-1" },
+    { value: 1.25, label: "forced-1.25" },
+    { value: 1.5, label: "forced-1.5" },
+    { value: null, label: "native" },
+  ];
+}
+
 async function waitProcessExit(app, started) {
   return Promise.race([started.then(() => true), sleep(5000).then(() => false)]);
 }
 
 async function run() {
+  if (opts.stressOnly) {
+    for (const scaleRun of captionStressScales()) {
+      await step(`stressed header controls stay clear at ${scaleRun.label} scaling`, async () => {
+        const inst = await launch("light", scaleRun.value ?? undefined, true);
+        try {
+          const details = await exerciseCaptionStress(
+            inst,
+            scaleRun.label,
+            scaleRun.value === null || Number.isInteger(scaleRun.value),
+          );
+          const g = await geometry(inst.app, inst.page);
+          return `${details}; display scale ${g.display.scaleFactor}, caption ${g.caption.width}px`;
+        } finally {
+          await closeInstance(inst);
+        }
+      });
+    }
+    return;
+  }
   // Dark launch first: seeding makes the dark appearance present before the
   // first window is created instead of flipping after launch.
   const dark = await launch("dark");
@@ -525,8 +826,9 @@ async function run() {
   await step("dark caption buttons are captured over the content", async () => {
     const g = await geometry(dark.app, dark.page);
     assert(g.caption.width > 80, `caption width ${g.caption.width}`);
-    await capture(dark.app, dark.page, "caption-dark.png", { x: g.caption.x - 12, y: 0, width: g.caption.width + 12, height: Math.max(54, g.caption.height + 10) });
-    return `caption ${g.caption.width}x${g.caption.height} at x ${g.caption.x}`;
+    const shot = await capture(dark.app, dark.page, "caption-dark.png", { x: g.caption.x, y: 4, width: g.caption.width, height: Math.max(40, g.caption.height - 8) });
+    assert(shot.lightPixelRatio > 0.001, `dark caption symbols are not visible (light pixel ratio ${shot.lightPixelRatio})`);
+    return `caption ${g.caption.width}x${g.caption.height} at x ${g.caption.x}, symbol ratio ${(shot.lightPixelRatio * 100).toFixed(2)}%`;
   });
   await closeInstance(dark);
 
@@ -555,6 +857,44 @@ async function run() {
       assert(Math.abs(g.caption.x + g.caption.width - g.viewport.width) <= 2,
         `caption ends at ${g.caption.x + g.caption.width}, viewport is ${g.viewport.width}`);
       return `${g.caption.width}x${g.caption.height}, right edge aligned`;
+    });
+
+    await step("live appearance switching reaches the native chrome", async () => {
+      const waitForAppearance = async (mode) => {
+        await t.page.waitForFunction(
+          (scheme) => document.documentElement.dataset.appearance === scheme,
+          mode,
+          { timeout: 8000 },
+        );
+        const deadline = Date.now() + 8000;
+        let gg = null;
+        do {
+          gg = await geometry(t.app, t.page);
+          if (gg.themeSource === mode) {
+            await sleep(350);
+            return gg;
+          }
+          await sleep(120);
+        } while (Date.now() < deadline);
+        throw new Error(`native theme source did not become ${mode}; last=${gg?.themeSource}`);
+      };
+      const captionShot = async (gg, name) =>
+        capture(t.app, t.page, name, {
+          x: gg.caption.x,
+          y: 4,
+          width: gg.caption.width,
+          height: Math.max(40, gg.caption.height - 8),
+        });
+      await invokeApi(t, "settings:set", { appearanceMode: "dark" });
+      const darkG = await waitForAppearance("dark");
+      const darkShot = await captionShot(darkG, "caption-live-dark.png");
+      assert(darkShot.lightPixelRatio > 0.001, `dark-mode caption symbols are not visible (light ratio ${darkShot.lightPixelRatio})`);
+      await invokeApi(t, "settings:set", { appearanceMode: "light" });
+      const lightG = await waitForAppearance("light");
+      const lightShot = await captionShot(lightG, "caption-live-light.png");
+      assert(lightShot.darkPixelRatio > 0.001, `light-mode caption symbols are not visible (dark ratio ${lightShot.darkPixelRatio})`);
+      g = lightG;
+      return `themeSource dark/light, symbol ratios ${(darkShot.lightPixelRatio * 100).toFixed(2)}%/${(lightShot.darkPixelRatio * 100).toFixed(2)}%`;
     });
 
     await step("pressing Alt does not bring back a menu", async () => {
@@ -821,9 +1161,21 @@ async function run() {
       assert(snapped.bounds.y + snapped.bounds.height <= area.y + area.height + 2, "bottom edge beyond work area");
       await capture(t.app, t.page, "snapped-left.png");
       await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.maximize());
-      await waitForWindowState(t.app, (s) => s.maximized, 3500);
+      const maxed = await waitForWindowState(t.app, (s) => s.maximized, 3500);
+      const overhang = {
+        left: maxed.area.x - maxed.bounds.x,
+        top: maxed.area.y - maxed.bounds.y,
+        right: maxed.bounds.x + maxed.bounds.width - (maxed.area.x + maxed.area.width),
+        bottom: maxed.bounds.y + maxed.bounds.height - (maxed.area.y + maxed.area.height),
+      };
+      assert(maxed.bounds.width >= maxed.area.width - 2, `maximized width ${maxed.bounds.width}, work area width ${maxed.area.width}`);
+      assert(maxed.bounds.height >= maxed.area.height - 2, `maximized height ${maxed.bounds.height}, work area height ${maxed.area.height}`);
+      for (const [side, value] of Object.entries(overhang)) {
+        assert(value >= -1 && value <= 16, `maximized ${side} overhang ${value}: ${JSON.stringify({ bounds: maxed.bounds, area: maxed.area })}`);
+      }
+      assert(Math.abs(overhang.left - overhang.right) <= 2, `asymmetric horizontal overhang ${JSON.stringify(overhang)}`);
       await capture(t.app, t.page, "maximized.png");
-      return `left snap ${snapped.bounds.width}x${snapped.bounds.height} stayed inside the work area`;
+      return `left snap ${snapped.bounds.width}x${snapped.bounds.height} and maximized ${maxed.bounds.width}x${maxed.bounds.height} stayed inside the work area`;
     });
 
     await step("hovering maximize invokes the Windows snap-layout affordance", async () => {
@@ -866,6 +1218,23 @@ async function run() {
     await closeInstance(t);
   }
 
+  for (const scaleRun of captionStressScales()) {
+    await step(`stressed header controls stay clear at ${scaleRun.label} scaling`, async () => {
+      const inst = await launch("light", scaleRun.value ?? undefined, true);
+      try {
+        const details = await exerciseCaptionStress(
+          inst,
+          scaleRun.label,
+          scaleRun.value === null || Number.isInteger(scaleRun.value),
+        );
+        const g = await geometry(inst.app, inst.page);
+        return `${details}; display scale ${g.display.scaleFactor}, caption ${g.caption.width}px`;
+      } finally {
+        await closeInstance(inst);
+      }
+    });
+  }
+
   await step("Alt+F4 closes the window", async () => {
     const alt = await launch("light");
     try {
@@ -903,6 +1272,7 @@ try {
   await run();
 } finally {
   for (const inst of instances.splice(0)) await closeInstance(inst).catch(() => {});
+  cleanupHelperArtifacts();
   manifest.finishedAt = new Date().toISOString();
   manifest.result = failures ? "fail" : "pass";
   writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");

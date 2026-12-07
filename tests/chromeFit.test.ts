@@ -1,0 +1,77 @@
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-08.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  anyRectCrossesCaption,
+  chromeFitClassName,
+  firstFittingChromeFitLevel,
+  readCaptionMetrics,
+  rectCrossesCaption,
+} from "../src/renderer/chromeFit";
+
+const caption = { x: 700, width: 138, height: 44 };
+const rect = (left: number, right: number, top = 8, bottom = 34) => ({
+  left,
+  right,
+  top,
+  bottom,
+  width: right - left,
+  height: bottom - top,
+});
+
+describe("window chrome fit geometry", () => {
+  it("detects only controls whose boxes enter the caption band", () => {
+    expect(rectCrossesCaption(rect(650, 699), caption)).toBe(false);
+    expect(rectCrossesCaption(rect(650, 701), caption)).toBe(true);
+    expect(rectCrossesCaption(rect(701, 760), caption)).toBe(true);
+    expect(rectCrossesCaption(rect(650, 760, 44, 70), caption)).toBe(false);
+    expect(anyRectCrossesCaption([rect(100, 180), rect(650, 690)], caption)).toBe(false);
+    expect(anyRectCrossesCaption([rect(100, 180), rect(650, 705)], caption)).toBe(true);
+  });
+
+  it("chooses the first compression level that fits", () => {
+    expect(firstFittingChromeFitLevel(() => true)).toBe(0);
+    expect(firstFittingChromeFitLevel((level) => level >= 2)).toBe(2);
+    expect(firstFittingChromeFitLevel(() => false)).toBe(4);
+    expect(chromeFitClassName(0)).toBe("");
+    expect(chromeFitClassName(3)).toBe(" chrome-fit-3");
+  });
+
+  it("treats an unmeasurable caption probe as no overlay", () => {
+    const probe = {
+      style: { cssText: "" },
+      parentNode: null,
+      remove() {},
+      getBoundingClientRect: () => ({
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: 0,
+        width: 0,
+        height: 0,
+      }),
+    };
+    const win = {
+      innerWidth: 800,
+      document: {
+        body: { appendChild() {} },
+        createElement: () => probe,
+      },
+    } as unknown as Window;
+
+    expect(readCaptionMetrics(win)).toEqual({ x: 800, width: 0, height: 44 });
+  });
+
+  it("keeps the stylesheet's compression ladder cumulative and bounded", () => {
+    const css = readFileSync(join(__dirname, "..", "src", "renderer", "styles.css"), "utf8");
+    expect(css).toContain(".chat-top-controls .branch-menu");
+    expect(css).toContain(".chat-top-controls .branch-btn");
+    expect(css).toContain(".chat:is(.chrome-fit-1, .chrome-fit-2, .chrome-fit-3, .chrome-fit-4)");
+    expect(css).toContain(".chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)");
+    expect(css).toContain(".chat:is(.chrome-fit-3, .chrome-fit-4) .chat-head > .badge");
+    expect(css).toContain(".chat.chrome-fit-4 .chat-top-controls .hydra-mark-root");
+  });
+});

@@ -41,7 +41,11 @@ export interface IpcOptions {
   focusWindow?: () => void;
   /** P0-03: match the caption buttons and window background to the
    *  renderer's resolved scheme. Only the main window's contents count. */
-  setWindowChrome?: (scheme: "light" | "dark", sender: WebContents) => void;
+  setWindowChrome?: (
+    scheme: "light" | "dark",
+    sender: WebContents,
+    mode?: import("../shared/types").AppearanceMode,
+  ) => void;
   /** v2.2.34 quick chat surface (main-owned second panel + expand
    *  handoff). Undefined in tests without a window. */
   quick?: {
@@ -190,7 +194,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     return opts.openDirectory();
   });
   handle("window:focus", () => opts.focusWindow?.());
-  handle("window:chrome", (p, event) => opts.setWindowChrome?.(p.scheme, event.sender));
+  handle("window:chrome", (p, event) => opts.setWindowChrome?.(p.scheme, event.sender, p.mode));
   handle("projects:toggle", (p) => engine.toggleProject(p.id, p.expanded));
   handle("projects:set-icon", (p) => engine.setProjectIcon(p.id, p.icon));
   handle("projects:delete", (p) => {

@@ -368,7 +368,10 @@ export const requestValidators = {
   "window:focus": vObject({}),
   // P0-03: the renderer reports the resolved light/dark scheme so main can
   // color the Windows caption buttons and the window background to match.
-  "window:chrome": vObject({ scheme: vEnum(["light", "dark"] as const) }),
+  "window:chrome": vObject({
+    scheme: vEnum(["light", "dark"] as const),
+    mode: vOptional(vEnum(APPEARANCE_MODES)),
+  }),
   "projects:create": vObject({ name: vNonEmptyString(120) }),
   // Deliberately EMPTY: the renderer can ask for the chooser but can never
   // name a path — the selected directory arrives only from main's dialog.
