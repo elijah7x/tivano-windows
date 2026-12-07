@@ -1581,7 +1581,7 @@ export function ChatView(props: {
             />
           )}
           {props.onToggleDock && (
-            <div className="chrome-capsule">
+            <div className="chrome-capsule terminal-dock-capsule">
               <button
                 className={`term-toggle ${terminalActive ? "on" : ""}`}
                 data-terminal-toggle="true"

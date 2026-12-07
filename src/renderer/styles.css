@@ -212,7 +212,7 @@ button.primary:hover {
 /* Anything a person can click, and every layer that can open over the band,
  * must not drag: a drag region swallows clicks on Windows. */
 button, input, textarea, select, a, summary, label,
-[role="button"], [role="menu"], [role="menuitem"], [role="dialog"], [role="listbox"],
+[role="button"], [role="menu"], [role="menuitem"], [role="dialog"], [role="list"], [role="listbox"],
 [role="option"], [role="tab"], [role="slider"], [contenteditable="true"],
 [class*="menu"], [class*="popover"], [class*="panel"], [class*="dialog"],
 [class*="modal"], [class*="palette"], .sidebar-edge {
@@ -230,6 +230,9 @@ button, input, textarea, select, a, summary, label,
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+  /* The tray's empty areas are part of the window chrome. Interactive rows
+   * and controls subtract themselves through the no-drag rules above. */
+  -webkit-app-region: drag;
 }
 
 .sidebar.sidebar-tray {
@@ -727,17 +730,32 @@ button, input, textarea, select, a, summary, label,
   min-width: 0;
   min-height: 0;
   position: relative;
+  container-type: inline-size;
 }
 
 .chat-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* P0-03: one row inside the caption band, clear of the caption buttons. */
+  /* P0-03: one row inside the caption band, clear of the caption buttons.
+   * The row itself is the drag surface; its controls are no-drag through the
+   * global chrome rule above. */
   box-sizing: border-box;
   min-height: var(--caption-h);
   padding: 6px calc(16px + var(--caption-w)) 6px 16px;
   border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+}
+
+/* At the macOS minimum width the sidebar leaves a narrow conversation pane.
+ * The terminal/git capsule duplicates tabs that remain available in Toolbox;
+ * collapse that duplicate first so the controls never crowd the Windows
+ * caption buttons. Wider panes keep the capsule visible. */
+@container (max-width: 760px) {
+  .chat-top-controls .terminal-dock-capsule,
+  .chat-top-controls .thread-changes {
+    display: none;
+  }
 }
 
 .chat-head.chat-head-empty {
