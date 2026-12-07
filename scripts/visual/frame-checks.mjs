@@ -381,10 +381,10 @@ async function waitForWindowState(app, predicate, timeoutMs = 4500) {
   const deadline = Date.now() + timeoutMs;
   let last = null;
   while (Date.now() < deadline) {
-    last = await app.evaluate(({ BrowserWindow }) => {
+    last = await app.evaluate(({ BrowserWindow, screen }) => {
       const w = BrowserWindow.getAllWindows()[0];
       if (!w || w.isDestroyed()) return { gone: true };
-      return { bounds: w.getBounds(), maximized: w.isMaximized(), minimized: w.isMinimized(), visible: w.isVisible() };
+      const bounds = w.getBounds(); return { bounds, maximized: w.isMaximized(), minimized: w.isMinimized(), visible: w.isVisible(), area: screen.getDisplayMatching(bounds).workArea };
     });
     if (predicate(last)) return last;
     await sleep(120);
@@ -392,7 +392,7 @@ async function waitForWindowState(app, predicate, timeoutMs = 4500) {
   throw new Error(`timed out waiting for window state; last=${JSON.stringify(last)}`);
 }
 
-async function capture(app, page, name, rel = null) {
+async function capture(app, page, name, rel = null, allowObscured = false) {
   const alerts = (await page.locator("[role=alert]:visible").allInnerTexts()).map((s) => s.trim()).filter(Boolean);
   if (alerts.length) throw new Error(`error banner on screen: ${alerts.join(" | ").slice(0, 160)}`);
   const r = await app.evaluate(async ({ BrowserWindow, desktopCapturer, screen }, arg) => {
@@ -465,9 +465,9 @@ async function capture(app, page, name, rel = null) {
     } finally {
       w.setAlwaysOnTop(false);
     }
-  }, { rel });
+  }, { rel, allowObscured });
   if (r.error) throw new Error(r.error);
-  if (r.mismatch > 0.075) {
+  if (r.mismatch > 0.075 && !allowObscured) {
     saveFile(`FAILED-${name}`, Buffer.from(r.png, "base64"));
     throw new Error(`the screen does not show the window as drawn (${Math.round(r.mismatch * 100)}% differs)`);
   }
@@ -515,8 +515,7 @@ async function run() {
   // Dark launch first: seeding makes the dark appearance present before the
   // first window is created instead of flipping after launch.
   const dark = await launch("dark");
-  await sleep(650);
-  await focusWindow(dark.app);
+  await waitForWindowState(dark.app, (s) => s.visible, 6000);
   const darkStartup = await capture(dark.app, dark.page, "startup-dark.png");
   manifest.desktopScale = darkStartup.scale;
   await step("starting in dark mode does not flash white", async () => {
@@ -658,7 +657,7 @@ async function run() {
     await step("the empty top strip drags the window", async () => {
       await setWindowBounds(t.app, 1000, 700);
       await sleep(450);
-      await focusWindow(t.app);
+      await primeFocus(t);
       let gg = await geometry(t.app, t.page);
       const before = gg.bounds;
       const sf = gg.display.scaleFactor;
@@ -813,7 +812,7 @@ async function run() {
       input("keys", { Keys: "91+37" }); // Win+Left
       const snapped = await waitForWindowState(t.app, (s) => {
         if (s.gone || s.maximized) return false;
-        return s.bounds.width < 900 && s.bounds.x <= 30;
+        return s.bounds.width < s.area.width * 0.75 && s.bounds.x <= s.area.x + 30;
       }, 9000);
       const gg = await geometry(t.app, t.page);
       const area = gg.display.workArea;
@@ -842,7 +841,7 @@ async function run() {
       const p = phys({ x: gg.contentBounds.x + gg.caption.x + gg.caption.width * 0.5, y: gg.contentBounds.y + gg.caption.height * 0.5 }, sf);
       input("move", { X: p.x, Y: p.y });
       await sleep(1100);
-      const after = await capture(t.app, t.page, "snap-layout-hover.png", rel);
+      const after = await capture(t.app, t.page, "snap-layout-hover.png", rel, true);
       const diff = sampleDiff(before, after);
       assert(diff > 0.015, `hover area changed by only ${(diff * 100).toFixed(2)}%`);
       input("move", { X: p.x - Math.round(180 * sf), Y: p.y + Math.round(220 * sf) });

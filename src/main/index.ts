@@ -387,6 +387,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
 }
 
 let win: BrowserWindow | null = null;
+let revealMainWindow: (() => void) | null = null;
 // v2.2.34 quick chat: the only second surface the guard admits. The
 // webContents is created synchronously inside `new BrowserWindow()` —
 // before our reference can be assigned — so admission rides a flag held
@@ -563,6 +564,7 @@ bootstrap = app.whenReady().then(async () => {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: false,
+      additionalArguments: [`--tivano-initial-scheme=${initialScheme}`],
     },
   });
 
@@ -572,7 +574,8 @@ bootstrap = app.whenReady().then(async () => {
     const reveal = () => {
       if (!shown.isDestroyed() && !shown.isVisible()) shown.show();
     };
-    shown.once("ready-to-show", reveal);
+    revealMainWindow = reveal;
+    if (process.platform !== "win32") shown.once("ready-to-show", reveal);
     // A renderer that never paints must not leave an invisible app behind.
     const revealFallback = setTimeout(reveal, 4000);
     revealFallback.unref?.();
@@ -1082,6 +1085,7 @@ bootstrap = app.whenReady().then(async () => {
       if (!win || win.isDestroyed() || sender !== win.webContents) return;
       win.setBackgroundColor(windowBackground(scheme));
       if (process.platform !== "darwin") win.setTitleBarOverlay(captionOverlay(scheme));
+      if (process.platform === "win32") revealMainWindow?.();
     },
     focusWindow: () => {
       if (!win || win.isDestroyed()) return;
@@ -1275,6 +1279,7 @@ bootstrap = app.whenReady().then(async () => {
   win.on("closed", () => {
     clearTimeout(postWindowFallback);
     win = null;
+    revealMainWindow = null;
   });
 
   // preventDefault FIRST — the async teardown runs while the window stays

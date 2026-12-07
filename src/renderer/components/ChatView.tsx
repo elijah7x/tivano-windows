@@ -581,9 +581,28 @@ export function ChatView(props: {
 }): React.JSX.Element {
   const t = useT();
   const endRef = useRef<HTMLDivElement>(null);
+  const chatRef = useRef<HTMLElement | null>(null);
+  const [narrowChrome, setNarrowChrome] = useState(false);
   // F03: scroll container for the conversation-outline rail.
   const timelineRef = useRef<HTMLDivElement>(null);
   const { thread } = props;
+
+  useLayoutEffect(() => {
+    const el = chatRef.current;
+    if (!el) return;
+    const read = () => {
+      const next = el.clientWidth <= 760;
+      setNarrowChrome((prev) => (prev === next ? prev : next));
+    };
+    read();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
+    ro?.observe(el);
+    window.addEventListener("resize", read);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", read);
+    };
+  }, []);
 
   // Per-turn checkpoint records — fetched by ledger identity, refetched
   // on "checkpoints-changed". A generation guard keeps late responses
@@ -1435,7 +1454,7 @@ export function ChatView(props: {
       ...(props.codex ? { codex: props.codex } : {}),
     };
     return (
-      <main className="chat">
+      <main ref={chatRef} className={`chat${narrowChrome ? " chrome-narrow" : ""}`}>
         {props.sidebarCollapsed && props.onToggleSidebar && (
           <header className="chat-head chat-head-empty">
             <button
@@ -1507,7 +1526,7 @@ export function ChatView(props: {
   const terminalActive = terminalShown(placement);
 
   return (
-    <main className="chat">
+    <main ref={chatRef} className={`chat${narrowChrome ? " chrome-narrow" : ""}`}>
       <header className="chat-head">
         {props.sidebarCollapsed && props.onToggleSidebar && (
           <button

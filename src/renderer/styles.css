@@ -730,7 +730,6 @@ button, input, textarea, select, a, summary, label,
   min-width: 0;
   min-height: 0;
   position: relative;
-  container-type: inline-size;
 }
 
 .chat-head {
@@ -751,11 +750,9 @@ button, input, textarea, select, a, summary, label,
  * The terminal/git capsule duplicates tabs that remain available in Toolbox;
  * collapse that duplicate first so the controls never crowd the Windows
  * caption buttons. Wider panes keep the capsule visible. */
-@container (max-width: 760px) {
-  .chat-top-controls .terminal-dock-capsule,
-  .chat-top-controls .thread-changes {
-    display: none;
-  }
+.chat.chrome-narrow .chat-top-controls .terminal-dock-capsule,
+.chat.chrome-narrow .chat-top-controls .thread-changes {
+  display: none;
 }
 
 .chat-head.chat-head-empty {

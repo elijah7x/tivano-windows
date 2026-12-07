@@ -106,6 +106,7 @@ export interface TivanoApi {
   onEvent(listener: (event: AppEvent) => void): () => void;
   /** Host platform — literal Node platform string, for F27 chord mapping. */
   platform: string;
+  initialScheme?: "light" | "dark" | null;
 }
 
 declare global {
