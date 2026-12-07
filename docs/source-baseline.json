@@ -1,0 +1,75 @@
+{
+  "repository_url": "https://github.com/elijah7x/tivano.git",
+  "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.2.2",
+  "release_date": "2026-12-07",
+  "tag": "v3.2.2",
+  "tag_object": "d1fd23d9a719d49c12f93fdd5f3006bae49e4764",
+  "commit": "7e5e17bdc440ac8c472460ab5e3b37bdb37d4660",
+  "acquired_at": "2026-12-07T14:30:00Z",
+  "acquisition_method": "Read-only git clone of the v3.2.2 tag, in detached HEAD; verified tag object d1fd23d9a719d49c12f93fdd5f3006bae49e4764 peels to commit 7e5e17bdc440ac8c472460ab5e3b37bdb37d4660, matching git ls-remote of the upstream repository. No upstream scripts executed, no dependencies installed.",
+  "fetch_refspec": "refs/tags/v3.2.2",
+  "object_match": "Tag v3.2.2 resolves to tag object d1fd23d9a719d49c12f93fdd5f3006bae49e4764, which peels to commit 7e5e17bdc440ac8c472460ab5e3b37bdb37d4660; both were compared against the local read-only clone and the upstream remote and match.",
+  "reference_policy": "Read-only reference, not a development checkout. Do not replace with current main/dev or execute upstream scripts. Obtain the reference source from the GitHub tag v3.2.2 (https://github.com/elijah7x/tivano/releases/tag/v3.2.2). Code that exists there is ported by translating its Swift files (AGENTS.md, Porting from the Mac source). Screens are compared against captures of the macOS app, taken with synthetic data and kept outside the repository.",
+  "relationship": "Tivano Windows is an independent Electron/React/TypeScript derivative rewrite targeting full parity with this frozen Tivano Mac baseline. It is not the original Droppy Code and does not claim endorsement or affiliation.",
+  "preserved_upstream_files": [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "TRADEMARK.md"
+  ],
+  "required_attribution": "Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app",
+  "import_scope": "Only the three upstream legal/attribution files were copied into the Windows project during source preparation. Swift code is translated into TypeScript rather than copied; the Mac source tree and its images/fonts remain outside the project as reference; no production data or credentials were imported.",
+  "validation_scope": "Source identity comparison only; no product build, test, launch or platform acceptance performed during preparation.",
+  "previous_baselines": [
+    {
+      "tag": "v3.2.1",
+      "tag_object": "06254b8d66389d1a0bd2d218c188c484b21fae64",
+      "commit": "5399b02b1472253e520d2ae4fe1ed75317651411",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.2.1",
+      "release_date": "2026-12-06",
+      "status": "historical - superseded as parity target on 2026-12-07 by v3.2.2; only Current focus and reply tables changed, so its captures stand for every other screen"
+    },
+    {
+      "tag": "v3.0.26",
+      "tag_object": "700f4f3e9a0c5f73378e46d389a88899d5a33a0f",
+      "commit": "23ac46c6f2e922d62b1a388f3ead7c42260e2dd4",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.0.26",
+      "release_date": "2026-11-27",
+      "status": "historical - superseded as parity target on 2026-12-07 by v3.2.1"
+    },
+    {
+      "tag": "v3.0.0",
+      "tag_object": "145684ceebc9c8e9a36ab563107150b9c2a8930a",
+      "commit": "15e03374f077343e500e8e5e3574c8c598162171",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.0.0",
+      "release_date": "2026-11-20",
+      "status": "historical - superseded as parity target on 2026-11-27 by v3.0.26"
+    },
+    {
+      "tag": "v2.5.7",
+      "tag_object": "1d022b0e332f1e8b5006e2e867cbca9b2e9c69b6",
+      "commit": "8d1b8c2814f51d105cb5bf4a0e3a6aa04fef8ca1",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v2.5.7",
+      "release_date": "2026-11-06",
+      "status": "historical - superseded as parity target on 2026-11-20 by v3.0.0"
+    },
+    {
+      "tag": "v2.2.34",
+      "tag_object": "bb7aa941895751fc2bfab2353adc00536179f36d",
+      "commit": "d4c27410553677354bd08e70becd20ebbd240183",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v2.2.34",
+      "release_date": "2026-10-31",
+      "acquired_at": "2026-10-31T15:29:18Z",
+      "acquisition_method": "Exclusive-created versioned directory; downloaded the GitHub source tarball for the exact peeled commit; verified MARKETING_VERSION=2.2.34 in config/release.xcconfig; extracted read-only (chmod a-w). Archive sha256 47c23c4f477ad8c2b831c3d4408279d009ab4e803faf2dee6361faf039104d7e (12,885,777 B). No upstream scripts executed, no dependencies installed.",
+      "status": "historical - superseded as parity target on 2026-11-07 by v2.5.7"
+    },
+    {
+      "tag": "v2.0.0",
+      "tag_object": "dcf12b2b06f581d450d6dc3b8e5c4cce15da179a",
+      "commit": "d31e093b356846ff538dd8ba0dc22d62598e4427",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v2.0.0",
+      "release_date": "2026-10-22",
+      "acquired_at": "2026-10-23T04:18:13Z",
+      "status": "historical — superseded as parity target on 2026-10-31 (upgrade-v2234); v2.0.0 parity evidence A0–A85 stays valid against it"
+    }
+  ]
+}

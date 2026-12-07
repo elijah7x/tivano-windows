@@ -1,0 +1,18 @@
+{
+  "repo": "elijah7x/tivano-windows",
+  "appId": 123456,
+  "installationId": 12345678,
+  "keyPath": "C:\\tivano\\secrets\\audit\\app.pem",
+  "zcode": "C:\\tivano\\zcode\\zcode.cjs",
+  "model": "glm-5.3",
+  "devinCli": "C:\\Users\\elijah\\AppData\\Local\\Programs\\Devin\\resources\\app\\extensions\\windsurf\\devin\\bin\\devin.exe",
+  "arbiterModel": "claude-opus-5-5-xhigh",
+  "arbiterTimeoutMinutes": 30,
+  "arbiterDailyCap": 6,
+  "referenceRoot": "C:\\tivano\\reference\\tivano-v3.2.2",
+  "referenceCaptures": "C:\\tivano\\reference\\captures-v3.2.2",
+  "visualRoot": "C:\\tivano\\visual\\heads",
+  "workRoot": "C:\\tivano\\audit",
+  "statusContext": "nyx/audit",
+  "timeoutMinutes": 30
+}
