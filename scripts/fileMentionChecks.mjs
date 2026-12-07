@@ -1,10 +1,10 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-14.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F05 remainder e2e — frozen @-mention suggestions (workspace index →
 // scored rows → "@path " draft insertion, TTL refresh on filesystem
-// change) and the frozen downloads popover (recent list, id-scoped
-// attach through main, Choose Files… pass-through,
-// recentDownloadsPicker setting gate, zh-Hans).
+// change), P2-66 popup placement/readability, and the frozen downloads
+// popover (recent list, id-scoped attach through main, Choose Files…
+// pass-through, recentDownloadsPicker setting gate, zh-Hans).
 // Synthetic files + the test-env directory seams only — nothing real.
 
 import { execFileSync } from "node:child_process";
@@ -64,6 +64,17 @@ export async function runFileMentionChecks({
   writeFileSync(join(work, "src", "engine-notes.md"), "x\n");
   writeFileSync(join(work, "src", "store.ts"), "x\n");
   writeFileSync(join(work, "README.md"), "x\n");
+  const longDirRel = "src/similarly-named-files-with-a-very-long-parent-directory-name";
+  const longPrefix = "alpha-common-prefix-with-many-shared-characters";
+  mkdirSync(join(work, ...longDirRel.split("/")), { recursive: true });
+  writeFileSync(
+    join(work, ...longDirRel.split("/"), `${longPrefix}-shared-middle-first.ts`),
+    "x\n",
+  );
+  writeFileSync(
+    join(work, ...longDirRel.split("/"), `${longPrefix}-shared-middle-second.ts`),
+    "x\n",
+  );
   writeFileSync(join(work, ".gitignore"), "node_modules/\n.hidden/\n");
   mkdirSync(join(work, "node_modules", "pkg"), { recursive: true });
   writeFileSync(join(work, "node_modules", "pkg", "junk.js"), "x\n");
@@ -168,13 +179,22 @@ export async function runFileMentionChecks({
       document.querySelector(".suggest-menu .suggest-row")?.textContent?.includes("engine"),
     { timeout: 8000 },
   );
-  const engRows = await page.locator(".suggest-menu .suggest-row .suggest-detail").allInnerTexts();
+  const engRows = await page
+    .locator(".suggest-menu .suggest-row")
+    .evaluateAll((rows) =>
+      rows.map((row) => ({
+        name: row.querySelector(".suggest-name")?.textContent ?? "",
+        detail: row.querySelector(".suggest-detail")?.textContent ?? "",
+        path: row.getAttribute("title") ?? "",
+      })),
+    );
   verify(
-    "FM-03 frozen ranking — engine.ts names first, README out",
+    "FM-03 frozen ranking — engine.ts names first, README out, parent detail",
     engRows.length >= 2 &&
-      engRows[0] === "src/engine.ts" &&
-      engRows.includes("src/engine-notes.md") &&
-      !engRows.some((r) => r === "README.md"),
+      engRows[0].name === "engine.ts" &&
+      engRows[1].name === "engine-notes.md" &&
+      engRows.slice(0, 2).every((r) => r.detail === "src") &&
+      !engRows.some((r) => r.path === "README.md"),
     engRows,
   );
 
@@ -188,7 +208,7 @@ export async function runFileMentionChecks({
   const draft = await page.locator(".composer textarea").inputValue();
   verify(
     "FM-04 Enter picks the second row → '@path '",
-    draft === `@${engRows[1]} `,
+    draft === `@${engRows[1].path} `,
     draft,
   );
   verify(
@@ -231,6 +251,198 @@ export async function runFileMentionChecks({
     .find((x) => x.id === tid)
     .messages.find((m) => m.role === "assistant")?.content ?? "";
   verify("FM-08 '@README.md' reaches the prompt", reply.includes("@README.md"), reply);
+
+  // P2-66: narrowing changes height in place instead of re-anchoring the
+  // menu; the row keeps the frozen 450px readable width when space allows.
+  await setDraft(page, "@src");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".suggest-menu .suggest-row").length >= 5,
+    { timeout: 8000 },
+  );
+  const menuRect = async () =>
+    page.evaluate(() => {
+      const el = document.querySelector(".suggest-menu");
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left,
+        top: r.top,
+        width: r.width,
+        height: r.height,
+        right: r.right,
+        bottom: r.bottom,
+        opensAbove: el.getAttribute("data-opens-above"),
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+      };
+    });
+  const wideMenu = await menuRect();
+  const anchorDelta = await page.evaluate(() => {
+    const menu = document.querySelector(".suggest-menu");
+    const ta = document.querySelector(".composer textarea");
+    if (!menu || !ta) return null;
+    return {
+      delta: menu.getBoundingClientRect().left - ta.getBoundingClientRect().left,
+      menuLeft: menu.getBoundingClientRect().left,
+      textareaLeft: ta.getBoundingClientRect().left,
+    };
+  });
+  verify(
+    "FM-66a0 popup anchors at the active token inside the textarea",
+    anchorDelta && anchorDelta.delta >= 8 && anchorDelta.delta <= 24,
+    anchorDelta,
+  );
+  await setDraft(page, `@${longPrefix}`);
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".suggest-menu .suggest-row").length === 2 &&
+      [
+        ...document.querySelectorAll(".suggest-menu .suggest-row"),
+      ].every((row) => row.getAttribute("title")?.includes("alpha-common-prefix")),
+    undefined,
+    { timeout: 8000 },
+  );
+  const narrowMenu = await menuRect();
+  verify(
+    "FM-66a narrowing keeps side/left/width and only shrinks height",
+    wideMenu &&
+      narrowMenu &&
+      wideMenu.opensAbove === "true" &&
+      narrowMenu.opensAbove === wideMenu.opensAbove &&
+      Math.abs(narrowMenu.left - wideMenu.left) <= 1 &&
+      Math.abs(narrowMenu.width - wideMenu.width) <= 1 &&
+      narrowMenu.height < wideMenu.height &&
+      Math.abs((narrowMenu.top + narrowMenu.height) - (wideMenu.top + wideMenu.height)) <= 2,
+    { wideMenu, narrowMenu },
+  );
+  verify(
+    "FM-66b popup uses the wider readable frozen width",
+    narrowMenu.width >= 440 && narrowMenu.width <= 450,
+    narrowMenu,
+  );
+
+  const longRows = await page
+    .locator(".suggest-menu .suggest-row")
+    .evaluateAll((rows) =>
+      rows.map((row) => ({
+        name: row.querySelector(".suggest-name")?.textContent ?? "",
+        detail: row.querySelector(".suggest-detail")?.textContent ?? "",
+        path: row.getAttribute("title") ?? "",
+      })),
+    );
+  verify(
+    "FM-66c parent-only detail and middle truncation keep similar paths readable",
+    longRows.length === 2 &&
+      longRows.every((r) => r.path.includes("similarly-named-files")) &&
+      longRows.every((r) => r.detail.startsWith("src/") && !r.detail.includes(".ts")) &&
+      longRows.some((r) => r.name.includes("…") || r.detail.includes("…")),
+    longRows,
+  );
+
+  const selectedContrast = async () =>
+    page.evaluate(() => {
+      const menu = document.querySelector(".suggest-menu");
+      const row = document.querySelector(".suggest-menu .suggest-row.sel");
+      const ink = row?.querySelector(".suggest-name");
+      if (!menu || !row || !ink) return 0;
+      const parse = (value) => {
+        const colorMatch = value.match(
+          /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/,
+        );
+        if (colorMatch) {
+          return [
+            Number.parseFloat(colorMatch[1]),
+            Number.parseFloat(colorMatch[2]),
+            Number.parseFloat(colorMatch[3]),
+            colorMatch[4] === undefined ? 1 : Number.parseFloat(colorMatch[4]),
+          ];
+        }
+        const m = value.match(/rgba?\(([^)]+)\)/);
+        if (!m) return [0, 0, 0, 1];
+        const parts = m[1].split(",").map((p) => Number.parseFloat(p));
+        return [parts[0] / 255, parts[1] / 255, parts[2] / 255, parts.length > 3 ? parts[3] : 1];
+      };
+      const over = (fg, bg) => [
+        fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+        fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+        fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+      ];
+      const lum = (rgb) => {
+        const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+      };
+      const surface = parse(getComputedStyle(menu).backgroundColor);
+      const selected = over(parse(getComputedStyle(row).backgroundColor), surface);
+      const text = parse(getComputedStyle(ink).color);
+      const l1 = lum(text);
+      const l2 = lum(selected);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    });
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { appearanceMode: "dark" }),
+  );
+  await page.waitForFunction(
+    () => document.documentElement.dataset.appearance === "dark",
+    { timeout: 5000 },
+  );
+  const darkContrast = await selectedContrast();
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { appearanceMode: "light" }),
+  );
+  await page.waitForFunction(
+    () => document.documentElement.dataset.appearance === "light",
+    { timeout: 5000 },
+  );
+  const lightContrast = await selectedContrast();
+  // (The computed color() form is parsed above because Chromium exposes
+  // color-mix() in CSS Color 4 serialization rather than rgba().)
+  verify(
+    "FM-66d selected-row contrast remains readable in dark and light themes",
+    darkContrast >= 4.5 && lightContrast >= 4.5,
+    { darkContrast, lightContrast },
+  );
+
+  // A constrained window and textarea scrolling must leave the fixed frame
+  // inside the viewport; the pure placement tests cover the exact flip math.
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { appearanceMode: "system" }),
+  );
+  await page.setViewportSize({ width: 460, height: 240 });
+  await page.waitForFunction(
+    () => window.innerWidth <= 470 && !!document.querySelector(".suggest-menu"),
+    { timeout: 5000 },
+  );
+  const smallMenu = await menuRect();
+  verify(
+    "FM-66e small viewport clamps the popup on screen",
+    smallMenu &&
+      smallMenu.left >= -1 &&
+      smallMenu.top >= -1 &&
+      smallMenu.right <= smallMenu.innerWidth + 1 &&
+      smallMenu.bottom <= smallMenu.innerHeight + 1,
+    smallMenu,
+  );
+  await setDraft(page, `${"wrap line\n".repeat(12)}@${longPrefix}`);
+  await page.waitForSelector(".suggest-menu .suggest-row", { timeout: 8000 });
+  await page.evaluate(() => {
+    const ta = document.querySelector(".composer textarea");
+    ta.scrollTop = 0;
+    ta.dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  await page.waitForTimeout(120);
+  const scrolledMenu = await menuRect();
+  verify(
+    "FM-66f textarea scroll keeps the mention popup clamped",
+    scrolledMenu &&
+      scrolledMenu.left >= -1 &&
+      scrolledMenu.top >= -1 &&
+      scrolledMenu.right <= scrolledMenu.innerWidth + 1 &&
+      scrolledMenu.bottom <= scrolledMenu.innerHeight + 1,
+    scrolledMenu,
+  );
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await page.waitForFunction(() => window.innerWidth >= 1100, { timeout: 5000 });
+  await page.locator(".composer textarea").press("Escape");
 
   // FM-09: a directory-less thread's search is empty — no menu, no crash.
   const bareId = await page.evaluate(() =>
@@ -395,17 +607,22 @@ export async function runFileMentionChecks({
     () =>
       [
         ...document.querySelectorAll(
-          ".suggest-menu .suggest-row .suggest-detail",
+          ".suggest-menu .suggest-row .suggest-name",
         ),
-      ].some((d) => d.textContent === "src/fresh-created.ts"),
+      ].some((d) => d.textContent === "fresh-created.ts"),
     { timeout: 8000 },
   );
   const freshRows = await page
-    .locator(".suggest-menu .suggest-row .suggest-detail")
-    .allInnerTexts();
+    .locator(".suggest-menu .suggest-row")
+    .evaluateAll((rows) =>
+      rows.map((row) => ({
+        name: row.querySelector(".suggest-name")?.textContent ?? "",
+        detail: row.querySelector(".suggest-detail")?.textContent ?? "",
+      })),
+    );
   verify(
-    "FM-11 created file is offered after the refresh",
-    freshRows.includes("src/fresh-created.ts"),
+    "FM-11 created file is offered after the refresh with parent detail",
+    freshRows.some((r) => r.name === "fresh-created.ts" && r.detail === "src"),
     freshRows,
   );
   await page.locator(".composer textarea").press("Escape");

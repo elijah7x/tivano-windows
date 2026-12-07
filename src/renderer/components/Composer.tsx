@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Composer: multiline input, Enter sends / Shift+Enter newline. While a
 // turn runs (F08 frozen parity): Enter stops the turn and sends the
@@ -6,7 +6,7 @@
 // draft lives in the client store keyed by thread id — switching
 // threads, remounts and failed sends never lose text.
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { ChatThread, DownloadItem } from "../../shared/types";
 import {
   builtinSlashCommands,
@@ -14,7 +14,13 @@ import {
   slashSuggestions,
   type SlashCommand,
 } from "../../shared/slashCommands";
-import { mentionQueryAt } from "../../shared/fileMention";
+import {
+  fileMentionMenuPosition,
+  mentionBaseName,
+  mentionParentDirectory,
+  mentionQueryAt,
+  type FileMentionMenuPosition,
+} from "../../shared/fileMention";
 import { quoteExcerpt } from "../../shared/replyQuote";
 import { useT } from "../locale";
 import { api, clientStore, tryCall } from "../client";
@@ -23,6 +29,8 @@ import { AttachChip } from "./AttachChip";
 import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
+import { FileMentionRowText } from "./FileMentionRowText";
+import { textareaCaretRect } from "../textareaCaret";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
@@ -268,9 +276,91 @@ export function Composer(props: {
 
   const fileRows =
     mention && dismissedText !== text ? fileItems : [];
+  const fileRowParts = fileRows.map((path) => ({
+    path,
+    title: mentionBaseName(path),
+    detail: mentionParentDirectory(path),
+  }));
   const items = slashItems;
   const suggestOpen = items.length > 0 || fileRows.length > 0;
-  const sel = Math.min(selIdx, Math.max(0, (items.length || fileRows.length) - 1));
+  const suggestCount = items.length || fileRows.length;
+  const suggestTokenStart = items.length > 0 ? slash?.start ?? 0 : mention?.start ?? 0;
+  const sel = Math.min(selIdx, Math.max(0, suggestCount - 1));
+  const uiFontSize = clientStore.snapshot?.settings.fontSizes?.ui;
+  const suggestMenuRef = useRef<HTMLDivElement | null>(null);
+  const suggestSideRef = useRef<boolean | null>(null);
+  const [suggestPos, setSuggestPos] = useState<FileMentionMenuPosition | null>(null);
+
+  useLayoutEffect(() => {
+    if (!suggestOpen) {
+      suggestSideRef.current = null;
+      setSuggestPos(null);
+      return;
+    }
+    const update = () => {
+      const el = taRef.current;
+      if (!el) return;
+      const anchor = textareaCaretRect(el, suggestTokenStart);
+      if (!anchor) return;
+      const viewport = {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      };
+      const uiOffset = Number.parseFloat(
+        window
+          .getComputedStyle(document.documentElement)
+          .getPropertyValue("--fs-ui-off"),
+      );
+      const base = {
+        anchor,
+        viewport,
+        itemCount: suggestCount,
+        containerWidth: el.getBoundingClientRect().width,
+        rowHeight: 26 + (Number.isFinite(uiOffset) ? uiOffset : 0),
+      };
+      const first = fileMentionMenuPosition({ ...base, lockedOpensAbove: null });
+      if (suggestSideRef.current === null) suggestSideRef.current = first.opensAbove;
+      const next = fileMentionMenuPosition({
+        ...base,
+        lockedOpensAbove: suggestSideRef.current,
+      });
+      setSuggestPos((previous) =>
+        previous &&
+        previous.left === next.left &&
+        previous.top === next.top &&
+        previous.width === next.width &&
+        previous.height === next.height &&
+        previous.opensAbove === next.opensAbove
+          ? previous
+          : next,
+      );
+    };
+
+    update();
+    const el = taRef.current;
+    const observer =
+      el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    if (el) observer?.observe(el);
+    el?.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    document.addEventListener("scroll", update, true);
+    return () => {
+      observer?.disconnect();
+      el?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      document.removeEventListener("scroll", update, true);
+    };
+  }, [suggestOpen, suggestCount, suggestTokenStart, text, caret, uiFontSize]);
+
+  useEffect(() => {
+    if (!suggestOpen) return;
+    const row = suggestMenuRef.current?.querySelector<HTMLElement>(
+      `[data-suggest-index="${sel}"]`,
+    );
+    if (row && typeof row.scrollIntoView === "function") {
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }, [sel, suggestOpen, suggestCount]);
 
   const pick = (c: SlashCommand) => {
     clientStore.setDraftCommand(thread.id, {
@@ -442,12 +532,24 @@ export function Composer(props: {
       <div className="composer-input-wrap">
         {suggestOpen && (
           <div
+            ref={suggestMenuRef}
             className="suggest-menu"
             role="listbox"
+            data-opens-above={suggestPos ? String(suggestPos.opensAbove) : undefined}
             aria-label={
               items.length > 0
                 ? t("Commands · Recently used first")
                 : t("Files")
+            }
+            style={
+              suggestPos
+                ? {
+                    left: `${suggestPos.left}px`,
+                    top: `${suggestPos.top}px`,
+                    width: `${suggestPos.width}px`,
+                    height: `${suggestPos.height}px`,
+                  }
+                : { visibility: "hidden" }
             }
           >
             {items.length > 0 ? (
@@ -458,6 +560,7 @@ export function Composer(props: {
                     key={c.name}
                     role="option"
                     aria-selected={i === sel}
+                    data-suggest-index={i}
                     className={`suggest-row${i === sel ? " sel" : ""}`}
                     onMouseEnter={() => setSelIdx(i)}
                     onMouseDown={(e) => {
@@ -473,22 +576,27 @@ export function Composer(props: {
             ) : (
               <>
                 <div className="suggest-head">{t("Files")}</div>
-                {fileRows.map((p, i) => (
+                {fileRowParts.map((row, i) => (
                   <button
-                    key={p}
+                    key={row.path}
                     role="option"
                     aria-selected={i === sel}
-                    className={`suggest-row${i === sel ? " sel" : ""}`}
+                    data-suggest-index={i}
+                    title={row.path}
+                    className={`suggest-row suggest-file-row${i === sel ? " sel" : ""}`}
                     onMouseEnter={() => setSelIdx(i)}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      pickFile(p);
+                      pickFile(row.path);
                     }}
                   >
-                    <span className="suggest-name">
-                      {p.slice(p.lastIndexOf("/") + 1)}
+                    <span className="suggest-file-icon" aria-hidden="true">
+                      <svg viewBox="0 0 16 16">
+                        <path d="M4 1.8h5l3 3v9.4H4z" />
+                        <path d="M9 1.8v3h3" />
+                      </svg>
                     </span>
-                    <span className="suggest-detail">{p}</span>
+                    <FileMentionRowText title={row.title} detail={row.detail} />
                   </button>
                 ))}
               </>

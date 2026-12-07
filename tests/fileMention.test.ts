@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-14.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F05 @-mention + downloads: the frozen word-scan and FileIndex scoring
 // port, the cached directory index (git → enumerate fallback, skip set,
@@ -13,7 +13,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   compileMentionIndex,
   containsBytes,
+  fileMentionDesiredHeight,
+  fileMentionMenuPosition,
+  fileMentionRowLayout,
+  fileMentionSuggestionPlacement,
+  mentionBaseName,
+  mentionParentDirectory,
   mentionQueryAt,
+  middleTruncateText,
   scoreMentionIndex,
   scoreMentionPaths,
 } from "../src/shared/fileMention";
@@ -362,5 +369,139 @@ describe("DownloadsService (frozen RecentDownloads)", () => {
     const svc = new DownloadsService(null);
     expect(await svc.list()).toEqual([]);
     expect(svc.dir()).toBeNull();
+  });
+});
+
+describe("P2-66 mention popup readability and placement", () => {
+  it("shows only the parent folder and basename from POSIX mention paths", () => {
+    expect(mentionParentDirectory("src/main/store.ts")).toBe("src/main");
+    expect(mentionParentDirectory("packages/core/deep/file name.tsx")).toBe(
+      "packages/core/deep",
+    );
+    expect(mentionParentDirectory("README.md")).toBe("");
+    expect(mentionParentDirectory("src/folder/")).toBe("src");
+    expect(mentionBaseName("src/main/store.ts")).toBe("store.ts");
+    expect(mentionBaseName("src/folder/")).toBe("folder");
+  });
+
+  it("uses the frozen 450/300 width rule and 148px above/below threshold", () => {
+    expect(
+      fileMentionSuggestionPlacement({
+        desiredHeight: 100,
+        containerWidth: 390,
+        spaceAbove: 180,
+        spaceBelow: 300,
+      }),
+    ).toEqual({ width: 390, height: 100, opensAbove: true });
+    expect(
+      fileMentionSuggestionPlacement({
+        desiredHeight: 100,
+        containerWidth: 500,
+        spaceAbove: 100,
+        spaceBelow: 200,
+      }),
+    ).toEqual({ width: 450, height: 100, opensAbove: false });
+    expect(
+      fileMentionSuggestionPlacement({
+        desiredHeight: 100,
+        containerWidth: 250,
+        spaceAbove: 160,
+        spaceBelow: 0,
+      }).width,
+    ).toBe(300);
+    expect(
+      fileMentionSuggestionPlacement({
+        desiredHeight: 300,
+        containerWidth: 500,
+        spaceAbove: 148,
+        spaceBelow: 400,
+      }),
+    ).toMatchObject({ height: 148, opensAbove: true });
+  });
+
+  it("narrows result height in place when the above/below side is locked", () => {
+    const anchor = { left: 100, top: 300, bottom: 320 };
+    const viewport = { width: 900, height: 600 };
+    const wide = fileMentionMenuPosition({
+      anchor,
+      viewport,
+      itemCount: 8,
+      containerWidth: 620,
+      lockedOpensAbove: null,
+    });
+    const narrow = fileMentionMenuPosition({
+      anchor,
+      viewport,
+      itemCount: 1,
+      containerWidth: 620,
+      lockedOpensAbove: wide.opensAbove,
+    });
+    expect(wide.opensAbove).toBe(true);
+    expect(narrow.opensAbove).toBe(true);
+    expect(narrow.left).toBe(wide.left);
+    expect(narrow.width).toBe(450);
+    expect(fileMentionDesiredHeight(1)).toBe(70);
+    expect(fileMentionDesiredHeight(1, 27)).toBe(71);
+    expect(narrow.height).toBe(70);
+    expect(narrow.top).toBe(anchor.top - 4 - 70);
+  });
+
+  it("flips and clamps inside a small top-constrained viewport", () => {
+    const pos = fileMentionMenuPosition({
+      anchor: { left: 390, top: 45, bottom: 65 },
+      viewport: { width: 400, height: 160 },
+      itemCount: 8,
+      containerWidth: 500,
+      lockedOpensAbove: null,
+    });
+    expect(pos.opensAbove).toBe(false);
+    expect(pos.width).toBe(384);
+    expect(pos.height).toBe(83);
+    expect(pos.left).toBe(8);
+    expect(pos.top).toBe(69);
+    expect(pos.top + pos.height).toBeLessThanOrEqual(160 - 8);
+  });
+
+  it("clamps a sticky-side frame after scroll moves the anchor", () => {
+    const pos = fileMentionMenuPosition({
+      anchor: { left: 120, top: 10, bottom: 30 },
+      viewport: { width: 700, height: 500 },
+      itemCount: 8,
+      containerWidth: 620,
+      lockedOpensAbove: true,
+    });
+    expect(pos.top).toBeGreaterThanOrEqual(8);
+    expect(pos.top + pos.height).toBeLessThanOrEqual(500 - 8);
+    expect(pos.left).toBe(120);
+  });
+
+  it("allocates the compressed row with the frozen spacing and 36% detail rule", () => {
+    expect(fileMentionRowLayout(200, 80, 400, 12)).toEqual({
+      fits: true,
+      titleMaxWidth: 200,
+      detailMaxWidth: 80,
+    });
+    expect(fileMentionRowLayout(300, 100, 250, 12)).toEqual({
+      fits: false,
+      titleMaxWidth: 153,
+      detailMaxWidth: 85,
+    });
+    expect(fileMentionRowLayout(300, 40, 250, 12)).toEqual({
+      fits: false,
+      titleMaxWidth: 198,
+      detailMaxWidth: 40,
+    });
+  });
+
+  it("middle-truncates long names without splitting Unicode code points", () => {
+    const measure = (value: string) => Array.from(value).length * 6;
+    expect(middleTruncateText("abcdefghijklmnopqrst", 60, measure)).toBe(
+      "abcde…qrst",
+    );
+    const unicode = middleTruncateText("ab😀cdxyz-long-name", 48, measure);
+    expect(Array.from(unicode).length * 6).toBeLessThanOrEqual(48);
+    expect(unicode).toContain("…");
+    expect(unicode.startsWith("ab")).toBe(true);
+    expect(middleTruncateText("short", 100, measure)).toBe("short");
   });
 });

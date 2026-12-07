@@ -1,8 +1,11 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F05 / P1-26 @-mention suggestions — frozen ComposerView.refreshSuggestions
 // word scan + FileIndex.search scoring with byte-level ASCII search,
 // pre-built index caching, and a true pre-walk byte-presence filter.
+// P2-66 ports the frozen mention-popup placement/readability rules:
+// above/below sizing with a 148pt minimum, width 450 clamped to the
+// composer (minimum 300), parent-folder details, and middle truncation.
 
 const UTF8_ENCODER = new TextEncoder();
 
@@ -384,4 +387,166 @@ export function scoreMentionPaths(
     insertBest(best, path, score - Math.min(path.length, 99), limit);
   }
   return best.map((b) => b.path);
+}
+
+export function mentionParentDirectory(path: string): string {
+  const trimmed = path.replace(/\/+$/, "");
+  if (trimmed === "") return "";
+  const parts = trimmed.split("/").filter((part) => part !== "");
+  return parts.slice(0, -1).join("/");
+}
+
+export function mentionBaseName(path: string): string {
+  const trimmed = path.replace(/\/+$/, "");
+  if (trimmed === "") return path;
+  const parts = trimmed.split("/").filter((part) => part !== "");
+  return parts.at(-1) ?? trimmed;
+}
+
+export interface FileMentionPlacementInput {
+  readonly desiredHeight: number;
+  readonly containerWidth: number;
+  readonly spaceAbove: number;
+  readonly spaceBelow: number;
+  readonly preferredWidth?: number;
+  readonly minAboveHeight?: number;
+}
+
+export function fileMentionSuggestionPlacement({
+  desiredHeight,
+  containerWidth,
+  spaceAbove,
+  spaceBelow,
+  preferredWidth = 450,
+  minAboveHeight = 148,
+}: FileMentionPlacementInput): { width: number; height: number; opensAbove: boolean } {
+  const clampedContainer = Math.floor(containerWidth);
+  const width = clampedContainer > 0
+    ? Math.min(preferredWidth, Math.max(300, clampedContainer))
+    : preferredWidth;
+  const opensAbove = spaceAbove >= minAboveHeight || spaceAbove >= spaceBelow;
+  const sideSpace = Math.floor(opensAbove ? spaceAbove : spaceBelow);
+  const height = Math.min(desiredHeight, Math.max(70, sideSpace));
+  return { width, height, opensAbove };
+}
+
+export function fileMentionDesiredHeight(itemCount: number, rowHeight = 26): number {
+  return Math.min(440, 44 + Math.max(1, itemCount) * rowHeight);
+}
+
+export interface FileMentionAnchorRect {
+  readonly left: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export interface FileMentionMenuPositionInput {
+  readonly anchor: FileMentionAnchorRect;
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly itemCount: number;
+  readonly containerWidth: number;
+  readonly rowHeight?: number;
+  readonly lockedOpensAbove?: boolean | null;
+  readonly margin?: number;
+  readonly gap?: number;
+}
+
+export interface FileMentionMenuPosition {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly opensAbove: boolean;
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+export function fileMentionMenuPosition({
+  anchor,
+  viewport,
+  itemCount,
+  containerWidth,
+  rowHeight = 26,
+  lockedOpensAbove = null,
+  margin = 8,
+  gap = 4,
+}: FileMentionMenuPositionInput): FileMentionMenuPosition {
+  const desiredHeight = fileMentionDesiredHeight(itemCount, rowHeight);
+  const spaceAbove = Math.max(0, anchor.top - margin - gap);
+  const spaceBelow = Math.max(0, viewport.height - anchor.bottom - margin - gap);
+  const placement = fileMentionSuggestionPlacement({
+    desiredHeight,
+    containerWidth,
+    spaceAbove,
+    spaceBelow,
+  });
+  const opensAbove = lockedOpensAbove ?? placement.opensAbove;
+  const sideSpace = Math.floor(opensAbove ? spaceAbove : spaceBelow);
+  const sideLimitedHeight =
+    sideSpace >= 70
+      ? Math.min(desiredHeight, Math.max(70, sideSpace))
+      : Math.min(desiredHeight, Math.max(40, sideSpace));
+  const viewportLimitedHeight = Math.max(40, Math.floor(viewport.height - margin * 2));
+  const height = Math.max(40, Math.min(sideLimitedHeight, viewportLimitedHeight));
+
+  const viewportWidth = Math.max(120, Math.floor(viewport.width - margin * 2));
+  const width = Math.max(120, Math.min(placement.width, viewportWidth));
+  const maxLeft = Math.max(margin, Math.floor(viewport.width - width - margin));
+  const left = Math.round(clampNumber(anchor.left, margin, maxLeft));
+
+  const rawTop = opensAbove ? anchor.top - gap - height : anchor.bottom + gap;
+  const maxTop = Math.max(margin, Math.floor(viewport.height - height - margin));
+  const top = Math.round(clampNumber(rawTop, margin, maxTop));
+
+  return { left, top, width, height, opensAbove };
+}
+
+export function fileMentionRowLayout(
+  titleWidth: number,
+  detailWidth: number,
+  rowWidth: number,
+  spacing = 12,
+): { fits: boolean; titleMaxWidth: number; detailMaxWidth: number } {
+  if (titleWidth + detailWidth + spacing <= rowWidth) {
+    return { fits: true, titleMaxWidth: titleWidth, detailMaxWidth: detailWidth };
+  }
+  const available = Math.max(0, rowWidth - spacing);
+  const minimumDetail = Math.min(detailWidth, Math.floor(available * 0.36));
+  const titleMaxWidth = Math.min(titleWidth, Math.max(0, available - minimumDetail));
+  const detailMaxWidth = Math.max(0, available - titleMaxWidth);
+  return { fits: false, titleMaxWidth, detailMaxWidth };
+}
+
+export function middleTruncateText(
+  text: string,
+  maxWidth: number,
+  measure: (value: string) => number,
+): string {
+  if (maxWidth < 0) return "";
+  if (measure(text) <= maxWidth) return text;
+  const ellipsis = "…";
+  if (measure(ellipsis) > maxWidth) return "";
+  const chars = Array.from(text);
+  let low = 0;
+  let high = chars.length;
+  while (low < high) {
+    const kept = Math.ceil((low + high) / 2);
+    const headCount = Math.ceil(kept / 2);
+    const tailCount = Math.floor(kept / 2);
+    const candidate =
+      chars.slice(0, headCount).join("") +
+      ellipsis +
+      (tailCount > 0 ? chars.slice(chars.length - tailCount).join("") : "");
+    if (measure(candidate) <= maxWidth) low = kept;
+    else high = kept - 1;
+  }
+  const headCount = Math.ceil(low / 2);
+  const tailCount = Math.floor(low / 2);
+  return (
+    chars.slice(0, headCount).join("") +
+    ellipsis +
+    (tailCount > 0 ? chars.slice(chars.length - tailCount).join("") : "")
+  );
 }
