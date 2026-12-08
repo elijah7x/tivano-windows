@@ -320,4 +320,43 @@ describe("thread worktree removal session ownership", () => {
     expect(res.kind).toBe("removed");
     expect(events).toEqual([`end:${r.threadId}`, "remove"]);
   });
+
+  it("deleteThread waits for provider teardown before removing the directory", async () => {
+    const events: string[] = [];
+    let releaseSession!: () => void;
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve;
+    });
+    const provider: ProviderAdapter = {
+      descriptor: { id: "delete-session-stub", label: "Delete Session Stub", mode: "codex", synthetic: true },
+      start: () => ({ cancel() {}, resume() {} }),
+      endSession: (id) => {
+        events.push(`end:${id}`);
+        return sessionGate;
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    const r = rig(tmp("wt-delete-session-"), provider);
+    const wtDir = join(r.dataRoot, "worktrees", r.projectId, "wt-delete-owned");
+    mkdirSync(wtDir, { recursive: true });
+    (r.engine as unknown as { store: Store }).store.update((d) => {
+      const t = d.threads.find((x) => x.id === r.threadId);
+      if (t) t.worktreeDir = wtDir;
+    });
+    r.engine.attachWorktrees({
+      worktreeRemove: async () => {
+        events.push("remove");
+        return { kind: "removed" as const, directory: wtDir };
+      },
+    } as never);
+
+    r.engine.deleteThread(r.threadId);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toEqual([`end:${r.threadId}`]);
+    releaseSession();
+    for (let i = 0; i < 20 && !events.includes("remove"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(events).toEqual([`end:${r.threadId}`, "remove"]);
+  });
 });

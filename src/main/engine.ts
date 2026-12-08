@@ -1811,7 +1811,12 @@ export class Engine {
     this.threadAccessOrder.delete(id);
     this.handles.get(id)?.cancel();
     this.handles.delete(id);
-    this.provider.endSession?.(id);
+    // The provider child may use the worktree as its cwd. Keep the teardown
+    // promise and serialize worktree removal behind it below; deletion itself
+    // stays synchronous because removal was already best-effort/async.
+    const sessionTeardown = Promise.resolve()
+      .then(() => this.provider.endSession?.(id))
+      .catch(() => {});
     this.checkpoints?.threadDeleted(id);
     this.pendingAttachments.delete(id);
     this.hydraBackupReportGens.delete(id);
@@ -1831,9 +1836,13 @@ export class Engine {
     if (wt !== undefined && this.worktrees && !sharedWorktree) {
       const projectId = del.projectId;
       if (projectId) {
-        if (del.hydraHead)
-          void this.worktrees.hydraCopyRemove(projectId, wt).catch(() => {});
-        else void this.worktrees.worktreeRemove(projectId, wt).catch(() => {});
+        void sessionTeardown
+          .then(() =>
+            del.hydraHead
+              ? this.worktrees!.hydraCopyRemove(projectId, wt)
+              : this.worktrees!.worktreeRemove(projectId, wt),
+          )
+          .catch(() => {});
       }
     }
     // Upstream `AppModel.delete` / `Storage.deleteDocuments` removes only the
