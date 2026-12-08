@@ -77,6 +77,16 @@ function isInside(base, p) {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+function existingRealAncestor(p) {
+  let current = p;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+  return realpathSync(current);
+}
+
 function newestMtime(dir) {
   let newest = 0;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -110,7 +120,15 @@ if (readdirSync(out).length) {
   const manifestPath = join(out, "manifest.json");
   if (!existsSync(manifestPath)) die(`${out} is not empty and holds no frame-checks manifest; pick a new folder`);
   const previous = JSON.parse(readFileSync(manifestPath, "utf8"));
-  for (const f of previous.files ?? []) rmSync(join(out, f), { force: true });
+  for (const f of previous.files ?? []) {
+    if (typeof f !== "string" || f.length === 0 || isAbsolute(f)) die(`${manifestPath} lists an invalid file entry`);
+    const target = resolve(out, f);
+    const realAncestor = existingRealAncestor(target);
+    if (!isInside(out, target) || target === out || !realAncestor || !isInside(out, realAncestor)) {
+      die(`${manifestPath} lists a file outside the evidence folder`);
+    }
+    rmSync(target, { force: true });
+  }
   rmSync(manifestPath, { force: true });
   if (readdirSync(out).length) die(`${out} still holds files the earlier run did not list; pick a new folder`);
 }
