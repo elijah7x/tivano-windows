@@ -28,10 +28,10 @@ param(
   [ValidateSet(0, 1)][int]$ReapOrphanedTestApps = 1,
   [string]$SyncSource = 'C:\tivano\audit\tool',
   [string]$SyncTarget = 'C:\tivano\pr-bot\tool\scripts',
-  [ValidateSet('desktop', 'cli')][string]$DevinMode = 'desktop',
+  [ValidateSet('desktop', 'cli')][string]$DevinMode = 'cli',
   [string]$DevinCliPath = '',
   [ValidatePattern('^[A-Za-z0-9._-]+$')][string]$DevinModel = 'swe-2-1-max',
-  [ValidateRange(15, 480)][int]$CliMaxRunMinutes = 150,
+  [ValidateRange(15, 480)][int]$CliMaxRunMinutes = 240,
   [string]$CliMissionPath = '',
   [int]$CloudWeeklyCap = 4,
   [ValidateRange(0, 100)][int]$CloudMaxOpenPrs = 6,
@@ -1387,6 +1387,24 @@ function Get-DevinDesktopProcesses {
   })
 }
 
+function Invoke-TaskkillTreeSafe {
+  param([int]$ProcessId)
+  if ($ProcessId -le 0 -or $ProcessId -eq $PID) { return 1 }
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $code = 1
+  try {
+    $tk = Join-Path ([Environment]::GetFolderPath('System')) 'taskkill.exe'
+    $null = & $tk /T /F /PID $ProcessId 2>&1
+    $code = [int]$LASTEXITCODE
+  } catch {
+    $code = 1
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+  return $code
+}
+
 function Stop-DevinDesktop {
   # Stop only Devin Desktop's own process trees; the Devin CLI (bin\devin.exe) used by the
   # PR reviewer, the audit arbiter and the cloud lane must keep running.
@@ -1396,7 +1414,7 @@ function Stop-DevinDesktop {
   foreach ($desk in $procs) {
     $deskPid = [int]$desk.ProcessId
     if ($deskPid -le 0 -or $cloudIds.Contains($deskPid)) { continue }
-    $null = & taskkill.exe /T /F /PID $deskPid 2>&1
+    $null = Invoke-TaskkillTreeSafe $deskPid
     $stopped++
   }
   if ($stopped -gt 0) {
@@ -1495,8 +1513,8 @@ function Stop-StrayApps {
         if ($hasVisibleWindow) { continue }
       }
       $mb = [int][Math]::Round($wsBytes / 1048576.0)
-      $null = & taskkill.exe /T /F /PID $rootId 2>&1
-      if ($LASTEXITCODE -eq 0) {
+      $killCode = Invoke-TaskkillTreeSafe $rootId
+      if ($killCode -eq 0) {
         Write-Log ('stray app closed: ' + $baseName + ' (' + $mb + ' MB)')
       }
     }
@@ -1774,8 +1792,8 @@ function Stop-OrphanedTestApps {
 
     $mb = [int][Math]::Round($wsBytes / 1048576.0)
     $ageText = ([Math]::Round([double]$root.ageHours, 1)).ToString('0.#', [Globalization.CultureInfo]::InvariantCulture)
-    $null = & taskkill.exe /T /F /PID $rootId 2>&1
-    if ($LASTEXITCODE -eq 0) {
+    $killCode = Invoke-TaskkillTreeSafe $rootId
+    if ($killCode -eq 0) {
       Write-Log ('orphaned test app closed: electron pid ' + $rootId + ' (' + $ageText + 'h, ' + $mb + ' MB)')
     }
   }
@@ -3694,33 +3712,101 @@ function Test-CliRunAlive {
 
 function Get-CliRunActivityUtc {
   param($State)
-  $newest = Parse-UtcTimestamp ([string]$State['startedAtUtc'])
-  $candidates = @()
+  $started = Parse-UtcTimestamp ([string]$State['startedAtUtc'])
+  $newest = $started
   $runDir = [string]$State['runDir']
   if ($runDir -and (Test-Path -LiteralPath $runDir -PathType Container)) {
-    $candidates += @(Get-ChildItem -LiteralPath $runDir -File -ErrorAction SilentlyContinue)
+    foreach ($c in @(Get-ChildItem -LiteralPath $runDir -File -ErrorAction SilentlyContinue)) {
+      if ($c.Name -in @('meta.json', 'prompt.md', 'wrapper.ps1')) { continue }
+      if ($c.Length -le 0) { continue }
+      $t = $c.LastWriteTimeUtc
+      if ($null -eq $newest -or $t -gt $newest) { $newest = $t }
+    }
   }
-  foreach ($c in $candidates) {
-    $t = $c.LastWriteTimeUtc
-    if ($null -eq $newest -or $t -gt $newest) { $newest = $t }
+  if ($script:ProgressPath -and (Test-Path -LiteralPath $script:ProgressPath -PathType Leaf)) {
+    try {
+      $progItem = Get-Item -LiteralPath $script:ProgressPath -ErrorAction SilentlyContinue
+      if ($null -ne $progItem -and ($null -eq $started -or $progItem.LastWriteTimeUtc -gt $started)) {
+        if ($null -eq $newest -or $progItem.LastWriteTimeUtc -gt $newest) { $newest = $progItem.LastWriteTimeUtc }
+      }
+    } catch { }
   }
   # The agent works in a child 'devin.exe acp' process with its own log. NTFS updates an open
-  # file's directory timestamp lazily, so read the timestamp of the last log line instead.
+  # file's directory timestamp lazily, so read the timestamp of the last real agent-work log line instead.
   $dp = [int]$State['devinPid']
   if ($dp -gt 0 -and $env:APPDATA) {
     $logDir = Join-Path $env:APPDATA 'Devin\cli\logs'
-    $pids = @($dp)
-    try {
-      $pids += @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $dp) -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.ProcessId })
-    } catch { }
-    foreach ($id in $pids) {
-      foreach ($log in @(Get-ChildItem -LiteralPath $logDir -Filter ('devin_*_' + $id + '.log') -File -ErrorAction SilentlyContinue)) {
-        $t = Get-LogTailTimestampUtc $log.FullName
-        if ($null -ne $t -and ($null -eq $newest -or $t -gt $newest)) { $newest = $t }
+    if (Test-Path -LiteralPath $logDir -PathType Container) {
+      $treeIds = New-Object 'Collections.Generic.HashSet[int]'
+      $null = $treeIds.Add($dp)
+      try {
+        $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $grew = $true
+        while ($grew) {
+          $grew = $false
+          foreach ($cp in $allProcs) {
+            if ($null -eq $cp -or $null -eq $cp.ProcessId -or $null -eq $cp.ParentProcessId) { continue }
+            $cid = [int]$cp.ProcessId
+            $ppid = [int]$cp.ParentProcessId
+            if (-not $treeIds.Contains($ppid) -or $treeIds.Contains($cid)) { continue }
+            if ($null -ne $started -and $cp.CreationDate) {
+              try {
+                $createdUtc = [Management.ManagementDateTimeConverter]::ToDateTime([string]$cp.CreationDate).ToUniversalTime()
+                if ($createdUtc -lt $started.AddSeconds(-15)) { continue }
+              } catch { }
+            }
+            if ($treeIds.Add($cid)) { $grew = $true }
+          }
+        }
+      } catch { }
+      foreach ($id in @($treeIds)) {
+        foreach ($log in @(Get-ChildItem -LiteralPath $logDir -Filter ('devin_*_' + $id + '.log') -File -ErrorAction SilentlyContinue)) {
+          $t = Get-LogTailTimestampUtc $log.FullName
+          if ($null -ne $t -and ($null -eq $newest -or $t -gt $newest)) { $newest = $t }
+        }
       }
     }
   }
   return $newest
+}
+
+function Get-CliTreeCpuMs {
+  param($State)
+  $cpuMs = [double]0
+  $started = Parse-UtcTimestamp ([string]$State['startedAtUtc'])
+  $treeIds = New-Object 'Collections.Generic.HashSet[int]'
+  foreach ($k in @('wrapperPid', 'devinPid')) {
+    $rootId = [int]$State[$k]
+    if ($rootId -gt 0) { $null = $treeIds.Add($rootId) }
+  }
+  if ($treeIds.Count -eq 0) { return $cpuMs }
+  try {
+    $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $grew = $true
+    while ($grew) {
+      $grew = $false
+      foreach ($cp in $allProcs) {
+        if ($null -eq $cp -or $null -eq $cp.ProcessId -or $null -eq $cp.ParentProcessId) { continue }
+        $cid = [int]$cp.ProcessId
+        $ppid = [int]$cp.ParentProcessId
+        if (-not $treeIds.Contains($ppid) -or $treeIds.Contains($cid)) { continue }
+        if ($null -ne $started -and $cp.CreationDate) {
+          try {
+            $createdUtc = [Management.ManagementDateTimeConverter]::ToDateTime([string]$cp.CreationDate).ToUniversalTime()
+            if ($createdUtc -lt $started.AddSeconds(-15)) { continue }
+          } catch { }
+        }
+        if ($treeIds.Add($cid)) { $grew = $true }
+      }
+    }
+  } catch { }
+  foreach ($id in @($treeIds)) {
+    try {
+      $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+      if ($null -ne $p) { $cpuMs += [double]$p.TotalProcessorTime.TotalMilliseconds }
+    } catch { }
+  }
+  return $cpuMs
 }
 
 function Get-LogTailTimestampUtc {
@@ -3730,15 +3816,23 @@ function Get-LogTailTimestampUtc {
     try {
       $len = $fs.Length
       if ($len -le 0) { return $null }
-      $take = [int][Math]::Min([long]8192, $len)
+      $take = [int][Math]::Min([long]65536, $len)
       $null = $fs.Seek($len - $take, [IO.SeekOrigin]::Begin)
       $buf = New-Object byte[] $take
       $read = $fs.Read($buf, 0, [int]$take)
       $text = [Text.Encoding]::UTF8.GetString($buf, 0, $read)
     } finally { $fs.Dispose() }
-    $m = [regex]::Matches($text, '(?m)^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)')
-    if ($m.Count -eq 0) { return $null }
-    return (Parse-UtcTimestamp $m[$m.Count - 1].Groups[1].Value)
+    # Ignore background 60s housekeeping (remote_config, analytics, skills scan, local_overflow, 0-node saves);
+    # only model calls, tool executions, and persisted message nodes count as agent progress.
+    $latest = $null
+    foreach ($line in ($text -split "`r?`n")) {
+      if ($line -notmatch '^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s') { continue }
+      $tsText = $Matches[1]
+      if ($line -notmatch 'GetChatMessage|RecordTrajectorySegmentEvents|^\S+Z\s+\w+\s+toolbox(?:::|_core::)tools::|message_forest|store_message_node|Permission decision for tool|Saved [1-9]\d* message nodes') { continue }
+      $parsed = Parse-UtcTimestamp $tsText
+      if ($null -ne $parsed -and ($null -eq $latest -or $parsed -gt $latest)) { $latest = $parsed }
+    }
+    return $latest
   } catch { return $null }
 }
 
@@ -3833,7 +3927,7 @@ function Complete-CliRun {
         $identityMatches = ($nameOk -and $cmdOk -and $timeOk)
       }
       if ($identityMatches -and $killedPids.Add($tp)) {
-        $null = & taskkill.exe /T /F /PID $tp 2>&1
+        $null = Invoke-TaskkillTreeSafe $tp
       }
     }
     foreach ($leftover in $allCliProcs) {
@@ -3857,7 +3951,7 @@ function Complete-CliRun {
       }
       if ($isWorkLeftover -or $isOrphanTempNode) {
         $null = $killedPids.Add($lpId)
-        $null = & taskkill.exe /T /F /PID $lpId 2>&1
+        $null = Invoke-TaskkillTreeSafe $lpId
       }
     }
   } catch { }
@@ -3933,10 +4027,21 @@ function Invoke-CliTick {
       if ($null -ne $started) { $ageMin = ($nowUtc - $started).TotalMinutes }
       $idleMin = 0
       if ($null -ne $activity) { $idleMin = ($nowUtc - $activity).TotalMinutes }
+      $busyProcs = @(Get-BusyAutopilotProcesses)
+      $hasIdentifiedTask = @($busyProcs | Where-Object { [string]$_.CommandLine -match $script:IdentifiedTaskPattern }).Count -gt 0
+      $postStartWork = ($null -ne $activity -and $null -ne $started -and ($activity - $started).TotalSeconds -gt 15)
       $reason = ''
-      if ($ageMin -ge $CliMaxRunMinutes) {
+      if ($ageMin -ge ($CliMaxRunMinutes + 60)) {
         $reason = 'timeout'
-      } elseif ($idleMin -ge $IdleMinutes -and @(Get-BusyAutopilotProcesses).Count -eq 0) {
+      } elseif ($ageMin -ge $CliMaxRunMinutes) {
+        if ($hasIdentifiedTask) {
+          Write-Log ('devin cli: run age ' + [Math]::Round($ageMin, 1) + ' min >= ' + $CliMaxRunMinutes + ' min, but an identified gate/package task is active; deferring timeout')
+        } else {
+          $reason = 'timeout'
+        }
+      } elseif ($ageMin -ge 8 -and (-not $postStartWork) -and $busyProcs.Count -eq 0 -and (Get-CliTreeCpuMs $state) -lt 5000.0) {
+        $reason = 'cold-start-idle'
+      } elseif ($idleMin -ge $IdleMinutes -and $busyProcs.Count -eq 0) {
         $reason = 'idle'
       }
       if (-not $reason) {
@@ -3946,7 +4051,7 @@ function Invoke-CliTick {
       $cloudIds = Get-CloudProcessTreeIds
       $killWrapperPid = [int]$state['wrapperPid']
       if ($killWrapperPid -gt 0 -and (-not $cloudIds.Contains($killWrapperPid))) {
-        $null = & taskkill.exe /T /F /PID $killWrapperPid 2>&1
+        $null = Invoke-TaskkillTreeSafe $killWrapperPid
       }
       Start-Sleep -Seconds 2
       Complete-CliRun -State $state -Reason $reason
@@ -4968,14 +5073,14 @@ function Invoke-CloudTick {
       if ($ageMin -ge $CloudMaxRunMinutes) {
         Write-Log ('cloud lane: issue #' + [int]$run['issue'] + ' pid=' + [int]$run['pid'] + ' exceeded ' + $CloudMaxRunMinutes + 'm (' + [Math]::Round($ageMin, 1) + 'm); killing process tree')
         if ([int]$run['pid'] -gt 0) {
-          $null = & taskkill.exe /T /F /PID ([int]$run['pid']) 2>&1
+          $null = Invoke-TaskkillTreeSafe ([int]$run['pid'])
         }
         $wmeta = Read-JsonFile (Get-CloudWrapperMetaPath $runDir)
         if ($null -ne $wmeta) {
           $wp = 0
           try { $wp = [int](Get-JsonProp $wmeta 'wrapperPid') } catch { $wp = 0 }
           if ($wp -gt 0 -and (Test-CloudWrapperAlive $run)) {
-            $null = & taskkill.exe /T /F /PID $wp 2>&1
+            $null = Invoke-TaskkillTreeSafe $wp
           }
         }
         Start-Sleep -Seconds 2

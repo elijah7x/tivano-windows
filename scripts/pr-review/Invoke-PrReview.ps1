@@ -1470,21 +1470,173 @@ function Build-PostBody {
   Write-Text $Path $body
 }
 
+function Get-DevinLogWorkTimestampUtc {
+  param([string]$Path)
+  $latest = $null
+  $len = [long]0
+  if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    return [pscustomobject]@{ length = $len; latestWorkUtc = $null }
+  }
+  try {
+    $text = ''
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+      $len = [long]$fs.Length
+      if ($len -le 0) { return [pscustomobject]@{ length = $len; latestWorkUtc = $null } }
+      $take = [int][Math]::Min([long]65536, $len)
+      $null = $fs.Seek($len - $take, [IO.SeekOrigin]::Begin)
+      $buf = New-Object byte[] $take
+      $read = $fs.Read($buf, 0, $take)
+      $text = [Text.Encoding]::UTF8.GetString($buf, 0, $read)
+    } finally {
+      $fs.Dispose()
+    }
+    $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+    foreach ($line in ($text -split "`r?`n")) {
+      if ($line -notmatch '^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s') { continue }
+      $tsText = $Matches[1]
+      if ($line -notmatch 'GetChatMessage|RecordTrajectorySegmentEvents|^\S+Z\s+\w+\s+toolbox(?:::|_core::)tools::|message_forest|store_message_node|Permission decision for tool|Saved [1-9]\d* message nodes') { continue }
+      $parsed = [DateTime]::MinValue
+      if ([DateTime]::TryParse($tsText, [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$parsed)) {
+        if ($null -eq $latest -or $parsed -gt $latest) { $latest = $parsed }
+      }
+    }
+  } catch { }
+  return [pscustomobject]@{ length = $len; latestWorkUtc = $latest }
+}
+
+function Get-ReviewerTreeActivity {
+  param([int]$RootPid, [DateTime]$SinceUtc)
+  $cpuMs = [double]0
+  $latestWork = $null
+  $logBytes = [long]0
+  if ($RootPid -le 0) {
+    return [pscustomobject]@{ cpuMs = $cpuMs; latestWorkUtc = $null; logBytes = $logBytes }
+  }
+  $treeIds = New-Object 'Collections.Generic.HashSet[int]'
+  $devinIds = New-Object 'Collections.Generic.HashSet[int]'
+  $null = $treeIds.Add($RootPid)
+  try {
+    $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $grew = $true
+    while ($grew) {
+      $grew = $false
+      foreach ($cp in $allProcs) {
+        if ($null -eq $cp -or $null -eq $cp.ProcessId -or $null -eq $cp.ParentProcessId) { continue }
+        $cid = [int]$cp.ProcessId
+        $ppid = [int]$cp.ParentProcessId
+        if (-not $treeIds.Contains($ppid) -or $treeIds.Contains($cid)) { continue }
+        if ($cp.CreationDate) {
+          try {
+            $createdUtc = [Management.ManagementDateTimeConverter]::ToDateTime([string]$cp.CreationDate).ToUniversalTime()
+            if ($createdUtc -lt $SinceUtc.AddSeconds(-15)) { continue }
+          } catch { }
+        }
+        if ($treeIds.Add($cid)) {
+          $grew = $true
+          if ([string]$cp.Name -ieq 'devin.exe') { $null = $devinIds.Add($cid) }
+        }
+      }
+    }
+  } catch { }
+  foreach ($id in @($treeIds)) {
+    try {
+      $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+      if ($null -ne $p) { $cpuMs += [double]$p.TotalProcessorTime.TotalMilliseconds }
+    } catch { }
+  }
+  if ($env:APPDATA -and $devinIds.Count -gt 0) {
+    $cliLogDir = Join-Path $env:APPDATA 'Devin\cli\logs'
+    if (Test-Path -LiteralPath $cliLogDir -PathType Container) {
+      foreach ($did in @($devinIds)) {
+        foreach ($lf in @(Get-ChildItem -LiteralPath $cliLogDir -Filter ('devin_*_' + $did + '.log') -File -ErrorAction SilentlyContinue)) {
+          $info = Get-DevinLogWorkTimestampUtc $lf.FullName
+          $logBytes += [long]$info.length
+          if ($null -ne $info.latestWorkUtc -and ($null -eq $latestWork -or $info.latestWorkUtc -gt $latestWork)) {
+            $latestWork = $info.latestWorkUtc
+          }
+        }
+      }
+    }
+  }
+  return [pscustomobject]@{ cpuMs = $cpuMs; latestWorkUtc = $latestWork; logBytes = $logBytes }
+}
+
+function Test-CompleteReviewOutput {
+  param([string]$RunDir, [DateTime]$NotBefore)
+  $incomplete = [pscustomobject]@{ complete = $false; latestWriteUtc = $null }
+  if ([string]::IsNullOrWhiteSpace($RunDir)) { return $incomplete }
+  $reviewPath = Join-Path $RunDir 'review.md'
+  $reviewZhPath = Join-Path $RunDir 'review.zh.md'
+  $verdictPath = Join-Path $RunDir 'verdict.json'
+  $reviewItem = Get-Item -LiteralPath $reviewPath -ErrorAction SilentlyContinue
+  $reviewZhItem = Get-Item -LiteralPath $reviewZhPath -ErrorAction SilentlyContinue
+  $verdictItem = Get-Item -LiteralPath $verdictPath -ErrorAction SilentlyContinue
+  if ($null -eq $reviewItem -or $null -eq $reviewZhItem -or $null -eq $verdictItem) { return $incomplete }
+  if ($reviewItem.LastWriteTimeUtc -lt $NotBefore -or $reviewZhItem.LastWriteTimeUtc -lt $NotBefore -or $verdictItem.LastWriteTimeUtc -lt $NotBefore) {
+    return $incomplete
+  }
+  $verdict = Get-Verdict $verdictPath $NotBefore
+  if ($null -eq $verdict) { return $incomplete }
+  $blockingCount = @($verdict.blocking).Count
+  if ($verdict.recommendation -eq 'merge' -and $blockingCount -gt 0) { return $incomplete }
+  if ($verdict.recommendation -eq 'changes' -and $blockingCount -eq 0) { return $incomplete }
+  $reviewZhText = Read-Text $reviewZhPath
+  if ([string]::IsNullOrWhiteSpace($reviewZhText)) { return $incomplete }
+  $reviewText = Read-Text $reviewPath
+  if ([string]::IsNullOrWhiteSpace($reviewText)) { return $incomplete }
+
+  $seenSections = @{}
+  $currentHeading = ''
+  $sectionContent = @{}
+  $inFence = $false
+  foreach ($line in (($reviewText -replace "`r`n", "`n") -replace "`r", "`n") -split "`n") {
+    if ([regex]::IsMatch($line, '^\s*\x60{3}')) {
+      $inFence = -not $inFence
+      if ($currentHeading) { $sectionContent[$currentHeading] = $true }
+      continue
+    }
+    if (-not $inFence -and [regex]::IsMatch($line, '^##\s+(\S.*)$')) {
+      $currentHeading = ([regex]::Replace($line, '^##\s+', '')).Trim().ToLowerInvariant()
+      $seenSections[$currentHeading] = $true
+      if (-not $sectionContent.ContainsKey($currentHeading)) { $sectionContent[$currentHeading] = $false }
+      continue
+    }
+    if ($currentHeading -and -not [string]::IsNullOrWhiteSpace($line)) {
+      $sectionContent[$currentHeading] = $true
+    }
+  }
+  foreach ($req in @('verdict', 'summary', 'parity check', 'code findings', 'verification', 'not checked')) {
+    if (-not $seenSections.ContainsKey($req) -or -not [bool]$sectionContent[$req]) { return $incomplete }
+  }
+
+  $latest = $reviewItem.LastWriteTimeUtc
+  if ($reviewZhItem.LastWriteTimeUtc -gt $latest) { $latest = $reviewZhItem.LastWriteTimeUtc }
+  if ($verdictItem.LastWriteTimeUtc -gt $latest) { $latest = $verdictItem.LastWriteTimeUtc }
+  return [pscustomobject]@{ complete = $true; latestWriteUtc = $latest }
+}
+
 function Invoke-Devin {
   param([string]$RunDir, [string]$Worktree, [string]$PromptPath, [string]$LogPath)
   $inner = (Quote-Argument $script:DevinPath) + ' --model ' + $DevinModel +
     ' --permission-mode accept-edits --respect-workspace-trust false --prompt-file ' + (Quote-Argument $PromptPath) +
     ' -p > ' + (Quote-Argument $LogPath) + ' 2>&1'
-  $budgetMs = [long]2700000
+  $budgetMs = [long]3600000
   $overallWatch = [Diagnostics.Stopwatch]::StartNew()
   $taskkill = Join-Path ([Environment]::GetFolderPath('System')) 'taskkill.exe'
   $reviewPath = Join-Path $RunDir 'review.md'
+  $reviewZhPath = Join-Path $RunDir 'review.zh.md'
   $verdictPath = Join-Path $RunDir 'verdict.json'
 
-  # The 45-minute cap covers at most 2 attempts; taskkill ends the whole tree on timeout or a wedged 0-byte log.
+  # The 60-minute cap covers at most 2 attempts; taskkill ends the whole tree on timeout, a genuinely wedged start, or a lingering post-review exit.
   for ($attempt = 1; $attempt -le 2; $attempt++) {
     $remainingMs = $budgetMs - $overallWatch.ElapsedMilliseconds
     if ($remainingMs -le 0) { return 'timeout' }
+    if ($attempt -gt 1) {
+      foreach ($partial in @($reviewPath, $reviewZhPath, $verdictPath)) {
+        Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+      }
+    }
 
     $attemptStart = [DateTime]::UtcNow
     $attemptWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -1502,6 +1654,8 @@ function Invoke-Devin {
     if (-not $process) { throw 'Could not start the Devin CLI.' }
 
     $wedged = $false
+    $baselineActivity = $null
+    $wedgeChecked = $false
     try {
       $null = $process.Handle
       while ($true) {
@@ -1510,6 +1664,9 @@ function Invoke-Devin {
           $null = Invoke-Tool $taskkill ('/T /F /PID ' + $process.Id) `
             (Join-Path $RunDir 'devin-kill.out.log') (Join-Path $RunDir 'devin-kill.err.log')
           $null = $process.WaitForExit(5000)
+          if ((Test-CompleteReviewOutput $RunDir $attemptStart).complete) {
+            return 'completed'
+          }
           return 'timeout'
         }
         $sliceMs = [int][Math]::Min([long]5000, $remainingMs)
@@ -1517,7 +1674,25 @@ function Invoke-Devin {
           $process.WaitForExit()
           return ('exitCode ' + $process.ExitCode)
         }
-        if ($attempt -eq 1 -and $attemptWatch.ElapsedMilliseconds -ge [long]180000) {
+        $doneCheck = Test-CompleteReviewOutput $RunDir $attemptStart
+        if ($doneCheck.complete -and $null -ne $doneCheck.latestWriteUtc -and (([DateTime]::UtcNow - $doneCheck.latestWriteUtc).TotalSeconds -ge 30)) {
+          if ($process.WaitForExit(2000)) {
+            $process.WaitForExit()
+            return ('exitCode ' + $process.ExitCode)
+          }
+          $null = Invoke-Tool $taskkill ('/T /F /PID ' + $process.Id) `
+            (Join-Path $RunDir 'devin-kill.out.log') (Join-Path $RunDir 'devin-kill.err.log')
+          $null = $process.WaitForExit(5000)
+          if ((Test-CompleteReviewOutput $RunDir $attemptStart).complete) {
+            return 'completed'
+          }
+          return 'timeout'
+        }
+        if ($attempt -eq 1 -and $null -eq $baselineActivity -and $attemptWatch.ElapsedMilliseconds -ge [long]60000) {
+          $baselineActivity = Get-ReviewerTreeActivity $process.Id $attemptStart
+        }
+        if ($attempt -eq 1 -and (-not $wedgeChecked) -and $attemptWatch.ElapsedMilliseconds -ge [long]180000) {
+          $wedgeChecked = $true
           $logItem = Get-Item -LiteralPath $LogPath -ErrorAction SilentlyContinue
           $logEmpty = ($null -eq $logItem) -or ($logItem.Length -eq 0)
           $reviewItem = Get-Item -LiteralPath $reviewPath -ErrorAction SilentlyContinue
@@ -1525,13 +1700,18 @@ function Invoke-Devin {
           $verdictItem = Get-Item -LiteralPath $verdictPath -ErrorAction SilentlyContinue
           $verdictTouched = ($null -ne $verdictItem) -and ($verdictItem.LastWriteTimeUtc -ge $attemptStart)
           if ($logEmpty -and -not $reviewTouched -and -not $verdictTouched) {
-            $wedged = $true
-            $null = Invoke-Tool $taskkill ('/T /F /PID ' + $process.Id) `
-              (Join-Path $RunDir 'devin-kill-attempt1.out.log') (Join-Path $RunDir 'devin-kill-attempt1.err.log')
-            $null = $process.WaitForExit(5000)
-            [Console]::Error.WriteLine('Devin CLI produced 0-byte log after 180s; restarting once')
-            Start-Sleep -Seconds 3
-            break
+            $currentActivity = Get-ReviewerTreeActivity $process.Id $attemptStart
+            $cpuDeltaMs = if ($null -ne $baselineActivity) { $currentActivity.cpuMs - $baselineActivity.cpuMs } else { $currentActivity.cpuMs }
+            $hasAgentWork = ($null -ne $currentActivity.latestWorkUtc) -and ($currentActivity.latestWorkUtc -ge $attemptStart.AddSeconds(45))
+            if ((-not $hasAgentWork) -and ($cpuDeltaMs -lt 250.0)) {
+              $wedged = $true
+              $null = Invoke-Tool $taskkill ('/T /F /PID ' + $process.Id) `
+                (Join-Path $RunDir 'devin-kill-attempt1.out.log') (Join-Path $RunDir 'devin-kill-attempt1.err.log')
+              $null = $process.WaitForExit(5000)
+              [Console]::Error.WriteLine('Devin CLI showed no agent or CPU activity after 180s; restarting once')
+              Start-Sleep -Seconds 3
+              break
+            }
           }
         }
       }
@@ -1845,11 +2025,11 @@ try {
         $agentStart = [DateTime]::UtcNow
         $devinResult = Invoke-Devin $runDir $prTree $promptPath $devinLog
 
-        # A timed-out or failed agent may leave a partial review; it is never posted and gate.json says reviewOk false.
+        # A timed-out or failed agent without complete review files is never posted and gate.json says reviewOk false.
         $reviewOk = $false
         $reviewText = $null
         $reviewProblem = $null
-        if ($devinResult -ne 'exitCode 0') {
+        if ($devinResult -ne 'exitCode 0' -and $devinResult -ne 'completed') {
           $reviewProblem = 'Devin CLI ' + $devinResult + '; nothing posted'
         } elseif (-not (Test-Path -LiteralPath $reviewPath -PathType Leaf) -or
             (Get-Item -LiteralPath $reviewPath).LastWriteTimeUtc -lt $agentStart) {
