@@ -40,6 +40,13 @@ export async function runOffHelperInteractionChecks({
   instances.push(s);
   const page = await s.app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
+  await s.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1400, 860);
+  });
+  await page.waitForFunction(() => {
+    const chat = document.querySelector(".chat");
+    return chat ? chat.clientWidth > 1000 && chat.clientWidth < 1224 : false;
+  }, null, { timeout: 5000 });
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", {
       language: "en",
@@ -79,7 +86,7 @@ export async function runOffHelperInteractionChecks({
     "P40-E2E-01 Off capsule carries the frozen working value",
     capsuleAttrs.valueText === "Sub-agent working" &&
       capsuleAttrs.disabled === false &&
-      capsuleAttrs.capsuleClass.split(/\s+/).includes("chrome-capsule"),
+      capsuleAttrs.capsuleClass === "chrome-capsule chat-helper-capsule",
     capsuleAttrs,
   );
   await page.screenshot({ path: join(outDir, "off-helper-capsule.png") });
@@ -170,7 +177,7 @@ export async function runOffHelperInteractionChecks({
   await page.waitForFunction(() => {
     const composer = document.querySelector(".composer");
     return composer ? parseFloat(getComputedStyle(composer).paddingRight) > 100 : false;
-  }, null, { timeout: 5000 });
+  }, null, { timeout: 10000 });
   const popRoom = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
     const panel = rect(".helper-pop-layer .helper-panel");

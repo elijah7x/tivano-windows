@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { basename, dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -146,7 +147,58 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(join(root, "package.json"));
 const electronBin = require("electron");
 
+function snapshotMainBuildArtifacts() {
+  const snapshotDir = mkdtempSync(join(tmpdir(), "tivano-e2e-dist-main-"));
+  const files = ["index.cjs", "index.cjs.map"].map((name) => {
+    const target = join(root, "dist", "main", name);
+    const snapshot = join(snapshotDir, name);
+    const existed = existsSync(target);
+    if (existed) copyFileSync(target, snapshot);
+    return { target, snapshot, existed };
+  });
+  return { snapshotDir, files, restored: false, error: null };
+}
+
+function restoreMainBuildArtifacts(snapshot) {
+  if (!snapshot || snapshot.restored) return null;
+  try {
+    for (const file of snapshot.files) {
+      if (file.existed) copyFileSync(file.snapshot, file.target);
+      else rmSync(file.target, { force: true });
+    }
+    rmSync(snapshot.snapshotDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+    snapshot.restored = true;
+    snapshot.error = null;
+  } catch (error) {
+    snapshot.error = error;
+  }
+  return snapshot.error;
+}
+
+function discardMainBuildSnapshot(snapshot) {
+  if (!snapshot || snapshot.restored) return;
+  snapshot.restored = true;
+  try {
+    rmSync(snapshot.snapshotDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+  } catch (error) {
+    snapshot.error = error;
+  }
+}
+
+function rebuildOrdinaryDist() {
+  execFileSync(process.execPath, [join(root, "scripts", "build.mjs")], {
+    cwd: root,
+    stdio: "pipe",
+    timeout: 120000,
+  });
+}
+
+let mainBuildSnapshot = null;
 if (process.platform === "win32") {
+  mainBuildSnapshot = snapshotMainBuildArtifacts();
+  process.once("exit", () => {
+    restoreMainBuildArtifacts(mainBuildSnapshot);
+  });
   execFileSync(process.execPath, [join(root, "scripts", "build.mjs"), "--terminal-candidate"], {
     cwd: root,
     stdio: "inherit",
@@ -2411,6 +2463,24 @@ if (ownsHelperArtifacts && allExited && helperArtifacts) {
       console.log(`warning: helper artifact cleanup deferred: ${String(error?.message ?? error).split("\n")[0]}`);
     }
   }
+}
+
+if (mainBuildSnapshot) {
+  let restoreError = null;
+  try {
+    rebuildOrdinaryDist();
+    discardMainBuildSnapshot(mainBuildSnapshot);
+  } catch (error) {
+    restoreError = error;
+    restoreMainBuildArtifacts(mainBuildSnapshot);
+  }
+  results.push({
+    name: "terminal-candidate E2E restores the ordinary dist build",
+    ok: restoreError === null,
+    detail: restoreError
+      ? String(restoreError?.stderr ?? restoreError?.message ?? restoreError).split("\n")[0]
+      : "",
+  });
 }
 
 if (runError) {
