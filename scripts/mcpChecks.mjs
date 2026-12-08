@@ -45,7 +45,9 @@ export async function runMcpChecks({
   const { app } = s1;
   const page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
-  await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { language: "en", mcpServers: [] }),
+  );
 
   const openSettings = async () => {
     if ((await page.locator(".modal").count()) === 0) {

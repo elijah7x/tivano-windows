@@ -7,7 +7,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — plain .mjs module without types
-import { awaitExit, boundedClose } from "../scripts/closeBound.mjs";
+import { awaitExit, boundedClose, killOwnedProcessTree } from "../scripts/closeBound.mjs";
 
 /** Minimal ChildProcess-shaped fake owned by the test. */
 function fakeProc() {
@@ -105,6 +105,57 @@ describe("boundedClose", () => {
     });
     expect(r.exited).toBe(false);
     expect(r.killed).toBe(true); // kill was attempted through the owned handle
+  });
+
+  it("Windows tree kill uses the owned PID's process tree, not the handle signal", async () => {
+    const proc = fakeProc();
+    (proc as unknown as { pid: number }).pid = 424242;
+    const treeKilled: number[] = [];
+    const r = await killOwnedProcessTree(proc, {
+      waitMs: 200,
+      platform: "win32",
+      treeKill: (p: { pid?: number }) => {
+        treeKilled.push(p.pid as number);
+        proc.signalCode = "SIGKILL";
+        proc.emit("exit");
+        return true;
+      },
+    });
+    expect(treeKilled).toEqual([424242]);
+    expect(proc.killed).toEqual([]);
+    expect(r).toEqual({ exited: true, killed: true });
+  });
+
+  it("Windows falls back to the owned handle when tree kill is unavailable", async () => {
+    const proc = fakeProc();
+    proc.kill = (sig = "SIGTERM") => {
+      proc.killed.push(sig);
+      proc.signalCode = "SIGKILL";
+      proc.emit("exit");
+      return true;
+    };
+    const r = await killOwnedProcessTree(proc, {
+      waitMs: 200,
+      platform: "win32",
+      treeKill: () => false,
+    });
+    expect(proc.killed).toEqual(["SIGKILL"]);
+    expect(r.exited).toBe(true);
+    expect(r.killed).toBe(true);
+  });
+
+  it("non-Windows keeps the owned-handle SIGKILL behaviour", async () => {
+    const proc = fakeProc();
+    proc.kill = (sig = "SIGTERM") => {
+      proc.killed.push(sig);
+      proc.signalCode = "SIGKILL";
+      proc.emit("exit");
+      return true;
+    };
+    const r = await killOwnedProcessTree(proc, { waitMs: 200, platform: "linux" });
+    expect(proc.killed).toEqual(["SIGKILL"]);
+    expect(r.exited).toBe(true);
+    expect(r.killed).toBe(true);
   });
 
   it("awaitExit on a null handle is false — a lost handle is uncertainty", async () => {

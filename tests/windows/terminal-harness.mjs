@@ -441,7 +441,18 @@ cases["input-echo-and-ctrl-c"] = async ({ dir }) => {
   const before = h.output().length;
   h.send({ type: "input", data: Buffer.from("Start-Sleep -Seconds 600\r", "utf8").toString("base64") });
   await sleep(1500);
+  const outputAtCtrlC = h.output().length;
   h.send({ type: "input", data: Buffer.from("\x03", "utf8").toString("base64") });
+  // A real Windows console can flush type-ahead input when Ctrl-C arrives.
+  // The next command must reach the fresh prompt rather than disappear with
+  // pre-interrupt type-ahead, so first wait for the interrupt's output.
+  let promptBack = false;
+  for (let waited = 0; waited < 10000; waited += 50) {
+    if (h.output().length > outputAtCtrlC) { promptBack = true; break; }
+    await sleep(50);
+  }
+  if (!promptBack)
+    return { pass: false, detail: "Ctrl-C never returned the shell to a prompt" };
   const token2 = `AFTER-${randomUUID().slice(0, 8)}`;
   if (!(await runCommand(h, `echo ${token2}`, "TIVANO_C_DONE", 20000)))
     return { pass: false, detail: "shell did not answer after Ctrl-C — interrupt killed the session" };
@@ -452,6 +463,34 @@ cases["input-echo-and-ctrl-c"] = async ({ dir }) => {
   const code = await h.done;
   return ex && ex.forced === false && code === 0
     ? { pass: true, detail: "echo roundtrip + Ctrl-C interrupt, same shell survived" }
+    : { pass: false, detail: `exit=${JSON.stringify(ex)} helper=${code}` };
+};
+
+cases["raw-etx-input"] = async ({ dir }) => {
+  const h = launchTerminal(terminalSpec(dir));
+  if (!(await sessionReady(h)))
+    return { pass: false, detail: "session never ready" };
+  // A raw-mode console client must receive the literal ETX byte. The fixture
+  // disables processed input before printing RAW_READY; if the helper still
+  // posts a synthetic console control event, the fixture dies before ETX.
+  const completion = runCommand(
+    h,
+    `& ${ps(FIXTURE)} raw-etx 5000`,
+    "TIVANO_RAW_DONE",
+    20000,
+  );
+  if (!(await waitData(h, "RAW_READY", 10000)))
+    return { pass: false, detail: "raw-mode fixture never started" };
+  h.send({ type: "input", data: Buffer.from("\x03", "utf8").toString("base64") });
+  if (!(await waitData(h, "ETX", 8000)))
+    return { pass: false, detail: "literal ETX byte never reached raw-mode input" };
+  if (!(await completion))
+    return { pass: false, detail: "raw-mode fixture command never completed" };
+  h.send({ type: "input", data: Buffer.from("exit\r", "utf8").toString("base64") });
+  const ex = await waitType(h, "exit", 30000);
+  const code = await h.done;
+  return ex && ex.forced === false && code === 0
+    ? { pass: true, detail: "literal ETX reached raw-mode input without killing the fixture" }
     : { pass: false, detail: `exit=${JSON.stringify(ex)} helper=${code}` };
 };
 
@@ -1163,6 +1202,7 @@ const CASE_LIST = [
   ["spawn-and-natural-shell-exit", 90000],
   ["unicode-roundtrip", 90000],
   ["input-echo-and-ctrl-c", 90000],
+  ["raw-etx-input", 90000],
   ["resize-takes-effect", 90000],
   ["sterile-env-no-leak", 90000],
   ["descendant-marker-in-job", 90000],

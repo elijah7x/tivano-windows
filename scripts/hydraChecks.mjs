@@ -18,15 +18,15 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
-const GIT = "/usr/bin/git";
+const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
 function git(cwd, args) {
   return execFileSync(GIT, args, {
     cwd,
     env: {
-      PATH: "/usr/bin:/bin",
+      ...(process.platform === "win32" ? process.env : { PATH: "/usr/bin:/bin" }),
       HOME: cwd,
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
     },
     encoding: "utf8",
   });
@@ -130,20 +130,33 @@ export async function runHydraChecks({
   );
 
   // HY-04: add a pair through the editor; it lands in the store verbatim.
+  // Earlier local-control checks may legitimately leave a pair in this shared
+  // data root, so identify the row this editor appended rather than assuming
+  // the store was empty.
+  const beforePairs = storedSettings().hydraPairs ?? [];
+  const beforePairIds = new Set(beforePairs.map((p) => p.id));
   await page.locator('.hydra-pairs .kv button[title="One per provider is enough."]').click();
   await page.waitForSelector(".hydra-editor", { timeout: 5000 });
   await page.locator('select[aria-label="Heads at once"]').selectOption("8");
+  // Let the controlled select commit before saving; a same-tick click can
+  // read the previous draft even though the DOM already shows the choice.
+  await waitIdle(page);
   await page.locator(".hydra-editor-actions .choice").first().click(); // Save pair
-  const pairStored = (await waitStore((s) => (s.hydraPairs?.length ?? 0) >= 1)).hydraPairs?.[0];
+  const pairsAfterAdd = (await waitStore((s) =>
+    (s.hydraPairs ?? []).some((p) => !beforePairIds.has(p.id)),
+  )).hydraPairs ?? [];
+  const pairStored = pairsAfterAdd.find((p) => !beforePairIds.has(p.id));
   verify(
     "HY-04 pair saved with bound provider and cap",
     pairStored?.provider === "mock" && pairStored.maxHeads === 8,
     pairStored,
   );
-  verify(
-    "HY-04b pair shows in the list",
-    (await page.locator(".hydra-pair").count()) === 1,
+  await page.waitForFunction(
+    (n) => document.querySelectorAll(".hydra-pair[data-pair]").length === n,
+    beforePairs.length + 1,
+    { timeout: 10000 },
   );
+  verify("HY-04b pair shows in the list", true);
 
   // HY-05: absent optional fields stay absent — no undefined keys serialized.
   verify(
@@ -168,7 +181,7 @@ export async function runHydraChecks({
   verify("HY-06 out-of-range cap refused at IPC", refusedCap);
   verify(
     "HY-06b refused write left the pair untouched",
-    storedSettings().hydraPairs?.[0]?.maxHeads === 8,
+    storedSettings().hydraPairs?.find((p) => p.id === pairStored.id)?.maxHeads === 8,
   );
 
   // HY-07: malformed pair payloads are refused at the IPC boundary.
@@ -875,7 +888,7 @@ export async function runHydraChecks({
   hyGrants.userGrants[hyProj] = realpathSync(repoDir);
   writeFileSync(join(dataRoot, "workspace-grants.json"), JSON.stringify(hyGrants));
 
-  const s3 = await launchApp({ TIVANO_MOCK_TICK_MS: "120" }, "hydra-iso");
+  const s3 = await launchApp({ TIVANO_MOCK_TICK_MS: "400" }, "hydra-iso");
   instances.push(s3);
   const page3 = await s3.app.firstWindow();
   await page3.waitForSelector(".sidebar-head", { timeout: 15000 });
@@ -978,6 +991,15 @@ export async function runHydraChecks({
       copyTeam.every((t) => !existsSync(t.worktreeDir)),
     copyTeam.map((t) => t.worktreeDir),
   );
+
+  // The first lead still owns the checkout while its report turn settles.
+  // HY-39 must start local in that same checkout: sending the second lead
+  // early would trip the first-turn auto-worktree gate instead of exercising
+  // a blocked landing. Wait for the report turn to release the lead first.
+  await waitSnap3((s) => {
+    const lead = s.threads.find((t) => t.id === leadIso);
+    return lead !== undefined && lead.turn === null;
+  });
 
   // HY-39: an unsafe landing (checkout mid-merge) keeps the work as a
   // patch — the head's record and the report both say so honestly.

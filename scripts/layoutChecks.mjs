@@ -5,10 +5,18 @@
 // and the terminal drawer's top edge (260 default, 140–760), with the
 // persisted settings verified through the snapshot.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export async function runLayoutChecks({ launch: launchApp, instances, snap, outDir, check, boundedClose }) {
-  const launch = (label) => launchApp({}, label);
+export async function runLayoutChecks({ launch: launchApp, launchFresh, instances, snap, outDir, check, boundedClose }) {
+  // The keyboard-order checks are about the visible sidebar order itself.
+  // Keep them free of attention/helper rows accumulated by unrelated suites;
+  // both layout instances share one seeded fresh root so the restart half
+  // still verifies real persistence.
+  const layoutDataRoot = launchFresh ? mkdtempSync(join(tmpdir(), "tivano-e2e-layout-")) : null;
+  const launch = (label) =>
+    launchFresh ? launchFresh({}, label, layoutDataRoot) : launchApp({}, label);
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
     if (!ok) throw new Error(name);
@@ -135,6 +143,8 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
     page2,
     (s) => s.settings.sidebarWidth === 240 && s.settings.terminalHeight === 300,
   );
+  const modKey = process.platform === "darwin" ? "Meta" : "Control";
+  const pressMod = (key) => page2.keyboard.press(`${modKey}+${key}`);
   const w7 = await sidebarW(page2);
   verify(
     "LAY-07 persisted sizes survive a restart",
@@ -158,14 +168,14 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
     ).filter(Boolean),
   );
   verify("LAY-08a sidebar lists at least two threads", rows.length >= 2, rows);
-  await page2.keyboard.press("Meta+2");
+  await pressMod("2");
   await waitSnap(page2, (s) => s.selectedThreadId === rows[1]);
   verify(
     "LAY-08b mod+2 selects the second sidebar thread",
     (await snap(page2)).selectedThreadId === rows[1],
     { rows },
   );
-  await page2.keyboard.press("Meta+1");
+  await pressMod("1");
   await waitSnap(page2, (s) => s.selectedThreadId === rows[0]);
   verify(
     "LAY-08c mod+1 selects the first sidebar thread",
@@ -177,7 +187,7 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
   // mod+0 resets once the default show-main binding is cleared (frozen
   // shares the shadow: ⌘0 answers to whichever command keeps it).
   const fs0 = (await snap(page2)).settings.fontSizes ?? {};
-  await page2.keyboard.press("Meta+Equal");
+  await pressMod("Equal");
   await waitSnap(page2, (s) => s.settings.fontSizes?.ui === 15, 8000);
   const fs1 = (await snap(page2)).settings.fontSizes;
   verify(
@@ -185,7 +195,7 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
     fs1.ui === 15 && fs1.content === 16 && fs1.code === 14,
     { fs0, fs1 },
   );
-  await page2.keyboard.press("Meta+Minus");
+  await pressMod("Minus");
   await waitSnap(page2, (s) => s.settings.fontSizes?.ui === 14, 8000);
   const fs2 = (await snap(page2)).settings.fontSizes;
   verify(
@@ -383,7 +393,10 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
   verify("SKY-07 porthole is non-interactive (no thread created on click)",
     (await snap(page2)).threads.length === nBefore, { nBefore });
 
-  await boundedClose(s2.app, s2.proc, {});
+  const layoutClose = await boundedClose(s2.app, s2.proc, {});
+  if (layoutDataRoot && layoutClose.exited) {
+    rmSync(layoutDataRoot, { recursive: true, force: true });
+  }
 }
 
 // ---- v2.2.x shelved projects (frozen shelf row + popover + rename) -----

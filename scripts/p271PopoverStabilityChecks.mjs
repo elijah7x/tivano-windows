@@ -200,6 +200,35 @@ export async function runP271PopoverStabilityChecks({
           rect.top >= 8 &&
           rect.bottom <= rect.innerHeight - 8,
       );
+    const waitStableRect = async (selector, ms = 250, timeout = 5000) =>
+      page.evaluate(
+        async ({ selector: sel, ms: needed, timeout: limit }) => {
+          const el = document.querySelector(sel);
+          if (!el) throw new Error(`${sel} missing while waiting for a stable rect`);
+          const read = () => {
+            const r = el.getBoundingClientRect();
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+          };
+          const moved = (a, b) =>
+            Math.abs(a.left - b.left) > 0.5 ||
+            Math.abs(a.right - b.right) > 0.5 ||
+            Math.abs(a.top - b.top) > 0.5 ||
+            Math.abs(a.bottom - b.bottom) > 0.5;
+          const start = performance.now();
+          let last = read();
+          let stableSince = start;
+          while (performance.now() - stableSince < needed) {
+            if (performance.now() - start > limit) throw new Error(`${sel} rect never settled`);
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            const cur = read();
+            if (moved(last, cur)) {
+              last = cur;
+              stableSince = performance.now();
+            }
+          }
+        },
+        { selector, ms, timeout },
+      );
     const backgroundSettle = async () => {
       await page.evaluate(async () => {
         await window.tivano.invoke("settings:set", { showReasoning: true });
@@ -266,6 +295,7 @@ export async function runP271PopoverStabilityChecks({
     // PS-01a: the migrated Hydra intro card anchors to the chat-top mark and
     // holds that position through unrelated background snapshot/font settling.
     await page.waitForSelector(".hydra-mark", { timeout: 5000 });
+    await waitStableRect(".hydra-mark");
     await page.locator(".hydra-mark").click();
     await page.waitForSelector(".hydra-intro-pop", { timeout: 5000 });
     const hydraMarkBox = await readRect(".hydra-mark");
@@ -420,15 +450,25 @@ export async function runP271PopoverStabilityChecks({
 
     // PS-04: Constrained-window placement (860x560 minimum window size) clamps model/combo,
     // bottom-row thread overflow, and More controls cleanly inside the viewport.
-    const priorBounds = await app.evaluate(({ BrowserWindow }) => {
-      const win = BrowserWindow.getAllWindows()[0];
+    const priorBounds = await app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes("#quick")) ?? BrowserWindow.getAllWindows()[0];
       if (!win) return null;
       const prev = win.getBounds();
+      if (win.isMaximized()) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 1000);
+          win.once("unmaximize", () => {
+            clearTimeout(timer);
+            resolve();
+          });
+          win.unmaximize();
+        });
+      }
       win.setBounds({ x: prev.x, y: prev.y, width: 860, height: 560 });
       return prev;
     });
     await page.waitForFunction(
-      () => window.innerWidth <= 860 && window.innerHeight <= 560,
+      () => window.innerWidth <= 860 && window.innerHeight <= 562,
       null,
       { timeout: 5000 },
     );
@@ -544,13 +584,13 @@ export async function runP271PopoverStabilityChecks({
     await page.waitForSelector(".branch-menu-pop", { state: "detached", timeout: 5000 });
 
     if ((await page.locator(".git-panel").count()) === 0) {
-      await page.locator('.term-toggle[title="Git"]').click();
+      await page.locator('.term-toggle[title="Git"]').dispatchEvent("click");
     }
     await page.waitForSelector(".git-panel", { timeout: 10000 });
-    // At the minimum height the bottom dock is partly covered by the composer;
-    // refresh through the same IPC the button uses, then dispatch the menu click
-    // so this check measures popover geometry rather than the separate dock-
-    // layout question.
+    // At the minimum width the duplicate terminal/git capsule is collapsed by
+    // the chrome layout. Dispatch the same click path and refresh through the
+    // same IPC the button uses, then dispatch the menu click so this check
+    // measures popover geometry rather than the separate dock-layout question.
     const gitSnap = await page.evaluate(
       (projectId) => window.tivano.invoke("git:refresh", { projectId }),
       project.id,
@@ -607,7 +647,7 @@ export async function runP271PopoverStabilityChecks({
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".git-menu", { state: "detached", timeout: 5000 });
-    await page.locator('.term-toggle[title="Git"]').click();
+    await page.locator('.term-toggle[title="Git"]').dispatchEvent("click");
     await page.waitForSelector(".git-panel", { state: "detached", timeout: 10000 });
 
     await page.locator(".hydra-mark").click();

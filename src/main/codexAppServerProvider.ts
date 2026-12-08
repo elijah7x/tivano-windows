@@ -3260,9 +3260,9 @@ export class CodexAppServerProvider implements ProviderAdapter {
     return s !== undefined && s.phase !== "dead";
   }
 
-  endSession(localThreadId: string): void {
+  endSession(localThreadId: string): Promise<void> {
     const s = this.sessions.get(localThreadId);
-    if (!s) return;
+    if (!s) return Promise.resolve();
     this.sessions.delete(localThreadId);
     // Keep process-attribution: the session stays trackable until its
     // children provably close, so dispose retries can still see them.
@@ -3274,6 +3274,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
       this.retiringEphemeral.add(done);
       void done.finally(() => this.retiringEphemeral.delete(done));
     }
+    return done;
   }
 
   /** Cache a non-empty model catalog fetched by a bound session or one-shot probe. */

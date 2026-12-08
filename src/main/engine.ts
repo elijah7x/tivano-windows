@@ -4151,6 +4151,12 @@ export class Engine {
     this.removingWorktreeDirs.add(worktreeDir);
     let res: WorktreeResult;
     try {
+      // The provider session's app-server process uses the worktree as its
+      // cwd. Windows cannot remove a directory while that process is alive;
+      // ending the session is also the correct ownership boundary on every
+      // platform because the persisted provider thread can be resumed in a
+      // fresh process if the user starts another turn later.
+      await this.provider.endSession?.(threadId);
       res = await this.worktrees.worktreeRemove(thread.projectId, worktreeDir);
     } finally {
       this.removingWorktreeDirs.delete(worktreeDir);

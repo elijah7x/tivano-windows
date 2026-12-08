@@ -47,6 +47,7 @@ import {
   parseNumstatZ,
   parsePorcelainV2,
   probeRepo,
+  sameDirectoryPath,
   STATUS_CAP_BYTES,
   type RepoProbe,
 } from "./gitView";
@@ -795,7 +796,8 @@ export class GitService {
         this.gate(op);
         if (this.snapshots.get(projectId) !== live) return fail("unavailable", "stale");
         const grant = this.gate(op);
-        if (grant.directory !== live.worktree) return fail("unavailable", "stale");
+        if (!sameDirectoryPath(grant.directory, live.worktree, this.platform))
+          return fail("unavailable", "stale");
       } catch (e) {
         return fail("unavailable", reason(e));
       }
