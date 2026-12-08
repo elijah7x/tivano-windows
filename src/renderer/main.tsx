@@ -9,6 +9,11 @@ import { QuickChat } from "./components/QuickChat";
 
 const el = document.getElementById("root");
 if (!el) throw new Error("missing #root");
+const initialScheme = window.tivano?.initialScheme;
+if (initialScheme === "light" || initialScheme === "dark") {
+  document.documentElement.dataset.appearance = initialScheme;
+  document.documentElement.style.colorScheme = initialScheme;
+}
 // The quick-chat panel loads the same bundle with #quick (frozen: one
 // responder, two window surfaces).
 const quick = window.location.hash === "#quick";

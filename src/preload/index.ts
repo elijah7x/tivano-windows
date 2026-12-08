@@ -25,7 +25,10 @@ function onEvent(listener: (event: AppEvent) => void): () => void {
 // The host platform — needed so F27 chords map `mod` to the correct
 // physical modifier (Cmd on macOS, Ctrl on Windows/Linux). A literal
 // value, not a Node handle.
-const api = { invoke, onEvent, platform: process.platform };
+const initialSchemeArg = process.argv.find((arg) => arg.startsWith("--tivano-initial-scheme="));
+const initialSchemeValue = initialSchemeArg?.slice("--tivano-initial-scheme=".length);
+const initialScheme = initialSchemeValue === "light" || initialSchemeValue === "dark" ? initialSchemeValue : null;
+const api = { invoke, onEvent, platform: process.platform, initialScheme };
 export type TivanoBridge = typeof api;
 
 contextBridge.exposeInMainWorld("tivano", api);
