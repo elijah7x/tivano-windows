@@ -457,12 +457,32 @@ export async function runCheckpointChecks({
     chForeign,
   );
 
+  // Exercise the constrained geometry seen in standard-user Windows checks
+  // (1024×768) even when the interactive test desktop is larger. The product
+  // intentionally collapses the top-bar capsule there until the sidebar is
+  // toggled away; the check below must use that real path, never bypass it.
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes("#quick")) ?? BrowserWindow.getAllWindows()[0];
+    if (!win) return;
+    const prev = win.getBounds();
+    win.setBounds({ x: prev.x, y: prev.y, width: 1024, height: 768 });
+  });
+  await page.waitForFunction(() => window.innerWidth <= 1024, null, { timeout: 5000 });
   await page.evaluate(
     (tid) => window.tivano.invoke("threads:select", { id: tid }),
     threadId.id,
   );
-  await page.locator(".thread-changes-tab").waitFor({ timeout: 10000 });
-  const tabText = await page.locator(".thread-changes-tab").innerText();
+  const changesTab = page.locator(".thread-changes-tab");
+  await changesTab.waitFor({ state: "attached", timeout: 10000 });
+  // At that width the default sidebar leaves the pane just under the
+  // product's narrow-chrome limit. Make room through the real sidebar toggle
+  // rather than bypassing the product's visibility rules.
+  if ((await page.locator(".sidebar").count()) > 0) {
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+B" : "Control+B");
+    await page.waitForSelector(".sidebar", { state: "detached", timeout: 8000 });
+  }
+  await changesTab.waitFor({ state: "visible", timeout: 10000 });
+  const tabText = await changesTab.innerText();
   verify(
     "changes tab in top bar shows +/- totals",
     tabText.includes("+") && tabText.includes("−"),

@@ -23,6 +23,8 @@
 //   getenv <name>              → value or "<absent>"
 //   cwd                        → physical current directory
 //   echo                       → byte-copy stdin→stdout until EOF
+//   raw-etx <ms>               → select raw console input, print RAW_READY,
+//                                then print ETX only when byte 0x03 arrives
 //   exit <code>                → ExitProcess(code)
 //   unicode                    → one fixed UTF-8 line (CJK + accent +
 //                                emoji + combining) for the codec check
@@ -220,6 +222,39 @@ int wmain(int argc, wchar_t** argv) {
       if (!writeAll(GetStdHandle(STD_OUTPUT_HANDLE), buf, n)) return 66;
     }
     return 0;
+  }
+
+  if (mode == L"raw-etx" && argc == 3) {
+    const DWORD ms = static_cast<DWORD>(_wtoi(argv[2]));
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD savedMode = 0;
+    if (!GetConsoleMode(input, &savedMode)) return 65;
+    const DWORD rawMode =
+        (savedMode | ENABLE_VIRTUAL_TERMINAL_INPUT) &
+        ~(ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_ECHO_INPUT);
+    if (!SetConsoleMode(input, rawMode)) return 65;
+    if (!out("RAW_READY\n")) {
+      SetConsoleMode(input, savedMode);
+      return 66;
+    }
+
+    bool seen = false;
+    const DWORD started = GetTickCount();
+    while (!seen && GetTickCount() - started < ms) {
+      const DWORD elapsed = GetTickCount() - started;
+      const DWORD remaining = elapsed < ms ? ms - elapsed : 0;
+      if (remaining == 0) break;
+      const DWORD slice = remaining < 100 ? remaining : 100;
+      if (WaitForSingleObject(input, slice) != WAIT_OBJECT_0) continue;
+      char buf[64];
+      DWORD n = 0;
+      if (!ReadFile(input, buf, sizeof buf, &n, nullptr)) break;
+      for (DWORD i = 0; i < n; i++)
+        if (buf[i] == 0x03) seen = true;
+    }
+    SetConsoleMode(input, savedMode);
+    if (!seen) return 69;
+    return out("ETX\n") ? 0 : 66;
   }
 
   if (mode == L"exit" && argc == 3) return _wtoi(argv[2]);
