@@ -6,7 +6,7 @@
 // never touched. The probe itself is real; the stub `gh` binary is a
 // synthetic fixture and is labelled as such in its version output.
 
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -17,6 +17,7 @@ export async function runForgeChecks({
   outDir,
   check,
   boundedClose,
+  helperArtifacts,
 }) {
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
@@ -25,23 +26,29 @@ export async function runForgeChecks({
 
   // A stub `gh` on PATH — the probe is real; the binary is synthetic.
   const stubDir = mkdtempSync(join(tmpdir(), "tivano-forge-stub-"));
-  writeFileSync(
-    join(stubDir, "gh"),
-    '#!/bin/sh\necho "gh version 0.0.0-synthetic (fixture)"\n',
-  );
-  chmodSync(join(stubDir, "gh"), 0o755);
-  writeFileSync(join(stubDir, "glab"), "#!/bin/sh\nexit 1\n");
-  chmodSync(join(stubDir, "glab"), 0o755);
-  writeFileSync(
-    join(stubDir, "origin"),
-    '#!/bin/sh\necho "origin version 0.0.0-synthetic (fixture)"\n',
-  );
-  chmodSync(join(stubDir, "origin"), 0o755);
+  if (process.platform === "win32") {
+    const fixture = helperArtifacts?.buildDir && join(helperArtifacts.buildDir, "job-fixture.exe");
+    if (!fixture || !existsSync(fixture)) throw new Error("Windows forge probe fixture job-fixture.exe unavailable");
+    for (const name of ["gh.exe", "glab.exe", "origin.exe"]) copyFileSync(fixture, join(stubDir, name));
+  } else {
+    writeFileSync(
+      join(stubDir, "gh"),
+      '#!/bin/sh\necho "gh version 0.0.0-synthetic (fixture)"\n',
+    );
+    chmodSync(join(stubDir, "gh"), 0o755);
+    writeFileSync(join(stubDir, "glab"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(stubDir, "glab"), 0o755);
+    writeFileSync(
+      join(stubDir, "origin"),
+      '#!/bin/sh\necho "origin version 0.0.0-synthetic (fixture)"\n',
+    );
+    chmodSync(join(stubDir, "origin"), 0o755);
+  }
 
   const openLog = join(outDir, "external-opens.jsonl");
   const s1 = await launch(
     {
-      PATH: `${stubDir}:${process.env.PATH}`,
+      PATH: `${stubDir}${process.platform === "win32" ? ";" : ":"}${process.env.PATH}`,
       TIVANO_TEST_EXTERNAL_OPEN: openLog,
     },
     "forge-main",
@@ -146,7 +153,7 @@ export async function runForgeChecks({
     "FG-06 worktrees row shows the app-owned root",
     wtText.includes("Worktrees") &&
       wtText.includes(info.worktreesDir) &&
-      info.worktreesDir.endsWith("/worktrees"),
+      info.worktreesDir.replace(/\\/g, "/").endsWith("/worktrees"),
     wtText,
   );
   const revealed = await page.evaluate(() =>

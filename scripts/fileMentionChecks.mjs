@@ -238,7 +238,7 @@ export async function runFileMentionChecks({
       .invoke("threads:create", { projectId: null, title: "bare" })
       .then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "bare" }).click();
+  await page.locator(".thread-list .row", { hasText: "bare" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page.locator("textarea[aria-label='Message']").waitFor();
   await setDraft(page, "@anything");
   await page.waitForTimeout(600);

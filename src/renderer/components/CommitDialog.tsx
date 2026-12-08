@@ -35,6 +35,7 @@ export function CommitDialog(props: {
   const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dead = useRef(false);
+  const generateInFlight = useRef(false);
 
   const branch =
     props.snap?.kind === "ready" && props.snap.branch && !props.snap.branch.detached
@@ -42,6 +43,8 @@ export function CommitDialog(props: {
       : undefined;
 
   const generate = (): void => {
+    if (generateInFlight.current) return;
+    generateInFlight.current = true;
     setGenerating(true);
     callApi("git:commit-message", { projectId: props.projectId })
       .then((r) => {
@@ -56,6 +59,7 @@ export function CommitDialog(props: {
         if (!dead.current) setError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
+        generateInFlight.current = false;
         if (!dead.current) setGenerating(false);
       });
   };

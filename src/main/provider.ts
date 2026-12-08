@@ -313,9 +313,12 @@ export interface ProviderAdapter {
    * (thread/project deletion): interrupt any live turn, close the
    * app-server process and forget the in-memory session. The persisted
    * provider-thread mapping is owned by the store, not the adapter.
-   * Optional — adapters without durable sessions may omit it.
+   * Optional — adapters without durable sessions may omit it. Adapters
+   * whose teardown is asynchronous return its completion promise: callers
+   * that are about to invalidate the session's working directory must wait
+   * for the process teardown before touching that directory.
    */
-  endSession?(localThreadId: string): void;
+  endSession?(localThreadId: string): void | Promise<unknown>;
   /**
    * P1-45: report whether a live in-memory session still exists for
    * `localThreadId` (so ephemeral `--session` reuse drops evicted/dead ones).

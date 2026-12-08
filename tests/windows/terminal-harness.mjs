@@ -441,7 +441,18 @@ cases["input-echo-and-ctrl-c"] = async ({ dir }) => {
   const before = h.output().length;
   h.send({ type: "input", data: Buffer.from("Start-Sleep -Seconds 600\r", "utf8").toString("base64") });
   await sleep(1500);
+  const outputAtCtrlC = h.output().length;
   h.send({ type: "input", data: Buffer.from("\x03", "utf8").toString("base64") });
+  // A real Windows console can flush type-ahead input when Ctrl-C arrives.
+  // The next command must reach the fresh prompt rather than disappear with
+  // pre-interrupt type-ahead, so first wait for the interrupt's output.
+  let promptBack = false;
+  for (let waited = 0; waited < 10000; waited += 50) {
+    if (h.output().length > outputAtCtrlC) { promptBack = true; break; }
+    await sleep(50);
+  }
+  if (!promptBack)
+    return { pass: false, detail: "Ctrl-C never returned the shell to a prompt" };
   const token2 = `AFTER-${randomUUID().slice(0, 8)}`;
   if (!(await runCommand(h, `echo ${token2}`, "TIVANO_C_DONE", 20000)))
     return { pass: false, detail: "shell did not answer after Ctrl-C — interrupt killed the session" };

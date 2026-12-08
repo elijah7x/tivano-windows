@@ -1781,6 +1781,50 @@ describe("F18 — config.mcp_servers thread injection (frozen CodexSession)", ()
     await p.dispose();
   });
 
+  it("a config-load retry strips only mcp_servers and preserves thread features", async () => {
+    const child = new ScriptedChild();
+    const { p } = provider({
+      spawnImpl: scripted([child]).spawnImpl,
+      mcpServers: () => REGISTRY,
+    });
+    const { cb, c } = cbCollect();
+    p.start(ctx("hi", { hydraPolicy: "synthetic hydra policy" }), cb);
+    const init = await child.next();
+    child.write({
+      id: init.id as number,
+      result: { userAgent: "fixture", codexHome: "/test-codex-home", platformFamily: "unix", platformOs: "macos" },
+    });
+    await child.next(); // initialized
+    const ts1 = await child.next();
+    expect(ts1.method).toBe("thread/start");
+    const firstConfig = (ts1.params as {
+      config?: { mcp_servers?: unknown; features?: Record<string, boolean> };
+    }).config;
+    expect(firstConfig?.mcp_servers).toBeDefined();
+    expect(firstConfig?.features).toEqual({ multi_agent: false, multi_agent_v2: false });
+    child.write({
+      id: ts1.id as number,
+      error: { code: -32000, message: "failed to load configuration: bad MCP entry" },
+    });
+    const ts2 = await child.next();
+    expect(ts2.method).toBe("thread/start");
+    const retryConfig = (ts2.params as {
+      config?: { mcp_servers?: unknown; features?: Record<string, boolean> };
+    }).config;
+    // Frozen CodexSession requestThread removes the mcp_servers key only;
+    // an independent feature override is not collateral damage.
+    expect(retryConfig?.mcp_servers).toBeUndefined();
+    expect(retryConfig?.features).toEqual({ multi_agent: false, multi_agent_v2: false });
+    child.write({ id: ts2.id as number, result: { thread: { id: BIND_ID } } });
+    const turnStart = await child.next();
+    expect(turnStart.method).toBe("turn/start");
+    child.write({ id: turnStart.id as number, result: { turn: { id: "cx-turn-1" } } });
+    child.write({ method: "turn/completed", params: { threadId: BIND_ID, turn: { id: "cx-turn-1", status: "completed", error: null } } });
+    await waitFor(() => c.done);
+    expect(c.errors).toEqual([]);
+    await p.dispose();
+  });
+
   it("a non-config refusal does NOT retry (no silent replay)", async () => {
     const child = new ScriptedChild();
     const { p } = provider({

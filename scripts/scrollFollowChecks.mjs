@@ -293,8 +293,10 @@ export async function runScrollFollowChecks({
   );
   const raceApprovalId = raceApprovalState.threads.find((x) => x.id === tid)?.turn?.approval?.id;
   await page.waitForTimeout(180);
-  await tl.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await page.waitForTimeout(120);
+  await tl.evaluate(async (el) => {
+    el.scrollTop = el.scrollHeight;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   const raceStart = await tl.evaluate((el, args) => {
     const streaming = el.querySelector("article.msg.assistant.streaming[data-mid]");
     if (!streaming) return { error: "streaming row missing" };

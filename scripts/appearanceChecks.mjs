@@ -43,7 +43,7 @@ export async function runAppearanceChecks({
       .invoke("threads:create", { projectId: null, title: "links" })
       .then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "links" }).click();
+  await page.locator(".thread-list .row", { hasText: "links" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page.locator("textarea[aria-label='Message']").waitFor();
   await page
     .locator("textarea[aria-label='Message']")

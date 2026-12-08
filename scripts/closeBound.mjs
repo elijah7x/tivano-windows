@@ -10,6 +10,7 @@
 // A "timeout"/rejected close stays a failure even when the process is
 // later reaped — the run cannot be painted green by cleanup afterwards.
 
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 
 /**
@@ -26,6 +27,59 @@ export async function awaitExit(proc, ms = 10000) {
   ]);
 }
 
+function taskkillTree(proc) {
+  if (proc?.pid == null) return false;
+  try {
+    const r = spawnSync(
+      "taskkill.exe",
+      ["/PID", String(proc.pid), "/T", "/F"],
+      { stdio: "ignore", timeout: 10000, windowsHide: true },
+    );
+    return r.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Force-terminate the whole process tree owned by this run. Windows needs
+ * taskkill /T because Electron's GPU, renderer and utility children are
+ * not signalled by ChildProcess.kill on the main process. Other platforms
+ * keep the historical owned-handle SIGKILL behaviour.
+ */
+export async function killOwnedProcessTree(
+  proc,
+  {
+    waitMs = 5000,
+    platform = process.platform,
+    treeKill = taskkillTree,
+  } = {},
+) {
+  if (!proc) return { exited: false, killed: false };
+  if (proc.exitCode !== null || proc.signalCode !== null) {
+    return { exited: true, killed: false };
+  }
+  let killed = false;
+  if (platform === "win32") {
+    killed = treeKill(proc) === true;
+    if (!killed) {
+      try {
+        killed = proc.kill("SIGKILL") === true;
+      } catch {
+        /* already gone */
+      }
+    }
+  } else {
+    try {
+      killed = proc.kill("SIGKILL") === true;
+    } catch {
+      /* already gone */
+    }
+  }
+  const exited = await awaitExit(proc, waitMs);
+  return { exited, killed };
+}
+
 /**
  * Time-boxed close of one owned instance.
  *   app:  playwright ElectronApplication (close() → Promise)
@@ -33,7 +87,7 @@ export async function awaitExit(proc, ms = 10000) {
  * Returns { outcome, exited, killed, exitCode, signalCode }:
  *   outcome: "resolved" | "rejected:<err>" | "timeout"
  *   exited:  exitCode/signalCode observed (a real exit, not kill() return)
- *   killed:  SIGKILL was dispatched through the owned handle
+ *   killed:  termination was dispatched through the owned process identity
  */
 export async function boundedClose(
   app,
@@ -56,12 +110,9 @@ export async function boundedClose(
   let exited = await awaitExit(proc, exitMs);
   let killed = false;
   if (!exited && proc && proc.exitCode === null && proc.signalCode === null) {
-    try {
-      killed = proc.kill("SIGKILL") === true;
-    } catch {
-      /* already gone */
-    }
-    exited = await awaitExit(proc, killWaitMs);
+    const r = await killOwnedProcessTree(proc, { waitMs: killWaitMs });
+    killed = r.killed;
+    exited = r.exited;
   }
   return {
     outcome,

@@ -48,6 +48,7 @@ export async function runOffHelperInteractionChecks({
       hydraDefaultEnabled: true,
       hydraMaxHeads: null,
       lastHydraPairId: null,
+      subagentModeDefault: "same",
       hydraAutoOpensPanels: false,
       hydraAutoPopsHeads: true,
     }),
@@ -78,7 +79,7 @@ export async function runOffHelperInteractionChecks({
     "P40-E2E-01 Off capsule carries the frozen working value",
     capsuleAttrs.valueText === "Sub-agent working" &&
       capsuleAttrs.disabled === false &&
-      capsuleAttrs.capsuleClass === "chrome-capsule",
+      capsuleAttrs.capsuleClass.split(/\s+/).includes("chrome-capsule"),
     capsuleAttrs,
   );
   await page.screenshot({ path: join(outDir, "off-helper-capsule.png") });

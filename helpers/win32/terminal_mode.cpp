@@ -348,10 +348,22 @@ void sendCtrlC(HANDLE hChild) {
   const DWORD pid = hChild ? GetProcessId(hChild) : 0;
   if (!pid) return;
   FreeConsole();  // we normally have none; AttachConsole refuses a second
-  if (!AttachConsole(pid)) return;
+  if (!AttachConsole(pid)) {
+    trace("ctrlc-attach-failed err=%lu", GetLastError());
+    return;
+  }
   SetConsoleCtrlHandler(nullptr, TRUE);  // we join the console — don't die on
                                          // the event we're about to post
-  GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+  const BOOL posted = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+  if (!posted) {
+    trace("ctrlc-post-failed err=%lu", GetLastError());
+  } else {
+    trace("ctrlc-posted");
+    // Console control events are dispatched asynchronously. Detaching
+    // immediately can drop the event before conhost delivers it, so stay
+    // attached briefly while ignoring the event in this helper.
+    Sleep(25);
+  }
   FreeConsole();
   SetConsoleCtrlHandler(nullptr, FALSE);
 }

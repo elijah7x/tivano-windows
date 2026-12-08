@@ -6,6 +6,7 @@
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -278,5 +279,45 @@ describe.skipIf(!haveDirectGit)("thread worktrees (F11)", () => {
     const res2 = await r2.engine.createThreadWorktree(r2.threadId);
     if (res2.kind !== "created") throw new Error("setup2");
     expect(res2.setup).toEqual({ran: 0, failed: [{ name: "X", reason: "platform" }]});
+  });
+});
+
+describe("thread worktree removal session ownership", () => {
+  it("ends the provider session and waits for it before removing the directory", async () => {
+    const events: string[] = [];
+    let releaseSession!: () => void;
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve;
+    });
+    const provider: ProviderAdapter = {
+      descriptor: { id: "session-stub", label: "Session Stub", mode: "codex", synthetic: true },
+      start: () => ({ cancel() {}, resume() {} }),
+      endSession: (id) => {
+        events.push(`end:${id}`);
+        return sessionGate;
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    const r = rig(tmp("wt-nogit-"), provider);
+    const wtDir = join(r.dataRoot, "worktrees", r.projectId, "wt-owned");
+    mkdirSync(wtDir, { recursive: true });
+    (r.engine as unknown as { store: Store }).store.update((d) => {
+      const t = d.threads.find((x) => x.id === r.threadId);
+      if (t) t.worktreeDir = wtDir;
+    });
+    r.engine.attachWorktrees({
+      worktreeRemove: async () => {
+        events.push("remove");
+        return { kind: "removed" as const, directory: wtDir };
+      },
+    } as never);
+
+    const pending = r.engine.removeThreadWorktree(r.threadId);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toEqual([`end:${r.threadId}`]);
+    releaseSession();
+    const res = await pending;
+    expect(res.kind).toBe("removed");
+    expect(events).toEqual([`end:${r.threadId}`, "remove"]);
   });
 });

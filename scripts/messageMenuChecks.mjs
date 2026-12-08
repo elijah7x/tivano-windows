@@ -81,7 +81,7 @@ export async function runMessageMenuChecks({
       .invoke("threads:create", { projectId: null, title: "menu" })
       .then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "menu" }).click();
+  await page.locator(".thread-list .row", { hasText: "menu" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page.locator("textarea[aria-label='Message']").waitFor();
 
   // Turn 1: the mock reply carries markdown **and** the fixed fence.

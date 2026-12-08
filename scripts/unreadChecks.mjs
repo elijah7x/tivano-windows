@@ -83,7 +83,11 @@ export async function runUnreadChecks({ launch: launchApp, instances, snap, outD
   await page.screenshot({ path: join(outDir, "85-unread-row.png") });
 
   // Selecting spends the mark exactly once — row and badge clear.
-  await page.locator('.row:has-text("UNREAD-WORKER")').click();
+  // Hover reveals the row's action strip, shrinking the title after
+  // Playwright has chosen its click point. Click the title's stable left
+  // edge: the user-visible row body is the selection affordance and the
+  // point cannot migrate into pin/rename/delete as the strip appears.
+  await page.locator('.row:has-text("UNREAD-WORKER") .title').click({ position: { x: 6, y: 6 } });
   s = await waitSnap(
     page,
     (x) => x.threads.find((y) => y.id === worker)?.hasUnread === false,
@@ -102,10 +106,16 @@ export async function runUnreadChecks({ launch: launchApp, instances, snap, outD
   const dockBadge = () =>
     app.evaluate(({ app: eapp }) => (eapp.dock ? eapp.dock.getBadge() : ""));
   const badgeNow = await dockBadge();
+  const expectedBadge =
+    process.platform === "darwin" || process.platform === "linux"
+      ? remaining > 0
+        ? String(remaining)
+        : ""
+      : "";
   verify(
     "UNREAD-09 dock badge matches live unread count",
-    badgeNow === (remaining > 0 ? String(remaining) : ""),
-    badgeNow,
+    badgeNow === expectedBadge,
+    { badgeNow, remaining, platform: process.platform },
   );
 
   // A user-cancelled turn is never unread — approval pause then stop.

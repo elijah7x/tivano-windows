@@ -38,7 +38,7 @@ export async function runHelperChecks({
   const page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() =>
-    window.tivano.invoke("settings:set", { language: "en" }),
+    window.tivano.invoke("settings:set", { language: "en", hydraAutoOpensPanels: true }),
   );
 
   const tid = await page.evaluate(() =>
@@ -46,7 +46,7 @@ export async function runHelperChecks({
       .invoke("threads:create", { projectId: null, title: "merge parent" })
       .then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "merge parent" }).click();
+  await page.locator(".thread-list .row", { hasText: "merge parent" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page.locator("textarea[aria-label='Message']").waitFor();
   await page
     .locator("textarea[aria-label='Message']")
@@ -188,7 +188,7 @@ export async function runHelperChecks({
       .invoke("threads:create", { projectId: null, title: "float parent" })
       .then((t) => t.id),
   );
-  await page2.locator(".thread-list .row", { hasText: "float parent" }).click();
+  await page2.locator(".thread-list .row", { hasText: "float parent" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page2.locator("textarea[aria-label='Message']").waitFor();
   await page2
     .locator("textarea[aria-label='Message']")
