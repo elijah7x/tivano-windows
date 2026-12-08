@@ -113,6 +113,7 @@ import {
   runScrollFollowChecks,
   runScrollFollowStandalone,
 } from "./scrollFollowChecks.mjs";
+import { clickDockToggle } from "./dockToggle.mjs";
 
 const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
 if (onlySuite) {
@@ -156,7 +157,9 @@ let helperArtifacts = null;
 let ownsHelperArtifacts = false;
 if (process.platform === "win32") {
   if (process.env.TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT) {
-    helperArtifacts = { buildDir: null, layoutRoot: process.env.TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT };
+    throw new Error(
+      "external TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT is unsupported for the full e2e harness; unset it so the harness can build and own the packaged layout plus its test fixtures",
+    );
   } else {
     helperArtifacts = buildPackagedHelperTestLayout();
     ownsHelperArtifacts = true;
@@ -1198,7 +1201,7 @@ try {
   );
 
   // Open the panel — the real xterm mounts.
-  await page.click(".term-toggle");
+  await clickDockToggle(page, "Terminal");
   await page.waitForSelector(".term-panel .xterm", { timeout: 10000 });
   check("xterm instance mounted in the panel", true);
   const terminalStyle = await page.evaluate(() => {
@@ -1492,7 +1495,7 @@ try {
 
   // Open the shared dock on the Git side — no snapshot exists until the
   // explicit refresh.
-  await page.locator(".term-toggle").filter({ hasText: "Git" }).click();
+  await clickDockToggle(page, "Git");
   await page.locator(".git-panel").waitFor({ timeout: 10000 });
   const ov0 = await page.evaluate(
     (pid) => window.tivano.invoke("git:overview", { projectId: pid }),

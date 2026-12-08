@@ -334,23 +334,23 @@ unsigned __stdcall writerRun(void* raw) {
 
 // ---- console control events ------------------------------------------------
 
-// ETX (0x03) written to the ConPTY input stream is only *queued* as a console
-// input record — whether conhost converts it to a real CTRL_C_EVENT depends on
-// the hosted app's console input mode (ENABLE_PROCESSED_INPUT), which line
-// editors like PSReadLine mutate around prompt reads. A literal byte can sit
-// unread in the input queue while a foreground command keeps running
-// (observed: input-echo-and-ctrl-c — Start-Sleep kept sleeping, queued input
-// behind it never consumed, helper needed forced rescue). For a REAL Ctrl-C
-// we attach to the hosted console and generate the event ourselves — the same
-// event conhost would raise. The byte is still forwarded so apps that read
-// raw key events keep seeing it.
-void sendCtrlC(HANDLE hChild) {
+// ETX (0x03) written to the ConPTY input stream is only *queued* as console
+// input. That byte can sit unread behind earlier input while a foreground
+// command keeps running (observed: input-echo-and-ctrl-c — Start-Sleep kept
+// sleeping, queued input behind it never consumed, helper needed forced
+// rescue). For a REAL Ctrl-C we attach to the hosted console and generate the
+// console control event ourselves — the same event conhost would raise when
+// cooked input processing converts the key. Embedded/pasted ETX bytes are
+// still forwarded so apps that read raw key events keep seeing them; a lone
+// interactive ETX is dispatched out-of-band in dispatchCtrl instead of
+// waiting behind the bounded input queue.
+bool sendCtrlC(HANDLE hChild) {
   const DWORD pid = hChild ? GetProcessId(hChild) : 0;
-  if (!pid) return;
+  if (!pid) return false;
   FreeConsole();  // we normally have none; AttachConsole refuses a second
   if (!AttachConsole(pid)) {
     trace("ctrlc-attach-failed err=%lu", GetLastError());
-    return;
+    return false;
   }
   SetConsoleCtrlHandler(nullptr, TRUE);  // we join the console — don't die on
                                          // the event we're about to post
@@ -366,6 +366,7 @@ void sendCtrlC(HANDLE hChild) {
   }
   FreeConsole();
   SetConsoleCtrlHandler(nullptr, FALSE);
+  return posted == TRUE;
 }
 
 // ---- input writer (inputBlobs → ConPTY input) ------------------------------
@@ -624,6 +625,20 @@ void setProtocolBad(Sess& s, const char* code) {
 void dispatchCtrl(Sess& s, const Ctrl& c) {
   switch (c.kind) {
     case Ctrl::Kind::kInput: {
+      // A lone interactive ETX is a control request, not ordinary type-ahead.
+      // If the shell already exists, signal it now rather than queueing the
+      // byte behind a potentially full/blocked input stream. Input received
+      // before spawn still follows the bounded queue path because there is no
+      // console process to signal yet.
+      if (c.bytes.size() == 1 && c.bytes[0] == 0x03) {
+        HANDLE target = nullptr;
+        AcquireSRWLockShared(&s.lock);
+        target = s.hProcess.get();
+        ReleaseSRWLockShared(&s.lock);
+        if (target != nullptr && sendCtrlC(target)) {
+          break;
+        }
+      }
       bool overflow = false;
       {
         AcquireSRWLockExclusive(&s.lock);
@@ -1081,6 +1096,12 @@ void runTerminalMode(std::string_view specJsonUtf8, bool traceEnabled) {
   // bInheritHandles FALSE: the pseudo console supplies the child's stdio;
   // no job/owner/pipe handle is inheritable. The child enters the Job via
   // the attribute list — assignment failure IS CreateProcessW failure.
+  // A host launched detached from Electron can carry an inherited
+  // ignore-Ctrl-C disposition; console children inherit that disposition
+  // and then correctly-generated CTRL_C_EVENTs are no-ops. node-pty
+  // clears it immediately before the ConPTY child create for the same
+  // reason. The helper itself re-ignores only while it posts an event.
+  SetConsoleCtrlHandler(nullptr, FALSE);
   trace("createprocess-begin");
   if (!CreateProcessW(shellW.c_str(), cmdW.data(), nullptr, nullptr, FALSE,
                       EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
@@ -1093,10 +1114,10 @@ void runTerminalMode(std::string_view specJsonUtf8, bool traceEnabled) {
     closeHpconNow();
     spawnFailExit("create-process", kTermSpawn);
   }
+  s.hProcess.reset(pi.hProcess);
   ReleaseSRWLockExclusive(&s.lock);
   trace("createprocess-end pid=%lu",
         static_cast<unsigned long>(pi.dwProcessId));
-  s.hProcess.reset(pi.hProcess);
   CloseHandle(pi.hThread);  // the shell's handle is tracked by the Job
 
   {

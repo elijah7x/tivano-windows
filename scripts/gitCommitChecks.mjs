@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clickDockToggle } from "./dockToggle.mjs";
 
 const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
 function git(cwd, args) {
@@ -89,7 +90,7 @@ export async function runGitCommitChecks({
       threadId.id,
     );
     if ((await page.locator(".git-panel").count()) === 0)
-      await page.locator(".term-toggle", { hasText: "Git" }).click();
+      await clickDockToggle(page, "Git");
     await page.locator(".git-panel").waitFor({ timeout: 10000 });
     await page.locator(".git-refresh").click();
     await page.waitForFunction(

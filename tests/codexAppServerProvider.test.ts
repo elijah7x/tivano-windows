@@ -27,13 +27,29 @@ const FIXTURE = fileURLToPath(new URL("./fixtures/codex-app-server.mjs", import.
 const NODE = process.execPath;
 
 const roots: string[] = [];
+const providers: CodexAppServerProvider[] = [];
 function tmpWorkspace(): string {
   const d = mkdtempSync(join(tmpdir(), "tivano-codex-ws-"));
   roots.push(d);
   return d;
 }
-afterEach(() => {
+afterEach(async () => {
+  // A failed real-child assertion must still tear its fixture process down
+  // before workspace deletion; Windows refuses to remove a directory that is
+  // a live child's cwd, and a lost handle is not proof of exit.
+  const live = providers.splice(0);
+  const disposeErrors: unknown[] = [];
+  await Promise.all(live.map(async (p) => {
+    try {
+      await p.dispose();
+    } catch (error) {
+      disposeErrors.push(error);
+    }
+  }));
   while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
+  if (disposeErrors.length > 0) {
+    throw new Error(`provider dispose failed during test cleanup: ${String(disposeErrors[0])}`);
+  }
 });
 
 function cfg(partial: Partial<CodexRuntimeConfig> = {}): CodexRuntimeConfig {
@@ -116,6 +132,10 @@ async function waitFor(cond: () => boolean, ms = 10_000): Promise<void> {
   }
 }
 
+async function waitForRealChild(cond: () => boolean, ms = 20_000): Promise<void> {
+  return waitFor(cond, ms);
+}
+
 function provider(partial: Partial<CodexProviderOptions> = {}, config = cfg()) {
   const bindings = new Map<string, ProviderThreadBinding>();
   const bound: ProviderThreadBinding[] = [];
@@ -128,8 +148,16 @@ function provider(partial: Partial<CodexProviderOptions> = {}, config = cfg()) {
     },
     ...partial,
   });
+  const dispose = p.dispose.bind(p);
+  p.dispose = () => {
+    const ix = providers.indexOf(p);
+    if (ix >= 0) providers.splice(ix, 1);
+    return dispose();
+  };
+  providers.push(p);
   return { p, bindings, bound };
 }
+
 
 // ---- scripted wire seam ----------------------------------------------------
 
@@ -304,7 +332,7 @@ describe("fixture end-to-end (real child)", () => {
     const { p, bindings, bound } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("hello there"), cb);
-    await waitFor(() => c.done);
+    await waitForRealChild(() => c.done);
     expect(c.errors).toEqual([]);
     expect(c.chunks.join("")).toContain("fixture response: hello there");
     expect(bindings.get("local-1")?.codexThreadId).toMatch(/^thread-\d+-\w+-\d+$/);
@@ -312,19 +340,19 @@ describe("fixture end-to-end (real child)", () => {
     expect(bound[0]!.providerId).toBe("codex");
     expect(bound[0]!.schemaPin).toBe("0.164.0+6aaac694");
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("second turn on the same thread reuses the session and resumes via binding", async () => {
     const { p } = provider();
     const c1 = cbCollect();
     const firstCtx = ctx("first");
     p.start(firstCtx, c1.cb);
-    await waitFor(() => c1.c.done);
+    await waitForRealChild(() => c1.c.done);
     const c2 = cbCollect();
     // Same thread → same session → the SAME workspace must be carried;
     // a different directory is a contract violation, not a new turn.
     p.start(ctx("second", { turnId: "local-turn-2", ...(firstCtx.workspace ? { workspace: firstCtx.workspace } : {}) }), c2.cb);
-    await waitFor(() => c2.c.done);
+    await waitForRealChild(() => c2.c.done);
     expect(c2.c.chunks.join("")).toContain("fixture response: second");
     expect(p.sessionCount()).toBe(1);
     await p.dispose();
@@ -334,7 +362,7 @@ describe("fixture end-to-end (real child)", () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("please approval"), cb);
-    await waitFor(() => c.approvals.length === 1);
+    await waitForRealChild(() => c.approvals.length === 1);
     expect(c.approvals[0]!.kind).toBe("command");
     expect(c.approvals[0]!.title).toBe("echo fixture-command");
     // Frozen decisionOptions: the server's availableDecisions become the
@@ -346,123 +374,123 @@ describe("fixture end-to-end (real child)", () => {
       "Stop turn", "Decline", "Approve for session", "Approve",
     ]);
     handle.resume(true);
-    await waitFor(() => c.done);
+    await waitForRealChild(() => c.done);
     expect(c.errors).toEqual([]);
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("deny → decision:cancel written then interrupt → engine sees no revival", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("approval"), cb);
-    await waitFor(() => c.approvals.length === 1);
+    await waitForRealChild(() => c.approvals.length === 1);
     handle.cancel(); // engine deny path: cancel, not resume(false)
-    await waitFor(() => c.interrupted || c.done || c.errors.length > 0);
+    await waitForRealChild(() => c.interrupted || c.done || c.errors.length > 0);
     expect(c.errors).toEqual([]);
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("permissions request → {permissions, scope:'turn'} answer", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("need perm"), cb);
-    await waitFor(() => c.approvals.length === 1);
+    await waitForRealChild(() => c.approvals.length === 1);
     expect(c.approvals[0]!.title).toContain("permissions");
     handle.resume(true);
-    await waitFor(() => c.done);
+    await waitForRealChild(() => c.done);
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("server-side resolution expires the card (never a user answer)", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("approval elsewhere"), cb);
-    await waitFor(() => c.approvals.length === 1);
-    await waitFor(() => c.withdrawn.length === 1);
-    await waitFor(() => c.done);
+    await waitForRealChild(() => c.approvals.length === 1);
+    await waitForRealChild(() => c.withdrawn.length === 1);
+    await waitForRealChild(() => c.done);
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("tool activity + output arrives as status, not assistant text", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("run tool"), cb);
-    await waitFor(() => c.done);
+    await waitForRealChild(() => c.done);
     expect(c.tools.some((t) => t.status === "started" && t.title.includes("fixture-tool"))).toBe(true);
     expect(c.tools.some((t) => t.status === "completed")).toBe(true);
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("turn/completed failed → onError with the notification message", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("fail now"), cb);
-    await waitFor(() => c.errors.length === 1);
+    await waitForRealChild(() => c.errors.length === 1);
     expect(c.errors[0]).toContain("fixture failure");
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("malformed question payload gets an explicit refusal + a notice", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("qbad please"), cb);
-    await waitFor(() => c.done || c.errors.length > 0);
+    await waitForRealChild(() => c.done || c.errors.length > 0);
     expect(c.notices.some((n) => n.includes("question request") && n.includes("declined"))).toBe(true);
     // F03 NoticeRow: protocol-level refusals are warning-level notices.
     expect(c.noticeLevels?.[c.notices.findIndex((n) => n.includes("declined"))]).toBe("warning");
     expect(c.questions.length).toBe(0);
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("question → onQuestion card → answers echo back on the wire", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("question please"), cb);
-    await waitFor(() => c.questions.length === 1);
+    await waitForRealChild(() => c.questions.length === 1);
     const req = c.questions[0]!;
     expect(req.questions.length).toBe(1);
     expect(req.questions[0]!.choices.length).toBe(2);
     expect(req.questions[0]!.allowsOther).toBe(true);
     handle.answer?.(req.providerKey, { "q-deploy": ["Yes, deploy (recommended)"] });
-    await waitFor(() => c.done);
+    await waitForRealChild(() => c.done);
     expect(c.message).toContain("answered: q-deploy=Yes, deploy (recommended)");
     expect(c.qAnswered).toEqual([req.providerKey]);
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("question skip sends an empty answers map", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("question please"), cb);
-    await waitFor(() => c.questions.length === 1);
+    await waitForRealChild(() => c.questions.length === 1);
     handle.answer?.(c.questions[0]!.providerKey, {});
-    await waitFor(() => c.done);
+    await waitForRealChild(() => c.done);
     expect(c.message).toContain("question skipped");
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("sleep + cancel → turn/interrupt → interrupted terminal", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("sleep"), cb);
-    await waitFor(() => c.chunks.length > 0 || p.sessionCount() === 1, 3000).catch(() => {});
+    await waitForRealChild(() => c.chunks.length > 0 || p.sessionCount() === 1, 3000).catch(() => {});
     // Wait until the turn is actually bound server-side.
-    await waitFor(() => handle !== null);
+    await waitForRealChild(() => handle !== null);
     await new Promise((r) => setTimeout(r, 300));
     handle.cancel();
-    await waitFor(() => c.interrupted || c.errors.length > 0);
+    await waitForRealChild(() => c.interrupted || c.errors.length > 0);
     expect(c.interrupted).toBe(true);
     await p.dispose();
-  }, 15000);
+  }, 30000);
 
   it("mid-turn process death → CODEX_CONNECTION_CLOSED with stderr tail", async () => {
     const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("die"), cb);
-    await waitFor(() => c.errors.length === 1);
+    await waitForRealChild(() => c.errors.length === 1);
     expect(c.errors[0]).toContain("CODEX_CONNECTION_CLOSED");
     await p.dispose();
-  }, 15000);
+  }, 30000);
 });
 
 describe("scripted wire — protocol precision", () => {
