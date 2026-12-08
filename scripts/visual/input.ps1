@@ -4,7 +4,7 @@
 # window chrome (drag band, caption buttons, Alt) only reacts to input that
 # comes from the system, not to events a page or Playwright synthesizes.
 # Coordinates are physical screen pixels.
-#   -Action click|dclick -X <x> -Y <y>
+#   -Action click|dclick|move -X <x> -Y <y>
 #   -Action drag -X <x> -Y <y> -DX <dx> -DY <dy>
 #   -Action keys -Keys 18 | 17+65   (virtual-key codes, pressed in order)
 param([string]$Action, [int]$X = 0, [int]$Y = 0, [int]$DX = 0, [int]$DY = 0, [string]$Keys = '')
@@ -16,13 +16,17 @@ public static class TivanoInput {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
   public static void Down() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); }
   public static void Up() { mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
-  public static void Key(byte vk, bool up) { keybd_event(vk, 0, up ? 2u : 0u, UIntPtr.Zero); }
+  public static void Key(byte vk, bool up) { keybd_event(vk, (byte)MapVirtualKey(vk, 0), up ? 2u : 0u, UIntPtr.Zero); }
 }
 '@
 [TivanoInput]::SetProcessDPIAware() | Out-Null
 switch ($Action) {
+  'move' {
+    [TivanoInput]::SetCursorPos($X, $Y) | Out-Null; Start-Sleep -Milliseconds 120
+  }
   'click' {
     [TivanoInput]::SetCursorPos($X, $Y) | Out-Null; Start-Sleep -Milliseconds 120
     [TivanoInput]::Down(); Start-Sleep -Milliseconds 60; [TivanoInput]::Up()

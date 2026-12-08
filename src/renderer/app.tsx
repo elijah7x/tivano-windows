@@ -447,15 +447,25 @@ export function App(): React.JSX.Element {
     const appearanceMode = snapshot.settings.appearanceMode ?? "system";
     const systemAccentHex = snapshot.info.systemAccentColor ?? null;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    let chromeSeq = 0;
     const apply = () => {
       const t = applyTheme(document.documentElement, theme, mq.matches, appearanceMode, systemAccentHex);
-      // P0-03: the Windows caption buttons and the window background follow
-      // the app's scheme, also when it differs from the system setting.
-      void api().invoke("window:chrome", { scheme: t.scheme }).catch(() => {});
+      const seq = ++chromeSeq;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (seq !== chromeSeq) return;
+          // P0-03: the Windows caption buttons and the window background follow
+          // the app's scheme, also when it differs from the system setting.
+          void api().invoke("window:chrome", { scheme: t.scheme, mode: appearanceMode }).catch(() => {});
+        });
+      });
     };
     apply();
     mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
+    return () => {
+      chromeSeq += 1;
+      mq.removeEventListener("change", apply);
+    };
   }, [snapshot?.settings.theme, snapshot?.settings.appearanceMode, snapshot?.info.systemAccentColor]);
 
   // F26: push the frozen TypeScale offsets into the three CSS vars; the

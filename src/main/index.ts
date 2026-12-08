@@ -55,7 +55,12 @@ import {
 } from "./codexRuntimeConfig";
 import type { ProviderAdapter, WorkspaceGrant } from "./provider";
 import type { SpawnSpec } from "./stdioTransport";
-import { normalizeOsAccentHex, type CodexInfo, type CodexSetupState } from "../shared/types";
+import {
+  normalizeOsAccentHex,
+  type AppearanceMode,
+  type CodexInfo,
+  type CodexSetupState,
+} from "../shared/types";
 import { ProjectRuntimePaths } from "./projectRuntimePaths";
 import { DirectoryOpener } from "./openProjectDirectory";
 import { AttachmentService } from "./attachmentService";
@@ -387,6 +392,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
 }
 
 let win: BrowserWindow | null = null;
+let revealMainWindow: (() => void) | null = null;
 // v2.2.34 quick chat: the only second surface the guard admits. The
 // webContents is created synchronously inside `new BrowserWindow()` —
 // before our reference can be assigned — so admission rides a flag held
@@ -542,18 +548,22 @@ bootstrap = app.whenReady().then(async () => {
   // Edit chords keep working without a menu on Windows; macOS dev runs keep
   // the default menu because text fields there depend on its roles.
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
-  const appearance = eng.snapshot().settings.appearanceMode ?? "system";
+  const appearance: AppearanceMode = eng.snapshot().settings.appearanceMode ?? "system";
+  // WindowManager.swift's HostedRoot applies the app appearance to
+  // NSApp; nativeTheme is the Windows counterpart for native dialogs,
+  // scrollbars and DWM-drawn parts.
+  nativeTheme.themeSource = appearance;
   const initialScheme: "light" | "dark" =
     appearance === "system" ? (nativeTheme.shouldUseDarkColors ? "dark" : "light") : appearance;
   win = new BrowserWindow({
-    width: 1180,
-    height: 800,
+    width: 1320,
+    height: 860,
     minWidth: 860,
     minHeight: 560,
     title: validationTitle ?? "Tivano Windows (Dev)",
     backgroundColor: windowBackground(initialScheme),
-    // Shown on ready-to-show so the first frame already has the right
-    // scheme — no white or black flash.
+    // Hidden until the scheme-painted renderer reports itself (or the
+    // fallback fires), so the first frame already has the right scheme.
     show: false,
     titleBarStyle: "hidden",
     ...(process.platform === "darwin" ? {} : { titleBarOverlay: captionOverlay(initialScheme) }),
@@ -563,19 +573,29 @@ bootstrap = app.whenReady().then(async () => {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: false,
+      additionalArguments: [`--tivano-initial-scheme=${initialScheme}`],
     },
   });
 
   if (validationTitle) win.on("page-title-updated", (event) => event.preventDefault());
   {
     const shown = win;
+    let revealFallback: ReturnType<typeof setTimeout> | null = null;
+    const clearRevealFallback = () => {
+      if (revealFallback) clearTimeout(revealFallback);
+      revealFallback = null;
+    };
     const reveal = () => {
+      clearRevealFallback();
+      revealMainWindow = null;
       if (!shown.isDestroyed() && !shown.isVisible()) shown.show();
     };
-    shown.once("ready-to-show", reveal);
+    revealMainWindow = reveal;
+    if (process.platform !== "win32") shown.once("ready-to-show", reveal);
     // A renderer that never paints must not leave an invisible app behind.
-    const revealFallback = setTimeout(reveal, 4000);
+    revealFallback = setTimeout(reveal, 4000);
     revealFallback.unref?.();
+    shown.once("closed", clearRevealFallback);
   }
 
   // External-open test seam (owner upgrade-v2234): armed only for
@@ -1078,10 +1098,12 @@ bootstrap = app.whenReady().then(async () => {
       });
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },
-    setWindowChrome: (scheme, sender) => {
+    setWindowChrome: (scheme, sender, mode) => {
       if (!win || win.isDestroyed() || sender !== win.webContents) return;
+      if (mode) nativeTheme.themeSource = mode;
       win.setBackgroundColor(windowBackground(scheme));
       if (process.platform !== "darwin") win.setTitleBarOverlay(captionOverlay(scheme));
+      if (process.platform === "win32") revealMainWindow?.();
     },
     focusWindow: () => {
       if (!win || win.isDestroyed()) return;
@@ -1275,6 +1297,7 @@ bootstrap = app.whenReady().then(async () => {
   win.on("closed", () => {
     clearTimeout(postWindowFallback);
     win = null;
+    revealMainWindow = null;
   });
 
   // preventDefault FIRST — the async teardown runs while the window stays
