@@ -824,14 +824,12 @@ describe("P2-18 TextGenerationPicker UI", () => {
       await act(async () => Promise.resolve());
 
       expect(container.textContent ?? "").toContain("GPT-5.6 Terra");
-      const select = Array.from(container.getElementsByTagName("select")).find(
+      expect(container.getElementsByTagName("select")).toHaveLength(0);
+      const trigger = Array.from(container.getElementsByTagName("button")).find(
         (el) => el.getAttribute("data-testid") === "tg-model-select",
       );
-      if (!select) throw new Error("text-generation model select missing");
-      const values = Array.from(select.getElementsByTagName("option")).map((el) =>
-        el.getAttribute("value"),
-      );
-      expect(values).toContain(TERRA_MODEL_ID);
+      if (!trigger) throw new Error("text-generation model picker missing");
+      expect(trigger.getAttribute("role")).toBe("combobox");
     } finally {
       await act(async () => {
         root.unmount();

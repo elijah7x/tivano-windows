@@ -20,6 +20,7 @@ import {
 import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { api, tryCall } from "../client";
+import { ChromeSelect } from "./ChromeControls";
 
 export interface TextGenerationPickerProps {
   settings: Settings;
@@ -253,7 +254,7 @@ export function TextGenerationPicker(
 
               <label className="tg-editor-row">
                 <span>{t("Model")}</span>
-                <select
+                <ChromeSelect
                   className="model-select tg-editor-select"
                   data-testid="tg-model-select"
                   aria-label={t("Model")}
@@ -273,13 +274,13 @@ export function TextGenerationPicker(
                       {m.name}
                     </option>
                   ))}
-                </select>
+                </ChromeSelect>
               </label>
 
               {choice === "codex" && efforts.length > 0 && (
                 <label className="tg-editor-row">
                   <span>{t("Reasoning effort")}</span>
-                  <select
+                  <ChromeSelect
                     className="model-select tg-editor-select"
                     data-testid="tg-effort-select"
                     aria-label={t("Reasoning effort")}
@@ -292,7 +293,7 @@ export function TextGenerationPicker(
                         {t(textGenEffortTitle(ef))}
                       </option>
                     ))}
-                  </select>
+                  </ChromeSelect>
                 </label>
               )}
 

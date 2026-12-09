@@ -49,6 +49,7 @@ import { useT } from "../locale";
 import { api, tryCall } from "../client";
 import { CheckmarkSealIcon } from "./StatusIcons";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { ChromeSelect } from "./ChromeControls";
 
 type T = (key: string, ...vars: string[]) => string;
 
@@ -443,7 +444,7 @@ function ReviewerCard(props: {
           <div className="kv" key={key}>
             <span>{t(title)}</span>
             <span>
-              <select
+              <ChromeSelect
                 className="model-select"
                 aria-label={t(title)}
                 disabled={props.disabled}
@@ -458,8 +459,8 @@ function ReviewerCard(props: {
                     {p.label}
                   </option>
                 ))}
-              </select>
-              <select
+              </ChromeSelect>
+              <ChromeSelect
                 className="model-select hydra-model-choice"
                 aria-label={`${t(title)} — ${t("Model")}`}
                 disabled={props.disabled || !provider}
@@ -475,8 +476,8 @@ function ReviewerCard(props: {
                     {m.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </ChromeSelect>
+              <ChromeSelect
                 className="effort-select"
                 aria-label={`${t(title)} — ${t("Effort")}`}
                 disabled={props.disabled || !provider}
@@ -492,7 +493,7 @@ function ReviewerCard(props: {
                     {t(effortTitle(e))}
                   </option>
                 ))}
-              </select>
+              </ChromeSelect>
             </span>
           </div>
         );
@@ -589,7 +590,7 @@ export function PairEditor(props: {
     onPick: (id: string) => void,
     aria: string,
   ) => (
-    <select
+    <ChromeSelect
       className="model-select"
       aria-label={t(aria)}
       value={value}
@@ -600,7 +601,7 @@ export function PairEditor(props: {
           {p.label}
         </option>
       ))}
-    </select>
+    </ChromeSelect>
   );
 
   const modelSelect = (
@@ -610,7 +611,7 @@ export function PairEditor(props: {
     onPick: (id: string | undefined) => void,
     aria: string,
   ) => (
-    <select
+    <ChromeSelect
       className="model-select hydra-model-choice"
       aria-label={t(aria)}
       value={value ?? ""}
@@ -625,7 +626,7 @@ export function PairEditor(props: {
           {m.name}
         </option>
       ))}
-    </select>
+    </ChromeSelect>
   );
 
   const effortSelect = (
@@ -634,7 +635,7 @@ export function PairEditor(props: {
     onPick: (id: string | undefined) => void,
     aria: string,
   ) => (
-    <select
+    <ChromeSelect
       className="effort-select"
       aria-label={t(aria)}
       value={value ?? ""}
@@ -650,7 +651,7 @@ export function PairEditor(props: {
           {t(effortTitle(e))}
         </option>
       ))}
-    </select>
+    </ChromeSelect>
   );
 
   const updProfile = (id: string, fn: (p: HydraHeadProfile) => void) =>
@@ -684,7 +685,7 @@ export function PairEditor(props: {
       provider.models.some((m) => m.id === p.model && provider.id === currentProvider),
     );
     return (
-      <select
+      <ChromeSelect
         className="model-select hydra-model-choice"
         aria-label={t("Profile model")}
         title={`${t("Provider")}: ${providerLabel(providers, currentProvider)}`}
@@ -727,7 +728,7 @@ export function PairEditor(props: {
             ))}
           </optgroup>
         ))}
-      </select>
+      </ChromeSelect>
     );
   };
 
@@ -808,7 +809,7 @@ export function PairEditor(props: {
          *  which belonged to the old provider. */}
         <label className="wt-field">
           <span>{t("Provider")}</span>
-          <select
+          <ChromeSelect
             className="model-select"
             aria-label={t("Heads provider")}
             value={headsElsewhere ? draft.workerProvider : ""}
@@ -833,7 +834,7 @@ export function PairEditor(props: {
                   {p.label}
                 </option>
               ))}
-          </select>
+          </ChromeSelect>
         </label>
         <label className="wt-field">
           <span>{t("Model")}</span>
@@ -868,7 +869,7 @@ export function PairEditor(props: {
 
         <label className="wt-field">
           <span>{t("Heads at once")}</span>
-          <select
+          <ChromeSelect
             className="model-select"
             aria-label={t("Heads at once")}
             value={draft.maxHeads === undefined ? "" : String(draft.maxHeads)}
@@ -891,7 +892,7 @@ export function PairEditor(props: {
                 {n}
               </option>
             ))}
-          </select>
+          </ChromeSelect>
         </label>
       </div>
 

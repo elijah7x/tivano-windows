@@ -7,6 +7,11 @@
 // selection survives a restart. Nothing here proves a real provider.
 
 import { join } from "node:path";
+import {
+  chooseChromeSelect,
+  chooseModelPickerEffort,
+  chooseModelPickerModel,
+} from "./chromeSelectHelpers.mjs";
 
 export async function runCodexModelChecks({
   launch: launchApp,
@@ -110,19 +115,13 @@ export async function runCodexModelChecks({
     fm,
   );
 
-  // Pick model+effort through the REAL selects.
-  await page.locator(".model-select").focus();
-  await page.waitForFunction(
-    () => [...document.querySelectorAll(".model-select option")].some((o) => o.value === "fixture-max"),
-    null,
-    { timeout: 10000 },
-  );
-  await page.locator(".model-select").selectOption("fixture-max");
+  // Pick model+effort through the real themed picker controls.
+  await chooseModelPickerModel(page, "fixture-max");
   await waitSnapshot(page, (s) => {
     const t = s.threads.find((x) => x.id === threadId);
     return t?.codexModel === "fixture-max";
   });
-  await page.locator(".effort-select").selectOption("high");
+  await chooseModelPickerEffort(page, "high");
   await waitSnapshot(page, (s) => {
     const t = s.threads.find((x) => x.id === threadId);
     return t?.codexEffort === "high";
@@ -153,7 +152,7 @@ export async function runCodexModelChecks({
     "no fast-tier toggle for a model without serviceTiers",
     (await page.locator(".fast-tier").count()) === 0,
   );
-  await page.locator(".model-select").selectOption("fixture-model");
+  await chooseModelPickerModel(page, "fixture-model");
   await waitSnapshot(page, (s) => {
     const t = s.threads.find((x) => x.id === threadId);
     return t?.codexModel === "fixture-model";
@@ -212,11 +211,10 @@ export async function runCodexModelChecks({
   // Give the picker a moment to fetch its catalog and settle.
   await page.waitForTimeout(300);
   const selDebug = await page.evaluate(() => {
-    const el = document.querySelector(".model-select");
+    const el = document.querySelector(".model-picker-btn, .model-groups-btn");
     return el
       ? {
-          value: el.value,
-          options: [...el.options].map((o) => `${o.value}:${o.textContent}`),
+          value: el.textContent?.trim() ?? "",
           picker: document.querySelector(".model-picker")?.getAttribute("data-cat"),
           note: document.querySelector(".model-note")?.textContent,
         }
@@ -224,7 +222,7 @@ export async function runCodexModelChecks({
   });
   verify(
     "picker shows the persisted model after restart",
-    selDebug?.value === "fixture-model",
+    selDebug?.value.includes("Fixture Model"),
     selDebug,
   );
   await page.waitForSelector(".fast-tier", { timeout: 10000 });
@@ -256,13 +254,13 @@ export async function runCodexModelChecks({
   await page.locator('[data-settings-page="conversation"]').click();
   await page.locator('[data-testid="text-generation-model-button"]').click();
   await page.waitForSelector('[data-testid="text-generation-model-popover"]', { timeout: 10000 });
-  await page.locator('[data-testid="tg-model-select"]').selectOption("fixture-max");
+  await chooseChromeSelect(page, '[data-testid="tg-model-select"]', "fixture-max");
   await waitSnapshot(
     page,
     (s) => s.settings.textGeneration === "codex" && s.settings.textGenerationModelID === "fixture-max",
   );
   // Popover stays open after model pick so effort can be selected.
-  await page.locator('[data-testid="tg-effort-select"]').selectOption("high");
+  await chooseChromeSelect(page, '[data-testid="tg-effort-select"]', "high");
   await waitSnapshot(page, (s) => s.settings.textGenerationEffort === "high");
   const tgLabel = await page.locator('[data-testid="text-generation-model-button"]').innerText();
   verify(
@@ -280,7 +278,7 @@ export async function runCodexModelChecks({
 
   // Clear the model back to default — the picker returns to "" and the
   // next turn carries no override tag.
-  await page.locator(".model-select").selectOption("");
+  await chooseModelPickerModel(page, null);
   await waitSnapshot(page, (s) => {
     const t = s.threads.find((x) => x.id === threadId);
     return t?.codexModel === undefined && t?.codexServiceTier === undefined;

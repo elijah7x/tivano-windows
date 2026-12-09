@@ -10,6 +10,7 @@ import type { ChatThread, RuntimeMode } from "../../shared/types";
 import { useT } from "../locale";
 import { tryCall } from "../client";
 import { RUNTIME_MODE_SYMBOL, RuntimeModeIcon } from "./StatusIcons";
+import { ChromeSelect } from "./ChromeControls";
 
 export { RUNTIME_MODE_SYMBOL };
 
@@ -42,7 +43,7 @@ export function RuntimeModePicker(props: {
   return (
     <span className="runtime-mode-picker" data-runtime-mode={mode}>
       <RuntimeModeIcon mode={mode} label={t(RUNTIME_MODE_TITLE[mode])} />
-      <select
+      <ChromeSelect
         className="runtime-mode"
         aria-label={t("Runtime mode")}
         title={`${t("Runtime mode")} — ${t(RUNTIME_MODE_SUMMARY[mode])}`}
@@ -60,7 +61,7 @@ export function RuntimeModePicker(props: {
             {t(RUNTIME_MODE_TITLE[m])}
           </option>
         ))}
-      </select>
+      </ChromeSelect>
     </span>
   );
 }

@@ -3,7 +3,7 @@
 // Per-thread Codex model/effort picker (P2-56 / F17). The catalog is
 // provider-owned state fetched via models:list through a lightweight pre-chat
 // probe, honest when unavailable. Follows Settings > Models
-// groups both in `<select>` optgroups and in the two-column group-aware
+// groups both in the themed picker menu and in the two-column group-aware
 // popover when user groups exist. Selections persist on the thread and
 // apply to the NEXT turn only; a running turn is never retargeted.
 
@@ -18,6 +18,7 @@ import {
 import type { ChatThread, CodexModelCatalog, CodexModelOption } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { ChromeSelect } from "./ChromeControls";
 import {
   pairCustomName,
   pairHeadsProvider,
@@ -306,9 +307,6 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     }
     prevOpenExpandedRef.current = isOpenExpanded;
   }, [isOpenExpanded]);
-  const currentGroupMatch = partition.groups.find((g) =>
-    g.items.some((i) => i.modelId === selected),
-  );
 
   const modelLabelById = (_provider: string, id: string | undefined): string | undefined =>
     id ? (optionById.get(id)?.name ?? id) : undefined;
@@ -353,11 +351,6 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     return parts.join(" · ");
   };
 
-  const activeGroupLabel = activePair
-    ? pairTitle(activePair)
-    : currentGroupMatch
-      ? currentGroupMatch.section.name
-      : t("All");
   const selectedModel = models.find((m) => m.id === selected);
   const efforts = orderedEfforts(selectedModel?.efforts ?? []);
   const selectedEffort = thread.codexEffort ?? "";
@@ -376,14 +369,14 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       : selectedEffort !== ""
         ? selectedEffort
         : "";
-  const selectEffortValue =
-    selectedEffortIndex >= 0 ? efforts[selectedEffortIndex]! : selectedEffort;
   const reasoningLabel =
-    resolvedEffort !== ""
-      ? t(effortTitle(resolvedEffort))
-      : catalog?.state === "ready" && selectedModel
-        ? t("Standard")
-        : t("Default");
+    selectedEffort !== "" && selectedEffortIndex < 0 && catalog?.state === "ready" && selectedModel
+      ? `${t(effortTitle(selectedEffort))} (${t("saved")})`
+      : resolvedEffort !== ""
+        ? t(effortTitle(resolvedEffort))
+        : catalog?.state === "ready" && selectedModel
+          ? t("Standard")
+          : t("Default");
   const isMaxEffort = efforts.length > 1 && resolvedIndex === efforts.length - 1;
   const reported = thread.codexModelReported
     ? `${thread.codexModelReported}${thread.codexEffortReported ? ` / ${thread.codexEffortReported}` : ""}`
@@ -472,17 +465,6 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     }
     return true;
   };
-
-  const renderSelectOption = (entry: PickerEntry<CodexModelOption>) => (
-    <option
-      key={entry.modelId}
-      value={entry.modelId}
-      title={entry.option?.detail ? t(entry.option.detail) : undefined}
-    >
-      {entry.option?.name ?? entry.modelId}
-      {entry.option?.isDefault ? " ★" : ""}
-    </option>
-  );
 
   const trimmedQuery = pickerQuery.trim().toLowerCase();
   const isSearching = trimmedQuery !== "";
@@ -1023,19 +1005,6 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   };
 
   const popTriggerClass = hasUserGroups ? "model-groups-btn" : "model-picker-btn";
-  const popTriggerLabel = hasUserGroups
-    ? activeGroupLabel
-    : activePair
-      ? pairTitle(activePair)
-      : twoColumns
-        ? t("Pairs & models")
-        : t("Browse models");
-  const popTriggerAria = hasUserGroups
-    ? t("Model groups")
-    : twoColumns
-      ? t("Pairs & models")
-      : t("Browse models");
-
   const currentModelDisplayName = activePair
     ? pairTitle(activePair)
     : selectedModel
@@ -1043,7 +1012,12 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       : selected !== ""
         ? `${selected} (${t("saved")})`
         : t("Default (provider decides)");
-
+  const popTriggerLabel = currentModelDisplayName;
+  const popTriggerAria = hasUserGroups
+    ? t("Model groups")
+    : twoColumns
+      ? t("Pairs & models")
+      : t("Browse models");
   const openPopover = (expanded: boolean, source: "model" | "effort") => {
     const triggerEl = source === "effort" ? effortTriggerRef.current : triggerRef.current;
     setPopTrigger(source);
@@ -1066,41 +1040,6 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
 
   return (
     <div className="model-picker" data-cat={catalog?.state ?? "loading"}>
-      <select
-        className="model-select"
-        aria-label={t("Model")}
-        title={t("Model — applies to the next turn")}
-        value={selected}
-        disabled={!!props.readOnly}
-        onFocus={refresh}
-        onChange={(e) => {
-          void chooseModel(e.target.value === "" ? null : e.target.value);
-        }}
-      >
-        <option value="">{t("Default (provider decides)")}</option>
-        {selected !== "" && !selectedModel && (
-          <option value={selected}>{`${selected} (${t("saved")})`}</option>
-        )}
-        {usePins
-          ? (
-              <>
-                {partition.ungrouped.map(renderSelectOption)}
-                {partition.groups
-                  .filter((g) => g.items.length > 0)
-                  .map((g) => (
-                    <optgroup key={g.section.id} label={g.section.name}>
-                      {g.items.map(renderSelectOption)}
-                    </optgroup>
-                  ))}
-              </>
-            )
-          : visibleModels.map((m) => (
-              <option key={m.id} value={m.id} title={m.detail ? t(m.detail) : undefined}>
-                {m.name}
-                {m.isDefault ? " ★" : ""}
-              </option>
-            ))}
-      </select>
 
       <div className="model-pop-wrap" ref={popRef}>
         <button
@@ -1440,33 +1379,8 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         )}
       </div>
 
-      <select
-        className="effort-select"
-        aria-label={t("Effort")}
-        title={t("Reasoning effort — applies to the next turn")}
-        value={selectEffortValue}
-        disabled={!!props.readOnly || (efforts.length === 0 && selectedEffort === "")}
-        onChange={(e) =>
-          set(
-            thread.codexModel ?? null,
-            e.target.value === "" ? null : e.target.value,
-            thread.codexServiceTier ?? null,
-          )
-        }
-      >
-        <option value="">{t("Default effort")}</option>
-        {selectedEffort !== "" && selectedEffortIndex < 0 && (
-          <option value={selectedEffort}>{`${t(effortTitle(selectedEffort))} (${t("saved")})`}</option>
-        )}
-        {efforts.map((e, idx) => (
-          <option key={e} value={e}>
-            {t(effortTitle(e))}
-            {idx === defaultEffortIndex ? ` (${t("model default")})` : ""}
-          </option>
-        ))}
-      </select>
       {subagentVisible && (
-        <select
+        <ChromeSelect
           className="subagent-mode-select"
           aria-label={t("Sub-agents")}
           title={t("Sub-agent mode — applies to the next turn")}
@@ -1503,7 +1417,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           >
             {t("Adaptive sub-agents")}
           </option>
-        </select>
+        </ChromeSelect>
       )}
       {subagentVisible && subagentMode === "adaptive" && (
         <label

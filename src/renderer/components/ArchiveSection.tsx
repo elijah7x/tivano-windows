@@ -12,6 +12,7 @@ import { useMemo, useState } from "react";
 import type { ChatThread, Project, Settings } from "../../shared/types";
 import { useT } from "../locale";
 import { tryCall } from "../client";
+import { ChromeSelect } from "./ChromeControls";
 
 type ChatType = "all" | "heads" | "chats";
 /** Frozen ArchiveFilter.ProjectScope: all | a known project | none. */
@@ -124,7 +125,7 @@ export function ArchiveSection(props: {
         </button>
       </div>
       <div className="archive-filters" role="group">
-        <select
+        <ChromeSelect
           className="archive-picker"
           aria-label={t("Chat type")}
           value={chatType}
@@ -133,8 +134,8 @@ export function ArchiveSection(props: {
           <option value="all">{t("All chats")}</option>
           <option value="heads">{t("Heads")}</option>
           <option value="chats">{t("Chats")}</option>
-        </select>
-        <select
+        </ChromeSelect>
+        <ChromeSelect
           className="archive-picker"
           aria-label={t("Project")}
           value={project}
@@ -147,7 +148,7 @@ export function ArchiveSection(props: {
             </option>
           ))}
           <option value="none">{t("No project")}</option>
-        </select>
+        </ChromeSelect>
       </div>
       {groups.length === 0 && <p className="archive-empty">{t("No matching chats")}</p>}
       {groups.map((g) => (

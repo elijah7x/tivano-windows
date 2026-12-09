@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
 
 const GIT = "/usr/bin/git";
 function git(cwd, args) {
@@ -132,7 +133,7 @@ export async function runHydraChecks({
   // HY-04: add a pair through the editor; it lands in the store verbatim.
   await page.locator('.hydra-pairs .kv button[title="One per provider is enough."]').click();
   await page.waitForSelector(".hydra-editor", { timeout: 5000 });
-  await page.locator('select[aria-label="Heads at once"]').selectOption("8");
+  await chooseChromeSelect(page, '[aria-label="Heads at once"]', "8");
   await page.locator(".hydra-editor-actions .choice").first().click(); // Save pair
   const pairStored = (await waitStore((s) => (s.hydraPairs?.length ?? 0) >= 1)).hydraPairs?.[0];
   verify(

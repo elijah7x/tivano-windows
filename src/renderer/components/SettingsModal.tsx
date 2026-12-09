@@ -62,6 +62,7 @@ import {
   TYPE_DEFAULT,
   TYPE_RANGE,
 } from "../../shared/typeScale";
+import { ChromeSelect } from "./ChromeControls";
 
 export type SettingsPageId =
   | "appearance"
@@ -1132,7 +1133,7 @@ function NewChatDefaultField(props: { settings: Settings; info: AppInfo }) {
   return (
     <label className="wt-field settings-field-gap">
       <span>{t("Default model")}</span>
-      <select
+      <ChromeSelect
         className="model-select"
         aria-label={t("Default model")}
         value={chosen ?? ""}
@@ -1148,7 +1149,7 @@ function NewChatDefaultField(props: { settings: Settings; info: AppInfo }) {
               {usable.has(p.id) ? title(p) : t("%@ (unavailable)", title(p))}
             </option>
           ))}
-      </select>
+      </ChromeSelect>
       {status === "unavailable" && (
         <p className="codex-note">
           {t("The selected pairing is unavailable. New chats will use Last selection.")}

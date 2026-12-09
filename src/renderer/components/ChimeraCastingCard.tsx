@@ -8,6 +8,7 @@ import type { ChimeraPick } from "../../shared/chimera";
 import type { ChimeraCasting, CodexModelCatalog, CodexModelOption } from "../../shared/types";
 import { useT } from "../locale";
 import { api, tryCall } from "../client";
+import { ChromeSelect } from "./ChromeControls";
 
 export function ChimeraCastingCard(props: {
   threadId: string;
@@ -150,7 +151,7 @@ export function ChimeraCastingCard(props: {
                 </div>
               </div>
               <div className="casting-controls">
-                <select
+                <ChromeSelect
                   aria-label={row.role}
                   disabled={readOnly || isSkipped}
                   value={selectedModel}
@@ -167,9 +168,9 @@ export function ChimeraCastingCard(props: {
                       {m.name}
                     </option>
                   ))}
-                </select>
+                </ChromeSelect>
                 {modelOpt && modelOpt.efforts.length > 0 && (
-                  <select
+                  <ChromeSelect
                     aria-label={t("%@ effort", row.role)}
                     disabled={readOnly || isSkipped}
                     value={pick.effort ?? modelOpt.defaultEffort ?? ""}
@@ -180,7 +181,7 @@ export function ChimeraCastingCard(props: {
                         {eff}
                       </option>
                     ))}
-                  </select>
+                  </ChromeSelect>
                 )}
                 <input
                   type="checkbox"

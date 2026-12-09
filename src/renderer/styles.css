@@ -64,6 +64,12 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 html,
@@ -84,12 +90,16 @@ body {
 
 button {
   font: inherit;
+  font-size: calc(12.5px + var(--fs-ui-off));
+  font-weight: 500;
   color: inherit;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 4px 10px;
+  border-radius: 999px;
+  min-height: 28px;
+  padding: 0 12px;
   cursor: default;
+  transition: background-color 0.1s ease-out, border-color 0.1s ease-out, color 0.1s ease-out, filter 0.1s ease-out;
 }
 
 button:hover {
@@ -119,6 +129,29 @@ textarea {
   border-radius: 8px;
   padding: 6px 10px;
   cursor: default;
+}
+
+input:not([type]),
+input[type="text"],
+input[type="search"],
+input[type="password"],
+input[type="email"],
+input[type="url"],
+input[type="tel"],
+input[type="number"],
+input[type="date"],
+input[type="datetime-local"],
+input[type="month"],
+input[type="time"],
+input[type="week"] {
+  min-height: 28px;
+  border-radius: 999px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+textarea {
+  min-height: 54px;
 }
 
 textarea,
@@ -1865,35 +1898,38 @@ ol.md-list[data-digits] > li.md-task {
   gap: 14px;
   flex-wrap: wrap;
 }
-select.runtime-mode {
-  font-size: calc(12px + var(--fs-ui-off));
-  color: var(--text);
-  background: var(--surface-2, transparent);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px 6px;
-}
-select.runtime-mode:disabled {
-  opacity: 0.55;
-}
-/* F06 Build/Plan segmented toggle. */
+
+/* F06 Build/Plan segmented toggle — ChromeSegmentedPicker metrics. */
 .imode-toggle {
   display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 3px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
   overflow: hidden;
 }
 .imode-toggle .imode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0 9px;
   font-size: calc(12px + var(--fs-ui-off));
   color: var(--text-2);
   background: transparent;
   border: 0;
-  padding: 3px 10px;
+  border-radius: 999px;
   cursor: pointer;
 }
 .imode-toggle .imode.on {
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text);
+  font-weight: 600;
 }
 .imode-toggle .imode:disabled {
   opacity: 0.55;
@@ -2153,18 +2189,7 @@ select.runtime-mode:disabled {
 .ctx-pop-row.dim {
   color: var(--text-2);
 }
-.model-picker select {
-  font-size: calc(12px + var(--fs-ui-off));
-  color: var(--text);
-  background: var(--surface-2, transparent);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px 6px;
-  max-width: 240px;
-}
-.model-picker select:disabled {
-  opacity: 0.55;
-}
+
 .model-picker .fast-tier {
   display: inline-flex;
   align-items: center;
@@ -2196,9 +2221,10 @@ select.runtime-mode:disabled {
   color: var(--text);
   background: var(--surface-2, transparent);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px 8px;
-  max-width: 160px;
+  border-radius: 999px;
+  min-height: 28px;
+  padding: 0 10px;
+  max-width: 220px;
   cursor: pointer;
 }
 .effort-picker-btn { max-width: 140px; }
@@ -7202,3 +7228,43 @@ html[data-paused="1"] .welcome-strip-chev {
 .prov-account-list { list-style: none; margin: 0 0 8px; padding: 0; }
 .prov-account-list li { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
 .prov-tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(127, 127, 127, 0.16); }
+
+/* P0-04 shared chrome controls — translated from macOS v3.2.2
+   Chrome.swift, ChromePillButton.swift and ChromeSegmentedPicker.swift. */
+.chrome-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;height:28px;padding:0 12px;border-radius:999px;font-size:calc(12.5px + var(--fs-ui-off));font-weight:500;line-height:1}
+.chrome-btn-compact{min-height:24px;height:24px;padding:0 10px;font-size:calc(12px + var(--fs-ui-off))}
+.chrome-btn-icon{width:28px;min-width:28px;padding:0}
+.chrome-btn-compact.chrome-btn-icon{width:24px;min-width:24px}
+.chrome-select{display:inline-flex;min-width:0;max-width:100%;vertical-align:middle}
+.chrome-select-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;max-width:100%;min-height:28px;height:28px;padding:0 8px 0 12px;border-radius:999px;font-size:calc(12.5px + var(--fs-ui-off));font-weight:500;line-height:1;color:var(--text);background:var(--surface-2);border:1px solid var(--border)}
+.chrome-select-trigger:hover:not(:disabled),.chrome-select.open .chrome-select-trigger{background:var(--surface-3)}
+.chrome-select-trigger:disabled{opacity:.45}
+.chrome-select-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chrome-select-chevron{flex:0 0 auto;font-size:8px;font-weight:700;color:var(--text-2)}
+.chrome-select-popover{z-index:1000;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2);box-shadow:0 8px 28px rgba(0,0,0,.28);color:var(--text)}
+.chrome-select-group{padding:6px 9px 3px;color:var(--text-2);font-size:calc(11px + var(--fs-ui-off));font-weight:600}
+.chrome-select-option{display:flex;align-items:center;gap:6px;width:100%;min-height:26px;height:auto;padding:3px 8px;border:0;border-radius:7px;background:transparent;color:var(--text);font-size:calc(12.5px + var(--fs-ui-off));font-weight:400;text-align:left}
+.chrome-select-option:hover:not(:disabled),.chrome-select-option:focus-visible{background:var(--surface-3)}
+.chrome-select-option.selected{color:var(--accent);font-weight:600}
+.chrome-select-option:disabled{opacity:.45}
+.chrome-select-check{width:14px;flex:0 0 14px;text-align:center}
+.chrome-select-option-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chrome-segmented{display:inline-flex;align-items:center;gap:2px;box-sizing:border-box;height:28px;padding:0 3px;border:1px solid var(--border);border-radius:999px;background:var(--surface-2)}
+.chrome-segment{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:22px;min-height:22px;padding:0 9px;border:0;border-radius:999px;background:transparent;color:var(--text-2);font-size:calc(12px + var(--fs-ui-off));font-weight:500;line-height:1}
+.chrome-segment:hover:not(:disabled){background:var(--hover)}
+.chrome-segment.selected{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--text);font-weight:600}
+input[type="checkbox"],input[type="radio"]{appearance:none;-webkit-appearance:none;box-sizing:border-box;display:inline-grid;place-content:center;width:16px;height:16px;min-height:16px;margin:0 4px 0 0;padding:0;border:1px solid var(--border);background:var(--surface-2);accent-color:var(--accent);vertical-align:-3px}
+input[type="checkbox"]{border-radius:4px}
+input[type="radio"]{border-radius:50%}
+input[type="checkbox"]:checked,input[type="radio"]:checked{border-color:var(--accent);background:var(--accent)}
+input[type="checkbox"]::before{content:"";width:9px;height:5px;border-left:2px solid var(--accent-contrast);border-bottom:2px solid var(--accent-contrast);transform:rotate(-45deg) translateY(-1px) scale(0);transition:transform .1s ease-out}
+input[type="checkbox"]:checked::before{transform:rotate(-45deg) translateY(-1px) scale(1)}
+input[type="radio"]::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent-contrast);transform:scale(0);transition:transform .1s ease-out}
+input[type="radio"]:checked::before{transform:scale(1)}
+input[type="range"]{appearance:none;-webkit-appearance:none;height:28px;min-height:28px;padding:0;border:0;background:transparent;accent-color:var(--accent)}
+input[type="range"]::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:var(--surface-3)}
+input[type="range"]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:18px;height:18px;margin-top:-6px;border:1px solid var(--border);border-radius:50%;background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.22)}
+.chrome-switch{position:relative;width:38px;min-width:38px;height:22px;min-height:22px;padding:2px;border:0;border-radius:999px;background:var(--surface-3);transition:background-color .1s ease-out}
+.chrome-switch.on{background:var(--accent)}
+.chrome-switch-knob{display:block;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transform:translateX(0);transition:transform .1s ease-out}
+.chrome-switch.on .chrome-switch-knob{transform:translateX(16px)}
