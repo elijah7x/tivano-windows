@@ -1599,6 +1599,31 @@ describe("R2 shutdown + fixture identity", () => {
     expect(second.children.every((x) => x.confirmed)).toBe(true);
   }, 10000);
 
+  it("endSession returns the cleanup outcome and retries a retired unconfirmed session", async () => {
+    const child = new ScriptedChild();
+    child.kill = (signal?: string) => {
+      child.killed.push(signal ?? "SIGTERM");
+      if (child.killed.length >= 3) setTimeout(() => child.close(143), 1);
+      return true;
+    };
+    const { p } = provider({
+      spawnImpl: scripted([child]).spawnImpl,
+      limits: { disposeInterruptMs: 10 },
+      transportLimits: { shutdownGraceMs: 5, killObserveMs: 5 },
+    });
+    const { cb } = cbCollect();
+    p.start(ctx("go"), cb);
+    const turnStart = await scriptedHandshake(child);
+    child.write({ id: turnStart.id as number, result: { turn: { id: "cx-turn-1" } } });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const first = await p.endSession("local-1");
+    expect(first.children.some((x) => !x.confirmed)).toBe(true);
+    const second = await p.endSession("local-1");
+    expect(second.children.length).toBeGreaterThan(0);
+    expect(second.children.every((x) => x.confirmed)).toBe(true);
+  }, 10000);
+
   it("a retired ephemeral with unconfirmed teardown still consumes the session budget", async () => {
     const child = new ScriptedChild();
     child.kill = (signal?: string) => {

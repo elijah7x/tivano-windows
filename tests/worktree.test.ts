@@ -359,4 +359,108 @@ describe("thread worktree removal session ownership", () => {
     }
     expect(events).toEqual([`end:${r.threadId}`, "remove"]);
   });
+
+  it("removeThreadWorktree retries teardown and refuses removal while child cleanup is unconfirmed", async () => {
+    const events: string[] = [];
+    const provider: ProviderAdapter = {
+      descriptor: { id: "unconfirmed-session-stub", label: "Unconfirmed Session Stub", mode: "codex", synthetic: true },
+      start: () => ({ cancel() {}, resume() {} }),
+      endSession: (id) => {
+        events.push(`end:${id}`);
+        return Promise.resolve({
+          children: [{ pid: 1, confirmed: false, exitCode: null, signal: null }],
+          orphaned: 0,
+        });
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    const r = rig(tmp("wt-unconfirmed-session-"), provider);
+    const wtDir = join(r.dataRoot, "worktrees", r.projectId, "wt-unconfirmed");
+    mkdirSync(wtDir, { recursive: true });
+    (r.engine as unknown as { store: Store }).store.update((d) => {
+      const t = d.threads.find((x) => x.id === r.threadId);
+      if (t) t.worktreeDir = wtDir;
+    });
+    r.engine.attachWorktrees({
+      worktreeRemove: async () => {
+        events.push("remove");
+        return { kind: "removed" as const, directory: wtDir };
+      },
+    } as never);
+
+    const res = await r.engine.removeThreadWorktree(r.threadId);
+    expect(res).toEqual({ kind: "unavailable", reason: "provider-teardown-unconfirmed" });
+    expect(events).toEqual([`end:${r.threadId}`, `end:${r.threadId}`]);
+  });
+
+  it("removeThreadWorktree removes only after a retried teardown confirms child cleanup", async () => {
+    const events: string[] = [];
+    let calls = 0;
+    const provider: ProviderAdapter = {
+      descriptor: { id: "retry-session-stub", label: "Retry Session Stub", mode: "codex", synthetic: true },
+      start: () => ({ cancel() {}, resume() {} }),
+      endSession: (id) => {
+        calls += 1;
+        events.push(`end:${id}`);
+        return Promise.resolve({
+          children: [{ pid: 1, confirmed: calls > 1, exitCode: calls > 1 ? 0 : null, signal: null }],
+          orphaned: 0,
+        });
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    const r = rig(tmp("wt-retry-session-"), provider);
+    const wtDir = join(r.dataRoot, "worktrees", r.projectId, "wt-retry");
+    mkdirSync(wtDir, { recursive: true });
+    (r.engine as unknown as { store: Store }).store.update((d) => {
+      const t = d.threads.find((x) => x.id === r.threadId);
+      if (t) t.worktreeDir = wtDir;
+    });
+    r.engine.attachWorktrees({
+      worktreeRemove: async () => {
+        events.push("remove");
+        return { kind: "removed" as const, directory: wtDir };
+      },
+    } as never);
+
+    const res = await r.engine.removeThreadWorktree(r.threadId);
+    expect(res.kind).toBe("removed");
+    expect(events).toEqual([`end:${r.threadId}`, `end:${r.threadId}`, "remove"]);
+  });
+
+  it("deleteThread leaves the directory when provider child cleanup stays unconfirmed", async () => {
+    const events: string[] = [];
+    const provider: ProviderAdapter = {
+      descriptor: { id: "delete-unconfirmed-stub", label: "Delete Unconfirmed Stub", mode: "codex", synthetic: true },
+      start: () => ({ cancel() {}, resume() {} }),
+      endSession: (id) => {
+        events.push(`end:${id}`);
+        return Promise.resolve({
+          children: [{ pid: 1, confirmed: false, exitCode: null, signal: null }],
+          orphaned: 0,
+        });
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    const r = rig(tmp("wt-delete-unconfirmed-"), provider);
+    const wtDir = join(r.dataRoot, "worktrees", r.projectId, "wt-delete-unconfirmed");
+    mkdirSync(wtDir, { recursive: true });
+    (r.engine as unknown as { store: Store }).store.update((d) => {
+      const t = d.threads.find((x) => x.id === r.threadId);
+      if (t) t.worktreeDir = wtDir;
+    });
+    r.engine.attachWorktrees({
+      worktreeRemove: async () => {
+        events.push("remove");
+        return { kind: "removed" as const, directory: wtDir };
+      },
+    } as never);
+
+    r.engine.deleteThread(r.threadId);
+    for (let i = 0; i < 80 && events.length < 2; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(events).toEqual([`end:${r.threadId}`, `end:${r.threadId}`]);
+  });
 });

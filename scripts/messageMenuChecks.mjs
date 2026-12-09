@@ -230,7 +230,7 @@ export async function runMessageMenuChecks({
   await page.waitForSelector(".msg-menu", { state: "detached", timeout: 5000 });
   await rightClick(page, ".msg.user", true);
   await page.waitForSelector(".msg-menu", { timeout: 5000 });
-  await page.mouse.click(30, 400);
+  await page.locator("textarea[aria-label='Message']").click();
   await page.waitForSelector(".msg-menu", { state: "detached", timeout: 5000 });
   verify("MQ-14 Escape + outside close", true);
 

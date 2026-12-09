@@ -79,6 +79,7 @@ import type {
   ProviderCallbacks,
   ProviderDescriptor,
   ProviderTurnHandle,
+  SessionTeardownResult,
   TextGenerationOptions,
   ToolActivity,
   TurnContext,
@@ -3042,7 +3043,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
   /** Sessions whose shutdown is unconfirmed — they keep their living
    *  child attribution until provider.dispose confirms the close. */
   private retired = new Set<CodexSession>();
-  private retiringEphemeral = new Set<Promise<void>>();
+  private retiringEphemeral = new Set<Promise<SessionTeardownResult>>();
   private oneShotTransports = new Set<StdioTransport<CodexMessage>>();
   private oneShotRpcs = new Set<CodexRpc>();
   private oneShotCleanupFailures = new Map<StdioTransport<CodexMessage>, ChildCleanupResult>();
@@ -3260,17 +3261,23 @@ export class CodexAppServerProvider implements ProviderAdapter {
     return s !== undefined && s.phase !== "dead";
   }
 
-  endSession(localThreadId: string): Promise<void> {
-    const s = this.sessions.get(localThreadId);
-    if (!s) return Promise.resolve();
-    this.sessions.delete(localThreadId);
-    // Keep process-attribution: the session stays trackable until its
-    // children provably close, so dispose retries can still see them.
-    this.retired.add(s);
-    const done = s.shutdown().then(() => {
-      if (!s.hasUnconfirmedChild()) this.retired.delete(s);
+  endSession(localThreadId: string): Promise<SessionTeardownResult> {
+    let s = this.sessions.get(localThreadId);
+    if (s) {
+      this.sessions.delete(localThreadId);
+      // Keep process-attribution: the session stays trackable until its
+      // children provably close, so dispose retries can still see them.
+      this.retired.add(s);
+    } else {
+      s = [...this.retired].find((x) => x.localThreadId === localThreadId);
+    }
+    if (!s) return Promise.resolve({ children: [], orphaned: 0 });
+    const session = s;
+    const done = session.shutdown().then((result) => {
+      if (!session.hasUnconfirmedChild()) this.retired.delete(session);
+      return result;
     });
-    if (s.ephemeral) {
+    if (session.ephemeral) {
       this.retiringEphemeral.add(done);
       void done.finally(() => this.retiringEphemeral.delete(done));
     }

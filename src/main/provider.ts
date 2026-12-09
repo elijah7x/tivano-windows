@@ -277,6 +277,11 @@ export interface ChildCleanupResult {
   problem?: string;
 }
 
+export interface SessionTeardownResult {
+  children: ChildCleanupResult[];
+  orphaned: number;
+}
+
 export interface AdapterDisposeResult {
   children: ChildCleanupResult[];
   /** Durable-session requests that never resolved cleanly. Provider-internal

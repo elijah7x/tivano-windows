@@ -199,6 +199,18 @@ function capHydraPaths(paths: string[]): string[] {
     .map((p) => (p.length > 2000 ? p.slice(0, 2000) : p));
 }
 
+function sessionTeardownConfirmed(result: unknown, requirePositive = false): boolean {
+  if (result === undefined || result === null) return !requirePositive;
+  if (typeof result !== "object" || !Array.isArray((result as { children?: unknown }).children))
+    return false;
+  return (result as { children: unknown[] }).children.every(
+    (child) =>
+      child !== null &&
+      typeof child === "object" &&
+      (child as { confirmed?: unknown }).confirmed === true,
+  );
+}
+
 export class EngineError extends Error {
   constructor(message: string) {
     super(message);
@@ -1801,6 +1813,20 @@ export class Engine {
     this.emit({ type: "thread-updated", thread });
   }
 
+  private async endSessionForDirectoryRemoval(threadId: string): Promise<boolean> {
+    const endSession = this.provider.endSession?.bind(this.provider);
+    if (!endSession) return true;
+    try {
+      const first = await endSession(threadId);
+      if (sessionTeardownConfirmed(first)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const retry = await endSession(threadId);
+      return sessionTeardownConfirmed(retry, true);
+    } catch {
+      return false;
+    }
+  }
+
   deleteThread(id: string): void {
     this.assertMutable();
     this.bumpPredictionGen(id);
@@ -1814,9 +1840,7 @@ export class Engine {
     // The provider child may use the worktree as its cwd. Keep the teardown
     // promise and serialize worktree removal behind it below; deletion itself
     // stays synchronous because removal was already best-effort/async.
-    const sessionTeardown = Promise.resolve()
-      .then(() => this.provider.endSession?.(id))
-      .catch(() => {});
+    const sessionTeardown = this.endSessionForDirectoryRemoval(id);
     this.checkpoints?.threadDeleted(id);
     this.pendingAttachments.delete(id);
     this.hydraBackupReportGens.delete(id);
@@ -1837,11 +1861,12 @@ export class Engine {
       const projectId = del.projectId;
       if (projectId) {
         void sessionTeardown
-          .then(() =>
-            del.hydraHead
+          .then((confirmed) => {
+            if (!confirmed) return undefined;
+            return del.hydraHead
               ? this.worktrees!.hydraCopyRemove(projectId, wt)
-              : this.worktrees!.worktreeRemove(projectId, wt),
-          )
+              : this.worktrees!.worktreeRemove(projectId, wt);
+          })
           .catch(() => {});
       }
     }
@@ -4165,7 +4190,8 @@ export class Engine {
       // ending the session is also the correct ownership boundary on every
       // platform because the persisted provider thread can be resumed in a
       // fresh process if the user starts another turn later.
-      await this.provider.endSession?.(threadId);
+      const teardownConfirmed = await this.endSessionForDirectoryRemoval(threadId);
+      if (!teardownConfirmed) return { kind: "unavailable", reason: "provider-teardown-unconfirmed" };
       res = await this.worktrees.worktreeRemove(thread.projectId, worktreeDir);
     } finally {
       this.removingWorktreeDirs.delete(worktreeDir);
