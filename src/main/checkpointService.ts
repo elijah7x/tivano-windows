@@ -462,7 +462,16 @@ export class CheckpointService {
         GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(probe.objectsDir),
       });
       const listing = await this.listFiles(op, viewDir, grant.directory, env);
-      if (typeof listing === "string") return { kind: "unavailable", reason: listing };
+      if (typeof listing === "string") {
+        if (
+          (listing === "ls-files-failed" || listing === "timeout") &&
+          attempt + 1 < CAPTURE_RETRIES
+        ) {
+          await delay(75);
+          continue;
+        }
+        return { kind: "unavailable", reason: listing };
+      }
       const { indexMap, untracked } = listing;
 
       const paths = [...new Set([...indexMap.keys(), ...untracked])];

@@ -463,4 +463,69 @@ describe("thread worktree removal session ownership", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(events).toEqual([`end:${r.threadId}`, `end:${r.threadId}`]);
   });
+
+  it("hydra landing leaves the copy when provider child cleanup stays unconfirmed", async () => {
+    const events: string[] = [];
+    const provider: ProviderAdapter = {
+      descriptor: { id: "hydra-unconfirmed-stub", label: "Hydra Unconfirmed Stub", mode: "codex", synthetic: true },
+      start: () => ({ cancel() {}, resume() {} }),
+      endSession: (id) => {
+        events.push(`end:${id}`);
+        return Promise.resolve({
+          children: [{ pid: 1, confirmed: false, exitCode: null, signal: null }],
+          orphaned: 0,
+        });
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    const checkout = tmp("wt-hydra-checkout-");
+    const r = rig(checkout, provider);
+    const copyDir = join(r.dataRoot, "worktrees", r.projectId, "hydra-copy");
+    mkdirSync(copyDir, { recursive: true });
+    (r.engine as unknown as { store: Store }).store.update((d) => {
+      const t = d.threads.find((x) => x.id === r.threadId);
+      if (!t) return;
+      t.worktreeDir = copyDir;
+      t.hydraHead = {
+        leadId: "lead-missing",
+        headIndex: 0,
+        name: "Hank",
+        task: "synthetic landing",
+        batchId: t.id,
+        status: "completed",
+        baseTree: "2".repeat(40),
+        landingCheckout: checkout,
+        landingPending: true,
+        spawnedAt: 1,
+        finishedAt: 2,
+      };
+    });
+    r.engine.attachWorktrees({
+      hydraEndTree: async () => {
+        events.push("end-tree");
+        return { kind: "ok" as const, tree: "3".repeat(40) };
+      },
+      hydraLand: async () => {
+        events.push("land");
+        return { kind: "landed" as const, files: [], conflicts: [] };
+      },
+      hydraCopyRemove: async () => {
+        events.push("remove");
+        return { kind: "removed" as const, directory: copyDir };
+      },
+    } as never);
+
+    await (r.engine as unknown as { doLandHead(id: string): Promise<void> }).doLandHead(r.threadId);
+
+    expect(events).toEqual([
+      "end-tree",
+      "land",
+      `end:${r.threadId}`,
+      `end:${r.threadId}`,
+    ]);
+    expect(events).not.toContain("remove");
+    const head = r.engine.snapshot().threads.find((x) => x.id === r.threadId)!;
+    expect(head.worktreeDir).toBe(copyDir);
+    expect(head.hydraHead?.copyKept).toBe(true);
+  });
 });

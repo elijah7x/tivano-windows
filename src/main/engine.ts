@@ -8388,16 +8388,21 @@ export class Engine {
         (t) => t.id !== head.id && t.worktreeDir === copy,
       );
       if (preserved && !sharedCopy) {
-        const removed = await this.worktrees
-          .hydraCopyRemove(head.projectId, copy)
-          .catch(() => null);
-        if (removed?.kind === "removed") {
-          head.worktreeDir = undefined;
-          info.baseTree = undefined;
-          info.landingCheckout = undefined;
-          info.copyKept = false;
-        } else {
+        const teardownConfirmed = await this.endSessionForDirectoryRemoval(head.id);
+        if (!teardownConfirmed) {
           info.copyKept = true;
+        } else {
+          const removed = await this.worktrees
+            .hydraCopyRemove(head.projectId, copy)
+            .catch(() => null);
+          if (removed?.kind === "removed") {
+            head.worktreeDir = undefined;
+            info.baseTree = undefined;
+            info.landingCheckout = undefined;
+            info.copyKept = false;
+          } else {
+            info.copyKept = true;
+          }
         }
       } else {
         info.copyKept = true;

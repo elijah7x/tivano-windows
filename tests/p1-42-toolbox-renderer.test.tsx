@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { DOMImplementation } from "@xmldom/xmldom";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TivanoApi } from "../src/renderer/client";
+import { CommitDialog } from "../src/renderer/components/CommitDialog";
 import { GitActionsMenu } from "../src/renderer/components/GitActionsMenu";
 import { ThreadChangesEmbedded } from "../src/renderer/components/ThreadChangesTab";
 import { ToolboxGit } from "../src/renderer/components/ToolboxGit";
@@ -165,6 +166,127 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     expect(m.container.toString()).toContain("Couldn't create the pull request: synthetic: gh authentication failed");
     expect(m.container.toString()).toContain('role="alert"');
     expect(calls.filter((c) => c === "git:refresh").length).toBe(3);
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("auto-drafts the commit message once when effect lifecycles overlap", async () => {
+    const workingResolvers: Array<() => void> = [];
+    const calls: string[] = [];
+    const invoke = async (channel: string) => {
+      calls.push(channel);
+      if (channel === "git:working-changes") {
+        return new Promise((resolve) => {
+          workingResolvers.push(() =>
+            resolve({ kind: "ok", summary: "src/a.ts", patch: "+change", truncated: false }),
+          );
+        });
+      }
+      if (channel === "git:commit-message") return { kind: "ok", message: "synthetic commit message" };
+      return null;
+    };
+    const tree = (projectId: string) =>
+      createElement(
+        LanguageContext.Provider,
+        { value: "en" },
+        createElement(CommitDialog, {
+          projectId,
+          snap: snap(),
+          onClose: () => {},
+          onCommitted: () => {},
+        }),
+      );
+    const m = await mountElement(invoke, createElement(CommitDialog, {
+      projectId: "prj-1",
+      snap: snap(),
+      onClose: () => {},
+      onCommitted: () => {},
+    }));
+    await act(async () => { m.root.render(tree("prj-2")); });
+    await act(async () => { m.root.render(tree("prj-1")); });
+    expect(workingResolvers.length).toBe(3);
+    await act(async () => {
+      workingResolvers[0]!();
+      workingResolvers[1]!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(calls.filter((c) => c === "git:commit-message").length).toBe(0);
+    await act(async () => {
+      workingResolvers[2]!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(calls.filter((c) => c === "git:working-changes").length).toBe(3);
+    expect(calls.filter((c) => c === "git:commit-message").length).toBe(1);
+    const textarea = m.container.getElementsByTagName("textarea")[0];
+    expect(Reflect.get(textarea!, "value")).toBe("synthetic commit message");
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("lets a new project auto-draft while a stale generation is in flight", async () => {
+    const workingResolvers: Array<() => void> = [];
+    const commitResolvers = new Map<string, () => void>();
+    const commitProjects: string[] = [];
+    const invoke = async (channel: string, payload: unknown) => {
+      if (channel === "git:working-changes") {
+        return new Promise((resolve) => {
+          workingResolvers.push(() =>
+            resolve({ kind: "ok", summary: "src/a.ts", patch: "+change", truncated: false }),
+          );
+        });
+      }
+      if (channel === "git:commit-message") {
+        const projectId = (payload as { projectId?: string }).projectId ?? "";
+        commitProjects.push(projectId);
+        return new Promise((resolve) => {
+          commitResolvers.set(projectId, () =>
+            resolve({ kind: "ok", message: `message for ${projectId}` }),
+          );
+        });
+      }
+      return null;
+    };
+    const tree = (projectId: string) =>
+      createElement(
+        LanguageContext.Provider,
+        { value: "en" },
+        createElement(CommitDialog, {
+          projectId,
+          snap: snap(),
+          onClose: () => {},
+          onCommitted: () => {},
+        }),
+      );
+    const m = await mountElement(invoke, createElement(CommitDialog, {
+      projectId: "prj-1",
+      snap: snap(),
+      onClose: () => {},
+      onCommitted: () => {},
+    }));
+    await act(async () => {
+      workingResolvers[0]!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(commitProjects).toEqual(["prj-1"]);
+    await act(async () => { m.root.render(tree("prj-2")); });
+    await act(async () => {
+      workingResolvers[1]!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(commitProjects).toEqual(["prj-1", "prj-2"]);
+    await act(async () => {
+      commitResolvers.get("prj-1")!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const textarea = () => m.container.getElementsByTagName("textarea")[0];
+    expect(Reflect.get(textarea()!, "value") ?? "").not.toBe("message for prj-1");
+    await act(async () => {
+      commitResolvers.get("prj-2")!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(Reflect.get(textarea()!, "value")).toBe("message for prj-2");
     await act(async () => { m.root.unmount(); });
   });
 

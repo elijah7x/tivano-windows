@@ -35,20 +35,32 @@ export function CommitDialog(props: {
   const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dead = useRef(false);
-  const generateInFlight = useRef(false);
+  const generateInFlight = useRef(new Set<string>());
+  const generationRequestedProject = useRef<string | null>(null);
+  const effectGeneration = useRef(0);
+  const effectProject = useRef<string | null>(null);
+  const currentProject = useRef(props.projectId);
+  currentProject.current = props.projectId;
 
   const branch =
     props.snap?.kind === "ready" && props.snap.branch && !props.snap.branch.detached
       ? (props.snap.branch.name ?? undefined)
       : undefined;
 
-  const generate = (): void => {
-    if (generateInFlight.current) return;
-    generateInFlight.current = true;
+  const generate = (auto = false, effectEpoch?: number): void => {
+    const projectId = props.projectId;
+    if (
+      auto &&
+      (effectEpoch !== effectGeneration.current || generationRequestedProject.current === projectId)
+    )
+      return;
+    if (generateInFlight.current.has(projectId)) return;
+    generationRequestedProject.current = projectId;
+    generateInFlight.current.add(projectId);
     setGenerating(true);
-    callApi("git:commit-message", { projectId: props.projectId })
+    callApi("git:commit-message", { projectId })
       .then((r) => {
-        if (dead.current) return;
+        if (dead.current || currentProject.current !== projectId) return;
         const res = r as GitCommitMessageResult;
         if (res.kind === "ok") setMessage(res.message);
         else if (res.reason === "no-engine" || res.reason === "text-generation-off")
@@ -56,11 +68,12 @@ export function CommitDialog(props: {
         else setError(res.reason);
       })
       .catch((e) => {
-        if (!dead.current) setError(e instanceof Error ? e.message : String(e));
+        if (!dead.current && currentProject.current === projectId)
+          setError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
-        generateInFlight.current = false;
-        if (!dead.current) setGenerating(false);
+        generateInFlight.current.delete(projectId);
+        if (!dead.current && currentProject.current === projectId) setGenerating(false);
       });
   };
 
@@ -69,19 +82,28 @@ export function CommitDialog(props: {
   // provider can actually be asked.
   useEffect(() => {
     dead.current = false;
+    if (effectProject.current !== props.projectId) {
+      effectProject.current = props.projectId;
+      generationRequestedProject.current = null;
+    }
+    const effectEpoch = ++effectGeneration.current;
+    const cancellation = { cancelled: false };
     callApi("git:working-changes", { projectId: props.projectId })
       .then((r) => {
-        if (dead.current) return;
+        if (cancellation.cancelled || effectEpoch !== effectGeneration.current) return;
         const res = r as GitWorkingChanges;
         if (res.kind === "ok") {
           setSummary(res.summary);
-          generate();
+          generate(true, effectEpoch);
         } else setLoadError(res.reason);
       })
       .catch((e) => {
-        if (!dead.current) setLoadError(e instanceof Error ? e.message : String(e));
+        if (!cancellation.cancelled && effectEpoch === effectGeneration.current)
+          setLoadError(e instanceof Error ? e.message : String(e));
       });
     return () => {
+      cancellation.cancelled = true;
+      effectGeneration.current++;
       dead.current = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -174,7 +196,7 @@ export function CommitDialog(props: {
                 ? t("Write a commit message from these changes")
                 : t("Turn on text generation in Settings > Source control")
             }
-            onClick={generate}
+            onClick={() => generate()}
           >
             {generating ? <span className="dots" aria-hidden="true" /> : "✦ "}
             {t("Write for me")}
