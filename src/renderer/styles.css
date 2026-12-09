@@ -2813,10 +2813,12 @@ select.runtime-mode:disabled {
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
-/* Global invoke-failure banner */
+/* Global invoke-failure banner. Windows owns the caption buttons over the
+ * top strip, so the banner begins below that strip instead of underneath
+ * the native Close button. */
 .app-error {
   position: fixed;
-  top: 12px;
+  top: calc(var(--caption-h) + 8px);
   left: calc(var(--sidebar-w) + 18px);
   right: 18px;
   margin: 0;
