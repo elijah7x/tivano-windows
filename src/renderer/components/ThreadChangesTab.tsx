@@ -251,7 +251,7 @@ export function ThreadChangesTab(props: {
   }
 
   return (
-    <div className="thread-changes in-topbar" ref={rootRef}>
+    <div className={`thread-changes in-topbar${open ? " popover-open" : ""}`} ref={rootRef}>
       {hasFiles && summary && (
         <button
           type="button"

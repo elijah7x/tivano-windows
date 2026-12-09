@@ -78,4 +78,25 @@ describe("window chrome fit geometry", () => {
     expect(css).toContain(".chat:is(.chrome-fit-3, .chrome-fit-4) .chat-head > .badge");
     expect(css).toContain(".chat.chrome-fit-4 .chat-top-controls .hydra-mark-root");
   });
+
+  it("hides only the changes capsule in compressed chrome while its popover stays caption-clear", () => {
+    const css = readFileSync(join(__dirname, "..", "src", "renderer", "styles.css"), "utf8");
+    const component = readFileSync(
+      join(__dirname, "..", "src", "renderer", "components", "ThreadChangesTab.tsx"),
+      "utf8",
+    );
+
+    expect(component).toContain('open ? " popover-open" : ""');
+    expect(css).toContain(
+      ".chat.chrome-narrow .chat-top-controls .thread-changes:not(.popover-open)",
+    );
+    expect(css).toContain(".chat.chrome-narrow .chat-top-controls .thread-changes-tab");
+    expect(css).toContain(".thread-changes.popover-open");
+    expect(css).toContain("position: fixed");
+    expect(css).toContain("top: calc(var(--caption-h) + 6px)");
+    expect(css).toContain("right: calc(16px + var(--caption-w))");
+    expect(css).not.toMatch(
+      /\.chat\.chrome-narrow \.chat-top-controls \.thread-changes\s*\{[^}]*display:\s*none/s,
+    );
+  });
 });

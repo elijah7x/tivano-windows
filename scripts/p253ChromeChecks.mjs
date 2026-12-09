@@ -756,6 +756,104 @@ export async function runP253ChromeChecks({
     await page2.screenshot({ path: join(outDir, "p253-changes-popover.png") });
     await page2.locator(".chat-top-controls .thread-changes-tab").click();
     await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+
+    const resizeMainWindow = async (width) => {
+      await s2.app.evaluate(({ BrowserWindow }, wantWidth) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        if (!win) throw new Error("no main window");
+        const bounds = win.getBounds();
+        win.setBounds({ x: bounds.x, y: bounds.y, width: wantWidth, height: bounds.height });
+      }, width);
+      await page2.waitForFunction(
+        () => document.querySelector(".chat")?.classList.contains("chrome-narrow") === true,
+        undefined,
+        { timeout: 5000 },
+      );
+    };
+    const changesPopoverGeometry = async () =>
+      page2.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:env(titlebar-area-width,100vw);height:env(titlebar-area-height,0px)";
+        document.body.appendChild(probe);
+        const widthRect = probe.getBoundingClientRect();
+        const xProbe = document.createElement("div");
+        xProbe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:env(titlebar-area-x,0px);height:1px";
+        document.body.appendChild(xProbe);
+        const xRect = xProbe.getBoundingClientRect();
+        probe.remove();
+        xProbe.remove();
+        const captionX = xRect.width + widthRect.width;
+        const caption = {
+          x: captionX,
+          width: Math.max(0, window.innerWidth - captionX),
+          height: widthRect.height || 44,
+        };
+        const pop = document.querySelector('.thread-changes-pop[data-anchor="topbar"]');
+        const chat = document.querySelector(".chat");
+        const tab = document.querySelector(".chat-top-controls .thread-changes-tab");
+        if (!pop || !chat) return null;
+        const popRect = pop.getBoundingClientRect();
+        const tabRect = tab?.getBoundingClientRect() ?? null;
+        const popStyle = getComputedStyle(pop);
+        const compressed =
+          chat.classList.contains("chrome-narrow") ||
+          [...chat.classList].some((name) => ["chrome-fit-2", "chrome-fit-3", "chrome-fit-4"].includes(name));
+        const overlapsCaption =
+          caption.width > 0 &&
+          popRect.bottom > 0 &&
+          popRect.top < caption.height &&
+          popRect.right > caption.x + 0.5 &&
+          popRect.left < caption.x + caption.width - 0.5;
+        return {
+          caption,
+          compressed,
+          overlap: overlapsCaption,
+          popover: { x: popRect.x, y: popRect.y, width: popRect.width, height: popRect.height },
+          popoverVisible:
+            popStyle.display !== "none" &&
+            popStyle.visibility !== "hidden" &&
+            popRect.width > 200 &&
+            popRect.height > 40 &&
+            popRect.left >= -1 &&
+            popRect.right <= window.innerWidth + 1,
+          tabBox: tabRect ? { width: tabRect.width, height: tabRect.height } : null,
+          tabHidden: !tabRect || tabRect.width <= 0 || tabRect.height <= 0,
+          topClear: popRect.top >= caption.height,
+        };
+      });
+    const verifyNarrowChangesPopover = async (width, trigger) => {
+      const geometry = await changesPopoverGeometry();
+      verify(
+        `P253-E2E-03d ${trigger} keeps the changes popover visible and caption-clear at ${width}px`,
+        Boolean(
+          geometry &&
+            geometry.compressed &&
+            geometry.tabHidden &&
+            geometry.popoverVisible &&
+            geometry.topClear &&
+            !geometry.overlap,
+        ),
+        geometry,
+      );
+    };
+
+    for (const width of [860, 1000]) {
+      await resizeMainWindow(width);
+      await page2.keyboard.press(`${mod}+d`);
+      await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+      await verifyNarrowChangesPopover(width, "Ctrl+D");
+      await page2.keyboard.press("Escape");
+      await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+    }
+
+    await page2.keyboard.press(`${mod}+k`);
+    await page2.waitForSelector(".palette-input input", { timeout: 5000 });
+    await page2.locator(".palette-input input").fill("Toggle changes");
+    await page2.locator(".palette-item", { hasText: "Toggle changes" }).first().click();
+    await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+    await verifyNarrowChangesPopover(1000, "Command Palette Toggle changes");
+    await page2.locator(".tc-pop-close").click();
+    await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
   } finally {
     if (s2 && s2.proc && s2.proc.exitCode === null && s2.proc.signalCode === null) {
       const c2 = await boundedClose(s2.app, s2.proc);
