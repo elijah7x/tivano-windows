@@ -81,6 +81,18 @@ export function readCaptionMetrics(win: Window): ChromeCaptionMetrics {
   }
 }
 
+export function subscribeCaptionGeometryChange(win: Window, listener: () => void): () => void {
+  const overlayValue = (win.navigator as Navigator & { windowControlsOverlay?: unknown })
+    .windowControlsOverlay;
+  if (!overlayValue || typeof overlayValue !== "object") return () => {};
+  const overlay = overlayValue as EventTarget;
+  if (typeof overlay.addEventListener !== "function" || typeof overlay.removeEventListener !== "function") {
+    return () => {};
+  }
+  overlay.addEventListener("geometrychange", listener);
+  return () => overlay.removeEventListener("geometrychange", listener);
+}
+
 const popoverSelector =
   "[role='menu'], [role='dialog'], .openin-menu, .toolbox-pop, .hydra-mark-pop";
 

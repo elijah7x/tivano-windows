@@ -10,6 +10,7 @@ import {
   firstFittingChromeFitLevel,
   readCaptionMetrics,
   rectCrossesCaption,
+  subscribeCaptionGeometryChange,
 } from "../src/renderer/chromeFit";
 
 const caption = { x: 700, width: 138, height: 44 };
@@ -63,6 +64,54 @@ describe("window chrome fit geometry", () => {
     } as unknown as Window;
 
     expect(readCaptionMetrics(win)).toEqual({ x: 800, width: 0, height: 44 });
+  });
+
+  it("subscribes to caption overlay geometry changes when available", () => {
+    const calls: string[] = [];
+    const listeners: Array<() => void> = [];
+    const overlay = {
+      addEventListener(type: string, callback: EventListenerOrEventListenerObject | null) {
+        calls.push(`add:${type}`);
+        if (typeof callback === "function") listeners.push(callback as () => void);
+      },
+      removeEventListener(type: string, callback: EventListenerOrEventListenerObject | null) {
+        calls.push(`remove:${type}`);
+        expect(callback).toBe(listeners[0]);
+      },
+    };
+    const win = {
+      navigator: { windowControlsOverlay: overlay },
+    } as unknown as Window;
+    let measured = 0;
+
+    const unsubscribe = subscribeCaptionGeometryChange(win, () => {
+      measured += 1;
+    });
+
+    expect(calls).toEqual(["add:geometrychange"]);
+    expect(listeners).toHaveLength(1);
+    listeners[0]?.();
+    expect(measured).toBe(1);
+    unsubscribe();
+    expect(calls).toEqual(["add:geometrychange", "remove:geometrychange"]);
+  });
+
+  it("ignores missing or non-event caption overlay objects", () => {
+    for (const windowControlsOverlay of [undefined, {}, null]) {
+      const win = { navigator: { windowControlsOverlay } } as unknown as Window;
+      const unsubscribe = subscribeCaptionGeometryChange(win, () => {});
+      expect(() => unsubscribe()).not.toThrow();
+    }
+  });
+
+  it("uses the caption overlay event rather than the window:chrome IPC channel as a DOM event", () => {
+    const component = readFileSync(
+      join(__dirname, "..", "src", "renderer", "components", "ChatView.tsx"),
+      "utf8",
+    );
+    expect(component).toContain("subscribeCaptionGeometryChange(window, scheduleMeasure)");
+    expect(component).not.toContain('addEventListener("window:chrome"');
+    expect(component).not.toContain('removeEventListener("window:chrome"');
   });
 
   it("keeps the stylesheet's compression ladder cumulative and bounded", () => {
