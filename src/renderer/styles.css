@@ -751,7 +751,11 @@ button, input, textarea, select, a, summary, label,
  * collapse that duplicate first so the controls never crowd the Windows
  * caption buttons. Wider panes keep the capsule visible. */
 .chat.chrome-narrow .chat-top-controls .terminal-dock-capsule,
-.chat.chrome-narrow .chat-top-controls .thread-changes {
+.chat.chrome-narrow .chat-top-controls .thread-changes:not(.popover-open) {
+  display: none;
+}
+
+.chat.chrome-narrow .chat-top-controls .thread-changes-tab {
   display: none;
 }
 
@@ -766,8 +770,34 @@ button, input, textarea, select, a, summary, label,
   .terminal-dock-capsule,
 .chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
   .chat-top-controls
-  .thread-changes {
+  .thread-changes:not(.popover-open) {
   display: none;
+}
+
+.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
+  .chat-top-controls
+  .thread-changes-tab {
+  display: none;
+}
+
+.chat.chrome-narrow .chat-top-controls .thread-changes.popover-open,
+.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
+  .chat-top-controls
+  .thread-changes.popover-open {
+  position: absolute;
+}
+
+.chat.chrome-narrow
+  .chat-top-controls
+  .thread-changes.popover-open
+  .thread-changes-pop[data-anchor="topbar"],
+.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
+  .chat-top-controls
+  .thread-changes.popover-open
+  .thread-changes-pop[data-anchor="topbar"] {
+  position: fixed;
+  top: calc(var(--caption-h) + 6px);
+  right: calc(16px + var(--caption-w));
 }
 
 .chat:is(.chrome-fit-3, .chrome-fit-4) .chat-head > .badge {

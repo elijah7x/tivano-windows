@@ -78,4 +78,56 @@ describe("window chrome fit geometry", () => {
     expect(css).toContain(".chat:is(.chrome-fit-3, .chrome-fit-4) .chat-head > .badge");
     expect(css).toContain(".chat.chrome-fit-4 .chat-top-controls .hydra-mark-root");
   });
+
+  it("hides only the changes capsule in compressed chrome while its popover stays caption-clear", () => {
+    const css = readFileSync(join(__dirname, "..", "src", "renderer", "styles.css"), "utf8");
+    const component = readFileSync(
+      join(__dirname, "..", "src", "renderer", "components", "ThreadChangesTab.tsx"),
+      "utf8",
+    );
+    const normalizedCss = css.replace(/\s+/g, " ");
+    const ruleBody = (selector: string): string => {
+      const start = normalizedCss.indexOf(selector.replace(/\s+/g, " "));
+      expect(start).toBeGreaterThanOrEqual(0);
+      const open = normalizedCss.indexOf("{", start);
+      const close = normalizedCss.indexOf("}", open);
+      expect(open).toBeGreaterThan(start);
+      expect(close).toBeGreaterThan(open);
+      return normalizedCss.slice(open + 1, close);
+    };
+
+    expect(component).toContain('open ? " popover-open" : ""');
+
+    const narrowClosed = ruleBody(
+      ".chat.chrome-narrow .chat-top-controls .terminal-dock-capsule, .chat.chrome-narrow .chat-top-controls .thread-changes:not(.popover-open)",
+    );
+    expect(narrowClosed).toContain("display: none");
+    const fitClosed = ruleBody(
+      ".chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4) .chat-top-controls .terminal-dock-capsule, .chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4) .chat-top-controls .thread-changes:not(.popover-open)",
+    );
+    expect(fitClosed).toContain("display: none");
+    expect(ruleBody(".chat.chrome-narrow .chat-top-controls .thread-changes-tab")).toContain(
+      "display: none",
+    );
+    expect(
+      ruleBody(
+        ".chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4) .chat-top-controls .thread-changes-tab",
+      ),
+    ).toContain("display: none");
+
+    const openRoot = ruleBody(
+      ".chat.chrome-narrow .chat-top-controls .thread-changes.popover-open, .chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4) .chat-top-controls .thread-changes.popover-open",
+    );
+    expect(openRoot).toContain("position: absolute");
+
+    const openPopover = ruleBody(
+      '.chat.chrome-narrow .chat-top-controls .thread-changes.popover-open .thread-changes-pop[data-anchor="topbar"], .chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4) .chat-top-controls .thread-changes.popover-open .thread-changes-pop[data-anchor="topbar"]',
+    );
+    expect(openPopover).toContain("position: fixed");
+    expect(openPopover).toContain("top: calc(var(--caption-h) + 6px)");
+    expect(openPopover).toContain("right: calc(16px + var(--caption-w))");
+    expect(css).not.toMatch(
+      /\.chat\.chrome-narrow \.chat-top-controls \.thread-changes\s*\{[^}]*display:\s*none/s,
+    );
+  });
 });

@@ -761,6 +761,55 @@ async function captionOverlapState(inst) {
   return { ...state, caption: g.caption, viewport: g.viewport };
 }
 
+async function exerciseCtrlDChangesPopover(inst, label, width, caption) {
+  await primeFocus(inst);
+  input("keys", { Keys: "17+68" }); // Ctrl+D
+  try {
+    await inst.page.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+    const state = await inst.page.evaluate((cap) => {
+      const pop = document.querySelector('.thread-changes-pop[data-anchor="topbar"]');
+      const chat = document.querySelector(".chat");
+      const tab = document.querySelector(".chat-top-controls .thread-changes-tab");
+      if (!pop || !chat) return { error: "changes popover or chat is missing" };
+      const popRect = pop.getBoundingClientRect();
+      const tabRect = tab?.getBoundingClientRect() ?? null;
+      const popStyle = getComputedStyle(pop);
+      const compressed =
+        chat.classList.contains("chrome-narrow") ||
+        [...chat.classList].some((name) => ["chrome-fit-2", "chrome-fit-3", "chrome-fit-4"].includes(name));
+      const overlap =
+        cap.width > 0 &&
+        popRect.bottom > 0 &&
+        popRect.top < cap.height &&
+        popRect.right > cap.x + 0.5 &&
+        popRect.left < cap.x + cap.width - 0.5;
+      return {
+        compressed,
+        overlap,
+        popover: { x: popRect.x, y: popRect.y, width: popRect.width, height: popRect.height },
+        visible:
+          popStyle.display !== "none" &&
+          popStyle.visibility !== "hidden" &&
+          popRect.width > 200 &&
+          popRect.height > 40 &&
+          popRect.left >= -1 &&
+          popRect.right <= window.innerWidth + 1,
+        tabHidden: !tabRect || tabRect.width <= 0 || tabRect.height <= 0,
+        topClear: popRect.top >= cap.height,
+      };
+    }, caption);
+    if (state.error) throw new Error(state.error);
+    assert(
+      state.compressed && state.tabHidden && state.visible && state.topClear && !state.overlap,
+      `${label} ${width}px Ctrl+D changes popover: ${JSON.stringify(state)}`,
+    );
+    return `popover ${Math.round(state.popover.width)}x${Math.round(state.popover.height)} at ${Math.round(state.popover.x)},${Math.round(state.popover.y)}`;
+  } finally {
+    input("keys", { Keys: "27" }); // Escape
+    await inst.page.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 2500 }).catch(() => {});
+  }
+}
+
 async function exerciseCaptionStress(inst, label, captureEvidence = true) {
   await inst.page.waitForSelector(".app", { timeout: 20_000 });
   const stress = await prepareCaptionStress(inst);
@@ -786,6 +835,10 @@ async function exerciseCaptionStress(inst, label, captureEvidence = true) {
         if (captureEvidence && width === 860 && sidebarWidth === 440) {
           const safeLabel = label.replace(/[^a-z0-9.-]+/gi, "-");
           await capture(inst.app, inst.page, `caption-stress-${safeLabel}-860-440.png`);
+        }
+        if (sidebarWidth === 268) {
+          const detail = await exerciseCtrlDChangesPopover(inst, label, width, state.caption);
+          rows.push(`${width}/ctrl-d:${detail}`);
         }
       }
     }

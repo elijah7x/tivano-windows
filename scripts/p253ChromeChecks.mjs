@@ -637,6 +637,7 @@ export async function runP253ChromeChecks({
     writeFileSync(join(repoDir, "tracked.txt"), "base line\n");
     runGit(repoDir, ["add", "-A"]);
     runGit(repoDir, ["commit", "-m", "base"]);
+    runGit(repoDir, ["checkout", "-b", "compressed-chrome-fit-branch-with-a-very-long-name"]);
 
     const projId = randomUUID();
     const doc = JSON.parse(readFileSync(join(dataRoot, "store.json"), "utf8"));
@@ -755,6 +756,212 @@ export async function runP253ChromeChecks({
     );
     await page2.screenshot({ path: join(outDir, "p253-changes-popover.png") });
     await page2.locator(".chat-top-controls .thread-changes-tab").click();
+    await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+
+    const setMainWindowWidth = async (width) => {
+      await s2.app.evaluate(({ BrowserWindow }, wantWidth) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        if (!win) throw new Error("no main window");
+        const bounds = win.getBounds();
+        win.setBounds({ x: bounds.x, y: bounds.y, width: wantWidth, height: bounds.height });
+      }, width);
+    };
+    const settleChromeMeasurement = async () =>
+      page2.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+    const resizeMainWindow = async (width) => {
+      await setMainWindowWidth(width);
+      await page2.waitForFunction(
+        (wantWidth) =>
+          Math.abs(window.innerWidth - wantWidth) <= 2 &&
+          document.querySelector(".chat")?.classList.contains("chrome-narrow") === true,
+        width,
+        { timeout: 5000 },
+      );
+      await settleChromeMeasurement();
+    };
+    const chromeCompressionState = async () =>
+      page2.evaluate(() => {
+        const chat = document.querySelector(".chat");
+        if (!chat) return null;
+        const chromeFitLevel =
+          [4, 3, 2, 1].find((level) => chat.classList.contains(`chrome-fit-${level}`)) ?? 0;
+        return {
+          windowWidth: window.innerWidth,
+          chatWidth: chat.clientWidth,
+          narrow: chat.classList.contains("chrome-narrow"),
+          chromeFitLevel,
+          className: chat.className,
+        };
+      });
+    const changesPopoverGeometry = async () =>
+      page2.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:env(titlebar-area-width,100vw);height:env(titlebar-area-height,0px)";
+        document.body.appendChild(probe);
+        const widthRect = probe.getBoundingClientRect();
+        const xProbe = document.createElement("div");
+        xProbe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:env(titlebar-area-x,0px);height:1px";
+        document.body.appendChild(xProbe);
+        const xRect = xProbe.getBoundingClientRect();
+        probe.remove();
+        xProbe.remove();
+        const captionX = xRect.width + widthRect.width;
+        const caption = {
+          x: captionX,
+          width: Math.max(0, window.innerWidth - captionX),
+          height: widthRect.height || 44,
+        };
+        const pop = document.querySelector('.thread-changes-pop[data-anchor="topbar"]');
+        const chat = document.querySelector(".chat");
+        const tab = document.querySelector(".chat-top-controls .thread-changes-tab");
+        if (!pop || !chat) return null;
+        const popRect = pop.getBoundingClientRect();
+        const tabRect = tab?.getBoundingClientRect() ?? null;
+        const popStyle = getComputedStyle(pop);
+        const narrow = chat.classList.contains("chrome-narrow");
+        const chromeFitLevel =
+          [4, 3, 2, 1].find((level) => chat.classList.contains(`chrome-fit-${level}`)) ?? 0;
+        const compressed = narrow || chromeFitLevel >= 2;
+        const overlapsCaption =
+          caption.width > 0 &&
+          popRect.bottom > 0 &&
+          popRect.top < caption.height &&
+          popRect.right > caption.x + 0.5 &&
+          popRect.left < caption.x + caption.width - 0.5;
+        return {
+          caption,
+          compressed,
+          narrow,
+          chromeFitLevel,
+          chatWidth: chat.clientWidth,
+          overlap: overlapsCaption,
+          popover: { x: popRect.x, y: popRect.y, width: popRect.width, height: popRect.height },
+          popoverVisible:
+            popStyle.display !== "none" &&
+            popStyle.visibility !== "hidden" &&
+            popRect.width > 200 &&
+            popRect.height > 40 &&
+            popRect.left >= -1 &&
+            popRect.right <= window.innerWidth + 1,
+          tabBox: tabRect ? { width: tabRect.width, height: tabRect.height } : null,
+          tabHidden: !tabRect || tabRect.width <= 0 || tabRect.height <= 0,
+          topClear: popRect.top >= caption.height,
+        };
+      });
+    const verifyNarrowChangesPopover = async (width, trigger) => {
+      const geometry = await changesPopoverGeometry();
+      verify(
+        `P253-E2E-03d ${trigger} keeps the changes popover visible and caption-clear at ${width}px`,
+        Boolean(
+          geometry &&
+            geometry.compressed &&
+            geometry.tabHidden &&
+            geometry.popoverVisible &&
+            geometry.topClear &&
+            !geometry.overlap,
+        ),
+        geometry,
+      );
+    };
+    const verifyFitOnlyChangesPopover = async (width, trigger) => {
+      const geometry = await changesPopoverGeometry();
+      verify(
+        `P253-E2E-03e ${trigger} keeps the changes popover visible and caption-clear with chrome-fit only at ${width}px`,
+        Boolean(
+          geometry &&
+            geometry.compressed &&
+            !geometry.narrow &&
+            geometry.chromeFitLevel >= 2 &&
+            geometry.chatWidth > 760 &&
+            geometry.tabHidden &&
+            geometry.popoverVisible &&
+            geometry.topClear &&
+            !geometry.overlap,
+        ),
+        geometry,
+      );
+    };
+
+    for (const width of [860, 1000]) {
+      await resizeMainWindow(width);
+      await page2.keyboard.press(`${mod}+d`);
+      await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+      await verifyNarrowChangesPopover(width, "Ctrl+D");
+      await page2.keyboard.press("Escape");
+      await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+    }
+
+    await page2.keyboard.press(`${mod}+k`);
+    await page2.waitForSelector(".palette-input input", { timeout: 5000 });
+    await page2.locator(".palette-input input").fill("Toggle changes");
+    await page2.locator(".palette-item", { hasText: "Toggle changes" }).first().click();
+    await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+    await verifyNarrowChangesPopover(1000, "Command Palette Toggle changes");
+    await page2.locator(".tc-pop-close").click();
+    await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+
+    await page2.evaluate(
+      (tid) => window.tivano.invoke("turns:send", { threadId: tid, text: "approval" }),
+      created.id,
+    );
+    await page2.waitForFunction(
+      () =>
+        [...document.querySelectorAll(".chat-head > .badge")].some((el) =>
+          el.textContent?.includes("Waiting for approval"),
+        ),
+      null,
+      { timeout: 5000 },
+    );
+    await page2.evaluate(() =>
+      window.tivano.invoke("settings:set", { fontSizes: { ui: 18 } }),
+    );
+    await page2.waitForFunction(
+      () => getComputedStyle(document.documentElement).getPropertyValue("--fs-ui-off").trim() === "5px",
+      null,
+      { timeout: 5000 },
+    );
+    await page2.keyboard.press(`${mod}+b`);
+    await page2.waitForSelector(".sidebar", { state: "detached", timeout: 8000 });
+    await page2.waitForSelector(".sidebar-reopen", { timeout: 8000 });
+    await setMainWindowWidth(860);
+    await page2
+      .waitForFunction(
+        (wantWidth) => {
+          const chat = document.querySelector(".chat");
+          if (!chat) return false;
+          return (
+            Math.abs(window.innerWidth - wantWidth) <= 2 &&
+            chat.clientWidth > 760 &&
+            !chat.classList.contains("chrome-narrow") &&
+            [2, 3, 4].some((level) => chat.classList.contains(`chrome-fit-${level}`))
+          );
+        },
+        860,
+        { timeout: 5000 },
+      )
+      .catch(() => {});
+    await settleChromeMeasurement();
+    const fitOnlyState = await chromeCompressionState();
+    verify(
+      "P253-E2E-03e collapsed sidebar arranges chrome-fit compression without chrome-narrow",
+      Boolean(
+        fitOnlyState &&
+          Math.abs(fitOnlyState.windowWidth - 860) <= 2 &&
+          fitOnlyState.chatWidth > 760 &&
+          !fitOnlyState.narrow &&
+          fitOnlyState.chromeFitLevel >= 2,
+      ),
+      fitOnlyState,
+    );
+    await page2.keyboard.press(`${mod}+d`);
+    await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+    await verifyFitOnlyChangesPopover(860, "Ctrl+D");
+    await page2.keyboard.press("Escape");
     await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
   } finally {
     if (s2 && s2.proc && s2.proc.exitCode === null && s2.proc.signalCode === null) {
