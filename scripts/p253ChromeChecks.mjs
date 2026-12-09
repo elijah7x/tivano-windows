@@ -765,9 +765,17 @@ export async function runP253ChromeChecks({
         win.setBounds({ x: bounds.x, y: bounds.y, width: wantWidth, height: bounds.height });
       }, width);
       await page2.waitForFunction(
-        () => document.querySelector(".chat")?.classList.contains("chrome-narrow") === true,
-        undefined,
+        (wantWidth) =>
+          Math.abs(window.innerWidth - wantWidth) <= 2 &&
+          document.querySelector(".chat")?.classList.contains("chrome-narrow") === true,
+        width,
         { timeout: 5000 },
+      );
+      await page2.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
       );
     };
     const changesPopoverGeometry = async () =>

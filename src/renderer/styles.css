@@ -780,6 +780,13 @@ button, input, textarea, select, a, summary, label,
   display: none;
 }
 
+.chat.chrome-narrow .chat-top-controls .thread-changes.popover-open,
+.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
+  .chat-top-controls
+  .thread-changes.popover-open {
+  position: absolute;
+}
+
 .chat.chrome-narrow
   .chat-top-controls
   .thread-changes.popover-open
