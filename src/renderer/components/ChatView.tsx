@@ -28,6 +28,7 @@ import {
   firstFittingChromeFitLevel,
   headerControlsOverlapCaption,
   readCaptionMetrics,
+  subscribeCaptionGeometryChange,
   type ChromeFitLevel,
 } from "../chromeFit";
 import { ApprovalCard } from "./ApprovalCard";
@@ -693,13 +694,13 @@ export function ChatView(props: {
       subtree: true,
     });
     window.addEventListener("resize", scheduleMeasure);
-    window.addEventListener("window:chrome", scheduleMeasure);
+    const unsubscribeCaptionGeometry = subscribeCaptionGeometryChange(window, scheduleMeasure);
     return () => {
       if (settleTimer !== null) clearTimeout(settleTimer);
       ro?.disconnect();
       mo?.disconnect();
       window.removeEventListener("resize", scheduleMeasure);
-      window.removeEventListener("window:chrome", scheduleMeasure);
+      unsubscribeCaptionGeometry();
     };
   }, [thread?.id]);
 
