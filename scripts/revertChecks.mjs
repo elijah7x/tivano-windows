@@ -41,7 +41,7 @@ export async function runRevertChecks({
       .invoke("threads:create", { projectId: null, title: "rewind chat" })
       .then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "rewind chat" }).click();
+  await page.locator(".thread-list .row", { hasText: "rewind chat" }).locator(".title").click({ position: { x: 6, y: 6 } });
   const box = page.locator("textarea[aria-label='Message']");
   await box.waitFor();
   const send = async (text) => {

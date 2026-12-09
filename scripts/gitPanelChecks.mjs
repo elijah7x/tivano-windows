@@ -2,12 +2,13 @@
 // real-Git integration assertions. These handlers exist only in the final
 // isolated Electron test process, which is closed immediately afterward.
 import { join } from "node:path";
+import { clickDockToggle } from "./dockToggle.mjs";
 
 export async function runGitPanelChecks({ app, page, projectId, outDir, check }) {
  const verify=(name,ok,detail)=>{check(name,ok,detail===undefined?"":JSON.stringify(detail));if(!ok)throw new Error(name);};
  const settle=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
  await page.evaluate(()=>window.tivano.invoke("settings:set",{language:"en",theme:"system",appearanceMode:"light"}));
- if(await page.locator(".git-panel").count()) await page.locator(".term-toggle").filter({hasText:"Git"}).click();
+ if(await page.locator(".git-panel").count()) await clickDockToggle(page, "Git");
  const snapshot=(n,label)=>({projectId:projectId,snapshotId:`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,capturedAt:Date.now(),kind:'ready',branch:{name:label,detached:false,unborn:false},limitations:[],entries:[{id:`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`,path:'alpha.txt',kind:'modified',staged:'M',unstaged:'M',unmerged:false,untracked:false,canDiffStaged:true,canDiffWorktree:true},{id:`20000000-0000-4000-8000-${String(n).padStart(12,'0')}`,path:'untracked.txt',kind:'untracked',staged:'?',unstaged:'?',unmerged:false,untracked:true,canDiffStaged:false,canDiffWorktree:false}]});
  await app.evaluate(({ipcMain})=>{
   globalThis.__gitUi={overview:[],refresh:[],diff:[]};
@@ -19,7 +20,7 @@ export async function runGitPanelChecks({ app, page, projectId, outDir, check })
  const event=async s=>{await app.evaluate(({BrowserWindow},snapshot)=>BrowserWindow.getAllWindows()[0].webContents.send('tivano:event',{type:'git-snapshot',snapshot}),s);};
  const resolve=async(key,i,value)=>app.evaluate((_e,{key,i,value})=>globalThis.__gitUi[key][i].resolve(value),{key,i,value});
  const patch=async(i,text)=>app.evaluate((_e,{i,text})=>{const q=globalThis.__gitUi.diff[i];q.resolve({...q.p,kind:'text',patch:text});},{i,text});
- await page.locator('.term-toggle').filter({hasText:'Git'}).click();await waitCalls('overview',1);
+ await clickDockToggle(page, "Git");await waitCalls('overview',1);
  await event(snapshot(2,'newer-event'));await page.waitForFunction(()=>document.querySelector('.git-branch')?.textContent.includes('newer-event'));
  await resolve('overview',0,snapshot(1,'old-overview'));await settle(page);
  verify('late overview cannot replace newer snapshot event',(await page.locator('.git-branch').innerText()).includes('newer-event'));

@@ -35,6 +35,9 @@
 //                                root exits 0 — deterministic "tree
 //                                ready THEN root exits" for the
 //                                payload-exits-descendants-live case.
+//   forge-version impersonation → when copied as gh.exe or origin.exe and
+//                                invoked as `--version`, print the deterministic
+//                                synthetic forge CLI banner used by forgeChecks.
 //   envraw                     → GetEnvironmentStrings in BLOCK ORDER
 //                                (no resort) — proves the exact ordering
 //                                the launcher's env block delivered.
@@ -181,6 +184,15 @@ bool writeMarker(const wchar_t* path) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  if (argc >= 2 && wcscmp(argv[1], L"--version") == 0) {
+    std::wstring self = argv[0];
+    const size_t slash = self.find_last_of(L"\\/");
+    std::wstring stem = slash == std::wstring::npos ? self : self.substr(slash + 1);
+    for (wchar_t& ch : stem) if (ch >= L'A' && ch <= L'Z') ch = ch - L'A' + L'a';
+    if (stem.size() > 4 && stem.substr(stem.size() - 4) == L".exe") stem.resize(stem.size() - 4);
+    if (stem == L"gh") { out("gh version 0.0.0-synthetic (fixture)\n"); return 0; }
+    if (stem == L"origin") { out("origin version 0.0.0-synthetic (fixture)\n"); return 0; }
+  }
   if (argc < 2) return 64;
 
   const std::wstring mode = argv[1];

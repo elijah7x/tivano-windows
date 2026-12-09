@@ -167,13 +167,14 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     store.close();
   });
 
-  it("ordering and affiliation changes survive a store reopen", () => {
+  it("ordering and affiliation changes survive a store reopen", async () => {
     const root = tmp();
     const { engine, store } = make(root);
     const p = engine.createProject("proj");
     const a = engine.createThread(p.id, "a");
     const b = engine.createThread(p.id, "b");
     engine.moveThread(a.id, b.id, true);
+    await tick();
     const solo = engine.createThread(null, "solo");
     engine.moveThreadToProject(solo.id, p.id);
     const q = engine.createProject("q");

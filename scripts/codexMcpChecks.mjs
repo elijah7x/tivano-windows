@@ -115,7 +115,7 @@ export async function runCodexMcpChecks({
   const page = await s.app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() =>
-    window.tivano.invoke("settings:set", { language: "en" }),
+    window.tivano.invoke("settings:set", { language: "en", hydraEnabled: false }),
   );
 
   // MC-19: the saved registry rides into thread/start with resolved command path.

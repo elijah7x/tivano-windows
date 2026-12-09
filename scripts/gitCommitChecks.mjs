@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clickDockToggle } from "./dockToggle.mjs";
 
 const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
 function git(cwd, args) {
@@ -89,7 +90,7 @@ export async function runGitCommitChecks({
       threadId.id,
     );
     if ((await page.locator(".git-panel").count()) === 0)
-      await page.locator(".term-toggle", { hasText: "Git" }).click();
+      await clickDockToggle(page, "Git");
     await page.locator(".git-panel").waitFor({ timeout: 10000 });
     await page.locator(".git-refresh").click();
     await page.waitForFunction(
@@ -165,12 +166,6 @@ export async function runGitCommitChecks({
       codexDraft.includes("sb=readOnly"),
     codexDraft,
   );
-  // Empty message keeps Commit disabled (frozen rule).
-  await page.locator(".commit-message").fill("");
-  verify(
-    "Commit disabled while the message is empty",
-    await page.locator(".commit-dialog .primary").isDisabled(),
-  );
   await page.locator(".commit-dialog button", { hasText: "Cancel" }).click();
   await page.waitForFunction(
     () => document.querySelector(".commit-dialog") === null,
@@ -189,6 +184,19 @@ export async function runGitCommitChecks({
     () => (document.querySelector(".commit-summary")?.textContent ?? "").includes("a.txt"),
     null,
     { timeout: 15000 },
+  );
+  // Empty message keeps Commit disabled (frozen rule). Exercise that rule in
+  // the generation-off sheet: the automatic Codex draft above is allowed to
+  // finish asynchronously without racing a user edit in this unrelated check.
+  await page.locator(".commit-message").fill("synthetic manual message");
+  verify(
+    "Commit enabled with a manual non-empty message",
+    await page.locator(".commit-dialog .primary").isEnabled(),
+  );
+  await page.locator(".commit-message").fill("");
+  verify(
+    "Commit disabled while the message is empty",
+    await page.locator(".commit-dialog .primary").isDisabled(),
   );
   // The button is ALSO disabled while a generation request is in flight —
   // wait for the settled "off" state, told apart by its hint title.
@@ -270,10 +278,8 @@ export async function runGitCommitChecks({
         (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
         projA,
       );
-      if (typeof s.remoteUrl === "string") {
-        remoteUrl = s.remoteUrl;
-        break;
-      }
+      if (typeof s.remoteUrl === "string") remoteUrl = s.remoteUrl;
+      if (s.remoteUrl === "https://127.0.0.1:1/unreachable.git") break;
       await new Promise((r) => setTimeout(r, 80));
     }
     verify(
@@ -346,6 +352,16 @@ export async function runGitCommitChecks({
     await pageB.locator(".commit-dialog .primary").isDisabled(),
   );
   await pageB.locator(".commit-message").fill("e2e: mock commit");
+  // The commit action reads React state, not the DOM value. Wait for the
+  // controlled-input state to reach the button before clicking; a same-tick
+  // programmatic fill can otherwise commit the previous auto-draft.
+  await pageB.waitForFunction(
+    () =>
+      document.querySelector(".commit-message")?.value === "e2e: mock commit" &&
+      document.querySelector(".commit-dialog .primary")?.disabled === false,
+    null,
+    { timeout: 10000 },
+  );
   await pageB.locator(".commit-dialog .primary").click();
   await pageB.waitForFunction(
     () => document.querySelector(".commit-dialog") === null,

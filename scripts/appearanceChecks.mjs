@@ -43,7 +43,7 @@ export async function runAppearanceChecks({
       .invoke("threads:create", { projectId: null, title: "links" })
       .then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "links" }).click();
+  await page.locator(".thread-list .row", { hasText: "links" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page.locator("textarea[aria-label='Message']").waitFor();
   await page
     .locator("textarea[aria-label='Message']")
@@ -95,6 +95,8 @@ export async function runAppearanceChecks({
   await page.mouse.click(30, 400);
   await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
   verify("LP-05 outside click closes", true);
+  await page.locator(".thread-list .row", { hasText: "links" }).locator(".title").click({ position: { x: 6, y: 6 } });
+  await link.waitFor();
 
   // LP-06: the Open Link row is present and enabled — firing it would
   // launch the host browser, so the row is verified, not dispatched

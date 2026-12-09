@@ -43,7 +43,19 @@ export async function runShortcutChecks({
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
-  const press = async (chord) => page.keyboard.press(chord); // playwright names: Meta, Control, Shift, etc.
+  const isDarwin = process.platform === "darwin";
+  const primaryModifier = isDarwin ? "Meta" : "Control";
+  const pressOn = async (p, chord) =>
+    p.keyboard.press(chord.replace(/^Meta\+/, `${primaryModifier}+`));
+  const press = async (chord) => pressOn(page, chord); // playwright names: Meta, Control, Shift, etc.
+  const expected = {
+    newThread: isDarwin ? "⌘N" : "Ctrl+N",
+    newWorktreeThread: isDarwin ? "⇧⌘N" : "Ctrl+Shift+N",
+    addProject: isDarwin ? "⌘O" : "Ctrl+O",
+    recordedTerminal: isDarwin ? "⇧⌘S" : "Ctrl+Shift+S",
+    defaultTerminal: isDarwin ? "⌘J" : "Ctrl+J",
+    queueReturn: isDarwin ? "⌘Return" : "Ctrl+Return",
+  };
 
   // --- Cmd/Ctrl+K opens the palette through the dispatch table ---------
   await press("Meta+k");
@@ -66,7 +78,9 @@ export async function runShortcutChecks({
   const firstChords = await page.locator(".shortcut-row .shortcut-chord").allTextContents();
   verify(
     "SC-03 frozen defaults labelled (⌘N / ⇧⌘N / ⌘O …)",
-    firstChords[0] === "⌘N" && firstChords[1] === "⇧⌘N" && firstChords[2] === "⌘O",
+    firstChords[0] === expected.newThread &&
+      firstChords[1] === expected.newWorktreeThread &&
+      firstChords[2] === expected.addProject,
     firstChords.slice(0, 4),
   );
 
@@ -80,7 +94,7 @@ export async function runShortcutChecks({
     (await termRow.locator(".shortcut-chord").count()) > 0 ? true : undefined,
   );
   const newLabel = (await termRow.locator(".shortcut-chord").textContent())?.trim();
-  verify("SC-04 ⇧⌘S recorded for Toggle terminal", newLabel === "⇧⌘S", newLabel);
+  verify("SC-04 ⇧⌘S recorded for Toggle terminal", newLabel === expected.recordedTerminal, newLabel);
 
   // --- refusals: conflict / bare typing key / reserved ------------------
   const stopRow = page.locator(".shortcut-row", { hasText: "Stop the running turn" });
@@ -109,9 +123,9 @@ export async function runShortcutChecks({
   await termRow.locator(".shortcut-mini", { hasText: "Reset" }).click();
   const restored = await until(async () => {
     const v = (await termRow.locator(".shortcut-chord").textContent())?.trim();
-    return v === "⌘J" ? v : undefined;
+    return v === expected.defaultTerminal ? v : undefined;
   });
-  verify("SC-08 Reset restored ⌘J", restored === "⌘J", restored);
+  verify("SC-08 Reset restored ⌘J", restored === expected.defaultTerminal, restored);
   await page.keyboard.press("Escape"); // close settings
 
   // --- record again then verify it actually DISPATCHES ------------------
@@ -184,7 +198,11 @@ export async function runShortcutChecks({
   // ⌘↵ queues the draft exactly once — the dispatcher owns the chord, so
   // the composer's own Enter path must not double-fire.
   const qTitle = await page.locator(".queue-btn").getAttribute("title", { timeout: 10000 });
-  verify("SC-13b queue hint shows the effective ⌘Return chord", qTitle === "Queue behind the running turn (⌘Return)", qTitle);
+  verify(
+    "SC-13b queue hint shows the effective ⌘Return chord",
+    qTitle === `Queue behind the running turn (${expected.queueReturn})`,
+    qTitle,
+  );
   await page.locator(".composer textarea").fill("queued-behind");
   await press("Meta+Enter");
   const queuedOnce = await until(async () => {
@@ -246,7 +264,7 @@ export async function runShortcutChecks({
     persisted,
   );
   await pageB.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await pageB.keyboard.press("Meta+,");
+  await pressOn(pageB, "Meta+,");
   await pageB.locator(".modal").waitFor({ timeout: 8000 });
   await pageB.locator('[data-settings-page="shortcuts"]').click();
   await pageB.evaluate(() => {

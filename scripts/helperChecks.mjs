@@ -38,7 +38,7 @@ export async function runHelperChecks({
   const page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() =>
-    window.tivano.invoke("settings:set", { language: "en" }),
+    window.tivano.invoke("settings:set", { language: "en", hydraAutoOpensPanels: true }),
   );
 
   const tid = await page.evaluate(() =>
@@ -46,7 +46,7 @@ export async function runHelperChecks({
       .invoke("threads:create", { projectId: null, title: "merge parent" })
       .then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "merge parent" }).click();
+  await page.locator(".thread-list .row", { hasText: "merge parent" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page.locator("textarea[aria-label='Message']").waitFor();
   await page
     .locator("textarea[aria-label='Message']")
@@ -169,6 +169,13 @@ export async function runHelperChecks({
   const s2 = await launch({}, "helper-restart");
   instances.push(s2);
   const page2 = await s2.app.firstWindow();
+  // The floating-panel reservation is width-dependent by design. Pin the
+  // window to the default wide geometry before measuring it: isolated test
+  // desktops may be narrower than the development machine, and a narrow
+  // pane honestly uses overlay mode instead of reserving chat width.
+  const browserWindow2 = await s2.app.browserWindow(page2);
+  await browserWindow2.evaluate((win) => win.setSize(1320, 820));
+  await page2.waitForFunction(() => window.innerWidth >= 1200, undefined, { timeout: 5000 });
   await page2.waitForSelector(".sidebar-head", { timeout: 15000 });
   const st5 = await waitSnap(page2, (s) => helperOf(s, tid) !== undefined);
   const rh = helperOf(st5, tid);
@@ -188,7 +195,7 @@ export async function runHelperChecks({
       .invoke("threads:create", { projectId: null, title: "float parent" })
       .then((t) => t.id),
   );
-  await page2.locator(".thread-list .row", { hasText: "float parent" }).click();
+  await page2.locator(".thread-list .row", { hasText: "float parent" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page2.locator("textarea[aria-label='Message']").waitFor();
   await page2
     .locator("textarea[aria-label='Message']")

@@ -293,8 +293,10 @@ export async function runScrollFollowChecks({
   );
   const raceApprovalId = raceApprovalState.threads.find((x) => x.id === tid)?.turn?.approval?.id;
   await page.waitForTimeout(180);
-  await tl.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await page.waitForTimeout(120);
+  await tl.evaluate(async (el) => {
+    el.scrollTop = el.scrollHeight;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   const raceStart = await tl.evaluate((el, args) => {
     const streaming = el.querySelector("article.msg.assistant.streaming[data-mid]");
     if (!streaming) return { error: "streaming row missing" };
@@ -377,6 +379,9 @@ export async function runScrollFollowChecks({
     if (race?.cleanup) race.cleanup();
     return out;
   });
+  const racePostWheelScrolls = raceOutcome?.wheelAt == null
+    ? []
+    : raceOutcome.scrolls.filter((s) => s.t >= raceOutcome.wheelAt);
   const raceReleased = await metrics();
   const raceMidState = await snap(page);
   const raceStillRunning = raceMidState.threads.find((x) => x.id === tid)?.turn?.status === "running";
@@ -395,13 +400,13 @@ export async function runScrollFollowChecks({
       raceOutcome !== null &&
       raceOutcome.resolveError === null &&
       raceOutcome.mutations.length === 1 &&
-      raceOutcome.scrolls.length === 1 &&
+      racePostWheelScrolls.length === 1 &&
       raceReleased.dist > 50 &&
       raceStillRunning &&
       raceRepinned.h > raceReleased.h &&
       raceRepinned.dist <= 2 &&
       mm.dist <= 2,
-    { start: raceStart, race: raceOutcome, released: raceReleased, repinned: raceRepinned, after: mm },
+    { start: raceStart, race: raceOutcome, postWheelScrolls: racePostWheelScrolls, released: raceReleased, repinned: raceRepinned, after: mm },
   );
 
   // SF-02d: scrollbar movement can reach Chromium without a wheel/pointer

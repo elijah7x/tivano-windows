@@ -63,7 +63,7 @@ export async function runAttachChecks({
   const threadId = await page.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "AttachEn" }).then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "AttachEn" }).click();
+  await page.locator(".thread-list .row", { hasText: "AttachEn" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page.locator("textarea[aria-label='Message']").waitFor();
 
   // The settings snapshot reaches clientStore a hop after the invoke
@@ -114,7 +114,7 @@ export async function runAttachChecks({
   const otherId = await page.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "AttachOther" }).then((t) => t.id),
   );
-  await page.locator(".thread-list .row", { hasText: "AttachOther" }).click();
+  await page.locator(".thread-list .row", { hasText: "AttachOther" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page.locator("textarea[aria-label='Message']").waitFor();
   verify("AT-07 isolation: other thread clean", (await page.locator(".attach-chip").count()) === 0);
 
@@ -128,7 +128,7 @@ export async function runAttachChecks({
   instances.push(s2);
   const { app: app2 } = s2;
   const page2 = await app2.firstWindow();
-  await page2.locator(".thread-list .row", { hasText: "AttachEn" }).click();
+  await page2.locator(".thread-list .row", { hasText: "AttachEn" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page2.locator(".msg-attach .attach-chip").waitFor();
   verify("AT-08 sent descriptor survives restart", true);
 
@@ -136,7 +136,7 @@ export async function runAttachChecks({
   const capId = await page2.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "AttachCap" }).then((t) => t.id),
   );
-  await page2.locator(".thread-list .row", { hasText: "AttachCap" }).click();
+  await page2.locator(".thread-list .row", { hasText: "AttachCap" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page2.locator("textarea[aria-label='Message']").waitFor();
   await page2.locator(".attach-btn").click();
   await page2.locator(".attach-chip").nth(7).waitFor();
@@ -177,7 +177,7 @@ export async function runAttachChecks({
   const pasteId = await page2.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "AttachPaste" }).then((t) => t.id),
   );
-  await page2.locator(".thread-list .row", { hasText: "AttachPaste" }).click();
+  await page2.locator(".thread-list .row", { hasText: "AttachPaste" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page2.locator("textarea").first().waitFor();
   const makeFile = `(name, body) => { const dt = new DataTransfer(); dt.items.add(new File([body], name, { type: "text/plain" })); return dt; }`;
   await page2.evaluate((src) => {
@@ -241,7 +241,7 @@ export async function runAttachChecks({
   const pasteCap = await page2.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "PasteCap" }).then((t) => t.id),
   );
-  await page2.locator(".thread-list .row", { hasText: "PasteCap" }).click();
+  await page2.locator(".thread-list .row", { hasText: "PasteCap" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page2.locator("textarea").first().waitFor();
   await page2.evaluate(() => {
     const dt = new DataTransfer();
@@ -262,7 +262,7 @@ export async function runAttachChecks({
   const imgId = await page2.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "AttachImg" }).then((t) => t.id),
   );
-  await page2.locator(".thread-list .row", { hasText: "AttachImg" }).click();
+  await page2.locator(".thread-list .row", { hasText: "AttachImg" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page2.locator("textarea").first().waitFor();
   const PNG_B64 =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -360,7 +360,7 @@ export async function runAttachChecks({
   const zhId = await page2.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "附件测试" }).then((t) => t.id),
   );
-  await page2.locator(".thread-list .row", { hasText: "附件测试" }).click();
+  await page2.locator(".thread-list .row", { hasText: "附件测试" }).locator(".title").click({ position: { x: 6, y: 6 } });
   await page2.locator("textarea").first().waitFor();
   verify(
     "AT-13 zh attach button label",

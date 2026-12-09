@@ -13,8 +13,9 @@ import { _electron as electron } from "playwright-core";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -27,7 +28,8 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
-import { awaitExit, boundedClose } from "./closeBound.mjs";
+import { awaitExit, boundedClose, killOwnedProcessTree } from "./closeBound.mjs";
+import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
 import { runGitPanelChecks } from "./gitPanelChecks.mjs";
 import { runCheckpointChecks } from "./checkpointPreviewChecks.mjs";
 import { runWorktreeChecks } from "./worktreeChecks.mjs";
@@ -112,6 +114,7 @@ import {
   runScrollFollowChecks,
   runScrollFollowStandalone,
 } from "./scrollFollowChecks.mjs";
+import { clickDockToggle } from "./dockToggle.mjs";
 
 const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
 if (onlySuite) {
@@ -144,6 +147,77 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(join(root, "package.json"));
 const electronBin = require("electron");
 
+function snapshotMainBuildArtifacts() {
+  const snapshotDir = mkdtempSync(join(tmpdir(), "tivano-e2e-dist-main-"));
+  const files = ["index.cjs", "index.cjs.map"].map((name) => {
+    const target = join(root, "dist", "main", name);
+    const snapshot = join(snapshotDir, name);
+    const existed = existsSync(target);
+    if (existed) copyFileSync(target, snapshot);
+    return { target, snapshot, existed };
+  });
+  return { snapshotDir, files, restored: false, error: null };
+}
+
+function restoreMainBuildArtifacts(snapshot) {
+  if (!snapshot || snapshot.restored) return null;
+  try {
+    for (const file of snapshot.files) {
+      if (file.existed) copyFileSync(file.snapshot, file.target);
+      else rmSync(file.target, { force: true });
+    }
+    rmSync(snapshot.snapshotDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+    snapshot.restored = true;
+    snapshot.error = null;
+  } catch (error) {
+    snapshot.error = error;
+  }
+  return snapshot.error;
+}
+
+function discardMainBuildSnapshot(snapshot) {
+  if (!snapshot || snapshot.restored) return;
+  snapshot.restored = true;
+  try {
+    rmSync(snapshot.snapshotDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+  } catch (error) {
+    snapshot.error = error;
+  }
+}
+
+function rebuildOrdinaryDist() {
+  execFileSync(process.execPath, [join(root, "scripts", "build.mjs")], {
+    cwd: root,
+    stdio: "pipe",
+    timeout: 120000,
+  });
+}
+
+let mainBuildSnapshot = null;
+if (process.platform === "win32") {
+  mainBuildSnapshot = snapshotMainBuildArtifacts();
+  process.once("exit", () => {
+    restoreMainBuildArtifacts(mainBuildSnapshot);
+  });
+  execFileSync(process.execPath, [join(root, "scripts", "build.mjs"), "--terminal-candidate"], {
+    cwd: root,
+    stdio: "inherit",
+    timeout: 120000,
+  });
+}
+let helperArtifacts = null;
+let ownsHelperArtifacts = false;
+if (process.platform === "win32") {
+  if (process.env.TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT) {
+    throw new Error(
+      "external TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT is unsupported for the full e2e harness; unset it so the harness can build and own the packaged layout plus its test fixtures",
+    );
+  } else {
+    helperArtifacts = buildPackagedHelperTestLayout();
+    ownsHelperArtifacts = true;
+  }
+}
+
 const outDir = resolveEvidenceDir({ explicit: process.env.E2E_EVIDENCE_DIR, sourceDir: root });
 console.log(`evidence dir: ${outDir}`);
 
@@ -157,12 +231,184 @@ function check(name, ok, detail = "") {
 // — no process-name sweep, no historical PIDs, nothing external is touched.
 const instanceLedger = [];
 
+function parseCimDateMs(value) {
+  const match = /Date\((\d+)\)/.exec(String(value ?? ""));
+  return match ? Number(match[1]) : null;
+}
+
+function normalizeProcessRow(row) {
+  const createdMs = parseCimDateMs(row?.CreationDate);
+  return {
+    pid: Number(row?.ProcessId ?? 0) || null,
+    parentPid: Number(row?.ParentProcessId ?? 0) || null,
+    name: row?.Name ?? null,
+    executablePath: row?.ExecutablePath ?? null,
+    commandLine: row?.CommandLine ?? null,
+    createdMs,
+    createdAt: createdMs ? new Date(createdMs).toISOString() : null,
+  };
+}
+
+function queryWindowsProcesses(pid = null) {
+  if (process.platform !== "win32") {
+    return { ok: false, error: "process inventory is implemented on Windows only", processes: [] };
+  }
+  const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
+  const powershell = join(
+    systemRoot,
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  const filter = Number.isInteger(pid) ? ` -Filter "ProcessId = ${pid}"` : "";
+  const script =
+    `$ErrorActionPreference='Stop'; ` +
+    `Get-CimInstance Win32_Process${filter} | ` +
+    "Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine,CreationDate | " +
+    "ConvertTo-Json -Compress -Depth 3";
+  try {
+    const output = execFileSync(
+      powershell,
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+      { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 10000, windowsHide: true },
+    ).trim();
+    if (!output) return { ok: true, processes: [] };
+    const parsed = JSON.parse(output);
+    return {
+      ok: true,
+      processes: (Array.isArray(parsed) ? parsed : [parsed]).map(normalizeProcessRow),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: String(error?.message ?? error).split("\n")[0],
+      processes: [],
+    };
+  }
+}
+
+function killExactProcessTreeRow(row) {
+  if (!row?.pid) return { pid: null, attempted: false, killed: false, reason: "missing-pid" };
+  // Re-read the PID immediately before terminating it. Creation time is the
+  // ownership boundary: if the original row vanished and Windows reused the
+  // PID, this refuses to touch the unrelated replacement process.
+  const current = queryWindowsProcesses(row.pid);
+  const live = current.ok ? current.processes.find((item) => item.pid === row.pid) : null;
+  if (!live) {
+    return { pid: row.pid, attempted: false, killed: true, reason: "already-exited" };
+  }
+  if (row.createdMs && live.createdMs !== row.createdMs) {
+    return { pid: row.pid, attempted: false, killed: false, reason: "pid-reused" };
+  }
+  try {
+    const result = spawnSync(
+      "taskkill.exe",
+      ["/PID", String(row.pid), "/T", "/F"],
+      { stdio: "ignore", timeout: 10000, windowsHide: true },
+    );
+    return {
+      pid: row.pid,
+      attempted: true,
+      killed: result.status === 0,
+      reason: result.status === 0 ? "taskkill-tree" : `taskkill-status-${result.status}`,
+    };
+  } catch (error) {
+    return {
+      pid: row.pid,
+      attempted: true,
+      killed: false,
+      reason: String(error?.message ?? error).split("\n")[0],
+    };
+  }
+}
+
+async function captureLaunchProcess(entry) {
+  entry.processInstances ??= [];
+  if (!entry.pid) {
+    entry.processInstances.push({
+      phase: "launch",
+      at: new Date().toISOString(),
+      queryOk: false,
+      error: "ChildProcess handle had no pid",
+      process: null,
+    });
+    return;
+  }
+  let query = { ok: false, error: "not queried", processes: [] };
+  let processRow = null;
+  for (let attempt = 0; attempt < 5 && !processRow; attempt += 1) {
+    query = queryWindowsProcesses(entry.pid);
+    if (!query.ok) break;
+    processRow = query.processes.find((row) => row.pid === entry.pid) ?? null;
+    if (!processRow && attempt < 4) await sleep(100);
+  }
+  if (processRow?.createdMs) entry.processCreatedMs = processRow.createdMs;
+  entry.processInstances.push({
+    phase: "launch",
+    at: new Date().toISOString(),
+    queryOk: query.ok && Boolean(processRow),
+    error: query.error ?? (processRow ? null : "launched process absent from the Windows inventory"),
+    process: processRow,
+  });
+}
+
+function collectOwnedProcessTree(rows, entry) {
+  if (!entry.pid) return [];
+  const normalized = rows.map((row) => (row?.CreationDate ? normalizeProcessRow(row) : row));
+  const byParent = new Map();
+  for (const row of normalized) {
+    if (!row?.parentPid) continue;
+    if (!byParent.has(row.parentPid)) byParent.set(row.parentPid, []);
+    byParent.get(row.parentPid).push(row);
+  }
+  const owned = [];
+  const queue = [entry.pid];
+  const seen = new Set();
+  const descendantCanBelong = (row) =>
+    !entry.processCreatedMs || !row.createdMs || row.createdMs >= entry.processCreatedMs;
+  while (queue.length) {
+    const pid = queue.shift();
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    for (const row of normalized.filter((item) => item.pid === pid)) {
+      if (
+        pid !== entry.pid
+          ? descendantCanBelong(row)
+          : !entry.processCreatedMs ||
+            !row.createdMs ||
+            row.createdMs === entry.processCreatedMs
+      ) {
+        owned.push(row);
+      }
+    }
+    for (const child of byParent.get(pid) ?? []) {
+      // Windows PIDs are reused. A long-lived unrelated process whose dead
+      // parent PID is later reused by one of this run's Electron processes is
+      // not owned by this run; its creation time necessarily predates the
+      // owned root process. Never traverse or kill through that false edge.
+      if (child.pid && !seen.has(child.pid) && descendantCanBelong(child)) queue.push(child.pid);
+    }
+  }
+  const unique = new Map();
+  for (const row of owned) unique.set(`${row.pid}:${row.createdMs ?? "unknown"}`, row);
+  return [...unique.values()].sort((a, b) => (a.pid ?? 0) - (b.pid ?? 0));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 const dataRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-data-"));
 const workspaceRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-ws-"));
 console.log(`isolated data root: ${dataRoot}`);
 console.log(`isolated workspace root: ${workspaceRoot}`);
 
-const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
+const env = {
+  ...process.env,
+  TIVANO_MOCK_TICK_MS: "3",
+  ...(helperArtifacts ? { TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT: helperArtifacts.layoutRoot } : {}),
+};
 delete env.ELECTRON_RUN_AS_NODE; // would degrade Electron to plain Node
 
 const pageErrors = [];
@@ -181,7 +427,16 @@ async function launch(envOverrides = {}, label = "instance") {
   } catch {
     proc = null; // handle may be lost on early disconnect — uncertainty, not exit
   }
-  const entry = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+  const entry = {
+    label,
+    pid: proc?.pid ?? null,
+    exited: false,
+    outcome: "pending",
+    processCreatedMs: null,
+    treeExited: null,
+    processInstances: [],
+  };
+  await captureLaunchProcess(entry);
   instanceLedger.push(entry);
   const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
   app.on("window", attach);
@@ -204,7 +459,16 @@ async function launchFresh(envOverrides = {}, label = "instance", seededDataRoot
   } catch {
     proc = null;
   }
-  const entry = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+  const entry = {
+    label,
+    pid: proc?.pid ?? null,
+    exited: false,
+    outcome: "pending",
+    processCreatedMs: null,
+    treeExited: null,
+    processInstances: [],
+  };
+  await captureLaunchProcess(entry);
   instanceLedger.push(entry);
   const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
   app.on("window", attach);
@@ -412,10 +676,10 @@ try {
   }
   check("pending approval persisted to disk before crash", approvalPersisted(crashTurnId));
 
-  proc.kill("SIGKILL");
-  const exited = await awaitExit(proc, 5000);
+  const crashKill = await killOwnedProcessTree(proc, { waitMs: 5000 });
+  const exited = crashKill.exited;
   ledger.exited = exited;
-  ledger.outcome = "sigkill";
+  ledger.outcome = crashKill.killed ? "process-tree-kill" : "sigkill";
   check(
     "simulated crash mid-turn (real exit observed)",
     exited && (proc.exitCode !== null || proc.signalCode !== null),
@@ -654,9 +918,9 @@ try {
   );
   await page.screenshot({ path: join(outDir, "15-readonly-zh-hans.png") });
   // still alive — tear it down hard (its own lifecycle already refused)
-  proc.kill("SIGKILL");
-  ledger.exited = await awaitExit(proc, 5000);
-  ledger.outcome = "sigkill";
+  const roKill = await killOwnedProcessTree(proc, { waitMs: 5000 });
+  ledger.exited = roKill.exited;
+  ledger.outcome = roKill.killed ? "process-tree-kill" : "sigkill";
 
   // ---- session 6: close failure → RETRY → confirmed clean exit ---------
   const s6 = await launch(
@@ -1060,10 +1324,21 @@ try {
   // child cleanup proof.
   const termDir = mkdtempSync(join(tmpdir(), "tivano-e2e-termws-"));
   const termProj = randomUUID();
+  const noGrantProj = randomUUID();
   const doc11 = JSON.parse(readFileSync(join(dataRoot, "store.json"), "utf8"));
   doc11.projects.push({
     id: termProj,
     name: "term-proj",
+    createdAt: Date.now(),
+    expanded: true,
+    directory: realpathSync(termDir),
+  });
+  // A project-shaped row with no workspace-grants entry is the honest
+  // unavailable case: standalone threads now receive app-owned task
+  // workspaces, so they are no longer the unbound-terminal fixture.
+  doc11.projects.push({
+    id: noGrantProj,
+    name: "term-no-grant",
     createdAt: Date.now(),
     expanded: true,
     directory: realpathSync(termDir),
@@ -1127,6 +1402,26 @@ try {
       ([i, n, d]) => window.tivano.invoke("terminals:input", { terminalId: i, incarnation: n, data: d }),
       [id, inc, data],
     );
+  // A real Windows console can flush type-ahead input when Ctrl-C arrives.
+  // The next command must reach the fresh prompt rather than disappear with
+  // pre-interrupt type-ahead; under flood output the interrupt also has a
+  // short drain tail. Stability — not a fixed sleep — is the signal.
+  const waitTailSettled = async (id, ms = 10000) => {
+    const deadline = Date.now() + ms;
+    let last = null;
+    let stableSince = Date.now();
+    while (Date.now() < deadline) {
+      const attached = await tAttach(id);
+      if (attached.tail !== last) {
+        last = attached.tail;
+        stableSince = Date.now();
+      } else if (Date.now() - stableSince >= 700) {
+        return attached;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`terminal ${id} output never settled after Ctrl-C`);
+  };
 
   // Create is explicit — no shell exists until this call.
   check("no terminal exists before the explicit create", (await tList()).length === 0);
@@ -1144,7 +1439,7 @@ try {
   );
 
   // Open the panel — the real xterm mounts.
-  await page.click(".term-toggle");
+  await clickDockToggle(page, "Terminal");
   await page.waitForSelector(".term-panel .xterm", { timeout: 10000 });
   check("xterm instance mounted in the panel", true);
   const terminalStyle = await page.evaluate(() => {
@@ -1174,9 +1469,26 @@ try {
     (await page.locator(".term-cwd").textContent()) === realpathSync(termDir),
   );
 
+  const termShell = process.platform === "win32"
+    ? {
+        ansiMarker: 'Write-Output "$([char]27)[36mMK-ANSI-$([char]0x2713)$([char]27)[0m"\r',
+        sizeProbe: 'Write-Output "SIZE$([Console]::WindowHeight) $([Console]::WindowWidth)"\r',
+        flood: 'for($i=1;$i -le 300000;$i++){ [Console]::Out.WriteLine($i); if(($i % 200) -eq 0){ Start-Sleep -Milliseconds 25 } }\r',
+        afterMark: "Write-Output 'AFTER-CC-MARK'\r",
+        background:
+          'Start-Process powershell -ArgumentList "-NoProfile", "-Command", "Start-Sleep -Seconds 300" -PassThru | ForEach-Object { "BGKID$($_.Id)" }\r',
+      }
+    : {
+        ansiMarker: "printf '\\033[36mMK-ANSI-\\342\\234\\223\\033[0m\\n'\n",
+        sizeProbe: "printf 'SIZE'; stty size\n",
+        flood: "seq 1 300000\n",
+        afterMark: "printf 'AFTER-%s-MARK\\n' CC\n",
+        background: 'sleep 300 & echo "BG""KID"$!\n',
+      };
+
   // Keyboard input → real PTY → Unicode + ANSI back.
   await page.click(".term-slot");
-  await page.keyboard.type("printf '\\033[36mMK-ANSI-\\342\\234\\223\\033[0m\\n'\n");
+  await page.keyboard.type(termShell.ansiMarker);
   await waitTail(term1, "MK-ANSI-✓");
   check("keyboard input + unicode/ANSI output round-tripped through the real PTY", true);
 
@@ -1185,16 +1497,16 @@ try {
     (i) => window.tivano.invoke("terminals:resize", { terminalId: i, incarnation: 1, cols: 97, rows: 31 }),
     term1,
   );
-  await tInput(term1, 1, "printf 'SIZE'; stty size\n");
+  await tInput(term1, 1, termShell.sizeProbe);
   const resized = await waitTail(term1, "SIZE31 97");
   check("PTY actually resized to 31 rows and 97 columns", resized.tail.includes("SIZE31 97"));
 
   // Ctrl-C under output-heavy load, then a marker proves the prompt is back.
-  await page.keyboard.type("seq 1 300000\n");
+  await page.keyboard.type(termShell.flood);
   await page.waitForTimeout(500);
   await tInput(term1, 1, "\x03");
-  await page.waitForTimeout(300);
-  await page.keyboard.type("printf 'AFTER-%s-MARK\\n' CC\n");
+  await waitTailSettled(term1);
+  await page.keyboard.type(termShell.afterMark);
   await waitTail(term1, "AFTER-CC-MARK", 20000);
   check("Ctrl-C interrupted flooding output and the shell stayed alive", true);
 
@@ -1259,7 +1571,7 @@ try {
   // Ordinary background child → the quit cleanup must kill the session.
   // The marker is quote-split so the echoed command line cannot self-match.
   const t2inc = (await tList()).find((t) => t.id === term2).incarnation;
-  await tInput(term2, t2inc, 'sleep 300 & echo "BG""KID"$!\n');
+  await tInput(term2, t2inc, termShell.background);
   let bgKid = NaN;
   {
     const deadline = Date.now() + 15000;
@@ -1286,21 +1598,36 @@ try {
   await page.screenshot({ path: join(outDir, "25-terminal-zh.png") });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
-  // Unavailable state — an unbound thread can never spawn a shell.
-  const looseThread = await page.evaluate(() =>
-    window.tivano.invoke("threads:create", { projectId: null }),
+  // Unavailable state — a project thread without an authorized folder can
+  // never spawn a shell. Standalone threads are not this fixture anymore:
+  // they receive an app-owned task workspace by design.
+  const noGrantThread = await page.evaluate(
+    (pid) => window.tivano.invoke("threads:create", { projectId: pid }),
+    noGrantProj,
   );
-  await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), looseThread.id);
+  await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), noGrantThread.id);
+  // threads:select is a main-process mutation; the renderer snapshot arrives
+  // on the next state broadcast. Wait for that real propagation before using
+  // the UI button, or the click can still target the previous thread.
+  {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      const s = await page.evaluate(() => window.tivano.invoke("state:get", {}));
+      if (s.selectedThreadId === noGrantThread.id) break;
+      if (Date.now() >= deadline) throw new Error("no-grant thread selection never reached the renderer");
+      await new Promise((r) => setTimeout(r, 80));
+    }
+  }
   const unav = await page.evaluate(
     (t) => window.tivano.invoke("terminals:create", { threadId: t, cols: 80, rows: 24 }),
-    looseThread.id,
+    noGrantThread.id,
   );
-  check("unbound thread create returns an honest unavailable", unav.unavailable === "unbound");
+  check("unavailable thread create returns an honest no-grant", unav.unavailable === "no-grant", JSON.stringify(unav));
   // Same state through the real UI button → localized notice.
-  await page.locator(".term-btn").filter({ hasText: "New terminal" }).first().click();
+  await page.locator(".term-panel .term-actions .term-btn").first().click();
   await page.locator(".term-panel .banner").waitFor({ timeout: 10000 });
   await page.screenshot({ path: join(outDir, "26-terminal-unavailable.png") });
-  check("unavailable notice rendered in the panel", (await page.locator(".term-panel .banner").innerText()).includes("isn\'t bound to a project"));
+  check("unavailable notice rendered in the panel", (await page.locator(".term-panel .banner").innerText()).includes("no authorized folder"));
 
   const s11close = await boundedClose(app, proc);
   ledger.exited = s11close.exited;
@@ -1327,13 +1654,13 @@ try {
   // untracked states, the not-repository state, and proof on the host that
   // a configured helper never ran and the original index never changed.
   const git = (cwd, args) =>
-    execFileSync("/usr/bin/git", args, {
+    execFileSync(process.platform === "win32" ? "git" : "/usr/bin/git", args, {
       cwd,
       env: {
-        PATH: "/usr/bin:/bin",
+        ...(process.platform === "win32" ? process.env : { PATH: "/usr/bin:/bin" }),
         HOME: cwd,
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
       },
       encoding: "utf8",
     });
@@ -1357,9 +1684,10 @@ try {
   writeFileSync(join(gitDir, "f.log"), "l0\nl1\n");
   // A helper that MUST never run — its only side effect is a marker file.
   const helperMarker = join(gitDir, "HELPER-RAN");
-  writeFileSync(join(gitDir, "helper.sh"), `#!/bin/sh\ntouch "${helperMarker}"\ncat\n`);
-  execFileSync("/bin/chmod", ["+x", join(gitDir, "helper.sh")]);
-  git(gitDir, ["config", "filter.e2e.clean", `sh "${join(gitDir, "helper.sh")}"`]);
+  const shellPath = (p) => (process.platform === "win32" ? p.replace(/\\/g, "/") : p);
+  writeFileSync(join(gitDir, "helper.sh"), `#!/bin/sh\ntouch "${shellPath(helperMarker)}"\ncat\n`);
+  if (process.platform !== "win32") execFileSync("/bin/chmod", ["+x", join(gitDir, "helper.sh")]);
+  git(gitDir, ["config", "filter.e2e.clean", `sh "${shellPath(join(gitDir, "helper.sh"))}"`]);
   git(gitDir, ["config", "filter.e2e.required", "true"]);
   const indexHashBefore = createHash("sha256")
     .update(readFileSync(join(gitDir, ".git", "index")))
@@ -1405,7 +1733,7 @@ try {
 
   // Open the shared dock on the Git side — no snapshot exists until the
   // explicit refresh.
-  await page.locator(".term-toggle").filter({ hasText: "Git" }).click();
+  await clickDockToggle(page, "Git");
   await page.locator(".git-panel").waitFor({ timeout: 10000 });
   const ov0 = await page.evaluate(
     (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
@@ -2118,6 +2446,7 @@ try {
     outDir,
     check,
     boundedClose,
+    helperArtifacts,
   });
 
   // ---- session 25+: F01/F02 move & reorder (local state, no provider) ---
@@ -2164,6 +2493,7 @@ try {
   // ---- session 29: frozen layout drags — sidebar edge + terminal top ---
   await runLayoutChecks({
     launch,
+    launchFresh,
     instances,
     snap,
     outDir,
@@ -2302,14 +2632,116 @@ for (const { app, proc, ledger } of instances) {
     ledger.outcome = "handle-lost";
     continue;
   }
-  if (proc.exitCode === null && proc.signalCode === null) {
-    const r = await boundedClose(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
-    ledger.exited = r.exited;
-    ledger.outcome = `cleanup:${r.outcome}${r.killed ? "+killed" : ""}`;
-    if (!r.exited) allExited = false;
+  if (proc.exitCode !== null || proc.signalCode !== null) {
+    ledger.exited = true;
+    if (ledger.outcome === "pending") {
+      ledger.outcome = `observed-exit:code=${proc.exitCode}:signal=${proc.signalCode}`;
+    }
+    continue;
+  }
+  const r = await boundedClose(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
+  ledger.exited = r.exited;
+  ledger.outcome = `cleanup:${r.outcome}${r.killed ? "+killed" : ""}`;
+  if (!r.exited) allExited = false;
+}
+
+for (const { ledger } of instances) {
+  if (!ledger.exited) allExited = false;
+}
+
+// Exit observation proves the direct ChildProcess handle is gone; it does not
+// prove Windows descendants died with it. Take a bounded final inventory and
+// keep exact PID/descendant diagnostics in e2e-results.json. A query failure
+// is uncertainty, so the run fails closed and preserves its evidence.
+if (process.platform === "win32") {
+  const deadline = Date.now() + 6000;
+  let finalQuery = null;
+  let finalTrees = new Map();
+  const treeKillAttempts = new Map(instanceLedger.map((entry) => [entry, []]));
+  for (;;) {
+    finalQuery = queryWindowsProcesses();
+    finalTrees = new Map(
+      instanceLedger.map((entry) => [
+        entry,
+        finalQuery.ok ? collectOwnedProcessTree(finalQuery.processes, entry) : [],
+      ]),
+    );
+    const survivors = [...finalTrees.values()].reduce((count, rows) => count + rows.length, 0);
+    if (!finalQuery.ok || survivors === 0 || Date.now() >= deadline) break;
+    // A direct handle can exit while a renderer, utility child or terminal
+    // subprocess remains. Re-validate every row by PID + creation time, then
+    // taskkill only that exact owned row's tree before the final re-inventory.
+    for (const [entry, rows] of finalTrees) {
+      const attempts = treeKillAttempts.get(entry) ?? [];
+      for (const row of rows) attempts.push(killExactProcessTreeRow(row));
+      treeKillAttempts.set(entry, attempts);
+    }
+    await sleep(250);
+  }
+  for (const [entry, rows] of finalTrees) {
+    const attempts = treeKillAttempts.get(entry) ?? [];
+    entry.processInstances ??= [];
+    entry.processInstances.push({
+      phase: "post-cleanup",
+      at: new Date().toISOString(),
+      queryOk: finalQuery?.ok ?? false,
+      error: finalQuery?.error ?? null,
+      processCount: rows.length,
+      processes: rows,
+      treeKillAttempts: attempts,
+    });
+    entry.treeExited = Boolean(finalQuery?.ok && rows.length === 0 && entry.processCreatedMs);
+    if (!entry.processCreatedMs) {
+      allExited = false;
+      entry.outcome = `${entry.outcome}+launch-identity-unknown`;
+    }
+    if (!finalQuery?.ok || rows.length > 0) {
+      allExited = false;
+      entry.outcome = `${entry.outcome}+owned-process-tree-${
+        finalQuery?.ok ? "survived" : "unknown"
+      }`;
+    } else if (attempts.some((attempt) => attempt.attempted)) {
+      entry.outcome = `${entry.outcome}+owned-process-tree-killed`;
+    }
   }
 }
 
+if (ownsHelperArtifacts && allExited && helperArtifacts) {
+  for (const dir of [helperArtifacts.buildDir, helperArtifacts.layoutRoot]) {
+    if (!dir) continue;
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    } catch (error) {
+      console.log(`warning: helper artifact cleanup deferred: ${String(error?.message ?? error).split("\n")[0]}`);
+    }
+  }
+}
+
+if (mainBuildSnapshot) {
+  let restoreError = null;
+  try {
+    rebuildOrdinaryDist();
+    discardMainBuildSnapshot(mainBuildSnapshot);
+  } catch (error) {
+    restoreError = error;
+    restoreMainBuildArtifacts(mainBuildSnapshot);
+  }
+  results.push({
+    name: "terminal-candidate E2E restores the ordinary dist build",
+    ok: restoreError === null,
+    detail: restoreError
+      ? String(restoreError?.stderr ?? restoreError?.message ?? restoreError).split("\n")[0]
+      : "",
+  });
+}
+
+if (runError) {
+  results.push({
+    name: "e2e runner completed all checks",
+    ok: false,
+    detail: String(runError?.message ?? runError).split("\n")[0],
+  });
+}
 const failed = results.filter((r) => !r.ok);
 const success = failed.length === 0 && !runError && allExited;
 

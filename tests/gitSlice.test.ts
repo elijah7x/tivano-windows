@@ -27,7 +27,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
 import { GitService, MAX_CONCURRENT_OPS } from "../src/main/gitService";
-import type { GitRunResult, GitRunner } from "../src/main/gitExec";
+import { makeGitRunner, type GitRunResult, type GitRunner } from "../src/main/gitExec";
 import {
   parseIndexExtensions,
   parseNumstatZ,
@@ -806,6 +806,31 @@ describe.skipIf(!haveDirectGit)("GitService — real git fixtures", () => {
     const viewRoot = join(r.dataRoot, "git-views");
     const leftover = existsSync(viewRoot) ? readdirSync(viewRoot).length : 0;
     expect(leftover).toBe(0);
+  });
+});
+
+describe.skipIf(!haveGit || process.platform !== "win32")("GitService — win32 real Git path normalization", () => {
+  it("accepts the same worktree when Git emits forward slashes", async () => {
+    const dir = mkRepo();
+    writeFileSync(join(dir, "f.txt"), "one\n");
+    commitAll(dir);
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\n");
+    git(dir, ["add", "f.txt"]);
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\nthree\n");
+
+    // The injected runner stands in for the contained Windows executor in
+    // this synthetic fixture; the behavior under test is the service's
+    // grant/worktree identity comparison, not executor containment.
+    const r = rig({ repoDir: dir, gitExe: GIT_ABS, runner: makeGitRunner(GIT_ABS) });
+    const s = await r.service.refresh(r.projectId);
+    expect(s.kind).toBe("ready");
+    const e = s.entries.find((x) => x.path === "f.txt")!;
+    const staged = await r.service.diff(r.projectId, s.snapshotId, e.id, "staged");
+    expect(staged.kind).toBe("text");
+    expect(staged.kind === "text" && staged.patch!.includes("+two")).toBe(true);
+    const worktree = await r.service.diff(r.projectId, s.snapshotId, e.id, "worktree");
+    expect(worktree.kind).toBe("text");
+    expect(worktree.kind === "text" && worktree.patch!.includes("+three")).toBe(true);
   });
 });
 

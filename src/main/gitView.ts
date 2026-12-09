@@ -41,7 +41,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 as pathWin32 } from "node:path";
 import type { GitRunHandle } from "./gitExec";
 
 // ---- bounds (task-mandated) -------------------------------------------------
@@ -259,6 +259,20 @@ export function parseIndexExtensions(buf: Buffer, objectFormat: string): IndexIn
 
 // ---- probe + capture --------------------------------------------------------
 
+/** Exact directory identity with the platform's path semantics. Git for
+ *  Windows reports absolute worktree paths with forward slashes (and may
+ *  differ in case) while grants are canonical host paths; win32 equality
+ *  is therefore case- and separator-insensitive but still component-exact. */
+export function sameDirectoryPath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
+  const norm = (p: string): string => {
+    const r = platform === "win32" ? pathWin32.resolve(p) : resolve(p);
+    return platform === "win32"
+      ? r.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+      : r;
+  };
+  return norm(a) === norm(b);
+}
+
 export interface RepoProbe {
   gitDir: string;
   commonDir: string;
@@ -368,13 +382,7 @@ export async function probeRepo(
   // authoritative boundary: a foreign worktree is reported exactly like a
   // directory that is not a repository at all. On Windows the comparison
   // is case- and separator-insensitive (C:\X == c:/x), still exact.
-  const normTop = (p: string): string => {
-    const r = resolve(p);
-    return platform === "win32"
-      ? r.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
-      : r;
-  };
-  if (normTop(worktree) !== normTop(grantDir)) return { kind: "not-repository" };
+  if (!sameDirectoryPath(worktree, grantDir, platform)) return { kind: "not-repository" };
 
   // A probe invocation that died (timeout/overflow/cancel/executor
   // failure/signal/error stderr) can NEVER masquerade as

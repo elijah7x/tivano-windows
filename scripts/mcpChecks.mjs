@@ -45,7 +45,9 @@ export async function runMcpChecks({
   const { app } = s1;
   const page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
-  await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { language: "en", mcpServers: [] }),
+  );
 
   const openSettings = async () => {
     if ((await page.locator(".modal").count()) === 0) {
@@ -196,8 +198,9 @@ export async function runMcpChecks({
     (st.settings.mcpServers ?? []).length === 4,
     (st.settings.mcpServers ?? []).map((x) => x.name),
   );
-  await boundedClose(s1.app, s1.proc);
-  instances.pop();
+  const mcpMainClose = await boundedClose(s1.app, s1.proc);
+  s1.ledger.exited = mcpMainClose.exited;
+  s1.ledger.outcome = mcpMainClose.outcome;
   const s2 = await launch({ TIVANO_MCP_PROBE_TIMEOUT_MS: "5000" }, "mcp-restart");
   instances.push(s2);
   const page2 = await s2.app.firstWindow();
@@ -228,8 +231,9 @@ export async function runMcpChecks({
     (await page2.locator(".mcp-add").textContent()) === "添加服务器",
   );
   await page2.screenshot({ path: join(outDir, "69-mcp-zh.png") });
-  await boundedClose(s2.app, s2.proc);
-  instances.pop();
+  const mcpRestartClose = await boundedClose(s2.app, s2.proc);
+  s2.ledger.exited = mcpRestartClose.exited;
+  s2.ledger.outcome = mcpRestartClose.outcome;
 
   // ---- MC-16..18: streamable-HTTP transport (F18 second slice) ------
   // A real local fixture speaks the spec's POST path; checks run through
@@ -537,6 +541,7 @@ export async function runMcpChecks({
   } finally {
     fx.kill();
   }
-  await boundedClose(s3.app, s3.proc);
-  instances.pop();
+  const mcpHttpClose = await boundedClose(s3.app, s3.proc);
+  s3.ledger.exited = mcpHttpClose.exited;
+  s3.ledger.outcome = mcpHttpClose.outcome;
 }

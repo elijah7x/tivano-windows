@@ -167,6 +167,11 @@ void trace(const char* fmt, ...) {
 // The session object lives on runTerminalMode's frame for the whole
 // session; a worker that refuses to die turns the exit into a hard
 // ExitProcess before any storage could be destructed.
+struct InputBlob {
+  std::string bytes;
+  bool ctrlHandled = false;
+};
+
 struct Sess {
   // owned handles
   Handle owner, job, hProcess;
@@ -186,7 +191,7 @@ struct Sess {
   SRWLOCK lock = SRWLOCK_INIT;
   std::deque<std::string> outLines;
   size_t outBytes = 0;
-  std::deque<std::string> inputBlobs;
+  std::deque<InputBlob> inputBlobs;
   size_t inputPending = 0;
   std::deque<std::pair<uint32_t, uint32_t>> seqBytes;  // seq → raw bytes
   uint64_t unackedBytes = 0;
@@ -334,26 +339,71 @@ unsigned __stdcall writerRun(void* raw) {
 
 // ---- console control events ------------------------------------------------
 
-// ETX (0x03) written to the ConPTY input stream is only *queued* as a console
-// input record — whether conhost converts it to a real CTRL_C_EVENT depends on
-// the hosted app's console input mode (ENABLE_PROCESSED_INPUT), which line
-// editors like PSReadLine mutate around prompt reads. A literal byte can sit
-// unread in the input queue while a foreground command keeps running
-// (observed: input-echo-and-ctrl-c — Start-Sleep kept sleeping, queued input
-// behind it never consumed, helper needed forced rescue). For a REAL Ctrl-C
-// we attach to the hosted console and generate the event ourselves — the same
-// event conhost would raise. The byte is still forwarded so apps that read
-// raw key events keep seeing it.
-void sendCtrlC(HANDLE hChild) {
+// ETX (0x03) written to the ConPTY input stream is only *queued* as console
+// input. That byte can sit unread behind earlier input while a foreground
+// command keeps running (observed: input-echo-and-ctrl-c — Start-Sleep kept
+// sleeping, queued input behind it never consumed, helper needed forced
+// rescue). For a REAL Ctrl-C in processed-input mode we attach to the hosted
+// console and generate the console control event ourselves — the same event
+// conhost would raise when cooked input processing converts the key. Every
+// ETX byte is still forwarded so applications that read raw input keep seeing
+// it. When the application has selected raw input (ENABLE_PROCESSED_INPUT
+// clear), the byte itself is the contract and no synthetic control event is
+// generated.
+//
+// AttachConsole/FreeConsole and the process-wide Ctrl-C disposition are
+// process-global state, while input dispatch and the input writer run on
+// separate threads. Serialize the whole attach/post/detach sequence so two
+// ETXs can never detach or reconfigure the console underneath one another.
+enum class CtrlCResult { kFailed, kPosted, kRawInput };
+
+SRWLOCK g_consoleCtrlLock = SRWLOCK_INIT;
+
+CtrlCResult sendCtrlC(HANDLE hChild) {
   const DWORD pid = hChild ? GetProcessId(hChild) : 0;
-  if (!pid) return;
+  if (!pid) return CtrlCResult::kFailed;
+
+  AcquireSRWLockExclusive(&g_consoleCtrlLock);
   FreeConsole();  // we normally have none; AttachConsole refuses a second
-  if (!AttachConsole(pid)) return;
+  if (!AttachConsole(pid)) {
+    trace("ctrlc-attach-failed err=%lu", GetLastError());
+    ReleaseSRWLockExclusive(&g_consoleCtrlLock);
+    return CtrlCResult::kFailed;
+  }
+
+  bool rawInput = false;
+  const HANDLE conIn = CreateFileW(
+      L"CONIN$", GENERIC_READ | GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (conIn != INVALID_HANDLE_VALUE) {
+    DWORD mode = 0;
+    if (GetConsoleMode(conIn, &mode))
+      rawInput = (mode & ENABLE_PROCESSED_INPUT) == 0;
+    CloseHandle(conIn);
+  }
+  if (rawInput) {
+    trace("ctrlc-raw-input-mode");
+    FreeConsole();
+    ReleaseSRWLockExclusive(&g_consoleCtrlLock);
+    return CtrlCResult::kRawInput;
+  }
+
   SetConsoleCtrlHandler(nullptr, TRUE);  // we join the console — don't die on
                                          // the event we're about to post
-  GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+  const BOOL posted = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+  if (!posted) {
+    trace("ctrlc-post-failed err=%lu", GetLastError());
+  } else {
+    trace("ctrlc-posted");
+    // Console control events are dispatched asynchronously. Detaching
+    // immediately can drop the event before conhost delivers it, so stay
+    // attached briefly while ignoring the event in this helper.
+    Sleep(25);
+  }
   FreeConsole();
   SetConsoleCtrlHandler(nullptr, FALSE);
+  ReleaseSRWLockExclusive(&g_consoleCtrlLock);
+  return posted == TRUE ? CtrlCResult::kPosted : CtrlCResult::kFailed;
 }
 
 // ---- input writer (inputBlobs → ConPTY input) ------------------------------
@@ -363,31 +413,31 @@ unsigned __stdcall inputRun(void* raw) {
   for (;;) {
     WaitForSingleObject(s->inputEv.get(), INFINITE);
     for (;;) {
-      std::string blob;
+      InputBlob blob;
       bool stopping = false;
       {
         AcquireSRWLockExclusive(&s->lock);
         if (!s->inputBlobs.empty()) {
           blob = std::move(s->inputBlobs.front());
           s->inputBlobs.pop_front();
-          s->inputPending -= blob.size();
+          s->inputPending -= blob.bytes.size();
         }
         stopping = s->stopInputF.load(std::memory_order_acquire);
         ReleaseSRWLockExclusive(&s->lock);
       }
-      if (blob.empty()) {
+      if (blob.bytes.empty()) {
         if (stopping) return 0;
         break;
       }
       DWORD off = 0;
       bool dead = false;
       DWORD werr = 0;
-      while (off < static_cast<DWORD>(blob.size())) {
+      while (off < static_cast<DWORD>(blob.bytes.size())) {
         DWORD w = 0;
         s->inputTick.store(GetTickCount64(), std::memory_order_relaxed);
         s->inputBusy.store(true, std::memory_order_release);
-        const BOOL ok = WriteFile(s->ptyInWr.get(), blob.data() + off,
-                                  static_cast<DWORD>(blob.size()) - off, &w,
+        const BOOL ok = WriteFile(s->ptyInWr.get(), blob.bytes.data() + off,
+                                  static_cast<DWORD>(blob.bytes.size()) - off, &w,
                                   nullptr);
         s->inputBusy.store(false, std::memory_order_release);
         if (!ok || w == 0) {
@@ -404,10 +454,12 @@ unsigned __stdcall inputRun(void* raw) {
         SetEvent(s->ioFatalEv.get());
         return 0;
       }
-      // The byte went through as literal input; ETX additionally needs the
-      // real console control event (see sendCtrlC) — one per blob, not per
-      // byte.
-      if (memchr(blob.data(), 0x03, blob.size()) != nullptr)
+      // The byte went through as literal input; in processed-input mode ETX
+      // additionally needs the real console control event (see sendCtrlC) —
+      // one per blob, not per byte. A lone interactive ETX already signaled
+      // by dispatchCtrl is marked so it is not signaled twice.
+      if (!blob.ctrlHandled &&
+          memchr(blob.bytes.data(), 0x03, blob.bytes.size()) != nullptr)
         sendCtrlC(s->hProcess.get());
     }
     {
@@ -612,12 +664,31 @@ void setProtocolBad(Sess& s, const char* code) {
 void dispatchCtrl(Sess& s, const Ctrl& c) {
   switch (c.kind) {
     case Ctrl::Kind::kInput: {
+      // A lone interactive ETX is both literal input and, in processed-input
+      // mode, a control request. Signal it as soon as the shell exists rather
+      // than waiting behind a potentially full/blocked input stream, but keep
+      // the byte itself in the bounded queue so raw-mode readers still receive
+      // it. Input received before spawn follows the same queue path and is
+      // handled after the write because there is no console process to signal
+      // yet.
+      bool ctrlHandled = false;
+      if (c.bytes.size() == 1 && c.bytes[0] == 0x03) {
+        HANDLE target = nullptr;
+        AcquireSRWLockShared(&s.lock);
+        target = s.hProcess.get();
+        ReleaseSRWLockShared(&s.lock);
+        if (target != nullptr)
+          ctrlHandled = sendCtrlC(target) != CtrlCResult::kFailed;
+      }
       bool overflow = false;
       {
         AcquireSRWLockExclusive(&s.lock);
         if (s.inputPending + c.bytes.size() <= kInputPendingMax) {
-          s.inputPending += c.bytes.size();
-          s.inputBlobs.emplace_back(c.bytes.begin(), c.bytes.end());
+          InputBlob blob;
+          blob.bytes.assign(c.bytes.begin(), c.bytes.end());
+          blob.ctrlHandled = ctrlHandled;
+          s.inputPending += blob.bytes.size();
+          s.inputBlobs.push_back(std::move(blob));
         } else {
           s.inputOverflow = true;
           overflow = true;
@@ -1069,6 +1140,12 @@ void runTerminalMode(std::string_view specJsonUtf8, bool traceEnabled) {
   // bInheritHandles FALSE: the pseudo console supplies the child's stdio;
   // no job/owner/pipe handle is inheritable. The child enters the Job via
   // the attribute list — assignment failure IS CreateProcessW failure.
+  // A host launched detached from Electron can carry an inherited
+  // ignore-Ctrl-C disposition; console children inherit that disposition
+  // and then correctly-generated CTRL_C_EVENTs are no-ops. node-pty
+  // clears it immediately before the ConPTY child create for the same
+  // reason. The helper itself re-ignores only while it posts an event.
+  SetConsoleCtrlHandler(nullptr, FALSE);
   trace("createprocess-begin");
   if (!CreateProcessW(shellW.c_str(), cmdW.data(), nullptr, nullptr, FALSE,
                       EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
@@ -1081,10 +1158,10 @@ void runTerminalMode(std::string_view specJsonUtf8, bool traceEnabled) {
     closeHpconNow();
     spawnFailExit("create-process", kTermSpawn);
   }
+  s.hProcess.reset(pi.hProcess);
   ReleaseSRWLockExclusive(&s.lock);
   trace("createprocess-end pid=%lu",
         static_cast<unsigned long>(pi.dwProcessId));
-  s.hProcess.reset(pi.hProcess);
   CloseHandle(pi.hThread);  // the shell's handle is tracked by the Job
 
   {

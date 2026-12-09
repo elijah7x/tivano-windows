@@ -14,15 +14,15 @@ import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const GIT = "/usr/bin/git";
+const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
 function git(cwd, args) {
   return execFileSync(GIT, args, {
     cwd,
     env: {
-      PATH: "/usr/bin:/bin",
+      ...(process.platform === "win32" ? process.env : { PATH: "/usr/bin:/bin" }),
       HOME: cwd,
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
     },
     encoding: "utf8",
   });
@@ -185,7 +185,7 @@ export async function runGeneralSettingsChecks({
     window.tivano.invoke("settings:set", { newThreadLocation: "standalone" }),
   );
   // A project thread is selected; the ordinary shortcut still lands standalone.
-  await page.keyboard.press("Meta+n");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+n" : "Control+n");
   const s3 = await waitSnap(
     page,
     (s) =>
