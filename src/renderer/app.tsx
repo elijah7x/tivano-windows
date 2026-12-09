@@ -16,7 +16,7 @@ import {
 } from "../shared/shortcuts";
 import { visibleThreads } from "../shared/threadOrder";
 import { LanguageContext, useT } from "./locale";
-import { translateError } from "./i18n";
+import { translate, translateError } from "./i18n";
 import { applyTheme } from "./theme";
 import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
@@ -320,8 +320,16 @@ export function App(): React.JSX.Element {
             })
             .then((r) => {
               const res = r as { kind?: string; reason?: string };
-              if (res.kind === "unavailable")
-                store.reportError(`worktree: ${res.reason ?? "unavailable"}`);
+              if (res.kind === "unavailable") {
+                const reason =
+                  res.reason === "provider-teardown-unconfirmed"
+                    ? translate(
+                        snap?.settings.language ?? "en",
+                        "The provider session could not be closed safely, so the worktree was left in place.",
+                      )
+                    : (res.reason ?? "unavailable");
+                store.reportError(`worktree: ${reason}`);
+              }
             })
             .catch((e) => store.reportError(String(e instanceof Error ? e.message : e)));
           return;

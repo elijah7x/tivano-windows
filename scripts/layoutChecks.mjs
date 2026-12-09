@@ -481,6 +481,8 @@ export async function runShelfChecks({ launch: launchApp, instances, snap, check
     persisted.settings.shelvedGroupName,
   );
   const renameClose = await boundedClose(app, proc, {});
+  s1.ledger.exited = renameClose.exited;
+  s1.ledger.outcome = renameClose.outcome;
   verify(
     "SH-07 shelf rename instance closes for reopen",
     renameClose.outcome === "resolved" && renameClose.exited,
@@ -516,7 +518,9 @@ export async function runShelfChecks({ launch: launchApp, instances, snap, check
   const back = await page2.locator(".shelf-toggle .title").textContent();
   verify("SH-09 empty rename restores the default label", back?.includes("Shelved projects"), { back });
 
-  await boundedClose(s2.app, s2.proc, {});
+  const shelfFinalClose = await boundedClose(s2.app, s2.proc, {});
+  s2.ledger.exited = shelfFinalClose.exited;
+  s2.ledger.outcome = shelfFinalClose.outcome;
 }
 
 // ---- session 31: v2.2.34 quick chat — panel, send, expand, hide -------
@@ -627,5 +631,7 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   await page.evaluate(() => window.tivano.invoke("quick:hide", {}));
   verify("QC-05 disable + hide leaves the app intact", true);
 
-  await boundedClose(app, proc, {});
+  const quickClose = await boundedClose(app, proc, {});
+  s.ledger.exited = quickClose.exited;
+  s.ledger.outcome = quickClose.outcome;
 }

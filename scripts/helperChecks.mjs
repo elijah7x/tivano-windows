@@ -165,7 +165,9 @@ export async function runHelperChecks({
   await waitSnap(page, (s) => helperOf(s, tid)?.turn?.status === "done");
 
   // HB-09: the binding + closed placement survive a restart.
-  await boundedClose(app, proc);
+  const hb09Close = await boundedClose(app, proc);
+  s1.ledger.exited = hb09Close.exited;
+  s1.ledger.outcome = hb09Close.outcome;
   const s2 = await launch({}, "helper-restart");
   instances.push(s2);
   const page2 = await s2.app.firstWindow();
@@ -333,7 +335,9 @@ export async function runHelperChecks({
 
   // HB-14: the dragged size survives a restart.
   const savedSize = st6.settings.helperPanelSize;
-  await boundedClose(s2.app, s2.proc);
+  const hb14Close = await boundedClose(s2.app, s2.proc);
+  s2.ledger.exited = hb14Close.exited;
+  s2.ledger.outcome = hb14Close.outcome;
   const s3 = await launch({}, "helper-float-restart");
   instances.push(s3);
   const page3 = await s3.app.firstWindow();
@@ -345,5 +349,7 @@ export async function runHelperChecks({
       st7.settings.helperPanelSize?.height === savedSize.height,
     st7.settings.helperPanelSize,
   );
-  await boundedClose(s3.app, s3.proc);
+  const helperFinalClose = await boundedClose(s3.app, s3.proc);
+  s3.ledger.exited = helperFinalClose.exited;
+  s3.ledger.outcome = helperFinalClose.outcome;
 }

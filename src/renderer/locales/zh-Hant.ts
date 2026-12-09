@@ -710,6 +710,8 @@ export const zhHant: Record<string, string> = {
   "New branch name": "新分支名稱",
   "optional — defaults to wt-<thread>": "選填 — 預設為 wt-<對話>",
   "Worktree unavailable": "無法使用 worktree",
+  "The provider session could not be closed safely, so the worktree was left in place.":
+    "無法安全關閉提供者工作階段，因此已保留該 worktree。",
   "Removing worktree…": "正在移除 worktree…",
   "Remove worktree": "移除 worktree",
   "Creating worktree…": "正在建立 worktree…",

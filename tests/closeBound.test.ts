@@ -7,7 +7,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — plain .mjs module without types
-import { awaitExit, boundedClose, killOwnedProcessTree } from "../scripts/closeBound.mjs";
+import { awaitExit, boundedClose, collectOwnedProcessTreeRows, killOwnedProcessTree, registerCloseLedger } from "../scripts/closeBound.mjs";
 
 /** Minimal ChildProcess-shaped fake owned by the test. */
 function fakeProc() {
@@ -160,5 +160,96 @@ describe("boundedClose", () => {
 
   it("awaitExit on a null handle is false — a lost handle is uncertainty", async () => {
     expect(await awaitExit(null as never, 10)).toBe(false);
+  });
+});
+
+describe("collectOwnedProcessTreeRows", () => {
+  it("never traverses children of a newer process that reused the exited root PID", () => {
+    const result = collectOwnedProcessTreeRows(
+      [
+        { pid: 100, parentPid: 1, createdMs: 3000 },
+        { pid: 200, parentPid: 100, createdMs: 3100 },
+        { pid: 300, parentPid: 200, createdMs: 3200 },
+      ],
+      { pid: 100, processCreatedMs: 1000, processExitedMs: 2000 },
+    );
+    expect(result.rows).toEqual([]);
+    expect(result.uncertain).toBe(false);
+  });
+
+  it("keeps direct children created before root exit and follows their live descendants", () => {
+    const rows = [
+      { pid: 200, parentPid: 100, createdMs: 1500 },
+      { pid: 300, parentPid: 200, createdMs: 2100 },
+    ];
+    const result = collectOwnedProcessTreeRows(rows, {
+      pid: 100,
+      processCreatedMs: 1000,
+      processExitedMs: 2000,
+    });
+    expect(result.rows.map((row: { pid: number }) => row.pid)).toEqual([200, 300]);
+    expect(result.uncertain).toBe(false);
+  });
+
+  it("uses a live exact root identity as the safe traversal boundary", () => {
+    const rows = [
+      { pid: 100, parentPid: 1, createdMs: 1000 },
+      { pid: 200, parentPid: 100, createdMs: 1100 },
+    ];
+    const result = collectOwnedProcessTreeRows(rows, {
+      pid: 100,
+      processCreatedMs: 1000,
+      processExitedMs: null,
+    });
+    expect(result.rows.map((row: { pid: number }) => row.pid)).toEqual([100, 200]);
+    expect(result.uncertain).toBe(false);
+  });
+
+  it("fails closed when the root creation identity is unknown", () => {
+    const result = collectOwnedProcessTreeRows([], { pid: 100, processExitedMs: 2000 });
+    expect(result.rows).toEqual([]);
+    expect(result.uncertain).toBe(true);
+    expect(result.reasons).toContain("unknown-root-creation-time");
+  });
+
+  it("fails closed when a possible child has no creation time", () => {
+    const result = collectOwnedProcessTreeRows(
+      [{ pid: 200, parentPid: 100, createdMs: null }],
+      { pid: 100, processCreatedMs: 1000, processExitedMs: 2000 },
+    );
+    expect(result.rows).toEqual([]);
+    expect(result.uncertain).toBe(true);
+    expect(result.reasons.join(",")).toContain("unknown-child-creation-time:200");
+  });
+
+  it("fails closed when the root exit time is unknown for a post-launch child edge", () => {
+    const result = collectOwnedProcessTreeRows(
+      [{ pid: 200, parentPid: 100, createdMs: 1500 }],
+      { pid: 100, processCreatedMs: 1000, processExitedMs: null },
+    );
+    expect(result.rows).toEqual([]);
+    expect(result.uncertain).toBe(true);
+    expect(result.reasons).toContain("root-exit-time-unknown");
+  });
+});
+
+describe("close ledger registration", () => {
+  it("records a timeout even when the caller discards the boundedClose result", async () => {
+    const proc = fakeProc();
+    proc.kill = (sig = "SIGTERM") => {
+      proc.killed.push(sig);
+      proc.signalCode = "SIGKILL";
+      proc.emit("exit");
+      return true;
+    };
+    const ledger: { exited: boolean; outcome: string } = { exited: false, outcome: "pending" };
+    registerCloseLedger(proc, ledger);
+    await boundedClose(fakeApp(() => new Promise<void>(() => {})), proc, {
+      closeMs: 30,
+      exitMs: 30,
+      killWaitMs: 200,
+    });
+    expect(ledger.outcome).toBe("timeout");
+    expect(ledger.exited).toBe(true);
   });
 });

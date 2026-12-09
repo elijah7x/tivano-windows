@@ -710,6 +710,8 @@ export const ja: Record<string, string> = {
   "New branch name": "新しいブランチ名",
   "optional — defaults to wt-<thread>": "任意 — デフォルトは wt-<スレッド>",
   "Worktree unavailable": "worktree を使用できません",
+  "The provider session could not be closed safely, so the worktree was left in place.":
+    "プロバイダーセッションを安全に終了できなかったため、worktree はそのまま残されました。",
   "Removing worktree…": "worktree を削除中…",
   "Remove worktree": "worktree を削除",
   "Creating worktree…": "worktree を作成中…",

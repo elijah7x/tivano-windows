@@ -28,7 +28,14 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
-import { awaitExit, boundedClose, killOwnedProcessTree } from "./closeBound.mjs";
+import {
+  awaitExit,
+  boundedClose,
+  collectOwnedProcessTreeRows,
+  killOwnedProcessTree,
+  registerCloseLedger,
+  windowsSystemTool,
+} from "./closeBound.mjs";
 import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
 import { runGitPanelChecks } from "./gitPanelChecks.mjs";
 import { runCheckpointChecks } from "./checkpointPreviewChecks.mjs";
@@ -298,12 +305,15 @@ function killExactProcessTreeRow(row) {
   if (!live) {
     return { pid: row.pid, attempted: false, killed: true, reason: "already-exited" };
   }
-  if (row.createdMs && live.createdMs !== row.createdMs) {
+  if (!row.createdMs || !live.createdMs) {
+    return { pid: row.pid, attempted: false, killed: false, reason: "creation-time-unknown" };
+  }
+  if (live.createdMs !== row.createdMs) {
     return { pid: row.pid, attempted: false, killed: false, reason: "pid-reused" };
   }
   try {
     const result = spawnSync(
-      "taskkill.exe",
+      windowsSystemTool("taskkill.exe"),
       ["/PID", String(row.pid), "/T", "/F"],
       { stdio: "ignore", timeout: 10000, windowsHide: true },
     );
@@ -353,48 +363,6 @@ async function captureLaunchProcess(entry) {
   });
 }
 
-function collectOwnedProcessTree(rows, entry) {
-  if (!entry.pid) return [];
-  const normalized = rows.map((row) => (row?.CreationDate ? normalizeProcessRow(row) : row));
-  const byParent = new Map();
-  for (const row of normalized) {
-    if (!row?.parentPid) continue;
-    if (!byParent.has(row.parentPid)) byParent.set(row.parentPid, []);
-    byParent.get(row.parentPid).push(row);
-  }
-  const owned = [];
-  const queue = [entry.pid];
-  const seen = new Set();
-  const descendantCanBelong = (row) =>
-    !entry.processCreatedMs || !row.createdMs || row.createdMs >= entry.processCreatedMs;
-  while (queue.length) {
-    const pid = queue.shift();
-    if (seen.has(pid)) continue;
-    seen.add(pid);
-    for (const row of normalized.filter((item) => item.pid === pid)) {
-      if (
-        pid !== entry.pid
-          ? descendantCanBelong(row)
-          : !entry.processCreatedMs ||
-            !row.createdMs ||
-            row.createdMs === entry.processCreatedMs
-      ) {
-        owned.push(row);
-      }
-    }
-    for (const child of byParent.get(pid) ?? []) {
-      // Windows PIDs are reused. A long-lived unrelated process whose dead
-      // parent PID is later reused by one of this run's Electron processes is
-      // not owned by this run; its creation time necessarily predates the
-      // owned root process. Never traverse or kill through that false edge.
-      if (child.pid && !seen.has(child.pid) && descendantCanBelong(child)) queue.push(child.pid);
-    }
-  }
-  const unique = new Map();
-  for (const row of owned) unique.set(`${row.pid}:${row.createdMs ?? "unknown"}`, row);
-  return [...unique.values()].sort((a, b) => (a.pid ?? 0) - (b.pid ?? 0));
-}
-
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -433,9 +401,17 @@ async function launch(envOverrides = {}, label = "instance") {
     exited: false,
     outcome: "pending",
     processCreatedMs: null,
+    processExitedMs: null,
     treeExited: null,
     processInstances: [],
   };
+  registerCloseLedger(proc, entry);
+  if (proc) {
+    if (proc.exitCode !== null || proc.signalCode !== null) entry.processExitedMs = Date.now();
+    proc.once?.("exit", () => {
+      if (!Number.isFinite(entry.processExitedMs)) entry.processExitedMs = Date.now();
+    });
+  }
   await captureLaunchProcess(entry);
   instanceLedger.push(entry);
   const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
@@ -465,9 +441,17 @@ async function launchFresh(envOverrides = {}, label = "instance", seededDataRoot
     exited: false,
     outcome: "pending",
     processCreatedMs: null,
+    processExitedMs: null,
     treeExited: null,
     processInstances: [],
   };
+  registerCloseLedger(proc, entry);
+  if (proc) {
+    if (proc.exitCode !== null || proc.signalCode !== null) entry.processExitedMs = Date.now();
+    proc.once?.("exit", () => {
+      if (!Number.isFinite(entry.processExitedMs)) entry.processExitedMs = Date.now();
+    });
+  }
   await captureLaunchProcess(entry);
   instanceLedger.push(entry);
   const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
@@ -2634,6 +2618,7 @@ for (const { app, proc, ledger } of instances) {
   }
   if (proc.exitCode !== null || proc.signalCode !== null) {
     ledger.exited = true;
+    if (!Number.isFinite(ledger.processExitedMs)) ledger.processExitedMs = Date.now();
     if (ledger.outcome === "pending") {
       ledger.outcome = `observed-exit:code=${proc.exitCode}:signal=${proc.signalCode}`;
     }
@@ -2647,6 +2632,13 @@ for (const { app, proc, ledger } of instances) {
 
 for (const { ledger } of instances) {
   if (!ledger.exited) allExited = false;
+  if (
+    typeof ledger.outcome === "string" &&
+    (ledger.outcome.includes("timeout") || ledger.outcome.includes("rejected:"))
+  ) {
+    allExited = false;
+    if (!ledger.outcome.includes("+close-failed")) ledger.outcome = `${ledger.outcome}+close-failed`;
+  }
 }
 
 // Exit observation proves the direct ChildProcess handle is gone; it does not
@@ -2663,22 +2655,25 @@ if (process.platform === "win32") {
     finalTrees = new Map(
       instanceLedger.map((entry) => [
         entry,
-        finalQuery.ok ? collectOwnedProcessTree(finalQuery.processes, entry) : [],
+        finalQuery.ok
+          ? collectOwnedProcessTreeRows(finalQuery.processes, entry)
+          : { rows: [], uncertain: true, reasons: ["inventory-query-failed"] },
       ]),
     );
-    const survivors = [...finalTrees.values()].reduce((count, rows) => count + rows.length, 0);
+    const survivors = [...finalTrees.values()].reduce((count, tree) => count + tree.rows.length, 0);
     if (!finalQuery.ok || survivors === 0 || Date.now() >= deadline) break;
     // A direct handle can exit while a renderer, utility child or terminal
     // subprocess remains. Re-validate every row by PID + creation time, then
     // taskkill only that exact owned row's tree before the final re-inventory.
-    for (const [entry, rows] of finalTrees) {
+    for (const [entry, tree] of finalTrees) {
       const attempts = treeKillAttempts.get(entry) ?? [];
-      for (const row of rows) attempts.push(killExactProcessTreeRow(row));
+      for (const row of tree.rows) attempts.push(killExactProcessTreeRow(row));
       treeKillAttempts.set(entry, attempts);
     }
     await sleep(250);
   }
-  for (const [entry, rows] of finalTrees) {
+  for (const [entry, tree] of finalTrees) {
+    const rows = tree.rows;
     const attempts = treeKillAttempts.get(entry) ?? [];
     entry.processInstances ??= [];
     entry.processInstances.push({
@@ -2688,18 +2683,20 @@ if (process.platform === "win32") {
       error: finalQuery?.error ?? null,
       processCount: rows.length,
       processes: rows,
+      treeProof: { uncertain: tree.uncertain, reasons: tree.reasons },
       treeKillAttempts: attempts,
     });
-    entry.treeExited = Boolean(finalQuery?.ok && rows.length === 0 && entry.processCreatedMs);
+    entry.treeExited = Boolean(
+      finalQuery?.ok && rows.length === 0 && entry.processCreatedMs && !tree.uncertain,
+    );
     if (!entry.processCreatedMs) {
       allExited = false;
       entry.outcome = `${entry.outcome}+launch-identity-unknown`;
     }
-    if (!finalQuery?.ok || rows.length > 0) {
+    if (!finalQuery?.ok || rows.length > 0 || tree.uncertain) {
       allExited = false;
-      entry.outcome = `${entry.outcome}+owned-process-tree-${
-        finalQuery?.ok ? "survived" : "unknown"
-      }`;
+      const treeState = !finalQuery?.ok ? "unknown" : tree.uncertain ? "unproven" : "survived";
+      entry.outcome = `${entry.outcome}+owned-process-tree-${treeState}`;
     } else if (attempts.some((attempt) => attempt.attempted)) {
       entry.outcome = `${entry.outcome}+owned-process-tree-killed`;
     }

@@ -12,6 +12,24 @@
 
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { join } from "node:path";
+
+const closeLedgers = new WeakMap();
+
+export function registerCloseLedger(proc, ledger) {
+  if (proc && ledger && typeof ledger === "object") closeLedgers.set(proc, ledger);
+}
+
+function recordCloseLedger(proc, result) {
+  const ledger = proc ? closeLedgers.get(proc) : null;
+  if (!ledger) return;
+  ledger.exited = result.exited;
+  ledger.outcome = result.outcome;
+}
+
+export function windowsSystemTool(file) {
+  return join(process.env.SystemRoot ?? "C:\\Windows", "System32", file);
+}
 
 /**
  * True only when the process really exited: exitCode/signalCode already
@@ -31,7 +49,7 @@ function taskkillTree(proc) {
   if (proc?.pid == null) return false;
   try {
     const r = spawnSync(
-      "taskkill.exe",
+      windowsSystemTool("taskkill.exe"),
       ["/PID", String(proc.pid), "/T", "/F"],
       { stdio: "ignore", timeout: 10000, windowsHide: true },
     );
@@ -80,6 +98,78 @@ export async function killOwnedProcessTree(
   return { exited, killed };
 }
 
+export function collectOwnedProcessTreeRows(rows, entry) {
+  const reasons = new Set();
+  const note = (reason) => reasons.add(reason);
+  if (!entry?.pid) return { rows: [], uncertain: true, reasons: ["missing-root-pid"] };
+  if (!Number.isFinite(entry.processCreatedMs)) {
+    return { rows: [], uncertain: true, reasons: ["unknown-root-creation-time"] };
+  }
+  const rootCreatedMs = entry.processCreatedMs;
+  const rootExitedMs = Number.isFinite(entry.processExitedMs) ? entry.processExitedMs : null;
+  const normalized = (rows ?? []).filter((row) => Number.isInteger(row?.pid));
+  const byParent = new Map();
+  for (const row of normalized) {
+    if (!row?.parentPid) continue;
+    if (!byParent.has(row.parentPid)) byParent.set(row.parentPid, []);
+    byParent.get(row.parentPid).push(row);
+  }
+
+  const exactRoot = normalized.find(
+    (row) => row.pid === entry.pid && row.createdMs === rootCreatedMs,
+  ) ?? null;
+  const rootLive = Boolean(exactRoot);
+  const owned = [];
+  const ownedKeys = new Set();
+  const queue = [];
+  const addOwned = (row) => {
+    const key = row.pid + ":" + (row.createdMs ?? "unknown");
+    if (ownedKeys.has(key)) return false;
+    ownedKeys.add(key);
+    owned.push(row);
+    queue.push(row);
+    return true;
+  };
+  if (exactRoot) addOwned(exactRoot);
+
+  for (const child of byParent.get(entry.pid) ?? []) {
+    if (!Number.isFinite(child.createdMs)) {
+      note("unknown-child-creation-time:" + child.pid);
+      continue;
+    }
+    if (child.createdMs < rootCreatedMs) continue;
+    if (rootLive) {
+      addOwned(child);
+      continue;
+    }
+    if (rootExitedMs === null) {
+      note("root-exit-time-unknown");
+      continue;
+    }
+    if (child.createdMs <= rootExitedMs) addOwned(child);
+  }
+
+  while (queue.length) {
+    const parent = queue.shift();
+    for (const child of byParent.get(parent.pid) ?? []) {
+      const key = child.pid + ":" + (child.createdMs ?? "unknown");
+      if (ownedKeys.has(key)) continue;
+      if (!Number.isFinite(child.createdMs)) {
+        note("unknown-child-creation-time:" + child.pid);
+        continue;
+      }
+      if (child.createdMs < parent.createdMs) continue;
+      addOwned(child);
+    }
+  }
+
+  return {
+    rows: owned.sort((a, b) => (a.pid ?? 0) - (b.pid ?? 0)),
+    uncertain: reasons.size > 0,
+    reasons: [...reasons],
+  };
+}
+
 /**
  * Time-boxed close of one owned instance.
  *   app:  playwright ElectronApplication (close() → Promise)
@@ -114,11 +204,13 @@ export async function boundedClose(
     killed = r.killed;
     exited = r.exited;
   }
-  return {
+  const result = {
     outcome,
     exited,
     killed,
     exitCode: proc?.exitCode ?? null,
     signalCode: proc?.signalCode ?? null,
   };
+  recordCloseLedger(proc, result);
+  return result;
 }

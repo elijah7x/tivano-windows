@@ -831,6 +831,8 @@ const zhHans: Record<string, string> = {
   "New branch name": "新分支名",
   "optional — defaults to wt-<thread>": "可选 —— 默认为 wt-<线程>",
   "Worktree unavailable": "Worktree 不可用",
+  "The provider session could not be closed safely, so the worktree was left in place.":
+    "无法安全关闭服务商会话，因此已保留该 worktree。",
   "Removing worktree…": "正在移除 worktree…",
   "Remove worktree": "移除 worktree",
   "Creating worktree…": "正在创建 worktree…",

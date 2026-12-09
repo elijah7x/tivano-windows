@@ -27,8 +27,13 @@ export function WorktreeDialog(props: {
     callApi(channel, payload)
       .then((r) => {
         const res = r as WorktreeResult;
-        if (res.kind === "unavailable") setError(res.reason);
-        else props.onClose();
+        if (res.kind === "unavailable") {
+          setError(
+            res.reason === "provider-teardown-unconfirmed"
+              ? t("The provider session could not be closed safely, so the worktree was left in place.")
+              : res.reason,
+          );
+        } else props.onClose();
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false));

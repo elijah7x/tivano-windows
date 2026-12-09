@@ -280,6 +280,12 @@ export async function runP253ChromeChecks({
   );
 
   // P253-E2E-03 (empty state): Ctrl+D and Command Palette "Toggle changes".
+  // Forwarding replaces the selected chat asynchronously. Wait until that
+  // exact thread is rendered as selected and one paint has flushed React's
+  // effects; otherwise Ctrl+D can be consumed before the new topbar changes
+  // component has observed the current toggle sequence.
+  await page.locator(`[data-thread-id="${forwardedSelected.id}"].selected`).waitFor({ timeout: 8000 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
   await page.keyboard.press(`${mod}+d`);
   await page.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
   const emptyTitle = await page.locator(".thread-changes-pop .tc-empty-title").innerText();

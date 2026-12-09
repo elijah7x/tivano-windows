@@ -611,7 +611,9 @@ export async function runOffHelperInteractionChecks({
     { leadAuto },
   );
   await page.screenshot({ path: join(outDir, "hydra-pill-reopened.png") });
-  await closeInstance(s.app, s.proc);
+  const offHelperClose = await closeInstance(s.app, s.proc);
+  s.ledger.exited = offHelperClose.exited;
+  s.ledger.outcome = offHelperClose.outcome;
 }
 
 /** Standalone runner used by `npm run test:e2e -- --only=offhelper`. */

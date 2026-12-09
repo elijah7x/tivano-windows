@@ -710,6 +710,8 @@ export const ko: Record<string, string> = {
   "New branch name": "새 브랜치 이름",
   "optional — defaults to wt-<thread>": "선택 사항 — 기본값 wt-<스레드>",
   "Worktree unavailable": "worktree를 사용할 수 없음",
+  "The provider session could not be closed safely, so the worktree was left in place.":
+    "공급자 세션을 안전하게 종료할 수 없어 worktree가 그대로 남겨졌습니다.",
   "Removing worktree…": "worktree 제거 중…",
   "Remove worktree": "worktree 제거",
   "Creating worktree…": "worktree 생성 중…",

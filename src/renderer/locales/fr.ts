@@ -710,6 +710,8 @@ export const fr: Record<string, string> = {
   "New branch name": "Nom de la nouvelle branche",
   "optional — defaults to wt-<thread>": "facultatif — wt-<conversation> par défaut",
   "Worktree unavailable": "Worktree indisponible",
+  "The provider session could not be closed safely, so the worktree was left in place.":
+    "La session du fournisseur n’a pas pu être fermée en toute sécurité ; le worktree a donc été conservé.",
   "Removing worktree…": "Suppression du worktree…",
   "Remove worktree": "Supprimer le worktree",
   "Creating worktree…": "Création du worktree…",
