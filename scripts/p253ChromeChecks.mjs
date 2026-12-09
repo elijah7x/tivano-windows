@@ -80,6 +80,21 @@ export async function runP253ChromeChecks({
     throw new Error("Timed out waiting for the expected application state");
   };
   const mod = process.platform === "darwin" ? "Meta" : "Control";
+  const waitForWideChrome = async (targetPage) => {
+    await targetPage.waitForFunction(
+      () => {
+        const chat = document.querySelector(".chat");
+        return Boolean(
+          chat &&
+            chat.clientWidth > 760 &&
+            !chat.classList.contains("chrome-narrow") &&
+            !/(?:^| )chrome-fit-[234](?: |$)/.test(chat.className),
+        );
+      },
+      undefined,
+      { timeout: 8000 },
+    );
+  };
 
   // Give the first chrome session a real user-selected project directory so
   // the overflow menu's Open in actions are enabled and exercise the live IPC
@@ -288,19 +303,7 @@ export async function runP253ChromeChecks({
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
   await page.keyboard.press(`${mod}+b`);
   await page.waitForSelector(".sidebar", { state: "detached", timeout: 8000 });
-  await page.waitForFunction(
-    () => {
-      const chat = document.querySelector(".chat");
-      return Boolean(
-        chat &&
-          chat.clientWidth > 760 &&
-          !chat.classList.contains("chrome-narrow") &&
-          !/(?:^| )chrome-fit-[234](?: |$)/.test(chat.className),
-      );
-    },
-    undefined,
-    { timeout: 8000 },
-  );
+  await waitForWideChrome(page);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
   await page.keyboard.press(`${mod}+d`);
   await page.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
@@ -696,6 +699,9 @@ export async function runP253ChromeChecks({
     const page2 = await s2.app.firstWindow();
     await page2.waitForSelector(".sidebar-head", { timeout: 15000 });
     await page2.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
+    await page2.keyboard.press(`${mod}+b`);
+    await page2.waitForSelector(".sidebar", { state: "detached", timeout: 8000 });
+    await waitForWideChrome(page2);
 
     const created = await page2.evaluate(
       (pid) => window.tivano.invoke("threads:create", { projectId: pid }),
