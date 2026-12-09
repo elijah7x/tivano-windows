@@ -286,6 +286,22 @@ export async function runP253ChromeChecks({
   // component has observed the current toggle sequence.
   await page.locator(`[data-thread-id="${forwardedSelected.id}"].selected`).waitFor({ timeout: 8000 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
+  await page.keyboard.press(`${mod}+b`);
+  await page.waitForSelector(".sidebar", { state: "detached", timeout: 8000 });
+  await page.waitForFunction(
+    () => {
+      const chat = document.querySelector(".chat");
+      return Boolean(
+        chat &&
+          chat.clientWidth > 760 &&
+          !chat.classList.contains("chrome-narrow") &&
+          !/(?:^| )chrome-fit-[234](?: |$)/.test(chat.className),
+      );
+    },
+    undefined,
+    { timeout: 8000 },
+  );
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
   await page.keyboard.press(`${mod}+d`);
   await page.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
   const emptyTitle = await page.locator(".thread-changes-pop .tc-empty-title").innerText();

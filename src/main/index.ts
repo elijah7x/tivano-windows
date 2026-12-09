@@ -485,6 +485,7 @@ const coordinator = new CloseCoordinator({
   },
   finishQuit: () => {
     // Resume the originally requested close/quit — exactly once.
+    if (quickWin && !quickWin.isDestroyed()) quickWin.close();
     if (win && !win.isDestroyed()) win.close();
     else app.quit();
   },
