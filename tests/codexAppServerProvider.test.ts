@@ -27,36 +27,13 @@ const FIXTURE = fileURLToPath(new URL("./fixtures/codex-app-server.mjs", import.
 const NODE = process.execPath;
 
 const roots: string[] = [];
-const fixtureProviders: CodexAppServerProvider[] = [];
 function tmpWorkspace(): string {
   const d = mkdtempSync(join(tmpdir(), "tivano-codex-ws-"));
   roots.push(d);
   return d;
 }
-function tmpCodexHome(): string {
-  const d = mkdtempSync(join(tmpdir(), "tivano-codex-home-"));
-  roots.push(d);
-  return realpathSync(d);
-}
-afterEach(async () => {
-  while (fixtureProviders.length) await fixtureProviders.pop()!.dispose();
-  while (roots.length) {
-    const root = roots.pop()!;
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      try {
-        rmSync(root, { recursive: true, force: true });
-        lastErr = undefined;
-        break;
-      } catch (err) {
-        lastErr = err;
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== "EPERM" && code !== "EBUSY" && code !== "ENOTEMPTY") throw err;
-        await new Promise((resolve) => setTimeout(resolve, 120));
-      }
-    }
-    if (lastErr !== undefined) throw lastErr;
-  }
+afterEach(() => {
+  while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
 function cfg(partial: Partial<CodexRuntimeConfig> = {}): CodexRuntimeConfig {
@@ -139,11 +116,6 @@ async function waitFor(cond: () => boolean, ms = 10_000): Promise<void> {
   }
 }
 
-function fixtureCfg(): CodexRuntimeConfig {
-  const home = tmpCodexHome();
-  return cfg({ codexHome: home, codexHomeId: home, env: { CODEX_HOME: home } });
-}
-
 function provider(partial: Partial<CodexProviderOptions> = {}, config = cfg()) {
   const bindings = new Map<string, ProviderThreadBinding>();
   const bound: ProviderThreadBinding[] = [];
@@ -157,12 +129,6 @@ function provider(partial: Partial<CodexProviderOptions> = {}, config = cfg()) {
     ...partial,
   });
   return { p, bindings, bound };
-}
-
-function fixtureProvider() {
-  const created = provider({}, fixtureCfg());
-  fixtureProviders.push(created.p);
-  return created;
 }
 
 // ---- scripted wire seam ----------------------------------------------------
@@ -335,7 +301,7 @@ describe("configuration gates", () => {
 
 describe("fixture end-to-end (real child)", () => {
   it("streams deltas and completes; binding persisted before turn/start", async () => {
-    const { p, bindings, bound } = fixtureProvider();
+    const { p, bindings, bound } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("hello there"), cb);
     await waitFor(() => c.done);
@@ -349,7 +315,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("second turn on the same thread reuses the session and resumes via binding", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const c1 = cbCollect();
     const firstCtx = ctx("first");
     p.start(firstCtx, c1.cb);
@@ -365,7 +331,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 20000);
 
   it("approval accept → decision:accept on the wire, then completion", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("please approval"), cb);
     await waitFor(() => c.approvals.length === 1);
@@ -386,7 +352,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("deny → decision:cancel written then interrupt → engine sees no revival", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("approval"), cb);
     await waitFor(() => c.approvals.length === 1);
@@ -397,7 +363,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("permissions request → {permissions, scope:'turn'} answer", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("need perm"), cb);
     await waitFor(() => c.approvals.length === 1);
@@ -408,7 +374,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("server-side resolution expires the card (never a user answer)", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("approval elsewhere"), cb);
     await waitFor(() => c.approvals.length === 1);
@@ -418,7 +384,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("tool activity + output arrives as status, not assistant text", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("run tool"), cb);
     await waitFor(() => c.done);
@@ -428,7 +394,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("turn/completed failed → onError with the notification message", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("fail now"), cb);
     await waitFor(() => c.errors.length === 1);
@@ -437,7 +403,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("malformed question payload gets an explicit refusal + a notice", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("qbad please"), cb);
     await waitFor(() => c.done || c.errors.length > 0);
@@ -449,7 +415,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("question → onQuestion card → answers echo back on the wire", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("question please"), cb);
     await waitFor(() => c.questions.length === 1);
@@ -465,7 +431,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("question skip sends an empty answers map", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("question please"), cb);
     await waitFor(() => c.questions.length === 1);
@@ -476,7 +442,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("sleep + cancel → turn/interrupt → interrupted terminal", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     const handle = p.start(ctx("sleep"), cb);
     await waitFor(() => c.chunks.length > 0 || p.sessionCount() === 1, 3000).catch(() => {});
@@ -490,7 +456,7 @@ describe("fixture end-to-end (real child)", () => {
   }, 15000);
 
   it("mid-turn process death → CODEX_CONNECTION_CLOSED with stderr tail", async () => {
-    const { p } = fixtureProvider();
+    const { p } = provider();
     const { cb, c } = cbCollect();
     p.start(ctx("die"), cb);
     await waitFor(() => c.errors.length === 1);
