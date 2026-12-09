@@ -485,9 +485,9 @@ async function waitForWindowState(app, predicate, timeoutMs = 4500) {
   throw new Error(`timed out waiting for window state; last=${JSON.stringify(last)}`);
 }
 
-async function capture(app, page, name, rel = null, allowObscured = false) {
+async function capture(app, page, name, rel = null, allowObscured = false, allowAlerts = false) {
   const alerts = (await page.locator("[role=alert]:visible").allInnerTexts()).map((s) => s.trim()).filter(Boolean);
-  if (alerts.length) throw new Error(`error banner on screen: ${alerts.join(" | ").slice(0, 160)}`);
+  if (alerts.length && !allowAlerts) throw new Error(`error banner on screen: ${alerts.join(" | ").slice(0, 160)}`);
   const r = await app.evaluate(async ({ BrowserWindow, desktopCapturer, screen }, arg) => {
     const wait = (ms) => new Promise((res) => setTimeout(res, ms));
     const w = BrowserWindow.getAllWindows().find((x) => x.isVisible());
@@ -810,6 +810,80 @@ async function exerciseCtrlDChangesPopover(inst, label, width, caption) {
   }
 }
 
+async function exerciseAppErrorCaptionClearance(inst, label, captureEvidence) {
+  // Select a standalone synthetic thread, then send the real Ctrl+Shift+N
+  // chord. The app's own newWorktreeThread path tries to bind a worktree for
+  // a thread with no project, fails honestly, and raises the real banner —
+  // not a DOM fixture.
+  const standalone = await invokeApi(inst, "threads:create", {
+    projectId: null,
+    applyWorkspaceDefault: false,
+  });
+  await invokeApi(inst, "threads:select", { id: standalone.id });
+  await primeFocus(inst);
+  input("keys", { Keys: "17+16+78" }); // Ctrl+Shift+N, frozen newWorktreeThread
+  await inst.page.waitForSelector(".app-error", { timeout: 10_000 });
+  const rows = [];
+  let clickPoint = null;
+  for (const width of [860, 1000, 1280]) {
+    await setWindowBounds(inst.app, width, 700);
+    await sleep(450);
+    const g = await geometry(inst.app, inst.page);
+    const state = await inst.page.evaluate((cap) => {
+      const banner = document.querySelector(".app-error");
+      const button = banner?.querySelector("button");
+      if (!banner || !button) return { missing: true };
+      const crosses = (r) =>
+        r.width > 0 &&
+        r.height > 0 &&
+        r.bottom > 0 &&
+        r.top < cap.height &&
+        r.right > cap.x + 0.5 &&
+        r.left < cap.x + cap.width - 0.5;
+      const b = banner.getBoundingClientRect();
+      const d = button.getBoundingClientRect();
+      return {
+        missing: false,
+        banner: { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height },
+        dismiss: { left: d.left, right: d.right, top: d.top, bottom: d.bottom, width: d.width, height: d.height },
+        bannerCrosses: crosses(b),
+        dismissCrosses: crosses(d),
+        dismissCenter: { x: d.left + d.width / 2, y: d.top + d.height / 2 },
+      };
+    }, g.caption);
+    assert(!state.missing, `${label} ${width}px: app error banner missing`);
+    assert(!state.bannerCrosses, `${label} ${width}px: banner intersects caption ${JSON.stringify(g.caption)} at ${JSON.stringify(state.banner)}`);
+    assert(!state.dismissCrosses, `${label} ${width}px: dismiss button intersects caption ${JSON.stringify(g.caption)} at ${JSON.stringify(state.dismiss)}`);
+    assert(state.banner.top >= g.caption.height, `${label} ${width}px: banner top ${state.banner.top} enters the ${g.caption.height}px caption band`);
+    rows.push(`${width}:dismiss@${Math.round(state.dismiss.right)},${Math.round(state.dismiss.bottom)}/caption@${Math.round(g.caption.x)},${Math.round(g.caption.height)}`);
+    if (width === 1280) clickPoint = { ...state.dismissCenter, caption: g.caption };
+  }
+  const g = await geometry(inst.app, inst.page);
+  const safeLabel = label.replace(/[^a-z0-9.-]+/gi, "-");
+  if (captureEvidence) {
+    await capture(
+      inst.app,
+      inst.page,
+      `app-error-caption-clear-${safeLabel}.png`,
+      { x: 0, y: 0, width: g.viewport.width, height: Math.min(150, g.viewport.height) },
+      false,
+      true,
+    );
+  }
+  assert(clickPoint, `${label}: no dismiss click point measured`);
+  if (captureEvidence) {
+    const sf = g.display.scaleFactor;
+    const p = phys({ x: g.contentBounds.x + clickPoint.x, y: g.contentBounds.y + clickPoint.y }, sf);
+    input("click", { X: p.x, Y: p.y });
+  } else {
+    await inst.page.locator(".app-error button").click();
+  }
+  await inst.page.waitForSelector(".app-error", { state: "detached", timeout: 5000 });
+  await sleep(450);
+  assert(!inst.closed, `${label}: clicking dismiss closed the application window/process`);
+  return rows.join(", ");
+}
+
 async function exerciseCaptionStress(inst, label, captureEvidence = true) {
   await inst.page.waitForSelector(".app", { timeout: 20_000 });
   const stress = await prepareCaptionStress(inst);
@@ -847,6 +921,8 @@ async function exerciseCaptionStress(inst, label, captureEvidence = true) {
     await invokeApi(inst, "turns:cancel", { threadId: stress.helperId }).catch(() => {});
     await invokeApi(inst, "settings:set", { sidebarWidth: 268, hydraAutoOpensPanels: true }).catch(() => {});
   }
+  const errorRows = await exerciseAppErrorCaptionClearance(inst, label, captureEvidence);
+  rows.push(`app-error:${errorRows}`);
   return rows.join(", ");
 }
 
@@ -900,6 +976,11 @@ async function run() {
     const shot = await capture(dark.app, dark.page, "caption-dark.png", { x: g.caption.x, y: 4, width: g.caption.width, height: Math.max(40, g.caption.height - 8) });
     assert(shot.lightPixelRatio > 0.001, `dark caption symbols are not visible (light pixel ratio ${shot.lightPixelRatio})`);
     return `caption ${g.caption.width}x${g.caption.height} at x ${g.caption.x}, symbol ratio ${(shot.lightPixelRatio * 100).toFixed(2)}%`;
+  });
+  await step("the dark error banner stays clear and dismisses without hitting caption buttons", async () => {
+    const detail = await exerciseAppErrorCaptionClearance(dark, "dark-native", true);
+    const g = await geometry(dark.app, dark.page);
+    return `${detail}; display scale ${g.display.scaleFactor}`;
   });
   await closeInstance(dark);
 

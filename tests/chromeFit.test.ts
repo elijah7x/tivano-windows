@@ -79,6 +79,29 @@ describe("window chrome fit geometry", () => {
     expect(css).toContain(".chat.chrome-fit-4 .chat-top-controls .hydra-mark-root");
   });
 
+  it("keeps the global error banner below the Windows caption band", () => {
+    const css = readFileSync(join(__dirname, "..", "src", "renderer", "styles.css"), "utf8");
+    const rule = css.match(/\.app-error\s*\{[^}]+\}/)?.[0] ?? "";
+    expect(rule).toContain("position: fixed");
+    expect(rule).toContain("top: calc(var(--caption-h) + 8px)");
+    expect(rule).toContain("z-index: 60");
+    expect(rule).not.toContain("top: 12px");
+
+    // The invariant is deliberately vertical: even when the banner's right
+    // edge is horizontally below the native caption rectangle, its entire box
+    // starts below caption.height, so neither it nor its dismiss button can
+    // intersect the caption strip at any width or scale.
+    const bannerTop = 44 + 8;
+    const bannerHeight = 32;
+    const box = rect(20, 980, bannerTop, bannerTop + bannerHeight);
+    for (const width of [860, 1000, 1280, 1920]) {
+      for (const scale of [1, 1.25, 1.5, 2]) {
+        const cap = { x: width - 138 * scale, width: 138 * scale, height: 44 };
+        expect(rectCrossesCaption(box, cap)).toBe(false);
+      }
+    }
+  });
+
   it("hides only the changes capsule in compressed chrome while its popover stays caption-clear", () => {
     const css = readFileSync(join(__dirname, "..", "src", "renderer", "styles.css"), "utf8");
     const component = readFileSync(
