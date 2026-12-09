@@ -97,8 +97,13 @@ describe("window chrome fit geometry", () => {
   });
 
   it("ignores missing or non-event caption overlay objects", () => {
-    for (const windowControlsOverlay of [undefined, {}, null]) {
-      const win = { navigator: { windowControlsOverlay } } as unknown as Window;
+    const wins = [
+      {} as unknown as Window,
+      ...[undefined, {}, null].map(
+        (windowControlsOverlay) => ({ navigator: { windowControlsOverlay } }) as unknown as Window,
+      ),
+    ];
+    for (const win of wins) {
       const unsubscribe = subscribeCaptionGeometryChange(win, () => {});
       expect(() => unsubscribe()).not.toThrow();
     }

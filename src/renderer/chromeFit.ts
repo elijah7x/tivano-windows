@@ -82,8 +82,9 @@ export function readCaptionMetrics(win: Window): ChromeCaptionMetrics {
 }
 
 export function subscribeCaptionGeometryChange(win: Window, listener: () => void): () => void {
-  const overlayValue = (win.navigator as Navigator & { windowControlsOverlay?: unknown })
-    .windowControlsOverlay;
+  const nav = win.navigator as (Navigator & { windowControlsOverlay?: unknown }) | undefined;
+  if (!nav || typeof nav !== "object") return () => {};
+  const overlayValue = nav.windowControlsOverlay;
   if (!overlayValue || typeof overlayValue !== "object") return () => {};
   const overlay = overlayValue as EventTarget;
   if (typeof overlay.addEventListener !== "function" || typeof overlay.removeEventListener !== "function") {
