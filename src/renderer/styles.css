@@ -7362,7 +7362,7 @@ input[type="range"]::-webkit-slider-thumb{appearance:none;-webkit-appearance:non
 .chrome-popover-item{display:flex;align-items:center;gap:8px;width:100%;min-height:26px;height:auto;padding:3px 8px;border:0;border-radius:6px;background:transparent;color:var(--text);font-size:calc(13px + var(--fs-ui-off));font-weight:400;text-align:left}
 .chrome-popover-item:hover:not(:disabled),.chrome-popover-item:focus-visible{background:color-mix(in srgb,var(--text) 10%,transparent)}
 .chrome-popover-item:disabled{opacity:.45}
-.chrome-popover-item.destructive:hover:not(:disabled),.chrome-popover-item.destructive:focus-visible{color:var(--danger)}
+.chrome-popover-item.destructive{color:var(--danger)}
 .chrome-popover-check{width:14px;flex:0 0 14px;text-align:center}
 .chrome-popover-leading{display:inline-flex;flex:0 0 auto;align-items:center}
 .chrome-popover-text{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

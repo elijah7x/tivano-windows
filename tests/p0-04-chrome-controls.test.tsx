@@ -75,4 +75,9 @@ describe("P0-04 shared chrome controls", () => {
     expect(css).toMatch(/input\[type="checkbox"\],[\s\S]*?input\[type="radio"\][\s\S]*?accent-color:\s*var\(--accent\)/);
     expect(css).toMatch(/input\[type="range"\][\s\S]*?accent-color:\s*var\(--accent\)/);
   });
+
+  it("keeps destructive popover rows red at rest", () => {
+    const css = readFileSync(join(process.cwd(), "src", "renderer", "styles.css"), "utf8");
+    expect(css).toMatch(/\.chrome-popover-item\.destructive\s*\{[^}]*color:\s*var\(--danger\)/s);
+  });
 });
