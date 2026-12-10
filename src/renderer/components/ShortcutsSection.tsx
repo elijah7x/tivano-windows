@@ -6,7 +6,7 @@
 // keys, system-reserved, already-owned), Remove/Reset actions and a
 // per-section Reset once any binding is customized.
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, tryCall } from "../client";
 import { useT } from "../locale";
 import {
@@ -23,7 +23,14 @@ import {
   type KeyChord,
   type ShortcutCommandId,
 } from "../../shared/shortcuts";
-import { ChromeSwitch } from "./ChromeControls";
+import {
+  ChromeButton,
+  ChromeCard,
+  ChromeRow,
+  ChromeRowDivider,
+  ChromeSection,
+  ChromeSwitch,
+} from "./ChromeControls";
 
 type Overrides = Record<string, KeyChord | null>;
 
@@ -101,93 +108,104 @@ export function ShortcutsSection(props: {
 
   return (
     <>
-      <h3>{t("Keyboard shortcuts")}</h3>
-      <div className="shortcut-row">
-        <div className="shortcut-text">
-          <span className="shortcut-title">{t("Quick chat")}</span>
-          <span className="shortcut-detail">
-            {t(
+      <ChromeSection title={t("Keyboard shortcuts")}>
+        <ChromeCard>
+          <ChromeRow
+            className="shortcut-row"
+            title={<span className="shortcut-title">{t("Quick chat")}</span>}
+            detail={t(
               "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.",
             )}
-          </span>
-        </div>
-        <div className="choice-row">
-          <ChromeSwitch
-            aria-label={t("Quick chat")}
-            checked={props.quickChatEnabled}
-            onChange={() =>
-              tryCall("settings:set", {
-                quickChatEnabled: !props.quickChatEnabled,
-              })
+            control={
+              <ChromeSwitch
+                aria-label={t("Quick chat")}
+                checked={props.quickChatEnabled}
+                onChange={() =>
+                  tryCall("settings:set", {
+                    quickChatEnabled: !props.quickChatEnabled,
+                  })
+                }
+              />
             }
           />
-        </div>
-      </div>
+        </ChromeCard>
+      </ChromeSection>
       {(Object.keys(SHORTCUT_SECTIONS) as Array<keyof typeof SHORTCUT_SECTIONS>).map((sec) => {
         const ids = SHORTCUT_SECTIONS[sec];
         const customized = ids.some((id) => id in overrides);
         return (
-          <div key={sec} className="shortcut-section">
-            <div className="shortcut-section-head">
-              <h4>{t(sec === "threads" ? "Threads" : "Window and panels")}</h4>
-              {customized && (
-                <button className="shortcut-reset" onClick={() => resetSection(ids)}>
-                  {t("Reset")}
-                </button>
-              )}
-            </div>
-            {ids.map((id) => {
-              const chord = effectiveChord(id, overrides, isDarwin);
-              const isRecording = recording === id;
-              const customizedOne = id in overrides;
-              return (
-                <div key={id} className="shortcut-row">
-                  <div className="shortcut-text">
-                    <span className="shortcut-title">{t(SHORTCUT_TITLES[id])}</span>
-                    <span className="shortcut-detail">{t(SHORTCUT_DETAILS[id])}</span>
-                  </div>
-                  {isRecording ? (
-                    <div className="shortcut-recorder">
-                      <span className="shortcut-recording" role="status">
-                        {refusal ? refusalText(refusal) : t("Press a shortcut…")}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="shortcut-control">
-                      <button
-                        className={`shortcut-chord${chord ? "" : " empty"}`}
-                        title={chord ? t("Record a new shortcut") : t("Record shortcut")}
-                        onClick={() => {
-                          setRecording(id);
-                          setRefusal(null);
-                        }}
-                      >
-                        {chord ? chordLabel(chord, isDarwin) : t("Record shortcut")}
-                      </button>
-                      {chord && (
-                        <button
-                          className="shortcut-mini settings-btn-compact"
-                          title={t("Remove shortcut")}
-                          onClick={() => clear(id)}
-                        >
-                          {t("Remove")}
-                        </button>
+          <ChromeSection
+            key={sec}
+            className="shortcut-section"
+            title={t(sec === "threads" ? "Threads" : "Window and panels")}
+            trailing={customized ? (
+              <ChromeButton
+                size="compact"
+                className="shortcut-reset"
+                onClick={() => resetSection(ids)}
+              >
+                {t("Reset")}
+              </ChromeButton>
+            ) : undefined}
+          >
+            <ChromeCard>
+              {ids.map((id, rowIndex) => {
+                const chord = effectiveChord(id, overrides, isDarwin);
+                const isRecording = recording === id;
+                const customizedOne = id in overrides;
+                return (
+                  <Fragment key={id}>
+                    {rowIndex > 0 && <ChromeRowDivider />}
+                    <ChromeRow
+                      className="shortcut-row"
+                      title={<span className="shortcut-title">{t(SHORTCUT_TITLES[id])}</span>}
+                      detail={<span className="shortcut-detail">{t(SHORTCUT_DETAILS[id])}</span>}
+                      control={isRecording ? (
+                        <span className="shortcut-recorder">
+                          <span className="shortcut-recording" role="status">
+                            {refusal ? refusalText(refusal) : t("Press a shortcut…")}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="shortcut-control">
+                          <ChromeButton
+                            className={"shortcut-chord" + (chord ? "" : " empty")}
+                            title={chord ? t("Record a new shortcut") : t("Record shortcut")}
+                            onClick={() => {
+                              setRecording(id);
+                              setRefusal(null);
+                            }}
+                          >
+                            {chord ? chordLabel(chord, isDarwin) : t("Record shortcut")}
+                          </ChromeButton>
+                          {chord && (
+                            <ChromeButton
+                              size="compact"
+                              className="shortcut-mini settings-btn-compact"
+                              title={t("Remove shortcut")}
+                              onClick={() => clear(id)}
+                            >
+                              {t("Remove")}
+                            </ChromeButton>
+                          )}
+                          {customizedOne && (
+                            <ChromeButton
+                              size="compact"
+                              className="shortcut-mini settings-btn-compact"
+                              title={t("Reset to default")}
+                              onClick={() => resetOne(id)}
+                            >
+                              {t("Reset")}
+                            </ChromeButton>
+                          )}
+                        </span>
                       )}
-                      {customizedOne && (
-                        <button
-                          className="shortcut-mini settings-btn-compact"
-                          title={t("Reset to default")}
-                          onClick={() => resetOne(id)}
-                        >
-                          {t("Reset")}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    />
+                  </Fragment>
+                );
+              })}
+            </ChromeCard>
+          </ChromeSection>
         );
       })}
       <p className="codex-note">

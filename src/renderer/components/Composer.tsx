@@ -24,7 +24,14 @@ import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
-import { ChromeSegmentedPicker } from "./ChromeControls";
+import {
+  ChromeSegmentedPicker,
+  PopoverDivider,
+  PopoverItem,
+  PopoverMenu,
+  PopoverNote,
+  PopoverSectionHeader,
+} from "./ChromeControls";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
 function fmtSize(n: number): string {
@@ -681,69 +688,60 @@ export function Composer(props: {
             📎
           </button>
           {dlOpen && (
-            <div
+            <PopoverMenu
               ref={dlMenuRef}
               className="suggest-menu dl-menu"
               role="menu"
               aria-label={t("Recent downloads")}
               style={anchoredPopoverStyle(dlMenuPos)}
             >
-              <div className="suggest-head">{t("Recent downloads")}</div>
+              <PopoverSectionHeader className="suggest-head" title={t("Recent downloads")} />
               {dlItems === null ? (
-                <div className="dl-loading" aria-label={t("Loading")}>…</div>
+                <PopoverNote className="dl-loading" aria-label={t("Loading")}>…</PopoverNote>
               ) : dlItems.length === 0 ? (
-                <div className="dl-empty">
+                <PopoverNote className="dl-empty">
                   {t("No downloads yet. Anything you download appears here.")}
-                </div>
+                </PopoverNote>
               ) : (
                 dlItems.map((d) => (
-                  <button
+                  <PopoverItem
                     key={d.id}
                     role="menuitem"
                     className="suggest-row dl-row"
+                    leading={<span className="dl-icon" aria-hidden="true">{d.isImage ? "🖼" : "📄"}</span>}
+                    title={<span className="suggest-name">{d.name}</span>}
+                    detail={<span className="suggest-detail dl-size">{d.size > 0 ? fmtSize(d.size) : ""}</span>}
                     onMouseDown={(e) => {
                       e.preventDefault();
                       void pickDownload(d.id);
                     }}
-                  >
-                    <span className="dl-icon" aria-hidden="true">
-                      {d.isImage ? "🖼" : "📄"}
-                    </span>
-                    <span className="suggest-name">{d.name}</span>
-                    <span className="suggest-detail dl-size">
-                      {d.size > 0 ? fmtSize(d.size) : ""}
-                    </span>
-                  </button>
+                  />
                 ))
               )}
-              <div className="dl-sep" />
-              <button
+              <PopoverDivider />
+              <PopoverItem
                 role="menuitem"
                 className="suggest-row dl-row"
+                leading={<span className="dl-icon" aria-hidden="true">📂</span>}
+                title={<span className="suggest-name">{t(isDarwin ? "Show in Finder" : "Show in File Explorer")}</span>}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   setDlOpen(false);
                   void api().invoke("downloads:reveal", {});
                 }}
-              >
-                <span className="dl-icon" aria-hidden="true">📂</span>
-                <span className="suggest-name">
-                  {t(isDarwin ? "Show in Finder" : "Show in File Explorer")}
-                </span>
-              </button>
-              <button
+              />
+              <PopoverItem
                 role="menuitem"
                 className="suggest-row dl-row"
+                leading={<span className="dl-icon" aria-hidden="true">📄</span>}
+                title={<span className="suggest-name">{t("Choose Files…")}</span>}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   setDlOpen(false);
                   void attach();
                 }}
-              >
-                <span className="dl-icon" aria-hidden="true">📄</span>
-                <span className="suggest-name">{t("Choose Files…")}</span>
-              </button>
-            </div>
+              />
+            </PopoverMenu>
           )}
         </span>
       ) : (

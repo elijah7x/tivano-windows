@@ -34,6 +34,7 @@
   --accent: #7ba58f;
   --accent-contrast: #10201a;
   --hover: rgba(255, 255, 255, 0.06);
+  --prominent-hover-overlay: rgba(255, 255, 255, 0.10);
 }
 
 @media (prefers-color-scheme: light) {
@@ -48,6 +49,7 @@
     --accent: #7ba58f;
     --accent-contrast: #10201a;
     --hover: rgba(0, 0, 0, 0.045);
+    --prominent-hover-overlay: rgba(0, 0, 0, 0.06);
   }
 }
 
@@ -60,6 +62,7 @@
   --text-2: rgba(29, 29, 32, 0.7);
   --border: rgba(0, 0, 0, 0.09);
   --hover: rgba(0, 0, 0, 0.045);
+  --prominent-hover-overlay: rgba(0, 0, 0, 0.06);
 }
 
 * {
@@ -510,7 +513,8 @@ button, input, textarea, select, a, summary, label,
   padding: 2px 6px;
 }
 
-.danger-arm {
+.danger-arm:hover:not(:disabled),
+.danger-arm:focus-visible {
   color: var(--danger);
   border-color: var(--danger);
 }
@@ -549,7 +553,7 @@ button, input, textarea, select, a, summary, label,
   z-index: 60;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
 }
-.row-menu [role="menuitem"] {
+.row-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn) {
   text-align: left;
   padding: 6px 10px;
   border-radius: 6px;
@@ -559,8 +563,8 @@ button, input, textarea, select, a, summary, label,
   font-size: calc(12.5px + var(--fs-ui-off));
   cursor: pointer;
 }
-.row-menu [role="menuitem"]:hover:not(:disabled) { background: var(--surface-3); }
-.row-menu [role="menuitem"].danger { color: var(--danger); }
+.row-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn):hover:not(:disabled) { background: var(--surface-3); }
+.row-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn).danger { color: var(--danger); }
 
 /* P2-78 Remove-this-project confirmation popover anchored beside the selected project row. */
 .group-row .icon-btn.active {
@@ -617,7 +621,7 @@ button, input, textarea, select, a, summary, label,
   outline-offset: -2px;
 }
 .proj-delete-btn.danger {
-  color: var(--danger);
+  color: inherit;
 }
 .proj-delete-btn:disabled {
   opacity: 0.45;
@@ -3134,12 +3138,7 @@ ol.md-list[data-digits] > li.md-task {
 }
 
 .shortcut-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: none;
 }
 
 .shortcut-row:last-child {
@@ -4398,7 +4397,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   z-index: 40;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
 }
-.git-menu [role="menuitem"], .openin-menu [role="menuitem"] {
+.git-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn), .openin-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn) {
   text-align: left;
   padding: 6px 10px;
   border-radius: 6px;
@@ -4408,9 +4407,9 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   font-size: calc(12.5px + var(--fs-ui-off));
   cursor: pointer;
 }
-.git-menu [role="menuitem"]:hover:not(:disabled),
-.openin-menu [role="menuitem"]:hover:not(:disabled) { background: var(--surface-3); }
-.git-menu [role="menuitem"]:disabled, .openin-menu [role="menuitem"]:disabled {
+.git-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn):hover:not(:disabled),
+.openin-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn):hover:not(:disabled) { background: var(--surface-3); }
+.git-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn):disabled, .openin-menu [role="menuitem"]:not(.chrome-popover-item):not(.chrome-btn):disabled {
   opacity: 0.42;
   cursor: default;
 }
@@ -4482,7 +4481,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   max-height: 330px;
   overflow-y: auto;
 }
-.theme-menu [role="menuitemradio"] {
+.theme-menu [role="menuitemradio"]:not(.chrome-popover-item) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4495,7 +4494,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   font-size: calc(12.5px + var(--fs-ui-off));
   cursor: pointer;
 }
-.theme-menu [role="menuitemradio"]:hover { background: var(--surface-3); }
+.theme-menu [role="menuitemradio"]:not(.chrome-popover-item):hover { background: var(--surface-3); }
 .theme-menu .theme-check { margin-left: auto; color: var(--accent); }
 
 .commit-dialog { width: 560px; }
@@ -4666,6 +4665,27 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .hydra-off .hydra-pairs,
 .hydra-off .hydra-sub { opacity: 0.5; }
 .hydra-status { color: var(--text-2); }
+.hydra-section .chrome-card > .chrome-segmented {
+  margin: 11px 16px;
+}
+.hydra-section .chrome-card > .codex-note {
+  margin: 0;
+  padding: 2px 16px 10px;
+  color: var(--text-2);
+}
+.hydra-section .chrome-card .kv {
+  margin: 0;
+  padding: 11px 16px;
+  grid-template-columns: minmax(150px, 1fr) auto;
+  align-items: center;
+  border-top: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+}
+.hydra-section .chrome-card .kv:first-child {
+  border-top: none;
+}
+.hydra-section .chrome-card > .hydra-pairs {
+  padding: 0 12px;
+}
 
 .hydra-pairs { display: flex; flex-direction: column; }
 .hydra-pair {
@@ -4984,7 +5004,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   display: flex;
   flex-direction: column;
 }
-.link-pop .suggest-row {
+.link-pop .suggest-row:not(.chrome-popover-item) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4999,7 +5019,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   text-align: left;
   cursor: pointer;
 }
-.link-pop .suggest-row:hover { background: var(--hover); }
+.link-pop .suggest-row:not(.chrome-popover-item):hover { background: var(--hover); }
 
 /* F01 project icon: the mark button sits before the group title; the
    picker is a transient fixed popover anchored under it. Emoji only —
@@ -5128,7 +5148,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 }
 .branch-input:focus { outline: none; border-color: var(--accent); }
 .branch-naming-actions { display: flex; gap: 4px; }
-.branch-naming-actions [role="menuitem"].primary { font-weight: 600; color: var(--accent); }
+.branch-naming-actions [role="menuitem"].primary:not(.chrome-btn) { font-weight: 600; color: var(--accent); }
 .branch-pushed-detail {
   padding: 0 4px;
   color: var(--text-2);
@@ -5413,6 +5433,21 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 /* F18 MCP settings — stdio servers + on-demand check */
 
 .mcp-section .kv { align-items: center; }
+.mcp-section .chrome-card > .kv {
+  margin: 0;
+  padding: 11px 16px;
+}
+.mcp-section .chrome-card .mcp-row {
+  padding-left: 16px;
+  padding-right: 10px;
+}
+.mcp-section .chrome-card > .mcp-form,
+.mcp-section .chrome-card > .mcp-catalog {
+  margin: 8px 10px;
+}
+.mcp-section .chrome-card > .mcp-addrow {
+  padding: 8px 16px 10px;
+}
 .mcp-row {
   display: flex;
   align-items: flex-start;
@@ -7312,6 +7347,9 @@ input[type="range"]::-webkit-slider-thumb{appearance:none;-webkit-appearance:non
 .chrome-inline-switch-label{display:inline-flex;align-items:center;gap:6px}
 .chrome-row-divider{height:1px;margin-left:16px;background:color-mix(in srgb,var(--text) 9%,transparent)}
 .chrome-card .chrome-row + .chrome-row{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.chrome-card>.codex-note{margin:0;padding:2px 16px 10px;color:var(--text-2);font-size:calc(11px + var(--fs-ui-off));line-height:1.3}
+.chrome-card>.codex-note:first-child{padding-top:11px}
+.chrome-card>.codex-note:last-child{padding-bottom:11px}
 .chrome-tooltip-host{position:relative;display:inline-flex}
 .chrome-tooltip{position:absolute;left:50%;bottom:calc(100% + 6px);z-index:1200;transform:translateX(-50%);max-width:260px;padding:5px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface-3);box-shadow:0 5px 18px rgba(0,0,0,.25);color:var(--text);font-size:calc(11.5px + var(--fs-ui-off));line-height:1.3;white-space:normal;pointer-events:none;opacity:0;transition:opacity .1s ease-out}
 .chrome-tooltip-host:hover .chrome-tooltip,.chrome-tooltip-host:focus-within .chrome-tooltip{opacity:1}
@@ -7346,7 +7384,7 @@ input[type="range"]::-webkit-slider-thumb{appearance:none;-webkit-appearance:non
 
 .chrome-btn-prominent::after{content:"";position:absolute;inset:0;border-radius:inherit;background:transparent;pointer-events:none}
 
-.chrome-btn-prominent:hover:not(:disabled)::after{background:rgba(255,255,255,.10)}
+.chrome-btn-prominent:hover:not(:disabled)::after{background:var(--prominent-hover-overlay)}
 
 .chrome-btn-prominent:active:not(:disabled)::after{background:rgba(0,0,0,.14)}
 

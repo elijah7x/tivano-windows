@@ -13,6 +13,7 @@ import {
   type ViewportBounds,
 } from "../../shared/popoverAnchor";
 import { useT } from "../locale";
+import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
 
 const DEFAULT_POPOVER_SIZE: PopoverSize = { width: 280, height: 184 };
 const VIEWPORT_MARGIN = 8;
@@ -168,7 +169,7 @@ export function RemoveProjectPopover(
   ).replace("%lld", String(props.threadCount));
 
   return (
-    <div
+    <PopoverMenu
       ref={popRef}
       id="project-delete-popover"
       className="proj-delete-pop"
@@ -192,24 +193,21 @@ export function RemoveProjectPopover(
       <div id={descId} className="proj-delete-note">
         {note}
       </div>
-      <div className="proj-delete-sep" role="separator" />
-      <button
+      <PopoverDivider />
+      <PopoverItem
         ref={removeBtnRef}
-        type="button"
         className="proj-delete-btn danger"
+        destructive
         disabled={props.readOnly === true}
+        title={t("Remove project")}
         onClick={props.onRemove}
-      >
-        {t("Remove project")}
-      </button>
-      <button
+      />
+      <PopoverItem
         ref={cancelBtnRef}
-        type="button"
         className="proj-delete-btn"
+        title={t("Cancel")}
         onClick={() => props.onCancel(true)}
-      >
-        {t("Cancel")}
-      </button>
-    </div>
+      />
+    </PopoverMenu>
   );
 }

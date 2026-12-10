@@ -161,17 +161,20 @@ export interface PopoverMenuProps extends HTMLAttributes<HTMLDivElement> {
 
 /** PopoverMenu: one 6px-padded vertical stack, minimum width 210, maximum
  *  width 360, scrolling past the frozen 460px height cap. */
-export function PopoverMenu(props: PopoverMenuProps): React.JSX.Element {
-  const { scrolls = true, children, className, ...rest } = props;
-  return (
-    <div
-      {...rest}
-      className={cx("chrome-popover-menu", scrolls && "chrome-popover-menu-scrolls", className)}
-    >
-      {children}
-    </div>
-  );
-}
+export const PopoverMenu = forwardRef<HTMLDivElement, PopoverMenuProps>(
+  function PopoverMenu(props, ref): React.JSX.Element {
+    const { scrolls = true, children, className, ...rest } = props;
+    return (
+      <div
+        {...rest}
+        ref={ref}
+        className={cx("chrome-popover-menu", scrolls && "chrome-popover-menu-scrolls", className)}
+      >
+        {children}
+      </div>
+    );
+  },
+);
 
 export function PopoverSectionHeader(props: {
   title: ReactNode;
@@ -184,11 +187,13 @@ export function PopoverSectionHeader(props: {
   );
 }
 
-export function PopoverNote(props: {
+export interface PopoverNoteProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
-  className?: string | undefined;
-}): React.JSX.Element {
-  return <div className={cx("chrome-popover-note", props.className)}>{props.children}</div>;
+}
+
+export function PopoverNote(props: PopoverNoteProps): React.JSX.Element {
+  const { children, className, ...rest } = props;
+  return <div {...rest} className={cx("chrome-popover-note", className)}>{children}</div>;
 }
 
 export function PopoverDivider(): React.JSX.Element {
@@ -198,6 +203,7 @@ export function PopoverDivider(): React.JSX.Element {
 export interface PopoverItemProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
   title: ReactNode;
+  tooltip?: string | undefined;
   detail?: ReactNode;
   checked?: boolean | undefined;
   destructive?: boolean | undefined;
@@ -206,34 +212,39 @@ export interface PopoverItemProps
 
 /** One 26px popover row. Choice rows keep the 14px check column whether or
  *  not they are the current value, as PopoverItem(isChecked:) does. */
-export function PopoverItem(props: PopoverItemProps): React.JSX.Element {
-  const {
-    title,
-    detail,
-    checked,
-    destructive = false,
-    leading,
-    className,
-    type = "button",
-    ...rest
-  } = props;
-  return (
-    <button
-      {...rest}
-      type={type}
-      className={cx("chrome-popover-item", destructive && "destructive", className)}
-    >
-      {checked !== undefined && (
-        <span className="chrome-popover-check" aria-hidden="true">
-          {checked ? "✓" : ""}
-        </span>
-      )}
-      {leading && <span className="chrome-popover-leading">{leading}</span>}
-      <span className="chrome-popover-text">{title}</span>
-      {detail && <span className="chrome-popover-detail">{detail}</span>}
-    </button>
-  );
-}
+export const PopoverItem = forwardRef<HTMLButtonElement, PopoverItemProps>(
+  function PopoverItem(props, ref): React.JSX.Element {
+    const {
+      title,
+      tooltip,
+      detail,
+      checked,
+      destructive = false,
+      leading,
+      className,
+      type = "button",
+      ...rest
+    } = props;
+    return (
+      <button
+        {...rest}
+        ref={ref}
+        type={type}
+        title={tooltip}
+        className={cx("chrome-popover-item", destructive && "destructive", className)}
+      >
+        {checked !== undefined && (
+          <span className="chrome-popover-check" aria-hidden="true">
+            {checked ? "✓" : ""}
+          </span>
+        )}
+        {leading && <span className="chrome-popover-leading">{leading}</span>}
+        <span className="chrome-popover-text">{title}</span>
+        {detail && <span className="chrome-popover-detail">{detail}</span>}
+      </button>
+    );
+  },
+);
 
 interface ChromeSelectOption {
   value: string;
@@ -310,6 +321,7 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
   const [anchor, setAnchor] = useState<AnchorRect | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const portalHostRef = useRef<HTMLElement | null>(null);
+  const typeaheadRef = useRef({ text: "", at: 0 });
   const listId = useId();
   const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
     open,
@@ -349,6 +361,19 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
   };
 
   useEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    const onKeyDownCapture = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDownCapture, true);
+    return () => window.removeEventListener("keydown", onKeyDownCapture, true);
+  }, [open]);
+
+  useEffect(() => {
     if (!open || typeof document === "undefined" || typeof window === "undefined") return;
     const onPointerDown = (event: MouseEvent): void => {
       const target = event.target as Node | null;
@@ -379,6 +404,12 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
     };
   }, [open, options, popRef, stringValue]);
 
+  const focusOptionAt = (index: number): void => {
+    const root = popRef.current;
+    if (!root) return;
+    root.querySelector<HTMLButtonElement>(`[data-select-index="${index}"]`)?.focus();
+  };
+
   const focusItem = (delta: number | "first" | "last"): void => {
     const root = popRef.current;
     if (!root) return;
@@ -394,6 +425,28 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
           ? items[items.length - 1]
           : items[(Math.max(0, current) + delta + items.length) % items.length];
     next?.focus();
+  };
+
+  const focusTypeahead = (key: string): void => {
+    const now = Date.now();
+    const previous = typeaheadRef.current;
+    const text = now - previous.at <= 700 ? previous.text + key : key;
+    typeaheadRef.current = { text, at: now };
+    const needle = text.toLowerCase();
+    const enabled = options
+      .map((option, index) => ({ option, index }))
+      .filter(({ option }) => option.disabled !== true);
+    let match = enabled.find(({ option }) => option.label.toLowerCase().startsWith(needle));
+    if (!match && /^(.)\1+$/.test(needle)) {
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      const activeIndex = active instanceof HTMLButtonElement
+        ? Number(active.dataset.selectIndex ?? -1)
+        : -1;
+      const letter = key.toLowerCase();
+      const starts = enabled.filter(({ option }) => option.label.toLowerCase().startsWith(letter));
+      match = starts.find(({ index }) => index > activeIndex) ?? starts[0];
+    }
+    if (match) focusOptionAt(match.index);
   };
 
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
@@ -414,6 +467,15 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
     } else if (event.key === "End") {
       event.preventDefault();
       focusItem("last");
+    } else if (
+      event.key.length === 1 &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.key !== " "
+    ) {
+      event.preventDefault();
+      focusTypeahead(event.key);
     }
   };
 
@@ -485,7 +547,7 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
         onKeyDown={(event) => {
           onKeyDown?.(event);
           if (event.defaultPrevented) return;
-          if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             openMenu();
           } else if (event.key === "Escape" && open) {

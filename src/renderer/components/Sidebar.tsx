@@ -29,7 +29,7 @@ import {
   threadNeedsApproval,
   threadNeedsAttention,
 } from "../../shared/skylight";
-import { ChromeTextInput } from "./ChromeControls";
+import { PopoverItem, PopoverMenu, ChromeTextInput } from "./ChromeControls";
 
 /** P2-34 (frozen SidebarView RowActionsButton): a thread row's hover strip
  *  keeps the immediate affordances but never a bare archive button — archive
@@ -1232,7 +1232,7 @@ export function Sidebar(props: {
         // nav paints under the chat pane on right-click; portal it to the
         // app root like the frozen native context menu (always on top).
         createPortal(
-        <div
+        <PopoverMenu
           ref={threadMenuRef}
           className="row-menu"
           role="menu"
@@ -1242,21 +1242,20 @@ export function Sidebar(props: {
             isHelper: !!threadMenu.th.parentThreadId,
             hasWorktree: !!threadMenu.th.worktreeDir,
           }).map((a) => (
-            <button
+            <PopoverItem
               key={a}
-              type="button"
               role="menuitem"
+              destructive={a === "delete"}
               className={a === "delete" ? "danger" : ""}
+              title={rowMenuLabel(a, threadMenu.th)}
               onClick={() => {
                 const th = threadMenu.th;
                 setThreadMenu(null);
                 runRowMenuAction(a, th);
               }}
-            >
-              {rowMenuLabel(a, threadMenu.th)}
-            </button>
+            />
           ))}
-        </div>,
+        </PopoverMenu>,
         document.body,
       )}
       {pendingProject &&

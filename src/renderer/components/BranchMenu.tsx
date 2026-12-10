@@ -19,7 +19,13 @@ import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import {
+  ChromeButton,
   ChromeTextInput,
+  PopoverDivider,
+  PopoverItem,
+  PopoverMenu,
+  PopoverNote,
+  PopoverSectionHeader,
 } from "./ChromeControls";
 
 type Naming = "none" | "create" | "rename";
@@ -251,83 +257,70 @@ export function BranchMenu(props: {
         {props.worktree ? "◫" : "⎇"} {label} ▾
       </button>
       {open && (
-        <div
+        <PopoverMenu
           ref={menuRef}
           className="openin-menu branch-menu-pop"
           role="menu"
           aria-label={t("Branch")}
           style={anchoredPopoverStyle(menuPos)}
         >
-          <div className="openin-section">{t("Switch branch")}</div>
-          {!loaded && (
-            <button type="button" role="menuitem" disabled>
-              …
-            </button>
-          )}
+          <PopoverSectionHeader className="openin-section" title={t("Switch branch")} />
+          {!loaded && <PopoverItem role="menuitem" disabled title="…" />}
           {loaded && unavailable !== null && (
-            <button type="button" role="menuitem" disabled>
-              {branchUnavailableLabel(t, unavailable)}
-            </button>
+            <PopoverItem role="menuitem" disabled title={branchUnavailableLabel(t, unavailable)} />
           )}
           {rows.slice(0, 25).map((b) => (
-            <button
+            <PopoverItem
               key={b.name}
-              type="button"
               role="menuitem"
               className="branch-row"
+              checked={b.isCurrent}
+              title={<span className="branch-name">{b.name}</span>}
               disabled={b.isCurrent || props.running}
               onClick={() => doSwitch(b.name)}
-            >
-              <span className="branch-check">{b.isCurrent ? "✓" : ""}</span>
-              <span className="branch-name">{b.name}</span>
-            </button>
+            />
           ))}
-          <div className="openin-divider" aria-hidden="true" />
+          <PopoverDivider />
           {naming === "none" && pushed === null && (
             <>
-              <button
-                type="button"
+              <PopoverItem
                 role="menuitem"
                 disabled={props.running || unavailable !== null}
+                title={t("New branch…")}
                 onClick={() => {
                   setNameText("");
                   setNaming("create");
                 }}
-              >
-                {t("New branch…")}
-              </button>
+              />
               {props.worktree && current !== undefined && (
-                <button
-                  type="button"
+                <PopoverItem
                   role="menuitem"
+                  title={t("Rename branch…")}
                   onClick={() => {
                     setNameText(current);
                     setNaming("rename");
                   }}
-                >
-                  {t("Rename branch…")}
-                </button>
+                />
               )}
               {props.onWorktree && (
-                <button
-                  type="button"
+                <PopoverItem
                   role="menuitem"
                   className="branch-worktree"
+                  title={props.worktree ? "◫ " + t("Thread worktree") : t("Thread worktree")}
                   onClick={() => {
                     setOpen(false);
                     props.onWorktree?.();
                   }}
-                >
-                  {props.worktree ? `◫ ${t("Thread worktree")}` : t("Thread worktree")}
-                </button>
+                />
               )}
             </>
           )}
           {naming !== "none" && pushed === null && (
             <div className="branch-naming">
-              <div className="openin-section">
-                {naming === "create" ? t("New branch") : t("Rename branch")}
-              </div>
+              <PopoverSectionHeader
+                className="openin-section"
+                title={naming === "create" ? t("New branch") : t("Rename branch")}
+              />
               <ChromeTextInput
                 className="branch-input"
                 type="text"
@@ -341,45 +334,45 @@ export function BranchMenu(props: {
                 }}
               />
               <div className="branch-naming-actions">
-                <button
-                  type="button"
+                <ChromeButton
                   role="menuitem"
+                  prominent
                   className="primary"
                   onClick={() => (naming === "create" ? doCreate() : doRename(false, nameText))}
                 >
                   {naming === "create" ? t("Create") : t("Rename")}
-                </button>
-                <button type="button" role="menuitem" onClick={() => setNaming("none")}>
+                </ChromeButton>
+                <ChromeButton role="menuitem" onClick={() => setNaming("none")}>
                   {t("Cancel")}
-                </button>
+                </ChromeButton>
               </div>
             </div>
           )}
           {pushed !== null && (
             <div className="branch-naming">
-              <div className="openin-section">{t("Rename a pushed branch?")}</div>
+              <PopoverSectionHeader className="openin-section" title={t("Rename a pushed branch?")} />
               <div className="branch-pushed-detail">
                 {t(
                   "This branch is pushed as %@. Only the local name changes: the remote branch and any pull request keep the old name, and pushing may need its upstream set again.",
                 ).replace("%@", pushed.upstream)}
               </div>
               <div className="branch-naming-actions">
-                <button
-                  type="button"
+                <ChromeButton
                   role="menuitem"
+                  prominent
                   className="primary"
                   onClick={() => doRename(true, pushed.name)}
                 >
                   {t("Rename")}
-                </button>
-                <button type="button" role="menuitem" onClick={() => setPushed(null)}>
+                </ChromeButton>
+                <ChromeButton role="menuitem" onClick={() => setPushed(null)}>
                   {t("Cancel")}
-                </button>
+                </ChromeButton>
               </div>
             </div>
           )}
-          {note && <div className="openin-note" role="alert">{note}</div>}
-        </div>
+          {note && <PopoverNote className="openin-note" role="alert">{note}</PopoverNote>}
+        </PopoverMenu>
       )}
     </div>
   );

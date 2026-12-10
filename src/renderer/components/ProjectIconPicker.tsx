@@ -11,6 +11,7 @@ import { matchingEmojiGroups } from "../../shared/projectIcons";
 import { useT } from "../locale";
 import {
   ChromeTextInput,
+  PopoverMenu,
 } from "./ChromeControls";
 
 export function ProjectIconPicker(props: {
@@ -58,8 +59,9 @@ export function ProjectIconPicker(props: {
   const x = Math.max(8, Math.min(props.anchor.x, window.innerWidth - PANEL_W - 8));
 
   return (
-    <div
+    <PopoverMenu
       ref={panelRef}
+      scrolls={false}
       className="icon-pop"
       style={{ left: x, top: props.anchor.y + 6, width: PANEL_W }}
       role="dialog"
@@ -114,6 +116,6 @@ export function ProjectIconPicker(props: {
           </div>
         )}
       </div>
-    </div>
+    </PopoverMenu>
   );
 }

@@ -51,6 +51,7 @@ import { CheckmarkSealIcon } from "./StatusIcons";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import {
   ChromeButton,
+  ChromeCard,
   ChromeRow,
   ChromeSelect,
   ChromeSegmentedPicker,
@@ -1199,23 +1200,26 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         </InfoHover>
       </h3>
       <p className="codex-note">{t("One chat leads a team of heads on big jobs.")}</p>
-      <ChromeRow
-        title={t("Hydra")}
-        control={
-          <ChromeSwitch
-            aria-label={t("Hydra")}
-            checked={hydraOn}
-            onChange={(next) => toggle("hydraEnabled", next)}
-          />
-        }
-      />
-      <p className="codex-note hydra-status" data-testid="hydra-status">
-        {t(
-          "With “Own copy” each head works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.",
-        )}
-      </p>
+      <ChromeCard>
+        <ChromeRow
+          title={t("Hydra")}
+          control={
+            <ChromeSwitch
+              aria-label={t("Hydra")}
+              checked={hydraOn}
+              onChange={(next) => toggle("hydraEnabled", next)}
+            />
+          }
+        />
+        <p className="codex-note hydra-status" data-testid="hydra-status">
+          {t(
+            "With “Own copy” each head works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.",
+          )}
+        </p>
+      </ChromeCard>
 
       <h4>{t("Sub-agent mode")}</h4>
+      <ChromeCard>
       <ChoiceRow
         options={
           [
@@ -1233,8 +1237,10 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           "New chats start on this mode; each chat switches it in the model picker. With no saved pair, Preset falls back to Same-model.",
         )}
       </p>
+      </ChromeCard>
 
       <h4>{t("How much sub-agents take on")}</h4>
+      <ChromeCard>
       <ChoiceRow
         options={
           [
@@ -1250,6 +1256,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       <p className="codex-note">
         {t(TILT_DETAIL[settings.hydraTilt ?? "active"])}
       </p>
+      </ChromeCard>
 
       <IdentitySection
         settings={settings}
@@ -1281,6 +1288,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           )}
         </span>
       </div>
+      <ChromeCard>
       <div className="hydra-pairs">
         {pairs.length === 0 && editing === null && (
           <div className="kv">
@@ -1348,6 +1356,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           </span>
         </div>
       </div>
+      </ChromeCard>
 
       <h4>
         {t("Heads")}
@@ -1355,6 +1364,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           <HydraInfo topic="heads" />
         </InfoHover>
       </h4>
+      <ChromeCard>
       <div className="hydra-sub">
         <div className="kv">
           <span>{t("Checkout")}</span>
@@ -1443,8 +1453,10 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           onFlip={(v) => toggle("hydraTempersHeadEffort", v)}
         />
       </div>
+      </ChromeCard>
 
       <h4>{t("Messages")}</h4>
+      <ChromeCard>
       <div className="hydra-sub">
         <ToggleRow
           title="Send queued follow-ups to heads"
@@ -1464,8 +1476,10 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           onFlip={(v) => toggle("hydraAlwaysHeads", v)}
         />
       </div>
+      </ChromeCard>
 
       <h4>{t("When the team is done")}</h4>
+      <ChromeCard>
       <div className="hydra-sub">
         <ToggleRow
           title="Independent review"
@@ -1486,6 +1500,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           onFlip={(v) => toggle("hydraAutoMerge", v)}
         />
       </div>
+      </ChromeCard>
 
       <h4>
         {t("Codex head history")}
@@ -1493,6 +1508,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           <HydraInfo topic="history" />
         </InfoHover>
       </h4>
+      <ChromeCard>
       <div className="hydra-sub">
         <div className="kv">
           <span>{t("After completion")}</span>
@@ -1509,6 +1525,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           {t("Automatically archive head sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.")}
         </p>
       </div>
+      </ChromeCard>
     </div>
   );
 }

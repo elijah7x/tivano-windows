@@ -650,7 +650,8 @@ export function SettingsModal(props: {
         return (
           <>
             <ProvidersSection settings={settings} info={info} codex={codex} />
-            <h3>{t("Codex CLI")}</h3>
+            <ChromeSection title={t("Codex CLI")}>
+            <ChromeCard>
             <div className="about codex-setup" aria-busy={busy !== null}>
               <div className="kv">
                 <span>{t("This launch")}</span>
@@ -759,6 +760,8 @@ export function SettingsModal(props: {
                 </ChromeButton>
               </div>
             </div>
+            </ChromeCard>
+            </ChromeSection>
 
             <h3>{t("Models")}</h3>
             <ModelListSettings />
@@ -774,28 +777,33 @@ export function SettingsModal(props: {
             <h3>{t("Connections")}</h3>
             <McpSection settings={settings} home={info.home} />
 
-            <div className="local-control-section" data-testid="local-control-section">
-              <h4 className="sub-head">{t("Local control")}</h4>
-              <SettingsSwitchRow
-                title="Local control"
-                checked={settings.externalControlEnabled === true}
-                testId="local-control-toggle"
-                onFlip={(next) =>
-                  tryCall("settings:set", { externalControlEnabled: next })
-                }
-              />
-              <p className="codex-note" data-testid="local-control-detail">
-                {t("Let a command-line client control this running edition of Tivano. Other processes in your account can use this access. Approvals stay in Tivano. No network listener or automatic app launch.")}
-              </p>
-              <div className="kv control-status" data-testid="local-control-status">
-                <span>{t("Local control status")}</span>
-                <span>
-                  {!control || !control.enabled
-                    ? t("Disabled")
-                    : control.listening
-                      ? t("Listening for this account only")
-                      : t("Local control could not start. Retry after resolving the socket or permission conflict.")}
-                  {control?.enabled && !control.listening && (
+            <ChromeSection
+              className="local-control-section"
+              data-testid="local-control-section"
+              title={t("Local control")}
+            >
+              <ChromeCard>
+                <SettingsSwitchRow
+                  title="Local control"
+                  detail="Let a command-line client control this running edition of Tivano. Other processes in your account can use this access. Approvals stay in Tivano. No network listener or automatic app launch."
+                  checked={settings.externalControlEnabled === true}
+                  testId="local-control-toggle"
+                  onFlip={(next) =>
+                    tryCall("settings:set", { externalControlEnabled: next })
+                  }
+                />
+                <ChromeRow
+                  className="control-status"
+                  data-testid="local-control-status"
+                  title={t("Local control status")}
+                  detail={
+                    !control || !control.enabled
+                      ? t("Disabled")
+                      : control.listening
+                        ? t("Listening for this account only")
+                        : t("Local control could not start. Retry after resolving the socket or permission conflict.")
+                  }
+                  control={control?.enabled && !control.listening ? (
                     <ChromeButton
                       size="compact"
                       className="control-retry"
@@ -812,83 +820,95 @@ export function SettingsModal(props: {
                     >
                       {t("Retry")}
                     </ChromeButton>
-                  )}
-                </span>
-              </div>
+                  ) : undefined}
+                />
+              </ChromeCard>
+            </ChromeSection>
 
-              <h4 className="sub-head">{t("CLI command")}</h4>
-              <p className="codex-note" data-testid="cli-detail">
-                {t("Install the command in a user-owned bin directory on your request only. Installation never enables local control. Add that directory to PATH yourself if needed; Tivano does not edit shell configuration.")}
-              </p>
-              <div className="kv control-status" data-testid="cli-status">
-                <span>{t("CLI command")}</span>
-                <span>
-                  {!cli || cli.state === "unavailable"
-                    ? t("unavailable in this build")
-                    : cli.state === "absent"
-                      ? t("Not installed")
-                      : cli.state === "foreign"
-                        ? t("Another tivano command exists — Tivano will not replace it")
-                        : cli.state === "repair"
-                          ? t("Installed, but it points to an older copy of Tivano. Repair it to use this one.")
-                          : t("Installed")}
-                  {cli?.dir && cli.state !== "unavailable" && (
-                    <span className="mono dim"> {cli.dir}</span>
+            <ChromeSection title={t("CLI command")}>
+              <ChromeCard>
+                <ChromeRow
+                  className="control-status"
+                  data-testid="cli-status"
+                  title={t("CLI command")}
+                  detail={
+                    <>
+                      {!cli || cli.state === "unavailable"
+                        ? t("unavailable in this build")
+                        : cli.state === "absent"
+                          ? t("Not installed")
+                          : cli.state === "foreign"
+                            ? t("Another tivano command exists — Tivano will not replace it")
+                            : cli.state === "repair"
+                              ? t("Installed, but it points to an older copy of Tivano. Repair it to use this one.")
+                              : t("Installed")}
+                      {cli?.dir && cli.state !== "unavailable" && (
+                        <span className="mono dim">{" "}{cli.dir}</span>
+                      )}
+                    </>
+                  }
+                />
+                <ChromeRow
+                  title={t("Install the command")}
+                  detail={t(
+                    "Install the command in a user-owned bin directory on your request only. Installation never enables local control. Add that directory to PATH yourself if needed; Tivano does not edit shell configuration.",
                   )}
-                </span>
-              </div>
-              <div className="choice-row">
-                <ChromeButton
-                  size="compact"
-                  className="settings-btn-compact"
-                  data-testid="cli-install"
-                  onClick={() =>
-                    void api()
-                      .invoke("cli:install", {})
-                      .then((r) => {
-                        if (mounted.current) setCli(r as CliState);
-                        if ((r as { state?: string }).state !== "installed")
-                          setCliErr(t("Could not change the CLI command"));
-                      })
-                      .catch(async () => {
-                        if (!mounted.current) return;
-                        setCliErr(t("Could not change the CLI command"));
-                        await refreshCli();
-                      })
+                  control={
+                    <span className="choice-row">
+                      <ChromeButton
+                        size="compact"
+                        className="settings-btn-compact"
+                        data-testid="cli-install"
+                        onClick={() =>
+                          void api()
+                            .invoke("cli:install", {})
+                            .then((r) => {
+                              if (mounted.current) setCli(r as CliState);
+                              if ((r as { state?: string }).state !== "installed")
+                                setCliErr(t("Could not change the CLI command"));
+                            })
+                            .catch(async () => {
+                              if (!mounted.current) return;
+                              setCliErr(t("Could not change the CLI command"));
+                              await refreshCli();
+                            })
+                        }
+                      >
+                        {cli?.state === "installed"
+                          ? t("Reinstall CLI")
+                          : cli?.state === "repair"
+                            ? t("Repair CLI")
+                            : t("Install CLI")}
+                      </ChromeButton>
+                      <ChromeButton
+                        destructive
+                        size="compact"
+                        className="settings-btn-compact"
+                        data-testid="cli-uninstall"
+                        disabled={!cli || (cli.state !== "installed" && cli.state !== "repair")}
+                        onClick={() =>
+                          void api()
+                            .invoke("cli:uninstall", {})
+                            .then((r) => {
+                              if (mounted.current) setCli(r as CliState);
+                            })
+                            .catch(async () => {
+                              if (!mounted.current) return;
+                              setCliErr(t("Could not change the CLI command"));
+                              await refreshCli();
+                            })
+                        }
+                      >
+                        {t("Uninstall CLI")}
+                      </ChromeButton>
+                    </span>
                   }
-                >
-                  {cli?.state === "installed"
-                    ? t("Reinstall CLI")
-                    : cli?.state === "repair"
-                      ? t("Repair CLI")
-                      : t("Install CLI")}
-                </ChromeButton>
-                <ChromeButton
-                  destructive
-                  size="compact"
-                  className="settings-btn-compact"
-                  data-testid="cli-uninstall"
-                  disabled={!cli || (cli.state !== "installed" && cli.state !== "repair")}
-                  onClick={() =>
-                    void api()
-                      .invoke("cli:uninstall", {})
-                      .then((r) => {
-                        if (mounted.current) setCli(r as CliState);
-                      })
-                      .catch(async () => {
-                        if (!mounted.current) return;
-                        setCliErr(t("Could not change the CLI command"));
-                        await refreshCli();
-                      })
-                  }
-                >
-                  {t("Uninstall CLI")}
-                </ChromeButton>
-              </div>
-              {cliErr && (
-                <p className="codex-note" data-testid="cli-error">{cliErr}</p>
-              )}
-            </div>
+                />
+                {cliErr && (
+                  <p className="codex-note" data-testid="cli-error">{cliErr}</p>
+                )}
+              </ChromeCard>
+            </ChromeSection>
 
             <RemoteMcpSection settings={settings} />
             <ForgeSection worktreesDir={info.worktreesDir} />
@@ -1107,30 +1127,32 @@ function NewChatDefaultField(props: { settings: Settings; info: AppInfo }) {
       (lead) => t("%@ + itself", lead),
     );
   return (
-    <label className="wt-field settings-field-gap">
-      <span>{t("Default model")}</span>
-      <ChromeSelect
-        className="model-select"
-        aria-label={t("Default model")}
-        value={chosen ?? ""}
-        onChange={(e) =>
-          tryCall("settings:set", { newThreadDefaultPairId: e.target.value || null })
-        }
-      >
-        <option value="">{t("Last selection")}</option>
-        {pairs
-          .filter((p) => usable.has(p.id) || p.id === chosen)
-          .map((p) => (
-            <option key={p.id} value={p.id}>
-              {usable.has(p.id) ? title(p) : t("%@ (unavailable)", title(p))}
-            </option>
-          ))}
-      </ChromeSelect>
-      {status === "unavailable" && (
-        <p className="codex-note">
-          {t("The selected pairing is unavailable. New chats will use Last selection.")}
-        </p>
-      )}
-    </label>
+    <ChromeRow
+      title={t("Default model")}
+      detail={
+        status === "unavailable"
+          ? t("The selected pairing is unavailable. New chats will use Last selection.")
+          : undefined
+      }
+      control={
+        <ChromeSelect
+          className="model-select"
+          aria-label={t("Default model")}
+          value={chosen ?? ""}
+          onChange={(e) =>
+            tryCall("settings:set", { newThreadDefaultPairId: e.target.value || null })
+          }
+        >
+          <option value="">{t("Last selection")}</option>
+          {pairs
+            .filter((p) => usable.has(p.id) || p.id === chosen)
+            .map((p) => (
+              <option key={p.id} value={p.id}>
+                {usable.has(p.id) ? title(p) : t("%@ (unavailable)", title(p))}
+              </option>
+            ))}
+        </ChromeSelect>
+      }
+    />
   );
 }

@@ -2,13 +2,17 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-25: Remote MCP settings rows under Settings > Connections (outside Alpha).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { RemoteMcpStatus, Settings } from "../../shared/types";
 import { api, tryCall } from "../client";
 import { useT } from "../locale";
 import { FullAccessShieldIcon } from "./StatusIcons";
 import {
   ChromeButton,
+  ChromeCard,
+  ChromeRow,
+  ChromeRowDivider,
+  ChromeSection,
   ChromeSwitch,
   ChromeTextInput,
 } from "./ChromeControls";
@@ -95,89 +99,96 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
       );
 
   return (
-    <div className="remote-mcp-section" data-testid="remote-mcp-section">
-      <h4 className="sub-head">{t("Remote MCP")}</h4>
-      <div className="choice-row">
-        <span className="chrome-inline-switch-label">{t("Remote MCP")}</span>
-        <ChromeSwitch
-          aria-label={t("Remote MCP")}
-          checked={enabled}
-          data-testid="remote-mcp-toggle"
-          onChange={() => tryCall("settings:set", { remoteMCPEnabled: !enabled })}
-        />
-      </div>
-      <p className="codex-note">
-        {t(
-          "Let cloud agents such as Muse or Grok Bot control this edition of Tivano over MCP, through a tunnel you run. Each agent needs your approval here once. Approvals and questions in chats still wait in Tivano.",
-        )}
-      </p>
-
-      <div className="choice-row">
-        <span className="chrome-inline-switch-label">
-          <FullAccessShieldIcon />
-          {t("Run remote chats without approval")}
-        </span>
-        <ChromeSwitch
-          aria-label={t("Run remote chats without approval")}
-          checked={settings.remoteMCPFullAccess === true}
-          data-testid="remote-mcp-full-access-toggle"
-          onChange={() =>
-            tryCall("settings:set", {
-              remoteMCPFullAccess: settings.remoteMCPFullAccess !== true,
-            })
+    <ChromeSection
+      className="remote-mcp-section"
+      data-testid="remote-mcp-section"
+      title={t("Remote MCP")}
+    >
+      <ChromeCard>
+        <ChromeRow
+          title={t("Remote MCP")}
+          detail={t(
+            "Let cloud agents such as Muse or Grok Bot control this edition of Tivano over MCP, through a tunnel you run. Each agent needs your approval here once. Approvals and questions in chats still wait in Tivano.",
+          )}
+          control={
+            <ChromeSwitch
+              aria-label={t("Remote MCP")}
+              checked={enabled}
+              data-testid="remote-mcp-toggle"
+              onChange={() => tryCall("settings:set", { remoteMCPEnabled: !enabled })}
+            />
           }
         />
-      </div>
-      <p className="codex-note">
-        {t(
-          "Chats that cloud agents create start in Full access: commands and file changes run without asking. Chats created while this is off, and your own chats, keep their permissions. Questions still wait in Tivano.",
-        )}
-      </p>
-
-      <label className="wt-field remote-mcp-url-field">
-        <span>{t("Public address")}</span>
-        <ChromeTextInput
-          className="wt-input mono"
-          data-testid="remote-mcp-public-url"
-          value={addressDraft}
-          placeholder={t("Paste your tunnel's HTTPS address")}
-          spellCheck={false}
-          onChange={(e) => setAddressDraft(e.target.value)}
-          onBlur={commitPublicUrl}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-          }}
+        <ChromeRowDivider />
+        <ChromeRow
+          title={
+            <>
+              <FullAccessShieldIcon />
+              {t("Run remote chats without approval")}
+            </>
+          }
+          detail={t(
+            "Chats that cloud agents create start in Full access: commands and file changes run without asking. Chats created while this is off, and your own chats, keep their permissions. Questions still wait in Tivano.",
+          )}
+          control={
+            <ChromeSwitch
+              aria-label={t("Run remote chats without approval")}
+              checked={settings.remoteMCPFullAccess === true}
+              data-testid="remote-mcp-full-access-toggle"
+              onChange={() =>
+                tryCall("settings:set", {
+                  remoteMCPFullAccess: settings.remoteMCPFullAccess !== true,
+                })
+              }
+            />
+          }
         />
-      </label>
-      <p className="codex-note" data-testid="remote-mcp-address-detail">
-        {addressDetail}
-      </p>
-
-      <div className="kv control-status" data-testid="remote-mcp-server-url">
-        <span>{t("Server URL")}</span>
-        <span className="remote-mcp-url-row">
-          <span className="mono">{mcpUrl}</span>
-          <ChromeButton
-            size="compact"
-            aria-label={t("Copy server URL")}
-            title={t("Copy server URL")}
-            onClick={() => {
-              if (!mcpUrl) return;
-              void navigator.clipboard?.writeText(mcpUrl);
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1200);
-            }}
-          >
-            {copied ? "✓" : t("Copy")}
-          </ChromeButton>
-        </span>
-      </div>
-
-      <div className="kv control-status" data-testid="remote-mcp-status">
-        <span>{t("Remote MCP status")}</span>
-        <span>
-          {statusText}
-          {enabled && !listening && status?.failure && (
+        <ChromeRowDivider />
+        <ChromeRow
+          title={t("Public address")}
+          detail={<span data-testid="remote-mcp-address-detail">{addressDetail}</span>}
+          control={
+            <ChromeTextInput
+              className="wt-input mono remote-mcp-url-input"
+              data-testid="remote-mcp-public-url"
+              value={addressDraft}
+              placeholder={t("Paste your tunnel's HTTPS address")}
+              spellCheck={false}
+              onChange={(e) => setAddressDraft(e.target.value)}
+              onBlur={commitPublicUrl}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
+            />
+          }
+        />
+        <ChromeRowDivider />
+        <ChromeRow
+          title={t("Server URL")}
+          data-testid="remote-mcp-server-url"
+          detail={<span className="mono">{mcpUrl}</span>}
+          control={
+            <ChromeButton
+              size="compact"
+              aria-label={t("Copy server URL")}
+              title={t("Copy server URL")}
+              onClick={() => {
+                if (!mcpUrl) return;
+                void navigator.clipboard?.writeText(mcpUrl);
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1200);
+              }}
+            >
+              {copied ? "✓" : t("Copy")}
+            </ChromeButton>
+          }
+        />
+        <ChromeRowDivider />
+        <ChromeRow
+          title={t("Remote MCP status")}
+          data-testid="remote-mcp-status"
+          detail={statusText}
+          control={enabled && !listening && status?.failure ? (
             <ChromeButton
               size="compact"
               className="control-retry"
@@ -194,61 +205,68 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
             >
               {t("Retry")}
             </ChromeButton>
-          )}
-        </span>
-      </div>
-
-      {(status?.grants ?? []).map((g) => {
-        const scopeLabel = g.scopes.includes("tivano.write")
-          ? t("Full control")
-          : t("Read only");
-        const detail =
-          g.lastUsedAt !== undefined
-            ? `${scopeLabel} · ${t("Last used %@", formatRelative(g.lastUsedAt, settings.language))}`
-            : scopeLabel;
-        return (
-          <div className="remote-mcp-grant" key={g.id} data-grant={g.id}>
-            <div className="mcp-row-main">
-              <div className="mcp-name">{g.clientName}</div>
-              <div className="mcp-st">{detail}</div>
-            </div>
-            <div className="mcp-row-ops">
-              <ChromeButton
-                destructive
-                className="remote-mcp-revoke"
-                onClick={() =>
-                  void api()
-                    .invoke("remoteMcp:revoke", { id: g.id })
-                    .then((s) => {
-                      if (mounted.current && s) setStatus(s as RemoteMcpStatus);
-                    })
-                    .catch(() => {})
+          ) : undefined}
+        />
+        {(status?.grants ?? []).map((g) => {
+          const scopeLabel = g.scopes.includes("tivano.write")
+            ? t("Full control")
+            : t("Read only");
+          const detail =
+            g.lastUsedAt !== undefined
+              ? scopeLabel + " · " + t("Last used %@", formatRelative(g.lastUsedAt, settings.language))
+              : scopeLabel;
+          return (
+            <Fragment key={g.id}>
+              <ChromeRowDivider />
+              <ChromeRow
+                className="remote-mcp-grant"
+                data-grant={g.id}
+                title={g.clientName}
+                detail={detail}
+                control={
+                  <ChromeButton
+                    destructive
+                    className="remote-mcp-revoke"
+                    onClick={() =>
+                      void api()
+                        .invoke("remoteMcp:revoke", { id: g.id })
+                        .then((s) => {
+                          if (mounted.current && s) setStatus(s as RemoteMcpStatus);
+                        })
+                        .catch(() => {})
+                    }
+                  >
+                    {t("Revoke access")}
+                  </ChromeButton>
                 }
-              >
-                {t("Revoke access")}
-              </ChromeButton>
-            </div>
-          </div>
-        );
-      })}
-
-      {(status?.grants.length ?? 0) >= 2 && (
-        <div className="choice-row">
-          <ChromeButton
-            destructive
-            onClick={() =>
-              void api()
-                .invoke("remoteMcp:revoke-all", {})
-                .then((s) => {
-                  if (mounted.current && s) setStatus(s as RemoteMcpStatus);
-                })
-                .catch(() => {})
-            }
-          >
-            {t("Revoke all")}
-          </ChromeButton>
-        </div>
-      )}
-    </div>
+              />
+            </Fragment>
+          );
+        })}
+        {(status?.grants.length ?? 0) >= 2 && (
+          <>
+            <ChromeRowDivider />
+            <ChromeRow
+              title={t("Approved agents")}
+              control={
+                <ChromeButton
+                  destructive
+                  onClick={() =>
+                    void api()
+                      .invoke("remoteMcp:revoke-all", {})
+                      .then((s) => {
+                        if (mounted.current && s) setStatus(s as RemoteMcpStatus);
+                      })
+                      .catch(() => {})
+                  }
+                >
+                  {t("Revoke all")}
+                </ChromeButton>
+              }
+            />
+          </>
+        )}
+      </ChromeCard>
+    </ChromeSection>
   );
 }

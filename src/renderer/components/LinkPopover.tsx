@@ -14,6 +14,7 @@ import { useEffect } from "react";
 import { useT } from "../locale";
 import { tryCall } from "../client";
 import { parseMergeRequestLink } from "../../shared/mergeRequestLink";
+import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
 
 export interface LinkPopoverState {
   href: string;
@@ -70,7 +71,8 @@ export function LinkPopover(props: {
   const merge =
     state.chatId !== undefined ? parseMergeRequestLink(state.href) : undefined;
   return (
-    <div
+    <PopoverMenu
+      scrolls={false}
       className="link-pop"
       role="menu"
       aria-label={t("Link")}
@@ -79,9 +81,11 @@ export function LinkPopover(props: {
     >
       {merge && state.chatId && (
         <>
-          <button
+          <PopoverItem
             role="menuitem"
             className="suggest-row"
+            leading={<span className="dl-icon" aria-hidden="true">⎇</span>}
+            title={<span className="suggest-name">{t("Merge %@", merge.label)}</span>}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               onClose();
@@ -91,16 +95,15 @@ export function LinkPopover(props: {
                 prompt: merge.prompt,
               });
             }}
-          >
-            <span className="dl-icon" aria-hidden="true">⎇</span>
-            <span className="suggest-name">{t("Merge %@", merge.label)}</span>
-          </button>
-          <div className="link-pop-sep" role="separator" />
+          />
+          <PopoverDivider />
         </>
       )}
-      <button
+      <PopoverItem
         role="menuitem"
         className="suggest-row"
+        leading={<span className="dl-icon" aria-hidden="true">🌐</span>}
+        title={<span className="suggest-name">{t("Open Link")}</span>}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           onClose();
@@ -111,22 +114,18 @@ export function LinkPopover(props: {
             threadId: state.chatId,
           });
         }}
-      >
-        <span className="dl-icon" aria-hidden="true">🌐</span>
-        <span className="suggest-name">{t("Open Link")}</span>
-      </button>
-      <button
+      />
+      <PopoverItem
         role="menuitem"
         className="suggest-row"
+        leading={<span className="dl-icon" aria-hidden="true">🔗</span>}
+        title={<span className="suggest-name">{t("Copy Link")}</span>}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           onClose();
           void navigator.clipboard.writeText(state.href);
         }}
-      >
-        <span className="dl-icon" aria-hidden="true">🔗</span>
-        <span className="suggest-name">{t("Copy Link")}</span>
-      </button>
-    </div>
+      />
+    </PopoverMenu>
   );
 }

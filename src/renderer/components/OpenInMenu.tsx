@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { api, callApi } from "../client";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
+import { PopoverDivider, PopoverItem, PopoverNote, PopoverSectionHeader } from "./ChromeControls";
 
 interface EditorEntry {
   id: string;
@@ -53,42 +54,36 @@ export function OpenInItems(props: {
 
   return (
     <>
-      <div className="openin-section">{t("Open in")}</div>
-      <button
-        type="button"
+      <PopoverSectionHeader className="openin-section" title={t("Open in")} />
+      <PopoverItem
         role="menuitem"
         {...props.itemProps}
         disabled={!props.hasDirectory}
+        title={fileManager}
         onClick={() => act(() => callApi("folder:reveal", { threadId: props.threadId }))}
-      >
-        {fileManager}
-      </button>
+      />
       {editors.map((ed) => (
-        <button
+        <PopoverItem
           key={ed.id}
-          type="button"
           role="menuitem"
           {...props.itemProps}
           disabled={!props.hasDirectory}
           data-editor={ed.id}
+          title={t(ed.name)}
           onClick={() =>
             act(() => callApi("openin:open", { threadId: props.threadId, editorId: ed.id }))
           }
-        >
-          {t(ed.name)}
-        </button>
+        />
       ))}
-      <div className="openin-divider" aria-hidden="true" />
-      <button
-        type="button"
+      <PopoverDivider />
+      <PopoverItem
         role="menuitem"
         {...props.itemProps}
         disabled={!props.hasDirectory}
+        title={t("Copy path")}
         onClick={() => act(() => callApi("folder:copy", { threadId: props.threadId }))}
-      >
-        {t("Copy path")}
-      </button>
-      {note && <div className="openin-note">{note}</div>}
+      />
+      {note && <PopoverNote className="openin-note">{note}</PopoverNote>}
     </>
   );
 }
