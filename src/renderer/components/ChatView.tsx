@@ -85,6 +85,7 @@ import {
 import {
   groupMessages,
   partitionGroup,
+  turnCompletion,
   formatDuration,
   type TimelineItem,
   type TurnGroup,
@@ -931,24 +932,11 @@ export function ChatView(props: {
       // worked line, even when there were no tool steps to disclose. Only
       // the live turn stays open while its WorkingIndicator owns the tail.
       if (item.kind !== "turn" || (item.turnId === liveTurnId && liveTurnActive)) continue;
-      const { steps, open } = partitionGroup(item);
+      const { steps } = partitionGroup(item);
       const stepIds = new Set(steps.map((m) => m.id));
-      // v3.2.2 TurnFinishedBlock.Derived: a blank assistant row (possible
-      // when a turn failed mid-stream) is not conversation and does not
-      // decide the turn's outcome wording.
-      const conversation = open.filter(
-        (m) => m.role !== "assistant" || m.content.trim() !== "",
-      );
-      let status: Message["status"] | undefined;
-      for (let i = conversation.length - 1; i >= 0; i--) {
-        if (conversation[i]!.role === "assistant") {
-          status = conversation[i]!.status;
-          break;
-        }
-      }
-      const first = item.messages[0]!;
-      const last = item.messages[item.messages.length - 1]!;
-      const dur = formatDuration(first.ts, last.ts, lang);
+      const completion = turnCompletion(item, thread?.turn);
+      const status = completion.status;
+      const dur = formatDuration(completion.startedAt, completion.endedAt, lang);
       const stateLabel =
         status === "error" ? t("Failed after %@", dur)
         : status === "cancelled" || status === "denied" || status === "interrupted"
@@ -957,7 +945,7 @@ export function ChatView(props: {
       map.set(item, { steps, stepIds, stateLabel });
     }
     return map;
-  }, [windowedItems, liveTurnId, liveTurnActive, lang, t]);
+  }, [windowedItems, liveTurnId, liveTurnActive, thread?.turn, lang, t]);
   const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
   const [expandedPrompts, setExpandedPrompts] = useState<Record<string, boolean>>({});
   const [healEpochs, setHealEpochs] = useState<Record<string, number>>({});

@@ -7,7 +7,7 @@
 // one (pre-A22 stores) is claimed by the next turn group it precedes.
 // Untagged system rows (limit notes, send-now failures) stay lone rows.
 
-import type { LanguageId, Message } from "../shared/types";
+import type { LanguageId, Message, Turn } from "../shared/types";
 
 export interface TurnGroup {
   kind: "turn";
@@ -78,6 +78,34 @@ export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[
     } else open.push(m);
   }
   return { steps, open };
+}
+
+export function turnCompletion(
+  g: TurnGroup,
+  latestTurn?: Turn | null,
+): { status: Message["status"] | undefined; startedAt: number; endedAt: number } {
+  let assistant: Message | undefined;
+  let summarized: Message | undefined;
+  for (let i = g.messages.length - 1; i >= 0; i--) {
+    const m = g.messages[i]!;
+    if (m.role !== "assistant") continue;
+    assistant ??= m;
+    if (m.turnSummary) {
+      summarized = m;
+      break;
+    }
+  }
+  const turn = latestTurn?.id === g.turnId ? latestTurn : undefined;
+  const terminalTurnStatus =
+    turn && turn.status !== "running" && turn.status !== "waiting-approval"
+      ? turn.status
+      : undefined;
+  const summary = summarized?.turnSummary;
+  return {
+    status: summary?.status ?? terminalTurnStatus ?? assistant?.status,
+    startedAt: summary?.startedAt ?? turn?.startedAt ?? g.messages[0]!.ts,
+    endedAt: summary?.endedAt ?? turn?.endedAt ?? g.messages[g.messages.length - 1]!.ts,
+  };
 }
 
 /** Frozen RelativeTime.duration port — narrow width, at most the largest

@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Application service layer: owns projects, threads, turns and approvals.
 // Every mutation flows through the Store; every stream event is checked
@@ -1004,6 +1004,10 @@ export class Engine {
         m.status = "interrupted";
         m.content += `\n\n*${INTERRUPTED_MARKER}*`;
       }
+    }
+    const assistant = t.messages.find((m) => m.id === turn.assistantMessageId);
+    if (assistant) {
+      assistant.turnSummary = { startedAt: turn.startedAt, endedAt: now, status: "interrupted" };
     }
     return true;
   }
@@ -5764,17 +5768,20 @@ export class Engine {
   private endTurn(thread: ChatThread, turn: Turn, status: Turn["status"]): void {
     this.flushPendingChunk(thread.id);
     turn.status = status;
-    turn.endedAt = Date.now();
+    const endedAt = Date.now();
+    turn.endedAt = endedAt;
     this.turnLastEvent.delete(turn.id);
     turn.quietMinutes = undefined;
     const msg = thread.messages.find((m) => m.id === turn.assistantMessageId);
-    if (msg && msg.status === "streaming") {
-      msg.status =
-        status === "done" ? "done"
-        : status === "cancelled" ? "cancelled"
-        : status === "denied" ? "denied"
-        : status === "interrupted" ? "interrupted"
-        : "error";
+    const outcome =
+      status === "done" ? "done"
+      : status === "cancelled" ? "cancelled"
+      : status === "denied" ? "denied"
+      : status === "interrupted" ? "interrupted"
+      : "error";
+    if (msg) {
+      if (msg.status === "streaming") msg.status = outcome;
+      msg.turnSummary = { startedAt: turn.startedAt, endedAt, status: outcome };
     }
     if (turn.approval && turn.approval.status === "pending" && status !== "waiting-approval") {
       turn.approval.status = "expired";

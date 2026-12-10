@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F03 timeline grouping: turnId clusters, legacy user-message claiming,
 // lone rows, partition and frozen duration formatting.
@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   groupMessages,
   partitionGroup,
+  turnCompletion,
   formatDuration,
   type TurnGroup,
 } from "../src/renderer/messageGroups";
@@ -101,6 +102,44 @@ describe("F03 messageGroups", () => {
     expect(steps.map((m) => m.id)).toEqual([tool.id]);
     expect(open.map((m) => m.id)).toEqual([u.id, plan.id, reply.id]);
     expect(open.at(-1)!.content).toBe("the finished answer");
+  });
+
+  it("turnCompletion uses the persisted terminal summary instead of row timestamps", () => {
+    const u = msg({ role: "user", turnId: "t1", ts: 1_000 });
+    const a = msg({
+      turnId: "t1",
+      content: "",
+      status: "error",
+      ts: 1_000,
+      turnSummary: { startedAt: 1_000, endedAt: 119_000, status: "error" },
+    });
+    const tool = msg({ turnId: "t1", kind: "tool", ts: 999_000 });
+    const g = { kind: "turn", turnId: "t1", messages: [u, a, tool] } as TurnGroup;
+    expect(turnCompletion(g)).toEqual({ status: "error", startedAt: 1_000, endedAt: 119_000 });
+  });
+
+  it("turnCompletion keeps the outcome of a blank legacy assistant row", () => {
+    const u = msg({ role: "user", turnId: "t1", ts: 1_000 });
+    const a = msg({ turnId: "t1", content: "", status: "cancelled", ts: 2_000 });
+    const g = { kind: "turn", turnId: "t1", messages: [u, a] } as TurnGroup;
+    expect(turnCompletion(g).status).toBe("cancelled");
+  });
+
+  it("turnCompletion falls back to the persisted latest turn for legacy rows", () => {
+    const u = msg({ role: "user", turnId: "t1", ts: 1_000 });
+    const a = msg({ turnId: "t1", content: "done", status: "done", ts: 1_000 });
+    const g = { kind: "turn", turnId: "t1", messages: [u, a] } as TurnGroup;
+    expect(
+      turnCompletion(g, {
+        id: "t1",
+        threadId: "thread",
+        status: "done",
+        seq: 0,
+        startedAt: 10_000,
+        endedAt: 70_000,
+        assistantMessageId: a.id,
+      }),
+    ).toEqual({ status: "done", startedAt: 10_000, endedAt: 70_000 });
   });
 
   it("formatDuration matches the frozen narrow 2-unit style", () => {
