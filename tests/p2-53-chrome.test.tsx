@@ -603,6 +603,48 @@ describe("P2-53 window chrome simplification", () => {
     expect(standaloneHtml).toContain("不在项目里工作");
   });
 
+  it("localizes the untitled sentinel on branch provenance and hidden helper rows", () => {
+    const { settings } = mockEnv("zh-Hans");
+    const branchThread: ChatThread = {
+      id: "branch-p008",
+      title: "Branch copy",
+      projectId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+      branchOrigin: { sourceThreadId: "missing-source", sourceTitle: "New thread" },
+    };
+    const helperThread: ChatThread = {
+      id: "helper-p008",
+      title: "New thread",
+      projectId: null,
+      createdAt: 2,
+      updatedAt: 2,
+      messages: [],
+      turn: { status: "running" } as ChatThread["turn"],
+      sessionGrants: [],
+      parentThreadId: branchThread.id,
+    };
+
+    const html = renderInLang(
+      "zh-Hans",
+      createElement(ChatView, {
+        thread: branchThread,
+        threads: [branchThread, helperThread],
+        providerLabel: "Mock Provider",
+        mode: "mock",
+        settings: { ...settings, hydraAutoOpensPanels: false },
+      }),
+    );
+
+    expect(html).toContain("分叉自 新对话");
+    expect(html).toContain("新对话 正在工作");
+    expect(html).not.toContain("分叉自 New thread");
+    expect(html).not.toContain("New thread 正在工作");
+  });
+
   it("moves an untouched draft through threads:move-affiliation from the location menu", async () => {
     const { thread: baseThread } = mockEnv("en");
     const calls: { channel: string; payload: unknown }[] = [];

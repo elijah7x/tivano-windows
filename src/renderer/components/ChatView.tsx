@@ -2422,7 +2422,10 @@ export function ChatView(props: {
                 }}
               >
                 {hiddenWorking.length === 1
-                  ? t("%@ is working", first.hydraHead?.name ?? first.title)
+                  ? t(
+                      "%@ is working",
+                      first.hydraHead?.name ?? threadDisplayTitle(first.title, t),
+                    )
                   : t("%d sub-agents working", String(hiddenWorking.length))}
               </button>
             );
@@ -2509,7 +2512,7 @@ function BranchOriginRow(props: { origin: ThreadBranchOrigin; sourceExists: bool
     <div className="branch-origin-row" role="note">
       <span className="branch-origin-line" aria-hidden="true" />
       <span className="branch-origin-label">
-        {t("Branched from %@", props.origin.sourceTitle)}
+        {t("Branched from %@", threadDisplayTitle(props.origin.sourceTitle, t))}
       </span>
       {props.sourceExists && (
         <button
