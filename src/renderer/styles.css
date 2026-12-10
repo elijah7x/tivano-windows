@@ -7283,7 +7283,7 @@ input[type="range"]::-webkit-slider-thumb{appearance:none;-webkit-appearance:non
    padding with 11px vertical padding. */
 .chrome-section{display:block;margin:0 0 36px}
 .chrome-section-head{display:flex;align-items:center;gap:8px;min-height:28px;margin:0 0 12px;color:var(--text);font-size:calc(13px + var(--fs-ui-off));font-weight:600}
-.chrome-section-title{flex:0 1 auto}
+.chrome-section .chrome-section-title{flex:0 1 auto;margin:0;color:var(--text-2);font-size:inherit;font-weight:inherit;letter-spacing:normal;text-transform:none}
 .chrome-section-accessory{color:var(--text-2);font-weight:400}
 .chrome-section-spacer{flex:1}
 .chrome-card{border:0;border-radius:16px;background:color-mix(in srgb,var(--text) 3%,transparent);overflow:hidden}
@@ -7312,7 +7312,7 @@ input[type="range"]::-webkit-slider-thumb{appearance:none;-webkit-appearance:non
 .chrome-popover-leading{display:inline-flex;flex:0 0 auto;align-items:center}
 .chrome-popover-text{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chrome-popover-detail{color:var(--text-2);font-size:calc(11px + var(--fs-ui-off));white-space:nowrap}
-.chrome-visual-picker{display:flex;flex:0 0 auto;flex-wrap:wrap;gap:14px}
+.chrome-visual-picker{display:flex;flex:0 0 auto;flex-wrap:wrap;gap:12px}
 .chrome-visual-tile{display:flex;flex-direction:column;align-items:center;gap:6px;width:auto;min-height:0;height:auto;padding:0;border:0;background:transparent;color:var(--text)}
 .chrome-visual-tile:hover:not(:disabled){background:transparent}
 .chrome-visual-stage{position:relative;display:grid;place-items:center;width:76px;height:48px;border-radius:6px;box-sizing:border-box;overflow:visible;background:var(--surface-2)}
