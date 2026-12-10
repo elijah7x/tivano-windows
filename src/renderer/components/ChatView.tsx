@@ -11,6 +11,7 @@ import { INTERRUPTED_MARKER } from "../../shared/types";
 import { AttachChip } from "./AttachChip";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
 import { useT } from "../locale";
+import { threadDisplayTitle } from "../threadTitle";
 import { translateError, translateNotice } from "../i18n";
 import {
   invalidateMarkdownCache,
@@ -1641,7 +1642,7 @@ export function ChatView(props: {
             ☰
           </button>
         )}
-        <h1>{thread.title}</h1>
+        <h1>{threadDisplayTitle(thread.title, t)}</h1>
         <span className="badge mock chat-status-badge" title={badgeTitle}>
           {badgeText}
         </span>
@@ -1839,7 +1840,7 @@ export function ChatView(props: {
       {thread && !thread.hydraHead && popsOn && !hydraPanelHidden && (
         <AutoPopPanels
           heads={heads}
-          parentTitle={thread.title}
+          parentTitle={threadDisplayTitle(thread.title, t)}
           readOnly={!!props.readOnly}
           settings={props.settings}
           popHeld={popHeld}

@@ -109,7 +109,7 @@ export async function runNewThreadPromptChecks({
   const qZh = await page.locator(".ntp-q").innerText();
   verify(
     "NTP-07 zh-Hans question + link",
-    qZh.includes("要在") && qZh.includes("里构建什么") &&
+    qZh.includes("我们要在") && qZh.includes("里构建什么") &&
       (await page.locator(".ntp-q .ntp-link").innerText()) === "NTP Added",
     qZh,
   );

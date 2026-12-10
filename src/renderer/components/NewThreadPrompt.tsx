@@ -1,15 +1,12 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-10.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Frozen NewThreadPrompt: the centred question and editable affiliation
-// before a thread's first message. "What should we build in <project>?"
-// where the name is a dotted-underline button opening the location menu:
-// work without a project, every project with its icon and a check on the
-// current one, and "Add project…". Moves go through
-// threads:move-affiliation — the engine only allows them before the first
-// message and main closes the thread's terminals, matching frozen.
-// Bounded: "Add project…" uses the same name-first inline field the
-// sidebar offers (projects:create auto-binds a managed directory); the
-// frozen folder panel is not ported. Entrance animation is CSS-only.
+// Bounded port of Tivano/App/Views/Chat/NewThreadPrompt.swift (v3.2.2):
+// the centred question and editable affiliation before a thread's first
+// message. Moves go through threads:move-affiliation — the engine only
+// allows them before the first message and main closes the thread's
+// terminals, matching frozen. Bounded: "Add project…" uses the same
+// name-first inline field the sidebar offers (projects:create auto-binds a
+// managed directory); the frozen folder panel is not ported.
 
 import { useEffect, useRef, useState } from "react";
 import type { ChatThread, Project } from "../../shared/types";
@@ -26,7 +23,13 @@ export function NewThreadPrompt(props: {
   const [choosing, setChoosing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+
+  // Frozen locationMenu: active projects first, shelved projects after them.
+  const orderedProjects = [
+    ...projects.filter((p) => !p.isShelved),
+    ...projects.filter((p) => p.isShelved),
+  ];
 
   useEffect(() => {
     if (!choosing) return;
@@ -38,15 +41,16 @@ export function NewThreadPrompt(props: {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.stopPropagation();
         setChoosing(false);
         setAdding(false);
       }
     };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
     };
   }, [choosing]);
 
@@ -55,10 +59,12 @@ export function NewThreadPrompt(props: {
       setChoosing(false);
       return;
     }
+    // Frozen newThreadLocation write: moving an untouched draft retargets the
+    // same thread, so the centred sentence changes with the selection at once.
     void callApi("threads:move-affiliation", { id: thread.id, projectId }).then((r) => {
       const res = r as { moved?: boolean } | undefined;
       if (res?.moved === false) clientStore.reportError(t("Could not change thread location"));
-    });
+    }).catch(() => {});
     setChoosing(false);
     setAdding(false);
   };
@@ -70,9 +76,12 @@ export function NewThreadPrompt(props: {
       const made = r as { project?: { id: string } } | { id?: string } | undefined;
       const id = (made as { project?: { id: string } })?.project?.id ?? (made as { id?: string })?.id;
       if (id) move(id);
-    });
+    }).catch(() => {});
   };
 
+  // LocalizedStringKey interpolation cannot style one substituted phrase in
+  // the DOM. Splitting the localized pattern preserves every language's word
+  // order while the project-name segment stays the accented button.
   const question = project
     ? t("What should we build in %@?", "@@split@@").split("@@split@@")
     : null;
@@ -84,20 +93,22 @@ export function NewThreadPrompt(props: {
         role="menuitemradio"
         aria-checked={!thread.projectId}
         className="ntp-item"
+        data-testid="location-standalone"
         onClick={() => move(null)}
       >
         <span className="ntp-check" aria-hidden="true">{!thread.projectId ? "✓" : ""}</span>
-        <span>{t("Work without a project")}</span>
+        <span className="ntp-name">{t("Work without a project")}</span>
       </button>
-      <div className="ntp-sep" />
-      <div className="ntp-head">{t("Projects")}</div>
-      {projects.map((p) => (
+      {orderedProjects.length > 0 && <div className="ntp-sep" />}
+      {orderedProjects.length > 0 && <div className="ntp-head">{t("Projects")}</div>}
+      {orderedProjects.map((p) => (
         <button
           type="button"
           role="menuitemradio"
           aria-checked={thread.projectId === p.id}
           key={p.id}
           className="ntp-item"
+          data-testid={`location-project-${p.id}`}
           onClick={() => move(p.id)}
         >
           <span className="ntp-check" aria-hidden="true">{thread.projectId === p.id ? "✓" : ""}</span>
@@ -117,7 +128,10 @@ export function NewThreadPrompt(props: {
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") submitNew();
-              if (e.key === "Escape") setAdding(false);
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setAdding(false);
+              }
             }}
           />
           <button type="button" className="btn" onClick={submitNew} disabled={!newName.trim()}>
@@ -125,9 +139,10 @@ export function NewThreadPrompt(props: {
           </button>
         </div>
       ) : (
-        <button type="button" className="ntp-item" onClick={() => setAdding(true)}>
+        <button type="button" className="ntp-item" data-testid="location-add-project" onClick={() => setAdding(true)}>
           <span className="ntp-check" aria-hidden="true" />
-          <span>{t("Add project…")}</span>
+          <span className="ntp-icon" aria-hidden="true">＋</span>
+          <span className="ntp-name">{t("Add project…")}</span>
         </button>
       )}
     </div>
@@ -142,6 +157,7 @@ export function NewThreadPrompt(props: {
         aria-label={title}
         aria-haspopup="menu"
         aria-expanded={choosing}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => setChoosing((c) => !c)}
       >
         {title}
@@ -153,14 +169,14 @@ export function NewThreadPrompt(props: {
   return (
     <div className="center-state ntp">
       {project ? (
-        <p className="ntp-q">
+        <div className="ntp-q">
           {question![0]}
           {affilBtn(project.name)}
           {question![1]}
-        </p>
+        </div>
       ) : (
         <>
-          <p className="ntp-q">{t("What should we build?")}</p>
+          <div className="ntp-q">{t("What should we build?")}</div>
           <p className="ntp-sub">
             {thread.projectId === null
               ? affilBtn(t("Work without a project"))
