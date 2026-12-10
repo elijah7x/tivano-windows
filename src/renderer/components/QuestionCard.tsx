@@ -10,6 +10,10 @@ import { useMemo, useState } from "react";
 import type { CodexQuestionRequest } from "../../shared/types";
 import { useT } from "../locale";
 import { tryCall } from "../client";
+import {
+  ChromeRadio,
+  ChromeTextInput,
+} from "./ChromeControls";
 
 /** Frozen parity: a choice whose label reads "recommended" is preselected. */
 const RECOMMENDED = /recommend/i;
@@ -100,7 +104,7 @@ export function QuestionCard(props: {
             <div className="qchoices" role="radiogroup" aria-label={current.prompt || current.header}>
               {current.choices.map((c) => (
                 <label key={c.label} className="qchoice">
-                  <input
+                  <ChromeRadio
                     type="radio"
                     name={`q-${question.providerKey}-${current.id}`}
                     checked={(selections[current.id] ?? []).includes(c.label)}
@@ -113,7 +117,7 @@ export function QuestionCard(props: {
             </div>
           )}
           {(current.allowsOther || current.choices.length === 0) && (
-            <input
+            <ChromeTextInput
               className="qother"
               type={current.isSecret ? "password" : "text"}
               placeholder={t("Other…")}

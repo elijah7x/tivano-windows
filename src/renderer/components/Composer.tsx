@@ -24,6 +24,7 @@ import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { ChromeSegmentedPicker } from "./ChromeControls";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
 function fmtSize(n: number): string {
@@ -58,6 +59,27 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
     gap: 6,
     layoutKey: `${usage?.usedTokens ?? ""}:${usage?.windowTokens ?? ""}`,
   });
+  useEffect(() => {
+    if (!open) return;
+    const down = (event: MouseEvent): void => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (buttonRef.current?.contains(target) || ctxPopRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const key = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    const blur = (): void => setOpen(false);
+    document.addEventListener("mousedown", down, true);
+    document.addEventListener("keydown", key, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("mousedown", down, true);
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", blur);
+    };
+  }, [open, ctxPopRef]);
   if (!usage) return null;
   const fraction =
     usage.windowTokens && usage.windowTokens > 0
@@ -181,6 +203,27 @@ export function Composer(props: {
     maxHeight: 240,
     layoutKey: `${dlItems === null ? "loading" : dlItems.length}`,
   });
+  useEffect(() => {
+    if (!dlOpen) return;
+    const down = (event: MouseEvent): void => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (dlButtonRef.current?.contains(target) || dlMenuRef.current?.contains(target)) return;
+      setDlOpen(false);
+    };
+    const key = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setDlOpen(false);
+    };
+    const blur = (): void => setDlOpen(false);
+    document.addEventListener("mousedown", down, true);
+    document.addEventListener("keydown", key, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("mousedown", down, true);
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", blur);
+    };
+  }, [dlOpen, dlMenuRef]);
   const toggleDownloads = async () => {
     if (dlOpen) {
       setDlOpen(false);
@@ -361,21 +404,19 @@ export function Composer(props: {
     >
       <div className="composer-modes">
         <RuntimeModePicker thread={thread} readOnly={readOnly} />
-        <div className="imode-toggle" role="group" aria-label={t("Interaction mode")}>
-          {(["build", "plan"] as const).map((m) => (
-            <button
-              key={m}
-              className={`imode${(thread.interactionMode ?? "build") === m ? " on" : ""}`}
-              aria-pressed={(thread.interactionMode ?? "build") === m}
-              disabled={readOnly}
-              onClick={() =>
-                tryCall("threads:set-interaction-mode", { threadId: thread.id, mode: m })
-              }
-            >
-              {m === "build" ? t("Build") : t("Plan")}
-            </button>
-          ))}
-        </div>
+        <ChromeSegmentedPicker
+          className="imode-toggle"
+          ariaLabel={t("Interaction mode")}
+          value={thread.interactionMode ?? "build"}
+          disabled={readOnly}
+          options={[
+            { value: "build" as const, label: t("Build") },
+            { value: "plan" as const, label: t("Plan") },
+          ]}
+          onChange={(mode) =>
+            tryCall("threads:set-interaction-mode", { threadId: thread.id, mode })
+          }
+        />
         {props.mode === "codex" && <ModelPicker thread={thread} readOnly={readOnly} />}
         <span className="composer-modes-end">
           <ContextMeter thread={thread} />

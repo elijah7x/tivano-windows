@@ -16,6 +16,7 @@ import {
   themeById,
 } from "../theme";
 import { useT } from "../locale";
+import { ChromeButton, PopoverItem, PopoverMenu } from "./ChromeControls";
 
 /** v3.0.0 `swatch`: plain circle filled with the dynamic accent (or the
  *  OS system accent for System Accent, falling back to system blue when
@@ -50,7 +51,7 @@ export function AppearanceSplitCircleButton(props: {
   const left = props.mode === "dark" ? "#1E1E20" : "#FFFFFF";
   const right = props.mode === "light" ? "#FFFFFF" : "#1E1E20";
   return (
-    <button
+    <ChromeButton
       type="button"
       className="openin-btn appearance-btn"
       title={title}
@@ -62,7 +63,7 @@ export function AppearanceSplitCircleButton(props: {
         className="appearance-circle"
         style={{ background: `linear-gradient(to right, ${left} 50%, ${right} 50%)` }}
       />
-    </button>
+    </ChromeButton>
   );
 }
 
@@ -88,36 +89,39 @@ export function ThemePicker(props: {
     const key = (e: KeyboardEvent): void => {
       if (e.key === "Escape") setOpen(false);
     };
+    const blur = (): void => setOpen(false);
     window.addEventListener("mousedown", down);
     window.addEventListener("keydown", key);
+    window.addEventListener("blur", blur);
     return () => {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", blur);
     };
   }, [open]);
 
   const current = themeById(props.value);
 
   const item = (id: ThemeId) => (
-    <button
+    <PopoverItem
       key={id}
-      type="button"
       role="menuitemradio"
       aria-checked={id === props.value}
+      checked={id === props.value}
+      leading={
+        <Swatch id={id} appearanceMode={mode} osDark={osDark} systemAccentHex={systemAccentHex} />
+      }
+      title={t(themeById(id).name)}
       onClick={() => {
         props.onChange(id);
         setOpen(false);
       }}
-    >
-      <Swatch id={id} appearanceMode={mode} osDark={osDark} systemAccentHex={systemAccentHex} />
-      <span className="theme-name">{t(themeById(id).name)}</span>
-      {id === props.value && <span className="theme-check">✓</span>}
-    </button>
+    />
   );
 
   return (
     <div className="openin theme-picker" ref={rootRef}>
-      <button
+      <ChromeButton
         type="button"
         className="openin-btn theme-btn"
         aria-expanded={open}
@@ -127,11 +131,11 @@ export function ThemePicker(props: {
         <Swatch id={current.id} appearanceMode={mode} osDark={osDark} systemAccentHex={systemAccentHex} />
         <span className="theme-name">{t(current.name)}</span>
         <span className="theme-chev">▾</span>
-      </button>
+      </ChromeButton>
       {open && (
-        <div className="openin-menu theme-menu" role="menu" aria-label={t("Theme")}>
+        <PopoverMenu className="openin-menu theme-menu" role="menu" aria-label={t("Theme")}>
           {THEMES.map((th) => item(th.id))}
-        </div>
+        </PopoverMenu>
       )}
     </div>
   );

@@ -18,6 +18,9 @@ import { callApi } from "../client";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import {
+  ChromeTextInput,
+} from "./ChromeControls";
 
 type Naming = "none" | "create" | "rename";
 
@@ -102,11 +105,14 @@ export function BranchMenu(props: {
     const key = (e: KeyboardEvent): void => {
       if (e.key === "Escape") setOpen(false);
     };
+    const blur = (): void => setOpen(false);
     window.addEventListener("mousedown", down);
     window.addEventListener("keydown", key);
+    window.addEventListener("blur", blur);
     return () => {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", blur);
     };
   }, [open]);
 
@@ -322,7 +328,7 @@ export function BranchMenu(props: {
               <div className="openin-section">
                 {naming === "create" ? t("New branch") : t("Rename branch")}
               </div>
-              <input
+              <ChromeTextInput
                 className="branch-input"
                 type="text"
                 autoFocus

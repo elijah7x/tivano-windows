@@ -5,7 +5,7 @@
 // smaller secondary-line actions), plus the Codex CLI setup block and the
 // About block carrying the AGPL attribution this derivative owes upstream.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   LANGUAGE_IDS,
   LANGUAGE_LABELS,
@@ -62,6 +62,18 @@ import {
   TYPE_DEFAULT,
   TYPE_RANGE,
 } from "../../shared/typeScale";
+import {
+  ChromeButton,
+  ChromeCard,
+  ChromeRow,
+  ChromeRowDivider,
+  ChromeSection,
+  ChromeSegmentedPicker,
+  ChromeSelect,
+  ChromeSwitch,
+  ChromeTooltip,
+  ChromeVisualPicker,
+} from "./ChromeControls";
 
 export type SettingsPageId =
   | "appearance"
@@ -109,6 +121,33 @@ function sourceLabel(
     default:
       return s.launchProvider === "codex" ? t("unknown") : t("not a Codex launch");
   }
+}
+
+/** Settings row whose trailing control is the shared switch primitive. */
+function SettingsSwitchRow(props: {
+  title: string;
+  detail?: string | undefined;
+  checked: boolean;
+  disabled?: boolean | undefined;
+  onFlip: (next: boolean) => void;
+  testId?: string | undefined;
+}): React.JSX.Element {
+  const t = useT();
+  return (
+    <ChromeRow
+      title={t(props.title)}
+      detail={props.detail ? t(props.detail) : undefined}
+      control={
+        <ChromeSwitch
+          aria-label={t(props.title)}
+          data-testid={props.testId}
+          checked={props.checked}
+          disabled={props.disabled}
+          onChange={props.onFlip}
+        />
+      }
+    />
+  );
 }
 
 /** F33 CLI install state reported by main — real fs state, no caching. */
@@ -266,129 +305,153 @@ export function SettingsModal(props: {
       case "appearance":
         return (
           <>
-            <h3>{t("Language")}</h3>
-            <div className="choice-row" role="radiogroup" aria-label={t("Language")}>
-              {LANGUAGE_IDS.map((l) => (
-                <button
-                  key={l}
-                  role="radio"
-                  aria-checked={settings.language === l}
-                  className={`choice${settings.language === l ? " active" : ""}`}
-                  onClick={() => setLanguage(l)}
-                >
-                  {LANGUAGE_LABELS[l]}
-                </button>
-              ))}
-            </div>
+            <ChromeSection title={t("Language")}>
+              <ChromeCard>
+                <ChromeRow
+                  title={t("App language")}
+                  control={
+                    <ChromeSelect
+                      aria-label={t("App language")}
+                      value={settings.language}
+                      onChange={(e) => setLanguage(e.target.value as LanguageId)}
+                    >
+                      {LANGUAGE_IDS.map((l) => (
+                        <option key={l} value={l}>
+                          {LANGUAGE_LABELS[l]}
+                        </option>
+                      ))}
+                    </ChromeSelect>
+                  }
+                />
+              </ChromeCard>
+            </ChromeSection>
 
-            <h3>{t("Appearance & accent")}</h3>
-            <div className="theme-line">
-              <AppearanceSplitCircleButton
-                mode={settings.appearanceMode ?? "system"}
-                onChange={setAppearanceMode}
-              />
-              <ThemePicker
-                value={settings.theme}
-                appearanceMode={settings.appearanceMode ?? "system"}
-                osDark={osDark}
-                systemAccentHex={info.systemAccentColor ?? null}
-                onChange={setTheme}
-              />
-            </div>
-            <p className="codex-note">{t("Colors controls and highlighted text.")}</p>
-            <h3>{t("Weather window")}</h3>
+            <ChromeSection title={t("Appearance & accent")}>
+              <ChromeCard>
+                <ChromeRow
+                  title={t("Appearance & accent")}
+                  detail={t("Colors controls and highlighted text.")}
+                  control={
+                    <span className="theme-line">
+                      <AppearanceSplitCircleButton
+                        mode={settings.appearanceMode ?? "system"}
+                        onChange={setAppearanceMode}
+                      />
+                      <ThemePicker
+                        value={settings.theme}
+                        appearanceMode={settings.appearanceMode ?? "system"}
+                        osDark={osDark}
+                        systemAccentHex={info.systemAccentColor ?? null}
+                        onChange={setTheme}
+                      />
+                    </span>
+                  }
+                />
+              </ChromeCard>
+            </ChromeSection>
+
             {(() => {
               const weatherMode = resolveWeatherWindowMode(settings);
               return (
-                <>
-                  <div
-                    className="choice-row weather-picker"
-                    role="radiogroup"
-                    aria-label={t("Weather window")}
-                  >
-                    {WEATHER_WINDOW_MODES.map((mode) => {
-                      const active = weatherMode === mode;
-                      return (
-                        <button
-                          key={mode}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          data-weather-mode={mode}
-                          className={`choice weather-choice${active ? " active" : ""}`}
-                          onClick={() => tryCall("settings:set", { weatherWindowMode: mode })}
-                        >
-                          <WeatherWindowThumbnail mode={mode} />
-                          <span>{t(WEATHER_WINDOW_LABEL[mode])}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="codex-note">{t(WEATHER_WINDOW_DETAIL[weatherMode])}</p>
-                </>
+                <ChromeSection title={t("Weather window")}>
+                  <ChromeCard>
+                    <ChromeRow
+                      title={t("Weather window")}
+                      detail={t(WEATHER_WINDOW_DETAIL[weatherMode])}
+                      control={
+                        <ChromeVisualPicker
+                          className="weather-picker"
+                          ariaLabel={t("Weather window")}
+                          value={weatherMode}
+                          options={WEATHER_WINDOW_MODES.map((mode) => ({
+                            value: mode,
+                            label: t(WEATHER_WINDOW_LABEL[mode]),
+                            dataAttributes: { "data-weather-mode": mode },
+                          }))}
+                          renderPreview={(mode) => <WeatherWindowThumbnail mode={mode} />}
+                          onChange={(mode) => tryCall("settings:set", { weatherWindowMode: mode })}
+                        />
+                      }
+                    />
+                  </ChromeCard>
+                </ChromeSection>
               );
             })()}
 
             {/* F26: frozen WallpaperCard + Transparency slider — opaque window, honest semantics. */}
             <WallpaperSection settings={settings} />
 
-            <div className="fs-head">
-              <h3>{t("Font sizes")}</h3>
-              <button
-                className="choice fs-reset"
-                disabled={fontSizesAreDefault(settings.fontSizes)}
-                onClick={() =>
-                  tryCall("settings:set", {
-                    fontSizes: {
-                      ui: TYPE_DEFAULT.ui,
-                      content: TYPE_DEFAULT.content,
-                      code: TYPE_DEFAULT.code,
-                    },
-                  })
-                }
-              >
-                {t("Reset font sizes")}
-              </button>
-            </div>
-            {(
-              [
-                ["ui", "Interface font size", "Adjust Tivano's base font size"],
-                ["content", "Content font size", "Adjust the base font size of conversations"],
-                ["code", "Code font size", "Adjust the base font size of code in chat and diff views"],
-              ] as const
-            ).map(([cat, title, detail]) => {
-              const value = resolveFontSizes(settings.fontSizes)[cat];
-              const range = TYPE_RANGE[cat];
-              return (
-                <div className="fs-row" key={cat} data-cat={cat}>
-                  <div className="fs-text">
-                    <div className="fs-title">{t(title)}</div>
-                    <div className="fs-detail">{t(detail)}</div>
-                  </div>
-                  <div className="fs-stepper" role="group" aria-label={t(title)}>
-                    <button
-                      className="choice fs-step"
-                      aria-label={t("Decrease font size")}
-                      disabled={value <= range.min}
-                      onClick={() => tryCall("settings:set", { fontSizes: { [cat]: value - 1 } })}
-                    >
-                      −
-                    </button>
-                    <span className="fs-value" title={`${range.min}–${range.max}`}>
-                      {value} pt
-                    </span>
-                    <button
-                      className="choice fs-step"
-                      aria-label={t("Increase font size")}
-                      disabled={value >= range.max}
-                      onClick={() => tryCall("settings:set", { fontSizes: { [cat]: value + 1 } })}
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            <ChromeSection
+              title={t("Font sizes")}
+              trailing={
+                <ChromeTooltip text={t("Restore the stock 14 / 15 / 13 pt sizes.")}>
+                  <ChromeButton
+                    className="fs-reset"
+                    disabled={fontSizesAreDefault(settings.fontSizes)}
+                  onClick={() =>
+                    tryCall("settings:set", {
+                      fontSizes: {
+                        ui: TYPE_DEFAULT.ui,
+                        content: TYPE_DEFAULT.content,
+                        code: TYPE_DEFAULT.code,
+                      },
+                    })
+                  }
+                  >
+                    {t("Reset font sizes")}
+                  </ChromeButton>
+                </ChromeTooltip>
+              }
+            >
+              <ChromeCard>
+                {(
+                  [
+                    ["ui", "Interface font size", "Adjust Tivano's base font size"],
+                    ["content", "Content font size", "Adjust the base font size of conversations"],
+                    ["code", "Code font size", "Adjust the base font size of code in chat and diff views"],
+                  ] as const
+                ).map(([cat, title, detail], index) => {
+                  const value = resolveFontSizes(settings.fontSizes)[cat];
+                  const range = TYPE_RANGE[cat];
+                  return (
+                    <Fragment key={cat}>
+                      {index > 0 && <ChromeRowDivider />}
+                      <ChromeRow
+                        className="fs-row"
+                        data-cat={cat}
+                        title={t(title)}
+                        detail={t(detail)}
+                        control={
+                          <div className="fs-stepper" role="group" aria-label={t(title)}>
+                            <ChromeButton
+                              size="compact"
+                              className="fs-step"
+                              aria-label={t("Decrease font size")}
+                              disabled={value <= range.min}
+                              onClick={() => tryCall("settings:set", { fontSizes: { [cat]: value - 1 } })}
+                            >
+                              −
+                            </ChromeButton>
+                            <span className="fs-value" title={`${range.min}–${range.max}`}>
+                              {value} pt
+                            </span>
+                            <ChromeButton
+                              size="compact"
+                              className="fs-step"
+                              aria-label={t("Increase font size")}
+                              disabled={value >= range.max}
+                              onClick={() => tryCall("settings:set", { fontSizes: { [cat]: value + 1 } })}
+                            >
+                              +
+                            </ChromeButton>
+                          </div>
+                        }
+                      />
+                    </Fragment>
+                  );
+                })}
+              </ChromeCard>
+            </ChromeSection>
           </>
         );
 
@@ -397,270 +460,189 @@ export function SettingsModal(props: {
           <>
             <TokenActivitySection daily={props.tokenActivity} />
 
-            <h3>{t("New threads")}</h3>
-            <div
-              className="choice-row"
-              role="radiogroup"
-              aria-label={t("Default location")}
-            >
-              {(
-                [
-                  ["recent", "Follow the latest chat"],
-                  ["standalone", "Tasks (no project)"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  role="radio"
-                  aria-checked={(settings.newThreadLocation ?? "recent") === value}
-                  className={`choice${(settings.newThreadLocation ?? "recent") === value ? " active" : ""}`}
-                  onClick={() => tryCall("settings:set", { newThreadLocation: value })}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </div>
-            <p className="codex-note">
-              {t("By default, follow the latest chat's location, including Tasks. Applies only to ordinary new chats; creating a chat from a project still places it in that project.")}
-            </p>
-            <div
-              className="choice-row"
-              role="radiogroup"
-              aria-label={t("Permissions")}
-            >
-              {RUNTIME_MODES.map((m) => (
-                <button
-                  key={m}
-                  role="radio"
-                  aria-checked={(settings.defaultRuntimeMode ?? "fullAccess") === m}
-                  className={`choice${(settings.defaultRuntimeMode ?? "fullAccess") === m ? " active" : ""}`}
-                  title={t(RUNTIME_MODE_SUMMARY[m])}
-                  onClick={() => tryCall("settings:set", { defaultRuntimeMode: m })}
-                >
-                  <RuntimeModeIcon mode={m} />
-                  {t(RUNTIME_MODE_TITLE[m])}
-                </button>
-              ))}
-            </div>
-            <p className="codex-note">
-              {t(RUNTIME_MODE_SUMMARY[settings.defaultRuntimeMode ?? "fullAccess"])}
-            </p>
-            <div
-              className="choice-row"
-              role="radiogroup"
-              aria-label={t("Workspace")}
-            >
-              {(
-                [
-                  ["auto", "Auto"],
-                  ["local", "Local"],
-                  ["worktree", "New worktree"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  role="radio"
-                  aria-checked={(settings.defaultWorkspaceMode ?? "auto") === value}
-                  className={`choice${(settings.defaultWorkspaceMode ?? "auto") === value ? " active" : ""}`}
-                  onClick={() => tryCall("settings:set", { defaultWorkspaceMode: value })}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </div>
-            <p className="codex-note">
-              {t(WORKSPACE_MODE_SUMMARY[settings.defaultWorkspaceMode ?? "auto"])}
-            </p>
+            <ChromeSection title={t("New threads")}>
+              <ChromeCard>
 
-            <h3>{t("Conversation")}</h3>
+            <ChromeRow
+              title={t("Default location")}
+              detail={t("By default, follow the latest chat's location, including Tasks. Applies only to ordinary new chats; creating a chat from a project still places it in that project.")}
+              control={
+                <ChromeSegmentedPicker
+                  ariaLabel={t("Default location")}
+                  value={settings.newThreadLocation ?? "recent"}
+                  options={[
+                    { value: "recent", label: t("Follow the latest chat") },
+                    { value: "standalone", label: t("Tasks (no project)") },
+                  ]}
+                  onChange={(value) => tryCall("settings:set", { newThreadLocation: value })}
+                />
+              }
+            />
+            <ChromeRow
+              title={t("Permissions")}
+              detail={t(RUNTIME_MODE_SUMMARY[settings.defaultRuntimeMode ?? "fullAccess"])}
+              control={
+                <ChromeSegmentedPicker
+                  ariaLabel={t("Permissions")}
+                  value={settings.defaultRuntimeMode ?? "fullAccess"}
+                  options={RUNTIME_MODES.map((m) => ({
+                    value: m,
+                    title: t(RUNTIME_MODE_SUMMARY[m]),
+                    label: (
+                      <>
+                        <RuntimeModeIcon mode={m} />
+                        {t(RUNTIME_MODE_TITLE[m])}
+                      </>
+                    ),
+                  }))}
+                  onChange={(value) => tryCall("settings:set", { defaultRuntimeMode: value })}
+                />
+              }
+            />
+            <ChromeRow
+              title={t("Workspace")}
+              detail={t(WORKSPACE_MODE_SUMMARY[settings.defaultWorkspaceMode ?? "auto"])}
+              control={
+                <ChromeSegmentedPicker
+                  ariaLabel={t("Workspace")}
+                  value={settings.defaultWorkspaceMode ?? "auto"}
+                  options={[
+                    { value: "auto", label: t("Auto") },
+                    { value: "local", label: t("Local") },
+                    { value: "worktree", label: t("New worktree") },
+                  ]}
+                  onChange={(value) => tryCall("settings:set", { defaultWorkspaceMode: value })}
+                />
+              }
+            />
+
+              </ChromeCard>
+            </ChromeSection>
+
+            <ChromeSection title={t("Conversation")}>
+              <ChromeCard>
+
             <NewChatDefaultField settings={settings} info={info} />
-            <div className="choice-row">
-              <button
-                role="switch"
-                aria-checked={settings.showReasoning === true}
-                className={`choice${settings.showReasoning === true ? " active" : ""}`}
-                title={t("The working line opens to the agent's thinking")}
-                onClick={() =>
-                  tryCall("settings:set", { showReasoning: settings.showReasoning !== true })
-                }
-              >
-                {t("Show thinking")}
-              </button>
-            </div>
-            <div
-              className="choice-row"
-              role="radiogroup"
-              aria-label={t("Working line")}
-            >
-              {(
-                [
-                  [true, "Card"],
-                  [false, "Line"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={label}
-                  role="radio"
-                  aria-checked={(settings.showsWorkingCard !== false) === value}
-                  className={`choice${(settings.showsWorkingCard !== false) === value ? " active" : ""}`}
-                  onClick={() => tryCall("settings:set", { showsWorkingCard: value })}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </div>
-            <p className="codex-note">
-              {t("A card with the turn's progress bar, or a plain line")}
-            </p>
-            <label className="wt-field settings-field-gap">
-              <span>{t("Auto-shelve projects")}</span>
-              <div
-                className="choice-row"
-                role="radiogroup"
-                aria-label={t("Auto-shelve projects")}
-              >
-                {(
-                  [
-                    [0, "Never"],
-                    [3, "3 days"],
-                    [7, "7 days"],
-                    [14, "14 days"],
-                  ] as const
-                ).map(([days, label]) => (
-                  <button
-                    key={days}
-                    role="radio"
-                    aria-checked={(settings.autoShelveDays ?? 0) === days}
-                    className={`choice${(settings.autoShelveDays ?? 0) === days ? " active" : ""}`}
-                    onClick={() => tryCall("settings:set", { autoShelveDays: days })}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
-            </label>
-            <p className="codex-note">
-              {t("Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.")}
-            </p>
+            <SettingsSwitchRow
+              title="Show thinking"
+              detail="The working line opens to the agent's thinking"
+              checked={settings.showReasoning === true}
+              onFlip={(next) => tryCall("settings:set", { showReasoning: next })}
+            />
+            <ChromeRow
+              title={t("Working line")}
+              detail={t("A card with the turn's progress bar, or a plain line")}
+              control={
+                <ChromeSegmentedPicker
+                  ariaLabel={t("Working line")}
+                  value={settings.showsWorkingCard !== false}
+                  options={[
+                    { value: true, label: t("Card") },
+                    { value: false, label: t("Line") },
+                  ]}
+                  onChange={(value) => tryCall("settings:set", { showsWorkingCard: value })}
+                />
+              }
+            />
+            <ChromeRow
+              title={t("Auto-shelve projects")}
+              detail={t("Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.")}
+              control={
+                <ChromeSegmentedPicker
+                  ariaLabel={t("Auto-shelve projects")}
+                  value={settings.autoShelveDays ?? 0}
+                  options={[
+                    { value: 0, label: t("Never") },
+                    { value: 3, label: t("3 days") },
+                    { value: 7, label: t("7 days") },
+                    { value: 14, label: t("14 days") },
+                  ]}
+                  onChange={(value) => tryCall("settings:set", { autoShelveDays: value })}
+                />
+              }
+            />
 
-            <h3>{t("Notifications")}</h3>
-            <div className="choice-row">
-              <button
-                role="switch"
-                aria-checked={settings.recentDownloadsPicker !== false}
-                className={`choice${settings.recentDownloadsPicker !== false ? " active" : ""}`}
-                title={t("The attach button offers recent downloads first")}
-                onClick={() =>
-                  tryCall("settings:set", {
-                    recentDownloadsPicker: settings.recentDownloadsPicker === false,
-                  })
-                }
-              >
-                {t("Recent downloads")}
-              </button>
-            </div>
-            <div className="choice-row">
-              <button
-                role="switch"
-                aria-checked={settings.chimeWhenFinished !== false}
-                className={`choice${settings.chimeWhenFinished !== false ? " active" : ""}`}
-                title={t("A soft chime, whether or not the thread is in view")}
-                onClick={() => {
-                  if (settings.chimeWhenFinished === false) playFinishChime();
-                  tryCall("settings:set", {
-                    chimeWhenFinished: settings.chimeWhenFinished === false,
-                  });
-                }}
-              >
-                {t("Chime when a turn finishes")}
-              </button>
-            </div>
-            <div className="choice-row">
-              <button
-                role="switch"
-                aria-checked={settings.confirmBeforeDeleting !== false}
-                className={`choice${settings.confirmBeforeDeleting !== false ? " active" : ""}`}
-                onClick={() =>
-                  tryCall("settings:set", {
-                    confirmBeforeDeleting: settings.confirmBeforeDeleting === false,
-                  })
-                }
-              >
-                {t("Confirm before deleting threads")}
-              </button>
-            </div>
-            <div className="choice-row">
-              <button
-                role="switch"
-                aria-checked={settings.autoContinueAfterLimit === true}
-                className={`choice${settings.autoContinueAfterLimit === true ? " active" : ""}`}
-                onClick={() =>
-                  tryCall("settings:set", {
-                    autoContinueAfterLimit: settings.autoContinueAfterLimit !== true,
-                  })
-                }
-              >
-                {t("Continue after the usage limit resets")}
-              </button>
-            </div>
+              </ChromeCard>
+            </ChromeSection>
 
-            <h3>{t("Sleep")}</h3>
-            <div
-              className="choice-row"
-              role="radiogroup"
-              aria-label={t("Prevent sleep while tasks are running")}
-            >
-              {(
-                [
-                  ["off", "Off"],
-                  ["system", "Keep computer awake"],
-                  ["display", "Keep computer and screen awake"],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  role="radio"
-                  aria-checked={(settings.taskSleepMode ?? "off") === mode}
-                  className={`choice${(settings.taskSleepMode ?? "off") === mode ? " active" : ""}`}
-                  onClick={() => tryCall("settings:set", { taskSleepMode: mode })}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </div>
-            <p className="codex-note">
-              {t(
-                "While tasks run, the computer won't doze off. Keep computer awake lets the screen turn off on its own; Keep computer and screen awake leaves it lit too, which helps when an agent needs to see a front end. Manual sleep and closing the lid still work.",
-              )}
-            </p>
-            <p className="codex-note">
-              {t("When a provider's usage limit stops a turn, wait for the advertised reset and send the continue message itself — a real request that spends from the account.")}
-            </p>
+            <ChromeSection title={t("Notifications")}>
+              <ChromeCard>
 
-            <h3>{t("Text generation")}</h3>
+            <SettingsSwitchRow
+              title="Recent downloads"
+              detail="The attach button offers recent downloads first"
+              checked={settings.recentDownloadsPicker !== false}
+              onFlip={(next) => tryCall("settings:set", { recentDownloadsPicker: next })}
+            />
+            <SettingsSwitchRow
+              title="Chime when a turn finishes"
+              detail="A soft chime, whether or not the thread is in view"
+              checked={settings.chimeWhenFinished !== false}
+              onFlip={(next) => {
+                if (next) playFinishChime();
+                tryCall("settings:set", { chimeWhenFinished: next });
+              }}
+            />
+            <SettingsSwitchRow
+              title="Confirm before deleting threads"
+              checked={settings.confirmBeforeDeleting !== false}
+              onFlip={(next) => tryCall("settings:set", { confirmBeforeDeleting: next })}
+            />
+            <SettingsSwitchRow
+              title="Continue after the usage limit resets"
+              detail="When a provider's usage limit stops a turn, wait for the advertised reset and send the continue message itself — a real request that spends from the account."
+              checked={settings.autoContinueAfterLimit === true}
+              onFlip={(next) => tryCall("settings:set", { autoContinueAfterLimit: next })}
+            />
+
+              </ChromeCard>
+            </ChromeSection>
+
+            <ChromeSection title={t("Sleep")}>
+              <ChromeCard>
+
+            <ChromeRow
+              title={t("Prevent sleep while tasks are running")}
+              detail={t("While tasks run, the computer won't doze off. Keep computer awake lets the screen turn off on its own; Keep computer and screen awake leaves it lit too, which helps when an agent needs to see a front end. Manual sleep and closing the lid still work.")}
+              control={
+                <ChromeSegmentedPicker
+                  ariaLabel={t("Prevent sleep while tasks are running")}
+                  value={settings.taskSleepMode ?? "off"}
+                  options={[
+                    { value: "off", label: t("Off") },
+                    { value: "system", label: t("Keep computer awake") },
+                    { value: "display", label: t("Keep computer and screen awake") },
+                  ]}
+                  onChange={(value) => tryCall("settings:set", { taskSleepMode: value })}
+                />
+              }
+            />
+
+              </ChromeCard>
+            </ChromeSection>
+
+            <ChromeSection title={t("Text generation")}>
+              <ChromeCard>
+
             <TextGenerationPicker settings={settings} providerMode={info.mode} />
-            <label className="wt-field settings-field-gap">
-              <span>{t("Thread titles")}</span>
-              <div className="choices" role="radiogroup">
-                {(
-                  [
-                    ["once", "Name once"],
-                    ["updated", "Keep updated"],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    role="radio"
-                    aria-checked={(settings.threadTitles ?? "once") === mode}
-                    className={`choice${(settings.threadTitles ?? "once") === mode ? " active" : ""}`}
-                    disabled={(settings.textGeneration ?? "automatic") === "off"}
-                    onClick={() => tryCall("settings:set", { threadTitles: mode })}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
-            </label>
+            <ChromeRow
+              title={t("Thread titles")}
+              control={
+                <ChromeSegmentedPicker
+                  ariaLabel={t("Thread titles")}
+                  value={settings.threadTitles ?? "once"}
+                  disabled={(settings.textGeneration ?? "automatic") === "off"}
+                  options={[
+                    { value: "once", label: t("Name once") },
+                    { value: "updated", label: t("Keep updated") },
+                  ]}
+                  onChange={(value) => tryCall("settings:set", { threadTitles: value })}
+                />
+              }
+            />
+              </ChromeCard>
+            </ChromeSection>
+
           </>
         );
 
@@ -751,32 +733,30 @@ export function SettingsModal(props: {
               )}
               {loadErr && <p className="codex-setup-error" role="alert">{translateError(t, loadErr)}</p>}
               <div className="choice-row">
-                <button
-                  className="choice"
+                <ChromeButton
                   disabled={!canWrite}
                   onClick={() => void run("choose", () => api().invoke("codex:choose", {}))}
                 >
                   {busy === "choose" || codex?.chooserBusy ? t("Choosing…") : t("Choose program…")}
-                </button>
-                <button
-                  className="choice"
+                </ChromeButton>
+                <ChromeButton
                   disabled={!canWrite || !codex?.pendingExecutable}
                   onClick={() => void run("save", () => api().invoke("codex:save", {}))}
                 >
                   {busy === "save" ? t("Saving…") : t("Save")}
-                </button>
-                <button
-                  className="choice danger"
+                </ChromeButton>
+                <ChromeButton
+                  destructive
                   disabled={
                     !canWrite || (!codex?.savedExecutable && !codex?.pendingExecutable)
                   }
                   onClick={() => void run("clear", () => api().invoke("codex:clear", {}))}
                 >
                   {busy === "clear" ? t("Clearing…") : t("Clear")}
-                </button>
-                <button className="choice" disabled={busy !== null} onClick={() => void run("load")}>
+                </ChromeButton>
+                <ChromeButton disabled={busy !== null} onClick={() => void run("load")}>
                   {busy === "load" ? t("Loading") : t(loadErr ? "Retry" : "Refresh status")}
-                </button>
+                </ChromeButton>
               </div>
             </div>
 
@@ -796,21 +776,14 @@ export function SettingsModal(props: {
 
             <div className="local-control-section" data-testid="local-control-section">
               <h4 className="sub-head">{t("Local control")}</h4>
-              <div className="choice-row">
-                <button
-                  role="switch"
-                  aria-checked={settings.externalControlEnabled === true}
-                  data-testid="local-control-toggle"
-                  className={`choice${settings.externalControlEnabled === true ? " active" : ""}`}
-                  onClick={() =>
-                    tryCall("settings:set", {
-                      externalControlEnabled: settings.externalControlEnabled !== true,
-                    })
-                  }
-                >
-                  {t("Local control")}
-                </button>
-              </div>
+              <SettingsSwitchRow
+                title="Local control"
+                checked={settings.externalControlEnabled === true}
+                testId="local-control-toggle"
+                onFlip={(next) =>
+                  tryCall("settings:set", { externalControlEnabled: next })
+                }
+              />
               <p className="codex-note" data-testid="local-control-detail">
                 {t("Let a command-line client control this running edition of Tivano. Other processes in your account can use this access. Approvals stay in Tivano. No network listener or automatic app launch.")}
               </p>
@@ -823,8 +796,9 @@ export function SettingsModal(props: {
                       ? t("Listening for this account only")
                       : t("Local control could not start. Retry after resolving the socket or permission conflict.")}
                   {control?.enabled && !control.listening && (
-                    <button
-                      className="choice control-retry settings-btn-compact"
+                    <ChromeButton
+                      size="compact"
+                      className="control-retry"
                       data-testid="control-retry"
                       onClick={() =>
                         void api()
@@ -837,7 +811,7 @@ export function SettingsModal(props: {
                       }
                     >
                       {t("Retry")}
-                    </button>
+                    </ChromeButton>
                   )}
                 </span>
               </div>
@@ -864,8 +838,9 @@ export function SettingsModal(props: {
                 </span>
               </div>
               <div className="choice-row">
-                <button
-                  className="choice"
+                <ChromeButton
+                  size="compact"
+                  className="settings-btn-compact"
                   data-testid="cli-install"
                   onClick={() =>
                     void api()
@@ -887,9 +862,11 @@ export function SettingsModal(props: {
                     : cli?.state === "repair"
                       ? t("Repair CLI")
                       : t("Install CLI")}
-                </button>
-                <button
-                  className="choice danger"
+                </ChromeButton>
+                <ChromeButton
+                  destructive
+                  size="compact"
+                  className="settings-btn-compact"
                   data-testid="cli-uninstall"
                   disabled={!cli || (cli.state !== "installed" && cli.state !== "repair")}
                   onClick={() =>
@@ -906,7 +883,7 @@ export function SettingsModal(props: {
                   }
                 >
                   {t("Uninstall CLI")}
-                </button>
+                </ChromeButton>
               </div>
               {cliErr && (
                 <p className="codex-note" data-testid="cli-error">{cliErr}</p>
@@ -1100,9 +1077,9 @@ export function SettingsModal(props: {
         </div>
 
         <div className="modal-actions">
-          <button className="primary" onClick={close}>
+          <ChromeButton prominent onClick={close}>
             {t("Close")}
-          </button>
+          </ChromeButton>
         </div>
       </div>
     </div>
@@ -1132,7 +1109,7 @@ function NewChatDefaultField(props: { settings: Settings; info: AppInfo }) {
   return (
     <label className="wt-field settings-field-gap">
       <span>{t("Default model")}</span>
-      <select
+      <ChromeSelect
         className="model-select"
         aria-label={t("Default model")}
         value={chosen ?? ""}
@@ -1148,7 +1125,7 @@ function NewChatDefaultField(props: { settings: Settings; info: AppInfo }) {
               {usable.has(p.id) ? title(p) : t("%@ (unavailable)", title(p))}
             </option>
           ))}
-      </select>
+      </ChromeSelect>
       {status === "unavailable" && (
         <p className="codex-note">
           {t("The selected pairing is unavailable. New chats will use Last selection.")}

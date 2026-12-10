@@ -298,7 +298,7 @@ describe("P2-39 Settings > Providers view", () => {
   it("renders status dots, All providers, the first card's name + route and default-off switches", () => {
     const html = renderToStaticMarkup(section("en", defaultSettings()));
     expect(html).toContain("Active providers");
-    expect(html).toContain('aria-expanded="false">Choose providers</button>');
+    expect(html).toMatch(/aria-expanded="false"[^>]*>Choose providers<\/button>/);
     expect(html).not.toContain("provider-choose-grid");
     expect(html).toContain('aria-label="All providers"');
     expect(html).toContain('data-status="notInstalled"');
@@ -347,7 +347,7 @@ describe("P2-39 Settings > Providers view", () => {
     await fire(choose, "onClick");
     const grid = Array.from(container.getElementsByTagName("div")).find((d) => d.getAttribute("data-testid") === "provider-choose-grid")!;
     expect(grid).toBeDefined();
-    expect((grid.parentNode as Element).getAttribute("class")).toBe("prov-card");
+    expect((grid.parentNode as Element).getAttribute("class")).toBe("chrome-card prov-card");
     expect(container.toString()).toContain(">Done</button>");
     const tile = buttons(grid, (b) => b.getAttribute("data-provider-id") === "codex")[0]!;
     await fire(tile, "onClick");

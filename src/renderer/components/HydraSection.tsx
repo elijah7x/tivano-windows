@@ -49,6 +49,14 @@ import { useT } from "../locale";
 import { api, tryCall } from "../client";
 import { CheckmarkSealIcon } from "./StatusIcons";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import {
+  ChromeButton,
+  ChromeRow,
+  ChromeSelect,
+  ChromeSegmentedPicker,
+  ChromeSwitch,
+  ChromeTextInput,
+} from "./ChromeControls";
 
 type T = (key: string, ...vars: string[]) => string;
 
@@ -200,21 +208,15 @@ function ChoiceRow(props: {
 }): React.JSX.Element {
   const t = useT();
   return (
-    <div className="choice-row" role="radiogroup" aria-label={t(props.aria)}>
-      {props.options.map(([v, label]) => (
-        <button
-          key={v}
-          role="radio"
-          aria-checked={props.value === v}
-          className={`choice${props.value === v ? " active" : ""}`}
-          disabled={props.disabled}
-          onClick={() => props.onPick(v)}
-        >
-          {t(label)}
-        </button>
-      ))}
-    </div>
+    <ChromeSegmentedPicker
+      ariaLabel={t(props.aria)}
+      value={props.value}
+      disabled={props.disabled}
+      options={props.options.map(([value, label]) => ({ value, label: t(label) }))}
+      onChange={props.onPick}
+    />
   );
+
 }
 
 // ---------------------------------------------------------------------------
@@ -282,24 +284,20 @@ function IdentitySection(props: {
                     : t("Off")}
                 </span>
               </button>
-              <button
-                role="switch"
-                aria-checked={on}
+              <ChromeSwitch
                 aria-label={t("Enabled")}
-                className={`choice${on ? " active" : ""}`}
-                onClick={() =>
+                checked={on}
+                onChange={() =>
                   persist(
                     presets.map((q) => (q.id === p.id ? { ...q, enabled: !on } : q)),
                   )
                 }
-              >
-                {on ? t("On") : t("Off")}
-              </button>
+              />
               {editing?.id === p.id && (
                 <div className="hydra-editor" data-testid="identity-editor">
                   <label className="kv">
                     <span>{t("Name")}</span>
-                    <input
+                    <ChromeTextInput
                       value={editing.name ?? ""}
                       placeholder={builtin ? t(builtin.title) : t("Identity name")}
                       onChange={(e) => setEditing({ ...editing, name: e.target.value })}
@@ -307,7 +305,7 @@ function IdentitySection(props: {
                   </label>
                   <label className="kv">
                     <span>{t("Prompt")}</span>
-                    <input
+                    <ChromeTextInput
                       value={editing.specialty ?? ""}
                       placeholder={
                         builtin ? builtin.defaultPrompt : t("What this identity does")
@@ -324,7 +322,7 @@ function IdentitySection(props: {
                     title={identityPickTitle(t, props.providers, editing.pick)}
                   >
                     <span>{t("Model")}</span>
-                    <input
+                    <ChromeTextInput
                       value={editing.pick?.model ?? ""}
                       placeholder={t("Follow the lead")}
                       onChange={(e) =>
@@ -339,7 +337,7 @@ function IdentitySection(props: {
                   </label>
                   <label className="kv">
                     <span>{t("Effort")}</span>
-                    <input
+                    <ChromeTextInput
                       value={editing.pick?.effort ?? ""}
                       placeholder={t("Default")}
                       onChange={(e) =>
@@ -355,22 +353,22 @@ function IdentitySection(props: {
                     />
                   </label>
                   <div className="choice-row">
-                    <button className="choice" onClick={() => saveEdit(editing)}>
+                    <ChromeButton onClick={() => saveEdit(editing)}>
                       {t("Save")}
-                    </button>
-                    <button className="choice" onClick={() => setEditing(null)}>
+                    </ChromeButton>
+                    <ChromeButton onClick={() => setEditing(null)}>
                       {t("Cancel")}
-                    </button>
+                    </ChromeButton>
                     {!p.builtin && (
-                      <button
-                        className="choice danger"
+                      <ChromeButton
+                        destructive
                         onClick={() => {
                           persist(presets.filter((q) => q.id !== p.id));
                           setEditing(null);
                         }}
                       >
                         {t("Remove")}
-                      </button>
+                      </ChromeButton>
                     )}
                   </div>
                 </div>
@@ -379,8 +377,7 @@ function IdentitySection(props: {
           );
         })}
       </div>
-      <button
-        className="choice"
+      <ChromeButton
         onClick={() => {
           let i = presets.length;
           while (presets.some((q) => q.id === `custom-${i}`)) i += 1;
@@ -391,7 +388,7 @@ function IdentitySection(props: {
         }}
       >
         {t("New identity")}
-      </button>
+      </ChromeButton>
     </div>
   );
 }
@@ -443,7 +440,7 @@ function ReviewerCard(props: {
           <div className="kv" key={key}>
             <span>{t(title)}</span>
             <span>
-              <select
+              <ChromeSelect
                 className="model-select"
                 aria-label={t(title)}
                 disabled={props.disabled}
@@ -458,8 +455,8 @@ function ReviewerCard(props: {
                     {p.label}
                   </option>
                 ))}
-              </select>
-              <select
+              </ChromeSelect>
+              <ChromeSelect
                 className="model-select hydra-model-choice"
                 aria-label={`${t(title)} — ${t("Model")}`}
                 disabled={props.disabled || !provider}
@@ -475,8 +472,8 @@ function ReviewerCard(props: {
                     {m.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </ChromeSelect>
+              <ChromeSelect
                 className="effort-select"
                 aria-label={`${t(title)} — ${t("Effort")}`}
                 disabled={props.disabled || !provider}
@@ -492,7 +489,7 @@ function ReviewerCard(props: {
                     {t(effortTitle(e))}
                   </option>
                 ))}
-              </select>
+              </ChromeSelect>
             </span>
           </div>
         );
@@ -514,21 +511,24 @@ function ToggleRow(props: {
 }): React.JSX.Element {
   const t = useT();
   return (
-    <div className="hydra-toggle">
-      <div className="choice-row">
-        <button
-          role="switch"
-          aria-checked={props.on}
-          className={`choice${props.on ? " active" : ""}`}
-          disabled={!!props.blockedBy}
-          onClick={() => props.onFlip(!props.on)}
-        >
+    <ChromeRow
+      className="hydra-toggle"
+      title={
+        <>
           {props.icon}
           {t(props.title)}
-        </button>
-      </div>
-      <p className="codex-note">{t(props.blockedBy ?? props.detail)}</p>
-    </div>
+        </>
+      }
+      detail={t(props.blockedBy ?? props.detail)}
+      control={
+        <ChromeSwitch
+          aria-label={t(props.title)}
+          checked={props.on}
+          disabled={!!props.blockedBy}
+          onChange={(next) => props.onFlip(next)}
+        />
+      }
+    />
   );
 }
 
@@ -589,7 +589,7 @@ export function PairEditor(props: {
     onPick: (id: string) => void,
     aria: string,
   ) => (
-    <select
+    <ChromeSelect
       className="model-select"
       aria-label={t(aria)}
       value={value}
@@ -600,7 +600,7 @@ export function PairEditor(props: {
           {p.label}
         </option>
       ))}
-    </select>
+    </ChromeSelect>
   );
 
   const modelSelect = (
@@ -610,7 +610,7 @@ export function PairEditor(props: {
     onPick: (id: string | undefined) => void,
     aria: string,
   ) => (
-    <select
+    <ChromeSelect
       className="model-select hydra-model-choice"
       aria-label={t(aria)}
       value={value ?? ""}
@@ -625,7 +625,7 @@ export function PairEditor(props: {
           {m.name}
         </option>
       ))}
-    </select>
+    </ChromeSelect>
   );
 
   const effortSelect = (
@@ -634,7 +634,7 @@ export function PairEditor(props: {
     onPick: (id: string | undefined) => void,
     aria: string,
   ) => (
-    <select
+    <ChromeSelect
       className="effort-select"
       aria-label={t(aria)}
       value={value ?? ""}
@@ -650,7 +650,7 @@ export function PairEditor(props: {
           {t(effortTitle(e))}
         </option>
       ))}
-    </select>
+    </ChromeSelect>
   );
 
   const updProfile = (id: string, fn: (p: HydraHeadProfile) => void) =>
@@ -684,7 +684,7 @@ export function PairEditor(props: {
       provider.models.some((m) => m.id === p.model && provider.id === currentProvider),
     );
     return (
-      <select
+      <ChromeSelect
         className="model-select hydra-model-choice"
         aria-label={t("Profile model")}
         title={`${t("Provider")}: ${providerLabel(providers, currentProvider)}`}
@@ -727,7 +727,7 @@ export function PairEditor(props: {
             ))}
           </optgroup>
         ))}
-      </select>
+      </ChromeSelect>
     );
   };
 
@@ -735,7 +735,7 @@ export function PairEditor(props: {
     <div className="hydra-editor" data-testid="hydra-pair-editor">
       <label className="wt-field">
         <span>{t("Shown in the picker and the composer")}</span>
-        <input
+        <ChromeTextInput
           className="wt-input"
           defaultValue={draft.name ?? ""}
           placeholder={modelsTitle(t, draft, providers)}
@@ -808,7 +808,7 @@ export function PairEditor(props: {
          *  which belonged to the old provider. */}
         <label className="wt-field">
           <span>{t("Provider")}</span>
-          <select
+          <ChromeSelect
             className="model-select"
             aria-label={t("Heads provider")}
             value={headsElsewhere ? draft.workerProvider : ""}
@@ -833,7 +833,7 @@ export function PairEditor(props: {
                   {p.label}
                 </option>
               ))}
-          </select>
+          </ChromeSelect>
         </label>
         <label className="wt-field">
           <span>{t("Model")}</span>
@@ -868,7 +868,7 @@ export function PairEditor(props: {
 
         <label className="wt-field">
           <span>{t("Heads at once")}</span>
-          <select
+          <ChromeSelect
             className="model-select"
             aria-label={t("Heads at once")}
             value={draft.maxHeads === undefined ? "" : String(draft.maxHeads)}
@@ -891,7 +891,7 @@ export function PairEditor(props: {
                 {n}
               </option>
             ))}
-          </select>
+          </ChromeSelect>
         </label>
       </div>
 
@@ -899,7 +899,7 @@ export function PairEditor(props: {
         <span className="hydra-editor-side">{t("Head profiles")}</span>
         {draft.headProfiles.map((p) => (
           <div className="hydra-profile" key={p.id}>
-            <input
+            <ChromeTextInput
               className="wt-input hydra-profile-name"
               defaultValue={p.name}
               placeholder={t("Profile name (for example: quick, deep, docs)")}
@@ -917,8 +917,9 @@ export function PairEditor(props: {
                 }),
               "Profile effort",
             )}
-            <button
-              className="choice hydra-remove"
+            <ChromeButton
+              iconOnly
+              className="hydra-remove"
               title={t("Remove this profile")}
               aria-label={t("Remove this profile")}
               onClick={() =>
@@ -928,11 +929,10 @@ export function PairEditor(props: {
               }
             >
               −
-            </button>
+            </ChromeButton>
           </div>
         ))}
-        <button
-          className="choice"
+        <ChromeButton
           onClick={() =>
             upd((d) => {
               d.headProfiles.push(newHeadProfile(""));
@@ -940,16 +940,16 @@ export function PairEditor(props: {
           }
         >
           {t("Add a head profile")}
-        </button>
+        </ChromeButton>
       </div>
 
       <div className="choice-row hydra-editor-actions">
-        <button className="choice" onClick={() => props.onSave(draft)}>
+        <ChromeButton prominent onClick={() => props.onSave(draft)}>
           {t("Save pair")}
-        </button>
-        <button className="choice" onClick={props.onCancel}>
+        </ChromeButton>
+        <ChromeButton onClick={props.onCancel}>
           {t("Cancel")}
-        </button>
+        </ChromeButton>
       </div>
     </div>
   );
@@ -1081,13 +1081,13 @@ function CookbookPopover(props: {
               {added ? (
                 <span className="cook-added">✓ {t("Added")}</span>
               ) : (
-                <button
-                  type="button"
-                  className="choice cook-add"
+                <ChromeButton
+                  size="compact"
+                  className="cook-add"
                   onClick={() => props.onAdd(pair)}
                 >
                   {t("Add")}
-                </button>
+                </ChromeButton>
               )}
             </div>
           );
@@ -1171,11 +1171,14 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         setPresetsOpen(false);
       }
     };
+    const onBlur = (): void => setPresetsOpen(false);
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [presetsOpen]);
 
@@ -1196,16 +1199,16 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         </InfoHover>
       </h3>
       <p className="codex-note">{t("One chat leads a team of heads on big jobs.")}</p>
-      <div className="choice-row">
-        <button
-          role="switch"
-          aria-checked={hydraOn}
-          className={`choice${hydraOn ? " active" : ""}`}
-          onClick={() => toggle("hydraEnabled", !hydraOn)}
-        >
-          {t("Hydra")}
-        </button>
-      </div>
+      <ChromeRow
+        title={t("Hydra")}
+        control={
+          <ChromeSwitch
+            aria-label={t("Hydra")}
+            checked={hydraOn}
+            onChange={(next) => toggle("hydraEnabled", next)}
+          />
+        }
+      />
       <p className="codex-note hydra-status" data-testid="hydra-status">
         {t(
           "With “Own copy” each head works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.",
@@ -1258,15 +1261,14 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       <div className="hydra-pairs-head">
         <h4>{t("Pairs")}</h4>
         <span className="cook-anchor" ref={cookAnchor}>
-          <button
+          <ChromeButton
             ref={cookButtonRef}
-            type="button"
-            className="choice cook-open"
+            className="cook-open"
             aria-expanded={presetsOpen}
             onClick={togglePresets}
           >
             {t("Pair presets")}
-          </button>
+          </ChromeButton>
           {presetsOpen && (
             <CookbookPopover
               providers={providers}
@@ -1302,14 +1304,15 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
                 {pairSummary(t, pair, providers, settings.hydraMaxHeads)}
               </span>
             </button>
-            <button
-              className="choice hydra-remove"
+            <ChromeButton
+              iconOnly
+              className="hydra-remove"
               title={t("Remove this pair")}
               aria-label={t("Remove this pair")}
               onClick={() => savePairs(pairs.filter((p) => p.id !== pair.id))}
             >
               −
-            </button>
+            </ChromeButton>
           </div>
         ))}
         {editing !== null && (
@@ -1330,8 +1333,8 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         <div className="kv">
           <span>{t("Another pair")}</span>
           <span>
-            <button
-              className="choice"
+            <ChromeButton
+              iconOnly
               title={t("One per provider is enough.")}
               disabled={providers.filter((p) => p.ready).length === 0}
               onClick={() => {
@@ -1341,7 +1344,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
               }}
             >
               +
-            </button>
+            </ChromeButton>
           </span>
         </div>
       </div>

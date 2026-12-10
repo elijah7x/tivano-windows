@@ -57,10 +57,20 @@ export async function runModelListChecks({
     await page.locator(".modal-veil").click({ position: { x: 8, y: 8 } });
     await page.waitForSelector(".modal", { state: "detached", timeout: 8000 });
   };
-  const optionValues = async (page) =>
-    page.evaluate(() =>
-      [...document.querySelectorAll(".model-picker .model-select option")].map((o) => o.value),
+  const optionValues = async (page) => {
+    const alreadyOpen = await page.locator(".model-picker-pop").last().isVisible().catch(() => false);
+    if (!alreadyOpen) await page.locator(".model-picker-btn, .model-groups-btn").first().click();
+    await page.waitForSelector(".model-picker-pop", { timeout: 8000 });
+    const values = await page.evaluate(() =>
+      [...document.querySelectorAll('.model-picker-pop [data-pop-item^="model:"]')].map((el) => {
+        const key = el.getAttribute("data-pop-item")?.slice("model:".length) ?? "";
+        return key === "__default__" ? "" : key;
+      }),
     );
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 8000 }).catch(() => {});
+    return values;
+  };
 
   let s = await launch({}, "s-modellist-a");
   instances.push(s);
@@ -119,12 +129,7 @@ export async function runModelListChecks({
 
   // ML-03: the thread picker restricts to the pinned set (frozen parity).
   await closeSettings(page);
-  await page.waitForSelector(".model-select", { timeout: 8000 });
-  await page.waitForFunction(
-    () => [...document.querySelectorAll(".model-select option")].some((o) => o.value !== ""),
-    null,
-    { timeout: 8000 },
-  );
+  await page.waitForSelector(".model-picker-btn, .model-groups-btn", { timeout: 8000 });
   const vals = await optionValues(page);
   verify(
     "ML-03 picker lists only the pinned models (+default)",
@@ -420,7 +425,7 @@ export async function runModelListChecks({
   page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), threadId);
-  await page.waitForSelector(".model-select", { timeout: 8000 });
+  await page.waitForSelector(".model-picker-btn, .model-groups-btn", { timeout: 8000 });
   const afterRestart = await settingsOf(page);
   verify(
     "ML-16b layout + prefs survive restart",
@@ -463,16 +468,10 @@ export async function runModelListChecks({
     null,
     { timeout: 10000, polling: 200 },
   );
-  await page.locator(".model-select").focus(); // onFocus refetches the catalog
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { hideOutdatedModels: true }),
   );
-  await page.waitForSelector(".model-select", { timeout: 8000 });
-  await page.waitForFunction(
-    () => [...document.querySelectorAll(".model-select option")].some((o) => o.value !== ""),
-    null,
-    { timeout: 8000 },
-  );
+  await page.waitForSelector(".model-picker-btn, .model-groups-btn", { timeout: 8000 });
   const trimmedVals = (await optionValues(page)).sort();
   verify(
     "ML-17a picker keeps three newest versions + versionless rows",

@@ -8,6 +8,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
 
 export async function runArchiveChecks({
   launch: launchApp,
@@ -115,21 +116,21 @@ export async function runArchiveChecks({
   await page.locator(".archive-search").fill("");
 
   // ARCH-05: project picker filters to the no-project scope.
-  await page.locator('.archive-picker[aria-label="Project"]').selectOption("none");
+  await chooseChromeSelect(page, '.archive-picker[aria-label="Project"]', "none");
   await page.waitForFunction(
     () => document.querySelectorAll(".archive-row").length === 1,
     { timeout: 5000 },
   );
   verify("ARCH-05", (await titles()).join("|") === "archived gamma stray");
-  await page.locator('.archive-picker[aria-label="Project"]').selectOption("all");
+  await chooseChromeSelect(page, '.archive-picker[aria-label="Project"]', "all");
 
   // ARCH-06: the Heads type honestly matches nothing — head threads do
   // not exist in this port (A41 is configuration only).
-  await page.locator('.archive-picker[aria-label="Chat type"]').selectOption("heads");
+  await chooseChromeSelect(page, '.archive-picker[aria-label="Chat type"]', "heads");
   await page.waitForSelector(".archive-empty", { timeout: 5000 });
   verify("ARCH-06", (await page.locator(".archive-empty").innerText()).trim() === "No matching chats"
     && (await rowCount()) === 0);
-  await page.locator('.archive-picker[aria-label="Chat type"]').selectOption("all");
+  await chooseChromeSelect(page, '.archive-picker[aria-label="Chat type"]', "all");
   await page.waitForFunction(
     () => document.querySelectorAll(".archive-row").length === 3,
     { timeout: 5000 },

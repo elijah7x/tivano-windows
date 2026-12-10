@@ -143,11 +143,14 @@ export function RemoveProjectPopover(
         focusable[nextIdx]!.focus();
       }
     };
+    const onBlur = (): void => props.onCancel(false);
     document.addEventListener("mousedown", onDown, true);
     document.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("mousedown", onDown, true);
       document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [props.getTriggerEl, props.onCancel]);
 

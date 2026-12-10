@@ -29,6 +29,7 @@ import {
   threadNeedsApproval,
   threadNeedsAttention,
 } from "../../shared/skylight";
+import { ChromeTextInput } from "./ChromeControls";
 
 /** P2-34 (frozen SidebarView RowActionsButton): a thread row's hover strip
  *  keeps the immediate affordances but never a bare archive button — archive
@@ -193,11 +194,14 @@ export function Sidebar(props: {
     const key = (e: KeyboardEvent): void => {
       if (e.key === "Escape") setThreadMenu(null);
     };
+    const blur = (): void => setThreadMenu(null);
     window.addEventListener("mousedown", down);
     window.addEventListener("keydown", key);
+    window.addEventListener("blur", blur);
     return () => {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", blur);
     };
   }, [threadMenu, threadMenuRef]);
   // F15: frozen "Reveal in Finder" — the platform's file manager name.
@@ -734,7 +738,7 @@ export function Sidebar(props: {
       )}
       {th.isPinned && <span className="pin-mark" aria-hidden="true">📌</span>}
       {renamingId === th.id ? (
-        <input
+        <ChromeTextInput
           className="inline-edit"
           aria-label={t("Rename thread")}
           autoFocus
@@ -859,7 +863,7 @@ export function Sidebar(props: {
       </div>
       {creatingProject && (
         <div className="search">
-          <input
+          <ChromeTextInput
             aria-label={t("Project name")}
             placeholder={t("Project name")}
             autoFocus
@@ -874,7 +878,7 @@ export function Sidebar(props: {
         </div>
       )}
       <div className="search">
-        <input
+        <ChromeTextInput
           type="search"
           placeholder={t("Search threads")}
           aria-label={t("Search threads")}
@@ -1075,7 +1079,7 @@ export function Sidebar(props: {
             </div>
             {shelfRename !== null && (
               <div className="shelf-rename">
-                <input
+                <ChromeTextInput
                   autoFocus
                   aria-label={t("Rename shelf")}
                   value={shelfRename}

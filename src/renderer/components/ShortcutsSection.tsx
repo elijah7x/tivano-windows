@@ -23,6 +23,7 @@ import {
   type KeyChord,
   type ShortcutCommandId,
 } from "../../shared/shortcuts";
+import { ChromeSwitch } from "./ChromeControls";
 
 type Overrides = Record<string, KeyChord | null>;
 
@@ -111,18 +112,15 @@ export function ShortcutsSection(props: {
           </span>
         </div>
         <div className="choice-row">
-          <button
-            role="switch"
-            aria-checked={props.quickChatEnabled}
-            className={`choice${props.quickChatEnabled ? " active" : ""}`}
-            onClick={() =>
+          <ChromeSwitch
+            aria-label={t("Quick chat")}
+            checked={props.quickChatEnabled}
+            onChange={() =>
               tryCall("settings:set", {
                 quickChatEnabled: !props.quickChatEnabled,
               })
             }
-          >
-            {props.quickChatEnabled ? t("On") : t("Off")}
-          </button>
+          />
         </div>
       </div>
       {(Object.keys(SHORTCUT_SECTIONS) as Array<keyof typeof SHORTCUT_SECTIONS>).map((sec) => {

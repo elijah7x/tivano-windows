@@ -51,9 +51,11 @@ export function LinkPopover(props: {
     document.addEventListener("mousedown", onDown, true);
     document.addEventListener("wheel", onScroll, true);
     document.addEventListener("touchmove", onScroll, true);
+    window.addEventListener("blur", onClose);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("blur", onClose);
       document.removeEventListener("wheel", onScroll, true);
       document.removeEventListener("touchmove", onScroll, true);
     };

@@ -40,6 +40,11 @@ import {
 import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { api, tryCall, clientStore } from "../client";
+import {
+  ChromeCheckbox,
+  ChromeSwitch,
+  ChromeTextInput,
+} from "./ChromeControls";
 
 export type SettingsGroupSelection =
   | { kind: "all" }
@@ -445,11 +450,17 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
         setEffortPop(null);
       }
     };
+    const onBlur = () => {
+      setMenu(null);
+      setEffortPop(null);
+    };
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [menu !== null || effortPop !== null]);
 
@@ -756,7 +767,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
 
   return (
     <div className="ml-settings">
-      <input
+      <ChromeTextInput
         className="ml-search"
         type="search"
         placeholder={t("Search models")}
@@ -913,7 +924,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
             <div className="ml-detail-head-text">
               <div className="ml-detail-title-row">
                 {activeSection && editingId === activeSection.id ? (
-                  <input
+                  <ChromeTextInput
                     className="ml-rename"
                     value={draft}
                     maxLength={200}
@@ -1122,15 +1133,13 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
 
       {!isSearching && (
         <>
-          <div className="choice-row">
-            <button
-              role="switch"
-              aria-checked={hideOutdated}
-              className={`choice${hideOutdated ? " active" : ""}`}
-              onClick={() => write({ hideOutdatedModels: !hideOutdated })}
-            >
-              {t("Hide outdated models")}
-            </button>
+          <div className="choice-row chrome-inline-switch-row">
+            <span>{t("Hide outdated models")}</span>
+            <ChromeSwitch
+              aria-label={t("Hide outdated models")}
+              checked={hideOutdated}
+              onChange={() => write({ hideOutdatedModels: !hideOutdated })}
+            />
           </div>
           <p className="codex-note">
             {t(
@@ -1453,7 +1462,7 @@ function EffortCard(props: {
       ))}
       {opt?.fastTier && (
         <label className="effort-fast">
-          <input
+          <ChromeCheckbox
             type="checkbox"
             checked={fast}
             onChange={(e) => props.onPref({ effort, fastMode: e.target.checked })}

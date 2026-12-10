@@ -20,6 +20,7 @@ import {
 import { tryCall } from "../client";
 import { translateError } from "../i18n";
 import { useT } from "../locale";
+import { ChromeButton, ChromeCard, ChromeRow, ChromeSection, ChromeSwitch } from "./ChromeControls";
 
 const RAIL_COLLAPSE_MS = 120;
 
@@ -75,23 +76,20 @@ function StatusDot(props: { status: ProviderListStatus }): React.JSX.Element {
 function Switch(props: { label: string; detail: string; on: boolean; onToggle: () => void }) {
   const t = useT();
   return (
-    <div className="prov-row">
-      <div className="prov-row-text">
-        <strong>{props.label}</strong>
-        <span className="dim">{props.detail}</span>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={props.on}
-        aria-label={props.label}
-        className={`choice${props.on ? " active" : ""}`}
-        onClick={props.onToggle}
-      >
-        {t(props.on ? "On" : "Off")}
-      </button>
-    </div>
+    <ChromeRow
+      className="prov-row"
+      title={<strong>{props.label}</strong>}
+      detail={<span className="dim">{props.detail}</span>}
+      control={
+        <ChromeSwitch
+          aria-label={props.label}
+          checked={props.on}
+          onChange={props.onToggle}
+        />
+      }
+    />
   );
+
 }
 
 export function ProviderAccountsRow(props: {
@@ -326,7 +324,7 @@ export function ProvidersSection(props: {
   const { settings } = props;
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const rootRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const hiddenRef = useRef(settings.hiddenProviders);
   useEffect(() => {
     hiddenRef.current = settings.hiddenProviders;
@@ -344,18 +342,18 @@ export function ProvidersSection(props: {
     if (node) node.scrollTop = 0;
   };
   return (
-    <section className="providers-section" data-testid="providers-section" ref={rootRef}>
-      <h3>{t("Active providers")}</h3>
-      <div className="prov-card">
-        <div className="prov-row">
-          <div className="prov-row-text">
-            <strong>{t("Choose your providers")}</strong>
-            <span className="dim">{t("Show only the providers you use on this page.")}</span>
-          </div>
-          <button type="button" className="choice" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
-            {t(choosing ? "Done" : "Choose providers")}
-          </button>
-        </div>
+    <div className="providers-section" data-testid="providers-section" ref={rootRef}>
+      <ChromeSection title={t("Active providers")}>
+      <ChromeCard className="prov-card">
+        <ChromeRow
+          title={t("Choose your providers")}
+          detail={t("Show only the providers you use on this page.")}
+          control={
+            <ChromeButton aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+              {t(choosing ? "Done" : "Choose providers")}
+            </ChromeButton>
+          }
+        />
         {choosing && (
           <div className="prov-choose" data-testid="provider-choose-grid">
             <p className="dim">{t("Click a provider to show or hide it. Your settings are kept.")}</p>
@@ -366,21 +364,23 @@ export function ProvidersSection(props: {
                   {g.entries.map((e) => {
                     const on = !(settings.hiddenProviders ?? []).includes(e.id);
                     return (
-                      <button
+                      <label
                         key={e.id}
-                        type="button"
-                        role="switch"
-                        aria-checked={on}
                         data-provider-id={e.id}
-                        className={`choice${on ? " active" : ""}`}
-                        onClick={() => {
-                          const hiddenProviders = toggleHiddenProvider(hiddenRef.current, e.id);
-                          hiddenRef.current = hiddenProviders;
-                          tryCall("settings:set", { hiddenProviders });
-                        }}
+                        className={`prov-choose-tile${on ? " active" : ""}`}
                       >
-                        {t(e.name)} · {t(on ? "Active" : "Hidden")}
-                      </button>
+                        <ChromeSwitch
+                          data-provider-id={e.id}
+                          aria-label={t(e.name)}
+                          checked={on}
+                          onChange={() => {
+                            const hiddenProviders = toggleHiddenProvider(hiddenRef.current, e.id);
+                            hiddenRef.current = hiddenProviders;
+                            tryCall("settings:set", { hiddenProviders });
+                          }}
+                        />
+                        <span>{t(e.name)} · {t(on ? "Active" : "Hidden")}</span>
+                      </label>
                     );
                   })}
                 </div>
@@ -402,7 +402,7 @@ export function ProvidersSection(props: {
             tryCall("settings:set", { showsProviderBinaryPaths: settings.showsProviderBinaryPaths !== true })
           }
         />
-      </div>
+      </ChromeCard>
       {visible.length === 0 ? (
         <p className="dim">{t("No matching providers")}</p>
       ) : (
@@ -415,6 +415,7 @@ export function ProvidersSection(props: {
           </div>
         </div>
       )}
-    </section>
+      </ChromeSection>
+    </div>
   );
 }

@@ -9,6 +9,9 @@
 import { useEffect, useRef, useState } from "react";
 import { matchingEmojiGroups } from "../../shared/projectIcons";
 import { useT } from "../locale";
+import {
+  ChromeTextInput,
+} from "./ChromeControls";
 
 export function ProjectIconPicker(props: {
   /** Current mark — emoji string, or undefined for the folder mark. */
@@ -40,9 +43,11 @@ export function ProjectIconPicker(props: {
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("scroll", props.onClose, true);
     window.addEventListener("resize", props.onClose);
+    window.addEventListener("blur", props.onClose);
     return () => {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("blur", props.onClose);
       window.removeEventListener("scroll", props.onClose, true);
       window.removeEventListener("resize", props.onClose);
     };
@@ -61,7 +66,7 @@ export function ProjectIconPicker(props: {
       aria-label={t("Project icon")}
     >
       <div className="icon-pop-title">{t("Project icon")}</div>
-      <input
+      <ChromeTextInput
         className="icon-pop-search"
         type="text"
         autoFocus

@@ -402,7 +402,7 @@ describe("P2-53 window chrome simplification", () => {
         onClose: () => {},
       }),
     );
-    expect(connectionsEnabledHtml).toContain('aria-checked="true" data-testid="local-control-toggle"');
+    expect(connectionsEnabledHtml).toMatch(/aria-checked="true"[^>]*data-testid="local-control-toggle"/);
 
     const storageHtml = renderInLang(
       "en",

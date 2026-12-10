@@ -15,6 +15,9 @@ import type {
 } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
+import {
+  ChromeCheckbox,
+} from "./ChromeControls";
 
 export function CommitDialog(props: {
   projectId: string;
@@ -176,7 +179,7 @@ export function CommitDialog(props: {
             {t("Write for me")}
           </button>
           <label className="commit-push" title={t("Push after committing")}>
-            <input
+            <ChromeCheckbox
               type="checkbox"
               checked={pushAfter}
               disabled={!branch || committing}

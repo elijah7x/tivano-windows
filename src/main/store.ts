@@ -65,7 +65,7 @@ export function emptyStore(): StoreFile {
 }
 
 export function defaultSettings(): Settings {
-  return { theme: "breeze", appearanceMode: "system", language: "en", alwaysAllow: [], controlLeftAlpha: true };
+  return { theme: "system", appearanceMode: "system", language: "en", alwaysAllow: [], controlLeftAlpha: true };
 }
 
 /** Canonicalize the data root and refuse anything that is not a real directory. */

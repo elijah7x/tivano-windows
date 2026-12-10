@@ -137,7 +137,7 @@ export function resolveTheme(
     surface2: `#${dark ? mixHex(surface, "FFFFFF", 0.05) : mixHex(surface, "000000", 0.045)}`,
     surface3: `#${dark ? mixHex(surface, "FFFFFF", 0.105) : mixHex(surface, "000000", 0.09)}`,
     text: dark ? "#f2f2f5" : "#1d1d20",
-    text2: dark ? "rgba(242, 242, 245, 0.62)" : "rgba(29, 29, 32, 0.6)",
+    text2: dark ? "rgba(242, 242, 245, 0.7)" : "rgba(29, 29, 32, 0.7)",
     border: dark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.09)",
     hover: dark ? "rgba(255, 255, 255, 0.06)" : "rgba(0, 0, 0, 0.045)",
     success: "#34C759",

@@ -7,6 +7,11 @@ import type { RemoteMcpStatus, Settings } from "../../shared/types";
 import { api, tryCall } from "../client";
 import { useT } from "../locale";
 import { FullAccessShieldIcon } from "./StatusIcons";
+import {
+  ChromeButton,
+  ChromeSwitch,
+  ChromeTextInput,
+} from "./ChromeControls";
 
 function formatRelative(ts: number, lang: string): string {
   const sec = Math.round((ts - Date.now()) / 1000);
@@ -93,15 +98,13 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
     <div className="remote-mcp-section" data-testid="remote-mcp-section">
       <h4 className="sub-head">{t("Remote MCP")}</h4>
       <div className="choice-row">
-        <button
-          role="switch"
-          aria-checked={enabled}
+        <span className="chrome-inline-switch-label">{t("Remote MCP")}</span>
+        <ChromeSwitch
+          aria-label={t("Remote MCP")}
+          checked={enabled}
           data-testid="remote-mcp-toggle"
-          className={`choice${enabled ? " active" : ""}`}
-          onClick={() => tryCall("settings:set", { remoteMCPEnabled: !enabled })}
-        >
-          {t("Remote MCP")}
-        </button>
+          onChange={() => tryCall("settings:set", { remoteMCPEnabled: !enabled })}
+        />
       </div>
       <p className="codex-note">
         {t(
@@ -110,20 +113,20 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
       </p>
 
       <div className="choice-row">
-        <button
-          role="switch"
-          aria-checked={settings.remoteMCPFullAccess === true}
+        <span className="chrome-inline-switch-label">
+          <FullAccessShieldIcon />
+          {t("Run remote chats without approval")}
+        </span>
+        <ChromeSwitch
+          aria-label={t("Run remote chats without approval")}
+          checked={settings.remoteMCPFullAccess === true}
           data-testid="remote-mcp-full-access-toggle"
-          className={`choice${settings.remoteMCPFullAccess === true ? " active" : ""}`}
-          onClick={() =>
+          onChange={() =>
             tryCall("settings:set", {
               remoteMCPFullAccess: settings.remoteMCPFullAccess !== true,
             })
           }
-        >
-          <FullAccessShieldIcon />
-          {t("Run remote chats without approval")}
-        </button>
+        />
       </div>
       <p className="codex-note">
         {t(
@@ -133,7 +136,7 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
 
       <label className="wt-field remote-mcp-url-field">
         <span>{t("Public address")}</span>
-        <input
+        <ChromeTextInput
           className="wt-input mono"
           data-testid="remote-mcp-public-url"
           value={addressDraft}
@@ -154,9 +157,8 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
         <span>{t("Server URL")}</span>
         <span className="remote-mcp-url-row">
           <span className="mono">{mcpUrl}</span>
-          <button
-            type="button"
-            className="choice settings-btn-compact"
+          <ChromeButton
+            size="compact"
             aria-label={t("Copy server URL")}
             title={t("Copy server URL")}
             onClick={() => {
@@ -167,7 +169,7 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
             }}
           >
             {copied ? "✓" : t("Copy")}
-          </button>
+          </ChromeButton>
         </span>
       </div>
 
@@ -176,9 +178,9 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
         <span>
           {statusText}
           {enabled && !listening && status?.failure && (
-            <button
-              type="button"
-              className="choice control-retry settings-btn-compact"
+            <ChromeButton
+              size="compact"
+              className="control-retry"
               aria-label={t("Retry remote MCP")}
               title={t("Retry remote MCP")}
               onClick={() =>
@@ -191,7 +193,7 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
               }
             >
               {t("Retry")}
-            </button>
+            </ChromeButton>
           )}
         </span>
       </div>
@@ -211,9 +213,9 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
               <div className="mcp-st">{detail}</div>
             </div>
             <div className="mcp-row-ops">
-              <button
-                type="button"
-                className="choice remote-mcp-revoke"
+              <ChromeButton
+                destructive
+                className="remote-mcp-revoke"
                 onClick={() =>
                   void api()
                     .invoke("remoteMcp:revoke", { id: g.id })
@@ -224,7 +226,7 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
                 }
               >
                 {t("Revoke access")}
-              </button>
+              </ChromeButton>
             </div>
           </div>
         );
@@ -232,9 +234,8 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
 
       {(status?.grants.length ?? 0) >= 2 && (
         <div className="choice-row">
-          <button
-            type="button"
-            className="choice"
+          <ChromeButton
+            destructive
             onClick={() =>
               void api()
                 .invoke("remoteMcp:revoke-all", {})
@@ -245,7 +246,7 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
             }
           >
             {t("Revoke all")}
-          </button>
+          </ChromeButton>
         </div>
       )}
     </div>
