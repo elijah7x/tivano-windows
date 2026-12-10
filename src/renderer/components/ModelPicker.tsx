@@ -18,7 +18,12 @@ import {
 import type { ChatThread, CodexModelCatalog, CodexModelOption } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
-import { ChromeSelect } from "./ChromeControls";
+import {
+  ChromeCheckbox,
+  ChromeSelect,
+  ChromeSlider,
+  ChromeTextInput,
+} from "./ChromeControls";
 import {
   pairCustomName,
   pairHeadsProvider,
@@ -191,11 +196,14 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         setPopOpen(false);
       }
     };
+    const onBlur = (): void => setPopOpen(false);
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [popOpen, popTrigger]);
 
@@ -1195,7 +1203,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                       }}
                     />
                   </div>
-                  <input
+                  <ChromeSlider
                     type="range"
                     className="effort-slider"
                     min={0}
@@ -1235,7 +1243,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
             {modelsExpanded && (
               <>
             <div className="model-pop-search-row">
-              <input
+              <ChromeTextInput
                 ref={searchRef}
                 type="search"
                 className="model-pop-search"
@@ -1424,7 +1432,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           className="fast-tier"
           title={t("Adaptive heads go out at once; off, each role's model is confirmed first.")}
         >
-          <input
+          <ChromeCheckbox
             type="checkbox"
             className="fast-tier-check"
             checked={settings?.chimeraAutoDispatch === true}
@@ -1441,7 +1449,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           className="fast-tier"
           title={t("Fast service tier — applies to the next turn")}
         >
-          <input
+          <ChromeCheckbox
             type="checkbox"
             className="fast-tier-check"
             checked={thread.codexServiceTier === tierId}

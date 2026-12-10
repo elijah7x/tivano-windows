@@ -18,6 +18,9 @@ import { callApi } from "../client";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import {
+  ChromeTextInput,
+} from "./ChromeControls";
 
 type Naming = "none" | "create" | "rename";
 
@@ -322,7 +325,7 @@ export function BranchMenu(props: {
               <div className="openin-section">
                 {naming === "create" ? t("New branch") : t("Rename branch")}
               </div>
-              <input
+              <ChromeTextInput
                 className="branch-input"
                 type="text"
                 autoFocus

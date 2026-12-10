@@ -15,6 +15,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatThread, Project } from "../../shared/types";
 import { useT } from "../locale";
 import { callApi, clientStore } from "../client";
+import {
+  ChromeTextInput,
+} from "./ChromeControls";
 
 export function NewThreadPrompt(props: {
   thread: ChatThread;
@@ -108,7 +111,7 @@ export function NewThreadPrompt(props: {
       <div className="ntp-sep" />
       {adding ? (
         <div className="ntp-add">
-          <input
+          <ChromeTextInput
             className="ntp-input"
             autoFocus
             value={newName}

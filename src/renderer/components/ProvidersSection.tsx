@@ -20,6 +20,7 @@ import {
 import { tryCall } from "../client";
 import { translateError } from "../i18n";
 import { useT } from "../locale";
+import { ChromeButton, ChromeRow, ChromeSwitch } from "./ChromeControls";
 
 const RAIL_COLLAPSE_MS = 120;
 
@@ -75,23 +76,20 @@ function StatusDot(props: { status: ProviderListStatus }): React.JSX.Element {
 function Switch(props: { label: string; detail: string; on: boolean; onToggle: () => void }) {
   const t = useT();
   return (
-    <div className="prov-row">
-      <div className="prov-row-text">
-        <strong>{props.label}</strong>
-        <span className="dim">{props.detail}</span>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={props.on}
-        aria-label={props.label}
-        className={`choice${props.on ? " active" : ""}`}
-        onClick={props.onToggle}
-      >
-        {t(props.on ? "On" : "Off")}
-      </button>
-    </div>
+    <ChromeRow
+      className="prov-row"
+      title={<strong>{props.label}</strong>}
+      detail={<span className="dim">{props.detail}</span>}
+      control={
+        <ChromeSwitch
+          aria-label={props.label}
+          checked={props.on}
+          onChange={props.onToggle}
+        />
+      }
+    />
   );
+
 }
 
 export function ProviderAccountsRow(props: {
@@ -352,9 +350,9 @@ export function ProvidersSection(props: {
             <strong>{t("Choose your providers")}</strong>
             <span className="dim">{t("Show only the providers you use on this page.")}</span>
           </div>
-          <button type="button" className="choice" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+          <ChromeButton aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
             {t(choosing ? "Done" : "Choose providers")}
-          </button>
+          </ChromeButton>
         </div>
         {choosing && (
           <div className="prov-choose" data-testid="provider-choose-grid">

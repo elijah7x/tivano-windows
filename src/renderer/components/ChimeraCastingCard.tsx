@@ -8,7 +8,7 @@ import type { ChimeraPick } from "../../shared/chimera";
 import type { ChimeraCasting, CodexModelCatalog, CodexModelOption } from "../../shared/types";
 import { useT } from "../locale";
 import { api, tryCall } from "../client";
-import { ChromeSelect } from "./ChromeControls";
+import { ChromeCheckbox, ChromeSelect } from "./ChromeControls";
 
 export function ChimeraCastingCard(props: {
   threadId: string;
@@ -183,7 +183,7 @@ export function ChimeraCastingCard(props: {
                     ))}
                   </ChromeSelect>
                 )}
-                <input
+                <ChromeCheckbox
                   type="checkbox"
                   checked={!isSkipped}
                   disabled={readOnly}

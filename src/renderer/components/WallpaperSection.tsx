@@ -15,6 +15,13 @@ import {
   DEFAULT_BACKDROP_OPACITY,
   wallpaperBlurPx,
 } from "../../shared/wallpaper";
+import {
+  ChromeButton,
+  ChromeCard,
+  ChromeRow,
+  ChromeSection,
+  ChromeSlider,
+} from "./ChromeControls";
 
 type InstallStatus =
   | { status: "installed"; file: string }
@@ -60,90 +67,97 @@ export function WallpaperSection(props: { settings: Settings }) {
 
   return (
     <>
-      <h3>{t("Wallpaper")}</h3>
-      <div className="wp-card">
-        <div
-          className={`wp-preview${preview ? "" : " empty"}`}
-          style={
-            preview
-              ? {
-                  backgroundImage: `url(${preview})`,
-                  opacity,
-                  filter: `blur(${wallpaperBlurPx(wp?.softness ?? 0)}px)`,
-                }
-              : undefined
-          }
-          role="img"
-          aria-label={t("Wallpaper preview")}
-        />
-        <div className="wp-actions">
-          <button
-            className="wp-btn"
-            onClick={() =>
-              void api()
-                .invoke("wallpaper:choose", {})
-                .then((r) => report(r as InstallStatus))
+      <ChromeSection title={t("Wallpaper")}>
+        <ChromeCard className="wp-card">
+          <div
+            className={`wp-preview${preview ? "" : " empty"}`}
+            style={
+              preview
+                ? {
+                    backgroundImage: `url(${preview})`,
+                    opacity,
+                    filter: `blur(${wallpaperBlurPx(wp?.softness ?? 0)}px)`,
+                  }
+                : undefined
             }
-          >
-            {wp ? t("Change…") : t("Choose…")}
-          </button>
-          {wp && (
-            <button
-              className="wp-btn danger"
-              onClick={() => {
-                setStatus(null);
-                tryCall("wallpaper:remove", {});
-              }}
+            role="img"
+            aria-label={t("Wallpaper preview")}
+          />
+          <div className="wp-actions">
+            <ChromeButton
+              className="wp-btn"
+              onClick={() =>
+                void api()
+                  .invoke("wallpaper:choose", {})
+                  .then((r) => report(r as InstallStatus))
+              }
             >
-              {t("Remove")}
-            </button>
-          )}
-        </div>
-        {status && <p className="wp-status">{status}</p>}
-        {wp && (
-          <label className="wp-slider">
-            <span className="wp-slider-label">{t("Softness")}</span>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={wp.softness}
-              aria-label={t("Softness")}
-              onChange={(e) =>
-                tryCall("wallpaper:softness", { softness: Number(e.target.value) })
+              {wp ? t("Change…") : t("Choose…")}
+            </ChromeButton>
+            {wp && (
+              <ChromeButton
+                className="wp-btn"
+                destructive
+                onClick={() => {
+                  setStatus(null);
+                  tryCall("wallpaper:remove", {});
+                }}
+              >
+                {t("Remove")}
+              </ChromeButton>
+            )}
+          </div>
+          {status && <p className="wp-status">{status}</p>}
+          {wp && (
+            <ChromeRow
+              title={t("Softness")}
+              control={
+                <ChromeSlider
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={wp.softness}
+                  aria-label={t("Softness")}
+                  onChange={(e) =>
+                    tryCall("wallpaper:softness", { softness: Number(e.target.value) })
+                  }
+                />
               }
             />
-          </label>
-        )}
-      </div>
+          )}
+        </ChromeCard>
+      </ChromeSection>
 
-      <h3>{t("Transparency")}</h3>
-      <label className="wp-slider">
-        <span className="wp-slider-label">{t("Backdrop opacity")}</span>
-        <input
-          type="range"
-          min={0}
-          max={1}
-          step={0.01}
-          value={opacity}
-          aria-label={t("Backdrop opacity")}
-          onChange={(e) =>
-            tryCall("settings:set", { backdropOpacity: Number(e.target.value) })
-          }
-        />
-        <button
-          className="wp-btn"
-          onClick={() => tryCall("settings:set", { backdropOpacity: DEFAULT_BACKDROP_OPACITY })}
-        >
-          {t("Reset")}
-        </button>
-      </label>
-      <p className="wp-note">
-        {t(
-          "This window stays opaque — the slider controls how strongly the wallpaper shows through the interface, not the desktop behind it.",
-        )}
-      </p>
+      <ChromeSection title={t("Transparency")}>
+        <ChromeCard>
+          <ChromeRow
+            title={t("Backdrop opacity")}
+            detail={t(
+              "This window stays opaque — the slider controls how strongly the wallpaper shows through the interface, not the desktop behind it.",
+            )}
+            control={
+              <>
+                <ChromeSlider
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={opacity}
+                  aria-label={t("Backdrop opacity")}
+                  onChange={(e) =>
+                    tryCall("settings:set", { backdropOpacity: Number(e.target.value) })
+                  }
+                />
+                <ChromeButton
+                  size="compact"
+                  onClick={() => tryCall("settings:set", { backdropOpacity: DEFAULT_BACKDROP_OPACITY })}
+                >
+                  {t("Reset")}
+                </ChromeButton>
+              </>
+            }
+          />
+        </ChromeCard>
+      </ChromeSection>
     </>
   );
 }

@@ -12,7 +12,7 @@ import { useMemo, useState } from "react";
 import type { ChatThread, Project, Settings } from "../../shared/types";
 import { useT } from "../locale";
 import { tryCall } from "../client";
-import { ChromeSelect } from "./ChromeControls";
+import { ChromeSelect, ChromeTextInput } from "./ChromeControls";
 
 type ChatType = "all" | "heads" | "chats";
 /** Frozen ArchiveFilter.ProjectScope: all | a known project | none. */
@@ -95,7 +95,7 @@ export function ArchiveSection(props: {
   return (
     <div className="archive-section" data-testid="archive-section">
       <div className="archive-chrome">
-        <input
+        <ChromeTextInput
           type="search"
           className="archive-search"
           placeholder={t("Search archived chats")}

@@ -21,6 +21,9 @@ import {
 import type { Settings } from "../../shared/types";
 import { WorkingSpinner } from "./SpinnerCells";
 import { playSettleChime } from "../settleChime";
+import {
+  ChromeTextInput,
+} from "./ChromeControls";
 
 /** Shell-ish split: honors 'single' and "double" quotes, no expansion. */
 export function splitArgs(text: string): string[] {
@@ -449,7 +452,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
                 {f.isRequired === false && <em className="mcp-cat-opt">{t("optional")}</em>}
               </span>
               <span className="mcp-cat-fieldrow">
-                <input
+                <ChromeTextInput
                   className="wt-input mono"
                   data-field={f.key}
                   type={f.kind === "secret" ? "password" : "text"}
@@ -506,7 +509,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
         <div className="mcp-form">
           <label className="wt-field">
             <span>{t("Name")}</span>
-            <input
+            <ChromeTextInput
               className="wt-input mcp-f-name"
               value={name}
               placeholder={t("My server")}
@@ -533,7 +536,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           {transport === "http" ? (
             <label className="wt-field">
               <span>{t("URL")}</span>
-              <input
+              <ChromeTextInput
                 className="wt-input mcp-f-url mono"
                 value={url}
                 placeholder="https://localhost:3000/mcp"
@@ -544,7 +547,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           ) : (
             <label className="wt-field">
               <span>{t("Command")}</span>
-              <input
+              <ChromeTextInput
                 className="wt-input mcp-f-command mono"
                 value={command}
                 placeholder="npx"
@@ -556,7 +559,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           {transport === "stdio" && (
           <label className="wt-field">
             <span>{t("Arguments")}</span>
-            <input
+            <ChromeTextInput
               className="wt-input mcp-f-args mono"
               value={args}
               placeholder="-y @modelcontextprotocol/server-everything"

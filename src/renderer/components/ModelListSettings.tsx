@@ -40,6 +40,10 @@ import {
 import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { api, tryCall, clientStore } from "../client";
+import {
+  ChromeCheckbox,
+  ChromeTextInput,
+} from "./ChromeControls";
 
 export type SettingsGroupSelection =
   | { kind: "all" }
@@ -756,7 +760,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
 
   return (
     <div className="ml-settings">
-      <input
+      <ChromeTextInput
         className="ml-search"
         type="search"
         placeholder={t("Search models")}
@@ -913,7 +917,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
             <div className="ml-detail-head-text">
               <div className="ml-detail-title-row">
                 {activeSection && editingId === activeSection.id ? (
-                  <input
+                  <ChromeTextInput
                     className="ml-rename"
                     value={draft}
                     maxLength={200}
@@ -1453,7 +1457,7 @@ function EffortCard(props: {
       ))}
       {opt?.fastTier && (
         <label className="effort-fast">
-          <input
+          <ChromeCheckbox
             type="checkbox"
             checked={fast}
             onChange={(e) => props.onPref({ effort, fastMode: e.target.checked })}

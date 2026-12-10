@@ -33,6 +33,7 @@ import {
   ScriptDraftList,
   ScriptsDialog,
 } from "../src/renderer/components/ScriptsDialog";
+import { ChromeTextInput } from "../src/renderer/components/ChromeControls";
 import {
   createScriptDraft,
   makeScriptDraftKeyGen,
@@ -167,7 +168,7 @@ describe("ScriptsDialog & ScriptDraftList (P2-33 remove-while-editing)", () => {
     expect(cards.map((c) => c.key)).toEqual(["saved-1", "new-1", "new-2"]);
 
     // Drive the third row's name & command inputs directly through its element handlers.
-    const thirdInputs = collectElements(cards[2], (el) => el.type === "input");
+    const thirdInputs = collectElements(cards[2], (el) => el.type === "input" || el.type === ChromeTextInput);
     (thirdInputs[0]!.props.onChange as (e: { target: { value: string } }) => void)({
       target: { value: "Keep me" },
     });
@@ -197,7 +198,7 @@ describe("ScriptsDialog & ScriptDraftList (P2-33 remove-while-editing)", () => {
     expect(cards.map((c) => c.key)).toEqual(["saved-1", "new-2", "new-3"]);
 
     // The edited draft stayed bound to `new-2` with its typed values intact.
-    const survivorInputs = collectElements(cards[1], (el) => el.type === "input");
+    const survivorInputs = collectElements(cards[1], (el) => el.type === "input" || el.type === ChromeTextInput);
     expect(survivorInputs[0]!.props.value).toBe("Keep me");
     expect(survivorInputs[1]!.props.value).toBe("echo keep");
 

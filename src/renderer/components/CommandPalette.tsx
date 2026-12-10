@@ -9,6 +9,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Snapshot } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
+import {
+  ChromeTextInput,
+} from "./ChromeControls";
 
 interface Item {
   id: string;
@@ -170,7 +173,7 @@ export function CommandPalette(props: {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="palette-input">
-          <input
+          <ChromeTextInput
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

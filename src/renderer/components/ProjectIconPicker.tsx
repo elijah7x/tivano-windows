@@ -9,6 +9,9 @@
 import { useEffect, useRef, useState } from "react";
 import { matchingEmojiGroups } from "../../shared/projectIcons";
 import { useT } from "../locale";
+import {
+  ChromeTextInput,
+} from "./ChromeControls";
 
 export function ProjectIconPicker(props: {
   /** Current mark — emoji string, or undefined for the folder mark. */
@@ -61,7 +64,7 @@ export function ProjectIconPicker(props: {
       aria-label={t("Project icon")}
     >
       <div className="icon-pop-title">{t("Project icon")}</div>
-      <input
+      <ChromeTextInput
         className="icon-pop-search"
         type="text"
         autoFocus

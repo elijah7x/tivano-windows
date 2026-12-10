@@ -24,6 +24,7 @@ import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { ChromeSegmentedPicker } from "./ChromeControls";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
 function fmtSize(n: number): string {
@@ -361,21 +362,19 @@ export function Composer(props: {
     >
       <div className="composer-modes">
         <RuntimeModePicker thread={thread} readOnly={readOnly} />
-        <div className="imode-toggle" role="group" aria-label={t("Interaction mode")}>
-          {(["build", "plan"] as const).map((m) => (
-            <button
-              key={m}
-              className={`imode${(thread.interactionMode ?? "build") === m ? " on" : ""}`}
-              aria-pressed={(thread.interactionMode ?? "build") === m}
-              disabled={readOnly}
-              onClick={() =>
-                tryCall("threads:set-interaction-mode", { threadId: thread.id, mode: m })
-              }
-            >
-              {m === "build" ? t("Build") : t("Plan")}
-            </button>
-          ))}
-        </div>
+        <ChromeSegmentedPicker
+          className="imode-toggle"
+          ariaLabel={t("Interaction mode")}
+          value={thread.interactionMode ?? "build"}
+          disabled={readOnly}
+          options={[
+            { value: "build" as const, label: t("Build") },
+            { value: "plan" as const, label: t("Plan") },
+          ]}
+          onChange={(mode) =>
+            tryCall("threads:set-interaction-mode", { threadId: thread.id, mode })
+          }
+        />
         {props.mode === "codex" && <ModelPicker thread={thread} readOnly={readOnly} />}
         <span className="composer-modes-end">
           <ContextMeter thread={thread} />

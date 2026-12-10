@@ -7,6 +7,9 @@ import type { RemoteMcpStatus, Settings } from "../../shared/types";
 import { api, tryCall } from "../client";
 import { useT } from "../locale";
 import { FullAccessShieldIcon } from "./StatusIcons";
+import {
+  ChromeTextInput,
+} from "./ChromeControls";
 
 function formatRelative(ts: number, lang: string): string {
   const sec = Math.round((ts - Date.now()) / 1000);
@@ -133,7 +136,7 @@ export function RemoteMcpSection(props: { settings: Settings }): React.JSX.Eleme
 
       <label className="wt-field remote-mcp-url-field">
         <span>{t("Public address")}</span>
-        <input
+        <ChromeTextInput
           className="wt-input mono"
           data-testid="remote-mcp-public-url"
           value={addressDraft}

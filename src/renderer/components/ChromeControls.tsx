@@ -5,6 +5,8 @@
 //   Tivano/UI/Chrome/Chrome.swift
 //   Tivano/UI/Chrome/ChromePillButton.swift
 //   Tivano/UI/Chrome/ChromeSegmentedPicker.swift
+//   Tivano/UI/Chrome/ChromeVisualPicker.swift
+//   Tivano/UI/Chrome/Popovers.swift
 //   Tivano/UI/Chrome/AnchoredPopover.swift
 // The platform translation keeps the frozen control metrics while replacing
 // AppKit/SwiftUI controls with DOM elements that can be themed on Windows.
@@ -12,6 +14,7 @@
 import {
   Children,
   Fragment,
+  forwardRef,
   isValidElement,
   useEffect,
   useId,
@@ -19,6 +22,7 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type HTMLAttributes,
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -39,6 +43,188 @@ function textOf(node: ReactNode): string {
     return textOf((node.props as { children?: ReactNode }).children);
   }
   return "";
+}
+
+/* --------------------------------------------------------------------------
+ * Cards, sections and rows — Chrome.swift's settings building blocks.
+ * ------------------------------------------------------------------------ */
+
+export interface ChromeSectionProps extends Omit<HTMLAttributes<HTMLElement>, "title"> {
+  title: ReactNode;
+  accessory?: ReactNode;
+  trailing?: ReactNode;
+  children?: ReactNode;
+}
+
+/** ChromeSection: a semibold secondary-color title, optional accessory and
+ *  trailing control, then the section content. Settings pages use the frozen
+ *  36px section separation and 12px title-to-card gap through CSS context. */
+export function ChromeSection(props: ChromeSectionProps): React.JSX.Element {
+  const { title, accessory, trailing, children, className, ...rest } = props;
+  return (
+    <section {...rest} className={cx("chrome-section", className)}>
+      <div className="chrome-section-head">
+        <h3 className="chrome-section-title">{title}</h3>
+        {accessory}
+        {trailing && <span className="chrome-section-trailing">{trailing}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export interface ChromeCardProps extends HTMLAttributes<HTMLDivElement> {
+  children?: ReactNode;
+}
+
+/** ChromeCard: radius 16, fill = primary text at 3%, no border. */
+export function ChromeCard(props: ChromeCardProps): React.JSX.Element {
+  const { children, className, ...rest } = props;
+  return (
+    <div {...rest} className={cx("chrome-card", className)}>
+      {children}
+    </div>
+  );
+}
+
+export interface ChromeRowProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
+  title: ReactNode;
+  detail?: ReactNode;
+  control?: ReactNode;
+  children?: ReactNode;
+}
+
+/** ChromeRow: 16px leading padding, 10px control trailing padding, 11px
+ *  vertical padding, title/detail lines separated by 2px and the control at
+ *  the row's trailing edge. */
+export function ChromeRow(props: ChromeRowProps): React.JSX.Element {
+  const { title, detail, control, children, className, ...rest } = props;
+  return (
+    <div {...rest} className={cx("chrome-row", className)}>
+      <div className="chrome-row-text">
+        <div className="chrome-row-title">{title}</div>
+        {detail !== undefined && detail !== null && detail !== "" && (
+          <div className="chrome-row-detail">{detail}</div>
+        )}
+      </div>
+      <span className="chrome-row-spacer" aria-hidden="true" />
+      {control}
+      {children}
+    </div>
+  );
+}
+
+export function ChromeRowDivider(): React.JSX.Element {
+  return <div className="chrome-row-divider" aria-hidden="true" />;
+}
+
+/* --------------------------------------------------------------------------
+ * Tooltip. SwiftUI's `.help` is a native tooltip; Electron cannot reproduce
+ * that platform control inside page content, so the Windows counterpart is
+ * one shared delayed, keyboard-visible tooltip bubble owned by the chrome kit.
+ * ------------------------------------------------------------------------ */
+
+export interface ChromeTooltipProps extends HTMLAttributes<HTMLSpanElement> {
+  text: string;
+  children?: ReactNode;
+}
+
+export function ChromeTooltip(props: ChromeTooltipProps): React.JSX.Element {
+  const { text, children, className, ...rest } = props;
+  return (
+    <span {...rest} className={cx("chrome-tooltip-host", className)}>
+      {children}
+      <span className="chrome-tooltip" role="tooltip">
+        {text}
+      </span>
+    </span>
+  );
+}
+
+/* --------------------------------------------------------------------------
+ * Popover menu primitives — Popovers.swift.
+ * ------------------------------------------------------------------------ */
+
+export interface PopoverMenuProps extends HTMLAttributes<HTMLDivElement> {
+  scrolls?: boolean | undefined;
+  children?: ReactNode;
+}
+
+/** PopoverMenu: one 6px-padded vertical stack, minimum width 210, maximum
+ *  width 360, scrolling past the frozen 460px height cap. */
+export function PopoverMenu(props: PopoverMenuProps): React.JSX.Element {
+  const { scrolls = true, children, className, ...rest } = props;
+  return (
+    <div
+      {...rest}
+      className={cx("chrome-popover-menu", scrolls && "chrome-popover-menu-scrolls", className)}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function PopoverSectionHeader(props: {
+  title: ReactNode;
+  className?: string | undefined;
+}): React.JSX.Element {
+  return (
+    <div className={cx("chrome-popover-section", props.className)}>
+      {props.title}
+    </div>
+  );
+}
+
+export function PopoverNote(props: {
+  children: ReactNode;
+  className?: string | undefined;
+}): React.JSX.Element {
+  return <div className={cx("chrome-popover-note", props.className)}>{props.children}</div>;
+}
+
+export function PopoverDivider(): React.JSX.Element {
+  return <div className="chrome-popover-divider" aria-hidden="true" />;
+}
+
+export interface PopoverItemProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
+  title: ReactNode;
+  detail?: ReactNode;
+  checked?: boolean | undefined;
+  destructive?: boolean | undefined;
+  leading?: ReactNode;
+}
+
+/** One 26px popover row. Choice rows keep the 14px check column whether or
+ *  not they are the current value, as PopoverItem(isChecked:) does. */
+export function PopoverItem(props: PopoverItemProps): React.JSX.Element {
+  const {
+    title,
+    detail,
+    checked,
+    destructive = false,
+    leading,
+    className,
+    type = "button",
+    ...rest
+  } = props;
+  return (
+    <button
+      {...rest}
+      type={type}
+      className={cx("chrome-popover-item", destructive && "destructive", className)}
+    >
+      {checked !== undefined && (
+        <span className="chrome-popover-check" aria-hidden="true">
+          {checked ? "✓" : ""}
+        </span>
+      )}
+      {leading && <span className="chrome-popover-leading">{leading}</span>}
+      <span className="chrome-popover-text">{title}</span>
+      <span className="chrome-popover-item-spacer" aria-hidden="true" />
+      {detail && <span className="chrome-popover-detail">{detail}</span>}
+    </button>
+  );
 }
 
 interface ChromeSelectOption {
@@ -89,7 +275,7 @@ export interface ChromeSelectChangeEvent {
 
 export interface ChromeSelectProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value" | "children" | "onChange"> {
-  value: string | number | undefined;
+  value: string | number | boolean | undefined;
   children?: ReactNode;
   onChange?: ((event: ChromeSelectChangeEvent) => void) | undefined;
 }
@@ -123,16 +309,16 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
     ...(anchor ? { initialAnchor: anchor } : {}),
     anchorRef: triggerRef,
     estimatedSize: {
-      width: Math.max(anchor?.width ?? 180, 180),
-      height: Math.min(340, Math.max(42, options.length * 30 + 10)),
+      width: Math.max(anchor?.width ?? 210, 210),
+      height: Math.min(460, Math.max(80, options.length * 26 + 12)),
     },
     preferredSide: "bottom",
     align: "start",
     constrainSideHeight: true,
     gap: 4,
     margin: 8,
-    maxWidth: 380,
-    maxHeight: 340,
+    maxWidth: 360,
+    maxHeight: 460,
     layoutKey: options.length,
   });
 
@@ -232,7 +418,7 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
           role="listbox"
           aria-label={rest["aria-label"]}
           style={anchoredPopoverStyle(position, {
-            ...(anchor ? { minWidth: Math.max(anchor.width, 120) } : {}),
+            ...(anchor ? { minWidth: Math.max(anchor.width, 210) } : { minWidth: 210 }),
           })}
           onKeyDown={onMenuKeyDown}
         >
@@ -296,6 +482,7 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
             openMenu();
           } else if (event.key === "Escape" && open) {
             event.preventDefault();
+            event.stopPropagation();
             close();
           }
         }}
@@ -316,61 +503,71 @@ export interface ChromeButtonProps extends ButtonHTMLAttributes<HTMLButtonElemen
   size?: ChromePillSize | undefined;
   prominent?: boolean | undefined;
   iconOnly?: boolean | undefined;
+  destructive?: boolean | undefined;
 }
 
 /** The page/panel text button of ChromePillButton.swift: 28px regular and
  *  24px compact, capsule-shaped, with one prominent accent treatment. */
-export function ChromeButton(props: ChromeButtonProps): React.JSX.Element {
-  const {
-    size = "regular",
-    prominent = false,
-    iconOnly = false,
-    className,
-    type = "button",
-    ...rest
-  } = props;
-  return (
-    <button
-      {...rest}
-      type={type}
-      className={cx(
-        "chrome-btn",
-        size === "compact" && "chrome-btn-compact",
-        prominent && "primary chrome-btn-prominent",
-        iconOnly && "chrome-btn-icon",
-        className,
-      )}
-    />
-  );
-}
+export const ChromeButton = forwardRef<HTMLButtonElement, ChromeButtonProps>(
+  function ChromeButton(props, ref): React.JSX.Element {
+    const {
+      size = "regular",
+      prominent = false,
+      iconOnly = false,
+      destructive = false,
+      className,
+      type = "button",
+      ...rest
+    } = props;
+    return (
+      <button
+        {...rest}
+        ref={ref}
+        type={type}
+        className={cx(
+          "chrome-btn",
+          size === "compact" && "chrome-btn-compact",
+          prominent && "primary chrome-btn-prominent",
+          iconOnly && "chrome-btn-icon",
+          destructive && "destructive",
+          className,
+        )}
+      />
+    );
+  },
+);
 
-export function ChromeTextInput(
-  props: InputHTMLAttributes<HTMLInputElement>,
-): React.JSX.Element {
+export const ChromeTextInput = forwardRef<
+  HTMLInputElement,
+  InputHTMLAttributes<HTMLInputElement>
+>(function ChromeTextInput(props, ref): React.JSX.Element {
   const { className, ...rest } = props;
-  return <input {...rest} className={cx("chrome-input", className)} />;
-}
+  return <input {...rest} ref={ref} className={cx("chrome-input", className)} />;
+});
 
-export function ChromeCheckbox(
-  props: InputHTMLAttributes<HTMLInputElement>,
-): React.JSX.Element {
+export const ChromeCheckbox = forwardRef<
+  HTMLInputElement,
+  InputHTMLAttributes<HTMLInputElement>
+>(function ChromeCheckbox(props, ref): React.JSX.Element {
   const { className, type: _type, ...rest } = props;
-  return <input {...rest} type="checkbox" className={cx("chrome-checkbox", className)} />;
-}
+  return <input {...rest} ref={ref} type="checkbox" className={cx("chrome-checkbox", className)} />;
+});
 
-export function ChromeRadio(
-  props: InputHTMLAttributes<HTMLInputElement>,
-): React.JSX.Element {
+export const ChromeRadio = forwardRef<
+  HTMLInputElement,
+  InputHTMLAttributes<HTMLInputElement>
+>(function ChromeRadio(props, ref): React.JSX.Element {
   const { className, type: _type, ...rest } = props;
-  return <input {...rest} type="radio" className={cx("chrome-radio", className)} />;
-}
+  return <input {...rest} ref={ref} type="radio" className={cx("chrome-radio", className)} />;
+});
 
-export function ChromeSlider(
-  props: InputHTMLAttributes<HTMLInputElement>,
-): React.JSX.Element {
+export const ChromeSlider = forwardRef<
+  HTMLInputElement,
+  InputHTMLAttributes<HTMLInputElement>
+>(function ChromeSlider(props, ref): React.JSX.Element {
   const { className, type: _type, ...rest } = props;
-  return <input {...rest} type="range" className={cx("chrome-slider", className)} />;
-}
+  return <input {...rest} ref={ref} type="range" className={cx("chrome-slider", className)} />;
+});
 
 export interface ChromeSwitchProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange"> {
@@ -384,10 +581,10 @@ export function ChromeSwitch(props: ChromeSwitchProps): React.JSX.Element {
   const { checked, onChange, className, onClick, type: _type, ...rest } = props;
   return (
     <button
+      aria-checked={checked}
       {...rest}
       type="button"
       role="switch"
-      aria-checked={checked}
       className={cx("chrome-switch", checked && "on", className)}
       onClick={(event) => {
         onClick?.(event);
@@ -399,13 +596,13 @@ export function ChromeSwitch(props: ChromeSwitchProps): React.JSX.Element {
   );
 }
 
-export interface ChromeSegmentedOption<Value extends string | number> {
+export interface ChromeSegmentedOption<Value extends string | number | boolean> {
   value: Value;
-  label: string;
+  label: ReactNode;
   title?: string | undefined;
 }
 
-export interface ChromeSegmentedPickerProps<Value extends string | number> {
+export interface ChromeSegmentedPickerProps<Value extends string | number | boolean> {
   options: readonly ChromeSegmentedOption<Value>[];
   value: Value;
   onChange: (value: Value) => void;
@@ -416,7 +613,7 @@ export interface ChromeSegmentedPickerProps<Value extends string | number> {
 
 /** Direct translation of ChromeSegmentedPicker: one 28px capsule strip of
  *  22px segments, the selected segment filled with the theme accent wash. */
-export function ChromeSegmentedPicker<Value extends string | number>(
+export function ChromeSegmentedPicker<Value extends string | number | boolean>(
   props: ChromeSegmentedPickerProps<Value>,
 ): React.JSX.Element {
   const { options, value, onChange, ariaLabel, disabled, className } = props;
@@ -437,6 +634,68 @@ export function ChromeSegmentedPicker<Value extends string | number>(
             }}
           >
             {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------------------
+ * Visual picker — ChromeVisualPicker.swift.
+ * ------------------------------------------------------------------------ */
+
+export interface ChromeVisualPickerOption<Value extends string | number | boolean> {
+  value: Value;
+  label: string;
+  title?: string | undefined;
+  className?: string | undefined;
+  dataAttributes?: Record<string, string> | undefined;
+}
+
+export interface ChromeVisualPickerProps<Value extends string | number | boolean> {
+  options: readonly ChromeVisualPickerOption<Value>[];
+  value: Value;
+  onChange: (value: Value) => void;
+  ariaLabel: string;
+  renderPreview: (value: Value, selected: boolean) => ReactNode;
+  disabled?: boolean | undefined;
+  className?: string | undefined;
+}
+
+/** One tile per option. Every stacked tile is 76x48 with radius 6; the
+ *  selected tile carries a 2px accent ring 3px outside the tile and its name
+ *  sits 6px below. */
+export function ChromeVisualPicker<Value extends string | number | boolean>(
+  props: ChromeVisualPickerProps<Value>,
+): React.JSX.Element {
+  const { options, value, onChange, ariaLabel, renderPreview, disabled, className } = props;
+  return (
+    <div
+      className={cx("chrome-visual-picker", className)}
+      role="radiogroup"
+      aria-label={ariaLabel}
+    >
+      {options.map((option) => {
+        const selected = option.value === value;
+        return (
+          <button
+            key={String(option.value)}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            className={cx("chrome-visual-tile", selected && "selected", option.className)}
+            title={option.title ?? option.label}
+            disabled={disabled}
+            onClick={() => {
+              if (!selected) onChange(option.value);
+            }}
+            {...(option.dataAttributes ?? {})}
+          >
+            <span className="chrome-visual-stage" aria-hidden="true">
+              {renderPreview(option.value, selected)}
+            </span>
+            <span className="chrome-visual-caption">{option.label}</span>
           </button>
         );
       })}
