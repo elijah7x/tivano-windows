@@ -690,8 +690,31 @@ function installPickerDom(
   setRuntimeProp(doc, "createElement", (tag: string) => {
     const el = originalCreateElement(tag);
     patchEventTarget(el);
+    setRuntimeProp(el, "style", {});
     setRuntimeProp(el, "focus", () => {});
     setRuntimeProp(el, "blur", () => {});
+    setRuntimeProp(el, "getBoundingClientRect", () => ({
+      left: 0,
+      top: 0,
+      right: 120,
+      bottom: 28,
+      width: 120,
+      height: 28,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }));
+    setRuntimeProp(el, "closest", (selector: string) => {
+      const attribute = /^\[([^\]]+)\]$/.exec(selector)?.[1];
+      let node: Node | null = el;
+      while (node) {
+        if (node.nodeType === 1 && attribute && (node as Element).hasAttribute(attribute)) {
+          return node as Element;
+        }
+        node = node.parentNode;
+      }
+      return null;
+    });
     if (tag.toLowerCase() === "select") {
       Object.defineProperty(el, "options", {
         configurable: true,
@@ -733,6 +756,21 @@ function installPickerDom(
     },
   };
 }
+
+function clickRenderedElement(element: Element): void {
+  const propsKey = Object.keys(element).find((key) => key.startsWith("__reactProps$"));
+  if (!propsKey) throw new Error("rendered element has no React props");
+  const props = (element as unknown as Record<string, { onClick?: (event: unknown) => void }>)[
+    propsKey
+  ];
+  if (!props?.onClick) throw new Error("rendered element has no click handler");
+  props.onClick({
+    defaultPrevented: false,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+}
+
 describe("P2-18 TextGenerationPicker UI", () => {
   function renderPicker(
     settingsPatch: Partial<Settings>,
@@ -789,7 +827,12 @@ describe("P2-18 TextGenerationPicker UI", () => {
       resolveCatalog = resolve;
     });
     const calls: string[] = [];
-    const dom = installPickerDom(async (channel) => {
+    const settingsPayloads: unknown[] = [];
+    const dom = installPickerDom(async (channel, payload) => {
+      if (channel === "settings:set") {
+        settingsPayloads.push(payload);
+        return {};
+      }
       if (channel !== "models:list") throw new Error(`unexpected IPC channel ${channel}`);
       calls.push(channel);
       return catalogRead;
@@ -830,6 +873,24 @@ describe("P2-18 TextGenerationPicker UI", () => {
       );
       if (!trigger) throw new Error("text-generation model picker missing");
       expect(trigger.getAttribute("role")).toBe("combobox");
+
+      await act(async () => {
+        clickRenderedElement(trigger);
+      });
+      const terraOption = Array.from(container.getElementsByTagName("button")).find(
+        (el) => el.getAttribute("data-select-value") === TERRA_MODEL_ID,
+      );
+      if (!terraOption) throw new Error("gpt-5.6-terra is not rendered as a model option");
+      expect(terraOption.getAttribute("role")).toBe("option");
+
+      await act(async () => {
+        clickRenderedElement(terraOption);
+      });
+      expect(settingsPayloads).toContainEqual({
+        textGeneration: "codex",
+        textGenerationModelID: TERRA_MODEL_ID,
+        textGenerationEffort: null,
+      });
     } finally {
       await act(async () => {
         root.unmount();

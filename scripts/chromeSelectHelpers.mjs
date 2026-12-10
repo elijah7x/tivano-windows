@@ -10,19 +10,17 @@ export async function chooseChromeSelect(page, trigger, value, timeout = 8000) {
   await triggerLocator.click({ timeout });
   const popover = page.locator(".chrome-select-popover").last();
   await popover.waitFor({ state: "visible", timeout });
-  const clicked = await popover.evaluate((root, wanted) => {
-    const options = [...root.querySelectorAll("[data-select-value]")];
-    const hit = options.find((el) => el.getAttribute("data-select-value") === wanted);
-    if (!hit) return false;
-    hit.click();
-    return true;
-  }, String(value));
-  if (!clicked) {
+  const wanted = String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const option = popover.locator(`[data-select-value="${wanted}"]`).first();
+  try {
+    await option.waitFor({ state: "visible", timeout });
+  } catch (error) {
     const values = await popover.evaluate((root) =>
       [...root.querySelectorAll("[data-select-value]")].map((el) => el.getAttribute("data-select-value")),
     );
-    throw new Error(`ChromeSelect value not found: ${String(value)}; available: ${values.join(",")}`);
+    throw new Error(`ChromeSelect value not found: ${String(value)}; available: ${values.join(",")}`, { cause: error });
   }
+  await option.click({ timeout });
   await popover.waitFor({ state: "detached", timeout }).catch(() => {});
 }
 

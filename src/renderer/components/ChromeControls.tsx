@@ -115,6 +115,7 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<AnchorRect | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const portalHostRef = useRef<HTMLElement | null>(null);
   const listId = useId();
   const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
     open,
@@ -139,7 +140,12 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
   const openMenu = (): void => {
     if (disabled) return;
     const trigger = triggerRef.current;
-    if (trigger) setAnchor(rectToAnchor(trigger.getBoundingClientRect()));
+    if (trigger) {
+      portalHostRef.current = trigger.closest<HTMLElement>("[data-chrome-select-boundary]");
+      setAnchor(rectToAnchor(trigger.getBoundingClientRect()));
+    } else {
+      portalHostRef.current = null;
+    }
     setOpen(true);
   };
   const choose = (nextValue: string): void => {
@@ -225,7 +231,6 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
           className="chrome-select-popover"
           role="listbox"
           aria-label={rest["aria-label"]}
-          aria-activedescendant=""
           style={anchoredPopoverStyle(position, {
             ...(anchor ? { minWidth: Math.max(anchor.width, 120) } : {}),
           })}
@@ -260,7 +265,7 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
             );
           })}
         </div>,
-        document.body,
+        portalHostRef.current ?? document.body,
       )
     : null;
 

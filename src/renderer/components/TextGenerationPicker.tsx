@@ -203,6 +203,7 @@ export function TextGenerationPicker(
               role="dialog"
               aria-label={t("Model")}
               data-testid="text-generation-model-popover"
+              data-chrome-select-boundary="true"
             >
               <button
                 type="button"
