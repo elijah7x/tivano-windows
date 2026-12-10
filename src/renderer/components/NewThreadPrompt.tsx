@@ -157,7 +157,6 @@ export function NewThreadPrompt(props: {
         aria-label={title}
         aria-haspopup="menu"
         aria-expanded={choosing}
-        onMouseDown={(e) => e.preventDefault()}
         onClick={() => setChoosing((c) => !c)}
       >
         {title}

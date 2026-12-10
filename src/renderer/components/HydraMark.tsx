@@ -1,5 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Source: Tivano/App/Views/Chat/HydraButton.swift and
+// Tivano/App/Views/Chat/HydraIntroPopover.swift (Tivano for macOS v3.2.2).
 // F21/F22/P2-79: the chat-top Hydra / Chimera sub-agent mark — frozen
 // HydraButton parity, bounded. In Hydra mode, click opens the read-once
 // intro until seen, then the explainer note (no heads) or panel toggle
@@ -366,10 +368,10 @@ export function HydraMark(props: {
           <div className="hi-pairs">
             <div className="hi-step-title">{t("Combos")}</div>
             <div className="hi-pairs-line">
-              {t("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.")}
+              {t("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Hydra.")}
             </div>
           </div>
-          <div className="hi-hint">{t("Open the model picker in a chat to switch sub-agents off or on per chat.")}</div>
+          <div className="hi-hint">{t("Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.")}</div>
           <div className="hi-actions">
             <button
               type="button"

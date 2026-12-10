@@ -140,7 +140,7 @@ export function HydraInfo(props: {
       />
       <div className="hi-divider" />
       <p className="hi-hint">
-        {t("Open the model picker in a chat to switch sub-agents off or on for that chat.")}
+        {t("Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.")}
       </p>
     </div>
   );

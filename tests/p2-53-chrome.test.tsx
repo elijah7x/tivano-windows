@@ -752,7 +752,7 @@ describe("P2-53 window chrome simplification", () => {
     expect(html).toContain("你提需求，主对话统筹");
     expect(html).toContain("子代理并行工作");
     expect(html).toContain("每个子代理各领一份简报");
-    expect(html).toContain("打开对话中的模型选择器");
+    expect(html).toContain("右键点击子代理按钮");
     expect(html).toContain("hi-divider");
     expect(html).not.toContain("模型搭配");
   });
@@ -795,7 +795,7 @@ describe("P2-53 window chrome simplification", () => {
       expect(introHtml).toContain("You ask, the chat leads");
       expect(introHtml).toContain("Hank, Walter, Ada and the rest work at the same time.");
       expect(introHtml).toContain("Combos");
-      expect(introHtml).toContain("switch sub-agents off or on per chat.");
+      expect(introHtml).toContain("Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.");
       await click(buttonByText(container, "Set up in Settings"));
 
       expect(openedPages).toEqual(["hydra"]);

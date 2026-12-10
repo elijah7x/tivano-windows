@@ -1128,10 +1128,10 @@ const zhHans: Record<string, string> = {
   "A sub-agent gets a self-contained brief and its own panel beside the chat, on the model its combo names or the chat's own.":
     "子代理会收到一份独立的简报，并在对话旁拥有自己的面板，使用模型搭配中指定的模型或对话自己的模型。",
   "Combos": "模型搭配",
-  "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.":
-    "模型搭配用于指定由哪个模型担任主代理，以及由哪个模型或服务商运行子代理：例如由 Opus 带领 Sonnet，或由 Claude 带领 Gemini 子代理。未设置模型搭配时，子代理会以常规强度使用本对话的模型。模型搭配可在模型选择器和“设置 › 子代理与组合”中管理。",
-  "Open the model picker in a chat to switch sub-agents off or on for that chat.":
-    "打开对话中的模型选择器，即可为该对话关闭或开启子代理。",
+  "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Hydra.":
+    "模型搭配用于指定由哪个模型担任主代理，以及由哪个模型或服务商运行子代理：例如由 Opus 带领 Sonnet，或由 Claude 带领 Gemini 子代理。未设置模型搭配时，子代理会以常规强度使用本对话的模型。模型搭配可在模型选择器和“设置 › Hydra”中管理。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.":
+    "在对话中右键点击子代理按钮，即可为该对话关闭或开启子代理。",
   "Meet Hydra": "认识 Hydra",
   "How Hydra works": "Hydra 的工作方式",
   "How heads work": "子智能体的工作方式",
@@ -2455,7 +2455,7 @@ const zhHans: Record<string, string> = {
   "Not set": "未设置",
   "Ask as you always do. The lead keeps tightly coupled work and decides which independent pieces to brief to sub-agents.": "像平常一样提出需求。主代理自己处理紧密关联的工作，并决定将哪些独立部分写成简报交给子代理。",
   "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "每个子代理各领一份简报，在对话旁拥有自己的面板。Hank、Walter、Ada 等同时工作。",
-  "Open the model picker in a chat to switch sub-agents off or on per chat.": "打开对话中的模型选择器，可按对话关闭或开启子代理。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.": "在对话中右键点击子代理按钮，可按对话关闭或开启子代理。",
   "Each sub-agent gets one brief and a panel of its own beside the chat, all working at the same time. Sub-agents use the selected models to do their tasks, then return their reports to the lead chat.": "每个子代理各领一份简报，在对话旁拥有自己的面板并同时工作，使用所选模型完成任务后将报告返回主对话。",
   "With the switch on, each sub-agent works in a copy of the project so sub-agents never trip over each other; its changes land in the chat's checkout when it reports.": "开启后，每个子代理在独立的项目副本中工作，互不干扰；汇报时其改动会合并回该对话的检出目录。",
   "A finished sub-agent hands its report to the lead, which checks the work and answers you. Completed sub-agents collapse automatically; their reports stay in completion cards in the chat.": "完成工作的子代理会将报告交回主代理，由主代理检查结果并回复你。已完成的子代理会自动收起，报告保留在对话的完成卡片中。",
