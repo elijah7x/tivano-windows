@@ -262,6 +262,7 @@ export const zhHant: Record<string, string> = {
   "Stopped after %@": "%@ 後停止",
   "Failed after %@": "%@ 後失敗",
   "Show this turn's steps": "顯示本輪的步驟",
+  "Hide this turn's steps": "隱藏本輪的步驟",
   "1 step": "1 個步驟",
   "%@ steps": "%@ 個步驟",
   "Prevent sleep while tasks are running": "任務執行時防止睡眠",

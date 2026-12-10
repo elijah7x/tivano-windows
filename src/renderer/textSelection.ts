@@ -19,7 +19,6 @@ const MESSAGE_CHROME_SELECTOR = [
   "label",
   "[contenteditable='true']",
   ".md-pre-head",
-  ".msg-copy",
   ".md-copy",
   ".status-line",
   ".hydra-brief-pill",

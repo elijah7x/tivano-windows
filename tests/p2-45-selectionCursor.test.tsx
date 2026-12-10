@@ -842,23 +842,23 @@ function renderHelper(thread: ChatThread): string {
   );
 }
 
-describe("P2-45 streaming copy affordance component state", () => {
-  it("omits the whole-message copy button while a reply streams", () => {
+describe("P2-45 message copy component state", () => {
+  it("keeps whole-message copy off the streaming row chrome", () => {
     const html = renderChat(makeThread("stream-chat", "streaming"));
     expect(html).toContain("msg assistant streaming");
     expect(html).not.toContain("msg-copy");
   });
 
-  it("restores the whole-message copy button once the reply is settled", () => {
+  it("keeps whole-message copy in the context menu once the reply is settled", () => {
     const html = renderChat(makeThread("done-chat", "done"));
     expect(html).toContain("msg assistant done");
-    expect(html).toContain("msg-copy");
+    expect(html).not.toContain("msg-copy");
   });
 
   it("renders multi-reply ChatView turns as separate owned message bodies", () => {
     const html = renderChat(makeMultiReplyThread("multi-chat"));
     expect((html.match(/<article[^>]*class="msg assistant done"/g) ?? []).length).toBe(2);
-    expect((html.match(/class="msg-body"/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect((html.match(/class="[^"]*\bmsg-body\b/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
 
   it("renders HelperPanel replies with the same article and msg-body selection contract", () => {
@@ -910,7 +910,7 @@ describe("P2-45 production cursor and streaming rules", () => {
     expect(css).toMatch(/\.msg\.streaming \.msg-body\s*\{[^}]*user-select:\s*none/s);
     expect(css).toMatch(/\.ckpt-card,\s*\n\.ckpt-card \*\s*\{[^}]*user-select:\s*none/s);
     expect(css).toMatch(/\.msg\.streaming \.md-copy\s*\{[^}]*visibility:\s*hidden/s);
-    const chromeBlock = css.match(/\.msg-copy,[\s\S]*?user-select:\s*none;\s*\}/)?.[0] ?? "";
+    const chromeBlock = css.match(/\.turn-worked-row,[\s\S]*?user-select:\s*none;\s*\}/)?.[0] ?? "";
     for (const selector of [
       ".msg .hydra-brief-pill",
       ".msg .hydra-report-pill",

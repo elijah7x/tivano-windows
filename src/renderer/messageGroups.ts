@@ -1,11 +1,13 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Ports v3.2.2 Tivano/App/Views/Chat/ThreadTimeline.swift and
+// Tivano/App/Views/Chat/TimelineRows.swift (TurnFinishedBlock, RelativeTime).
 // F03 timeline grouping (frozen TurnFinishedBlock bounded cut): messages
 // carrying a turnId cluster into turn groups; a user message that lacks
 // one (pre-A22 stores) is claimed by the next turn group it precedes.
 // Untagged system rows (limit notes, send-now failures) stay lone rows.
 
-import type { Message } from "../shared/types";
+import type { LanguageId, Message } from "../shared/types";
 
 export interface TurnGroup {
   kind: "turn";
@@ -38,7 +40,10 @@ export function groupMessages(messages: readonly Message[]): TimelineItem[] {
         closeGroup();
         current = { kind: "turn", turnId: m.turnId, messages: [] };
         // Users queued ahead of this group belong to the turn they started.
-        for (const u of pendingUsers) current.messages.push(u);
+        // Legacy rows did not persist the id on the user row itself, but the
+        // grouped timeline entry carries it in the Mac source (edit/branch and
+        // the finished-turn partition both read it there).
+        for (const u of pendingUsers) current.messages.push({ ...u, turnId: m.turnId });
         pendingUsers = [];
       }
       current.messages.push(m);
@@ -56,8 +61,9 @@ export function groupMessages(messages: readonly Message[]): TimelineItem[] {
 }
 
 /** Split a turn group into the step rows (frozen "this turn's steps" —
- *  reasoning/plan/todos/tool + provider notices) and the kept-open rows
- *  (user, assistant, untagged system notes). Step order is preserved. */
+ *  todos/tool/info notices) and the kept-open rows (user, assistant,
+ *  plans, warnings/errors and untagged system notes). Step order is
+ *  preserved. */
 export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[] } {
   const steps: Message[] = [];
   const open: Message[] = [];
@@ -65,24 +71,65 @@ export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[
     // Frozen TimelineGroup.build: thinking is `continue`d before grouping —
     // it is never a step row, so it never counts toward the fold either.
     if (m.kind === "reasoning") continue;
-    if (m.kind === "plan" || m.kind === "todos" || m.kind === "tool" || m.kind === "notice")
+    if (m.kind === "plan" || (m.kind === "notice" && m.noticeLevel !== "info")) {
+      open.push(m);
+    } else if (m.kind === "todos" || m.kind === "tool" || m.kind === "notice") {
       steps.push(m);
-    else open.push(m);
+    } else open.push(m);
   }
   return { steps, open };
 }
 
-/** Frozen RelativeTime.duration port — narrow width, max 2 units,
- *  whole seconds rounded: "5s", "1m 20s", "2h 3m". */
-export function formatDuration(startMs: number, endMs: number): string {
+/** Frozen RelativeTime.duration port — narrow width, at most the largest
+ *  two units, whole seconds rounded, written by ICU in the app language:
+ *  "5s" / "1m 20s" in English, "5秒" / "1分钟20秒" in zh-Hans. */
+export function formatDuration(startMs: number, endMs: number, lang: LanguageId = "en"): string {
   const s = Math.max(0, Math.round((endMs - startMs) / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) {
-    const rem = s % 60;
-    return rem ? `${m}m ${rem}s` : `${m}m`;
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const seconds = s % 60;
+  const locale =
+    lang === "zh-Hans" ? "zh-CN"
+    : lang === "zh-Hant" ? "zh-TW"
+    : lang;
+  type DurationFormatCtor = new (
+    locales: string,
+    options: { style: "narrow" },
+  ) => { format(value: Record<string, number>): string };
+  const DurationFormat = (Intl as typeof Intl & {
+    DurationFormat?: DurationFormatCtor;
+  }).DurationFormat;
+  if (s === 0) {
+    try {
+      return new Intl.NumberFormat(locale, {
+        style: "unit",
+        unit: "second",
+        unitDisplay: "narrow",
+      }).format(0);
+    } catch {
+      return "0s";
+    }
   }
-  const h = Math.floor(m / 60);
-  const rem = m % 60;
-  return rem ? `${h}h ${rem}m` : `${h}h`;
+  if (DurationFormat) {
+    const value: Record<string, number> = {};
+    if (hours > 0) {
+      value.hours = hours;
+      if (minutes > 0) value.minutes = minutes;
+      else if (seconds > 0) value.seconds = seconds;
+    } else if (minutes > 0) {
+      value.minutes = minutes;
+      if (seconds > 0) value.seconds = seconds;
+    } else {
+      value.seconds = seconds;
+    }
+    try {
+      return new DurationFormat(locale, { style: "narrow" }).format(value);
+    } catch {
+      // A host without full ICU falls through to the ASCII narrow form.
+    }
+  }
+  // ICU-less fallback keeps the previous English narrow form.
+  if (s < 60) return `${s}s`;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }

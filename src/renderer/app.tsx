@@ -517,12 +517,10 @@ export function App(): React.JSX.Element {
         if (isStreamingMessageCopyControl(btn)) return;
         const code = btn.closest(".md-preblock")?.querySelector("code")?.textContent ?? "";
         void navigator.clipboard.writeText(code);
-        const copied = btn.getAttribute("data-label-copied") ?? "Copied";
-        const back = btn.getAttribute("data-label-copy") ?? "Copy";
-        btn.textContent = copied;
+        btn.classList.add("copied");
         window.setTimeout(() => {
-          btn.textContent = back;
-        }, 1200);
+          btn.classList.remove("copied");
+        }, 1400);
         return;
       }
       const a = el.closest("a[data-md-link]");
