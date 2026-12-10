@@ -80,4 +80,10 @@ describe("P0-04 shared chrome controls", () => {
     const css = readFileSync(join(process.cwd(), "src", "renderer", "styles.css"), "utf8");
     expect(css).toMatch(/\.chrome-popover-item\.destructive\s*\{[^}]*color:\s*var\(--danger\)/s);
   });
+
+  it("keeps prominent pills medium weight and white on the accent over legacy primary rules", () => {
+    const css = readFileSync(join(process.cwd(), "src", "renderer", "styles.css"), "utf8");
+    expect(css).toMatch(/button\.chrome-btn\.chrome-btn-prominent\s*\{[^}]*background:\s*var\(--accent\)[^}]*color:\s*#fff[^}]*font-weight:\s*500/s);
+    expect(css).toMatch(/button\.chrome-btn\.chrome-btn-prominent:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--accent\)/s);
+  });
 });

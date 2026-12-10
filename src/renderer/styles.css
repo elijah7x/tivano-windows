@@ -7378,9 +7378,9 @@ input[type="range"]::-webkit-slider-thumb{appearance:none;-webkit-appearance:non
 .chrome-visual-tile.selected .chrome-visual-stage::after{content:"";position:absolute;inset:-3px;border:2px solid var(--accent);border-radius:9px;pointer-events:none}
 .chrome-visual-caption{max-width:92px;color:var(--text-2);font-size:calc(11.5px + var(--fs-ui-off));line-height:1.2;text-align:center}
 .chrome-visual-tile.selected .chrome-visual-caption{color:var(--text)}
-.chrome-btn-prominent{position:relative;color:#fff;overflow:hidden}
+button.chrome-btn.chrome-btn-prominent{position:relative;background:var(--accent);border-color:transparent;color:#fff;font-weight:500;overflow:hidden}
 
-.chrome-btn-prominent:hover:not(:disabled){filter:none}
+button.chrome-btn.chrome-btn-prominent:hover:not(:disabled){filter:none;background:var(--accent)}
 
 .chrome-btn-prominent::after{content:"";position:absolute;inset:0;border-radius:inherit;background:transparent;pointer-events:none}
 
