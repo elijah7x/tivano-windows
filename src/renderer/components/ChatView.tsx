@@ -85,6 +85,7 @@ import {
 import {
   groupMessages,
   partitionGroup,
+  finishedOpenRows,
   turnCompletion,
   formatDuration,
   type TimelineItem,
@@ -782,6 +783,7 @@ export function ChatView(props: {
   // on "checkpoints-changed". A generation guard keeps late responses
   // from overwriting another thread's selection.
   const [ckpts, setCkpts] = useState<CheckpointRecordView[]>([]);
+  const checkpointTurnIds = useMemo(() => new Set(ckpts.map((r) => r.turnId)), [ckpts]);
   const [previewTurn, setPreviewTurn] = useState<string | null>(null);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [localPlacement, localPlace] = useReducer(placementReducer, INITIAL_PLACEMENT);
@@ -2411,12 +2413,7 @@ export function ChatView(props: {
             // only thing it opens.
             const expanded = expandedTurns[g.turnId] === true;
             const userRows = g.messages.filter((m) => m.role === "user");
-            const openRows = g.messages.filter(
-              (m) =>
-                m.role !== "user" &&
-                !stepIds.has(m.id) &&
-                (m.role !== "assistant" || m.content.trim() !== ""),
-            );
+            const openRows = finishedOpenRows(g, stepIds, checkpointTurnIds);
             const stepsShown = expanded && steps.length > 0;
             return (
               <div key={`turn-${g.turnId}`} className="turn-finished-block" data-turn-id={g.turnId}>

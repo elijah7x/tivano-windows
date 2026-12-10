@@ -80,6 +80,21 @@ export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[
   return { steps, open };
 }
 
+export function finishedOpenRows(
+  g: TurnGroup,
+  stepIds: ReadonlySet<string>,
+  checkpointTurnIds: ReadonlySet<string>,
+): Message[] {
+  return g.messages.filter(
+    (m) =>
+      m.role !== "user" &&
+      !stepIds.has(m.id) &&
+      (m.role !== "assistant" ||
+        m.content.trim() !== "" ||
+        (m.turnId !== undefined && checkpointTurnIds.has(m.turnId))),
+  );
+}
+
 export function turnCompletion(
   g: TurnGroup,
   latestTurn?: Turn | null,

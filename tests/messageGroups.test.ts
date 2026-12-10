@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   groupMessages,
   partitionGroup,
+  finishedOpenRows,
   turnCompletion,
   formatDuration,
   type TurnGroup,
@@ -102,6 +103,16 @@ describe("F03 messageGroups", () => {
     expect(steps.map((m) => m.id)).toEqual([tool.id]);
     expect(open.map((m) => m.id)).toEqual([u.id, plan.id, reply.id]);
     expect(open.at(-1)!.content).toBe("the finished answer");
+  });
+
+  it("finishedOpenRows keeps a textless completed assistant row that hosts a checkpoint", () => {
+    const u = msg({ role: "user", turnId: "t1" });
+    const a = msg({ turnId: "t1", content: "", status: "done" });
+    const tool = msg({ turnId: "t1", kind: "tool" });
+    const g = { kind: "turn", turnId: "t1", messages: [u, a, tool] } as TurnGroup;
+    const stepIds = new Set([tool.id]);
+    expect(finishedOpenRows(g, stepIds, new Set(["t1"])).map((m) => m.id)).toEqual([a.id]);
+    expect(finishedOpenRows(g, stepIds, new Set()).map((m) => m.id)).toEqual([]);
   });
 
   it("turnCompletion uses the persisted terminal summary instead of row timestamps", () => {
