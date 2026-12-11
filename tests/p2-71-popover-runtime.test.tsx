@@ -793,4 +793,67 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       await unmount(root, dom);
     }
   });
+
+  it("rolls back the fresh thread when explicit worktree creation is unavailable", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const snapshot = makeSnapshot([]);
+    snapshot.projects = [
+      { id: "proj-worktree", name: "Worktree project", createdAt: 1000, expanded: true } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "threads:create") return { id: "created-thread" };
+      if (channel === "threads:create-worktree") return { kind: "unavailable", reason: "no commits" };
+      return {};
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      const projectActions = descendants(container).find(
+        (el) => el.getAttribute("title") === "Project actions",
+      );
+      if (!projectActions) throw new Error("project actions button missing");
+      await click(projectActions);
+      const worktreeItem = descendants(dom.document.body).find(
+        (el) => el.textContent === "New thread in worktree",
+      );
+      if (!worktreeItem) throw new Error("worktree menu item missing");
+      await click(worktreeItem);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(calls).toContainEqual({
+        channel: "threads:create",
+        payload: { projectId: "proj-worktree", applyWorkspaceDefault: false },
+      });
+      expect(calls).toContainEqual({
+        channel: "threads:create-worktree",
+        payload: { threadId: "created-thread" },
+      });
+      expect(calls).toContainEqual({
+        channel: "threads:delete",
+        payload: { id: "created-thread" },
+      });
+    } finally {
+      await unmount(root, dom);
+    }
+  });
 });

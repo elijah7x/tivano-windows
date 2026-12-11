@@ -19,6 +19,7 @@ import {
   type AnchorRect,
 } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { useMinuteNow } from "../minuteClock";
 import { compareThreads } from "../../shared/threadOrder";
 import { useT } from "../locale";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
@@ -115,13 +116,34 @@ function statusMark(
   return <span className={`dot ${s}`} aria-hidden="true" />;
 }
 
-function relativeTime(updatedAt: number, translate: (k: string, ...vars: string[]) => string): string {
-  const seconds = Math.max(0, Math.floor((Date.now() - updatedAt) / 1000));
+export function relativeTime(
+  updatedAt: number,
+  translate: (k: string, ...vars: string[]) => string,
+  now = Date.now(),
+): string {
+  const seconds = Math.max(0, Math.floor((now - updatedAt) / 1000));
   if (seconds < 60) return translate("now");
   if (seconds < 3600) return translate("%lldm", String(Math.floor(seconds / 60)));
   if (seconds < 86400) return translate("%lldh", String(Math.floor(seconds / 3600)));
   if (seconds < 604800) return translate("%lldd", String(Math.floor(seconds / 86400)));
   return new Date(updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** Frozen RelativeTimeLabel/SidebarTagLabel: the minute clock re-renders this
+ *  trailing label alone, while the row around it stays untouched. */
+function RowTimeLabel(props: { updatedAt: number; focusTag: string | null }): React.JSX.Element {
+  const translate = useT();
+  const now = useMinuteNow();
+  const text = relativeTime(props.updatedAt, translate, now);
+  return (
+    <span
+      className={props.focusTag ? "row-time row-tag" : "row-time"}
+      aria-hidden="true"
+      title={props.focusTag ? `${props.focusTag} · ${text}` : undefined}
+    >
+      {props.focusTag ?? text}
+    </span>
+  );
 }
 
 export function SidebarGlyph(props: { name: "new-thread" | "focus" | "search" | "sidebar" | "threads" }): React.JSX.Element {
@@ -266,15 +288,25 @@ export function Sidebar(props: {
     setIconPop({ projectId, x: r ? r.left + 10 : 18, y: r ? r.bottom : 80 });
   };
   const newWorktreeThread = (projectId: string): void => {
-    void api().invoke("threads:create", { projectId, applyWorkspaceDefault: false })
-      .then((created) => api().invoke("threads:create-worktree", { threadId: (created as { id: string }).id }))
-      .then((r) => {
-        const res = r as WorktreeResult;
+    void (async () => {
+      let createdId: string | null = null;
+      const rollbackFreshThread = async (): Promise<void> => {
+        if (!createdId) return;
+        await api().invoke("threads:delete", { id: createdId }).catch(() => undefined);
+      };
+      try {
+        const created = (await api().invoke("threads:create", { projectId, applyWorkspaceDefault: false })) as { id: string };
+        createdId = created.id;
+        const res = (await api().invoke("threads:create-worktree", { threadId: createdId })) as WorktreeResult;
         if (res.kind === "unavailable") {
+          await rollbackFreshThread();
           clientStore.reportError(`${t("Could not create a worktree")}: ${res.reason}`);
         }
-      })
-      .catch((e) => clientStore.reportError(String(e instanceof Error ? e.message : e)));
+      } catch (e) {
+        await rollbackFreshThread();
+        clientStore.reportError(String(e instanceof Error ? e.message : e));
+      }
+    })();
   };
   type ProjectMenuAction = "new" | "worktree" | "reveal" | "icon" | "shelve" | "remove";
   const projectMenuItems: readonly ProjectMenuAction[] = ["new", "worktree", "reveal", "icon", "shelve", "remove"];
@@ -887,7 +919,7 @@ export function Sidebar(props: {
           </button>
         ) : (
           <>
-            <span className={focusTag ? "row-time row-tag" : "row-time"} aria-hidden="true" title={focusTag ? `${focusTag} · ${relativeTime(th.updatedAt, t)}` : undefined}>{focusTag ?? relativeTime(th.updatedAt, t)}</span>
+            <RowTimeLabel updatedAt={th.updatedAt} focusTag={focusTag} />
             <span className="row-actions">{THREAD_ROW_HOVER_ACTIONS.map((a) => rowActionButton(a, th))}</span>
           </>
         )}
