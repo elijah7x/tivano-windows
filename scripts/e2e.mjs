@@ -268,10 +268,8 @@ try {
   check("app boots into the product shell", true);
   await page.screenshot({ path: join(outDir, "01-empty-state.png") });
 
-  // create a project via the inline field
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("Demo Project");
-  await page.keyboard.press("Enter");
+  // create a project through the project IPC (the native folder picker is not driven)
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Demo Project");
   await page.waitForSelector(".group-name");
   const afterProject = await snap(page);
   const project = afterProject.projects.find((p) => p.name === "Demo Project");
@@ -479,7 +477,7 @@ try {
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   // Language persisted from session 2 — return to English for selectors.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await page.waitForSelector('button[title="New project"]', { timeout: 10000 });
+  await page.waitForSelector('button[title="Add project"]', { timeout: 10000 });
   const s3state = await snap(page);
   check(
     "synthetic-stdio mode reports itself accurately",
@@ -503,9 +501,7 @@ try {
   );
 
   // project → auto-registered workspace → turn over the real child
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("Synthetic Project");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Synthetic Project");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in Synthetic Project"]').click();
   await page.waitForSelector(".chat-head h1");
@@ -569,9 +565,7 @@ try {
   ({ app, proc, ledger } = s4);
   page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("No Workspace");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "No Workspace");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in No Workspace"]').click();
   await page.waitForSelector(".chat-head h1");
@@ -701,7 +695,7 @@ try {
   page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await page.waitForSelector('button[title="New project"]', { timeout: 10000 });
+  await page.waitForSelector('button[title="Add project"]', { timeout: 10000 });
   const s7state = await snap(page);
   check(
     "codex mode reports the offline fixture honestly",
@@ -711,9 +705,7 @@ try {
     `mode=${s7state.info.mode} state=${s7state.info.codex?.state}`,
   );
 
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("Codex Project");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Codex Project");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in Codex Project"]').click();
   await page.waitForSelector(".chat-head h1");
@@ -918,9 +910,7 @@ try {
     s9state.info.mode === "codex" && s9state.info.codex?.state === "unconfigured",
     `state=${s9state.info.codex?.state}`,
   );
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("Codex Empty");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Codex Empty");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in Codex Empty"]').click();
   await page.waitForSelector(".composer textarea", { timeout: 10000 });
@@ -1007,10 +997,11 @@ try {
     "unavailable grant entry preserved in workspace-grants.json",
     grantsDoc.userGrants?.[pidMissing] === goneDir,
   );
-  // The chooser affordance exists (its native dialog is not driven here).
+  // The project-add affordance opens the native folder chooser (the dialog
+  // itself is not driven here).
   check(
-    "Open folder action is present and enabled",
-    await page.locator('button[title="Open folder"]').isEnabled(),
+    "Add project action is present and enabled",
+    await page.locator('button[title="Add project"]').isEnabled(),
   );
   await page.screenshot({ path: join(outDir, "23-opendir-available-unavailable.png") });
 
@@ -1034,11 +1025,13 @@ try {
       grantsAfterDelete.userGrants?.[pidMissing] === goneDir,
   );
 
-  // zh-Hans evidence: localized unavailable badge.
+  // zh-Hans tray evidence: the v3.2.2 project row omits the raw disk path
+  // and unavailable badge entirely, while the binding state above remains
+  // authoritative in the snapshot and grant file.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.locator(".dir-badge").filter({ hasText: "文件夹不可用" }).first().waitFor({ timeout: 10000 });
+  await page.waitForSelector('.group-row:has-text("gone-folder")', { timeout: 10000 });
   await page.screenshot({ path: join(outDir, "24-opendir-zh-hans.png") });
-  check("zh-Hans unavailable badge renders", (await page.locator(".dir-badge").allTextContents()).includes("文件夹不可用"));
+  check("zh-Hans project rows omit disk paths and unavailable badges", (await page.locator(".dir-hint, .dir-badge").count()) === 0);
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
   const s10close = await boundedClose(app, proc);

@@ -78,7 +78,7 @@ export async function runTitleChecks({
 
   // zh settings section screenshot.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.locator(".sidebar-foot button.row").last().click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").last().click();
   await page.waitForSelector(".modal", { timeout: 10000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const modelBtn = page.locator('[data-testid="text-generation-model-button"]');

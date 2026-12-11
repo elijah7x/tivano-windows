@@ -70,7 +70,7 @@ export async function runWallpaperChecks({
 
   const openSettings = async () => {
     if ((await page.locator(".modal").count()) === 0) {
-      await page.locator(".sidebar-foot button.row").click();
+      await page.locator(".settings-corner-btn, .chat-settings-btn").click();
       await page.waitForSelector(".modal", { timeout: 8000 });
     }
     await page.locator(".wp-card").scrollIntoViewIfNeeded();
@@ -211,7 +211,7 @@ export async function runWallpaperChecks({
   await page2.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
-  await page2.locator(".sidebar-foot button.row").click();
+  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".modal", { timeout: 8000 });
   await page2.locator(".wp-card").scrollIntoViewIfNeeded();
   const zhHeads = await page2.locator(".modal h3").allTextContents();

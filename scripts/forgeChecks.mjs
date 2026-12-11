@@ -76,7 +76,7 @@ export async function runForgeChecks({
   );
 
   // FG-02: the settings section renders the same truth.
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 8000 });
   await page.locator('[data-settings-page="connections"]').click();
   await page.locator(".forge-section").scrollIntoViewIfNeeded();

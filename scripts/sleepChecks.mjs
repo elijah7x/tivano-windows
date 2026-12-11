@@ -30,7 +30,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
   // SLP-01: the settings picker renders the three frozen modes.
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector('.modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const modes = await page
@@ -106,7 +106,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
 
   // SLP-07: zh-Hans labels render on the picker.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector('.modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const zhModes = await page

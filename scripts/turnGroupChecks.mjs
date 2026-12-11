@@ -47,9 +47,7 @@ export async function runTurnGroupChecks({
   const page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("TGrp Proj");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "TGrp Proj");
   await page.waitForSelector('button[title="New thread in TGrp Proj"]');
   await page.locator('button[title="New thread in TGrp Proj"]').click();
   const tid = (await snap(page)).selectedThreadId;

@@ -3476,6 +3476,9 @@ export class Engine {
     backdropOpacity?: number | undefined;
     helperPanelSize?: { width: number; height: number } | undefined;
     sidebarWidth?: number | undefined;
+    sidebarActivityView?: boolean | undefined;
+    sidebarProjectsCollapsed?: boolean | undefined;
+    sidebarTasksCollapsed?: boolean | undefined;
     terminalHeight?: number | undefined;
     whatsNewSeenVersion?: string | undefined;
   }): void {
@@ -3747,6 +3750,9 @@ export class Engine {
           Math.max(210, Math.round(patch.sidebarWidth)),
         );
       }
+      if (patch.sidebarActivityView !== undefined) d.settings.sidebarActivityView = patch.sidebarActivityView;
+      if (patch.sidebarProjectsCollapsed !== undefined) d.settings.sidebarProjectsCollapsed = patch.sidebarProjectsCollapsed;
+      if (patch.sidebarTasksCollapsed !== undefined) d.settings.sidebarTasksCollapsed = patch.sidebarTasksCollapsed;
       if (patch.terminalHeight !== undefined) {
         d.settings.terminalHeight = Math.min(
           760,

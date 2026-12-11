@@ -59,7 +59,7 @@ export async function runCodexSetupChecks({
     // Localized buttons below assume en; pin it since the shared store may
     // carry a zh language left by an earlier check module.
     if (pinEn) await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-    await page.locator(".sidebar-foot button.row").click();
+    await page.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page.waitForSelector(".modal", { timeout: 10000 });
     await page.locator('[data-settings-page="models"]').click();
     await page.waitForSelector(".codex-setup", { timeout: 10000 });
@@ -461,7 +461,7 @@ export async function runCodexSetupChecks({
   }, { key, i, value, error });
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const openPending = async () => {
-    await page.locator(".sidebar-foot button.row").click();
+    await page.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page.waitForSelector(".modal", { timeout: 10000 });
     await page.locator('[data-settings-page="models"]').click();
     await page.waitForSelector(".codex-setup");

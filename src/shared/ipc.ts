@@ -633,6 +633,10 @@ export const requestValidators = {
     ),
     // A81: edge-dragged sidebar width (frozen SidebarLayout, 210–440).
     sidebarWidth: vOptional(vNumber(210, 440)),
+    // v3.2.2 sidebar activity/section state (frozen AppSettings keys).
+    sidebarActivityView: vOptional(vBoolean),
+    sidebarProjectsCollapsed: vOptional(vBoolean),
+    sidebarTasksCollapsed: vOptional(vBoolean),
     // A81: top-edge-dragged terminal drawer height (frozen 140–760).
     terminalHeight: vOptional(vNumber(140, 760)),
     // P2-55: marks the current version's What's new banner as seen.

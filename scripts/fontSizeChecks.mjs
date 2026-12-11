@@ -41,7 +41,7 @@ export async function runFontSizeChecks({ launch: launchApp, instances, snap, ch
   await page.waitForSelector(".msg code", { timeout: 8000 });
 
   // FS-01: frozen defaults on screen — 14/15/13 pt, reset disabled.
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 8000 });
   const rows = page.locator(".fs-row");
   verify("FS-01 three frozen rows render", (await rows.count()) === 3);
@@ -148,7 +148,7 @@ export async function runFontSizeChecks({ launch: launchApp, instances, snap, ch
 
   // FS-08: zh labels render the frozen translations.
   await page2.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page2.locator(".sidebar-foot button.row").click();
+  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".modal", { timeout: 8000 });
   const heads = await page2.locator(".fs-title").allInnerTexts();
   verify(

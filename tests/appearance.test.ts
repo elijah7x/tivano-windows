@@ -258,6 +258,9 @@ describe("P2-62 retired settings migration", () => {
       backdropOpacity: 0.7,
       helperPanelSize: { width: 500, height: 300 },
       sidebarWidth: 300,
+      sidebarActivityView: true,
+      sidebarProjectsCollapsed: true,
+      sidebarTasksCollapsed: true,
       terminalHeight: 320,
       whatsNewSeenVersion: "0.1.0",
     };

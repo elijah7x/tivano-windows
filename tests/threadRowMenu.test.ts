@@ -9,6 +9,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import type { ChatThread, Snapshot } from "../src/shared/types";
 import {
+  CURRENT_FOCUS_WINDOW_MS,
+  currentFocusSelection,
   Sidebar,
   THREAD_ROW_HOVER_ACTIONS,
   threadRowMenuItems,
@@ -19,8 +21,8 @@ describe("P2-34 thread row action surfaces", () => {
     expect(THREAD_ROW_HOVER_ACTIONS).not.toContain("archive");
   });
 
-  it("the hover strip keeps the immediate affordances plus the menu", () => {
-    expect(THREAD_ROW_HOVER_ACTIONS).toEqual(["reveal", "pin", "rename", "menu", "delete"]);
+  it("the hover strip keeps only the row menu, as in v3.2.2", () => {
+    expect(THREAD_ROW_HOVER_ACTIONS).toEqual(["menu"]);
   });
 
   it("the row menu carries archive in frozen order", () => {
@@ -89,7 +91,7 @@ describe("P2-34 thread row action surfaces", () => {
         createElement(Sidebar, { snapshot, onOpenSettings: () => {}, onOpenPalette: () => {} }),
       );
       const rowActions = html.match(/<span class="row-actions">(.*?)<\/span>/)?.[1] ?? "";
-      expect(rowActions).toContain('title="Pin thread"');
+      expect(rowActions).not.toContain('title="Pin thread"');
       expect(rowActions).toContain('title="Thread actions"');
       expect(rowActions).not.toContain('title="Archive thread"');
       expect(html).not.toContain('title="Archive thread"');
@@ -97,6 +99,59 @@ describe("P2-34 thread row action surfaces", () => {
       if (priorWindow === undefined) delete g.window;
       else g.window = priorWindow;
     }
+  });
+});
+
+describe("P0-05 current focus selection", () => {
+  const thread = (id: string, updatedAt: number, createdAt = updatedAt, extra: Partial<ChatThread> = {}): ChatThread => ({
+    id,
+    projectId: null,
+    title: id,
+    createdAt,
+    updatedAt,
+    messages: [],
+    turn: null,
+    sessionGrants: [],
+    ...extra,
+  });
+
+  it("keeps only the rolling 24-hour window plus retained rows and reports the earliest expiry", () => {
+    const now = 10_000_000;
+    const inside = now - CURRENT_FOCUS_WINDOW_MS + 1_000;
+    const olderInside = now - CURRENT_FOCUS_WINDOW_MS + 500;
+    const expired = now - CURRENT_FOCUS_WINDOW_MS - 1;
+    const result = currentFocusSelection([
+      thread("inside", inside),
+      thread("expired", expired),
+      thread("retained", expired, expired, { turn: null }),
+      thread("archived", inside, inside, { isArchived: true }),
+      thread("helper", inside, inside, { parentThreadId: "inside" }),
+    ], now, new Set(["retained"]));
+    expect(result.items.map((th) => th.id)).toEqual(["inside", "retained"]);
+    expect(result.nextExpiry).toBe(inside + CURRENT_FOCUS_WINDOW_MS);
+
+    const second = currentFocusSelection([
+      thread("inside", inside),
+      thread("older", olderInside),
+    ], now);
+    expect(second.nextExpiry).toBe(olderInside + CURRENT_FOCUS_WINDOW_MS);
+
+    const boundary = currentFocusSelection([
+      thread("boundary", now - CURRENT_FOCUS_WINDOW_MS),
+    ], now);
+    expect(boundary.items.map((th) => th.id)).toEqual(["boundary"]);
+  });
+
+  it("uses the baseline deterministic tie-breaks: updatedAt, createdAt, then stable id", () => {
+    const now = 20_000_000;
+    const updatedAt = now - 1_000;
+    const result = currentFocusSelection([
+      thread("z-thread", updatedAt, 300),
+      thread("m-thread", updatedAt, 200),
+      thread("a-thread", updatedAt, 300),
+      thread("newer", updatedAt + 1, 100),
+    ], now);
+    expect(result.items.map((th) => th.id)).toEqual(["newer", "a-thread", "z-thread", "m-thread"]);
   });
 });
 
