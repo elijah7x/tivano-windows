@@ -605,6 +605,7 @@ describe("P2-71 runtime anchored-popover coverage", () => {
     dom.document.body.appendChild(container);
     const root = createRoot(container);
     const snapshot = makeSnapshot([makeThread("thr-search", "Alpha thread")]);
+    snapshot.settings = { ...snapshot.settings, sidebarActivityView: true };
     snapshot.projects = [
       { id: "proj-zeta", name: "Zeta project", createdAt: 1000, expanded: true } as Snapshot["projects"][number],
     ];
@@ -639,6 +640,11 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(1);
       expect(container.textContent).toContain("No results");
       expect(container.textContent).toContain("Try a thread title or a project name.");
+
+      await changeInput("alpha");
+      expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(0);
+      expect(container.textContent).toContain("Alpha thread");
+      expect(container.textContent).not.toContain("Nothing active in the last 24 hours");
 
       await changeInput("zeta");
       expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(0);

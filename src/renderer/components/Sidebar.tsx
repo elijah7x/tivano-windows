@@ -88,7 +88,8 @@ function statusDot(t: ChatThread): string {
   if (threadNeedsApproval(t)) return "waiting-approval";
   if (threadNeedsAnswer(t)) return "question";
   const s = t.turn?.status;
-  if (!s || s === "done") return "idle";
+  if (!s || s === "done" || s === "cancelled" || s === "denied") return "idle";
+  if ((s === "error" || s === "interrupted") && !t.hasUnread) return "idle";
   return s;
 }
 
@@ -446,19 +447,27 @@ export function Sidebar(props: {
   const visibleThreads = snapshot.threads;
   const retainedFocusIds = useMemo(() => {
     const ids = new Set<string>();
+    const isActive = (th: ChatThread): boolean =>
+      threadNeedsAttention(th) ||
+      th.turn?.status === "running" ||
+      th.turn?.status === "waiting-approval" ||
+      (th.followUps?.length ?? 0) > 0 ||
+      snapshot.limitResumesAt?.[th.id] != null;
     const runningHeadLeadIds = new Set(
       snapshot.threads
         .filter((head) => head.hydraHead?.status === "running" && !head.isArchived)
         .map((head) => head.hydraHead?.leadId ?? ""),
     );
+    const activeHelperParentIds = new Set(
+      snapshot.threads
+        .filter((th) => th.parentThreadId && !th.isArchived && isActive(th))
+        .map((th) => th.parentThreadId ?? ""),
+    );
     for (const th of snapshot.threads) {
       if (
-        threadNeedsAttention(th) ||
-        th.turn?.status === "running" ||
-        th.turn?.status === "waiting-approval" ||
-        (th.followUps?.length ?? 0) > 0 ||
-        snapshot.limitResumesAt?.[th.id] != null ||
-        runningHeadLeadIds.has(th.id)
+        isActive(th) ||
+        runningHeadLeadIds.has(th.id) ||
+        activeHelperParentIds.has(th.id)
       ) ids.add(th.id);
     }
     if (renamingId) ids.add(renamingId);
@@ -831,22 +840,26 @@ export function Sidebar(props: {
         onClick={() => select(th.id)}
         onKeyDown={(e) => e.key === "Enter" && select(th.id)}
         title={th.title}
-        draggable={q === ""}
+        draggable={q === "" && !focusOnly}
         onDragStart={(e) => {
+          if (focusOnly) {
+            e.preventDefault();
+            return;
+          }
           e.dataTransfer.setData("text/plain", th.id);
           e.dataTransfer.effectAllowed = "move";
           setDrag({ kind: "thread", id: th.id });
         }}
         onDragEnd={clearDrag}
         onDragOver={(e) => {
-          if (!drag) return;
+          if (!drag || focusOnly) return;
           e.preventDefault();
           e.stopPropagation();
           const rect = e.currentTarget.getBoundingClientRect();
           setDropHint({ id: th.id, after: e.clientY > rect.top + rect.height / 2 });
           setProjectHint(null);
         }}
-        onDrop={(e) => dropOnThread(e, th)}
+        onDrop={(e) => { if (!focusOnly) dropOnThread(e, th); }}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -944,7 +957,7 @@ export function Sidebar(props: {
             <div className="sidebar-no-results-title">{t("No results")}</div>
             <div className="sidebar-no-results-detail">{t("Try a thread title or a project name.")}</div>
           </div>
-        ) : focusOnly ? (
+        ) : focusOnly && q === "" ? (
           <>
             <div className="sidebar-section-row" data-section="current-focus">
               <div className="sidebar-section-title sidebar-section-static">{t("Current focus")}</div>
