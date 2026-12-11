@@ -1393,6 +1393,9 @@ export interface Snapshot {
    * the wait exactly like the frozen Task-based scheduler does.
    */
   limitResumesAt?: Record<string, number>;
+  activeTaskThreadIds?: string[];
+  attentionThreadIds?: string[];
+  parentsWithRunningHeads?: string[];
   /**
    * F29: true while the main process holds an OS sleep-prevention token
    * (a task is running AND taskSleepMode is not off). Diagnostic mirror

@@ -142,6 +142,41 @@ describe("P0-05 current focus selection", () => {
     expect(boundary.items.map((th) => th.id)).toEqual(["boundary"]);
   });
 
+  it("retains an expired row only when main-side focus activity names it", () => {
+    const old = thread("expired-active", 1);
+    const snapshot = {
+      projects: [],
+      threads: [old],
+      settings: { theme: "system", language: "en", alwaysAllow: [], showsSkylight: false, sidebarActivityView: true },
+      selectedThreadId: null,
+      rev: 0,
+      tokenActivity: {},
+    } as unknown as Snapshot;
+    const g = globalThis as { window?: unknown };
+    const priorWindow = g.window;
+    g.window = {
+      tivano: {
+        platform: "win32",
+        invoke: () => Promise.resolve(null),
+        onEvent: () => () => {},
+      },
+    };
+    try {
+      const withoutActivity = renderToStaticMarkup(
+        createElement(Sidebar, { snapshot, onOpenSettings: () => {}, onOpenPalette: () => {} }),
+      );
+      expect(withoutActivity).not.toContain("expired-active");
+      snapshot.activeTaskThreadIds = [old.id];
+      const withActivity = renderToStaticMarkup(
+        createElement(Sidebar, { snapshot, onOpenSettings: () => {}, onOpenPalette: () => {} }),
+      );
+      expect(withActivity).toContain("expired-active");
+    } finally {
+      if (priorWindow === undefined) delete g.window;
+      else g.window = priorWindow;
+    }
+  });
+
   it("uses the baseline deterministic tie-breaks: updatedAt, createdAt, then stable id", () => {
     const now = 20_000_000;
     const updatedAt = now - 1_000;

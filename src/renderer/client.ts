@@ -927,6 +927,12 @@ export class ClientStore {
         delete this.limitResumes[event.threadId];
         break;
       }
+      case "focus-activity": {
+        s.activeTaskThreadIds = event.activeTaskThreadIds;
+        s.attentionThreadIds = event.attentionThreadIds;
+        s.parentsWithRunningHeads = event.parentsWithRunningHeads;
+        break;
+      }
       case "sleep-prevention-changed": {
         if (event.active) s.sleepPreventionActive = true;
         else delete s.sleepPreventionActive;

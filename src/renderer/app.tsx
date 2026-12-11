@@ -567,6 +567,14 @@ export function App(): React.JSX.Element {
     return () => document.removeEventListener("contextmenu", onMenu);
   }, []);
 
+  const sidebarLiveForPopover = snapshot
+    ? edgeDrag ?? (sidebarCollapsed ? 0 : (snapshot.settings.sidebarWidth ?? 268))
+    : 0;
+  const sidebarVisibleForPopover = sidebarLiveForPopover !== 0;
+  useEffect(() => {
+    setThreadListOpen(false);
+  }, [snapshot?.selectedThreadId, sidebarVisibleForPopover]);
+
   if (fatal) {
     return (
       <div className="center-state">
@@ -643,7 +651,10 @@ export function App(): React.JSX.Element {
     <LanguageContext.Provider value={snapshot.settings.language}>
       <div
         className={`app${wpOn ? " has-wp" : ""}${weatherFull ? " has-weather" : ""}`}
-        style={{ "--sidebar-w": `${sidebarLive}px` } as React.CSSProperties}
+        style={{
+          "--sidebar-w": `${sidebarLive}px`,
+          "--sidebar-resting-w": `${sidebarResting}px`,
+        } as React.CSSProperties}
       >
         {wpOn && (
           <div

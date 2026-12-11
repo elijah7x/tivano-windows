@@ -7444,7 +7444,7 @@ html[data-paused="1"] .welcome-strip-chev {
   z-index: 59;
   top: 40px;
   left: 10px;
-  width: min(320px, calc(100vw - 28px));
+  width: min(var(--sidebar-resting-w), calc(100vw - 28px));
   height: min(560px, calc(100vh - 60px));
   overflow: hidden;
   border: 1px solid var(--border);

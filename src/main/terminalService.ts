@@ -138,6 +138,14 @@ export class TerminalService {
     if (!this.deps.threads().some(t => t.id === threadId)) throw new EngineError(`unknown thread ${threadId}`);
     return [...this.sessions.values()].filter(s => s.info.threadId === threadId).map(s => ({ ...s.info }));
   }
+  activeThreadIds(): string[] {
+    const ids = new Set<string>();
+    for (const session of this.sessions.values()) {
+      if (session.info.state === "starting" || session.info.state === "running" || session.info.state === "closing")
+        ids.add(session.info.threadId);
+    }
+    return [...ids].sort();
+  }
   select(id: string): TerminalAttach {
     const s = this.get(id);
     return { info: { ...s.info }, tail: s.tailChunks.map(c => c.data).join(""),

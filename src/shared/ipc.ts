@@ -929,6 +929,12 @@ type AppEventPayload =
   | { type: "limit-wait"; threadId: string; resumeAt: number }
   | { type: "limit-wait-ended"; threadId: string }
   | {
+      type: "focus-activity";
+      activeTaskThreadIds: string[];
+      attentionThreadIds: string[];
+      parentsWithRunningHeads: string[];
+    }
+  | {
       /** F28 frozen turnFinished: emitted once when a turn reaches a real
        *  end. `chime` — play the finish chime (setting on, real result,
        *  not user-stopped, nothing still working). `notify` — the result

@@ -270,6 +270,84 @@ describe("turn streaming", () => {
   });
 });
 
+describe("sidebar focus activity", () => {
+  it("publishes main-side active work while a turn runs and clears it when the turn ends", () => {
+    const root = freshRoot();
+    const { engine } = makeEngine(root);
+    const t = engine.createThread(null, "focus");
+    events.length = 0;
+    engine.sendTurn(t.id, "slow [mock:slow]");
+    const focusEvents = events.filter((e) => e.type === "focus-activity");
+    expect(focusEvents.some((e) => e.type === "focus-activity" && e.activeTaskThreadIds.includes(t.id))).toBe(true);
+    pump();
+    const last = events.filter((e) => e.type === "focus-activity").at(-1);
+    expect(last?.type).toBe("focus-activity");
+    if (last?.type === "focus-activity") {
+      expect(last.activeTaskThreadIds).not.toContain(t.id);
+    }
+    expect(engine.snapshot().activeTaskThreadIds).toEqual([]);
+    expect(engine.snapshot().attentionThreadIds).toEqual([]);
+    expect(engine.snapshot().parentsWithRunningHeads).toEqual([]);
+  });
+
+  it("publishes attention separately from active work", () => {
+    const root = freshRoot();
+    const { engine } = makeEngine(root);
+    const t = engine.createThread(null, "attention");
+    engine.sendTurn(t.id, "please [mock:approval] this");
+    pump(50);
+    const last = events.filter((e) => e.type === "focus-activity").at(-1);
+    expect(last?.type).toBe("focus-activity");
+    if (last?.type === "focus-activity") {
+      expect(last.attentionThreadIds).toContain(t.id);
+      expect(last.activeTaskThreadIds).toContain(t.id);
+    }
+    const approval = engine.snapshot().threads.find((x) => x.id === t.id)!.turn!.approval!;
+    engine.resolveApproval(t.id, approval.id, "deny");
+    pump();
+    const cleared = events.filter((e) => e.type === "focus-activity").at(-1);
+    expect(cleared?.type).toBe("focus-activity");
+    if (cleared?.type === "focus-activity") {
+      expect(cleared.attentionThreadIds).not.toContain(t.id);
+      expect(cleared.activeTaskThreadIds).not.toContain(t.id);
+    }
+  });
+
+  it("exposes running-head leads and live terminal owners from main-side state", () => {
+    const root = freshRoot();
+    const { store, engine } = makeEngine(root);
+    const lead = engine.createThread(null, "lead");
+    const head = engine.createThread(null, "head");
+    store.update((d) => {
+      const row = d.threads.find((x) => x.id === head.id)!;
+      row.hydraHead = {
+        leadId: lead.id,
+        headIndex: 0,
+        name: "Head",
+        task: "work",
+        batchId: "batch",
+        status: "running",
+        spawnedAt: Date.now(),
+      };
+    });
+    engine.attachTerminals({
+      create: (() => ({ terminal: undefined })) as never,
+      activeThreadIds: () => [lead.id],
+    } as Parameters<Engine["attachTerminals"]>[0]);
+    engine.publishFocusActivity();
+    const snap = engine.snapshot();
+    expect(snap.parentsWithRunningHeads).toEqual([lead.id]);
+    expect(snap.activeTaskThreadIds).toContain(lead.id);
+    expect(snap.activeTaskThreadIds).toContain(head.id);
+    const last = events.filter((e) => e.type === "focus-activity").at(-1);
+    expect(last?.type).toBe("focus-activity");
+    if (last?.type === "focus-activity") {
+      expect(last.parentsWithRunningHeads).toEqual([lead.id]);
+      expect(last.activeTaskThreadIds).toContain(lead.id);
+    }
+  });
+});
+
 describe("approvals", () => {
   function approvalTurn(engine: Engine, threadId: string): void {
     engine.sendTurn(threadId, "please [mock:approval] this");

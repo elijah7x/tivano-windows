@@ -448,34 +448,19 @@ export function Sidebar(props: {
 
   const visibleThreads = snapshot.threads;
   const retainedFocusIds = useMemo(() => {
-    const ids = new Set<string>();
-    const isActive = (th: ChatThread): boolean =>
-      threadNeedsAttention(th) ||
-      th.turn?.status === "running" ||
-      th.turn?.status === "waiting-approval" ||
-      (th.followUps?.length ?? 0) > 0 ||
-      snapshot.limitResumesAt?.[th.id] != null;
-    const runningHeadLeadIds = new Set(
-      snapshot.threads
-        .filter((head) => head.hydraHead?.status === "running" && !head.isArchived)
-        .map((head) => head.hydraHead?.leadId ?? ""),
-    );
-    const activeHelperParentIds = new Set(
-      snapshot.threads
-        .filter((th) => th.parentThreadId && !th.isArchived && isActive(th))
-        .map((th) => th.parentThreadId ?? ""),
-    );
-    for (const th of snapshot.threads) {
-      if (
-        isActive(th) ||
-        runningHeadLeadIds.has(th.id) ||
-        activeHelperParentIds.has(th.id)
-      ) ids.add(th.id);
-    }
+    const ids = new Set<string>(snapshot.activeTaskThreadIds ?? []);
+    for (const id of snapshot.attentionThreadIds ?? []) ids.add(id);
+    for (const id of snapshot.parentsWithRunningHeads ?? []) ids.add(id);
     if (renamingId) ids.add(renamingId);
     if (armedDeleteId) ids.add(armedDeleteId);
     return ids;
-  }, [snapshot.threads, snapshot.limitResumesAt, renamingId, armedDeleteId]);
+  }, [
+    snapshot.activeTaskThreadIds,
+    snapshot.attentionThreadIds,
+    snapshot.parentsWithRunningHeads,
+    renamingId,
+    armedDeleteId,
+  ]);
   const focusSelection: { items: ChatThread[]; nextExpiry: number | null } = focusOnly
     ? currentFocusSelection(snapshot.threads, Date.now(), retainedFocusIds)
     : { items: [], nextExpiry: null };
