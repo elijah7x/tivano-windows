@@ -55,9 +55,13 @@ export function groupMessages(messages: readonly Message[]): TimelineItem[] {
 }
 
 /** Split a turn group into the step rows (frozen "this turn's steps" —
- *  todos/tool/info notices) and the kept-open rows (user, assistant,
- *  plans, warnings/errors and untagged system notes). Step order is
- *  preserved. */
+ *  todos/non-agent tools/info notices) and the kept-open rows (user,
+ *  assistant, plans, warnings/errors, agent rows and untagged system notes).
+ *  Step order is preserved. */
+function isAgentToolMessage(m: Message): boolean {
+  return m.kind === "tool" && m.tool?.kind === "agent";
+}
+
 export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[] } {
   const steps: Message[] = [];
   const open: Message[] = [];
@@ -65,13 +69,23 @@ export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[
     // Frozen TimelineGroup.build: thinking is `continue`d before grouping —
     // it is never a step row, so it never counts toward the fold either.
     if (m.kind === "reasoning") continue;
-    if (m.kind === "plan" || (m.kind === "notice" && m.noticeLevel !== "info")) {
+    // Frozen TurnFinishedBlock: agent/head entries stay outside the folded
+    // steps and are appended after the finished reply instead.
+    if (isAgentToolMessage(m)) {
+      open.push(m);
+    } else if (m.kind === "plan" || (m.kind === "notice" && m.noticeLevel !== "info")) {
       open.push(m);
     } else if (m.kind === "todos" || m.kind === "tool" || m.kind === "notice") {
       steps.push(m);
     } else open.push(m);
   }
   return { steps, open };
+}
+
+/** Frozen TurnFinishedBlock.headEntries: completed agent rows are not
+ *  folded steps; the finished block renders them below the reply. */
+export function finishedAgentRows(g: TurnGroup): Message[] {
+  return g.messages.filter(isAgentToolMessage);
 }
 
 export function finishedOpenRows(
@@ -82,6 +96,7 @@ export function finishedOpenRows(
   return g.messages.filter(
     (m) =>
       m.role !== "user" &&
+      !isAgentToolMessage(m) &&
       !stepIds.has(m.id) &&
       (m.role !== "assistant" ||
         m.content.trim() !== "" ||
