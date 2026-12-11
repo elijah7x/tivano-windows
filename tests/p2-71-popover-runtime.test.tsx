@@ -558,9 +558,9 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       expect(before.height).toBe(210);
 
       const focusTarget = descendants(mounted.container).find(
-        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+        (el) => (el.getAttribute("class") ?? "").includes("sidebar-section-add"),
       );
-      if (!focusTarget) throw new Error("search input missing");
+      if (!focusTarget) throw new Error("section add button missing");
       (mounted.button as HTMLButtonElement).blur();
       (focusTarget as HTMLInputElement).focus();
       setZeroRect(mounted.button);
@@ -596,6 +596,264 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       expect(elementsByClass(mounted.dom.document.body, "row-menu")).toHaveLength(0);
     } finally {
       await unmount(mounted.root, mounted.dom);
+    }
+  });
+
+  it("shows the dedicated no-results state only when search has no visible row", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const projectThread = { ...makeThread("thr-project", "Project thread"), projectId: "proj-zeta" };
+    const snapshot = makeSnapshot([makeThread("thr-search", "Alpha thread"), projectThread]);
+    snapshot.settings = { ...snapshot.settings, sidebarActivityView: true };
+    snapshot.projects = [
+      { id: "proj-zeta", name: "Zeta project", createdAt: 1000, expanded: true } as Snapshot["projects"][number],
+      { id: "proj-zeta-empty", name: "Zeta empty", createdAt: 1001, expanded: true } as Snapshot["projects"][number],
+    ];
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              inPopover: true,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+              onDismiss: () => {},
+            }),
+          ),
+        );
+      });
+      const input = descendants(container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!input) throw new Error("search input missing");
+      const changeInput = async (value: string): Promise<void> => {
+        await act(async () => {
+          const onChange = reactProps(input).onChange as ((event: object) => void) | undefined;
+          onChange?.({ target: { value } });
+        });
+      };
+
+      await changeInput("no matching row");
+      expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(1);
+      expect(container.textContent).toContain("No results");
+      expect(container.textContent).toContain("Try a thread title or a project name.");
+
+      await changeInput("alpha");
+      expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(0);
+      expect(container.textContent).toContain("Alpha thread");
+      expect(container.textContent).not.toContain("Nothing active in the last 24 hours");
+
+      await changeInput("zeta");
+      expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(0);
+      expect(container.textContent).toContain("Zeta project");
+      expect(container.textContent).not.toContain("Zeta empty");
+
+      await changeInput("zeta empty");
+      expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(1);
+      expect(container.textContent).toContain("No results");
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("submits the first visible search result in project-then-task order", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const projectThread = { ...makeThread("thr-project-hit", "Project hit"), projectId: "proj-hit" };
+    const taskThread = makeThread("thr-task-hit", "Task hit");
+    const snapshot = makeSnapshot([taskThread, projectThread]);
+    snapshot.projects = [
+      { id: "proj-hit", name: "Hit project", createdAt: 999, expanded: true } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              inPopover: true,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+              onDismiss: () => {},
+            }),
+          ),
+        );
+      });
+      const input = descendants(container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!input) throw new Error("search input missing");
+      await act(async () => {
+        const onChange = reactProps(input).onChange as ((event: object) => void) | undefined;
+        onChange?.({ target: { value: "hit" } });
+      });
+      await act(async () => {
+        const onKeyDown = reactProps(input).onKeyDown as ((event: object) => void) | undefined;
+        onKeyDown?.({ key: "Enter" });
+      });
+      expect(calls).toContainEqual({
+        channel: "threads:select",
+        payload: { id: "thr-project-hit" },
+      });
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("creates the header new thread with current affiliation and the main-side location default", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const projectThread = { ...makeThread("thr-current", "Current project thread"), projectId: "proj-current" };
+    const snapshot = makeSnapshot([projectThread]);
+    snapshot.projects = [
+      { id: "proj-current", name: "Current project", createdAt: 1000, expanded: true } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return { id: "created-thread" };
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      const button = descendants(container).find(
+        (el) => el.getAttribute("title") === "New thread" && classNames(el).includes("sidebar-header-btn"),
+      );
+      if (!button) throw new Error("header new-thread button missing");
+      await click(button);
+      expect(calls).toContainEqual({
+        channel: "threads:create",
+        payload: { projectId: "proj-current", locationDefault: true },
+      });
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("does not show the empty tasks state when only attention rows are present", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const attentionThread = {
+      ...makeThread("thr-attention", "Attention thread"),
+      chimeraCasting: {
+        batchId: "batch-1",
+        rows: [{ id: "row-1", role: "implementer", task: "synthetic task" }],
+      },
+    };
+    const snapshot = makeSnapshot([attentionThread]);
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      expect(container.textContent).toContain("Needs attention");
+      expect(container.textContent).toContain("Attention thread");
+      expect(container.textContent).not.toContain("No tasks yet");
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("rolls back the fresh thread when explicit worktree creation is unavailable", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const snapshot = makeSnapshot([]);
+    snapshot.projects = [
+      { id: "proj-worktree", name: "Worktree project", createdAt: 1000, expanded: true } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "threads:create") return { id: "created-thread" };
+      if (channel === "threads:create-worktree") return { kind: "unavailable", reason: "no commits" };
+      return {};
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      const projectActions = descendants(container).find(
+        (el) => el.getAttribute("title") === "Project actions",
+      );
+      if (!projectActions) throw new Error("project actions button missing");
+      await click(projectActions);
+      const worktreeItem = descendants(dom.document.body).find(
+        (el) => el.textContent === "New thread in worktree",
+      );
+      if (!worktreeItem) throw new Error("worktree menu item missing");
+      await click(worktreeItem);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(calls).toContainEqual({
+        channel: "threads:create",
+        payload: { projectId: "proj-worktree", applyWorkspaceDefault: false },
+      });
+      expect(calls).toContainEqual({
+        channel: "threads:create-worktree",
+        payload: { threadId: "created-thread" },
+      });
+      expect(calls).toContainEqual({
+        channel: "threads:delete",
+        payload: { id: "created-thread" },
+      });
+    } finally {
+      await unmount(root, dom);
     }
   });
 });

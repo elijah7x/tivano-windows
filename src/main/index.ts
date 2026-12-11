@@ -818,7 +818,11 @@ bootstrap = app.whenReady().then(async () => {
     mutable: () => !eng.readOnly,
     emit: (e) => {
       if (e.type === "thread-directory") eng.announceThreadDirectory(e.threadId, e.directory);
-      else broadcast(e);
+      else {
+        broadcast(e);
+        if (e.type === "terminal-state" || e.type === "terminal-removed")
+          eng.publishFocusActivity();
+      }
     },
     spawnHost:
       process.platform === "win32"

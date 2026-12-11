@@ -702,6 +702,9 @@ const vSettings = vObject({
   // A81: dragged layout sizes — sidebar edge (210–440) and terminal
   // drawer top edge (140–760), frozen SidebarLayout/terminalHeight.
   sidebarWidth: vOptional(vNumber(210, 440)),
+  sidebarActivityView: vOptional(vBoolean),
+  sidebarProjectsCollapsed: vOptional(vBoolean),
+  sidebarTasksCollapsed: vOptional(vBoolean),
   terminalHeight: vOptional(vNumber(140, 760)),
   // P2-55: version tracking for Settings > Version "What's new".
   whatsNewInstalledVersion: vOptional(vNonEmptyString(80)),

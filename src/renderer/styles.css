@@ -34,6 +34,10 @@
   --accent: #7ba58f;
   --accent-contrast: #10201a;
   --hover: rgba(255, 255, 255, 0.06);
+  /* v3.2.2 Chrome.sidebarTray dark fill/rim/shadow. */
+  --sidebar-tray-bg: rgba(255, 255, 255, 0.075);
+  --sidebar-tray-border: rgba(255, 255, 255, 0.1);
+  --sidebar-tray-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
 }
 
 @media (prefers-color-scheme: light) {
@@ -48,6 +52,9 @@
     --accent: #7ba58f;
     --accent-contrast: #10201a;
     --hover: rgba(0, 0, 0, 0.045);
+    --sidebar-tray-bg: rgba(255, 255, 255, 0.78);
+    --sidebar-tray-border: rgba(15, 23, 42, 0.08);
+    --sidebar-tray-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
   }
 }
 
@@ -60,6 +67,9 @@
   --text-2: rgba(29, 29, 32, 0.6);
   --border: rgba(0, 0, 0, 0.09);
   --hover: rgba(0, 0, 0, 0.045);
+  --sidebar-tray-bg: rgba(255, 255, 255, 0.78);
+  --sidebar-tray-border: rgba(15, 23, 42, 0.08);
+  --sidebar-tray-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
 }
 
 * {
@@ -235,14 +245,6 @@ button, input, textarea, select, a, summary, label,
   -webkit-app-region: drag;
 }
 
-.sidebar.sidebar-tray {
-  margin: 8px 0 8px 8px;
-  height: calc(100% - 16px);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
-}
-
 .sidebar-head {
   display: flex;
   align-items: center;
@@ -344,37 +346,6 @@ button, input, textarea, select, a, summary, label,
   padding: 2px 8px 4px 26px;
   color: var(--text-2);
   font-size: calc(12px + var(--fs-ui-off));
-}
-
-/* Attached-directory hint under a project group — same indent as the
-   group-empty line so the hierarchy stays quiet. */
-.dir-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px 4px 26px;
-  font-size: calc(11px + var(--fs-ui-off));
-  color: var(--text-2);
-}
-
-.dir-hint .dir-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl; /* keep the meaningful tail of a long path visible */
-  text-align: left;
-  min-width: 0;
-  flex: 1;
-}
-
-.dir-hint .dir-badge {
-  flex: none;
-  color: var(--warning);
-  font-size: calc(10px + var(--fs-ui-off));
-  border: 1px solid var(--warning);
-  border-radius: 6px;
-  padding: 0 5px;
-  line-height: 15px;
 }
 
 .group-name .chevron {
@@ -590,11 +561,6 @@ button, input, textarea, select, a, summary, label,
   cursor: default;
 }
 
-.sidebar-foot {
-  border-top: 1px solid var(--border);
-  padding: 6px 8px 10px;
-}
-
 /* Archived block — F02: dimmed rows above the footer, toggled open. */
 .archived-block {
   border-top: 1px solid var(--border);
@@ -644,16 +610,6 @@ button, input, textarea, select, a, summary, label,
 .row .unread-mark.interrupted {
   background: var(--warning);
 }
-.unread-count {
-  margin-left: 6px;
-  font-size: calc(10px + var(--fs-ui-off));
-  background: var(--accent);
-  color: var(--accent-contrast);
-  border-radius: 8px;
-  padding: 0 5px;
-  font-weight: 600;
-}
-
 /* F02: pinned rows carry a small leading mark; order itself conveys it. */
 .head-action[data-copied] {
   border-color: var(--accent);
@@ -7202,3 +7158,423 @@ html[data-paused="1"] .welcome-strip-chev {
 .prov-account-list { list-style: none; margin: 0 0 8px; padding: 0; }
 .prov-account-list li { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
 .prov-tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(127, 127, 127, 0.16); }
+
+/* P0-05 — macOS v3.2.2 SidebarView + Chrome.sidebarTray: the whole list is
+   one floating translucent tray. Rows are quiet 28pt lines: status at the
+   leading edge, title, relative time, and one hover-only overflow button. */
+.sidebar.sidebar-tray {
+  width: var(--sidebar-w);
+  min-width: var(--sidebar-w);
+  margin: 8px 0 8px 8px;
+  height: calc(100% - 16px);
+  background: var(--sidebar-tray-bg);
+  border: 0.5px solid var(--sidebar-tray-border);
+  border-radius: 16px;
+  box-shadow: var(--sidebar-tray-shadow);
+  backdrop-filter: blur(24px) saturate(1.35);
+}
+.sidebar-head {
+  height: 28px;
+  padding: 2px 7px 0 11px;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 600;
+}
+.sidebar-header-btn,
+.chrome-circle-btn {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+  line-height: 1;
+}
+.sidebar-header-btn:hover,
+.chrome-circle-btn:hover,
+.sidebar-header-btn.active {
+  background: var(--hover);
+  color: var(--text);
+}
+.sidebar-toggle-btn {
+  margin-left: 2px;
+}
+.thread-list {
+  padding: 0 7px 7px;
+}
+.sidebar-section-row {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  margin-top: 8px;
+  padding: 0 2px;
+  color: var(--text-2);
+}
+.sidebar-section-row:first-child {
+  margin-top: 4px;
+}
+.sidebar-section-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 5px 6px;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 600;
+  text-align: left;
+}
+.sidebar-section-title:hover {
+  background: transparent;
+  color: var(--text);
+}
+.section-chevron {
+  transform: rotate(90deg);
+  transition: transform .12s ease;
+}
+.section-chevron.closed {
+  transform: rotate(0deg);
+}
+.sidebar-section-add {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  color: var(--text-2);
+  opacity: 0;
+}
+.sidebar-section-row:hover .sidebar-section-add,
+.sidebar-section-row:focus-within .sidebar-section-add {
+  opacity: 1;
+}
+.sidebar-section-add:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.sidebar-empty,
+.group-empty {
+  min-height: 24px;
+  padding: 3px 8px 3px 28px;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+}
+.sidebar-no-results {
+  padding: 14px 8px 0;
+}
+.sidebar-no-results-title {
+  color: color-mix(in srgb, var(--text) 92%, transparent);
+  font-size: calc(13px + var(--fs-ui-off));
+  font-weight: 600;
+}
+.sidebar-no-results-detail {
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+}
+.row {
+  position: relative;
+  min-height: 28px;
+  padding: 4px 8px;
+  gap: 0;
+  border-radius: 7px;
+  font-size: calc(13px + var(--fs-ui-off));
+}
+.thread-row {
+  --row-resting-clearance: 52px;
+  padding-right: calc(8px + var(--row-resting-clearance));
+}
+.thread-row.has-tag {
+  --row-resting-clearance: 86px;
+}
+.row:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.row.selected {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.row.pinned:not(.selected) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.row.pinned.selected {
+  background:
+    linear-gradient(color-mix(in srgb, var(--danger) 6%, transparent), color-mix(in srgb, var(--danger) 6%, transparent)),
+    color-mix(in srgb, var(--text) 12%, transparent);
+}
+.row-leading {
+  width: 20px;
+  flex: 0 0 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.row .title {
+  min-width: 0;
+  color: color-mix(in srgb, var(--text) 92%, transparent);
+}
+.row.selected .title,
+.row.pinned .title {
+  color: var(--text);
+  font-weight: 500;
+}
+.row-time {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 76px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: calc(11px + var(--fs-ui-off));
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: .72;
+}
+.thread-row:hover .row-time,
+.thread-row:focus-within .row-time {
+  visibility: hidden;
+}
+.thread-row .row-actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: none;
+  align-items: center;
+}
+.thread-row:hover .row-actions,
+.thread-row:focus-within .row-actions {
+  display: inline-flex;
+}
+.thread-row .row-actions .icon-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.pin-mark {
+  flex: none;
+  margin-left: 4px;
+  font-size: 10px;
+  opacity: .78;
+}
+.group-row {
+  position: relative;
+  min-height: 28px;
+  margin-top: 1px;
+  border-radius: 7px;
+  padding-right: 4px;
+}
+.group-row:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.proj-icon {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--text-2);
+}
+.proj-icon:hover {
+  background: transparent;
+  color: var(--text);
+}
+.project-folder-glyph {
+  display: block;
+  opacity: .78;
+}
+.group-name {
+  min-height: 28px;
+  padding: 4px 6px;
+  font-size: calc(13px + var(--fs-ui-off));
+  font-weight: 400;
+  color: color-mix(in srgb, var(--text) 92%, transparent);
+}
+.group-row > .icon-btn:not(.group-add),
+.group-row .group-add {
+  opacity: 0;
+}
+.group-row:hover > .icon-btn,
+.group-row:focus-within > .icon-btn,
+.group-row:hover .group-add,
+.group-row:focus-within .group-add {
+  opacity: 1;
+}
+.chat-stack {
+  position: relative;
+}
+.collapsed-sidebar-controls {
+  position: absolute;
+  z-index: 45;
+  top: 8px;
+  left: 10px;
+  display: flex;
+  gap: 6px;
+}
+.collapsed-sidebar-controls .chrome-circle-btn,
+.settings-corner-btn,
+.chat-settings-btn {
+  width: 26px;
+  height: 26px;
+  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+  backdrop-filter: blur(12px);
+}
+.thread-list-popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.thread-list-popover-backdrop:hover {
+  background: transparent;
+}
+.thread-list-popover {
+  position: absolute;
+  z-index: 59;
+  top: 40px;
+  left: 10px;
+  width: min(var(--sidebar-resting-w), calc(100vw - 28px));
+  height: min(560px, calc(100vh - 60px));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface-2) 90%, transparent);
+  box-shadow: 0 14px 42px rgba(0, 0, 0, .30);
+  backdrop-filter: blur(24px) saturate(1.25);
+}
+.thread-list-popover .sidebar {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.popover-search {
+  margin: 8px 8px 4px;
+}
+.settings-corner-btn {
+  position: absolute;
+  z-index: 44;
+  top: 8px;
+  right: calc(10px + var(--caption-w));
+}
+.chat-stack.sidebar-hidden .chat-head {
+  padding-left: 76px;
+}
+.chat-stack.sidebar-hidden .chat-head.chat-head-empty {
+  padding-left: 76px;
+}
+/* SidebarHero helper rows: the parent-child connector is the quiet dotted
+   elbow from the macOS row, not a text arrow inside the title. */
+.row.helper-row {
+  margin-left: 24px;
+}
+.row.helper-row::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -5px;
+  bottom: 50%;
+  width: 9px;
+  border-left: 1px dotted color-mix(in srgb, var(--text-2) 55%, transparent);
+  border-bottom: 1px dotted color-mix(in srgb, var(--text-2) 55%, transparent);
+  border-bottom-left-radius: 5px;
+  pointer-events: none;
+}
+.row.helper-row > .title::before {
+  content: none;
+}
+
+/* P0-05 refinement — the v3.2.2 tray keeps the window toggle in its own
+   top row, hides disclosure chevrons until hover/collapse, and gives project
+   rows only the frozen hover pair: overflow menu plus new-thread. */
+.sidebar-window-controls {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 2px 8px 0 8px;
+}
+.sidebar-window-controls .grow {
+  flex: 1;
+}
+.sidebar-header-btn svg,
+.chrome-circle-btn svg {
+  display: block;
+}
+.sidebar-header-btn.prominent {
+  background: var(--hover);
+}
+.sidebar-header-btn.prominent.active {
+  color: var(--accent);
+}
+.section-chevron {
+  opacity: 0;
+  transition: opacity .12s ease, transform .12s ease;
+}
+.sidebar-section-row:hover .section-chevron,
+.sidebar-section-row:focus-within .section-chevron,
+.section-chevron.closed {
+  opacity: 1;
+}
+.project-count {
+  flex: none;
+  padding-right: 6px;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+  font-variant-numeric: tabular-nums;
+}
+.project-row-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+}
+.group-row:hover .project-row-actions,
+.group-row:focus-within .project-row-actions {
+  opacity: 1;
+}
+.project-row-actions .icon-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+}
+.project-row-actions .icon-btn:hover,
+.project-row-actions .icon-btn.active {
+  background: var(--hover);
+  color: var(--text);
+}
+:root[data-appearance="light"] .group-row:hover {
+  background: rgba(0, 0, 0, 0.06);
+}

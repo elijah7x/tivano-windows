@@ -633,6 +633,10 @@ export const requestValidators = {
     ),
     // A81: edge-dragged sidebar width (frozen SidebarLayout, 210–440).
     sidebarWidth: vOptional(vNumber(210, 440)),
+    // v3.2.2 sidebar activity/section state (frozen AppSettings keys).
+    sidebarActivityView: vOptional(vBoolean),
+    sidebarProjectsCollapsed: vOptional(vBoolean),
+    sidebarTasksCollapsed: vOptional(vBoolean),
     // A81: top-edge-dragged terminal drawer height (frozen 140–760).
     terminalHeight: vOptional(vNumber(140, 760)),
     // P2-55: marks the current version's What's new banner as seen.
@@ -924,6 +928,12 @@ type AppEventPayload =
   | { type: "checkpoints-changed"; threadId: string }
   | { type: "limit-wait"; threadId: string; resumeAt: number }
   | { type: "limit-wait-ended"; threadId: string }
+  | {
+      type: "focus-activity";
+      activeTaskThreadIds: string[];
+      attentionThreadIds: string[];
+      parentsWithRunningHeads: string[];
+    }
   | {
       /** F28 frozen turnFinished: emitted once when a turn reaches a real
        *  end. `chime` — play the finish chime (setting on, real result,

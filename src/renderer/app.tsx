@@ -16,9 +16,9 @@ import {
 } from "../shared/shortcuts";
 import { visibleThreads } from "../shared/threadOrder";
 import { LanguageContext, useT } from "./locale";
-import { translateError } from "./i18n";
+import { translate, translateError } from "./i18n";
 import { applyTheme } from "./theme";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, SidebarGlyph } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsModal, type SettingsPageId } from "./components/SettingsModal";
@@ -181,6 +181,9 @@ export function App(): React.JSX.Element {
     place({ type: name === "terminal" ? "toggleTerminal" : "toggleGit" });
   const [changesToggleSeq, setChangesToggleSeq] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** macOS v3.2.2 ThreadsButton: while the tray is hidden, the same list
+   *  opens in a popover beside the collapsed-sidebar controls. */
+  const [threadListOpen, setThreadListOpen] = useState(false);
   /** F27: sidebar visibility is a window-level toggle (frozen
    *  toggleSidebar, ⌘B) — collapsing never touches thread state. */
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -210,6 +213,7 @@ export function App(): React.JSX.Element {
     (fn) => store.subscribe(fn),
     () => store.view,
   );
+  const t = (key: string, ...vars: string[]) => translate(snapshot?.settings.language ?? "en", key, vars);
 
   useEffect(() => {
     setModalCovered(settingsOpen || paletteOpen);
@@ -563,6 +567,14 @@ export function App(): React.JSX.Element {
     return () => document.removeEventListener("contextmenu", onMenu);
   }, []);
 
+  const sidebarLiveForPopover = snapshot
+    ? edgeDrag ?? (sidebarCollapsed ? 0 : (snapshot.settings.sidebarWidth ?? 268))
+    : 0;
+  const sidebarVisibleForPopover = sidebarLiveForPopover !== 0;
+  useEffect(() => {
+    setThreadListOpen(false);
+  }, [snapshot?.selectedThreadId, sidebarVisibleForPopover]);
+
   if (fatal) {
     return (
       <div className="center-state">
@@ -639,7 +651,10 @@ export function App(): React.JSX.Element {
     <LanguageContext.Provider value={snapshot.settings.language}>
       <div
         className={`app${wpOn ? " has-wp" : ""}${weatherFull ? " has-weather" : ""}`}
-        style={{ "--sidebar-w": `${sidebarLive}px` } as React.CSSProperties}
+        style={{
+          "--sidebar-w": `${sidebarLive}px`,
+          "--sidebar-resting-w": `${sidebarResting}px`,
+        } as React.CSSProperties}
       >
         {wpOn && (
           <div
@@ -667,10 +682,79 @@ export function App(): React.JSX.Element {
             isDragging={edgeDrag !== null}
             onOpenSettings={() => openSettings()}
             onOpenPalette={() => setPaletteOpen(true)}
+            onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           />
         )}
         <SidebarEdge live={sidebarLive} onBegin={beginEdgeDrag} />
-        <div className="chat-stack">
+        <div className={`chat-stack${sidebarLive === 0 ? " sidebar-hidden" : ""}`}>
+          {sidebarLive === 0 && (
+            <div className="collapsed-sidebar-controls">
+              <button
+                type="button"
+                className="chrome-circle-btn sidebar-reopen"
+                title={t("Toggle sidebar")}
+                aria-label={t("Toggle sidebar")}
+                onClick={() => {
+                  setThreadListOpen(false);
+                  setSidebarCollapsed(false);
+                }}
+              >
+                <SidebarGlyph name="sidebar" />
+              </button>
+              <button
+                type="button"
+                className="chrome-circle-btn"
+                title={t("Threads")}
+                aria-label={t("Threads")}
+                aria-expanded={threadListOpen}
+                onClick={() => setThreadListOpen((v) => !v)}
+              >
+                <SidebarGlyph name="threads" />
+              </button>
+            </div>
+          )}
+          {threadListOpen && sidebarLive === 0 && (
+            <>
+              <button
+                type="button"
+                className="thread-list-popover-backdrop"
+                aria-label={t("Close thread list")}
+                onClick={() => setThreadListOpen(false)}
+              />
+              <div
+                className="thread-list-popover"
+                role="dialog"
+                aria-label={t("Thread list")}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setThreadListOpen(false);
+                }}
+              >
+                <Sidebar
+                  snapshot={snapshot}
+                  finishFlashes={weatherFlashes}
+                  settingsOpen={settingsOpen}
+                  inPopover
+                  onOpenSettings={() => openSettings()}
+                  onOpenPalette={() => {
+                    setThreadListOpen(false);
+                    setPaletteOpen(true);
+                  }}
+                  onDismiss={() => setThreadListOpen(false)}
+                />
+              </div>
+            </>
+          )}
+          {!selected && (
+            <button
+              type="button"
+              className="chrome-circle-btn settings-corner-btn"
+              title={t("Settings")}
+              aria-label={t("Settings")}
+              onClick={() => openSettings()}
+            >
+              ⚙
+            </button>
+          )}
           <div
             className="chat-row"
             style={

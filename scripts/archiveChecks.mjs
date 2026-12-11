@@ -42,7 +42,7 @@ export async function runArchiveChecks({
     return last;
   };
   const openSettings = async (page) => {
-    await page.locator(".sidebar-foot button.row").click();
+    await page.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page.waitForSelector(".modal", { timeout: 10000 });
     await page.locator('[data-settings-page="storage"]').click();
     await page.waitForSelector(".archive-section", { timeout: 10000 });

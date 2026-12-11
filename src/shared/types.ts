@@ -436,6 +436,10 @@ export interface Settings {
    *  (absent = 268; the 210–440 bounds live in the validator and the
    *  drag clamps). */
   sidebarWidth?: number;
+  /** v3.2.2 AppSettings: sidebar focus/section state persists. */
+  sidebarActivityView?: boolean;
+  sidebarProjectsCollapsed?: boolean;
+  sidebarTasksCollapsed?: boolean;
   /** A81: top-edge-dragged terminal drawer height — absent = the
    *  frozen 260; bounds 140–760. */
   terminalHeight?: number;
@@ -1389,6 +1393,9 @@ export interface Snapshot {
    * the wait exactly like the frozen Task-based scheduler does.
    */
   limitResumesAt?: Record<string, number>;
+  activeTaskThreadIds?: string[];
+  attentionThreadIds?: string[];
+  parentsWithRunningHeads?: string[];
   /**
    * F29: true while the main process holds an OS sleep-prevention token
    * (a task is running AND taskSleepMode is not off). Diagnostic mirror

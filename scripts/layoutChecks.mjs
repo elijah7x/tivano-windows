@@ -308,7 +308,7 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
     { awaitingWeather, portholeScene });
 
   // SKY-05: Weather window Off / Full window / Porthole modes via Settings > Appearance.
-  await page2.locator(".sidebar-foot button.row").click();
+  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".weather-picker", { timeout: 8000 });
   await page2.locator('.weather-choice[data-weather-mode="off"]').click();
   await waitSnap(page2, (s) => s.settings.weatherWindowMode === "off");
@@ -340,7 +340,7 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
   await page2.waitForSelector(".weather-window-layer", { state: "detached", timeout: 9000 });
   verify("SKY-05c the pulse ends by itself", true);
 
-  await page2.locator(".sidebar-foot button.row").click();
+  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".weather-picker", { timeout: 8000 });
   await page2.locator('.weather-choice[data-weather-mode="porthole"]').click();
   await waitSnap(page2, (s) => s.settings.weatherWindowMode === "porthole");
