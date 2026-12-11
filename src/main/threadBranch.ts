@@ -5,6 +5,10 @@
 // a user-message branch ("before") keeps what came before that turn and
 // hands the message back as the new chat's composer draft.
 
+import {
+  effectiveMessageTurnId,
+  inferredLegacyUserTurnIds,
+} from "../shared/messageTurns";
 import type { AttachmentRef, LanguageId, Message, Turn } from "../shared/types";
 
 export type ThreadBranchPoint = "before" | "through";
@@ -28,9 +32,13 @@ export function sliceThreadForBranch(
   turnId: string,
   point: ThreadBranchPoint,
 ): ThreadBranchSlice | null {
+  const inferred = inferredLegacyUserTurnIds(messages);
+  const turnIdOf = (m: Message) => effectiveMessageTurnId(m, inferred);
   const turnOrder: string[] = [];
-  for (const m of messages)
-    if (m.turnId !== undefined && !turnOrder.includes(m.turnId)) turnOrder.push(m.turnId);
+  for (const m of messages) {
+    const id = turnIdOf(m);
+    if (id !== undefined && !turnOrder.includes(id)) turnOrder.push(id);
+  }
   const targetIndex = turnOrder.indexOf(turnId);
   if (targetIndex < 0) return null;
   const split = point === "through" ? targetIndex + 1 : targetIndex;
@@ -41,18 +49,23 @@ export function sliceThreadForBranch(
   if (busy(liveTurn) && liveTurn && (liveTurn.id === turnId || kept.has(liveTurn.id)))
     return null;
 
-  const firstDropped = messages.findIndex(
-    (m) => m.turnId !== undefined && dropped.has(m.turnId),
-  );
+  const firstDropped = messages.findIndex((m) => {
+    const id = turnIdOf(m);
+    return id !== undefined && dropped.has(id);
+  });
   const keptMessages: Message[] = [];
   for (const [index, m] of messages.entries()) {
-    if (m.turnId !== undefined) {
-      if (!kept.has(m.turnId)) continue;
+    const id = turnIdOf(m);
+    if (id !== undefined) {
+      if (!kept.has(id)) continue;
     } else if (firstDropped >= 0 && index >= firstDropped) {
       continue;
     }
     if (m.status === "streaming") return null;
     const copy = structuredClone(m);
+    // A copied legacy prompt receives the same canonical turn identity the
+    // source inference uses, so the branch does not carry the pre-A22 hole forward.
+    if (copy.turnId === undefined && id !== undefined) copy.turnId = id;
     // Provider turn ids belong to the source chat's provider thread.
     delete copy.providerTurnId;
     keptMessages.push(copy);
@@ -64,7 +77,7 @@ export function sliceThreadForBranch(
   if (point === "before") {
     const prompt = messages.find(
       (m) =>
-        m.turnId === turnId &&
+        turnIdOf(m) === turnId &&
         m.role === "user" &&
         m.hydraHeads === undefined &&
         m.hydraBrief !== true,

@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Session engine: stream ordering and per-thread isolation, approval
 // allow/deny/session/always semantics, cancellation with late-event drops,
 // duplicate resolution, error turns, recovery and double-send rejection.
@@ -57,6 +57,37 @@ describe("turn streaming", () => {
     const chunks = events.filter((e) => e.type === "turn-chunk") as Array<{ seq: number }>;
     expect(chunks.length).toBeGreaterThan(1);
     for (let i = 1; i < chunks.length; i++) expect(chunks[i]!.seq).toBeGreaterThan(chunks[i - 1]!.seq);
+  });
+
+  it("persists the terminal turn summary on its assistant row across later turns and reload", () => {
+    const root = freshRoot();
+    const { store, engine } = makeEngine(root);
+    const t = engine.createThread(null, "summary");
+    engine.sendTurn(t.id, "first");
+    pump();
+    const firstThread = engine.snapshot().threads.find((x) => x.id === t.id)!;
+    const firstTurn = firstThread.turn!;
+    const firstAssistant = firstThread.messages.find((m) => m.id === firstTurn.assistantMessageId)!;
+    expect(firstAssistant.turnSummary).toEqual({
+      startedAt: firstTurn.startedAt,
+      endedAt: firstTurn.endedAt,
+      status: "done",
+    });
+    const firstSummary = firstAssistant.turnSummary!;
+
+    engine.sendTurn(t.id, "second");
+    pump();
+    const later = engine.snapshot().threads.find((x) => x.id === t.id)!;
+    expect(later.turn!.id).not.toBe(firstTurn.id);
+    expect(later.messages.find((m) => m.id === firstAssistant.id)!.turnSummary).toEqual(firstSummary);
+
+    store.flushNow();
+    store.close();
+    const reopened = new Store(root);
+    reopened.open();
+    const reloaded = reopened.state.threads.find((x) => x.id === t.id)!;
+    expect(reloaded.messages.find((m) => m.id === firstAssistant.id)!.turnSummary).toEqual(firstSummary);
+    reopened.close();
   });
 
   it("persists a provider notice as a structured notice message with level and turnId", () => {
@@ -399,7 +430,13 @@ describe("cancel and errors", () => {
     expect(events.filter((e) => e.type === "turn-chunk").length).toBe(chunksAfterCancel);
     const thread = engine.snapshot().threads.find((x) => x.id === t.id)!;
     expect(thread.turn!.status).toBe("cancelled");
-    expect(thread.messages.find((m) => m.role === "assistant")!.status).toBe("cancelled");
+    const asst = thread.messages.find((m) => m.role === "assistant")!;
+    expect(asst.status).toBe("cancelled");
+    expect(asst.turnSummary).toEqual({
+      startedAt: thread.turn!.startedAt,
+      endedAt: thread.turn!.endedAt,
+      status: "cancelled",
+    });
   });
 
   it("[mock:fail] ends the turn with a real error", () => {
@@ -408,9 +445,15 @@ describe("cancel and errors", () => {
     const t = engine.createThread(null, "t");
     engine.sendTurn(t.id, "boom [mock:fail]");
     pump();
-    const turn = engine.snapshot().threads.find((x) => x.id === t.id)!.turn!;
+    const thread = engine.snapshot().threads.find((x) => x.id === t.id)!;
+    const turn = thread.turn!;
     expect(turn.status).toBe("error");
     expect(turn.error).toContain("Synthetic provider error");
+    expect(thread.messages.find((m) => m.id === turn.assistantMessageId)!.turnSummary).toEqual({
+      startedAt: turn.startedAt,
+      endedAt: turn.endedAt,
+      status: "error",
+    });
   });
 });
 
@@ -440,12 +483,18 @@ describe("shutdown", () => {
     expect(thread.turn!.approval!.status).toBe("expired");
     const asst = thread.messages.find((m) => m.role === "assistant")!;
     expect(asst.status).toBe("interrupted");
+    expect(asst.turnSummary).toEqual({
+      startedAt: thread.turn!.startedAt,
+      endedAt: thread.turn!.endedAt,
+      status: "interrupted",
+    });
     // The state persisted by shutdown survives a reload — no "running"
     // turn is left behind for the next launch.
     store.close();
     const { engine: engine2 } = makeEngine(root);
     const reloaded = engine2.snapshot().threads.find((x) => x.id === t.id)!;
     expect(reloaded.turn!.status).toBe("interrupted");
+    expect(reloaded.messages.find((m) => m.id === asst.id)!.turnSummary).toEqual(asst.turnSummary);
   });
 });
 
@@ -497,6 +546,11 @@ describe("recovery", () => {
     const asst = thread.messages.find((m) => m.role === "assistant")!;
     expect(asst.status).toBe("interrupted");
     expect(asst.content).toContain("interrupted by restart");
+    expect(asst.turnSummary).toEqual({
+      startedAt: thread.turn!.startedAt,
+      endedAt: thread.turn!.endedAt,
+      status: "interrupted",
+    });
     // no auto-continue: nothing emits chunks after recovery
     const chunks = events.filter((e) => e.type === "turn-chunk").length;
     pump();

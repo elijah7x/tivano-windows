@@ -1,5 +1,8 @@
-/* Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
+/* Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
    Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+   Timeline rules below port v3.2.2 Tivano/App/Views/Chat/TimelineRows.swift,
+   Tivano/App/Views/Chat/ThreadTimeline.swift, Tivano/UI/Markdown/MarkdownView.swift,
+   and Tivano/UI/Theme/TypeScale.swift.
    Themes mirror the frozen v3.0.0 accent catalog (AppTheme.swift): named
    accent families pair dark/light hexes, System Accent follows the host
    OS accent when available, and appearance mode chooses light/dark surfaces. */
@@ -18,6 +21,8 @@
   --fs-ui-off: 1px;
   --fs-content-off: 2px;
   --fs-code-off: 1px;
+  --fs-content-size: calc(13px + var(--fs-content-off));
+  --fs-code-size: calc(12px + var(--fs-code-off));
   /* Derived from the theme tokens below, which theme.ts rewrites per theme. */
   --text-3: color-mix(in srgb, var(--text) 45%, transparent);
   --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
@@ -948,10 +953,23 @@ button, input, textarea, select, a, summary, label,
   flex: 1;
   overflow-y: auto;
   overflow-anchor: none;
-  padding: 18px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 24px;
+  align-items: center;
+}
+
+/* v3.2.2 ThreadTimeline: one conversation column, at most 820 points wide,
+   with 20 points of horizontal inset and a 24-point row rhythm. */
+.timeline > * {
+  width: 100%;
+  max-width: 820px;
+  flex-shrink: 0;
+}
+.timeline > .history-pill,
+.timeline > .hydra-working-pill {
+  width: auto;
 }
 
 /* P2-30: frozen history pill — an in-flow row at the loaded window's head;
@@ -973,13 +991,13 @@ button, input, textarea, select, a, summary, label,
   max-width: 78%;
   padding: 10px 14px;
   border-radius: 14px;
-  line-height: 1.5;
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  /* F26: conversation body text follows the CONTENT category (frozen
-     "base font size of conversations"); children with their own size
-     keep their own class. */
-  font-size: calc(13.5px + var(--fs-content-off));
+  /* F26/v3.2.2 TypeScale: conversation body text is stock Content 13
+     plus the category offset (15 at the default). Children with their
+     own size keep their own class. */
+  font-size: var(--fs-content-size);
 }
 
 .msg.user {
@@ -993,6 +1011,131 @@ button, input, textarea, select, a, summary, label,
   align-self: flex-start;
   background: var(--surface-2);
   border: 1px solid var(--border);
+}
+
+.msg.assistant {
+  align-self: center;
+  width: 100%;
+  max-width: 820px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  white-space: normal;
+}
+
+/* v3.2.2 UserMessageRow/UserBubble: a right-trailing row with a 96-point
+   leading gutter. The bubble hugs its text, uses ordinary text color on a
+   14% accent fill, and reserves no vertical space for its hover pencil. */
+.msg.user.plain-user {
+  align-self: center;
+  width: 100%;
+  max-width: 820px;
+  margin-bottom: -28px;
+  padding: 0 0 0 96px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  overflow: visible;
+}
+.user-message-stack {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.user-message-stack .msg-attach {
+  margin-top: 0;
+}
+.user-quote-chips {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  padding-right: 4px;
+}
+.user-quote-chips .quote-chip.ro {
+  display: flex;
+  width: fit-content;
+  pointer-events: none;
+}
+.user-bubble {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  padding: 10px 18px 10px 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.user-bubble-shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+.user-bubble-shape path {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.user-bubble-body {
+  position: relative;
+  z-index: 1;
+}
+.user-hover-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 22px;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+.msg.plain-user:hover .user-hover-line,
+.user-hover-line:has(.msg-edit.editing) {
+  opacity: 1;
+}
+.msg-edit {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: calc(11px + var(--fs-content-off));
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease-out;
+}
+
+.msg-edit:hover {
+  background: transparent;
+  color: var(--text);
+}
+.msg.plain-user:hover .msg-edit,
+.msg-edit.editing {
+  opacity: 1;
+  pointer-events: auto;
+}
+.msg-edit.editing {
+  color: var(--accent);
+}
+.prompt-show-more {
+  padding: 0 4px 0 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-content-off));
+}
+.prompt-show-more:hover {
+  background: none;
+  color: var(--text);
 }
 
 .msg .status-line {
@@ -1031,7 +1174,10 @@ button, input, textarea, select, a, summary, label,
    they must neither join a drag selection nor borrow the text cursor. The
    Hydra selectors stay narrow on purpose: pill and popover chrome is UI,
    while the opened brief/report prose remains selectable and copyable. */
-.msg-copy,
+.msg-edit,
+.user-hover-line,
+.turn-worked-row,
+.turn-worked-row *,
 .md-copy,
 .md-pre-head,
 .md-pre-head *,
@@ -1081,25 +1227,36 @@ button, input, textarea, select, a, summary, label,
 .msg h1,
 .msg h2,
 .msg h3,
-.msg h4 {
-  margin: 0.85em 0 0.35em;
+.msg h4,
+.msg h5,
+.msg h6 {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.45;
 }
+.msg h1 { font-size: calc(var(--fs-content-size) * 1.32); }
+.msg h2 { font-size: calc(var(--fs-content-size) * 1.18); }
+.msg h3 { font-size: calc(var(--fs-content-size) * 1.08); }
+.msg h4,
+.msg h5,
+.msg h6 { font-size: var(--fs-content-size); }
 
 .msg pre,
 .md-pre {
-  background: var(--surface-3);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.7em 0.85em;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 6px 14px 13px;
   overflow-x: auto;
-  line-height: 1.55;
+  line-height: 1.43;
 }
 
 .md-preblock {
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 12px;
   overflow: hidden;
-  margin: 0.55em 0;
+  margin: 0;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 
 .md-preblock .md-pre {
@@ -1112,59 +1269,60 @@ button, input, textarea, select, a, summary, label,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 3px 8px;
-  background: var(--surface-3);
-  border-bottom: 1px solid var(--border);
-  font-size: calc(11px + var(--fs-ui-off));
+  padding: 7px 8px 0 14px;
+  background: transparent;
+  border-bottom: 0;
+  font-size: calc(10px + var(--fs-content-off));
   color: var(--text-2);
 }
 
-.md-copy,
-.msg-copy {
-  font: inherit;
-  font-size: calc(11px + var(--fs-ui-off));
+.md-copy {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-2);
-  background: none;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 1px 8px;
-  cursor: pointer;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
 }
-
-.md-copy:hover,
-.msg-copy:hover {
+.md-preblock:hover .md-copy,
+.md-copy:focus-visible,
+.md-copy.copied {
+  opacity: 1;
+}
+.md-copy:hover {
+  background: transparent;
   color: var(--text);
-  border-color: var(--accent);
+}
+.md-copy-svg {
+  display: block;
+}
+.md-copy-check {
+  display: none;
+  color: var(--accent);
+  font-size: calc(13px + var(--fs-ui-off));
+  line-height: 1;
+}
+.md-copy.copied .md-copy-svg {
+  display: none;
+}
+.md-copy.copied .md-copy-check {
+  display: block;
 }
 
 .msg {
   position: relative;
 }
 
-.msg-copy {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-.msg:hover .msg-copy,
-.msg-copy.done {
-  opacity: 1;
-}
-
-.msg-copy.done {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
 .msg code {
   font-family: var(--mono);
-  font-size: calc(12.5px + var(--fs-code-off));
-  background: var(--surface-3);
-  border-radius: 4px;
-  padding: 1px 4px;
+  font-size: var(--fs-code-size);
 }
 
 .msg pre code {
@@ -1177,26 +1335,30 @@ button, input, textarea, select, a, summary, label,
 }
 
 .msg blockquote {
-  margin: 0.55em 0;
-  padding: 0.1em 0 0.1em 0.85em;
-  border-left: 3px solid var(--border);
+  margin: 0;
+  padding: 2px 0 2px calc(var(--fs-content-size) * 0.75);
+  border-left: max(2.5px, calc(var(--fs-content-size) * 0.2)) solid
+    color-mix(in srgb, var(--text) 18%, transparent);
   color: var(--text-2);
+}
+.msg blockquote > * + * {
+  margin-top: calc(var(--fs-content-size) * 0.75);
 }
 
 .msg ul,
 .msg ol {
-  margin: 0.45em 0;
-  padding-left: 1.5em;
+  margin: 0;
+  padding-left: calc(var(--fs-content-size) * 1.67);
 }
 
 .msg li ul,
 .msg li ol {
-  margin: 0.15em 0;
+  margin: calc(var(--fs-content-size) * 0.52) 0 0;
 }
 
 .msg li.md-task {
   list-style: none;
-  margin-left: -1.5em;
+  margin-left: calc(var(--fs-content-size) * -1.67);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: 6px;
@@ -1211,13 +1373,23 @@ button, input, textarea, select, a, summary, label,
    task-list wrapping, and wrapped code aligned with item text across
    markdown containers. */
 .md-list {
-  margin: 0.45em 0;
-  padding-left: 1.5em;
+  margin: 0;
+  padding-left: calc(var(--fs-content-size) * 1.67);
   list-style-position: outside;
 }
 
 .md-list .md-list {
-  margin: 0.15em 0;
+  margin: calc(var(--fs-content-size) * 0.52) 0 0;
+}
+
+.md-list > li + li {
+  margin-top: calc(var(--fs-content-size) * 0.65);
+}
+.md-list .md-list > li + li {
+  margin-top: calc(var(--fs-content-size) * 0.52);
+}
+.md-list > li:has(> .md-list) + li {
+  margin-top: calc(var(--fs-content-size) * 0.8);
 }
 
 .md-list > li {
@@ -1241,12 +1413,15 @@ ol.md-list > li::marker {
 }
 
 ol.md-list[data-digits] {
-  padding-left: calc(1.5em + (var(--md-ol-digits, 1) - 1) * 0.65em);
+  padding-left: calc(
+    var(--fs-content-size) * 1.67 +
+      (var(--md-ol-digits, 1) - 1) * var(--fs-content-size) * 0.65
+  );
 }
 
 li.md-task {
   list-style: none;
-  margin-left: -1.5em;
+  margin-left: calc(var(--fs-content-size) * -1.67);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: 6px;
@@ -1254,7 +1429,7 @@ li.md-task {
 }
 
 ol.md-list[data-digits] > li.md-task {
-  margin-left: calc(-1.5em - (var(--md-ol-digits, 1) - 1) * 0.65em);
+  margin-left: calc((var(--fs-content-size) * -1.67) - ((var(--md-ol-digits, 1) - 1) * var(--fs-content-size) * 0.65));
 }
 
 .md-taskbox {
@@ -1277,24 +1452,37 @@ ol.md-list[data-digits] > li.md-task {
    scrolling"). */
 .msg .md-table-wrap {
   overflow-x: auto;
-  margin: 0.55em 0;
+  margin: 0;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  padding: calc(var(--fs-content-size) * 0.8) calc(var(--fs-content-size) * 0.95);
 }
 
 .msg .md-table {
-  border-collapse: collapse;
-  font-size: calc(13px + var(--fs-content-off));
+  border-collapse: separate;
+  border-spacing: calc(var(--fs-content-size) * 1.1) calc(var(--fs-content-size) * 0.6);
+  font-size: var(--fs-content-size);
+  line-height: 1.46;
 }
 
 .msg .md-table th,
 .msg .md-table td {
-  border: 1px solid var(--border);
-  padding: 0.4em 0.65em;
+  border: 0;
+  padding: 0;
   text-align: left;
   overflow-wrap: anywhere;
-  /* Frozen: only a table whose columns would each fall below seven
-   * resolved sizes scrolls sideways — the floor keeps a genuinely wide
-   * table scrolling instead of squeezing cells to unreadable ribbons. */
-  min-width: 7em;
+}
+
+.msg .md-table th {
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  padding-bottom: calc(var(--fs-content-size) * 0.6);
+  font-weight: 600;
+}
+
+.msg .md-table tbody tr:first-child td {
+  padding-top: calc(var(--fs-content-size) * 0.6);
 }
 
 .msg .md-table .md-al-center {
@@ -1305,9 +1493,6 @@ ol.md-list[data-digits] > li.md-task {
   text-align: right;
 }
 
-.msg .md-table th {
-  background: var(--surface-3);
-}
 
 .msg .md-img {
   max-width: 100%;
@@ -1320,6 +1505,62 @@ ol.md-list[data-digits] > li.md-task {
 .msg del {
   color: var(--text-2);
 }
+
+.msg .msg-body > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.msg .msg-body > * + * {
+  margin-top: calc(var(--fs-content-size) * 1.3);
+}
+.msg .msg-body > * + h1 { margin-top: calc(var(--fs-content-size) * 1.85); }
+.msg .msg-body > * + h2 { margin-top: calc(var(--fs-content-size) * 1.75); }
+.msg .msg-body > * + h3,
+.msg .msg-body > * + h4,
+.msg .msg-body > * + h5,
+.msg .msg-body > * + h6 { margin-top: calc(var(--fs-content-size) * 1.55); }
+.msg .msg-body > h1 + *,
+.msg .msg-body > h2 + * { margin-top: calc(var(--fs-content-size) * 0.75); }
+.msg .msg-body > h3 + *,
+.msg .msg-body > h4 + *,
+.msg .msg-body > h5 + *,
+.msg .msg-body > h6 + * { margin-top: calc(var(--fs-content-size) * 0.6); }
+.msg .msg-body > h1 + h1,
+.msg .msg-body > h2 + h1 { margin-top: calc(var(--fs-content-size) * 1.3); }
+.msg .msg-body > h1 + h2,
+.msg .msg-body > h2 + h2 { margin-top: calc(var(--fs-content-size) * 1.2); }
+.msg .msg-body > h1 + h3,
+.msg .msg-body > h1 + h4,
+.msg .msg-body > h1 + h5,
+.msg .msg-body > h1 + h6,
+.msg .msg-body > h2 + h3,
+.msg .msg-body > h2 + h4,
+.msg .msg-body > h2 + h5,
+.msg .msg-body > h2 + h6 { margin-top: var(--fs-content-size); }
+.msg .msg-body > h3 + h1,
+.msg .msg-body > h4 + h1,
+.msg .msg-body > h5 + h1,
+.msg .msg-body > h6 + h1 { margin-top: calc(var(--fs-content-size) * 1.15); }
+.msg .msg-body > h3 + h2,
+.msg .msg-body > h4 + h2,
+.msg .msg-body > h5 + h2,
+.msg .msg-body > h6 + h2 { margin-top: calc(var(--fs-content-size) * 1.05); }
+.msg .msg-body > h3 + h3,
+.msg .msg-body > h3 + h4,
+.msg .msg-body > h3 + h5,
+.msg .msg-body > h3 + h6,
+.msg .msg-body > h4 + h3,
+.msg .msg-body > h4 + h4,
+.msg .msg-body > h4 + h5,
+.msg .msg-body > h4 + h6,
+.msg .msg-body > h5 + h3,
+.msg .msg-body > h5 + h4,
+.msg .msg-body > h5 + h5,
+.msg .msg-body > h5 + h6,
+.msg .msg-body > h6 + h3,
+.msg .msg-body > h6 + h4,
+.msg .msg-body > h6 + h5,
+.msg .msg-body > h6 + h6 { margin-top: calc(var(--fs-content-size) * 0.85); }
 
 /* approval card */
 
@@ -4078,39 +4319,79 @@ select.runtime-mode:disabled {
   opacity: 0.85;
 }
 
-/* F03 turn-group fold — finished turns collapse their work steps */
-.turn-steps {
-  margin: 4px 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-.turn-steps > summary {
-  list-style: none;
+/* v3.2.2 TurnFinishedBlock — a quiet secondary worked line, one hairline,
+   then (only while disclosed) the turn's steps in a quaternary card. */
+.turn-finished-block {
   display: flex;
-  align-items: baseline;
+  width: 100%;
+  flex-direction: column;
+}
+.turn-finished-block > .msg.user.plain-user {
+  margin-bottom: -4px;
+}
+.turn-worked-row {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  cursor: pointer;
-  font-size: calc(12px + var(--fs-content-off));
+}
+.turn-steps {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
   color: var(--text-2);
+  font-size: calc(12px + var(--fs-content-off));
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
   user-select: none;
 }
-.turn-steps > summary::-webkit-details-marker { display: none; }
-.turn-steps > summary::before {
-  content: "▸";
+.turn-steps:hover {
+  background: none;
+  color: var(--text);
+}
+.turn-steps-chevron {
   display: inline-block;
   font-size: calc(10px + var(--fs-content-off));
-  transition: transform 0.15s ease;
+  font-weight: 600;
 }
-.turn-steps[open] > summary::before { transform: rotate(90deg); }
-.turn-steps-label { font-weight: 500; }
-.turn-steps-count { font-size: calc(11px + var(--fs-content-off)); opacity: 0.8; }
-.turn-steps-bar {
-  flex: 0 0 160px;
-  min-width: 60px;
-  align-self: center;
-  opacity: 0.9;
+.turn-steps-chevron.open {
+  transform: rotate(90deg);
+}
+.turn-hairline {
+  height: 1px;
+  margin: 12px 0;
+  background: var(--border);
+  opacity: 0.6;
+}
+.turn-open-rows {
+  display: flex;
+  flex-direction: column;
+}
+.turn-open-rows > .msg + .msg,
+.turn-open-rows > .msg + .notice-row,
+.turn-open-rows > .notice-row + .msg,
+.turn-open-rows > .notice-row + .notice-row {
+  margin-top: 24px;
+}
+.turn-open-rows > .msg.assistant + .msg.assistant {
+  margin-top: calc(var(--fs-content-size) * 1.3);
+}
+.turn-open-rows + .turn-agent-rows {
+  margin-top: 24px;
+}
+.turn-agent-rows {
+  display: flex;
+  flex-direction: column;
+}
+.turn-agent-rows > .msg + .msg,
+.turn-agent-rows > .msg + .notice-row,
+.turn-agent-rows > .notice-row + .msg,
+.turn-agent-rows > .notice-row + .notice-row {
+  margin-top: 24px;
 }
 
 /* F03: frozen WorkingIndicator — the live working element at the
@@ -4316,8 +4597,23 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   width: calc(100% - 26px);
 }
 .turn-steps-body {
-  padding: 0 6px 6px;
-  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  margin-bottom: 24px;
+  padding: 14px;
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.turn-steps-body:last-child {
+  margin-bottom: 0;
+}
+.turn-steps-body > .msg,
+.turn-steps-body > .tool-row,
+.turn-steps-body > .notice-row {
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 /* F12 project scripts dialog */

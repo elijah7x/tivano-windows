@@ -19,7 +19,6 @@ const MESSAGE_CHROME_SELECTOR = [
   "label",
   "[contenteditable='true']",
   ".md-pre-head",
-  ".msg-copy",
   ".md-copy",
   ".status-line",
   ".hydra-brief-pill",
@@ -55,11 +54,24 @@ function insideMessageChrome(node: Node | null): boolean {
   return elementForNode(node)?.closest(MESSAGE_CHROME_SELECTOR) != null;
 }
 
-/** The direct content container of a normal chat row. Controls and the
- *  status line live outside it; quote chips and markdown stay inside. */
+/** The content container of a normal chat row. Controls and the status line
+ *  live outside it; quote chips and markdown stay inside. Most rows keep the
+ *  body as a direct child. The measured v3.2.2 user bubble needs one shape
+ *  wrapper for its SVG tail, so that row's nested body is the explicit second
+ *  shape of the same ownership boundary. */
 export function messageBody(article: Element): Element | null {
   for (const child of Array.from(article.children)) {
     if (child.classList.contains("msg-body")) return child;
+  }
+  if (!article.classList.contains("plain-user")) return null;
+  for (const stack of Array.from(article.children)) {
+    if (!stack.classList.contains("user-message-stack")) continue;
+    for (const bubble of Array.from(stack.children)) {
+      if (!bubble.classList.contains("user-bubble")) continue;
+      for (const child of Array.from(bubble.children)) {
+        if (child.classList.contains("msg-body")) return child;
+      }
+    }
   }
   return null;
 }

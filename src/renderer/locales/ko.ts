@@ -262,6 +262,7 @@ export const ko: Record<string, string> = {
   "Stopped after %@": "%@ 후 중지됨",
   "Failed after %@": "%@ 후 실패",
   "Show this turn's steps": "이번 턴의 단계 표시",
+  "Hide this turn's steps": "이 턴의 단계 숨기기",
   "1 step": "1단계",
   "%@ steps": "%@단계",
   "Prevent sleep while tasks are running": "작업 실행 중 잠자기 방지",
