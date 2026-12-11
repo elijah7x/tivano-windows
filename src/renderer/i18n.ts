@@ -296,6 +296,7 @@ const zhHans: Record<string, string> = {
   "Stopped after %@": "%@ 后停止",
   "Failed after %@": "%@ 后失败",
   "Show this turn's steps": "显示本轮的步骤",
+  "Hide this turn's steps": "隐藏本轮的步骤",
   "1 step": "1 个步骤",
   "%@ steps": "%@ 个步骤",
   "Prevent sleep while tasks are running": "任务运行时阻止睡眠",

@@ -262,6 +262,7 @@ export const ja: Record<string, string> = {
   "Stopped after %@": "%@ 後に停止",
   "Failed after %@": "%@ 後に失敗",
   "Show this turn's steps": "このターンのステップを表示",
+  "Hide this turn's steps": "このターンのステップを隠す",
   "1 step": "1 ステップ",
   "%@ steps": "%@ ステップ",
   "Prevent sleep while tasks are running": "タスク実行中はスリープを防止",

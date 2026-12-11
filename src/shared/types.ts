@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shared contracts between main, preload and renderer. No Node or DOM APIs here.
 
@@ -579,14 +579,21 @@ export interface ToolNote {
   state: "running" | "completed" | "failed" | "declined";
 }
 
+export interface TurnSummary {
+  startedAt: number;
+  endedAt: number;
+  status: Exclude<MessageStatus, "streaming">;
+}
+
 export interface Message {
   id: string;
   role: MessageRole;
   content: string;
   status: MessageStatus;
   ts: number;
-  /** Turn that produced this message (assistant/system). */
+  /** Turn this message belongs to; absent only on legacy or outside-turn rows. */
   turnId?: string;
+  turnSummary?: TurnSummary;
   /** Codex provider turn ID recorded at turn admission for conversation rewind. */
   providerTurnId?: string;
   /** F03: system-role message rendered as a dedicated block

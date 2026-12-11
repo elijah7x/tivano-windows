@@ -1,16 +1,19 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Ports v3.2.2 Tivano/App/Views/Chat/TimelineRows.swift,
+// Tivano/App/Views/Chat/ThreadTimeline.swift, and the timeline spacing of
+// Tivano/UI/Theme/TypeScale.swift.
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
 
-import { createElement, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, ThreadBranchOrigin, Turn } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { INTERRUPTED_MARKER } from "../../shared/types";
 import { AttachChip } from "./AttachChip";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
-import { useT } from "../locale";
+import { LanguageContext, useT } from "../locale";
 import { translateError, translateNotice } from "../i18n";
 import {
   invalidateMarkdownCache,
@@ -54,7 +57,6 @@ import {
   type TerminalPlacement,
 } from "../terminalPlacement";
 import { HydraBriefPill } from "./HydraBriefPill";
-import { HydraStaveBar } from "./HydraStaveBar";
 import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
 import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
@@ -83,6 +85,8 @@ import {
 import {
   groupMessages,
   partitionGroup,
+  finishedOpenRows,
+  turnCompletion,
   formatDuration,
   type TimelineItem,
   type TurnGroup,
@@ -113,7 +117,95 @@ function childElements(el: HTMLElement): HTMLElement[] {
   ) as HTMLElement[];
 }
 
-/** F04 content ops: per-message copy of the raw markdown source. */
+/** v3.2.2 TimelineRows.swift UserBubble — the outgoing bubble's exact
+ * rounded-three-corners path, including the four-point tail that curls back
+ * under its bottom-right edge. DOM border-radius cannot draw the concave
+ * underside, so the row measures its box and draws the frozen path in SVG. */
+function userBubblePath(width: number, height: number): string {
+  const r = 18;
+  const tail = 4;
+  const left = 0;
+  const top = 0;
+  const bottom = height;
+  const edge = width - tail;
+  return [
+    "M " + (left + r) + " " + top,
+    "L " + (edge - r) + " " + top,
+    "A " + r + " " + r + " 0 0 1 " + edge + " " + (top + r),
+    "L " + edge + " " + (bottom - 11),
+    "C " + edge + " " + (bottom - 1) + " " + (edge + tail) + " " + bottom + " " + (edge + tail) + " " + bottom,
+    "C " + edge + " " + (bottom + 0.5) + " " + (edge - 4) + " " + (bottom - 1) + " " + (edge - 7) + " " + (bottom - 4),
+    "C " + (edge - 12) + " " + bottom + " " + (edge - 16) + " " + bottom + " " + (edge - 21) + " " + bottom,
+    "L " + (left + r) + " " + bottom,
+    "A " + r + " " + r + " 0 0 1 " + left + " " + (bottom - r),
+    "L " + left + " " + (top + r),
+    "A " + r + " " + r + " 0 0 1 " + (left + r) + " " + top,
+    "Z",
+  ].join(" ");
+}
+
+function UserBubbleSurface({ children }: { children: React.ReactNode }): React.JSX.Element {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => {
+      const rect = el.getBoundingClientRect();
+      setSize((prev) =>
+        prev && Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
+    };
+    read();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", read);
+      return () => window.removeEventListener("resize", read);
+    }
+    const observer = new ResizeObserver(read);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const width = size?.width ?? 0;
+  const height = size?.height ?? 0;
+  const path = width >= 40 && height >= 24 ? userBubblePath(width, height) : null;
+  return (
+    <div ref={ref} className="user-bubble">
+      {path && (
+        <svg
+          className="user-bubble-shape"
+          viewBox={"0 0 " + width + " " + height}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path d={path} />
+        </svg>
+      )}
+      <div className="msg-body user-bubble-body">{children}</div>
+    </div>
+  );
+}
+
+/** v3.2.2 UserMessageRow.promptPreview: first eight lines, then at most
+ * 600 characters, cut back to whitespace and ended with one ellipsis. */
+function userPromptPreview(text: string): string {
+  const firstLines = text.split("\n").slice(0, 8).join("\n");
+  let preview = firstLines.slice(0, 600);
+  if (preview.length < firstLines.length) {
+    let boundary = -1;
+    for (let i = preview.length - 1; i >= 0; i--) {
+      if (/\s/u.test(preview[i]!)) {
+        boundary = i;
+        break;
+      }
+    }
+    if (boundary >= 0) preview = preview.slice(0, boundary);
+  }
+  if (preview !== text) preview = preview.trim() + "…";
+  return preview;
+}
+
 /** F20: the row a limit-waiting thread shows — honest countdown target,
  *  cancel, and hand-off to a new chat (frozen AutoContinue controls). */
 function LimitWaitRow({ threadId, resumeAt }: { threadId: string; resumeAt: number }): React.JSX.Element {
@@ -161,24 +253,6 @@ function LimitWaitRow({ threadId, resumeAt }: { threadId: string; resumeAt: numb
         {t("Hand off to a new chat")}
       </button>
     </div>
-  );
-}
-
-function MsgCopyButton({ text }: { text: string }): React.JSX.Element {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className={`msg-copy${copied ? " done" : ""}`}
-      onClick={() => {
-        void navigator.clipboard.writeText(text);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1200);
-      }}
-    >
-      {copied ? t("Copied") : t("Copy")}
-    </button>
   );
 }
 
@@ -597,6 +671,7 @@ export function ChatView(props: {
   onOpenSettings?: ((page?: SettingsPageId) => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
+  const lang = useContext(LanguageContext);
   const endRef = useRef<HTMLDivElement>(null);
   const chatRef = useRef<HTMLElement | null>(null);
   const [narrowChrome, setNarrowChrome] = useState(false);
@@ -708,6 +783,7 @@ export function ChatView(props: {
   // on "checkpoints-changed". A generation guard keeps late responses
   // from overwriting another thread's selection.
   const [ckpts, setCkpts] = useState<CheckpointRecordView[]>([]);
+  const checkpointTurnIds = useMemo(() => new Set(ckpts.map((r) => r.turnId)), [ckpts]);
   const [previewTurn, setPreviewTurn] = useState<string | null>(null);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [localPlacement, localPlace] = useReducer(placementReducer, INITIAL_PLACEMENT);
@@ -843,6 +919,7 @@ export function ChatView(props: {
     [t],
   );
   const liveTurnId = thread?.turn?.id;
+  const liveTurnActive = thread?.turn?.status === "running" || thread?.turn?.status === "waiting-approval";
   const foldedTurnMeta = useMemo(() => {
     const map = new Map<
       TurnGroup,
@@ -850,42 +927,29 @@ export function ChatView(props: {
         steps: Message[];
         stepIds: Set<string>;
         stateLabel: string;
-        stepCount: string;
-        staveStatus: "completed" | "failed" | "stopped";
       }
     >();
     for (const item of windowedItems) {
-      if (item.kind !== "turn" || item.turnId === liveTurnId) continue;
-      const { steps, open } = partitionGroup(item);
-      if (steps.length === 0) continue;
+      // v3.2.2 TurnFinishedBlock: every finished turn carries the quiet
+      // worked line, even when there were no tool steps to disclose. Only
+      // the live turn stays open while its WorkingIndicator owns the tail.
+      if (item.kind !== "turn" || (item.turnId === liveTurnId && liveTurnActive)) continue;
+      const { steps } = partitionGroup(item);
       const stepIds = new Set(steps.map((m) => m.id));
-      let status: Message["status"] | undefined;
-      for (let i = open.length - 1; i >= 0; i--) {
-        if (open[i]!.role === "assistant") {
-          status = open[i]!.status;
-          break;
-        }
-      }
-      const first = item.messages[0]!;
-      const last = item.messages[item.messages.length - 1]!;
-      const dur = formatDuration(first.ts, last.ts);
+      const completion = turnCompletion(item, thread?.turn);
+      const status = completion.status;
+      const dur = formatDuration(completion.startedAt, completion.endedAt, lang);
       const stateLabel =
         status === "error" ? t("Failed after %@", dur)
         : status === "cancelled" || status === "denied" || status === "interrupted"
           ? t("Stopped after %@", dur)
           : t("Worked for %@", dur);
-      const stepCount =
-        steps.length === 1
-          ? t("1 step")
-          : t("%@ steps", String(steps.length));
-      const staveStatus =
-        status === "error" ? "failed"
-        : status === "cancelled" || status === "denied" || status === "interrupted" ? "stopped"
-        : "completed";
-      map.set(item, { steps, stepIds, stateLabel, stepCount, staveStatus });
+      map.set(item, { steps, stepIds, stateLabel });
     }
     return map;
-  }, [windowedItems, liveTurnId, t]);
+  }, [windowedItems, liveTurnId, liveTurnActive, thread?.turn, lang, t]);
+  const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
+  const [expandedPrompts, setExpandedPrompts] = useState<Record<string, boolean>>({});
   const [healEpochs, setHealEpochs] = useState<Record<string, number>>({});
   const healAttemptsRef = useRef(new Map<string, { sig: string; count: number }>());
   const healScrollRef = useRef<{ scrollTop: number; wasAtBottom: boolean } | null>(null);
@@ -2168,16 +2232,24 @@ export function ChatView(props: {
                 : m.content
               : "";
           const healEpoch = healEpochs[m.id] ?? 0;
+          const isPlainUser =
+            m.role === "user" && m.hydraBrief !== true && m.hydraHeads === undefined;
+          const editTarget = m.role === "user" ? clientStore.editTarget(thread.id) : undefined;
+          const isEditing = editTarget?.messageId === m.id;
+          const canEditMessage =
+            isPlainUser && m.turnId !== undefined && props.readOnly !== true;
+          const userBody = isPlainUser ? (peeled?.body ?? m.content) : "";
+          const userPreview = isPlainUser ? userPromptPreview(userBody) : "";
+          const promptExpanded = expandedPrompts[m.id] === true;
+          const shownUserBody = promptExpanded ? userBody : userPreview;
           return (
             <article
               key={m.id}
               data-mid={m.id}
               {...(m.role === "assistant" ? { "data-msg-status": m.status } : {})}
-              className={`msg ${m.role} ${m.status}`}
+              className={`msg ${m.role} ${m.status}${m.role === "user" ? (isPlainUser ? " plain-user" : " composite-user") : ""}`}
               onContextMenu={openMsgMenu}
             >
-              {(m.role === "assistant" || m.role === "user") &&
-                m.status !== "streaming" && <MsgCopyButton text={m.content} />}
               {m.role === "assistant" ? (
                 <div
                   key={healEpoch > 0 ? `body-h${healEpoch}` : "body"}
@@ -2205,19 +2277,70 @@ export function ChatView(props: {
                 <div className="msg-body">
                   <HydraReportRow heads={m.hydraHeads} content={m.content} />
                 </div>
+              ) : isPlainUser ? (
+                <div className="user-message-stack">
+                  {m.attachments && m.attachments.length > 0 && (
+                    <span className="msg-attach">
+                      {m.attachments.map((a) => (
+                        <AttachChip
+                          key={a.id}
+                          threadId={thread.id}
+                          id={a.id}
+                          name={a.name}
+                          size={a.size}
+                          ro
+                        />
+                      ))}
+                    </span>
+                  )}
+                  {(peeled?.quotes ?? []).length > 0 && (
+                    <span className="user-quote-chips">
+                      {(peeled?.quotes ?? []).map((q) => (
+                        <span className="quote-chip ro" key={q.id} title={q.text}>
+                          <span className="quote-chip-text">{quoteExcerpt(q.text)}</span>
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                  {shownUserBody !== "" && (
+                    <UserBubbleSurface>{shownUserBody}</UserBubbleSurface>
+                  )}
+                  {userPreview !== userBody && (
+                    <button
+                      type="button"
+                      className="prompt-show-more"
+                      onClick={() => {
+                        setExpandedPrompts((prev) => ({ ...prev, [m.id]: !promptExpanded }));
+                      }}
+                    >
+                      {t(promptExpanded ? "Show less" : "Show more")}
+                    </button>
+                  )}
+                  <div className="msg-hover-line user-hover-line">
+                    {canEditMessage && (
+                      <button
+                        type="button"
+                        className={`msg-edit${isEditing ? " editing" : ""}`}
+                        title={t("Edit message")}
+                        aria-label={t("Edit message")}
+                        onClick={() => {
+                          if (isEditing) clientStore.clearEditTarget(thread.id);
+                          else clientStore.beginEdit(thread.id, m.turnId!, m.id, m.content);
+                        }}
+                      >
+                        ✎
+                      </button>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <div className="msg-body">
-                  {(peeled?.quotes ?? []).map((q) => (
-                    <span className="quote-chip ro" key={q.id} title={q.text}>
-                      <span className="quote-chip-text">{quoteExcerpt(q.text)}</span>
-                    </span>
-                  ))}
                   {m.role === "system"
                     ? translateNotice(t, peeled?.body ?? m.content)
                     : (peeled?.body ?? m.content)}
                 </div>
               )}
-              {m.role === "user" && m.attachments && m.attachments.length > 0 && (
+              {m.role === "user" && !isPlainUser && m.attachments && m.attachments.length > 0 && (
                 <span className="msg-attach">
                   {m.attachments.map((a) => (
                     <AttachChip
@@ -2282,40 +2405,43 @@ export function ChatView(props: {
             const meta = foldedTurnMeta.get(g);
             if (!meta)
               return g.messages.map(renderMessage);
-            const { steps, stepIds, stateLabel, stepCount, staveStatus } = meta;
-            const fold = (
-              <details
-                key={`fold-${g.turnId}`}
-                className="turn-steps"
-                aria-label={t("Show this turn's steps")}
-              >
-                <summary>
-                  <span className="turn-steps-label">{stateLabel}</span>
-                  <span className="turn-steps-count">{stepCount}</span>
-                  <span className="turn-steps-bar">
-                    <HydraStaveBar
-                      messages={g.messages}
-                      tint="var(--accent)"
-                      status={staveStatus}
-                    />
-                  </span>
-                </summary>
-                <div className="turn-steps-body">{steps.map(renderMessage)}</div>
-              </details>
+            const { steps, stepIds, stateLabel } = meta;
+            // v3.2.2 TurnFinishedBlock: the user prompt(s) lead the turn;
+            // the quiet worked line follows them, then a hairline, the opened
+            // steps card, and finally the plain reply. The disclosure carries
+            // no step count or activity bar — the steps themselves are the
+            // only thing it opens.
+            const expanded = expandedTurns[g.turnId] === true;
+            const userRows = g.messages.filter((m) => m.role === "user");
+            const openRows = finishedOpenRows(g, stepIds, checkpointTurnIds);
+            const stepsShown = expanded && steps.length > 0;
+            return (
+              <div key={`turn-${g.turnId}`} className="turn-finished-block" data-turn-id={g.turnId}>
+                {userRows.map(renderMessage)}
+                <div className="turn-worked-row">
+                  <button
+                    type="button"
+                    className="turn-steps"
+                    aria-expanded={expanded}
+                    title={t(expanded ? "Hide this turn's steps" : "Show this turn's steps")}
+                    aria-label={t(expanded ? "Hide this turn's steps" : "Show this turn's steps")}
+                    onClick={() => {
+                      setExpandedTurns((prev) => ({ ...prev, [g.turnId]: !expanded }));
+                    }}
+                  >
+                    <span className="turn-steps-label">{stateLabel}</span>
+                    <span className={`turn-steps-chevron${expanded ? " open" : ""}`} aria-hidden="true">›</span>
+                  </button>
+                </div>
+                {(openRows.length > 0 || stepsShown) && <div className="turn-hairline" aria-hidden="true" />}
+                {stepsShown && (
+                  <div className="turn-steps-body">{steps.map(renderMessage)}</div>
+                )}
+                {openRows.length > 0 && (
+                  <div className="turn-open-rows">{openRows.map(renderMessage)}</div>
+                )}
+              </div>
             );
-            const out: React.ReactNode[] = [];
-            let inserted = false;
-            for (const m of g.messages) {
-              if (stepIds.has(m.id)) {
-                if (!inserted) {
-                  inserted = true;
-                  out.push(fold);
-                }
-                continue;
-              }
-              out.push(renderMessage(m));
-            }
-            return out;
           };
           // P1-44: the provenance row sits under the copied history, or at the
           // top when empty or rewound past the copied anchor.
@@ -2428,10 +2554,10 @@ export function ChatView(props: {
           })()}
         <div ref={endRef} />
       </div>
-      {/* F03: frozen TimelineMinimap — one tick per user message on the
-          timeline's leading edge, shown only when at least two exist. */}
+      {/* v3.2.2 TimelineMinimap — one tick per turn (or standalone user
+          row) on the timeline's leading edge, shown when at least two exist. */}
       <TimelineMinimap
-        messages={thread.messages}
+        items={timelineItems}
         scrollRef={timelineRef}
         onProgrammaticScroll={noteTimelineProgrammaticScroll}
         onJumpToMessage={(id) => {

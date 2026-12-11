@@ -262,6 +262,7 @@ export const fr: Record<string, string> = {
   "Stopped after %@": "Arrêté après %@",
   "Failed after %@": "Échec après %@",
   "Show this turn's steps": "Afficher les étapes de ce tour",
+  "Hide this turn's steps": "Masquer les étapes de ce tour",
   "1 step": "1 étape",
   "%@ steps": "%@ étapes",
   "Prevent sleep while tasks are running": "Empêcher la veille pendant l’exécution des tâches",
