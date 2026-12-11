@@ -105,6 +105,24 @@ describe("conversation rewind (F09)", () => {
     expect(cur.turn!.id).not.toBe(turn.id);
   });
 
+  it("resend removes a legacy untagged user prompt instead of duplicating it", () => {
+    const { engine } = makeEngine(freshRoot());
+    const t = engine.createThread(null);
+    const turn = engine.sendTurn(t.id, "legacy original ask");
+    pump();
+    const legacyUser = thread(engine, t.id).messages.find((m) => m.role === "user")!;
+    expect(legacyUser.turnId).toBe(turn.id);
+    delete legacyUser.turnId;
+
+    engine.resendTurn(t.id, turn.id, "legacy edited ask");
+    pump();
+    const users = thread(engine, t.id).messages
+      .filter((m) => m.role === "user")
+      .map((m) => m.content);
+    expect(users).toHaveLength(1);
+    expect(users[0]!.endsWith("legacy edited ask")).toBe(true);
+  });
+
   it("refuses while a turn is still running", () => {
     const { engine } = makeEngine(freshRoot());
     const t = engine.createThread(null);

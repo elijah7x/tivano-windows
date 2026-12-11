@@ -125,6 +125,30 @@ describe("sliceThreadForBranch", () => {
     expect(s.draftAttachments).toEqual([{ id: "a-1", name: "notes.txt", size: 12 }]);
   });
 
+  it("before uses the canonical turn of a legacy untagged user prompt", () => {
+    const src = [
+      msg("user", "first question", "t1"),
+      msg("assistant", "first answer", "t1"),
+      msg("user", "legacy second question"),
+      msg("assistant", "second answer", "t2"),
+      msg("user", "third question", "t3"),
+      msg("assistant", "third answer", "t3"),
+    ];
+    const s = sliceThreadForBranch(src, null, "t2", "before")!;
+    expect(s.messages.map((m) => m.content)).toEqual(["first question", "first answer"]);
+    expect(s.draft).toBe("legacy second question");
+  });
+
+  it("through writes the inferred turn onto a copied legacy prompt without mutating the source", () => {
+    const src = [
+      msg("user", "legacy question"),
+      msg("assistant", "legacy answer", "t1"),
+    ];
+    const s = sliceThreadForBranch(src, null, "t1", "through")!;
+    expect(s.messages[0]!.turnId).toBe("t1");
+    expect(src[0]!.turnId).toBeUndefined();
+  });
+
   it("before the first message yields an empty history with no anchor", () => {
     const s = sliceThreadForBranch(history(), null, "t1", "before")!;
     expect(s.messages).toEqual([]);

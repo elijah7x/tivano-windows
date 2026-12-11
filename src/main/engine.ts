@@ -125,6 +125,10 @@ import {
 import { limitHandoffText } from "./limitHandoff";
 import { AttachmentService } from "./attachmentService";
 import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
+import {
+  effectiveMessageTurnId,
+  inferredLegacyUserTurnIds,
+} from "../shared/messageTurns";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
 import { threadsInAffiliation } from "../shared/threadOrder";
@@ -9596,8 +9600,10 @@ export class Engine {
       let firstRemovedProviderTurnId: string | undefined;
       let hasProviderTurnOutsideRemoved = false;
       const turnHasNonError = new Map<string, boolean>();
+      const legacyTurnIds = inferredLegacyUserTurnIds(thread.messages);
       for (const m of thread.messages) {
-        const inRemoved = m.turnId !== undefined && removed.has(m.turnId);
+        const messageTurnId = effectiveMessageTurnId(m, legacyTurnIds);
+        const inRemoved = messageTurnId !== undefined && removed.has(messageTurnId);
         if (m.providerTurnId) {
           if (inRemoved && !firstRemovedProviderTurnId) {
             firstRemovedProviderTurnId = m.providerTurnId;
@@ -9605,14 +9611,14 @@ export class Engine {
             hasProviderTurnOutsideRemoved = true;
           }
         }
-        if (!m.turnId || !removed.has(m.turnId)) continue;
-        if (m.turnId === turnId && !targetProviderTurnId && m.providerTurnId) {
+        if (!messageTurnId || !removed.has(messageTurnId)) continue;
+        if (messageTurnId === turnId && !targetProviderTurnId && m.providerTurnId) {
           targetProviderTurnId = m.providerTurnId;
         }
         if (m.role === "assistant") {
-          turnHasNonError.set(m.turnId, m.status !== "error");
-        } else if (!turnHasNonError.has(m.turnId)) {
-          turnHasNonError.set(m.turnId, true);
+          turnHasNonError.set(messageTurnId, m.status !== "error");
+        } else if (!turnHasNonError.has(messageTurnId)) {
+          turnHasNonError.set(messageTurnId, true);
         }
       }
       if (
@@ -9663,12 +9669,15 @@ export class Engine {
         this.assertMutable();
         const cur = this.mustThread(threadId);
         this.ensureThreadLoaded(threadId);
+        const curLegacyTurnIds = inferredLegacyUserTurnIds(cur.messages);
         const hasRemainingProviderTurns =
-          cur.messages.some(
-            (m) =>
+          cur.messages.some((m) => {
+            const messageTurnId = effectiveMessageTurnId(m, curLegacyTurnIds);
+            return (
               m.providerTurnId !== undefined &&
-              !(m.turnId !== undefined && removed.has(m.turnId)),
-          ) ||
+              !(messageTurnId !== undefined && removed.has(messageTurnId))
+            );
+          }) ||
           (cur.turn !== null &&
             cur.turn.providerTurnId !== undefined &&
             !removed.has(cur.turn.id));
@@ -9765,9 +9774,11 @@ export class Engine {
 
   private applyRewind(thread: ChatThread, removed: Set<string>): void {
     const live = thread.turn;
-    thread.messages = thread.messages.filter(
-      (m) => !(m.turnId !== undefined && removed.has(m.turnId)),
-    );
+    const legacyTurnIds = inferredLegacyUserTurnIds(thread.messages);
+    thread.messages = thread.messages.filter((m) => {
+      const messageTurnId = effectiveMessageTurnId(m, legacyTurnIds);
+      return !(messageTurnId !== undefined && removed.has(messageTurnId));
+    });
     // Thread records keep only the LATEST turn — if it was rewound away
     // there is no live record left (done history lives in messages).
     if (live && removed.has(live.id)) thread.turn = null;
@@ -9869,10 +9880,12 @@ export class Engine {
    *  their first message appears (frozen turns[index...]). */
   private removedTurnSet(thread: ChatThread, turnId: string): Set<string> {
     const removed = new Set<string>();
+    const legacyTurnIds = inferredLegacyUserTurnIds(thread.messages);
     let seen = false;
     for (const m of thread.messages) {
-      if (m.turnId === turnId) seen = true;
-      if (seen && m.turnId) removed.add(m.turnId);
+      const messageTurnId = effectiveMessageTurnId(m, legacyTurnIds);
+      if (messageTurnId === turnId) seen = true;
+      if (seen && messageTurnId) removed.add(messageTurnId);
     }
     if (!seen) throw new EngineError("This message is no longer in the thread.");
     return removed;

@@ -591,7 +591,7 @@ export interface Message {
   content: string;
   status: MessageStatus;
   ts: number;
-  /** Turn that produced this message (assistant/system). */
+  /** Turn this message belongs to; absent only on legacy or outside-turn rows. */
   turnId?: string;
   turnSummary?: TurnSummary;
   /** Codex provider turn ID recorded at turn admission for conversation rewind. */

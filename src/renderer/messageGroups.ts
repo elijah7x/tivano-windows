@@ -7,6 +7,10 @@
 // one (pre-A22 stores) is claimed by the next turn group it precedes.
 // Untagged system rows (limit notes, send-now failures) stay lone rows.
 
+import {
+  effectiveMessageTurnId,
+  inferredLegacyUserTurnIds,
+} from "../shared/messageTurns";
 import type { LanguageId, Message, Turn } from "../shared/types";
 
 export interface TurnGroup {
@@ -22,40 +26,30 @@ export type TimelineItem = TurnGroup | LoneRow;
 
 export function groupMessages(messages: readonly Message[]): TimelineItem[] {
   const items: TimelineItem[] = [];
-  let pendingUsers: Message[] = [];
+  const inferred = inferredLegacyUserTurnIds(messages);
   let current: TurnGroup | null = null;
 
-  const flushUsers = () => {
-    for (const m of pendingUsers) items.push({ kind: "lone", message: m });
-    pendingUsers = [];
-  };
   const closeGroup = () => {
     if (current) items.push(current);
     current = null;
   };
 
   for (const m of messages) {
-    if (m.turnId) {
-      if (!current || current.turnId !== m.turnId) {
+    const turnId = effectiveMessageTurnId(m, inferred);
+    if (turnId !== undefined) {
+      if (!current || current.turnId !== turnId) {
         closeGroup();
-        current = { kind: "turn", turnId: m.turnId, messages: [] };
-        // Users queued ahead of this group belong to the turn they started.
-        // Legacy rows did not persist the id on the user row itself, but the
-        // grouped timeline entry carries it in the Mac source (edit/branch and
-        // the finished-turn partition both read it there).
-        for (const u of pendingUsers) current.messages.push({ ...u, turnId: m.turnId });
-        pendingUsers = [];
+        current = { kind: "turn", turnId, messages: [] };
       }
-      current.messages.push(m);
-    } else if (m.role === "user") {
-      pendingUsers.push(m);
+      // Persisted rows keep their object identity; an inferred legacy prompt
+      // is cloned with the same id the main-process rewind/branch paths use,
+      // never a renderer-only guess.
+      current.messages.push(m.turnId === turnId ? m : { ...m, turnId });
     } else {
-      flushUsers();
       closeGroup();
       items.push({ kind: "lone", message: m });
     }
   }
-  flushUsers();
   closeGroup();
   return items;
 }

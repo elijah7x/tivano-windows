@@ -47,6 +47,8 @@ describe("F03 messageGroups", () => {
     expect(items).toHaveLength(1);
     const g = items[0] as TurnGroup;
     expect(g.messages.map((m) => m.id)).toEqual([u.id, a.id]);
+    expect(g.messages[0]!.turnId).toBe("t1");
+    expect(u.turnId).toBeUndefined();
   });
 
   it("an untagged user message with no following turn stays a lone row", () => {
