@@ -36,7 +36,7 @@ export async function runTokenChecks({
     throw new Error("turn did not finish");
   };
   const openSettings = async (page) => {
-    await page.locator(".sidebar-foot button.row").click();
+    await page.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page.waitForSelector(".modal", { timeout: 8000 });
     await page.locator('[data-settings-page="conversation"]').click();
   };

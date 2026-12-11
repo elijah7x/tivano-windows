@@ -49,7 +49,7 @@ export async function runMcpChecks({
 
   const openSettings = async () => {
     if ((await page.locator(".modal").count()) === 0) {
-      await page.locator(".sidebar-foot button.row").click();
+      await page.locator(".settings-corner-btn, .chat-settings-btn").click();
       await page.waitForSelector(".modal", { timeout: 8000 });
     }
     await page.locator('[data-settings-page="connections"]').click();
@@ -202,7 +202,7 @@ export async function runMcpChecks({
   instances.push(s2);
   const page2 = await s2.app.firstWindow();
   await page2.waitForSelector(".sidebar-head", { timeout: 15000 });
-  await page2.locator(".sidebar-foot button.row").click();
+  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".modal", { timeout: 8000 });
   await page2.locator('[data-settings-page="connections"]').click();
   await page2.locator(".mcp-section").scrollIntoViewIfNeeded();
@@ -286,7 +286,7 @@ export async function runMcpChecks({
       probe.tools,
     );
 
-    await page3.locator(".sidebar-foot button.row").click();
+    await page3.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page3.waitForSelector(".modal", { timeout: 8000 });
     await page3.locator('[data-settings-page="connections"]').click();
     await page3.locator(".mcp-section").scrollIntoViewIfNeeded();

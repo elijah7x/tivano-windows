@@ -55,9 +55,7 @@ export async function runSlashChecks({
   let page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("Slash Proj");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Slash Proj");
   await page.waitForSelector('button[title="New thread in Slash Proj"]');
   await page.locator('button[title="New thread in Slash Proj"]').click();
   await page.waitForSelector(".chat-head h1");

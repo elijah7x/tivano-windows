@@ -43,7 +43,7 @@ export async function runThemeChecks({
     window.tivano.invoke("settings:set", { language: "en", theme: "breeze", appearanceMode: "system" }));
 
   // TH-01: the picker button carries the current accent swatch + name.
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 8000 });
   const btnText = await page.locator(".theme-btn").innerText();
   verify("TH-01", btnText.includes("Avocado"), btnText);
@@ -169,7 +169,7 @@ export async function runThemeChecks({
       : null,
   );
   const osAccentHex = normalizeOsAccent(rawOsAccent);
-  await page2.locator(".sidebar-foot button.row").click();
+  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".modal", { timeout: 8000 });
   await page2.locator(".theme-btn").click();
   await page2.waitForSelector(".theme-menu", { timeout: 5000 });

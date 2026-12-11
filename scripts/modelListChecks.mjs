@@ -44,7 +44,7 @@ export async function runModelListChecks({
   const settingsOf = async (page) => (await snap(page)).settings;
   const openSettings = async (page) => {
     if ((await page.locator(".modal").count()) === 0) {
-      await page.locator(".sidebar-foot button.row").click();
+      await page.locator(".settings-corner-btn, .chat-settings-btn").click();
       await page.waitForSelector(".modal", { timeout: 8000 });
     }
     await page.locator('[data-settings-page="models"]').click();
@@ -69,9 +69,7 @@ export async function runModelListChecks({
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("Pin Proj");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Pin Proj");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in Pin Proj"]').click();
   await page.waitForSelector(".chat-head h1");

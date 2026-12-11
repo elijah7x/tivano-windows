@@ -34,6 +34,10 @@
   --accent: #7ba58f;
   --accent-contrast: #10201a;
   --hover: rgba(255, 255, 255, 0.06);
+  /* v3.2.2 Chrome.sidebarTray dark fill/rim/shadow. */
+  --sidebar-tray-bg: rgba(255, 255, 255, 0.075);
+  --sidebar-tray-border: rgba(255, 255, 255, 0.1);
+  --sidebar-tray-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
 }
 
 @media (prefers-color-scheme: light) {
@@ -48,6 +52,9 @@
     --accent: #7ba58f;
     --accent-contrast: #10201a;
     --hover: rgba(0, 0, 0, 0.045);
+    --sidebar-tray-bg: rgba(255, 255, 255, 0.78);
+    --sidebar-tray-border: rgba(15, 23, 42, 0.08);
+    --sidebar-tray-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
   }
 }
 
@@ -60,6 +67,9 @@
   --text-2: rgba(29, 29, 32, 0.6);
   --border: rgba(0, 0, 0, 0.09);
   --hover: rgba(0, 0, 0, 0.045);
+  --sidebar-tray-bg: rgba(255, 255, 255, 0.78);
+  --sidebar-tray-border: rgba(15, 23, 42, 0.08);
+  --sidebar-tray-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
 }
 
 * {
@@ -235,14 +245,6 @@ button, input, textarea, select, a, summary, label,
   -webkit-app-region: drag;
 }
 
-.sidebar.sidebar-tray {
-  margin: 8px 0 8px 8px;
-  height: calc(100% - 16px);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
-}
-
 .sidebar-head {
   display: flex;
   align-items: center;
@@ -344,37 +346,6 @@ button, input, textarea, select, a, summary, label,
   padding: 2px 8px 4px 26px;
   color: var(--text-2);
   font-size: calc(12px + var(--fs-ui-off));
-}
-
-/* Attached-directory hint under a project group — same indent as the
-   group-empty line so the hierarchy stays quiet. */
-.dir-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px 4px 26px;
-  font-size: calc(11px + var(--fs-ui-off));
-  color: var(--text-2);
-}
-
-.dir-hint .dir-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl; /* keep the meaningful tail of a long path visible */
-  text-align: left;
-  min-width: 0;
-  flex: 1;
-}
-
-.dir-hint .dir-badge {
-  flex: none;
-  color: var(--warning);
-  font-size: calc(10px + var(--fs-ui-off));
-  border: 1px solid var(--warning);
-  border-radius: 6px;
-  padding: 0 5px;
-  line-height: 15px;
 }
 
 .group-name .chevron {
@@ -590,11 +561,6 @@ button, input, textarea, select, a, summary, label,
   cursor: default;
 }
 
-.sidebar-foot {
-  border-top: 1px solid var(--border);
-  padding: 6px 8px 10px;
-}
-
 /* Archived block — F02: dimmed rows above the footer, toggled open. */
 .archived-block {
   border-top: 1px solid var(--border);
@@ -644,16 +610,6 @@ button, input, textarea, select, a, summary, label,
 .row .unread-mark.interrupted {
   background: var(--warning);
 }
-.unread-count {
-  margin-left: 6px;
-  font-size: calc(10px + var(--fs-ui-off));
-  background: var(--accent);
-  color: var(--accent-contrast);
-  border-radius: 8px;
-  padding: 0 5px;
-  font-weight: 600;
-}
-
 /* F02: pinned rows carry a small leading mark; order itself conveys it. */
 .head-action[data-copied] {
   border-color: var(--accent);
@@ -7207,27 +7163,15 @@ html[data-paused="1"] .welcome-strip-chev {
    one floating translucent tray. Rows are quiet 28pt lines: status at the
    leading edge, title, relative time, and one hover-only overflow button. */
 .sidebar.sidebar-tray {
-  width: calc(var(--sidebar-w) - 8px);
-  min-width: calc(var(--sidebar-w) - 8px);
+  width: var(--sidebar-w);
+  min-width: var(--sidebar-w);
   margin: 8px 0 8px 8px;
   height: calc(100% - 16px);
-  background: rgba(255, 255, 255, 0.075);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: var(--sidebar-tray-bg);
+  border: 0.5px solid var(--sidebar-tray-border);
   border-radius: 16px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: var(--sidebar-tray-shadow);
   backdrop-filter: blur(24px) saturate(1.35);
-}
-:root[data-appearance="light"] .sidebar.sidebar-tray {
-  background: rgba(255, 255, 255, 0.78);
-  border-color: rgba(0, 0, 0, 0.075);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-appearance="dark"]) .sidebar.sidebar-tray {
-    background: rgba(255, 255, 255, 0.78);
-    border-color: rgba(0, 0, 0, 0.075);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  }
 }
 .sidebar-head {
   height: 28px;
@@ -7338,16 +7282,18 @@ html[data-paused="1"] .welcome-strip-chev {
   font-size: calc(13px + var(--fs-ui-off));
 }
 .row:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .row.selected {
-  background: rgba(255, 255, 255, 0.12);
+  background: color-mix(in srgb, var(--text) 12%, transparent);
 }
-:root[data-appearance="light"] .row:hover {
-  background: rgba(0, 0, 0, 0.06);
+.row.pinned:not(.selected) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
-:root[data-appearance="light"] .row.selected {
-  background: rgba(0, 0, 0, 0.12);
+.row.pinned.selected {
+  background:
+    linear-gradient(color-mix(in srgb, var(--danger) 6%, transparent), color-mix(in srgb, var(--danger) 6%, transparent)),
+    color-mix(in srgb, var(--text) 12%, transparent);
 }
 .row-leading {
   width: 20px;
@@ -7410,7 +7356,7 @@ html[data-paused="1"] .welcome-strip-chev {
   padding-right: 4px;
 }
 .group-row:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .proj-icon {
   width: 24px;
@@ -7538,4 +7484,69 @@ html[data-paused="1"] .welcome-strip-chev {
 }
 .row.helper-row > .title::before {
   content: none;
+}
+
+/* P0-05 refinement — the v3.2.2 tray keeps the window toggle in its own
+   top row, hides disclosure chevrons until hover/collapse, and gives project
+   rows only the frozen hover pair: overflow menu plus new-thread. */
+.sidebar-window-controls {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 2px 8px 0 8px;
+}
+.sidebar-window-controls .grow {
+  flex: 1;
+}
+.sidebar-header-btn svg,
+.chrome-circle-btn svg {
+  display: block;
+}
+.sidebar-header-btn.prominent {
+  background: var(--hover);
+}
+.sidebar-header-btn.prominent.active {
+  color: var(--accent);
+}
+.section-chevron {
+  opacity: 0;
+  transition: opacity .12s ease, transform .12s ease;
+}
+.sidebar-section-row:hover .section-chevron,
+.sidebar-section-row:focus-within .section-chevron,
+.section-chevron.closed {
+  opacity: 1;
+}
+.project-count {
+  flex: none;
+  padding-right: 6px;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+  font-variant-numeric: tabular-nums;
+}
+.project-row-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+}
+.group-row:hover .project-row-actions,
+.group-row:focus-within .project-row-actions {
+  opacity: 1;
+}
+.project-row-actions .icon-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+}
+.project-row-actions .icon-btn:hover,
+.project-row-actions .icon-btn.active {
+  background: var(--hover);
+  color: var(--text);
+}
+:root[data-appearance="light"] .group-row:hover {
+  background: rgba(0, 0, 0, 0.06);
 }

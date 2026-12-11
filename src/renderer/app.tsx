@@ -18,7 +18,7 @@ import { visibleThreads } from "../shared/threadOrder";
 import { LanguageContext, useT } from "./locale";
 import { translate, translateError } from "./i18n";
 import { applyTheme } from "./theme";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, SidebarGlyph } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsModal, type SettingsPageId } from "./components/SettingsModal";
@@ -680,7 +680,7 @@ export function App(): React.JSX.Element {
             <div className="collapsed-sidebar-controls">
               <button
                 type="button"
-                className="chrome-circle-btn"
+                className="chrome-circle-btn sidebar-reopen"
                 title={t("Toggle sidebar")}
                 aria-label={t("Toggle sidebar")}
                 onClick={() => {
@@ -688,7 +688,7 @@ export function App(): React.JSX.Element {
                   setSidebarCollapsed(false);
                 }}
               >
-                ☰
+                <SidebarGlyph name="sidebar" />
               </button>
               <button
                 type="button"
@@ -698,7 +698,7 @@ export function App(): React.JSX.Element {
                 aria-expanded={threadListOpen}
                 onClick={() => setThreadListOpen((v) => !v)}
               >
-                ☷
+                <SidebarGlyph name="threads" />
               </button>
             </div>
           )}

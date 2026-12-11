@@ -95,6 +95,15 @@ function relativeTime(updatedAt: number, translate: (k: string, ...vars: string[
   return new Date(updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+export function SidebarGlyph(props: { name: "new-thread" | "focus" | "search" | "sidebar" | "threads" }): React.JSX.Element {
+  const common = { width: 17, height: 17, viewBox: "0 0 17 17", fill: "none", stroke: "currentColor", strokeWidth: 1.35, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+  if (props.name === "new-thread") return <svg {...common}><path d="M4.1 8.9V4.2c0-.7.5-1.2 1.2-1.2h6.4c.7 0 1.2.5 1.2 1.2v6.2" /><path d="M4.1 11.2c0 .7.5 1.2 1.2 1.2h3.1" /><path d="m8.2 12.5 4.2-4.2c.4-.4 1-.4 1.4 0s.4 1 0 1.4l-4.2 4.2-2 .6Z" /></svg>;
+  if (props.name === "focus") return <svg {...common}><circle cx="8.5" cy="8.5" r="5.4" /><circle cx="8.5" cy="8.5" r="1.7" fill="currentColor" stroke="none" /></svg>;
+  if (props.name === "search") return <svg {...common}><circle cx="7.4" cy="7.4" r="4.4" /><path d="m10.8 10.8 3.2 3.2" /></svg>;
+  if (props.name === "sidebar") return <svg {...common}><rect x="2.4" y="3.1" width="12.2" height="10.8" rx="2" /><path d="M7.1 3.6v9.8" /></svg>;
+  return <svg {...common}><circle cx="3.7" cy="4.6" r=".8" fill="currentColor" stroke="none" /><circle cx="3.7" cy="8.5" r=".8" fill="currentColor" stroke="none" /><circle cx="3.7" cy="12.4" r=".8" fill="currentColor" stroke="none" /><path d="M6.5 4.6h7" /><path d="M6.5 8.5h7" /><path d="M6.5 12.4h7" /></svg>;
+}
+
 export function Sidebar(props: {
   snapshot: Snapshot;
   finishFlashes?: Readonly<Record<string, WeatherFlashStatus>> | undefined;
@@ -109,16 +118,15 @@ export function Sidebar(props: {
 }): React.JSX.Element {
   const t = useT();
   const [search, setSearch] = useState("");
-  const [creatingProject, setCreatingProject] = useState(false);
-  const [projectName, setProjectName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
   const [openingFolder, setOpeningFolder] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
-  const [focusOnly, setFocusOnly] = useState(false);
-  const [projectsCollapsed, setProjectsCollapsed] = useState(false);
-  const [tasksCollapsed, setTasksCollapsed] = useState(false);
+  const { snapshot } = props;
+  const focusOnly = snapshot.settings.sidebarActivityView === true;
+  const projectsCollapsed = snapshot.settings.sidebarProjectsCollapsed === true;
+  const tasksCollapsed = snapshot.settings.sidebarTasksCollapsed === true;
   // F01/F02 drag state: a thread row reorders inside its affiliation or
   // drops onto a project header to change affiliation; a project row
   // reorders the project list itself. Disabled while searching.
@@ -138,11 +146,11 @@ export function Sidebar(props: {
   // v2.2.x: the shelf popover + inline shelf rename (v2.2.22).
   const [shelfOpen, setShelfOpen] = useState(false);
   const [shelfRename, setShelfRename] = useState<string | null>(null);
-  const { snapshot } = props;
   const q = search.trim().toLowerCase();
   // P2-34 / P2-71: the thread-row ⋯/context menu (frozen RowActionsButton +
   // contextMenu). Captures anchor + optional trigger element so React
   // re-renders, async layout settling, and constrained viewports never jump.
+  const [projectMenu, setProjectMenu] = useState<{ projectId: string; x: number; y: number } | null>(null);
   const [threadMenu, setThreadMenu] = useState<{
     th: ChatThread;
     anchor: AnchorRect;
@@ -213,6 +221,47 @@ export function Sidebar(props: {
       window.removeEventListener("keydown", key);
     };
   }, [threadMenu, threadMenuRef]);
+  useEffect(() => {
+    if (!projectMenu) return;
+    const close = (): void => setProjectMenu(null);
+    const key = (e: KeyboardEvent): void => { if (e.key === "Escape") setProjectMenu(null); };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", key); };
+  }, [projectMenu]);
+  const openProjectIconPicker = (projectId: string): void => {
+    const r = projectRowRefs.current.get(projectId)?.getBoundingClientRect();
+    setIconPop({ projectId, x: r ? r.left + 10 : 18, y: r ? r.bottom : 80 });
+  };
+  const newWorktreeThread = (projectId: string): void => {
+    void api().invoke("threads:create", { projectId, applyWorkspaceDefault: false })
+      .then((created) => api().invoke("threads:create-worktree", { threadId: (created as { id: string }).id }))
+      .catch(() => {});
+  };
+  type ProjectMenuAction = "new" | "worktree" | "reveal" | "icon" | "shelve" | "remove";
+  const projectMenuItems: readonly ProjectMenuAction[] = ["new", "worktree", "reveal", "icon", "shelve", "remove"];
+  const projectMenuLabel = (a: ProjectMenuAction, shelved: boolean): string => {
+    if (a === "new") return t("New thread");
+    if (a === "worktree") return t("New thread in worktree");
+    if (a === "reveal") return fileManagerReveal;
+    if (a === "icon") return t("Change icon…");
+    if (a === "shelve") return shelved ? t("Unshelve project") : t("Shelve project");
+    return t("Remove project");
+  };
+  const runProjectMenuAction = (a: ProjectMenuAction, projectId: string): void => {
+    const project = snapshot.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    if (a === "new") tryCall("threads:create", { projectId });
+    if (a === "worktree") newWorktreeThread(projectId);
+    if (a === "reveal") tryCall("openin:reveal", { projectId });
+    if (a === "icon") openProjectIconPicker(projectId);
+    if (a === "shelve") tryCall("projects:set-shelved", { id: projectId, shelved: !project.isShelved });
+    if (a === "remove") {
+      const rowEl = projectRowRefs.current.get(projectId);
+      if (rowEl) setPendingProjectDelete({ projectId, anchor: rectToAnchor(rowEl.getBoundingClientRect()) });
+    }
+  };
+
   // F15: frozen "Reveal in Finder" — the platform's file manager name.
   const fileManagerReveal =
     api().platform === "win32" ? t("Reveal in File Explorer") : t("Reveal in Finder");
@@ -359,10 +408,21 @@ export function Sidebar(props: {
     }
   };
 
-  const visibleThreads = useMemo(() => {
-    if (!focusOnly) return snapshot.threads;
+  const visibleThreads = snapshot.threads;
+  const focusThreads = useMemo(() => {
+    if (!focusOnly) return [];
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    return snapshot.threads.filter((th) => th.isArchived || th.hasUnread || threadNeedsAttention(th) || th.turn?.status === "running" || th.updatedAt >= cutoff);
+    return snapshot.threads
+      .filter((th) =>
+        !th.isArchived &&
+        !th.parentThreadId &&
+        !th.isInPanel &&
+        !th.hydraHead &&
+        (th.updatedAt >= cutoff || threadNeedsAttention(th) || th.turn?.status === "running"))
+      .sort((a, b) =>
+        b.updatedAt - a.updatedAt ||
+        b.createdAt - a.createdAt ||
+        a.id.localeCompare(b.id));
   }, [snapshot.threads, focusOnly]);
 
   const groups = useMemo(() => {
@@ -418,16 +478,10 @@ export function Sidebar(props: {
         th.projectId !== null &&
         shelfIds.has(th.projectId),
     );
-    // P2-76 (frozen SidebarView.activityItems, adapted for collapsible project groups):
-    // non-archived, non-shelved threads needing user attention (approval, question,
-    // or adaptive casting) move into a top-level "Needs attention" section in
-    // .thread-list so project threads remain visible even when collapsed.
-    const activeNonShelved = [
-      ...snapshot.projects
-        .filter((p) => !p.isShelved)
-        .flatMap((p) => byProject.get(p.id) ?? []),
-      ...ungrouped,
-    ];
+    // Frozen SidebarView.activityItems: the attention section is part of
+    // the Tasks activity list only. Project threads stay inside their
+    // project rows; their leading status mark carries the same state.
+    const activeNonShelved = ungrouped;
     const attentionMainIds = new Set(
       activeNonShelved.filter((th) => threadNeedsAttention(th)).map((th) => th.id),
     );
@@ -680,13 +734,6 @@ export function Sidebar(props: {
       .finally(() => setOpeningFolder(false));
   };
 
-  const submitProject = () => {
-    const name = projectName.trim();
-    if (name) tryCall("projects:create", { name });
-    setProjectName("");
-    setCreatingProject(false);
-  };
-
   const submitRename = (id: string) => {
     const title = renameText.trim();
     if (title) tryCall("threads:rename", { id, title });
@@ -694,6 +741,9 @@ export function Sidebar(props: {
   };
 
   const threadRow = (th: ChatThread) => {
+    const focusTag = focusOnly && !props.inPopover
+      ? (th.projectId ? (snapshot.projects.find((p) => p.id === th.projectId)?.name ?? t("Task")) : t("Task"))
+      : null;
     const mark = statusMark(th, t);
     const leadingMark = mark ?? (th.hasUnread ? (
       <span
@@ -768,7 +818,7 @@ export function Sidebar(props: {
           </button>
         ) : (
           <>
-            <span className="row-time" aria-hidden="true">{relativeTime(th.updatedAt, t)}</span>
+            <span className={focusTag ? "row-time row-tag" : "row-time"} aria-hidden="true" title={focusTag ? `${focusTag} · ${relativeTime(th.updatedAt, t)}` : undefined}>{focusTag ?? relativeTime(th.updatedAt, t)}</span>
             <span className="row-actions">{THREAD_ROW_HOVER_ACTIONS.map((a) => rowActionButton(a, th))}</span>
           </>
         )}
@@ -778,6 +828,14 @@ export function Sidebar(props: {
 
   return (
     <nav className="sidebar sidebar-tray" aria-label={t("Thread list")}>
+      {!props.inPopover && props.onToggleSidebar && (
+        <div className="sidebar-window-controls">
+          <span className="grow" />
+          <button type="button" className="sidebar-header-btn sidebar-toggle-btn" title={t("Toggle sidebar")} aria-label={t("Toggle sidebar")} onClick={props.onToggleSidebar}>
+            <SidebarGlyph name="sidebar" />
+          </button>
+        </div>
+      )}
       {!props.inPopover && resolveWeatherWindowMode(snapshot.settings) === "porthole" && (
         <SidebarPorthole
           threads={snapshot.threads}
@@ -806,34 +864,27 @@ export function Sidebar(props: {
       ) : (
         <div className="sidebar-head">
           <span className="grow">{t("Thread list")}</span>
-          <button type="button" className="sidebar-header-btn" title={t("New thread")} aria-label={t("New thread")} onClick={() => tryCall("threads:create", { projectId: null })}><span aria-hidden="true">＋</span></button>
-          <button type="button" className={`sidebar-header-btn${focusOnly ? " active" : ""}`} title={focusOnly ? t("Show all threads") : t("Focus on last 24 hours")} aria-label={focusOnly ? t("Show all threads") : t("Focus on last 24 hours")} aria-pressed={focusOnly} aria-valuetext={focusOnly ? t("On") : t("Off")} onClick={() => setFocusOnly((v) => !v)}><span aria-hidden="true">◉</span></button>
-          <button type="button" className="sidebar-header-btn" title={t("Search threads")} aria-label={t("Search threads")} onClick={props.onOpenPalette}><span aria-hidden="true">⌕</span></button>
-          {props.onToggleSidebar && <button type="button" className="sidebar-header-btn sidebar-toggle-btn" title={t("Toggle sidebar")} aria-label={t("Toggle sidebar")} onClick={props.onToggleSidebar}><span aria-hidden="true">☰</span></button>}
-        </div>
-      )}
-      {creatingProject && (
-        <div className="search">
-          <input
-            aria-label={t("Project name")}
-            placeholder={t("Project name")}
-            autoFocus
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") submitProject();
-              if (e.key === "Escape") setCreatingProject(false);
-            }}
-            onBlur={submitProject}
-          />
+          <button type="button" className="sidebar-header-btn" title={t("New thread")} aria-label={t("New thread")} onClick={() => tryCall("threads:create", { projectId: null })}><SidebarGlyph name="new-thread" /></button>
+          <button type="button" className={`sidebar-header-btn prominent${focusOnly ? " active" : ""}`} title={focusOnly ? t("Show all threads") : t("Focus on last 24 hours")} aria-label={focusOnly ? t("Show all threads") : t("Focus on last 24 hours")} aria-pressed={focusOnly} aria-valuetext={focusOnly ? t("On") : t("Off")} onClick={() => tryCall("settings:set", { sidebarActivityView: !focusOnly })}><SidebarGlyph name="focus" /></button>
+          <button type="button" className="sidebar-header-btn" title={t("Search threads")} aria-label={t("Search threads")} onClick={props.onOpenPalette}><SidebarGlyph name="search" /></button>
         </div>
       )}
       <div className="thread-list" role="list" ref={threadListRef} tabIndex={-1}>
+        {focusOnly ? (
+          <>
+            <div className="sidebar-section-row" data-section="current-focus">
+              <div className="sidebar-section-title sidebar-section-static">{t("Current focus")}</div>
+            </div>
+            {focusThreads.length === 0 && <div className="sidebar-empty">{t("Nothing active in the last 24 hours")}</div>}
+            {focusThreads.map(threadRow)}
+          </>
+        ) : (
+          <>
         <div className="sidebar-section-row" data-section="projects">
-          <button type="button" className="sidebar-section-title" aria-expanded={!projectsCollapsed} onClick={() => setProjectsCollapsed((v) => !v)}>
-            <span>{t("Projects")}</span><span className={`section-chevron${projectsCollapsed ? " closed" : ""}`} aria-hidden="true">▾</span>
+          <button type="button" className="sidebar-section-title" aria-expanded={!projectsCollapsed} onClick={() => tryCall("settings:set", { sidebarProjectsCollapsed: !projectsCollapsed })}>
+            <span>{t("Projects")}</span><span className={`section-chevron${projectsCollapsed ? " closed" : ""}`} aria-hidden="true">{projectsCollapsed ? "▸" : "▾"}</span>
           </button>
-          <button type="button" className="sidebar-section-add" title={t("Add project")} aria-label={t("Add project")} onClick={() => setCreatingProject(true)}>＋</button>
+          <button type="button" className="sidebar-section-add" title={t("Add project")} aria-label={t("Add project")} aria-busy={openingFolder || undefined} disabled={openingFolder || snapshot.readOnly === true} onClick={openFolder}>＋</button>
         </div>
         {!projectsCollapsed && groups.projects.length === 0 && groups.shelf.length === 0 && <div className="sidebar-empty">{t("No projects yet")}</div>}
         {groups.attention.length > 0 && (
@@ -879,6 +930,10 @@ export function Sidebar(props: {
               }}
               onDragLeave={() => setProjectHint((h) => (h?.id === project.id ? null : h))}
               onDrop={(e) => dropOnProject(e, project.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setProjectMenu({ projectId: project.id, x: e.clientX, y: e.clientY });
+              }}
             >
               <button
                 className="proj-icon"
@@ -887,10 +942,7 @@ export function Sidebar(props: {
                 disabled={snapshot.readOnly === true}
                 onClick={(e) => {
                   e.stopPropagation();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setIconPop((p) =>
-                    p?.projectId === project.id ? null : { projectId: project.id, x: r.left, y: r.bottom },
-                  );
+                  openProjectIconPicker(project.id);
                 }}
               >
                 {project.icon ?? (
@@ -900,7 +952,8 @@ export function Sidebar(props: {
                 )}
               </button>
               <button
-                className={`group-name${project.expanded ? "" : " closed"}`}
+                className="group-name"
+                title={project.name}
                 onClick={() =>
                   tryCall("projects:toggle", {
                     id: project.id,
@@ -908,77 +961,42 @@ export function Sidebar(props: {
                   })
                 }
               >
-                <span className="chevron">▾</span>
                 <span className="title">{project.name}</span>
               </button>
-              {project.directory && (
+              {!project.expanded && threads.length > 0 && <span className="project-count">{threads.length}</span>}
+              <span className="project-row-actions">
                 <button
-                  className="icon-btn"
-                  title={`${fileManagerReveal} — ${project.directory}`}
-                  aria-label={`${fileManagerReveal}: ${project.name}`}
+                  ref={(el) => {
+                    if (el) projectDeleteBtnRefs.current.set(project.id, el);
+                    else projectDeleteBtnRefs.current.delete(project.id);
+                  }}
+                  type="button"
+                  className={`icon-btn project-menu-btn${projectMenu?.projectId === project.id ? " active" : ""}`}
+                  title={t("Project actions")}
+                  aria-label={`${t("Project actions")}: ${project.name}`}
+                  aria-haspopup="menu"
+                  aria-expanded={projectMenu?.projectId === project.id}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    tryCall("openin:reveal", { projectId: project.id });
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setProjectMenu((m) => m?.projectId === project.id ? null : { projectId: project.id, x: r.left - 150, y: r.bottom + 4 });
                   }}
                 >
-                  ⌂
+                  ⋯
                 </button>
-              )}
-              <button
-                className="icon-btn"
-                title={t("Shelve project")}
-                aria-label={`${t("Shelve project")}: ${project.name}`}
-                disabled={snapshot.readOnly === true}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  tryCall("projects:set-shelved", { id: project.id, shelved: true });
-                }}
-              >
-                ⇩
-              </button>
-              <button
-                className="icon-btn group-add"
-                title={t("New thread in %@", project.name)}
-                aria-label={t("New thread in %@", project.name)}
-                onClick={() => tryCall("threads:create", { projectId: project.id })}
-              >
-                ＋
-              </button>
-              <button
-                ref={(el) => {
-                  if (el) projectDeleteBtnRefs.current.set(project.id, el);
-                  else projectDeleteBtnRefs.current.delete(project.id);
-                }}
-                type="button"
-                className={`icon-btn${pendingProjectDelete?.projectId === project.id ? " active" : ""}`}
-                title={t("Delete project")}
-                aria-label={`${t("Delete project")}: ${project.name}`}
-                aria-haspopup="dialog"
-                aria-expanded={pendingProjectDelete?.projectId === project.id}
-                aria-controls={
-                  pendingProjectDelete?.projectId === project.id
-                    ? "project-delete-popover"
-                    : undefined
-                }
-                disabled={snapshot.readOnly === true}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (pendingProjectDelete?.projectId === project.id) {
-                    setPendingProjectDelete(null);
-                    return;
-                  }
-                  const rowEl =
-                    projectRowRefs.current.get(project.id) ??
-                    e.currentTarget.closest(".group-row") ??
-                    e.currentTarget;
-                  setPendingProjectDelete({
-                    projectId: project.id,
-                    anchor: rectToAnchor(rowEl.getBoundingClientRect()),
-                  });
-                }}
-              >
-                ×
-              </button>
+                <button
+                  className="icon-btn group-add"
+                  title={t("New thread in %@", project.name)}
+                  aria-label={t("New thread in %@", project.name)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    tryCall("threads:create", { projectId: project.id });
+                  }}
+                >
+                  ＋
+                </button>
+              </span>
             </div>
             {/* While searching, matching child rows show regardless of the
                 saved collapsed state; the stored expanded flag is never
@@ -1080,8 +1098,8 @@ export function Sidebar(props: {
           </div>
         )}
         <div className="sidebar-section-row" data-section="tasks">
-          <button type="button" className="sidebar-section-title" aria-expanded={!tasksCollapsed} onClick={() => setTasksCollapsed((v) => !v)}>
-            <span>{t("Tasks")}</span><span className={`section-chevron${tasksCollapsed ? " closed" : ""}`} aria-hidden="true">▾</span>
+          <button type="button" className="sidebar-section-title" aria-expanded={!tasksCollapsed} onClick={() => tryCall("settings:set", { sidebarTasksCollapsed: !tasksCollapsed })}>
+            <span>{t("Tasks")}</span><span className={`section-chevron${tasksCollapsed ? " closed" : ""}`} aria-hidden="true">{tasksCollapsed ? "▸" : "▾"}</span>
           </button>
           <button type="button" className="sidebar-section-add" title={t("New task")} aria-label={t("New task")} onClick={() => tryCall("threads:create", { projectId: null })}>＋</button>
         </div>
@@ -1104,6 +1122,8 @@ export function Sidebar(props: {
         >
           {groups.ungrouped.map(threadRow)}
         </div>
+        )}
+          </>
         )}
       </div>
       {groups.archived.length > 0 && !props.inPopover && (
@@ -1207,6 +1227,36 @@ export function Sidebar(props: {
         </div>,
         document.body,
       )}
+      {projectMenu &&
+        (() => {
+          const project = snapshot.projects.find((p) => p.id === projectMenu.projectId);
+          if (!project) return null;
+          return createPortal(
+            <div
+              className="row-menu project-menu"
+              role="menu"
+              style={{ position: "fixed", left: projectMenu.x, top: projectMenu.y, zIndex: 1000 }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              {projectMenuItems.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  role="menuitem"
+                  className={a === "remove" ? "danger" : ""}
+                  onClick={() => {
+                    const id = project.id;
+                    setProjectMenu(null);
+                    runProjectMenuAction(a, id);
+                  }}
+                >
+                  {projectMenuLabel(a, project.isShelved === true)}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          );
+        })()}
       {pendingProject &&
         pendingProjectDelete &&
         (() => {

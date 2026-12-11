@@ -49,9 +49,7 @@ export async function runMarkdownChecks({
   let page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("MD Proj");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "MD Proj");
   await page.locator('button[title="New thread in MD Proj"]').click();
   await page.waitForSelector(".chat-head h1");
   const tid = (await snap(page)).selectedThreadId;
@@ -347,9 +345,7 @@ export async function runMarkdownChecks({
   page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("MD Long");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "MD Long");
   await page.locator('button[title="New thread in MD Long"]').click();
   await page.waitForSelector(".chat-head h1");
   const tid2 = (await snap(page)).selectedThreadId;
