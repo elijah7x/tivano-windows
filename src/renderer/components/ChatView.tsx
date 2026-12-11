@@ -85,6 +85,7 @@ import {
 import {
   groupMessages,
   partitionGroup,
+  finishedAgentRows,
   finishedOpenRows,
   turnCompletion,
   formatDuration,
@@ -2408,12 +2409,13 @@ export function ChatView(props: {
             const { steps, stepIds, stateLabel } = meta;
             // v3.2.2 TurnFinishedBlock: the user prompt(s) lead the turn;
             // the quiet worked line follows them, then a hairline, the opened
-            // steps card, and finally the plain reply. The disclosure carries
-            // no step count or activity bar — the steps themselves are the
-            // only thing it opens.
+            // steps card, then the plain reply, with agent rows kept below it.
+            // The disclosure carries no step count or activity bar — the steps
+            // themselves are the only thing it opens.
             const expanded = expandedTurns[g.turnId] === true;
             const userRows = g.messages.filter((m) => m.role === "user");
             const openRows = finishedOpenRows(g, stepIds, checkpointTurnIds);
+            const agentRows = finishedAgentRows(g);
             const stepsShown = expanded && steps.length > 0;
             return (
               <div key={`turn-${g.turnId}`} className="turn-finished-block" data-turn-id={g.turnId}>
@@ -2433,12 +2435,15 @@ export function ChatView(props: {
                     <span className={`turn-steps-chevron${expanded ? " open" : ""}`} aria-hidden="true">›</span>
                   </button>
                 </div>
-                {(openRows.length > 0 || stepsShown) && <div className="turn-hairline" aria-hidden="true" />}
+                {(openRows.length > 0 || agentRows.length > 0 || stepsShown) && <div className="turn-hairline" aria-hidden="true" />}
                 {stepsShown && (
                   <div className="turn-steps-body">{steps.map(renderMessage)}</div>
                 )}
                 {openRows.length > 0 && (
                   <div className="turn-open-rows">{openRows.map(renderMessage)}</div>
+                )}
+                {agentRows.length > 0 && (
+                  <div className="turn-agent-rows">{agentRows.map(renderMessage)}</div>
                 )}
               </div>
             );

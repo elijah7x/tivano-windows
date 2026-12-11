@@ -4380,6 +4380,19 @@ select.runtime-mode:disabled {
 .turn-open-rows > .msg.assistant + .msg.assistant {
   margin-top: calc(var(--fs-content-size) * 1.3);
 }
+.turn-open-rows + .turn-agent-rows {
+  margin-top: 24px;
+}
+.turn-agent-rows {
+  display: flex;
+  flex-direction: column;
+}
+.turn-agent-rows > .msg + .msg,
+.turn-agent-rows > .msg + .notice-row,
+.turn-agent-rows > .notice-row + .msg,
+.turn-agent-rows > .notice-row + .notice-row {
+  margin-top: 24px;
+}
 
 /* F03: frozen WorkingIndicator — the live working element at the
    timeline's tail. showsWorkingCard=on is the card with the turn's

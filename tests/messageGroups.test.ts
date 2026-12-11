@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   groupMessages,
   partitionGroup,
+  finishedAgentRows,
   finishedOpenRows,
   turnCompletion,
   formatDuration,
@@ -105,6 +106,29 @@ describe("F03 messageGroups", () => {
     expect(steps.map((m) => m.id)).toEqual([tool.id]);
     expect(open.map((m) => m.id)).toEqual([u.id, plan.id, reply.id]);
     expect(open.at(-1)!.content).toBe("the finished answer");
+  });
+
+  it("agent tool rows stay outside the finished-turn steps", () => {
+    const u = msg({ role: "user", turnId: "t1" });
+    const tool = msg({
+      role: "system",
+      turnId: "t1",
+      kind: "tool",
+      tool: { kind: "command", state: "completed" },
+    });
+    const agent = msg({
+      role: "system",
+      turnId: "t1",
+      kind: "tool",
+      tool: { kind: "agent", state: "completed", title: "Helper" },
+    });
+    const reply = msg({ turnId: "t1", content: "the finished answer" });
+    const g = { kind: "turn", turnId: "t1", messages: [u, tool, agent, reply] } as TurnGroup;
+    const { steps, open } = partitionGroup(g);
+    expect(steps.map((m) => m.id)).toEqual([tool.id]);
+    expect(open.map((m) => m.id)).toEqual([u.id, agent.id, reply.id]);
+    expect(finishedOpenRows(g, new Set(steps.map((m) => m.id)), new Set()).map((m) => m.id)).toEqual([reply.id]);
+    expect(finishedAgentRows(g).map((m) => m.id)).toEqual([agent.id]);
   });
 
   it("finishedOpenRows keeps a textless completed assistant row that hosts a checkpoint", () => {
