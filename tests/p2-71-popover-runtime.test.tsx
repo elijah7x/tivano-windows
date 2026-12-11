@@ -558,9 +558,9 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       expect(before.height).toBe(210);
 
       const focusTarget = descendants(mounted.container).find(
-        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+        (el) => (el.getAttribute("class") ?? "").includes("sidebar-section-add"),
       );
-      if (!focusTarget) throw new Error("search input missing");
+      if (!focusTarget) throw new Error("section add button missing");
       (mounted.button as HTMLButtonElement).blur();
       (focusTarget as HTMLInputElement).focus();
       setZeroRect(mounted.button);

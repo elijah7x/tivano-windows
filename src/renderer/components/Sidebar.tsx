@@ -1,6 +1,9 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Sidebar: project groups, thread rows with status marks, search, Settings.
+// Sidebar: project groups and thread rows in the macOS v3.2.2 floating tray.
+// Ported from Tivano for macOS v3.2.2: Tivano/App/Views/Sidebar/SidebarView.swift,
+// SidebarPorthole.swift, ShelfPopover.swift, and SidebarTrayModifier in
+// Tivano/UI/Chrome/Chrome.swift.
 // Electron has no window.prompt/confirm, so rename/create use inline fields,
 // thread delete uses a two-tap armed confirmation on the row itself, and
 // project removal opens an anchored confirmation popover beside the project row.
@@ -34,13 +37,7 @@ import {
  *  keeps the immediate affordances but never a bare archive button — archive
  *  and delete live in the row menu so a stray click cannot archive. */
 export type ThreadRowHoverAction = "reveal" | "pin" | "rename" | "menu" | "delete";
-export const THREAD_ROW_HOVER_ACTIONS: readonly ThreadRowHoverAction[] = [
-  "reveal",
-  "pin",
-  "rename",
-  "menu",
-  "delete",
-];
+export const THREAD_ROW_HOVER_ACTIONS: readonly ThreadRowHoverAction[] = ["menu"];
 
 export type ThreadRowMenuAction = "rename" | "pin" | "forward" | "reveal" | "archive" | "delete";
 
@@ -74,7 +71,7 @@ function statusDot(t: ChatThread): string {
 function statusMark(
   t: ChatThread,
   translate: (k: string, ...vars: string[]) => string,
-): React.JSX.Element {
+): React.JSX.Element | null {
   const s = statusDot(t);
   if (s === "running") return <MiniSpinner />;
   if (s === "waiting-approval") {
@@ -85,7 +82,17 @@ function statusMark(
     const label = translate("Awaiting your answer");
     return <span className="dot question" title={label} aria-label={label} />;
   }
+  if (s === "idle") return null;
   return <span className={`dot ${s}`} aria-hidden="true" />;
+}
+
+function relativeTime(updatedAt: number, translate: (k: string, ...vars: string[]) => string): string {
+  const seconds = Math.max(0, Math.floor((Date.now() - updatedAt) / 1000));
+  if (seconds < 60) return translate("now");
+  if (seconds < 3600) return translate("%lldm", String(Math.floor(seconds / 60)));
+  if (seconds < 86400) return translate("%lldh", String(Math.floor(seconds / 3600)));
+  if (seconds < 604800) return translate("%lldd", String(Math.floor(seconds / 86400)));
+  return new Date(updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 export function Sidebar(props: {
@@ -94,8 +101,11 @@ export function Sidebar(props: {
   settingsOpen?: boolean | undefined;
   /** The sidebar's edge is being dragged. */
   isDragging?: boolean | undefined;
+  inPopover?: boolean | undefined;
   onOpenSettings: () => void;
   onOpenPalette: () => void;
+  onToggleSidebar?: (() => void) | undefined;
+  onDismiss?: (() => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
   const [search, setSearch] = useState("");
@@ -106,6 +116,9 @@ export function Sidebar(props: {
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
   const [openingFolder, setOpeningFolder] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [focusOnly, setFocusOnly] = useState(false);
+  const [projectsCollapsed, setProjectsCollapsed] = useState(false);
+  const [tasksCollapsed, setTasksCollapsed] = useState(false);
   // F01/F02 drag state: a thread row reorders inside its affiliation or
   // drops onto a project header to change affiliation; a project row
   // reorders the project list itself. Disabled while searching.
@@ -346,12 +359,18 @@ export function Sidebar(props: {
     }
   };
 
+  const visibleThreads = useMemo(() => {
+    if (!focusOnly) return snapshot.threads;
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    return snapshot.threads.filter((th) => th.isArchived || th.hasUnread || threadNeedsAttention(th) || th.turn?.status === "running" || th.updatedAt >= cutoff);
+  }, [snapshot.threads, focusOnly]);
+
   const groups = useMemo(() => {
     const byProject = new Map<string, ChatThread[]>();
     for (const p of snapshot.projects) byProject.set(p.id, []);
     const ungrouped: ChatThread[] = [];
     const archived: ChatThread[] = [];
-    for (const th of snapshot.threads) {
+    for (const th of visibleThreads) {
       // Archived threads never appear in the main groups or search hits;
       // they only live in the Archived section at the bottom.
       if (th.isArchived) {
@@ -464,7 +483,7 @@ export function Sidebar(props: {
       ),
       archived,
     };
-  }, [snapshot.projects, snapshot.threads, q]);
+  }, [snapshot.projects, snapshot.threads, visibleThreads, q]);
 
   const pendingProjectId = pendingProjectDelete?.projectId ?? null;
   const pendingProject = useMemo(
@@ -565,7 +584,10 @@ export function Sidebar(props: {
     });
   }, [pendingProjectId, pendingProject, groups.projects, q, readProjectAnchor]);
 
-  const select = (id: string) => tryCall("threads:select", { id });
+  const select = (id: string) => {
+    tryCall("threads:select", { id });
+    if (props.inPopover) props.onDismiss?.();
+  };
 
   const clearDrag = () => {
     setDrag(null);
@@ -671,109 +693,92 @@ export function Sidebar(props: {
     setRenamingId(null);
   };
 
-  const threadRow = (th: ChatThread) => (
-    <div
-      key={th.id}
-      data-thread-id={th.id}
-      className={`row${th.parentThreadId ? " helper-row" : ""}${snapshot.selectedThreadId === th.id ? " selected" : ""}${th.isPinned ? " pinned" : ""}${
-        drag?.kind === "thread" && drag.id === th.id ? " dragging" : ""
-      }${dropHint?.id === th.id ? (dropHint.after ? " drop-after" : " drop-before") : ""}`}
-      role="button"
-      tabIndex={0}
-      onClick={() => select(th.id)}
-      onKeyDown={(e) => e.key === "Enter" && select(th.id)}
-      title={th.title}
-      draggable={q === ""}
-      onDragStart={(e) => {
-        e.dataTransfer.setData("text/plain", th.id);
-        e.dataTransfer.effectAllowed = "move";
-        setDrag({ kind: "thread", id: th.id });
-      }}
-      onDragEnd={clearDrag}
-      onDragOver={(e) => {
-        if (!drag) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const rect = e.currentTarget.getBoundingClientRect();
-        setDropHint({ id: th.id, after: e.clientY > rect.top + rect.height / 2 });
-        setProjectHint(null);
-      }}
-      onDrop={(e) => dropOnThread(e, th)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setThreadMenu({
-          th,
-          anchor: pointToAnchor(e.clientX, e.clientY),
-          alignEnd: false,
-          triggerEl: null,
-          rowEl: null,
-          rowTopAtOpen: 0,
-        });
-      }}
-    >
-      {statusMark(th, t)}
-      {th.hasUnread && (
-        <span
-          className={`unread-mark ${th.unreadStatus ?? "done"}`}
-          title={
-            th.unreadStatus === "error"
-              ? t("Finished with an error")
-              : th.unreadStatus === "interrupted"
-                ? t("Interrupted")
-                : t("Finished")
-          }
-          aria-label={
-            th.unreadStatus === "error"
-              ? t("Unread: finished with an error")
-              : th.unreadStatus === "interrupted"
-                ? t("Unread: interrupted")
-                : t("Unread: finished")
-          }
-        />
-      )}
-      {th.isPinned && <span className="pin-mark" aria-hidden="true">📌</span>}
-      {renamingId === th.id ? (
-        <input
-          className="inline-edit"
-          aria-label={t("Rename thread")}
-          autoFocus
-          value={renameText}
-          onChange={(e) => setRenameText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") submitRename(th.id);
-            if (e.key === "Escape") setRenamingId(null);
-          }}
-          onBlur={() => setRenamingId(null)}
-          onClick={(e) => e.stopPropagation()}
-        />
-      ) : (
-        <span className="title">{th.title}</span>
-      )}
-      {armedDeleteId === th.id ? (
-        <button
-          className="icon-btn danger-arm"
-          onClick={(e) => {
-            e.stopPropagation();
-            setArmedDeleteId(null);
-            tryCall("threads:delete", { id: th.id });
-          }}
-          onBlur={() => setArmedDeleteId(null)}
-          autoFocus
-        >
-          {t("Delete")}?
-        </button>
-      ) : (
-        <span className="row-actions">
-          {THREAD_ROW_HOVER_ACTIONS.map((a) => rowActionButton(a, th))}
-        </span>
-      )}
-    </div>
-  );
+  const threadRow = (th: ChatThread) => {
+    const mark = statusMark(th, t);
+    const leadingMark = mark ?? (th.hasUnread ? (
+      <span
+        className={`unread-mark ${th.unreadStatus ?? "done"}`}
+        title={th.unreadStatus === "error" ? t("Finished with an error") : th.unreadStatus === "interrupted" ? t("Interrupted") : t("Finished")}
+        aria-label={th.unreadStatus === "error" ? t("Unread: finished with an error") : th.unreadStatus === "interrupted" ? t("Unread: interrupted") : t("Unread: finished")}
+      />
+    ) : null);
+    return (
+      <div
+        key={th.id}
+        data-thread-id={th.id}
+        className={`row thread-row${th.parentThreadId ? " helper-row" : ""}${snapshot.selectedThreadId === th.id ? " selected" : ""}${th.isPinned ? " pinned" : ""}${drag?.kind === "thread" && drag.id === th.id ? " dragging" : ""}${dropHint?.id === th.id ? (dropHint.after ? " drop-after" : " drop-before") : ""}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => select(th.id)}
+        onKeyDown={(e) => e.key === "Enter" && select(th.id)}
+        title={th.title}
+        draggable={q === ""}
+        onDragStart={(e) => {
+          e.dataTransfer.setData("text/plain", th.id);
+          e.dataTransfer.effectAllowed = "move";
+          setDrag({ kind: "thread", id: th.id });
+        }}
+        onDragEnd={clearDrag}
+        onDragOver={(e) => {
+          if (!drag) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          setDropHint({ id: th.id, after: e.clientY > rect.top + rect.height / 2 });
+          setProjectHint(null);
+        }}
+        onDrop={(e) => dropOnThread(e, th)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setThreadMenu({ th, anchor: pointToAnchor(e.clientX, e.clientY), alignEnd: false, triggerEl: null, rowEl: null, rowTopAtOpen: 0 });
+        }}
+      >
+        <span className="row-leading" aria-hidden={leadingMark ? undefined : true}>{leadingMark}</span>
+        {renamingId === th.id ? (
+          <input
+            className="inline-edit"
+            aria-label={t("Rename thread")}
+            autoFocus
+            value={renameText}
+            onChange={(e) => setRenameText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submitRename(th.id);
+              if (e.key === "Escape") setRenamingId(null);
+            }}
+            onBlur={() => setRenamingId(null)}
+            onClick={(e) => e.stopPropagation()}
+          />
+        ) : (
+          <span className="title">{th.title}</span>
+        )}
+        {th.isPinned && <span className="pin-mark" aria-hidden="true">📌</span>}
+        {armedDeleteId === th.id ? (
+          <button
+            className="icon-btn danger-arm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setArmedDeleteId(null);
+              tryCall("threads:delete", { id: th.id });
+            }}
+            onBlur={() => setArmedDeleteId(null)}
+            autoFocus
+          >
+            {t("Delete")}?
+          </button>
+        ) : (
+          <>
+            <span className="row-time" aria-hidden="true">{relativeTime(th.updatedAt, t)}</span>
+            <span className="row-actions">{THREAD_ROW_HOVER_ACTIONS.map((a) => rowActionButton(a, th))}</span>
+          </>
+        )}
+      </div>
+    );
+  };
 
   return (
     <nav className="sidebar sidebar-tray" aria-label={t("Thread list")}>
-      {resolveWeatherWindowMode(snapshot.settings) === "porthole" && (
+      {!props.inPopover && resolveWeatherWindowMode(snapshot.settings) === "porthole" && (
         <SidebarPorthole
           threads={snapshot.threads}
           projects={snapshot.projects}
@@ -782,81 +787,31 @@ export function Sidebar(props: {
           isDragging={props.isDragging}
         />
       )}
-      <div className="sidebar-head">
-        <span className="grow">
-          {t("Thread list")}
-          {snapshot.threads.some((th) => th.hasUnread && !th.isArchived) && (
-            <span
-              className="unread-count"
-              aria-label={t("Unread results")}
-              title={t("Unread results")}
-            >
-              {snapshot.threads.filter((th) => th.hasUnread && !th.isArchived).length}
-            </span>
-          )}
-        </span>
-        <button
-          className="icon-btn"
-          title={t("Command palette")}
-          aria-label={t("Command palette")}
-          onClick={props.onOpenPalette}
-        >
-          ⌘
-        </button>
-        <button
-          className="icon-btn"
-          title={t("New thread")}
-          aria-label={t("New thread")}
-          onClick={() => tryCall("threads:create", { projectId: null })}
-        >
-          ＋
-        </button>
-        <button
-          className="icon-btn folder-new"
-          title={t("New project")}
-          aria-label={t("New project")}
-          onClick={() => setCreatingProject(true)}
-        >
-          <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true" focusable="false">
-            <path
-              d="M1 3.4a1 1 0 0 1 1-1h3.1L6.3 4H11a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V3.4Z"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.1"
-            />
-            <path
-              d="M6.5 5.8v3.4M4.8 7.5h3.4"
-              stroke="currentColor"
-              strokeWidth="1.1"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
-        <button
-          className="icon-btn folder-open"
-          title={openingFolder ? t("Opening…") : t("Open folder")}
-          aria-label={t("Open folder")}
-          aria-busy={openingFolder || undefined}
-          disabled={openingFolder || snapshot.readOnly === true}
-          onClick={openFolder}
-        >
-          <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true" focusable="false">
-            <path
-              d="M1 3.4a1 1 0 0 1 1-1h3.1L6.3 4H11a1 1 0 0 1 1 1v1.2H4.1a1.6 1.6 0 0 0-1.5 1.1L1 11V3.4Z"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.1"
-            />
-            <path
-              d="M2.8 10.5a.6.6 0 0 0 .55.38h7.1a1.4 1.4 0 0 0 1.32-.95l.75-2.28a.6.6 0 0 0-.57-.77H4.55a1 1 0 0 0-.95.68L2.8 10.5Z"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.1"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-      </div>
+      {props.inPopover ? (
+        <div className="search popover-search">
+          <input
+            type="search"
+            placeholder={t("Search threads")}
+            aria-label={t("Search threads")}
+            autoFocus
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              const first = groups.ungrouped[0] ?? groups.projects.flatMap((g) => g.threads)[0];
+              if (first) select(first.id);
+            }}
+          />
+        </div>
+      ) : (
+        <div className="sidebar-head">
+          <span className="grow">{t("Thread list")}</span>
+          <button type="button" className="sidebar-header-btn" title={t("New thread")} aria-label={t("New thread")} onClick={() => tryCall("threads:create", { projectId: null })}><span aria-hidden="true">＋</span></button>
+          <button type="button" className={`sidebar-header-btn${focusOnly ? " active" : ""}`} title={focusOnly ? t("Show all threads") : t("Focus on last 24 hours")} aria-label={focusOnly ? t("Show all threads") : t("Focus on last 24 hours")} aria-pressed={focusOnly} aria-valuetext={focusOnly ? t("On") : t("Off")} onClick={() => setFocusOnly((v) => !v)}><span aria-hidden="true">◉</span></button>
+          <button type="button" className="sidebar-header-btn" title={t("Search threads")} aria-label={t("Search threads")} onClick={props.onOpenPalette}><span aria-hidden="true">⌕</span></button>
+          {props.onToggleSidebar && <button type="button" className="sidebar-header-btn sidebar-toggle-btn" title={t("Toggle sidebar")} aria-label={t("Toggle sidebar")} onClick={props.onToggleSidebar}><span aria-hidden="true">☰</span></button>}
+        </div>
+      )}
       {creatingProject && (
         <div className="search">
           <input
@@ -873,28 +828,21 @@ export function Sidebar(props: {
           />
         </div>
       )}
-      <div className="search">
-        <input
-          type="search"
-          placeholder={t("Search threads")}
-          aria-label={t("Search threads")}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </div>
       <div className="thread-list" role="list" ref={threadListRef} tabIndex={-1}>
-        {snapshot.projects.length === 0 && snapshot.threads.length === 0 && (
-          <div className="center-state">
-            <span>{t("No projects yet")}</span>
-          </div>
-        )}
+        <div className="sidebar-section-row" data-section="projects">
+          <button type="button" className="sidebar-section-title" aria-expanded={!projectsCollapsed} onClick={() => setProjectsCollapsed((v) => !v)}>
+            <span>{t("Projects")}</span><span className={`section-chevron${projectsCollapsed ? " closed" : ""}`} aria-hidden="true">▾</span>
+          </button>
+          <button type="button" className="sidebar-section-add" title={t("Add project")} aria-label={t("Add project")} onClick={() => setCreatingProject(true)}>＋</button>
+        </div>
+        {!projectsCollapsed && groups.projects.length === 0 && groups.shelf.length === 0 && <div className="sidebar-empty">{t("No projects yet")}</div>}
         {groups.attention.length > 0 && (
           <div className="attention-group" role="group" aria-label={t("Needs attention")}>
             <div className="sidebar-section-header">{t("Needs attention")}</div>
             {groups.attention.map(threadRow)}
           </div>
         )}
-        {groups.projects.map(({ project, threads }) => (
+        {!projectsCollapsed && groups.projects.map(({ project, threads }) => (
           <div key={project.id}>
             <div
               ref={(el) => {
@@ -945,7 +893,11 @@ export function Sidebar(props: {
                   );
                 }}
               >
-                {project.icon ?? "📁"}
+                {project.icon ?? (
+                  <svg className="project-folder-glyph" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M1.8 3.6c0-.8.6-1.3 1.4-1.3h3l1.4 1.7h5c.8 0 1.4.6 1.4 1.3v6.2c0 .8-.6 1.3-1.4 1.3H3.2c-.8 0-1.4-.5-1.4-1.3Z" fill="currentColor"/>
+                  </svg>
+                )}
               </button>
               <button
                 className={`group-name${project.expanded ? "" : " closed"}`}
@@ -1028,14 +980,6 @@ export function Sidebar(props: {
                 ×
               </button>
             </div>
-            {project.directory && (
-              <div className="dir-hint" title={project.directory}>
-                <span className="dir-path">{project.directory}</span>
-                {project.directoryStatus === "unavailable" && (
-                  <span className="dir-badge">{t("Folder unavailable")}</span>
-                )}
-              </div>
-            )}
             {/* While searching, matching child rows show regardless of the
                 saved collapsed state; the stored expanded flag is never
                 mutated by the filter. */}
@@ -1104,7 +1048,11 @@ export function Sidebar(props: {
                   <div key={project.id} className="shelf-proj">
                     <div className="shelf-proj-head">
                       <span className="shelf-proj-icon" aria-hidden="true">
-                        {project.icon ?? "📁"}
+                        {project.icon ?? (
+                  <svg className="project-folder-glyph" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M1.8 3.6c0-.8.6-1.3 1.4-1.3h3l1.4 1.7h5c.8 0 1.4.6 1.4 1.3v6.2c0 .8-.6 1.3-1.4 1.3H3.2c-.8 0-1.4-.5-1.4-1.3Z" fill="currentColor"/>
+                  </svg>
+                )}
                       </span>
                       <span className="shelf-proj-name" title={project.name}>
                         {project.name}
@@ -1131,6 +1079,14 @@ export function Sidebar(props: {
             )}
           </div>
         )}
+        <div className="sidebar-section-row" data-section="tasks">
+          <button type="button" className="sidebar-section-title" aria-expanded={!tasksCollapsed} onClick={() => setTasksCollapsed((v) => !v)}>
+            <span>{t("Tasks")}</span><span className={`section-chevron${tasksCollapsed ? " closed" : ""}`} aria-hidden="true">▾</span>
+          </button>
+          <button type="button" className="sidebar-section-add" title={t("New task")} aria-label={t("New task")} onClick={() => tryCall("threads:create", { projectId: null })}>＋</button>
+        </div>
+        {!tasksCollapsed && groups.ungrouped.length === 0 && <div className="sidebar-empty">{t("No tasks yet")}</div>}
+        {!tasksCollapsed && (
         <div
           className={`ungrouped-zone${projectHint?.id === "__ungrouped__" ? " drop-into" : ""}`}
           onDragOver={(e) => {
@@ -1148,8 +1104,9 @@ export function Sidebar(props: {
         >
           {groups.ungrouped.map(threadRow)}
         </div>
+        )}
       </div>
-      {groups.archived.length > 0 && (
+      {groups.archived.length > 0 && !props.inPopover && (
         <div className="archived-block">
           <button
             className="archived-toggle"
@@ -1202,11 +1159,6 @@ export function Sidebar(props: {
             ))}
         </div>
       )}
-      <div className="sidebar-foot">
-        <button className="row" onClick={props.onOpenSettings}>
-          <span className="title">{t("Settings")}</span>
-        </button>
-      </div>
       {iconPop &&
         (() => {
           const project = snapshot.projects.find((p) => p.id === iconPop.projectId);

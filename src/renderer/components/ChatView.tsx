@@ -1557,19 +1557,6 @@ export function ChatView(props: {
     };
     return (
       <main ref={chatRef} className={chatClassName}>
-        {props.sidebarCollapsed && props.onToggleSidebar && (
-          <header className="chat-head chat-head-empty">
-            <button
-              type="button"
-              className="head-action sidebar-reopen"
-              title={t("Toggle sidebar")}
-              aria-label={t("Toggle sidebar")}
-              onClick={props.onToggleSidebar}
-            >
-              ☰
-            </button>
-          </header>
-        )}
         {isFirstLaunch ? (
           <WelcomeView
             info={welcomeInfo}
@@ -1630,17 +1617,6 @@ export function ChatView(props: {
   return (
     <main ref={chatRef} className={chatClassName}>
       <header className="chat-head">
-        {props.sidebarCollapsed && props.onToggleSidebar && (
-          <button
-            type="button"
-            className="head-action sidebar-reopen"
-            title={t("Toggle sidebar")}
-            aria-label={t("Toggle sidebar")}
-            onClick={props.onToggleSidebar}
-          >
-            ☰
-          </button>
-        )}
         <h1>{thread.title}</h1>
         <span className="badge mock chat-status-badge" title={badgeTitle}>
           {badgeText}
@@ -1724,6 +1700,17 @@ export function ChatView(props: {
             </div>
           )}
           <ThreadChangesTab threadId={thread.id} toggleSeq={props.changesToggleSeq} />
+          {props.onOpenSettings && (
+            <button
+              type="button"
+              className="chrome-circle-btn chat-settings-btn"
+              title={t("Settings")}
+              aria-label={t("Settings")}
+              onClick={() => props.onOpenSettings!()}
+            >
+              ⚙
+            </button>
+          )}
           <div className="openin more-controls" ref={moreRef}>
             <button
               ref={moreBtnRef}

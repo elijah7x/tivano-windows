@@ -19,8 +19,8 @@ describe("P2-34 thread row action surfaces", () => {
     expect(THREAD_ROW_HOVER_ACTIONS).not.toContain("archive");
   });
 
-  it("the hover strip keeps the immediate affordances plus the menu", () => {
-    expect(THREAD_ROW_HOVER_ACTIONS).toEqual(["reveal", "pin", "rename", "menu", "delete"]);
+  it("the hover strip keeps only the row menu, as in v3.2.2", () => {
+    expect(THREAD_ROW_HOVER_ACTIONS).toEqual(["menu"]);
   });
 
   it("the row menu carries archive in frozen order", () => {
@@ -89,7 +89,7 @@ describe("P2-34 thread row action surfaces", () => {
         createElement(Sidebar, { snapshot, onOpenSettings: () => {}, onOpenPalette: () => {} }),
       );
       const rowActions = html.match(/<span class="row-actions">(.*?)<\/span>/)?.[1] ?? "";
-      expect(rowActions).toContain('title="Pin thread"');
+      expect(rowActions).not.toContain('title="Pin thread"');
       expect(rowActions).toContain('title="Thread actions"');
       expect(rowActions).not.toContain('title="Archive thread"');
       expect(html).not.toContain('title="Archive thread"');
