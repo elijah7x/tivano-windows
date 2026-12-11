@@ -21,22 +21,20 @@ describe("P2-46 table fit", () => {
 });
 
 describe("P2-46 spacing rhythm", () => {
-  it("spaces blocks in em units that scale with font size", () => {
-    expect(css).toMatch(/\.msg p \{\r?\n  margin: 0\.55em 0;/);
-    expect(css).toMatch(/\.msg ul,\r?\n\.msg ol \{\r?\n  margin: 0\.45em 0;/);
-    expect(css).toContain("padding: 0.4em 0.65em;");
-    expect(css).toContain("padding: 0.7em 0.85em;");
+  it("scales block, quote and table spacing with the content size", () => {
+    expect(css).toContain("margin-top: calc(var(--fs-content-size) * 1.3);");
+    expect(css).toContain("padding: 2px 0 2px calc(var(--fs-content-size) * 0.75);");
+    expect(css).toContain("padding: calc(var(--fs-content-size) * 0.8) calc(var(--fs-content-size) * 0.95);");
   });
   it("balances nested lists and gives turns more room", () => {
     expect(css).toContain(".msg li ul,");
-    expect(css).toMatch(/\.timeline \{[^}]*gap: 14px;/s);
+    expect(css).toMatch(/\.timeline \{[^}]*gap: 24px;/s);
   });
   it("keeps task rows flush by cancelling exactly the list indent", () => {
-    const indent = css.match(/\.msg ul,\r?\n\.msg ol \{[^}]*padding-left: ([\d.]+em);/s);
-    const pull = css.match(/\.msg li\.md-task \{[^}]*margin-left: -([\d.]+em);/s);
-    expect(indent).not.toBeNull();
-    expect(pull).not.toBeNull();
-    expect(pull![1]).toBe(indent![1]);
+    const indent = "calc(var(--fs-content-size) * 1.67)";
+    const pull = "calc(var(--fs-content-size) * -1.67)";
+    expect(css).toContain(`padding-left: ${indent};`);
+    expect(css).toContain(`margin-left: ${pull};`);
   });
 });
 
@@ -44,7 +42,7 @@ describe("P2-70 list continuation and marker alignment", () => {
   it("uses outside markers and widens ordered lists for multi-digit markers", () => {
     expect(css).toContain("list-style-position: outside;");
     expect(css).toContain("ol.md-list[data-digits]");
-    expect(css).toContain("padding-left: calc(1.5em + (var(--md-ol-digits, 1) - 1) * 0.65em);");
+    expect(css).toContain("(var(--md-ol-digits, 1) - 1) * var(--fs-content-size) * 0.65");
     expect(css).toContain("ol.md-list[data-digits] > li.md-task");
   });
 

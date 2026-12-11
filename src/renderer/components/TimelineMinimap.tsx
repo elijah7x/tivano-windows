@@ -1,17 +1,17 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F03 conversation outline (frozen TimelineMinimap port): one tick per
-// message the USER sent — prompts, follow-ups, attachments. Replies,
-// tool runs and notices never get ticks. The rail floats over the
-// timeline's leading gutter (it takes no layout space), shows only when
-// at least two user messages exist, previews title+snippet on hover,
-// and jumps the timeline to the message on tap or drag-scrub. The lit
-// tick follows the reader's scroll position like the frozen tracking
-// does. Pointer input is confined to the tick cluster, mirroring the
-// frozen hitRect — the column above and below stays clear.
+// Ports v3.2.2 Tivano/App/Views/Chat/TimelineMinimap.swift: one tick per
+// turn (its first user prompt) or standalone user row — replies, tool runs
+// and notices never get ticks. The rail floats over the timeline's leading
+// gutter (it takes no layout space), shows only when at least two entries
+// exist, previews title+snippet on hover, and jumps the timeline on tap or
+// drag-scrub. The lit tick follows the reader's scroll position like the
+// frozen tracking does. Pointer input is confined to the tick cluster,
+// mirroring the frozen hitRect — the column above and below stays clear.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Message } from "../../shared/types";
+import type { TimelineItem } from "../messageGroups";
 import { useT } from "../locale";
 
 export interface MinimapEntry {
@@ -44,30 +44,47 @@ function preview(text: string, limit = 160): string {
   return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
 }
 
-/** Frozen `TimelineMinimap.entries(for:)` — user messages only. */
+function userEntry(
+  m: Message,
+  label: { oneImage: string; images: (n: number) => string; fallback: string },
+): MinimapEntry {
+  const images = (m.attachments ?? []).filter((a) => IMAGE_RE.test(a.name)).length;
+  const title =
+    firstWords(m.content, 8) ||
+    (images === 1
+      ? label.oneImage
+      : images > 1
+        ? label.images(images)
+        : (m.attachments?.[0]?.name ?? label.fallback));
+  const snippet = preview(m.content);
+  return {
+    id: m.id,
+    title,
+    snippet: snippet === title ? "" : snippet,
+    weight: Math.min(1, Math.max(0.15, m.content.length / 420)),
+  };
+}
+
+/** v3.2.2 `TimelineMinimap.entries(for:)`: a turn contributes only its
+ *  first user row, however many follow-up user rows the turn contains; a
+ *  standalone user row contributes itself. Passing bare messages keeps the
+ *  same row-wise derivation for tests and standalone callers. */
 export function minimapEntries(
-  messages: Message[],
+  source: readonly (Message | TimelineItem)[],
   label: { oneImage: string; images: (n: number) => string; fallback: string },
 ): MinimapEntry[] {
-  return messages
-    .filter((m) => m.role === "user")
-    .map((m) => {
-      const images = (m.attachments ?? []).filter((a) => IMAGE_RE.test(a.name)).length;
-      const title =
-        firstWords(m.content, 8) ||
-        (images === 1
-          ? label.oneImage
-          : images > 1
-            ? label.images(images)
-            : (m.attachments?.[0]?.name ?? label.fallback));
-      const snippet = preview(m.content);
-      return {
-        id: m.id,
-        title,
-        snippet: snippet === title ? "" : snippet,
-        weight: Math.min(1, Math.max(0.15, m.content.length / 420)),
-      };
-    });
+  const out: MinimapEntry[] = [];
+  for (const item of source) {
+    if ("role" in item) {
+      if (item.role === "user") out.push(userEntry(item, label));
+    } else if (item.kind === "turn") {
+      const first = item.messages.find((m) => m.role === "user");
+      if (first) out.push(userEntry(first, label));
+    } else if (item.message.role === "user") {
+      out.push(userEntry(item.message, label));
+    }
+  }
+  return out;
 }
 
 /** Frozen estimatedCardHeight — clamp the card without a measure loop. */
@@ -83,7 +100,7 @@ function estCardHalf(e: MinimapEntry, cardWidth: number): number {
 const CARD_WIDTH = 240;
 
 export function TimelineMinimap(props: {
-  messages: Message[];
+  items: readonly (Message | TimelineItem)[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
   /** P1-26: fired before every jump so the host can mount a windowed-off
    *  target first; the host performs the scroll once the row lands. */
@@ -103,12 +120,12 @@ export function TimelineMinimap(props: {
 
   const entries = useMemo(
     () =>
-      minimapEntries(props.messages, {
+      minimapEntries(props.items, {
         oneImage: t("1 image"),
         images: (n) => t("%d images").replace("%d", String(n)),
         fallback: t("Message"),
       }),
-    [props.messages, t],
+    [props.items, t],
   );
 
   // Frozen parity: the rail exists only when the outline has ≥2 ticks.

@@ -86,4 +86,24 @@ describe("minimapEntries (F03)", () => {
     expect(mid!.weight).toBeCloseTo(0.5);
     expect(big!.weight).toBe(1);
   });
+
+  it("v3.2.2: emits one tick per turn from its first user row", () => {
+    const entries = minimapEntries(
+      [
+        {
+          kind: "turn" as const,
+          turnId: "turn-1",
+          messages: [
+            msg("u1", "user", "first prompt"),
+            msg("a1", "assistant", "reply"),
+            msg("u2", "user", "steering follow-up"),
+          ],
+        },
+        { kind: "lone" as const, message: msg("u3", "user", "standalone") },
+      ],
+      L,
+    );
+    expect(entries.map((e) => e.id)).toEqual(["u1", "u3"]);
+    expect(entries[0]!.title).toBe("first prompt");
+  });
 });

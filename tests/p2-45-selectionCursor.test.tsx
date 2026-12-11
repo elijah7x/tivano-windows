@@ -393,9 +393,30 @@ describe("P2-45 message selection ownership", () => {
     expect(ownedMessageSelectionText(sel, article as unknown as Element)).toBeNull();
   });
 
-  it("finds only the direct message body as the owned content container", () => {
+  it("finds the direct message body as the owned content container", () => {
     const { article, body } = messageFixture();
     expect(messageBody(article as unknown as Element)).toBe(body as unknown as Element);
+  });
+
+  it("owns a selection inside the measured plain-user bubble body", () => {
+    const article = new FakeElement("article", ["msg", "user", "done", "plain-user"]);
+    const stack = new FakeElement("div", ["user-message-stack"]);
+    const bubble = new FakeElement("div", ["user-bubble"]);
+    const body = new FakeElement("div", ["msg-body", "user-bubble-body"]);
+    const text = new FakeText("plain prompt");
+    article.appendChild(stack);
+    stack.appendChild(bubble);
+    bubble.appendChild(body);
+    body.appendChild(text);
+
+    expect(messageBody(article as unknown as Element)).toBe(body as unknown as Element);
+    const sel = {
+      isCollapsed: false,
+      anchorNode: text as unknown as Node,
+      focusNode: text as unknown as Node,
+      toString: () => "plain",
+    };
+    expect(ownedMessageSelectionText(sel, article as unknown as Element)).toBe("plain");
   });
 });
 
@@ -842,23 +863,31 @@ function renderHelper(thread: ChatThread): string {
   );
 }
 
-describe("P2-45 streaming copy affordance component state", () => {
-  it("omits the whole-message copy button while a reply streams", () => {
+describe("P2-45 message copy component state", () => {
+  it("keeps whole-message copy off the streaming row chrome", () => {
     const html = renderChat(makeThread("stream-chat", "streaming"));
     expect(html).toContain("msg assistant streaming");
     expect(html).not.toContain("msg-copy");
   });
 
-  it("restores the whole-message copy button once the reply is settled", () => {
+  it("keeps whole-message copy in the context menu once the reply is settled", () => {
     const html = renderChat(makeThread("done-chat", "done"));
     expect(html).toContain("msg assistant done");
-    expect(html).toContain("msg-copy");
+    expect(html).not.toContain("msg-copy");
   });
 
   it("renders multi-reply ChatView turns as separate owned message bodies", () => {
     const html = renderChat(makeMultiReplyThread("multi-chat"));
     expect((html.match(/<article[^>]*class="msg assistant done"/g) ?? []).length).toBe(2);
-    expect((html.match(/class="msg-body"/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect((html.match(/class="[^"]*\bmsg-body\b/g) ?? []).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("renders the plain prompt in the measured bubble structure owned by messageBody", () => {
+    const html = renderChat(makeMultiReplyThread("plain-user-structure"));
+    expect(html).toMatch(/<article[^>]*class="msg user done plain-user"/);
+    expect(html).toContain('class="user-message-stack"');
+    expect(html).toContain('class="user-bubble"');
+    expect(html).toContain('class="msg-body user-bubble-body"');
   });
 
   it("renders HelperPanel replies with the same article and msg-body selection contract", () => {
@@ -910,7 +939,7 @@ describe("P2-45 production cursor and streaming rules", () => {
     expect(css).toMatch(/\.msg\.streaming \.msg-body\s*\{[^}]*user-select:\s*none/s);
     expect(css).toMatch(/\.ckpt-card,\s*\n\.ckpt-card \*\s*\{[^}]*user-select:\s*none/s);
     expect(css).toMatch(/\.msg\.streaming \.md-copy\s*\{[^}]*visibility:\s*hidden/s);
-    const chromeBlock = css.match(/\.msg-copy,[\s\S]*?user-select:\s*none;\s*\}/)?.[0] ?? "";
+    const chromeBlock = css.match(/\.turn-worked-row,[\s\S]*?user-select:\s*none;\s*\}/)?.[0] ?? "";
     for (const selector of [
       ".msg .hydra-brief-pill",
       ".msg .hydra-report-pill",
