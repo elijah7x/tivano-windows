@@ -286,7 +286,12 @@ try {
   );
 
   // an ungrouped one through the header button — proven by identity:
-  // exactly one NEW thread, selected, with projectId === null
+  // exactly one NEW thread, selected, with projectId === null. The
+  // corrected default follows the selected project thread, so this legacy
+  // assertion explicitly exercises the standalone new-thread setting.
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { newThreadLocation: "standalone" }),
+  );
   const beforeIds = new Set(afterScoped.threads.map((t) => t.id));
   await page.locator('button[title="New thread"]').click();
   const afterUngrouped = await waitSnapshot(page, (s) => {
@@ -298,6 +303,9 @@ try {
   check(
     "ungrouped thread created and selected (by id)",
     fresh.length === 1 && selected === fresh[0] && selected.projectId === null,
+  );
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { newThreadLocation: "recent" }),
   );
 
   const badge = page.locator(".chat-head .badge.mock");
