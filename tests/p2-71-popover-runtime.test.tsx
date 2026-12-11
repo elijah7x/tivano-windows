@@ -661,6 +661,60 @@ describe("P2-71 runtime anchored-popover coverage", () => {
     }
   });
 
+  it("submits the first visible search result in project-then-task order", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const projectThread = { ...makeThread("thr-project-hit", "Project hit"), projectId: "proj-hit" };
+    const taskThread = makeThread("thr-task-hit", "Task hit");
+    const snapshot = makeSnapshot([taskThread, projectThread]);
+    snapshot.projects = [
+      { id: "proj-hit", name: "Hit project", createdAt: 999, expanded: true } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              inPopover: true,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+              onDismiss: () => {},
+            }),
+          ),
+        );
+      });
+      const input = descendants(container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!input) throw new Error("search input missing");
+      await act(async () => {
+        const onChange = reactProps(input).onChange as ((event: object) => void) | undefined;
+        onChange?.({ target: { value: "hit" } });
+      });
+      await act(async () => {
+        const onKeyDown = reactProps(input).onKeyDown as ((event: object) => void) | undefined;
+        onKeyDown?.({ key: "Enter" });
+      });
+      expect(calls).toContainEqual({
+        channel: "threads:select",
+        payload: { id: "thr-project-hit" },
+      });
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
   it("creates the header new thread with current affiliation and the main-side location default", async () => {
     const dom = installMountedDom();
     const container = dom.document.createElement("div");

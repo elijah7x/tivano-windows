@@ -940,7 +940,10 @@ export function Sidebar(props: {
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
-              const first = groups.ungrouped[0] ?? groups.projects.flatMap((g) => g.threads)[0];
+              const first =
+                groups.projects.flatMap((g) => g.threads)[0] ??
+                groups.attention[0] ??
+                groups.ungrouped[0];
               if (first) select(first.id);
             }}
           />
