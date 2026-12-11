@@ -151,7 +151,7 @@ describe("P0-05 current focus selection", () => {
       thread("a-thread", updatedAt, 300),
       thread("newer", updatedAt + 1, 100),
     ], now);
-    expect(result.items.map((th) => th.id)).toEqual(["newer", "m-thread", "a-thread", "z-thread"]);
+    expect(result.items.map((th) => th.id)).toEqual(["newer", "a-thread", "z-thread", "m-thread"]);
   });
 });
 

@@ -76,7 +76,7 @@ export function currentFocusSelection(
     })
     .sort((a, b) =>
       b.updatedAt - a.updatedAt ||
-      a.createdAt - b.createdAt ||
+      b.createdAt - a.createdAt ||
       a.id.localeCompare(b.id));
   return {
     items,
@@ -974,13 +974,7 @@ export function Sidebar(props: {
           <button type="button" className="sidebar-section-add" title={t("Add project")} aria-label={t("Add project")} aria-busy={openingFolder || undefined} disabled={openingFolder || snapshot.readOnly === true} onClick={openFolder}>＋</button>
         </div>
         {q === "" && !projectsCollapsed && groups.projects.length === 0 && groups.shelf.length === 0 && <div className="sidebar-empty">{t("No projects yet")}</div>}
-        {groups.attention.length > 0 && (
-          <div className="attention-group" role="group" aria-label={t("Needs attention")}>
-            <div className="sidebar-section-header">{t("Needs attention")}</div>
-            {groups.attention.map(threadRow)}
-          </div>
-        )}
-        {!projectsCollapsed && groups.projects.map(({ project, threads }) => (
+        {(!projectsCollapsed || q !== "") && groups.projects.map(({ project, threads }) => (
           <div key={project.id}>
             <div
               ref={(el) => {
@@ -1191,7 +1185,14 @@ export function Sidebar(props: {
           <button type="button" className="sidebar-section-add" title={t("New task")} aria-label={t("New task")} onClick={() => tryCall("threads:create", { projectId: null })}>＋</button>
         </div>
         {q === "" && !tasksCollapsed && groups.ungrouped.length === 0 && <div className="sidebar-empty">{t("No tasks yet")}</div>}
-        {!tasksCollapsed && (
+        {(!tasksCollapsed || q !== "") && (
+        <>
+        {groups.attention.length > 0 && (
+          <div className="attention-group" role="group" aria-label={t("Needs attention")}>
+            <div className="sidebar-section-header">{t("Needs attention")}</div>
+            {groups.attention.map(threadRow)}
+          </div>
+        )}
         <div
           className={`ungrouped-zone${projectHint?.id === "__ungrouped__" ? " drop-into" : ""}`}
           onDragOver={(e) => {
@@ -1209,6 +1210,7 @@ export function Sidebar(props: {
         >
           {groups.ungrouped.map(threadRow)}
         </div>
+        </>
         )}
           </>
         )}
