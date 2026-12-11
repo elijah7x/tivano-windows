@@ -7273,6 +7273,19 @@ html[data-paused="1"] .welcome-strip-chev {
   color: var(--text-2);
   font-size: calc(12px + var(--fs-ui-off));
 }
+.sidebar-no-results {
+  padding: 14px 8px 0;
+}
+.sidebar-no-results-title {
+  color: color-mix(in srgb, var(--text) 92%, transparent);
+  font-size: calc(13px + var(--fs-ui-off));
+  font-weight: 600;
+}
+.sidebar-no-results-detail {
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+}
 .row {
   position: relative;
   min-height: 28px;

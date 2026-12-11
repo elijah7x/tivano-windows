@@ -14,6 +14,8 @@ export const zhHant: Record<string, string> = {
   "Focus on last 24 hours": "聚焦過去 24 小時",
   "Current focus": "目前焦點",
   "Nothing active in the last 24 hours": "過去 24 小時沒有活動",
+  "No results": "沒有結果",
+  "Try a thread title or a project name.": "試試對話標題或專案名稱。",
   "Show all threads": "顯示全部對話",
   "Close thread list": "關閉對話列表",
   "now": "剛剛",

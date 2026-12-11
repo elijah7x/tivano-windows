@@ -14,6 +14,8 @@ export const ja: Record<string, string> = {
   "Focus on last 24 hours": "過去 24 時間にフォーカス",
   "Current focus": "現在のフォーカス",
   "Nothing active in the last 24 hours": "過去 24 時間にアクティビティはありません",
+  "No results": "結果はありません",
+  "Try a thread title or a project name.": "スレッドタイトルやプロジェクト名を入力してみてください。",
   "Show all threads": "すべてのスレッドを表示",
   "Close thread list": "スレッド一覧を閉じる",
   "now": "今",

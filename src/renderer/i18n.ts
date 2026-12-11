@@ -24,6 +24,8 @@ const zhHans: Record<string, string> = {
   "Focus on last 24 hours": "聚焦过去 24 小时",
   "Current focus": "当前聚焦",
   "Nothing active in the last 24 hours": "过去 24 小时还没有活跃的对话",
+  "No results": "无结果",
+  "Try a thread title or a project name.": "试试对话标题或项目名称。",
   "Show all threads": "显示全部对话",
   "Close thread list": "关闭对话列表",
   "now": "刚刚",

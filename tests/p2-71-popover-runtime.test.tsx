@@ -598,4 +598,53 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       await unmount(mounted.root, mounted.dom);
     }
   });
+
+  it("shows the dedicated no-results state only when search has no visible row", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const snapshot = makeSnapshot([makeThread("thr-search", "Alpha thread")]);
+    snapshot.projects = [
+      { id: "proj-zeta", name: "Zeta project", createdAt: 1000, expanded: true } as Snapshot["projects"][number],
+    ];
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              inPopover: true,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+              onDismiss: () => {},
+            }),
+          ),
+        );
+      });
+      const input = descendants(container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!input) throw new Error("search input missing");
+      const changeInput = async (value: string): Promise<void> => {
+        await act(async () => {
+          const onChange = reactProps(input).onChange as ((event: object) => void) | undefined;
+          onChange?.({ target: { value } });
+        });
+      };
+
+      await changeInput("no matching row");
+      expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(1);
+      expect(container.textContent).toContain("No results");
+      expect(container.textContent).toContain("Try a thread title or a project name.");
+
+      await changeInput("zeta");
+      expect(elementsByClass(container, "sidebar-no-results")).toHaveLength(0);
+      expect(container.textContent).toContain("Zeta project");
+    } finally {
+      await unmount(root, dom);
+    }
+  });
 });

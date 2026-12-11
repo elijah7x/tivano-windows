@@ -14,6 +14,8 @@ export const ko: Record<string, string> = {
   "Focus on last 24 hours": "최근 24시간에 포커스",
   "Current focus": "현재 포커스",
   "Nothing active in the last 24 hours": "지난 24시간 동안 활동이 없습니다",
+  "No results": "결과 없음",
+  "Try a thread title or a project name.": "스레드 제목이나 프로젝트 이름을 검색해 보세요.",
   "Show all threads": "모든 스레드 표시",
   "Close thread list": "스레드 목록 닫기",
   "now": "지금",

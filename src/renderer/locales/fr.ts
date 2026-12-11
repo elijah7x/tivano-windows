@@ -14,6 +14,8 @@ export const fr: Record<string, string> = {
   "Focus on last 24 hours": "Se concentrer sur les dernières 24 h",
   "Current focus": "Focus actuel",
   "Nothing active in the last 24 hours": "Aucune activité au cours des dernières 24 h",
+  "No results": "Aucun résultat",
+  "Try a thread title or a project name.": "Essayez un titre de conversation ou un nom de projet.",
   "Show all threads": "Afficher toutes les conversations",
   "Close thread list": "Fermer la liste des conversations",
   "now": "maintenant",

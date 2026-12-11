@@ -2,15 +2,15 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Sidebar: project groups and thread rows in the macOS v3.2.2 floating tray.
 // Ported from Tivano for macOS v3.2.2: Tivano/App/Views/Sidebar/SidebarView.swift,
-// SidebarPorthole.swift, ShelfPopover.swift, and SidebarTrayModifier in
-// Tivano/UI/Chrome/Chrome.swift.
+// SidebarPorthole.swift, ShelfPopover.swift, FocusExpiryScheduler.swift, and
+// SidebarTrayModifier in Tivano/UI/Chrome/Chrome.swift.
 // Electron has no window.prompt/confirm, so rename/create use inline fields,
 // thread delete uses a two-tap armed confirmation on the row itself, and
 // project removal opens an anchored confirmation popover beside the project row.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ChatThread, OpenDirectoryResult, Snapshot } from "../../shared/types";
+import type { ChatThread, OpenDirectoryResult, Snapshot, WorktreeResult } from "../../shared/types";
 import {
   isAnchorVisibleInContainer,
   pointToAnchor,
@@ -54,6 +54,34 @@ export function threadRowMenuItems(opts: {
   if (opts.hasWorktree) items.push("reveal");
   items.push("archive", "delete");
   return items;
+}
+
+export const CURRENT_FOCUS_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function currentFocusSelection(
+  threads: readonly ChatThread[],
+  now: number,
+  retainedIds: ReadonlySet<string> = new Set(),
+): { items: ChatThread[]; nextExpiry: number | null } {
+  let earliestExpiringUpdatedAt: number | null = null;
+  const items = threads
+    .filter((th) => {
+      if (th.isArchived || th.parentThreadId || th.isInPanel || th.hydraHead) return false;
+      const retained = retainedIds.has(th.id);
+      if (!retained && now - th.updatedAt > CURRENT_FOCUS_WINDOW_MS) return false;
+      if (!retained && (earliestExpiringUpdatedAt === null || th.updatedAt < earliestExpiringUpdatedAt)) {
+        earliestExpiringUpdatedAt = th.updatedAt;
+      }
+      return true;
+    })
+    .sort((a, b) =>
+      b.updatedAt - a.updatedAt ||
+      a.createdAt - b.createdAt ||
+      a.id.localeCompare(b.id));
+  return {
+    items,
+    nextExpiry: earliestExpiringUpdatedAt === null ? null : earliestExpiringUpdatedAt + CURRENT_FOCUS_WINDOW_MS,
+  };
 }
 
 function statusDot(t: ChatThread): string {
@@ -147,6 +175,7 @@ export function Sidebar(props: {
   const [shelfOpen, setShelfOpen] = useState(false);
   const [shelfRename, setShelfRename] = useState<string | null>(null);
   const q = search.trim().toLowerCase();
+  const [, setFocusRefreshTick] = useState(0);
   // P2-34 / P2-71: the thread-row ⋯/context menu (frozen RowActionsButton +
   // contextMenu). Captures anchor + optional trigger element so React
   // re-renders, async layout settling, and constrained viewports never jump.
@@ -236,7 +265,13 @@ export function Sidebar(props: {
   const newWorktreeThread = (projectId: string): void => {
     void api().invoke("threads:create", { projectId, applyWorkspaceDefault: false })
       .then((created) => api().invoke("threads:create-worktree", { threadId: (created as { id: string }).id }))
-      .catch(() => {});
+      .then((r) => {
+        const res = r as WorktreeResult;
+        if (res.kind === "unavailable") {
+          clientStore.reportError(`${t("Could not create a worktree")}: ${res.reason}`);
+        }
+      })
+      .catch((e) => clientStore.reportError(String(e instanceof Error ? e.message : e)));
   };
   type ProjectMenuAction = "new" | "worktree" | "reveal" | "icon" | "shelve" | "remove";
   const projectMenuItems: readonly ProjectMenuAction[] = ["new", "worktree", "reveal", "icon", "shelve", "remove"];
@@ -409,21 +444,49 @@ export function Sidebar(props: {
   };
 
   const visibleThreads = snapshot.threads;
-  const focusThreads = useMemo(() => {
-    if (!focusOnly) return [];
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    return snapshot.threads
-      .filter((th) =>
-        !th.isArchived &&
-        !th.parentThreadId &&
-        !th.isInPanel &&
-        !th.hydraHead &&
-        (th.updatedAt >= cutoff || threadNeedsAttention(th) || th.turn?.status === "running"))
-      .sort((a, b) =>
-        b.updatedAt - a.updatedAt ||
-        b.createdAt - a.createdAt ||
-        a.id.localeCompare(b.id));
-  }, [snapshot.threads, focusOnly]);
+  const retainedFocusIds = useMemo(() => {
+    const ids = new Set<string>();
+    const runningHeadLeadIds = new Set(
+      snapshot.threads
+        .filter((head) => head.hydraHead?.status === "running" && !head.isArchived)
+        .map((head) => head.hydraHead?.leadId ?? ""),
+    );
+    for (const th of snapshot.threads) {
+      if (
+        threadNeedsAttention(th) ||
+        th.turn?.status === "running" ||
+        th.turn?.status === "waiting-approval" ||
+        (th.followUps?.length ?? 0) > 0 ||
+        snapshot.limitResumesAt?.[th.id] != null ||
+        runningHeadLeadIds.has(th.id)
+      ) ids.add(th.id);
+    }
+    if (renamingId) ids.add(renamingId);
+    if (armedDeleteId) ids.add(armedDeleteId);
+    return ids;
+  }, [snapshot.threads, snapshot.limitResumesAt, renamingId, armedDeleteId]);
+  const focusSelection: { items: ChatThread[]; nextExpiry: number | null } = focusOnly
+    ? currentFocusSelection(snapshot.threads, Date.now(), retainedFocusIds)
+    : { items: [], nextExpiry: null };
+  const focusThreads = focusSelection.items;
+
+  useEffect(() => {
+    if (!focusOnly || focusSelection.nextExpiry === null) return;
+    if (typeof window === "undefined" || typeof window.setTimeout !== "function") return;
+    const expiry = focusSelection.nextExpiry;
+    const refresh = (): void => setFocusRefreshTick((n) => n + 1);
+    const onVisibility = (): void => {
+      if (window.document?.visibilityState !== "hidden") refresh();
+    };
+    const timer = window.setTimeout(refresh, Math.max(expiry - Date.now(), 0) + 250);
+    window.addEventListener?.("focus", refresh);
+    window.document?.addEventListener?.("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener?.("focus", refresh);
+      window.document?.removeEventListener?.("visibilitychange", onVisibility);
+    };
+  }, [focusOnly, focusSelection.nextExpiry]);
 
   const groups = useMemo(() => {
     const byProject = new Map<string, ChatThread[]>();
@@ -538,6 +601,12 @@ export function Sidebar(props: {
       archived,
     };
   }, [snapshot.projects, snapshot.threads, visibleThreads, q]);
+
+  const searchResultCount =
+    groups.attention.length +
+    groups.ungrouped.length +
+    groups.projects.length;
+  const searchHasNoResults = q !== "" && searchResultCount === 0;
 
   const pendingProjectId = pendingProjectDelete?.projectId ?? null;
   const pendingProject = useMemo(
@@ -870,7 +939,12 @@ export function Sidebar(props: {
         </div>
       )}
       <div className="thread-list" role="list" ref={threadListRef} tabIndex={-1}>
-        {focusOnly ? (
+        {searchHasNoResults ? (
+          <div className="sidebar-no-results">
+            <div className="sidebar-no-results-title">{t("No results")}</div>
+            <div className="sidebar-no-results-detail">{t("Try a thread title or a project name.")}</div>
+          </div>
+        ) : focusOnly ? (
           <>
             <div className="sidebar-section-row" data-section="current-focus">
               <div className="sidebar-section-title sidebar-section-static">{t("Current focus")}</div>
@@ -886,7 +960,7 @@ export function Sidebar(props: {
           </button>
           <button type="button" className="sidebar-section-add" title={t("Add project")} aria-label={t("Add project")} aria-busy={openingFolder || undefined} disabled={openingFolder || snapshot.readOnly === true} onClick={openFolder}>＋</button>
         </div>
-        {!projectsCollapsed && groups.projects.length === 0 && groups.shelf.length === 0 && <div className="sidebar-empty">{t("No projects yet")}</div>}
+        {q === "" && !projectsCollapsed && groups.projects.length === 0 && groups.shelf.length === 0 && <div className="sidebar-empty">{t("No projects yet")}</div>}
         {groups.attention.length > 0 && (
           <div className="attention-group" role="group" aria-label={t("Needs attention")}>
             <div className="sidebar-section-header">{t("Needs attention")}</div>
@@ -1103,7 +1177,7 @@ export function Sidebar(props: {
           </button>
           <button type="button" className="sidebar-section-add" title={t("New task")} aria-label={t("New task")} onClick={() => tryCall("threads:create", { projectId: null })}>＋</button>
         </div>
-        {!tasksCollapsed && groups.ungrouped.length === 0 && <div className="sidebar-empty">{t("No tasks yet")}</div>}
+        {q === "" && !tasksCollapsed && groups.ungrouped.length === 0 && <div className="sidebar-empty">{t("No tasks yet")}</div>}
         {!tasksCollapsed && (
         <div
           className={`ungrouped-zone${projectHint?.id === "__ungrouped__" ? " drop-into" : ""}`}
