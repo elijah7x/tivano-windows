@@ -225,12 +225,24 @@ function QuickChatInner() {
         : { height: 160 };
       const menuHeight = contextOpen ? 116 : modelOpen ? 292 : 0;
       const baseHeight = Math.ceil(rect.height + 48 + menuHeight);
-      const suggestRect = typeof suggestRef.current?.getBoundingClientRect === "function"
-        ? suggestRef.current.getBoundingClientRect()
+      const suggestEl = suggestRef.current;
+      let suggestRect = typeof suggestEl?.getBoundingClientRect === "function"
+        ? suggestEl.getBoundingClientRect()
         : null;
-      const height = Math.max(
-        baseHeight,
-        suggestRect ? Math.ceil(suggestRect.bottom + 24) : 0,
+      if (suggestEl && suggestRect) {
+        const fitting = Math.min(
+          440,
+          Math.max(70, Math.floor(760 - suggestRect.top - 24)),
+        );
+        if (suggestEl.style) suggestEl.style.maxHeight = `${fitting}px`;
+        suggestRect = suggestEl.getBoundingClientRect();
+      }
+      const height = Math.min(
+        760,
+        Math.max(
+          baseHeight,
+          suggestRect ? Math.ceil(suggestRect.bottom + 24) : 0,
+        ),
       );
       void api().invoke("quick:resize", { height }).catch(() => undefined);
     });

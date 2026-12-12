@@ -349,6 +349,12 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
       requestValidators["quick:resize"]({ height: 180 }),
     ).not.toThrow();
     expect(() =>
+      requestValidators["quick:resize"]({ height: 760 }),
+    ).not.toThrow();
+    expect(() =>
+      requestValidators["quick:resize"]({ height: 761 }),
+    ).toThrow();
+    expect(() =>
       requestValidators["quick:picker"]({ open: true }),
     ).not.toThrow();
     expect(() =>

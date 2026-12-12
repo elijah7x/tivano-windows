@@ -392,7 +392,7 @@ export const requestValidators = {
   "quick:show": vObject({}),
   "quick:hide": vObject({}),
   "quick:state": vObject({}),
-  "quick:resize": vObject({ height: vInt(120, 520) }),
+  "quick:resize": vObject({ height: vInt(120, 760) }),
   "quick:picker": vObject({ open: vBoolean }),
   "quick:send": vObject({
     // Attachment-only sends are legal (frozen QuickChatState.isEmpty) —
