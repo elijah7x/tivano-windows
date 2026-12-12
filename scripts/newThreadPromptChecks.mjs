@@ -5,6 +5,15 @@
 // the location menu (standalone / projects / add), real moves through
 // threads:move-affiliation, zh-Hans rendering.
 
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright-core";
+import { boundedClose as closeBounded } from "./closeBound.mjs";
+import { resolveEvidenceDir } from "./evidenceDir.mjs";
+
 export async function runNewThreadPromptChecks({
   launch: launchApp,
   instances,
@@ -67,6 +76,40 @@ export async function runNewThreadPromptChecks({
   // The current project row is checked.
   const checked = await page.locator('.ntp-item[aria-checked="true"] .ntp-name').allInnerTexts();
   verify("NTP-02b current project checked", checked.length === 1 && checked[0] === "NTP Proj", checked);
+  const menuGeometry = await page.evaluate(() => {
+    const menu = document.querySelector(".ntp-menu");
+    if (!menu) return { present: false };
+    const r = menu.getBoundingClientRect();
+    const x = r.left + Math.min(24, Math.max(4, r.width / 2));
+    const y = r.top + Math.min(12, Math.max(4, r.height / 2));
+    const hit = document.elementFromPoint(x, y);
+    return {
+      present: true,
+      position: getComputedStyle(menu).position,
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      width: r.width,
+      height: r.height,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      hitInside: hit instanceof Node && menu.contains(hit),
+    };
+  });
+  verify(
+    "NTP-02c location menu is fixed, visible and unclipped",
+    menuGeometry.present === true &&
+      menuGeometry.position === "fixed" &&
+      menuGeometry.width > 100 &&
+      menuGeometry.height > 80 &&
+      menuGeometry.left >= 0 &&
+      menuGeometry.top >= 0 &&
+      menuGeometry.right <= menuGeometry.viewportWidth &&
+      menuGeometry.bottom <= menuGeometry.viewportHeight &&
+      menuGeometry.hitInside === true,
+    menuGeometry,
+  );
 
   // Standalone moves the thread and the prompt rewords itself.
   await page.locator('.ntp-item:has-text("Work without a project")').click();
@@ -109,7 +152,7 @@ export async function runNewThreadPromptChecks({
   const qZh = await page.locator(".ntp-q").innerText();
   verify(
     "NTP-07 zh-Hans question + link",
-    qZh.includes("要在") && qZh.includes("里构建什么") &&
+    qZh.includes("我们要在") && qZh.includes("里构建什么") &&
       (await page.locator(".ntp-q .ntp-link").innerText()) === "NTP Added",
     qZh,
   );
@@ -119,4 +162,118 @@ export async function runNewThreadPromptChecks({
   ledger.exited = r.exited;
   ledger.outcome = r.killed ? `${r.outcome}+killed` : r.outcome;
   verify("NTP-08 instance closed cleanly", r.exited, r.outcome);
+}
+
+export async function runNewThreadPromptStandalone() {
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  const require = createRequire(join(root, "package.json"));
+  const electronBin = require("electron");
+  const outDir = resolveEvidenceDir({ explicit: process.env.E2E_EVIDENCE_DIR, sourceDir: root });
+  const dataRoot = mkdtempSync(join(tmpdir(), "tivano-ntp-data-"));
+  const instances = [];
+  const results = [];
+  const pageErrors = [];
+  const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
+  delete env.ELECTRON_RUN_AS_NODE;
+
+  console.log(`evidence dir: ${outDir}`);
+  console.log(`isolated data root: ${dataRoot}`);
+  const check = (name, ok, detail = "") => {
+    results.push({ name, ok, detail });
+    console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
+  };
+  const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
+  const launch = async (envOverrides = {}, label = "ntp") => {
+    const app = await electron.launch({
+      executablePath: electronBin,
+      args: [root, `--data-root=${dataRoot}`],
+      env: { ...env, ...envOverrides },
+      timeout: 30000,
+    });
+    let proc = null;
+    try {
+      proc = app.process();
+    } catch {
+      proc = null;
+    }
+    const ledger = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+    const attach = (page) => page.on("pageerror", (e) => pageErrors.push(String(e)));
+    app.on("window", attach);
+    for (const page of app.windows()) attach(page);
+    return { app, proc, ledger };
+  };
+
+  let runErr = null;
+  try {
+    await runNewThreadPromptChecks({
+      launch,
+      instances,
+      snap,
+      outDir,
+      check,
+      boundedClose: closeBounded,
+    });
+  } catch (err) {
+    runErr = err;
+    console.error("NewThreadPrompt E2E failure:", err);
+  }
+
+  let allExited = true;
+  for (const { app, proc, ledger } of instances) {
+    if (!proc) {
+      allExited = false;
+      ledger.exited = false;
+      ledger.outcome = "handle-lost";
+      continue;
+    }
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      ledger.exited = true;
+      if (ledger.outcome === "pending") ledger.outcome = "exited";
+      continue;
+    }
+    if (!ledger.exited) {
+      const r = await closeBounded(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
+      ledger.exited = r.exited;
+      ledger.outcome = `cleanup:${r.outcome}${r.killed ? "+killed" : ""}`;
+    }
+    if (!ledger.exited) allExited = false;
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  const success = failed.length === 0 && !runErr && allExited && pageErrors.length === 0;
+  writeFileSync(
+    join(outDir, "new-thread-prompt-e2e-results.json"),
+    JSON.stringify(
+      {
+        results,
+        allExited,
+        pageErrors,
+        instances: instances.map((inst) => ({
+          label: inst.ledger.label,
+          pid: inst.ledger.pid,
+          exited: inst.ledger.exited,
+          outcome: inst.ledger.outcome,
+        })),
+        error: runErr ? String(runErr) : null,
+        at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  );
+  if (success) {
+    if (existsSync(dataRoot)) rmSync(dataRoot, { recursive: true, force: true });
+  } else {
+    console.log(`failure evidence kept: data root ${dataRoot}`);
+  }
+  console.log(`\n${results.length - failed.length}/${results.length} new-thread prompt checks passed`);
+  return success ? 0 : 1;
+}
+
+const isMain =
+  Boolean(process.argv[1]) &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  process.exit(await runNewThreadPromptStandalone());
 }

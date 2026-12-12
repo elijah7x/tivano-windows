@@ -162,6 +162,37 @@ describe("turn streaming", () => {
     expect(engine.snapshot().projects.find((x) => x.id === p.id)!.isShelved).toBeUndefined();
   });
 
+  it("P0-08: moveThreadToProject refuses helpers, sub-agent heads, and threads with children", () => {
+    const root = freshRoot();
+    const { engine, store } = makeEngine(root);
+    const target = engine.createProject("target");
+
+    const helper = engine.createThread(null, "helper");
+    helper.parentThreadId = "parent-thread";
+    expect(engine.moveThreadToProject(helper.id, target.id)).toBe(false);
+
+    const head = engine.createThread(null, "head");
+    head.hydraHead = {
+      leadId: "lead-thread",
+      headIndex: 0,
+      name: "Hank",
+      task: "work",
+      batchId: "batch",
+      status: "running",
+      spawnedAt: Date.now(),
+    };
+    expect(engine.moveThreadToProject(head.id, target.id)).toBe(false);
+
+    const parent = engine.createThread(null, "parent");
+    const child = engine.createThread(null, "child");
+    child.parentThreadId = parent.id;
+    store.update(() => {});
+    expect(engine.moveThreadToProject(parent.id, target.id)).toBe(false);
+
+    const fresh = engine.createThread(null, "fresh");
+    expect(engine.moveThreadToProject(fresh.id, target.id)).toBe(true);
+  });
+
   it("v2.2.x: auto-shelve idles only past the window and exempts live chats", () => {
     const root = freshRoot();
     const { engine, store } = makeEngine(root);

@@ -15,6 +15,7 @@ import { translate } from "./i18n";
 import { playFinishChime } from "./finishChime";
 import { emitMemoryPressure, setWindowActive } from "./appActivity";
 import { clearMarkdownCache } from "./markdown";
+import { threadDisplayTitle } from "./threadTitle";
 
 /** F28: OS notification on a turn's completion — only for an UNSEEN
  *  result: the finished thread isn't the one on screen, or the window
@@ -55,11 +56,18 @@ function postThreadNotification(
   const fire = () => {
     try {
       // Clicking the notification selects that thread.
-      const n = new Notification(thread.title || "Tivano", {
-        body: translate(s.settings.language, opts.body),
-        tag: opts.tag,
-        silent: opts.silent,
-      });
+      const n = new Notification(
+        thread.title
+          ? threadDisplayTitle(thread.title, (key, ...vars) =>
+              translate(s.settings.language, key, vars),
+            )
+          : "Tivano",
+        {
+          body: translate(s.settings.language, opts.body),
+          tag: opts.tag,
+          silent: opts.silent,
+        },
+      );
       n.onclick = () => {
         void api().invoke("threads:select", { id: targetId });
       };

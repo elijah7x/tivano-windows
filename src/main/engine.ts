@@ -125,9 +125,11 @@ import {
 import { limitHandoffText } from "./limitHandoff";
 import { AttachmentService } from "./attachmentService";
 import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
+import { mainT } from "./mainStrings";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
 import { threadsInAffiliation } from "../shared/threadOrder";
+import { canChangeThreadAffiliation } from "../shared/threadAffiliation";
 import { buildPredictionContext, extractNextPrompt, extractTitle } from "../shared/textGen";
 import type {
   AppInfo,
@@ -390,6 +392,7 @@ export class Engine {
   /** P1-44: worktree directories currently being removed by removeThreadWorktree
    *  so branchThread cannot bind a sibling to a checkout mid-removal. */
   private readonly removingWorktreeDirs = new Set<string>();
+  private readonly creatingWorktreeThreads = new Set<string>();
   /** P2-01: per-thread generation token for next-prompt predictions (bumped
    *  on new sends, rewinds, archive/delete, or textGeneration=off) and
    *  external local-control turns that should not trigger predictions. */
@@ -4038,43 +4041,50 @@ export class Engine {
       thread.turn.id !== allowTurnId
     )
       return { kind: "unavailable", reason: "turn-active" };
-    const project = this.store.state.projects.find((p) => p.id === thread.projectId);
-    if (!project?.directory || this.directoryStatusFor(project) !== "available")
-      return { kind: "unavailable", reason: "project-directory-unavailable" };
-    const name = (branch ?? "").trim() || `wt-${threadId.replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase()}`;
-    const check = await this.worktrees.worktreeCheck(thread.projectId, name);
-    if (check.kind !== "ok") return check;
-    const res = await this.worktrees.worktreeAdd(
-      thread.projectId,
-      threadId.replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase() || "thread",
-      check.name,
-    );
-    if (res.kind !== "created") return res;
-    // Frozen abandonCreatedWorktree: the chat may have been deleted or
-    // archived while the git ops ran — an app-owned copy with no live,
-    // unarchived thread to serve is removed on the spot instead of
-    // stranding a checkout. (Bounded: the wt-* branch survives —
-    // `git worktree remove` only drops the checkout.)
-    const surviving = this.store.state.threads.find((x) => x.id === threadId);
-    if (!surviving || surviving.isArchived) {
-      void this.worktrees
-        .worktreeRemove(thread.projectId, res.directory)
-        .catch(() => {});
-      return { kind: "unavailable", reason: "abandoned" };
+    if (this.creatingWorktreeThreads.has(threadId))
+      return { kind: "unavailable", reason: "worktree-creating" };
+    this.creatingWorktreeThreads.add(threadId);
+    try {
+      const project = this.store.state.projects.find((p) => p.id === thread.projectId);
+      if (!project?.directory || this.directoryStatusFor(project) !== "available")
+        return { kind: "unavailable", reason: "project-directory-unavailable" };
+      const name = (branch ?? "").trim() || `wt-${threadId.replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase()}`;
+      const check = await this.worktrees.worktreeCheck(thread.projectId, name);
+      if (check.kind !== "ok") return check;
+      const res = await this.worktrees.worktreeAdd(
+        thread.projectId,
+        threadId.replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase() || "thread",
+        check.name,
+      );
+      if (res.kind !== "created") return res;
+      // Frozen abandonCreatedWorktree: the chat may have been deleted or
+      // archived while the git ops ran — an app-owned copy with no live,
+      // unarchived thread to serve is removed on the spot instead of
+      // stranding a checkout. (Bounded: the wt-* branch survives —
+      // `git worktree remove` only drops the checkout.)
+      const surviving = this.store.state.threads.find((x) => x.id === threadId);
+      if (!surviving || surviving.isArchived) {
+        void this.worktrees
+          .worktreeRemove(thread.projectId, res.directory)
+          .catch(() => {});
+        return { kind: "unavailable", reason: "abandoned" };
+      }
+      this.store.update((d) => {
+        const t = d.threads.find((x) => x.id === threadId);
+        if (!t) return;
+        t.worktreeDir = res.directory;
+        t.updatedAt = Date.now();
+      });
+      // F12: scripts marked "run when a worktree is created" run inside the
+      // fresh worktree via real terminals — failures are reported by name,
+      // never silently skipped and never a worktree-creation failure.
+      const setup = this.runWorktreeSetupScripts(threadId, project);
+      if (setup.ran + setup.failed.length > 0) res.setup = setup;
+      this.emit({ type: "thread-updated", thread: surviving });
+      return res;
+    } finally {
+      this.creatingWorktreeThreads.delete(threadId);
     }
-    this.store.update((d) => {
-      const t = d.threads.find((x) => x.id === threadId);
-      if (!t) return;
-      t.worktreeDir = res.directory;
-      t.updatedAt = Date.now();
-    });
-    // F12: scripts marked "run when a worktree is created" run inside the
-    // fresh worktree via real terminals — failures are reported by name,
-    // never silently skipped and never a worktree-creation failure.
-    const setup = this.runWorktreeSetupScripts(threadId, project);
-    if (setup.ran + setup.failed.length > 0) res.setup = setup;
-    this.emit({ type: "thread-updated", thread: surviving });
-    return res;
   }
 
   /** F11 branch menu — the thread's execution directory (own worktree
@@ -4313,10 +4323,12 @@ export class Engine {
       source.title,
       source.continuation,
     );
+    const lang = this.store.state.settings.language;
+    const sourceTitle = source.title === "New thread" ? mainT(lang, "New thread") : source.title;
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: source.projectId,
-      title: `Continued: ${source.title}`,
+      title: mainT(lang, "Continued: %@", [sourceTitle]),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       messages: [],
@@ -4404,11 +4416,14 @@ export class Engine {
             inheritedContinuation,
           )
         : undefined;
+    const lang = this.store.state.settings.language;
+    const sourceDisplayTitle =
+      source.title === "New thread" ? mainT(lang, "New thread") : source.title;
     const now = Date.now();
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: source.projectId,
-      title: branchTitle(source.title, this.store.state.settings.language),
+      title: branchTitle(sourceDisplayTitle, lang),
       titleUserSet: true,
       createdAt: now,
       updatedAt: now,
@@ -4439,7 +4454,7 @@ export class Engine {
       ...(continuation ? { continuation } : {}),
       branchOrigin: {
         sourceThreadId: source.id,
-        sourceTitle: source.title,
+        sourceTitle: sourceDisplayTitle,
         ...(slice.lastCopiedMessageId !== undefined
           ? { lastCopiedMessageId: slice.lastCopiedMessageId }
           : {}),
@@ -4563,15 +4578,18 @@ export class Engine {
     const target = projectId ?? null;
     if (target) this.mustProject(target);
     if (thread.projectId === target) return true;
-    // Frozen gate: not archived, no started turn, nothing live.
-    const started =
-      thread.turn !== null ||
-      thread.hasStartedTurn === true ||
-      this.readThreadMessages(id).some((m) => m.role === "user");
+    // Frozen canChangeThreadAffiliation: a movable chat is an unstarted,
+    // unbranched lead with no helper/head role and no descendants, and
+    // nothing live or waiting. The stored document is authoritative for a
+    // lazy thread whose messages are not in memory yet.
+    const hasUserMessages = this.readThreadMessages(id).some((m) => m.role === "user");
     if (
-      thread.isArchived ||
-      started ||
-      thread.branchOrigin !== undefined ||
+      !canChangeThreadAffiliation(
+        thread,
+        this.store.state.threads,
+        hasUserMessages,
+        this.creatingWorktreeThreads.has(id),
+      ) ||
       this.limitWaits.has(id)
     )
       return false;
@@ -9383,7 +9401,9 @@ export class Engine {
     const text = limitHandoffText(thread, touched);
     this.clearLimitWait(threadId);
     const made = this.createThread(thread.projectId);
-    this.pushSystemNote(thread, `Work handed off to "${made.title}".`);
+    const lang = this.store.state.settings.language;
+    const madeDisplayTitle = made.title === "New thread" ? mainT(lang, "New thread") : made.title;
+    this.pushSystemNote(thread, `Work handed off to "${madeDisplayTitle}".`);
     return { threadId: made.id, text };
   }
 

@@ -151,6 +151,16 @@ describe("engine forwardThread (F09)", () => {
     r.store.close();
   });
 
+  it("localizes an untitled source title in the forwarded title", async () => {
+    const r = makeEngine(tmp("tivano-fwd-"));
+    r.engine.setSettings({ language: "zh-Hans" });
+    const src = r.engine.createThread(null, "New thread");
+    const dest = r.engine.forwardThread(src.id);
+    expect(dest.title).toBe("续：新对话");
+    r.engine.shutdown();
+    r.store.close();
+  });
+
   it("first send carries the forwarded prompt once; shown text stays the user's", async () => {
     const r = makeEngine(tmp("tivano-fwd-"));
     const src = r.engine.createThread(null, "Origin");

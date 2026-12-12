@@ -102,6 +102,8 @@ const HOOKS = {
   toolboxButton: ".toolbox-btn",
   toolboxTabs: ".toolbox-tabs [role=tab]",
   settingsPages: "[data-settings-page]",
+  infoMark: ".info-mark",
+  infoPop: ".info-pop",
   weather: ".skylight",
   weatherFull: ".weather-window-layer",
   guideDismiss: /^(知道了|Got it)$/,
@@ -495,9 +497,23 @@ const SCENES = [
         const id = asciiPart(await item.getAttribute("data-settings-page")) || `page-${i + 1}`;
         await item.click();
         await t.settle(1200);
+        let closeInfo = false;
+        if (id === "hydra") {
+          const mark = t.page.locator(`.hydra-section ${HOOKS.infoMark}`).first();
+          await mark.hover();
+          await t.settle(700);
+          if (!(await t.page.locator(HOOKS.infoPop).first().isVisible()))
+            throw new Error(`Settings hydra info popover did not open (${HOOKS.infoMark})`);
+          closeInfo = true;
+        }
         let previous = -1;
         for (let n = 0; n < 12; n++) {
           await t.shot(`${id}-${n}`, label);
+          if (closeInfo) {
+            await t.page.keyboard.press("Escape");
+            await t.settle(350);
+            closeInfo = false;
+          }
           const top = await t.page.evaluate(() => {
             // The page column is the largest scroller that is on top: a
             // chat timeline behind a Settings overlay does not count.

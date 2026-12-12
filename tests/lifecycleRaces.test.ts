@@ -195,6 +195,26 @@ describe("P1-40 chat lifecycle races", () => {
     expect(thread(r.engine, t.id)!.worktreeDir).toBeUndefined();
   });
 
+  it("moving a thread mid-worktreeAdd is refused before the copy binds", async () => {
+    const removed: string[] = [];
+    const held: { add?: (r: WorktreeResult) => void } = {};
+    const r = rig([], { n: 0 }, heldWorktrees(removed, held));
+    const target = r.engine.createProject("target");
+    const t = r.engine.createThread(r.projectId);
+    const p = r.engine.createThreadWorktree(t.id);
+    await waitFor(() => held.add !== undefined);
+    expect(r.engine.moveThreadToProject(t.id, target.id)).toBe(false);
+    expect(thread(r.engine, t.id)!.projectId).toBe(r.projectId);
+    const dir = join(tmp("race-wt-"), "wt-move");
+    mkdirSync(dir, { recursive: true });
+    held.add!({ kind: "created", directory: dir, branch: "wt-move" });
+    const res = await p;
+    expect(res).toMatchObject({ kind: "created", directory: dir });
+    expect(thread(r.engine, t.id)!.projectId).toBe(r.projectId);
+    expect(thread(r.engine, t.id)!.worktreeDir).toBe(dir);
+    expect(removed).toEqual([]);
+  });
+
   it("deleting mid auto-probe never starts the provider", async () => {
     const seen: TurnContext[] = [];
     const removed: string[] = [];

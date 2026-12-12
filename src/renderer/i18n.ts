@@ -230,7 +230,8 @@ const zhHans: Record<string, string> = {
   "The running total, so the year fills as it goes":
     "累计总量，随时间推移逐渐填满全年",
   "Archive thread": "归档对话",
-  "Could not change thread location": "无法更改对话位置",
+  "Could not change thread location": "无法更改对话归属",
+  "Thread location can only be changed before the first message.": "只能在发送第一条消息前更改对话归属。",
   "Restore thread": "恢复对话",
   "Archived": "已归档",
   "Pin thread": "置顶对话",
@@ -482,9 +483,9 @@ const zhHans: Record<string, string> = {
   "not resumed": "未继续",
   "Nothing here yet — send a message below": "还没有内容 —— 在下方发送一条消息",
   "What should we build?": "我们要构建什么？",
-  "What should we build in %@?": "要在 %@ 里构建什么？",
-  "Work without a project": "不关联项目",
-  "Choose another project": "选择另一个项目",
+  "What should we build in %@?": "我们要在 %@ 里构建什么？",
+  "Work without a project": "不在项目里工作",
+  "Choose another project": "选择其他项目",
   "Choose thread location": "选择对话位置",
   "Add project…": "添加项目…",
   "Add": "添加",
@@ -1103,6 +1104,8 @@ const zhHans: Record<string, string> = {
   "1 head working": "1 个子智能体正在工作",
   "%d heads working": "%d 个子智能体正在工作",
   "Sub-agents are on": "子代理已开启",
+  "Sub-agents run on this chat's model": "子代理使用本对话的模型",
+  "Sub-agents run on this chat's model and effort.": "子代理使用本对话的模型和强度。",
   "1 sub-agent working": "1 个子代理工作中",
   "No sub-agents out yet": "尚未派出子代理",
   "Sub-agents are off for this chat": "本对话已关闭子代理",
@@ -1119,6 +1122,19 @@ const zhHans: Record<string, string> = {
   "Turn sub-agents on for this chat": "为本对话开启子代理",
   "Turn sub-agents off for this chat": "为本对话关闭子代理",
   "Sub-agents are on for this chat": "本对话已开启子代理",
+  "Meet sub-agents": "认识子代理",
+  "Sub-agents are on. This chat leads the work, delegating independent pieces to parallel sub-agents instead of doing everything itself.":
+    "子代理已开启。当前对话负责统筹，将独立部分交给多个子代理并行完成，而不是全部自己处理。",
+  "One chat leads a team of sub-agents, keeping judgement and delegating independent work.":
+    "一个对话由主代理带领一组子代理，负责核心判断并委派独立工作。",
+  "Sub-agents go out in parallel": "子代理并行工作",
+  "A sub-agent gets a self-contained brief and its own panel beside the chat, on the model its combo names or the chat's own.":
+    "子代理会收到一份独立的简报，并在对话旁拥有自己的面板，使用模型搭配中指定的模型或对话自己的模型。",
+  "Combos": "模型搭配",
+  "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Hydra.":
+    "模型搭配用于指定由哪个模型担任主代理，以及由哪个模型或服务商运行子代理：例如由 Opus 带领 Sonnet，或由 Claude 带领 Gemini 子代理。未设置模型搭配时，子代理会以常规强度使用本对话的模型。模型搭配可在模型选择器和“设置 › Hydra”中管理。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.":
+    "在对话中右键点击子代理按钮，即可为该对话关闭或开启子代理。",
   "Meet Hydra": "认识 Hydra",
   "How Hydra works": "Hydra 的工作方式",
   "How heads work": "子智能体的工作方式",
@@ -1131,7 +1147,7 @@ const zhHans: Record<string, string> = {
   "Its own copy of the checkout": "独立的检出目录副本",
   "With the switch on, each head works in a copy of the project so heads never trip over each other; its changes land in the chat's checkout when it reports.":
     "开启后，每个子智能体会在项目副本中工作，互不干扰；它汇报时，改动会合入对话的检出目录。",
-  "Reports back to the lead": "向主导模型汇报",
+  "Reports back to the lead": "向主代理汇报",
   "A finished head hands its report to the lead, which checks the work and answers you. Completed heads collapse automatically; their reports stay in completion cards in the chat.":
     "子智能体完成后将报告交给主导模型，由它检查工作并回复你。完成的子智能体会自动收起，工作报告保留在聊天里的完成卡片中。",
   // P1-36: sub-agent modes — frozen verbatim zh-Hans.
@@ -1227,15 +1243,15 @@ const zhHans: Record<string, string> = {
     "在对话中右键点击 Hydra 标记，可为该对话关闭或开启 Hydra。",
   "Hydra is on. Big jobs go out to a team of heads, so this chat leads instead of doing everything itself.":
     "Hydra 已开启。较大的任务会分派给一组子智能体，此对话负责统筹，而不是独自完成所有工作。",
-  "You ask, the chat leads": "你提需求，对话来统筹",
+  "You ask, the chat leads": "你提需求，主对话统筹",
   "Ask as you always do. Small things it does itself; anything bigger it splits into briefs.":
     "像平常一样提问。小事它自己完成，较大的任务会拆分成简报。",
   "Heads go out in parallel": "子智能体并行出发",
   "Each head gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.":
     "每个子智能体领取一份简报，并在对话旁拥有自己的面板。Hank、Walter、Ada 等会同时工作。",
-  "Reports come back, the lead finishes": "汇报返回，主对话收尾",
+  "Reports come back, the lead finishes": "汇报回来，由主代理收尾",
   "The lead checks their work, fixes what needs fixing and answers you. Their changes land as one merge.":
-    "主对话检查它们的工作、修复需要修复的部分并回答你。它们的改动作为一次合并落回。",
+    "主代理会检查结果、修正问题并回复你，所有改动将一次性合入。",
   "A pair says which model leads and which model, or which provider, runs the heads. Without one, the heads run on this chat's model at a working effort. Pairs live in the model picker and in Settings › Hydra.":
     "组合指定哪个模型统筹、哪个模型或服务商运行子智能体。没有组合时，子智能体以工作强度使用此对话的模型。组合在模型选择器和「设置 › Hydra」中配置。",
   "Right-click the mark to switch Hydra off or on per chat.": "右键点击标记可按对话开关 Hydra。",
@@ -2440,6 +2456,19 @@ const zhHans: Record<string, string> = {
   "Status": "状态",
   "Executable path": "可执行文件路径",
   "Not set": "未设置",
+  "Ask as you always do. The lead keeps tightly coupled work and decides which independent pieces to brief to sub-agents.": "像平常一样提出需求。主代理自己处理紧密关联的工作，并决定将哪些独立部分写成简报交给子代理。",
+  "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "每个子代理各领一份简报，在对话旁拥有自己的面板。Hank、Walter、Ada 等同时工作。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.": "在对话中右键点击子代理按钮，可按对话关闭或开启子代理。",
+  "Each sub-agent gets one brief and a panel of its own beside the chat, all working at the same time. Sub-agents use the selected models to do their tasks, then return their reports to the lead chat.": "每个子代理各领一份简报，在对话旁拥有自己的面板并同时工作，使用所选模型完成任务后将报告返回主对话。",
+  "With the switch on, each sub-agent works in a copy of the project so sub-agents never trip over each other; its changes land in the chat's checkout when it reports.": "开启后，每个子代理在独立的项目副本中工作，互不干扰；汇报时其改动会合并回该对话的检出目录。",
+  "A finished sub-agent hands its report to the lead, which checks the work and answers you. Completed sub-agents collapse automatically; their reports stay in completion cards in the chat.": "完成工作的子代理会将报告交回主代理，由主代理检查结果并回复你。已完成的子代理会自动收起，报告保留在对话的完成卡片中。",
+  "Codex sub-agent history": "Codex 子代理历史",
+  "Archive completed sub-agents and keep the option to continue.": "归档已完成的子代理，并保留继续对话的可能。",
+  "Only newly dispatched sub-agents": "仅新派发的子代理",
+  "Only newly dispatched Codex sub-agents managed by Tivano can be archived after successful completion. Lead chats, older sessions, sub-agents with user follow-ups or descendant sessions, and sub-agents not confirmed idle stay visible.": "仅由 Tivano 管理、新派发且成功完成的 Codex 子代理会在完成后自动归档。主对话、旧会话、有用户追问或派生子会话的子代理，以及尚未确认空闲的子代理仍保持可见。",
+  "How sub-agent teams work": "子代理团队的工作方式",
+  "How sub-agents work": "子代理的工作方式",
+  "About Codex sub-agent history": "关于 Codex 子代理历史",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {

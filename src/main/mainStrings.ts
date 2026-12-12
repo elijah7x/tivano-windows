@@ -144,6 +144,20 @@ export const MAIN_STRINGS = {
     ko: "이 클라이언트 또는 반환 주소가 Tivano에 등록되어 있지 않습니다.",
     fr: "Ce client ou son adresse de retour n’est pas enregistré auprès de Tivano.",
   },
+  "New thread": {
+    "zh-Hans": "新对话",
+    "zh-Hant": "新對話",
+    ja: "新規スレッド",
+    ko: "새 스레드",
+    fr: "Nouvelle conversation",
+  },
+  "Continued: %@": {
+    "zh-Hans": "续：%@",
+    "zh-Hant": "續：%@",
+    ja: "続き：%@",
+    ko: "이어서: %@",
+    fr: "Suite : %@",
+  },
 } as const satisfies Record<string, Record<Exclude<LanguageId, "en">, string>>;
 
 export function mainT(
