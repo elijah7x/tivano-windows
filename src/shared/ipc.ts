@@ -205,6 +205,8 @@ export const REQUEST_CHANNELS = [
   "quick:show",
   "quick:hide",
   "quick:state",
+  "quick:resize",
+  "quick:picker",
   "quick:send",
   "quick:expand",
   "projects:scripts:set",
@@ -361,6 +363,12 @@ const vAnswers: Validator<Record<string, string[]>> = (v) => {
   return out;
 };
 
+const vQuickCommand = vObject({
+  name: vNonEmptyString(64),
+  detail: vMaxString(500),
+  isBuiltIn: vBoolean,
+});
+
 export const requestValidators = {
   "state:get": vObject({}),
   "app:info": vObject({}),
@@ -384,16 +392,32 @@ export const requestValidators = {
   "quick:show": vObject({}),
   "quick:hide": vObject({}),
   "quick:state": vObject({}),
+  "quick:resize": vObject({ height: vInt(120, 760) }),
+  "quick:picker": vObject({ open: vBoolean }),
   "quick:send": vObject({
-    text: vNonEmptyString(4000),
+    // Attachment-only sends are legal (frozen QuickChatState.isEmpty) —
+    // main still refuses a genuinely empty turn.
+    text: vMaxString(4000),
     openApp: vBoolean,
     model: vOptional(vNullable(vNonEmptyString(160))),
     pairId: vOptional(vNullable(vNonEmptyString(120))),
+    plan: vOptional(vBoolean),
+    command: vOptional(vQuickCommand),
+    attachments: vOptional(vArray(
+      vObject({ name: vNonEmptyString(500), data: vBlob(64 * 1024 * 1024) }),
+      8,
+    )),
   }),
   "quick:expand": vObject({
     text: vString,
     model: vOptional(vNullable(vNonEmptyString(160))),
     pairId: vOptional(vNullable(vNonEmptyString(120))),
+    plan: vOptional(vBoolean),
+    command: vOptional(vQuickCommand),
+    attachments: vOptional(vArray(
+      vObject({ name: vNonEmptyString(500), data: vBlob(64 * 1024 * 1024) }),
+      8,
+    )),
   }),
   "projects:delete": vObject({ id: vId }),
   "threads:create": vObject({
@@ -480,7 +504,10 @@ export const requestValidators = {
   // F05 @-mention: the renderer names a thread and a query only — main
   // resolves the thread's working directory and returns relative paths.
   "mention:search": vObject({
-    threadId: vId,
+    // Normal composer rows name their thread. Quick chat has no thread yet,
+    // so it names the project its preview belongs to; main resolves both.
+    threadId: vOptional(vId),
+    projectId: vOptional(vId),
     query: vMaxString(500),
   }),
   // F05 downloads popover: listing, id-scoped attach, folder reveal.
@@ -861,9 +888,18 @@ export type AppEvent = AppEventPayload & { rev?: number };
 
 type AppEventPayload =
   | { type: "snapshot"; snapshot: import("./types").Snapshot }
-  /** v2.2.34 quick chat: expand carries the draft into the main
-   *  composer's selected thread (frozen "expand" button). */
-  | { type: "quick-draft"; text: string }
+  /** v2.2.34 quick chat: expand carries the draft into the named full
+   *  chat's composer (frozen quickDraft handoff). A quick send whose
+   *  default worktree is still preparing uses the same handoff and asks
+   *  the composer to send only if the draft remains untouched. */
+  | {
+      type: "quick-draft";
+      text: string;
+      threadId?: string;
+      attachments?: import("./types").AttachmentRef[];
+      command?: import("./slashCommands").DraftCommand;
+      sendWhenWorktreeReady?: boolean;
+    }
   | { type: "project-added"; project: import("./types").Project }
   | { type: "project-updated"; project: import("./types").Project }
   | { type: "project-removed"; projectId: string }

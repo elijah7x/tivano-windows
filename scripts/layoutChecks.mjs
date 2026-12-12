@@ -492,7 +492,7 @@ export async function runShelfChecks({ launch: launchApp, instances, snap, check
   await boundedClose(s2.app, s2.proc, {});
 }
 
-// ---- session 31: v2.2.34 quick chat — panel, send, expand, hide -------
+// ---- session 31: P0-21 quick chat — floating panel, context, send, expand, hide -------
 export async function runQuickChecks({ launch: launchApp, instances, snap, outDir, check, boundedClose }) {
   const { mkdirSync } = await import("node:fs");
   const { join } = await import("node:path");
@@ -523,8 +523,53 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
     windows: app.windows().length,
   });
   await quick.waitForSelector(".quick-input", { timeout: 8000 });
+  const qcMetrics = await quick.evaluate(() => {
+    const card = document.querySelector(".quick-root");
+    const input = document.querySelector(".quick-input");
+    const send = document.querySelector(".quick-send");
+    const cs = card ? getComputedStyle(card) : null;
+    const ins = input ? getComputedStyle(input) : null;
+    const box = send?.getBoundingClientRect();
+    return {
+      cardWidth: card?.getBoundingClientRect().width,
+      radius: cs?.borderTopLeftRadius,
+      fontSize: ins?.fontSize,
+      sendWidth: box?.width,
+      sendHeight: box?.height,
+      hasContext: !!document.querySelector(".quick-context-anchor"),
+    };
+  });
+  verify(
+    "QC-01b panel matches the frozen 640/radius-26/16pt/round-send composition",
+    qcMetrics.cardWidth === 640 &&
+      qcMetrics.radius === "26px" &&
+      qcMetrics.fontSize === "16px" &&
+      qcMetrics.sendWidth === 32 &&
+      qcMetrics.sendHeight === 32 &&
+      qcMetrics.hasContext,
+    qcMetrics,
+  );
+  await quick.locator('[aria-label="Add context"]').click();
+  await quick.locator('.quick-context-menu button', { hasText: "Plan" }).click();
+  const planVisible = await quick.evaluate(() => ({
+    chip: !!document.querySelector(".quick-chip"),
+    placeholder: document.querySelector(".quick-input")?.getAttribute("placeholder"),
+  }));
+  verify(
+    "QC-01c context popover toggles the frozen plan chip and placeholder",
+    planVisible.chip && planVisible.placeholder === "Describe what you want to plan",
+    planVisible,
+  );
 
   // QC-02: Return sends a new chat — a real thread+turn via the engine.
+  // The synthetic attachment crosses as bytes and lands as the same kind
+  // of bounded library copy as a paste/drop attachment.
+  await quick.setInputFiles(".quick-file-input", {
+    name: "quick-note.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("synthetic quick attachment"),
+  });
+  await quick.waitForSelector(".quick-attachment", { timeout: 5000 });
   await quick.fill(".quick-input", "quick hello");
   await quick.press(".quick-input", "Enter");
   await page.waitForFunction(
@@ -538,8 +583,12 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
     "QC-02 Return sends it as a new chat",
     !!quickThread &&
       sentSnap.selectedThreadId === quickThread.id &&
+      quickThread.interactionMode === "plan" &&
       quickThread.messages.some(
-        (m) => m.role === "user" && m.content === "quick hello",
+        (m) =>
+          m.role === "user" &&
+          m.content === "quick hello" &&
+          m.attachments?.some((a) => a.name === "quick-note.txt"),
       ),
     { id: quickThread?.id, selected: sentSnap.selectedThreadId },
   );
@@ -564,7 +613,7 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   // QC-04: expand starts the full chat the draft belongs to and carries
   // the text into its composer on the first click.
   const expandBefore = await snap(page);
-  await quick2.locator(".quick-act", { hasText: "⤢" }).click();
+  await quick2.locator('[aria-label="Open in Tivano"]').click();
   await page.waitForFunction(
     (n) => window.tivano.invoke("state:get", {}).then((s) => s.threads.length > n),
     expandBefore.threads.length,

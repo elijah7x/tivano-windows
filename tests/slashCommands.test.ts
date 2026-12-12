@@ -12,6 +12,7 @@ import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
 import {
   builtinSlashCommands,
+  quickSlashQueryAt,
   slashQueryAt,
   slashSuggestions,
   type SlashCommand,
@@ -98,6 +99,27 @@ describe("frozen slashQueryAt activation (start == 0, word under caret)", () => 
     expect(slashQueryAt("hi /plan", 6)).toBeNull();
     expect(slashQueryAt("plan", 2)).toBeNull();
     expect(slashQueryAt("", 0)).toBeNull();
+  });
+});
+
+describe("P0-21 quick slash activation (whitespace-bounded word)", () => {
+  it("activates at the start like the full composer", () => {
+    expect(quickSlashQueryAt("/pl", 2)).toEqual({ query: "pl", start: 0, end: 3 });
+  });
+
+  it("activates for an inline slash word, which the full composer rejects", () => {
+    expect(quickSlashQueryAt("hello /comp world", 9)).toEqual({
+      query: "comp",
+      start: 6,
+      end: 11,
+    });
+    expect(slashQueryAt("hello /comp world", 9)).toBeNull();
+  });
+
+  it("closes outside the word and for a nested slash", () => {
+    expect(quickSlashQueryAt("hello /comp world", 2)).toBeNull();
+    expect(quickSlashQueryAt("/a/b", 3)).toBeNull();
+    expect(quickSlashQueryAt("hello world", 8)).toBeNull();
   });
 });
 

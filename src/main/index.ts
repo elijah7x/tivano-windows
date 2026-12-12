@@ -27,6 +27,7 @@ import {
   Menu,
   nativeTheme,
   powerSaveBlocker,
+  screen,
   shell,
   systemPreferences,
 } from "electron";
@@ -495,7 +496,11 @@ app.on("before-quit", (e) => {
   if (!coordinator.allowQuit) {
     e.preventDefault();
     coordinator.requestClose();
+    return;
   }
+  // The frameless quick panel is hidden rather than closed in normal use;
+  // a real quit must still destroy it or the process survives app.close().
+  if (quickWin && !quickWin.isDestroyed()) quickWin.destroy();
 });
 
 bootstrap = app.whenReady().then(async () => {
@@ -665,9 +670,18 @@ bootstrap = app.whenReady().then(async () => {
   const broadcastToMain = forwardEvents(win.webContents);
   const broadcast: ReturnType<typeof forwardEvents> = (e) => {
     broadcastToMain(e);
-    // Quick chat is a second persistent renderer: it must observe settings
-    // changes too, or a hidden/reopened panel keeps stale presets.
-    if (e.type === "settings-changed" && quickWin && !quickWin.isDestroyed())
+    // Quick chat is a second persistent renderer: it must observe the
+    // low-frequency state it renders (settings, chat rows for mentions and
+    // slash recency), or a hidden/reopened panel keeps stale presets.
+    if (
+      (e.type === "settings-changed" ||
+        e.type === "thread-added" ||
+        e.type === "thread-updated" ||
+        e.type === "thread-removed" ||
+        e.type === "slash-recorded") &&
+      quickWin &&
+      !quickWin.isDestroyed()
+    )
       forwardEvents(quickWin.webContents)(e);
   };
   const onAccentColorChanged = (_event: Electron.Event, newColor: string) => {
@@ -953,46 +967,79 @@ bootstrap = app.whenReady().then(async () => {
   // the global shortcut is registered only while quickChatEnabled is on
   // (frozen ⇧⌘Space default). Electron has no nonactivating NSPanel —
   // the box takes real focus and click-away hides it, keeping the draft.
+  let quickFilePickerOpen = false;
   const ensureQuickWin = (): BrowserWindow => {
     if (quickWin && !quickWin.isDestroyed()) return quickWin;
     admittingQuickContents = true;
     try {
       quickWin = new BrowserWindow({
-      width: 620,
-      height: 220,
+      width: 688,
+      height: 160,
       frame: false,
-      resizable: true,
+      resizable: false,
+      transparent: true,
       alwaysOnTop: true,
       skipTaskbar: true,
       show: false,
-      backgroundColor: "#1E1E20",
+      backgroundColor: "#00000000",
       webPreferences: {
         preload: join(__dirname, "..", "preload", "index.cjs"),
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
         spellcheck: false,
+        additionalArguments: [`--tivano-initial-scheme=${initialScheme}`],
       },
       });
     } finally {
       admittingQuickContents = false;
     }
     void quickWin.loadFile(indexFile, { hash: "quick" });
-    quickWin.on("blur", () => quickWin?.hide());
+    quickWin.on("blur", () => {
+      // Frozen chooseFiles/runModal: the OS file picker may take focus
+      // without counting as click-away. Focus returning to the panel
+      // re-arms the ordinary blur hide.
+      if (!quickFilePickerOpen) quickWin?.hide();
+    });
+    quickWin.on("focus", () => {
+      quickFilePickerOpen = false;
+    });
     quickWin.on("closed", () => {
+      quickFilePickerOpen = false;
       quickWin = null;
     });
     return quickWin;
   };
+  const positionQuick = (q: BrowserWindow): void => {
+    // Frozen QuickChatPanelController: the panel follows the display with
+    // the pointer and sits about 22% down the visible frame. Electron
+    // cannot make an NSPanel nonactivating, but it only takes focus here —
+    // while shown — never merely because the shortcut registration exists.
+    const pt = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(pt);
+    const area = display.workArea;
+    const size = q.getSize();
+    const w = size[0] ?? 688;
+    const h = size[1] ?? 160;
+    const x = Math.round(area.x + (area.width - w) / 2);
+    const y = Math.round(area.y + area.height * 0.22 - 24);
+    q.setPosition(x, y);
+  };
   const showQuick = (): void => {
     const q = ensureQuickWin();
     if (eng.readOnly) return;
-    q.center();
+    positionQuick(q);
     q.show();
     q.focus();
   };
   const hideQuick = (): void => {
     quickWin?.hide();
+  };
+  const toggleQuick = (): void => {
+    // Frozen QuickChatPanelController.toggle: pressing the global chord
+    // while the key panel is up dismisses it; otherwise it shows.
+    if (quickWin && !quickWin.isDestroyed() && quickWin.isVisible()) hideQuick();
+    else showQuick();
   };
   const chordToAccelerator = (chord: {
     key: string;
@@ -1019,11 +1066,13 @@ bootstrap = app.whenReady().then(async () => {
     return parts.join("+");
   };
   let quickAcc: string | null = null;
+  let quickShortcutFailed = false;
   const refreshQuickChord = (): void => {
     if (quickAcc) {
       globalShortcut.unregister(quickAcc);
       quickAcc = null;
     }
+    quickShortcutFailed = false;
     const s = eng.snapshot().settings;
     if (!s.quickChatEnabled || eng.readOnly) return;
     const chord = effectiveChord(
@@ -1033,10 +1082,12 @@ bootstrap = app.whenReady().then(async () => {
     );
     if (!chord) return;
     const acc = chordToAccelerator(chord);
-    if (!acc) return;
-    if (globalShortcut.register(acc, showQuick)) quickAcc = acc;
-    // A failed register (chord already held by another app) leaves the
-    // feature simply inactive — honest, no retry storm.
+    if (!acc) {
+      quickShortcutFailed = true;
+      return;
+    }
+    if (globalShortcut.register(acc, toggleQuick)) quickAcc = acc;
+    else quickShortcutFailed = true;
   };
 
   let postWindowStarted = false;
@@ -1115,16 +1166,35 @@ bootstrap = app.whenReady().then(async () => {
       show: showQuick,
       hide: hideQuick,
       isVisible: () => quickWin?.isVisible() ?? false,
+      shortcutFailed: () => quickShortcutFailed,
+      setFilePickerOpen: (open) => {
+        quickFilePickerOpen = open === true;
+      },
+      resize: (height) => {
+        if (!quickWin || quickWin.isDestroyed()) return;
+        const h = Math.max(120, Math.min(760, Math.round(height)));
+        const w = quickWin.getSize()[0] ?? 688;
+        quickWin.setSize(w, h);
+      },
       // Expand carries the text into the main composer's selected thread
       // (frozen quickDraft → full chat handoff).
-      expand: (text) => {
+      expand: (text, attachments, threadId, command) => {
         if (!win || win.isDestroyed()) return;
         if (win.isMinimized()) win.restore();
         win.show();
         win.focus();
         // Must ride engine emit — direct broadcast lacks the rev stamp
         // and the renderer drops unstamped events.
-        eng.announceQuickDraft(text);
+        eng.announceQuickDraft(
+          text,
+          attachments,
+          threadId || command
+            ? {
+                ...(threadId ? { threadId } : {}),
+                ...(command ? { command } : {}),
+              }
+            : undefined,
+        );
         hideQuick();
       },
     },
@@ -1183,6 +1253,12 @@ bootstrap = app.whenReady().then(async () => {
           const dir = eng.threadDirectory(threadId);
           if (dir === null || !(await FileIndexService.existsAsync(dir)))
             return { paths: [] };
+          return { paths: await index.search(dir, query) };
+        },
+        searchProject: async (projectId: string, query: string) => {
+          const project = eng.snapshot().projects.find((p) => p.id === projectId);
+          const dir = project?.directoryStatus === "available" ? project.directory : undefined;
+          if (!dir || !(await FileIndexService.existsAsync(dir))) return { paths: [] };
           return { paths: await index.search(dir, query) };
         },
       };
@@ -1296,6 +1372,9 @@ bootstrap = app.whenReady().then(async () => {
   postWindowFallback.unref?.();
   win.on("closed", () => {
     clearTimeout(postWindowFallback);
+    // The quick panel is a hidden persistent auxiliary window. Once the
+    // single main window really closes, it must not keep the process alive.
+    if (quickWin && !quickWin.isDestroyed()) quickWin.destroy();
     win = null;
     revealMainWindow = null;
   });

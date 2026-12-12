@@ -163,6 +163,17 @@ export class ClientStore {
    *  threads:resend while it is set. Ephemeral like drafts. */
   private editTargets = new Map<string, { turnId: string; messageId: string }>();
   private pendingSends = new Set<string>();
+  /** P0-21 quick sends waiting for their default worktree, keyed by the
+   *  new thread. The fingerprint is the frozen untouched-draft check: an
+   *  edit, removed chip, quote/command, deletion, or already-started turn
+   *  means the delayed send must not take the user's composer. */
+  private pendingQuickSends = new Map<string, {
+    text: string;
+    attachmentIds: string[];
+    command?: DraftCommand;
+    deadline: number;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
   /** The draft version each in-flight send submitted — lets turn-unsent
    *  tell "the composer still holds exactly this send" (the rollback is
    *  already sitting in the box) from "the user typed meanwhile". */
@@ -582,17 +593,83 @@ export class ClientStore {
     threadId: string,
     text: string,
     attachments?: AttachmentRef[],
+    command?: DraftCommand,
   ): void {
     const prev = this.drafts.get(threadId);
     this.clearPrediction(threadId, false);
     this.drafts.set(threadId, {
       text,
       version: (prev?.version ?? 0) + 1,
+      ...(command ? { command: { ...command } } : {}),
       ...(attachments?.length
         ? { attachments: attachments.map((a) => ({ ...a })) }
         : {}),
     });
     this.notify();
+  }
+
+  private clearPendingQuickSend(threadId: string): void {
+    const pending = this.pendingQuickSends.get(threadId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingQuickSends.delete(threadId);
+  }
+
+  private armPendingQuickSend(
+    threadId: string,
+    text: string,
+    attachments?: AttachmentRef[],
+    command?: DraftCommand,
+  ): void {
+    this.clearPendingQuickSend(threadId);
+    const deadline = Date.now() + 120_000;
+    const timer = setTimeout(() => {
+      this.pendingQuickSends.delete(threadId);
+    }, 120_000);
+    this.pendingQuickSends.set(threadId, {
+      text,
+      attachmentIds: (attachments ?? []).map((a) => a.id),
+      ...(command ? { command: { ...command } } : {}),
+      deadline,
+      timer,
+    });
+    // The worktree can have landed in the same event batch before the
+    // draft handoff; the first check must not wait for another update.
+    this.maybeSendQuickDraft(threadId);
+  }
+
+  private quickDraftUntouched(
+    threadId: string,
+    pending: { text: string; attachmentIds: string[]; command?: DraftCommand },
+  ): boolean {
+    const thread = this.thread(threadId);
+    if (!thread || thread.turn || thread.hasStartedTurn === true) return false;
+    const draft = this.drafts.get(threadId);
+    const sameCommand =
+      (!pending.command && !draft?.command) ||
+      (!!pending.command &&
+        !!draft?.command &&
+        pending.command.name === draft.command.name &&
+        pending.command.detail === draft.command.detail &&
+        pending.command.isBuiltIn === draft.command.isBuiltIn);
+    if (!draft || draft.text !== pending.text || !sameCommand || (draft.quotes?.length ?? 0) > 0)
+      return false;
+    const ids = (draft.attachments ?? []).map((a) => a.id);
+    return ids.length === pending.attachmentIds.length &&
+      ids.every((id, index) => id === pending.attachmentIds[index]);
+  }
+
+  private maybeSendQuickDraft(threadId: string): void {
+    const pending = this.pendingQuickSends.get(threadId);
+    if (!pending) return;
+    const thread = this.thread(threadId);
+    if (!thread?.worktreeDir) return;
+    if (Date.now() >= pending.deadline || !this.quickDraftUntouched(threadId, pending)) {
+      this.clearPendingQuickSend(threadId);
+      return;
+    }
+    this.clearPendingQuickSend(threadId);
+    void this.sendDraft(threadId);
   }
 
   /**
@@ -716,6 +793,7 @@ export class ClientStore {
     this.clearPacedTimer(threadId);
     this.clearWeatherFlash(threadId, false);
     this.clearPrediction(threadId, false);
+    this.clearPendingQuickSend(threadId);
     this.drafts.delete(threadId);
     this.editTargets.delete(threadId);
     this.pendingSends.delete(threadId);
@@ -900,9 +978,16 @@ export class ClientStore {
         break;
       }
       case "quick-draft": {
-        // v2.2.34 quick chat expand — the draft lands in the selected
-        // thread's composer (frozen quickDraft → full chat handoff).
-        if (s.selectedThreadId) this.setDraft(s.selectedThreadId, event.text);
+        // v2.2.34 quick chat handoff — the draft lands in the new full
+        // chat's composer. A workspace-gated send additionally arms the
+        // frozen untouched-draft check instead of letting main hijack a
+        // composer the user may edit while the worktree is prepared.
+        const target = event.threadId ?? s.selectedThreadId;
+        if (target) {
+          this.restoreBranchDraft(target, event.text, event.attachments, event.command);
+          if (event.sendWhenWorktreeReady)
+            this.armPendingQuickSend(target, event.text, event.attachments, event.command);
+        }
         break;
       }
       case "approval-requested": {
@@ -934,7 +1019,10 @@ export class ClientStore {
       }
       case "worktree-failed": {
         // F01: the default-workspace worktree failed — surface the
-        // reason in the same banner an IPC rejection would use.
+        // reason in the same banner an IPC rejection would use. A quick
+        // send leaves its handed-off draft in place, exactly as frozen
+        // opens the chat instead of discarding the words.
+        this.clearPendingQuickSend(event.threadId);
         this.lastError = `worktree: ${event.reason}`;
         break;
       }
@@ -996,6 +1084,7 @@ export class ClientStore {
       }
     }
     this.snapshot = { ...s, rev: this.snapshotRev };
+    if (event.type === "thread-updated") this.maybeSendQuickDraft(event.thread.id);
     this.notify();
   }
 

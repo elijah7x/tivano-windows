@@ -35,6 +35,7 @@ function patchEventTarget(target: object): void {
 function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<unknown>): {
   document: Document;
   fireFocus: () => void;
+  fireEvent: (event: unknown) => void;
   cleanup: () => void;
 } {
   const globals = globalThis as GlobalDomSlots;
@@ -64,12 +65,15 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   });
   const head = doc.createElement("head");
   const body = doc.createElement("body");
+  setRuntimeProp(doc.documentElement, "dataset", {});
+  setRuntimeProp(doc.documentElement, "style", { setProperty: () => {} });
   doc.documentElement.appendChild(head);
   doc.documentElement.appendChild(body);
   setRuntimeProp(doc, "head", head);
   setRuntimeProp(doc, "body", body);
   patchEventTarget(doc);
   const listeners = new Map<string, Array<() => void>>();
+  const eventListeners: Array<(event: unknown) => void> = [];
   const testWindow = {
     document: doc,
     HTMLIFrameElement: function HTMLIFrameElement(): void {},
@@ -82,7 +86,17 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
     dispatchEvent: () => true,
     setTimeout,
     clearTimeout,
-    tivano: { platform: "win32", invoke, onEvent: () => () => {} },
+    tivano: {
+      platform: "win32",
+      invoke,
+      onEvent: (fn: (event: unknown) => void) => {
+        eventListeners.push(fn);
+        return () => {
+          const idx = eventListeners.indexOf(fn);
+          if (idx >= 0) eventListeners.splice(idx, 1);
+        };
+      },
+    },
   };
   setRuntimeProp(doc, "defaultView", testWindow);
   globals.document = doc;
@@ -92,6 +106,9 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
     document: doc,
     fireFocus: () => {
       for (const fn of listeners.get("focus") ?? []) fn();
+    },
+    fireEvent: (event: unknown) => {
+      for (const fn of [...eventListeners]) fn(event);
     },
     cleanup: () => {
       if (previousWindow === undefined) delete globals.window;
@@ -163,6 +180,85 @@ describe("P2-42 preset picker UI", () => {
       expect(container.toString()).toContain('data-quick-choice-count="2"');
       expect(container.toString()).toContain('data-quick-preset-count="0"');
       expect(container.toString()).not.toContain("Synthetic team");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("P0-21 renders the frozen quick-chat card composition", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const html = container.toString();
+      expect(html).toContain('class="quick-stage"');
+      expect(html).toContain('class="quick-root"');
+      expect(html).toContain('class="quick-input"');
+      expect(html).toContain("Ask anything, or hand the agent a task…");
+      expect(html).toContain('class="quick-actions"');
+      expect(html).toContain('aria-label="Add context"');
+      expect(html).toContain('aria-label="Open in Tivano"');
+      expect(html).toContain('class="quick-send"');
+      expect(html).toContain('class="quick-file-input"');
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("P0-21 Quick chat follows a settings-language change", async () => {
+    const settings: Settings = { ...defaultSettings(), language: "zh-Hans" };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      expect(container.toString()).toContain("问点什么，或交给智能体一项任务…");
+      settings.language = "en";
+      await act(async () => {
+        dom.fireEvent({ type: "settings-changed", settings });
+        await Promise.resolve();
+      });
+      expect(container.toString()).toContain("Ask anything, or hand the agent a task…");
       await act(async () => {
         root.unmount();
       });
