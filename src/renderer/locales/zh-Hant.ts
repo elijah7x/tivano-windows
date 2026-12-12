@@ -726,6 +726,7 @@ export const zhHant: Record<string, string> = {
   "New branch name": "新分支名稱",
   "optional — defaults to wt-<thread>": "選填 — 預設為 wt-<對話>",
   "Worktree unavailable": "無法使用 worktree",
+  "New worktrees need a git repository with at least one commit.": "新的 worktree 需要至少有一個提交的 git 儲存庫。",
   "Removing worktree…": "正在移除 worktree…",
   "Remove worktree": "移除 worktree",
   "Creating worktree…": "正在建立 worktree…",

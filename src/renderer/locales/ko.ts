@@ -726,6 +726,7 @@ export const ko: Record<string, string> = {
   "New branch name": "새 브랜치 이름",
   "optional — defaults to wt-<thread>": "선택 사항 — 기본값 wt-<스레드>",
   "Worktree unavailable": "worktree를 사용할 수 없음",
+  "New worktrees need a git repository with at least one commit.": "새 worktree에는 커밋이 하나 이상 있는 git 저장소가 필요합니다.",
   "Removing worktree…": "worktree 제거 중…",
   "Remove worktree": "worktree 제거",
   "Creating worktree…": "worktree 생성 중…",

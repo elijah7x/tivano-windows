@@ -726,6 +726,7 @@ export const fr: Record<string, string> = {
   "New branch name": "Nom de la nouvelle branche",
   "optional — defaults to wt-<thread>": "facultatif — wt-<conversation> par défaut",
   "Worktree unavailable": "Worktree indisponible",
+  "New worktrees need a git repository with at least one commit.": "Les nouveaux worktrees nécessitent un dépôt git avec au moins un commit.",
   "Removing worktree…": "Suppression du worktree…",
   "Remove worktree": "Supprimer le worktree",
   "Creating worktree…": "Création du worktree…",

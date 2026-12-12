@@ -726,6 +726,7 @@ export const ja: Record<string, string> = {
   "New branch name": "新しいブランチ名",
   "optional — defaults to wt-<thread>": "任意 — デフォルトは wt-<スレッド>",
   "Worktree unavailable": "worktree を使用できません",
+  "New worktrees need a git repository with at least one commit.": "新しい worktree には、少なくとも 1 つのコミットがある git リポジトリが必要です。",
   "Removing worktree…": "worktree を削除中…",
   "Remove worktree": "worktree を削除",
   "Creating worktree…": "worktree を作成中…",

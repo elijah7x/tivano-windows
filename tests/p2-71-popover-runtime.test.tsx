@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { DOMImplementation } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../src/main/store";
-import type { TivanoApi } from "../src/renderer/client";
+import { clientStore, type TivanoApi } from "../src/renderer/client";
 import { Sidebar } from "../src/renderer/components/Sidebar";
 import { LanguageContext } from "../src/renderer/locale";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../src/renderer/useAnchoredPopover";
@@ -794,7 +794,7 @@ describe("P2-71 runtime anchored-popover coverage", () => {
     }
   });
 
-  it("rolls back the fresh thread when explicit worktree creation is unavailable", async () => {
+  it("keeps the fresh thread and shows the macOS alert when explicit worktree creation is unavailable", async () => {
     const dom = installMountedDom();
     const container = dom.document.createElement("div");
     dom.document.body.appendChild(container);
@@ -808,7 +808,7 @@ describe("P2-71 runtime anchored-popover coverage", () => {
     apiHolder.invoke = async (channel, payload) => {
       calls.push({ channel, payload });
       if (channel === "threads:create") return { id: "created-thread" };
-      if (channel === "threads:create-worktree") return { kind: "unavailable", reason: "no commits" };
+      if (channel === "threads:create-worktree") return { kind: "unavailable", reason: "git-repository-with-commit-required" };
       return {};
     };
     try {
@@ -848,11 +848,12 @@ describe("P2-71 runtime anchored-popover coverage", () => {
         channel: "threads:create-worktree",
         payload: { threadId: "created-thread" },
       });
-      expect(calls).toContainEqual({
-        channel: "threads:delete",
-        payload: { id: "created-thread" },
-      });
+      expect(calls.some((call) => call.channel === "threads:delete")).toBe(false);
+      expect(clientStore.lastError).toBe(
+        "Worktree unavailable: New worktrees need a git repository with at least one commit.",
+      );
     } finally {
+      clientStore.clearError();
       await unmount(root, dom);
     }
   });

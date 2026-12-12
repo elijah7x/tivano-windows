@@ -846,7 +846,9 @@ const zhHans: Record<string, string> = {
     "此分支已推送为 %@。只会修改本地名称：远端分支和拉取请求仍保留旧名称，之后推送可能需要重新设置上游。",
   "New branch name": "新分支名",
   "optional — defaults to wt-<thread>": "可选 —— 默认为 wt-<线程>",
-  "Worktree unavailable": "Worktree 不可用",
+  "Worktree unavailable": "无法创建 worktree",
+  "New worktrees need a git repository with at least one commit.":
+    "新的 worktree 需要至少有一个提交的 git 仓库。",
   "Removing worktree…": "正在移除 worktree…",
   "Remove worktree": "移除 worktree",
   "Creating worktree…": "正在创建 worktree…",

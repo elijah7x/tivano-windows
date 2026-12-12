@@ -141,6 +141,20 @@ describe.skipIf(!haveDirectGit)("thread worktrees (F11)", () => {
     expect(t.worktreeDir).toBeUndefined();
   });
 
+  it("requires a git repository with at least one commit before creating a worktree", async () => {
+    const plain = rig(tmp("wt-plain-"));
+    const noGit = await plain.engine.createThreadWorktree(plain.threadId);
+    expect(noGit.kind).toBe("unavailable");
+    if (noGit.kind === "unavailable") expect(noGit.reason).toBe("git-repository-with-commit-required");
+
+    const empty = tmp("wt-empty-repo-");
+    git(empty, ["init", "-b", "main"]);
+    const unborn = rig(empty);
+    const noCommit = await unborn.engine.createThreadWorktree(unborn.threadId);
+    expect(noCommit.kind).toBe("unavailable");
+    if (noCommit.kind === "unavailable") expect(noCommit.reason).toBe("git-repository-with-commit-required");
+  });
+
   it("removes the worktree and unbinds; a dirty checkout refuses honestly", async () => {
     const repo = mkRepo();
     const r = rig(repo);

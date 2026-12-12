@@ -33,6 +33,7 @@ import {
   threadNeedsApproval,
   threadNeedsAttention,
 } from "../../shared/skylight";
+import { worktreeCreateExceptionMessage, worktreeCreateFailureMessage } from "../worktreeError";
 
 /** P2-34 (frozen SidebarView RowActionsButton): a thread row's hover strip
  *  keeps the immediate affordances but never a bare archive button — archive
@@ -314,22 +315,14 @@ export function Sidebar(props: {
   };
   const newWorktreeThread = (projectId: string): void => {
     void (async () => {
-      let createdId: string | null = null;
-      const rollbackFreshThread = async (): Promise<void> => {
-        if (!createdId) return;
-        await api().invoke("threads:delete", { id: createdId }).catch(() => undefined);
-      };
       try {
         const created = (await api().invoke("threads:create", { projectId, applyWorkspaceDefault: false })) as { id: string };
-        createdId = created.id;
-        const res = (await api().invoke("threads:create-worktree", { threadId: createdId })) as WorktreeResult;
+        const res = (await api().invoke("threads:create-worktree", { threadId: created.id })) as WorktreeResult;
         if (res.kind === "unavailable") {
-          await rollbackFreshThread();
-          clientStore.reportError(`${t("Could not create a worktree")}: ${res.reason}`);
+          clientStore.reportError(worktreeCreateFailureMessage(res.reason, t));
         }
       } catch (e) {
-        await rollbackFreshThread();
-        clientStore.reportError(String(e instanceof Error ? e.message : e));
+        clientStore.reportError(worktreeCreateExceptionMessage(e, t));
       }
     })();
   };
@@ -882,7 +875,9 @@ export function Sidebar(props: {
         role="button"
         tabIndex={0}
         onClick={() => select(th.id)}
-        onKeyDown={(e) => e.key === "Enter" && select(th.id)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && e.target === e.currentTarget) select(th.id);
+        }}
         title={th.title}
         draggable={q === "" && !focusOnly}
         onDragStart={(e) => {

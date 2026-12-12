@@ -33,6 +33,7 @@ import { INITIAL_PLACEMENT, placementReducer } from "./terminalPlacement";
 import { GlobalWeatherLayer } from "./components/GlobalWeatherLayer";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import { isStreamingMessageCopyControl } from "./textSelection";
+import { worktreeCreateExceptionMessage, worktreeCreateFailureMessage } from "./worktreeError";
 
 const store = clientStore;
 
@@ -324,10 +325,9 @@ export function App(): React.JSX.Element {
             })
             .then((r) => {
               const res = r as { kind?: string; reason?: string };
-              if (res.kind === "unavailable")
-                store.reportError(`worktree: ${res.reason ?? "unavailable"}`);
+              if (res.kind === "unavailable") store.reportError(worktreeCreateFailureMessage(res.reason, t));
             })
-            .catch((e) => store.reportError(String(e instanceof Error ? e.message : e)));
+            .catch((e) => store.reportError(worktreeCreateExceptionMessage(e, t)));
           return;
         }
         case "addProject":

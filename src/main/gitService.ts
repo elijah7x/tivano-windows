@@ -1211,6 +1211,17 @@ export class GitService {
       await this.acquire(op);
       acquired = true;
       const grant = this.gate(op);
+      const inside = await this.awaitOp(
+        op,
+        this.runOp(op, ["rev-parse", "--is-inside-work-tree"], { cwd: grant.directory }),
+      );
+      if (inside.code !== 0 || inside.stdout.trim() !== "true")
+        return fail("git-repository-with-commit-required");
+      const head = await this.awaitOp(
+        op,
+        this.runOp(op, ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: grant.directory }),
+      );
+      if (head.code !== 0) return fail("git-repository-with-commit-required");
       const fmt = await this.awaitOp(
         op,
         this.runOp(op, ["check-ref-format", "--branch", trimmed], { cwd: grant.directory }),
