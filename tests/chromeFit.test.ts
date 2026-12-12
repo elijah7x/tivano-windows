@@ -121,9 +121,9 @@ describe("window chrome fit geometry", () => {
 
   it("keeps the stylesheet's compression ladder cumulative and bounded", () => {
     const css = readFileSync(join(__dirname, "..", "src", "renderer", "styles.css"), "utf8");
-    expect(css).toContain(".chat-top-controls .branch-menu");
-    expect(css).toContain(".chat-top-controls .branch-btn");
-    const branchButton = css.match(/\.chat-top-controls \.branch-btn\s*\{[^}]+\}/)?.[0] ?? "";
+    expect(css).toContain(".chat-head .branch-menu");
+    expect(css).toContain(".chat-head .branch-btn");
+    const branchButton = css.match(/\.chat-head \.branch-btn\s*\{[^}]+\}/)?.[0] ?? "";
     expect(branchButton).toContain("flex: 1 1 auto");
     expect(branchButton).toContain("min-width: 0");
     expect(branchButton).toContain("max-width: 220px");

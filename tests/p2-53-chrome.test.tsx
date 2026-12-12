@@ -16,13 +16,15 @@ import { clientStore, type TivanoApi } from "../src/renderer/client";
 import { ChatView } from "../src/renderer/components/ChatView";
 import { CommandPalette } from "../src/renderer/components/CommandPalette";
 import { HydraMark } from "../src/renderer/components/HydraMark";
+import { HydraInfo } from "../src/renderer/components/HydraInfo";
+import { NewThreadPrompt } from "../src/renderer/components/NewThreadPrompt";
 import { OpenInItems } from "../src/renderer/components/OpenInMenu";
 import { SETTINGS_PAGES, SettingsModal } from "../src/renderer/components/SettingsModal";
 import { Sidebar } from "../src/renderer/components/Sidebar";
 import { ThreadChangesTab } from "../src/renderer/components/ThreadChangesTab";
 import { translate } from "../src/renderer/i18n";
 import { LanguageContext } from "../src/renderer/locale";
-import type { AppInfo, ChatThread, LanguageId, Settings, Snapshot } from "../src/shared/types";
+import type { AppInfo, ChatThread, LanguageId, Project, Settings, Snapshot } from "../src/shared/types";
 
 const prevWindow = (globalThis as { window?: unknown }).window;
 const prevSnapshot = clientStore.snapshot;
@@ -557,6 +559,375 @@ describe("P2-53 window chrome simplification", () => {
     }
   });
 
+  it("renders the P0-08 new-chat question with a localized untitled title", () => {
+    const { settings } = mockEnv("zh-Hans");
+    const project: Project = { id: "p1", name: "星河笔记", createdAt: 1, expanded: true };
+    const thread: ChatThread = {
+      id: "new-p008",
+      title: "New thread",
+      projectId: project.id,
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+    };
+
+    const chatHtml = renderInLang(
+      "zh-Hans",
+      createElement(ChatView, {
+        thread,
+        threads: [thread],
+        project,
+        projects: [project],
+        providerLabel: "Mock Provider",
+        mode: "mock",
+        settings,
+      }),
+    );
+    expect(chatHtml).toContain("<h1>新对话</h1>");
+    expect(chatHtml).toContain("我们要在");
+    expect(chatHtml).toContain("星河笔记");
+    expect(chatHtml).toContain("里构建什么？");
+    expect(chatHtml).not.toContain("<h1>New thread</h1>");
+
+    const standaloneHtml = renderInLang(
+      "zh-Hans",
+      createElement(NewThreadPrompt, {
+        thread: { ...thread, projectId: null },
+        project: null,
+        projects: [project],
+      }),
+    );
+    expect(standaloneHtml).toContain("我们要构建什么？");
+    expect(standaloneHtml).toContain("不在项目里工作");
+  });
+
+  it("withholds the new-chat question on continuations and running empty threads", () => {
+    const { settings } = mockEnv("en");
+    const base: ChatThread = {
+      id: "state-p008",
+      title: "New thread",
+      projectId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+    };
+    const renderThread = (thread: ChatThread): string =>
+      renderInLang(
+        "en",
+        createElement(ChatView, {
+          thread,
+          threads: [thread],
+          providerLabel: "Mock Provider",
+          mode: "mock",
+          settings,
+        }),
+      );
+    expect(renderThread(base)).toContain("What should we build?");
+    expect(
+      renderThread({
+        ...base,
+        continuation: {
+          sourceThreadId: "source",
+          sourceTitle: "Source",
+          createdAt: 1,
+          context: "User: earlier",
+          isTruncated: false,
+          sent: false,
+        },
+      }),
+    ).not.toContain("What should we build?");
+    expect(
+      renderThread({ ...base, turn: { status: "running" } as ChatThread["turn"] }),
+    ).not.toContain("What should we build?");
+  });
+
+  it("localizes the untitled sentinel on branch provenance and hidden helper rows", () => {
+    const { settings } = mockEnv("zh-Hans");
+    const branchThread: ChatThread = {
+      id: "branch-p008",
+      title: "Branch copy",
+      projectId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+      branchOrigin: { sourceThreadId: "missing-source", sourceTitle: "New thread" },
+    };
+    const helperThread: ChatThread = {
+      id: "helper-p008",
+      title: "New thread",
+      projectId: null,
+      createdAt: 2,
+      updatedAt: 2,
+      messages: [],
+      turn: { status: "running" } as ChatThread["turn"],
+      sessionGrants: [],
+      parentThreadId: branchThread.id,
+    };
+
+    const html = renderInLang(
+      "zh-Hans",
+      createElement(ChatView, {
+        thread: branchThread,
+        threads: [branchThread, helperThread],
+        providerLabel: "Mock Provider",
+        mode: "mock",
+        settings: { ...settings, hydraAutoOpensPanels: false },
+      }),
+    );
+
+    expect(html).toContain("分叉自 新对话");
+    expect(html).toContain("新对话 正在工作");
+    expect(html).not.toContain("分叉自 New thread");
+    expect(html).not.toContain("New thread 正在工作");
+  });
+
+  it("mirrors the affiliation gate for helpers, sub-agent heads, and threads with children", () => {
+    const { thread: baseThread } = mockEnv("en");
+    const project: Project = { id: "p1", name: "One", createdAt: 1, expanded: true };
+    const renderPrompt = (thread: ChatThread, threads: ChatThread[]): string =>
+      renderInLang(
+        "en",
+        createElement(NewThreadPrompt, { thread, project, projects: [project], threads }),
+      );
+    const fresh: ChatThread = { ...baseThread, id: "fresh-p008", projectId: project.id, title: "New thread" };
+    expect(renderPrompt(fresh, [fresh])).not.toMatch(/class="ntp-link"[^>]*disabled/);
+
+    const helper: ChatThread = { ...fresh, id: "helper-p008-gate", parentThreadId: "parent-p008" };
+    expect(renderPrompt(helper, [helper])).toMatch(/class="ntp-link"[^>]*disabled/);
+
+    const head: ChatThread = {
+      ...fresh,
+      id: "head-p008-gate",
+      hydraHead: {
+        leadId: "lead-p008",
+        headIndex: 0,
+        name: "Hank",
+        task: "work",
+        batchId: "batch-p008",
+        status: "running",
+        spawnedAt: 1,
+      },
+    };
+    expect(renderPrompt(head, [head])).toMatch(/class="ntp-link"[^>]*disabled/);
+
+    const parent: ChatThread = { ...fresh, id: "parent-p008-gate" };
+    const child: ChatThread = { ...fresh, id: "child-p008-gate", parentThreadId: parent.id };
+    expect(renderPrompt(parent, [parent, child])).toMatch(/class="ntp-link"[^>]*disabled/);
+  });
+
+  it("moves an untouched draft through threads:move-affiliation from the location menu", async () => {
+    const { thread: baseThread } = mockEnv("en");
+    const calls: { channel: string; payload: unknown }[] = [];
+    const dom = installMountedDom(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "threads:move-affiliation") return { moved: true };
+      if (channel === "projects:create") return { project: { id: "new-project" } };
+      throw new Error(`unexpected IPC channel in NewThreadPrompt test: ${channel}`);
+    });
+    try {
+      const one: Project = { id: "p1", name: "One", createdAt: 1, expanded: true };
+      const two: Project = { id: "p2", name: "Two", createdAt: 2, expanded: true, icon: "🧪" };
+      const shelved: Project = {
+        id: "p3",
+        name: "Shelved",
+        createdAt: 3,
+        expanded: true,
+        isShelved: true,
+      };
+      const thread: ChatThread = { ...baseThread, id: "new-p008", projectId: one.id, title: "New thread" };
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      const tree = (current: ChatThread, project: Project): React.ReactElement =>
+        createElement(
+          LanguageContext.Provider,
+          { value: "en" },
+          createElement(NewThreadPrompt, {
+            thread: current,
+            project,
+            projects: [shelved, one, two],
+          }),
+        );
+      await act(async () => {
+        root.render(tree(thread, one));
+      });
+
+      await click(buttonByText(container, "One"));
+      expect(dom.document.body.toString()).toContain("ntp-menu");
+      const projectButtons = descendants(dom.document.body).filter((el) =>
+        (el.getAttribute("data-testid") ?? "").startsWith("location-project-"),
+      );
+      expect(projectButtons.map((el) => el.getAttribute("data-testid"))).toEqual([
+        "location-project-p1",
+        "location-project-p2",
+        "location-project-p3",
+      ]);
+      const target = projectButtons.find((el) => el.getAttribute("data-testid") === "location-project-p2");
+      expect(target).toBeTruthy();
+      await click(target!);
+      expect(calls).toEqual([
+        { channel: "threads:move-affiliation", payload: { id: thread.id, projectId: two.id } },
+      ]);
+
+      await click(buttonByText(container, "One"));
+      const addProject = descendants(dom.document.body).find(
+        (el) => el.getAttribute("data-testid") === "location-add-project",
+      );
+      expect(addProject).toBeTruthy();
+      await click(addProject!);
+      const input = elementByClass(dom.document.body, "ntp-input");
+      await act(async () => {
+        (reactProps(input).onChange as ((event: object) => void) | undefined)?.({
+          target: { value: "Fresh" },
+        });
+      });
+      await click(buttonByText(dom.document.body, "Add"));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(calls).toEqual([
+        { channel: "threads:move-affiliation", payload: { id: thread.id, projectId: two.id } },
+        { channel: "projects:create", payload: { name: "Fresh" } },
+        { channel: "threads:move-affiliation", payload: { id: thread.id, projectId: "new-project" } },
+      ]);
+
+      const moved = { ...thread, projectId: two.id };
+      await act(async () => {
+        root.render(tree(moved, two));
+      });
+      expect(container.textContent).toContain("What should we build in Two?");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("keeps the location menu open and reports the detailed refusal when a move fails", async () => {
+    const { thread: baseThread } = mockEnv("en");
+    const calls: { channel: string; payload: unknown }[] = [];
+    const dom = installMountedDom(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "threads:move-affiliation") return { moved: false };
+      throw new Error(`unexpected IPC channel in NewThreadPrompt refusal test: ${channel}`);
+    });
+    try {
+      clientStore.clearError();
+      const project: Project = { id: "p1", name: "One", createdAt: 1, expanded: true };
+      const thread: ChatThread = { ...baseThread, id: "refused-p008", projectId: project.id, title: "New thread" };
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(NewThreadPrompt, { thread, project, projects: [project] }),
+          ),
+        );
+      });
+      await click(buttonByText(container, "One"));
+      expect(dom.document.body.toString()).toContain("ntp-menu");
+      const standalone = descendants(dom.document.body).find(
+        (el) => el.getAttribute("data-testid") === "location-standalone",
+      );
+      expect(standalone).toBeTruthy();
+      await click(standalone!);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(calls).toEqual([
+        { channel: "threads:move-affiliation", payload: { id: thread.id, projectId: null } },
+      ]);
+      expect(clientStore.lastError).toContain("Could not change thread location");
+      expect(clientStore.lastError).toContain("Thread location can only be changed before the first message.");
+      expect(dom.document.body.toString()).toContain("ntp-menu");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      clientStore.clearError();
+      dom.cleanup();
+    }
+  });
+
+  it("never auto-opens the guide in a chat that started empty, while manual click still opens it", async () => {
+    const { settings, thread } = mockEnv("en");
+    const dom = installMountedDom(async (channel) => {
+      if (channel === "settings:set") return {};
+      throw new Error(`unexpected IPC channel in Hydra auto-intro test: ${channel}`);
+    });
+    try {
+      const introSettings = { ...settings, hasSeenHydraIntro: false, hydraEnabled: true };
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      const activeThread: ChatThread = {
+        ...thread,
+        messages: [
+          { id: "m1", role: "user", content: "hello", status: "done", ts: 1 },
+        ],
+      };
+      const tree = (current: ChatThread): React.ReactElement =>
+        createElement(
+          LanguageContext.Provider,
+          { value: "en" },
+          createElement(HydraMark, {
+            thread: current,
+            heads: [],
+            settings: introSettings,
+            panelHidden: false,
+            onTogglePanel: () => {},
+            onOpenSettings: () => {},
+          }),
+        );
+      await act(async () => {
+        root.render(tree(thread));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(container.toString()).not.toContain("hydra-intro-pop");
+
+      await act(async () => {
+        root.render(tree(activeThread));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(container.toString()).not.toContain("hydra-intro-pop");
+
+      await click(elementByClass(container, "hydra-mark"));
+      expect(container.toString()).toContain("hydra-intro-pop");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("keeps the ported sub-agent guide available in Settings help copy", () => {
+    const html = renderInLang("zh-Hans", createElement(HydraInfo, { topic: "hydra" }));
+    expect(html).toContain("子代理");
+    expect(html).toContain("你提需求，主对话统筹");
+    expect(html).toContain("子代理并行工作");
+    expect(html).toContain("每个子代理各领一份简报");
+    expect(html).toContain("右键点击子代理按钮");
+    expect(html).toContain("hi-divider");
+    expect(html).not.toContain("模型搭配");
+  });
+
   it("clicks Set up in Settings through the mounted Hydra intro", async () => {
     const { thread } = mockEnv("en");
     const calls: { channel: string; payload: unknown }[] = [];
@@ -589,7 +960,13 @@ describe("P2-53 window chrome simplification", () => {
       });
 
       await click(elementByClass(container, "hydra-mark"));
-      expect(container.toString()).toContain("hydra-intro-pop");
+      const introHtml = container.toString();
+      expect(introHtml).toContain("hydra-intro-pop");
+      expect(introHtml).toContain("Meet sub-agents");
+      expect(introHtml).toContain("You ask, the chat leads");
+      expect(introHtml).toContain("Hank, Walter, Ada and the rest work at the same time.");
+      expect(introHtml).toContain("Combos");
+      expect(introHtml).toContain("Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.");
       await click(buttonByText(container, "Set up in Settings"));
 
       expect(openedPages).toEqual(["hydra"]);
@@ -789,5 +1166,17 @@ describe("P2-53 window chrome simplification", () => {
     const destructiveRule = ruleBlock(".settings-modal .wp-btn.danger:hover:not(:disabled)");
     expect(destructiveRule).toContain(".settings-modal .ml-remove:hover:not(:disabled)");
     expect(destructiveRule).toContain("color: var(--danger)");
+
+    const infoPopRule = ruleBlock(".info-pop");
+    expect(infoPopRule).toContain("color: var(--text)");
+    expect(infoPopRule).toContain("background: var(--surface)");
+
+    const ntpQuestionRule = ruleBlock(".ntp-q");
+    expect(ntpQuestionRule).toContain("color: var(--text)");
+    expect(ntpQuestionRule).toContain("font-size: calc(28px + var(--fs-ui-off))");
+
+    const ntpMenuRule = ruleBlock(".ntp-menu");
+    expect(ntpMenuRule).toContain("background: var(--surface, #1d1f24)");
+    expect(ntpMenuRule).toContain("color: var(--text)");
   });
 });

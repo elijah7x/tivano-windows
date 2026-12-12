@@ -1191,7 +1191,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
     <div className={`hydra-section${hydraOn ? "" : " hydra-off"}`}>
       <h3>
         {t("Hydra")}
-        <InfoHover help="How Hydra works" label="Hydra">
+        <InfoHover help="How sub-agent teams work" label="Sub-agents">
           <HydraInfo topic="hydra" />
         </InfoHover>
       </h3>
@@ -1348,7 +1348,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
 
       <h4>
         {t("Heads")}
-        <InfoHover help="How heads work" label="Heads">
+        <InfoHover help="How sub-agents work" label="Sub-agents">
           <HydraInfo topic="heads" />
         </InfoHover>
       </h4>
@@ -1486,7 +1486,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
 
       <h4>
         {t("Codex head history")}
-        <InfoHover help="About Codex head history" label="Codex head history">
+        <InfoHover help="About Codex sub-agent history" label="Codex sub-agent history">
           <HydraInfo topic="history" />
         </InfoHover>
       </h4>

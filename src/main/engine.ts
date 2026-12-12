@@ -125,9 +125,11 @@ import {
 import { limitHandoffText } from "./limitHandoff";
 import { AttachmentService } from "./attachmentService";
 import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
+import { mainT } from "./mainStrings";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
 import { threadsInAffiliation } from "../shared/threadOrder";
+import { canChangeThreadAffiliation } from "../shared/threadAffiliation";
 import { buildPredictionContext, extractNextPrompt, extractTitle } from "../shared/textGen";
 import type {
   AppInfo,
@@ -4313,10 +4315,12 @@ export class Engine {
       source.title,
       source.continuation,
     );
+    const lang = this.store.state.settings.language;
+    const sourceTitle = source.title === "New thread" ? mainT(lang, "New thread") : source.title;
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: source.projectId,
-      title: `Continued: ${source.title}`,
+      title: mainT(lang, "Continued: %@", [sourceTitle]),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       messages: [],
@@ -4404,11 +4408,14 @@ export class Engine {
             inheritedContinuation,
           )
         : undefined;
+    const lang = this.store.state.settings.language;
+    const sourceDisplayTitle =
+      source.title === "New thread" ? mainT(lang, "New thread") : source.title;
     const now = Date.now();
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: source.projectId,
-      title: branchTitle(source.title, this.store.state.settings.language),
+      title: branchTitle(sourceDisplayTitle, lang),
       titleUserSet: true,
       createdAt: now,
       updatedAt: now,
@@ -4439,7 +4446,7 @@ export class Engine {
       ...(continuation ? { continuation } : {}),
       branchOrigin: {
         sourceThreadId: source.id,
-        sourceTitle: source.title,
+        sourceTitle: sourceDisplayTitle,
         ...(slice.lastCopiedMessageId !== undefined
           ? { lastCopiedMessageId: slice.lastCopiedMessageId }
           : {}),
@@ -4563,15 +4570,13 @@ export class Engine {
     const target = projectId ?? null;
     if (target) this.mustProject(target);
     if (thread.projectId === target) return true;
-    // Frozen gate: not archived, no started turn, nothing live.
-    const started =
-      thread.turn !== null ||
-      thread.hasStartedTurn === true ||
-      this.readThreadMessages(id).some((m) => m.role === "user");
+    // Frozen canChangeThreadAffiliation: a movable chat is an unstarted,
+    // unbranched lead with no helper/head role and no descendants, and
+    // nothing live or waiting. The stored document is authoritative for a
+    // lazy thread whose messages are not in memory yet.
+    const hasUserMessages = this.readThreadMessages(id).some((m) => m.role === "user");
     if (
-      thread.isArchived ||
-      started ||
-      thread.branchOrigin !== undefined ||
+      !canChangeThreadAffiliation(thread, this.store.state.threads, hasUserMessages) ||
       this.limitWaits.has(id)
     )
       return false;
@@ -9383,7 +9388,9 @@ export class Engine {
     const text = limitHandoffText(thread, touched);
     this.clearLimitWait(threadId);
     const made = this.createThread(thread.projectId);
-    this.pushSystemNote(thread, `Work handed off to "${made.title}".`);
+    const lang = this.store.state.settings.language;
+    const madeDisplayTitle = made.title === "New thread" ? mainT(lang, "New thread") : made.title;
+    this.pushSystemNote(thread, `Work handed off to "${madeDisplayTitle}".`);
     return { threadId: made.id, text };
   }
 

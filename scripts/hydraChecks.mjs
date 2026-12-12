@@ -227,7 +227,7 @@ export async function runHydraChecks({
   verify(
     "HY-07h Hydra mark opens its explainer on hover",
     /You ask, the chat leads/.test(hydraInfo ?? "") &&
-      /Heads go out in parallel/.test(hydraInfo ?? ""),
+      /Sub-agents go out in parallel/.test(hydraInfo ?? ""),
     hydraInfo?.slice(0, 120),
   );
   await page.mouse.move(40, 40);
@@ -250,7 +250,7 @@ export async function runHydraChecks({
   await page.screenshot({ path: `${outDir}/hydra-info-hover.png` });
   verify(
     "HY-07k history mark explains the archive limits",
-    /Only newly dispatched heads/.test(histInfo ?? "") &&
+    /Only newly dispatched sub-agents/.test(histInfo ?? "") &&
       /no permanent deletion/.test(histInfo ?? ""),
     histInfo?.slice(0, 120),
   );
@@ -1170,7 +1170,7 @@ export async function runHydraChecks({
   const introText = await page3.locator(".hydra-intro-pop").innerText();
   verify(
     "HY-46 unread mark opens the intro",
-    introText.includes("Meet Hydra") && introText.includes("Pairs"),
+    introText.includes("Meet sub-agents") && introText.includes("Combos"),
     introText.slice(0, 160),
   );
   await page3.screenshot({ path: join(outDir, "hydra-intro.png") });
@@ -1187,7 +1187,7 @@ export async function runHydraChecks({
   const idleText = await page3.locator(".hydra-idle-pop").innerText();
   verify(
     "HY-47 idle explainer on a headless lead",
-    idleText.includes("Hydra is on") && idleText.includes("No heads are out yet"),
+    idleText.includes("Sub-agents are on") && idleText.includes("No sub-agents are out yet"),
     idleText.slice(0, 160),
   );
   // Outside click dismisses it.

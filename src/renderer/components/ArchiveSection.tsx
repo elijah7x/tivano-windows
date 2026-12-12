@@ -11,6 +11,7 @@
 import { useMemo, useState } from "react";
 import type { ChatThread, Project, Settings } from "../../shared/types";
 import { useT } from "../locale";
+import { threadDisplayTitle } from "../threadTitle";
 import { tryCall } from "../client";
 
 type ChatType = "all" | "heads" | "chats";
@@ -63,10 +64,10 @@ export function ArchiveSection(props: {
         const isHead = false;
         if (chatType !== "all" && (chatType === "heads") !== isHead) return false;
         if (project !== "all" && scopeOf(th) !== project) return false;
-        if (search && !th.title.toLowerCase().includes(search)) return false;
+        if (search && !threadDisplayTitle(th.title, t).toLowerCase().includes(search)) return false;
         return true;
       }),
-    [archived, chatType, project, search, knownIds],
+    [archived, chatType, project, search, knownIds, t],
   );
 
   const groups = useMemo(() => {
@@ -160,8 +161,8 @@ export function ArchiveSection(props: {
           </div>
           {g.rows.map((th) => (
             <div className="archive-row" key={th.id}>
-              <span className="archive-row-title" title={th.title}>
-                {th.title}
+              <span className="archive-row-title" title={threadDisplayTitle(th.title, t)}>
+                {threadDisplayTitle(th.title, t)}
               </span>
               {armedId === th.id ? (
                 <button
@@ -180,7 +181,7 @@ export function ArchiveSection(props: {
                   <button
                     className="icon-btn"
                     title={t("Restore thread")}
-                    aria-label={`${t("Restore thread")}: ${th.title}`}
+                    aria-label={`${t("Restore thread")}: ${threadDisplayTitle(th.title, t)}`}
                     onClick={() => tryCall("threads:unarchive", { id: th.id })}
                   >
                     ↺
@@ -188,7 +189,7 @@ export function ArchiveSection(props: {
                   <button
                     className="icon-btn"
                     title={t("Delete thread")}
-                    aria-label={`${t("Delete thread")}: ${th.title}`}
+                    aria-label={`${t("Delete thread")}: ${threadDisplayTitle(th.title, t)}`}
                     onClick={() =>
                       confirmDelete ? setArmedId(th.id) : tryCall("threads:delete", { id: th.id })
                     }
