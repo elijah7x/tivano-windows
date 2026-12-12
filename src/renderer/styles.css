@@ -2694,6 +2694,8 @@ select.runtime-mode:disabled {
    message with the editable affiliation link. */
 .ntp {
   gap: 26px;
+  padding-left: 40px;
+  padding-right: 40px;
   animation: ntp-in 0.3s ease-out;
 }
 @keyframes ntp-in {
@@ -2702,7 +2704,7 @@ select.runtime-mode:disabled {
 }
 .ntp-q {
   margin: 0;
-  font-size: calc(28px + var(--fs-ui-off));
+  font-size: 28px;
   color: var(--text);
   max-width: 100%;
   white-space: nowrap;

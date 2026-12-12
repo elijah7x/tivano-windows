@@ -1171,9 +1171,13 @@ describe("P2-53 window chrome simplification", () => {
     expect(infoPopRule).toContain("color: var(--text)");
     expect(infoPopRule).toContain("background: var(--surface)");
 
+    const ntpRule = ruleBlock(".ntp");
+    expect(ntpRule).toContain("padding-left: 40px");
+    expect(ntpRule).toContain("padding-right: 40px");
+
     const ntpQuestionRule = ruleBlock(".ntp-q");
     expect(ntpQuestionRule).toContain("color: var(--text)");
-    expect(ntpQuestionRule).toContain("font-size: calc(28px + var(--fs-ui-off))");
+    expect(ntpQuestionRule).toContain("font-size: 28px");
 
     const ntpMenuRule = ruleBlock(".ntp-menu");
     expect(ntpMenuRule).toContain("background: var(--surface, #1d1f24)");
