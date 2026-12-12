@@ -4605,6 +4605,10 @@ export class Engine {
       delete thread.worktreeDir;
       delete thread.providerThread;
       delete thread.sortOrder;
+      if (target === null) {
+        delete thread.hydraPairId;
+        if (thread.subagentMode === "preset") delete thread.subagentMode;
+      }
       if (target) {
         const p = this.store.state.projects.find((x) => x.id === target);
         if (p) p.expanded = true;

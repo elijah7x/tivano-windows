@@ -719,6 +719,22 @@ describe("P2-53 window chrome simplification", () => {
     const parent: ChatThread = { ...fresh, id: "parent-p008-gate" };
     const child: ChatThread = { ...fresh, id: "child-p008-gate", parentThreadId: parent.id };
     expect(renderPrompt(parent, [parent, child])).toMatch(/class="ntp-link"[^>]*disabled/);
+
+    const lead: ChatThread = { ...fresh, id: "lead-p008-gate" };
+    const hydraChild: ChatThread = {
+      ...fresh,
+      id: "hydra-child-p008-gate",
+      hydraHead: {
+        leadId: lead.id,
+        headIndex: 0,
+        name: "Hank",
+        task: "work",
+        batchId: "batch-p008",
+        status: "running",
+        spawnedAt: 1,
+      },
+    };
+    expect(renderPrompt(lead, [lead, hydraChild])).toMatch(/class="ntp-link"[^>]*disabled/);
   });
 
   it("moves an untouched draft through threads:move-affiliation from the location menu", async () => {

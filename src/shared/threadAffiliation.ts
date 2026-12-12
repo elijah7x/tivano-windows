@@ -26,5 +26,9 @@ export function canChangeThreadAffiliation(
     worktreeCreationInFlight
   )
     return false;
-  return !threads.some((other) => other.id !== thread.id && other.parentThreadId === thread.id);
+  return !threads.some(
+    (other) =>
+      other.id !== thread.id &&
+      (other.parentThreadId === thread.id || other.hydraHead?.leadId === thread.id),
+  );
 }
