@@ -393,6 +393,44 @@ const SCENES = [
     },
   },
   {
+    name: "quick-chat",
+    about: "the floating quick chat card and its context menu",
+    refs: ["QuickChatView.swift (no macOS quick-chat capture is present in the v3.2.2 reference set)"],
+    seed: { settings: { quickChatEnabled: true } },
+    run: async (t) => {
+      const winP = t.app.waitForEvent("window", { timeout: 8000 });
+      await t.page.evaluate(() => window.tivano.invoke("quick:show", {}));
+      const quick = await winP;
+      if (!quick.url().includes("#quick")) throw new Error(`the raised window is not quick chat: ${quick.url()}`);
+      await quick.waitForSelector(".quick-input", { timeout: 8000 });
+      await t.settle(900);
+      await t.shot(null, null, quick);
+      await quick.locator(".quick-context-anchor > button").click();
+      await t.settle(900);
+      await t.shot("context", "context menu", quick);
+      await quick.locator(".quick-context-row", { hasText: "/plan" }).click();
+      await t.settle(700);
+      await t.shot("plan", "plan chip and placeholder", quick);
+      // Synthetic bytes only: one image thumbnail and one file-glyph cell,
+      // matching the frozen 48px AttachmentThumbnail rows.
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      await quick.locator(".quick-file-input").setInputFiles([
+        { name: "synthetic-red.png", mimeType: "image/png", buffer: png },
+        { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic attachment\n") },
+      ]);
+      await quick.waitForSelector(".quick-attachment-thumb img", { timeout: 5000 });
+      await t.settle(700);
+      await t.shot("attachments", "48px attachment thumbnails", quick);
+      await quick.locator(".quick-input").fill("@");
+      await quick.waitForSelector(".quick-suggest", { timeout: 5000 });
+      await t.settle(1000);
+      await t.shot("mention", "@ picker", quick);
+    },
+  },
+  {
     name: "porthole",
     about: "the porthole at rest at dawn, by day, at dusk and at night",
     refs: ["weather/porthole-idle-<time>-<mode>.png"],
@@ -609,6 +647,10 @@ async function open(seed, mode) {
     TIVANO_WORKSPACE_ROOT: base,
     TIVANO_TEST_CLI_DIR: join(base, "bin"),
     TIVANO_DOWNLOADS_DIR: join(base, "downloads"),
+    // Windows foreground-focus rules can hand focus back to the test harness
+    // before a capture. The visual tour pins the panel only while compositing
+    // is photographed; the production build keeps the frozen blur-hide path.
+    TIVANO_TEST_QUICK_NO_BLUR: "1",
   };
   delete env.ELECTRON_RUN_AS_NODE;
   const provider = seed.provider ?? "codex";
@@ -623,8 +665,10 @@ async function open(seed, mode) {
   if (opts.scale) args.push(`--force-device-scale-factor=${opts.scale}`);
   const app = await electron.launch({ executablePath: electronBin, args, env, timeout: 60_000 });
   const errors = [];
+  const watchErrors = (p) => p.on("pageerror", (e) => errors.push(String(e).split("\n")[0]));
+  app.on("window", watchErrors);
   const page = await app.firstWindow();
-  page.on("pageerror", (e) => errors.push(String(e).split("\n")[0]));
+  watchErrors(page);
   await page.waitForSelector(HOOKS.appRoot, { timeout: 20_000 });
   const size = await app.evaluate(({ BrowserWindow, screen }, want) => {
     const w = BrowserWindow.getAllWindows()[0];
@@ -654,57 +698,121 @@ async function open(seed, mode) {
 async function capture(app, page) {
   const alerts = (await page.locator("[role=alert]:visible").allInnerTexts()).map((s) => s.trim()).filter(Boolean);
   if (alerts.length) throw new Error(`error banner on screen: ${alerts.join(" | ").slice(0, 200)}`);
-  const r = await app.evaluate(async ({ BrowserWindow, desktopCapturer, screen }) => {
+  const wantQuick = page.url().includes("#quick");
+  const r = await app.evaluate(async ({ BrowserWindow, desktopCapturer, screen }, wantQuickPanel) => {
     const wait = (ms) => new Promise((res) => setTimeout(res, ms));
-    const w = BrowserWindow.getAllWindows().find((x) => x.isVisible());
-    if (!w) return { error: "no visible window" };
+    const visible = BrowserWindow.getAllWindows().filter((x) => x.isVisible());
+    const quickWin = visible.find((x) => x.webContents.getURL().includes("#quick"));
+    const w = wantQuickPanel
+      ? quickWin
+      : visible.find((x) => !x.webContents.getURL().includes("#quick")) ?? visible[0];
+    if (!w) return { error: wantQuickPanel ? "the quick chat window is not visible" : "no visible window" };
     if (w.isMinimized()) return { error: "the window is minimized" };
+    const wasAlwaysOnTop = w.isAlwaysOnTop();
     w.setAlwaysOnTop(true);
-    w.moveTop();
-    w.focus();
-    await wait(250);
     try {
-      const b = w.getBounds();
-      const cb = w.getContentBounds();
-      const d = screen.getDisplayMatching(b);
+      const initialBounds = w.getBounds();
+      const d = screen.getDisplayMatching(initialBounds);
       const sf = d.scaleFactor;
-      const sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize: { width: Math.round(d.size.width * sf), height: Math.round(d.size.height * sf) },
-      });
-      const src = sources.find((x) => x.display_id === String(d.id)) ?? (sources.length === 1 ? sources[0] : null);
-      if (!src) return { error: "no screen source for the window's display" };
-      const img = src.thumbnail;
-      const k = img.getSize().width / d.size.width;
-      const px = (q) => ({
+      const grab = async () => {
+        const sources = await desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width: Math.round(d.size.width * sf), height: Math.round(d.size.height * sf) },
+        });
+        const src = sources.find((x) => x.display_id === String(d.id)) ?? (sources.length === 1 ? sources[0] : null);
+        if (!src) return null;
+        const image = src.thumbnail;
+        return { image, k: image.getSize().width / d.size.width };
+      };
+      const rectFor = (q, k) => ({
         x: Math.round((q.x - d.bounds.x) * k),
         y: Math.round((q.y - d.bounds.y) * k),
         width: Math.round(q.width * k),
         height: Math.round(q.height * k),
       });
+      // A transparent panel cannot be compared with capturePage directly:
+      // capturePage carries alpha, while the screen contains the live
+      // backdrop. Photograph that backdrop once with the panel hidden, then
+      // composite the page over it mathematically below.
+      let backdrop = null;
+      if (wantQuickPanel) {
+        w.hide();
+        await wait(140);
+        backdrop = await grab();
+        if (!backdrop) return { error: "no screen source for the window's display" };
+        w.show();
+      }
+      w.moveTop();
+      w.focus();
+      await wait(250);
+      const b = w.getBounds();
+      const cb = w.getContentBounds();
+      const shot = await grab();
+      if (!shot) return { error: "no screen source for the window's display" };
+      const img = shot.image;
+      const k = shot.k;
+      const px = (q) => rectFor(q, k);
       const frame = img.crop(px(b));
       // Compare the client area on screen with what the page drew. Another
       // window in front, a locked desktop or a black capture shows up here.
       const drawn = await w.webContents.capturePage();
+      const cmpW = wantQuickPanel ? Math.max(1, cb.width - 48) : cb.width;
+      const cmpH = wantQuickPanel ? Math.max(1, cb.height - 48) : cb.height;
       const SW = 256;
-      const SH = Math.max(1, Math.round((SW * cb.height) / cb.width));
-      const a = img.crop(px(cb)).resize({ width: SW, height: SH, quality: "good" }).toBitmap();
-      const p = drawn.resize({ width: SW, height: SH, quality: "good" }).toBitmap();
+      const SH = Math.max(1, Math.round((SW * cmpH) / cmpW));
+      // Quick chat is transparent by design: its outer 24px is clear space
+      // around the 640px card. Compare the drawn card itself; the screen crop
+      // still includes the clear margin so the floating composition is visible.
+      const compareBox = wantQuickPanel
+        ? { x: cb.x + 24, y: cb.y + 24, width: cmpW, height: cmpH }
+        : cb;
+      const a = img.crop(px(compareBox)).resize({ width: SW, height: SH, quality: "good" }).toBitmap();
+      const drawnScale = drawn.getSize().width / cb.width;
+      const drawnCrop = wantQuickPanel
+        ? {
+            x: Math.round(24 * drawnScale),
+            y: Math.round(24 * drawnScale),
+            width: Math.max(1, Math.round(cmpW * drawnScale)),
+            height: Math.max(1, Math.round(cmpH * drawnScale)),
+          }
+        : { x: 0, y: 0, width: drawn.getSize().width, height: drawn.getSize().height };
+      const p = drawn
+        .crop(drawnCrop)
+        .resize({ width: SW, height: SH, quality: "good" })
+        .toBitmap();
       let off = 0;
-      for (let i = 0; i + 2 < a.length && i + 2 < p.length; i += 4) {
-        const dd = Math.max(Math.abs(a[i] - p[i]), Math.abs(a[i + 1] - p[i + 1]), Math.abs(a[i + 2] - p[i + 2]));
-        if (dd > 48) off++;
+      if (wantQuickPanel && backdrop) {
+        const behind = backdrop.image
+          .crop(rectFor(compareBox, backdrop.k))
+          .resize({ width: SW, height: SH, quality: "good" })
+          .toBitmap();
+        for (let i = 0; i + 3 < a.length && i + 3 < p.length && i + 3 < behind.length; i += 4) {
+          const alpha = p[i + 3] / 255;
+          const composite = [0, 1, 2].map((ch) => p[i + ch] * alpha + behind[i + ch] * (1 - alpha));
+          const dd = Math.max(
+            Math.abs(a[i] - composite[0]),
+            Math.abs(a[i + 1] - composite[1]),
+            Math.abs(a[i + 2] - composite[2]),
+          );
+          if (dd > 48) off++;
+        }
+      } else {
+        for (let i = 0; i + 2 < a.length && i + 2 < p.length; i += 4) {
+          const dd = Math.max(Math.abs(a[i] - p[i]), Math.abs(a[i + 1] - p[i + 1]), Math.abs(a[i + 2] - p[i + 2]));
+          if (dd > 48) off++;
+        }
       }
       return {
         png: frame.toPNG().toString("base64"),
         scale: sf,
         pixels: { width: frame.getSize().width, height: frame.getSize().height },
         mismatch: off / (SW * SH),
+        transparentPanel: wantQuickPanel,
       };
     } finally {
-      w.setAlwaysOnTop(false);
+      w.setAlwaysOnTop(wasAlwaysOnTop);
     }
-  });
+  }, wantQuick);
   if (r.error) throw new Error(r.error);
   return r;
 }
@@ -723,12 +831,17 @@ for (const mode of opts.modes) {
         app: s.app,
         page: s.page,
         settle: (ms = 700) => sleep(ms),
-        shot: async (suffix, label) => {
+        shot: async (suffix, label, targetPage) => {
           const name = suffix ? `${scene.name}-${suffix}` : scene.name;
-          const r = await capture(s.app, s.page);
+          const r = await capture(s.app, targetPage ?? s.page);
           const file = `${mode}/${name}.png`;
           mkdirSync(join(out, mode), { recursive: true });
-          if (r.mismatch > MAX_MISMATCH) {
+          // Ordinary framed windows must match almost exactly. Quick Chat's
+          // glass card is composited over the live desktop, which capturePage
+          // cannot reproduce, so its threshold is looser — while still
+          // catching a black/locked screen or a window covering the card.
+          const mismatchLimit = r.transparentPanel ? 0.12 : MAX_MISMATCH;
+          if (r.mismatch > mismatchLimit) {
             const failed = `${mode}/FAILED-${name}.png`;
             writeFileSync(join(out, failed), Buffer.from(r.png, "base64"));
             manifest.files.push(failed);
