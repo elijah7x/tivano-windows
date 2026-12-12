@@ -6493,7 +6493,8 @@ html[data-window-surface="quick"] #root {
   left: 0;
   right: 0;
   bottom: calc(100% + 8px);
-  overflow: hidden;
+  overflow-y: auto;
+  max-height: 440px;
   border: 1px solid var(--border);
   border-radius: 13px;
   background: color-mix(in srgb, var(--surface) 94%, transparent);
@@ -6514,7 +6515,16 @@ html[data-window-surface="quick"] #root {
   border-radius: 999px;
   background: transparent;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: 12px;
+}
+.quick-suggest-tabhint {
+  margin-left: auto;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface-3) 72%, transparent);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
 }
 .quick-suggest-tabs button.on,
 .quick-suggest-tabs button[aria-selected="true"] {
@@ -6525,9 +6535,9 @@ html[data-window-surface="quick"] #root {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 32px;
+  height: 26px;
   gap: 8px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: none;
   border-radius: 0;
   background: transparent;
@@ -6542,7 +6552,7 @@ html[data-window-surface="quick"] #root {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 13px;
 }
 .quick-suggest-detail {
   flex: 1;
@@ -6551,7 +6561,7 @@ html[data-window-surface="quick"] #root {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: 12px;
   direction: rtl;
   text-align: left;
 }

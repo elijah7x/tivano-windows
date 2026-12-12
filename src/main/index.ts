@@ -958,6 +958,7 @@ bootstrap = app.whenReady().then(async () => {
   // the global shortcut is registered only while quickChatEnabled is on
   // (frozen ⇧⌘Space default). Electron has no nonactivating NSPanel —
   // the box takes real focus and click-away hides it, keeping the draft.
+  let quickFilePickerOpen = false;
   const ensureQuickWin = (): BrowserWindow => {
     if (quickWin && !quickWin.isDestroyed()) return quickWin;
     admittingQuickContents = true;
@@ -985,8 +986,17 @@ bootstrap = app.whenReady().then(async () => {
       admittingQuickContents = false;
     }
     void quickWin.loadFile(indexFile, { hash: "quick" });
-    quickWin.on("blur", () => quickWin?.hide());
+    quickWin.on("blur", () => {
+      // Frozen chooseFiles/runModal: the OS file picker may take focus
+      // without counting as click-away. Focus returning to the panel
+      // re-arms the ordinary blur hide.
+      if (!quickFilePickerOpen) quickWin?.hide();
+    });
+    quickWin.on("focus", () => {
+      quickFilePickerOpen = false;
+    });
     quickWin.on("closed", () => {
+      quickFilePickerOpen = false;
       quickWin = null;
     });
     return quickWin;
@@ -1015,6 +1025,12 @@ bootstrap = app.whenReady().then(async () => {
   };
   const hideQuick = (): void => {
     quickWin?.hide();
+  };
+  const toggleQuick = (): void => {
+    // Frozen QuickChatPanelController.toggle: pressing the global chord
+    // while the key panel is up dismisses it; otherwise it shows.
+    if (quickWin && !quickWin.isDestroyed() && quickWin.isVisible()) hideQuick();
+    else showQuick();
   };
   const chordToAccelerator = (chord: {
     key: string;
@@ -1061,7 +1077,7 @@ bootstrap = app.whenReady().then(async () => {
       quickShortcutFailed = true;
       return;
     }
-    if (globalShortcut.register(acc, showQuick)) quickAcc = acc;
+    if (globalShortcut.register(acc, toggleQuick)) quickAcc = acc;
     else quickShortcutFailed = true;
   };
 
@@ -1142,6 +1158,9 @@ bootstrap = app.whenReady().then(async () => {
       hide: hideQuick,
       isVisible: () => quickWin?.isVisible() ?? false,
       shortcutFailed: () => quickShortcutFailed,
+      setFilePickerOpen: (open) => {
+        quickFilePickerOpen = open === true;
+      },
       resize: (height) => {
         if (!quickWin || quickWin.isDestroyed()) return;
         const h = Math.max(120, Math.min(520, Math.round(height)));

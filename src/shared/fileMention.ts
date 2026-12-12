@@ -6,6 +6,74 @@
 
 const UTF8_ENCODER = new TextEncoder();
 
+/** A chat reference embedded in composer text, translated from frozen
+ *  FileMentions.ThreadMention. The token keeps the display title in the
+ *  transcript while the id is what main resolves. */
+export interface ThreadMentionToken {
+  readonly threadId: string;
+  readonly title: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+const THREAD_MENTION_RE = /@\[([^\]\r\n]+)\]\(tivano:\/\/thread\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\)/g;
+
+/** Frozen FileMentions.encodeThreadMention: whitespace is flattened and
+ *  square brackets become parentheses so the markdown-link token cannot
+ *  be broken by its own display title. */
+export function encodeThreadMentionToken(threadId: string, rawTitle: string): string {
+  const cleaned = rawTitle
+    .replace(/[\t\n\r\u000b\u000c\u0085\u2028\u2029]/g, " ")
+    .replace(/\[/g, "(")
+    .replace(/\]/g, ")")
+    .trim();
+  const title = cleaned || "Untitled";
+  return `@[${title}](tivano://thread/${threadId.toLowerCase()})`;
+}
+
+/** Scan exact thread tokens. Composer-generated titles cannot nest a
+ *  closing bracket, so the bounded expression is equivalent for the
+ *  tokens this build can emit. */
+export function threadMentionTokens(text: string): ThreadMentionToken[] {
+  if (!text.includes("tivano://thread/")) return [];
+  const out: ThreadMentionToken[] = [];
+  THREAD_MENTION_RE.lastIndex = 0;
+  for (;;) {
+    const m = THREAD_MENTION_RE.exec(text);
+    if (!m) break;
+    out.push({
+      threadId: m[2]!.toLowerCase(),
+      title: m[1]!,
+      start: m.index,
+      end: m.index + m[0].length,
+    });
+  }
+  return out;
+}
+
+/** Frozen FileMentions.extractThreadMentions: unique mentions in first-use
+ *  order plus the model-readable rewrite `「title」(thread: shortid)`. */
+export function extractThreadMentions(text: string): {
+  rewrittenText: string;
+  mentions: { threadId: string; title: string }[];
+} {
+  const found = threadMentionTokens(text);
+  if (found.length === 0) return { rewrittenText: text, mentions: [] };
+  const seen = new Set<string>();
+  const mentions: { threadId: string; title: string }[] = [];
+  for (const token of found) {
+    if (seen.has(token.threadId)) continue;
+    seen.add(token.threadId);
+    mentions.push({ threadId: token.threadId, title: token.title });
+  }
+  let rewrittenText = text;
+  for (const token of [...found].reverse()) {
+    const replacement = `「${token.title}」(thread: ${token.threadId.slice(0, 8).toLowerCase()})`;
+    rewrittenText = rewrittenText.slice(0, token.start) + replacement + rewrittenText.slice(token.end);
+  }
+  return { rewrittenText, mentions };
+}
+
 /** The whitespace-bounded word ending at `caret`, when it begins with
  *  "@". Frozen bounds the scan on space/LF/TAB and accepts "@" at any
  *  position (unlike "/", which must open the draft — see slashQueryAt). */

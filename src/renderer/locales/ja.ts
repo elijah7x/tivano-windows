@@ -815,7 +815,7 @@ export const ja: Record<string, string> = {
   "Add context": "コンテキストを追加",
   "Mention files or chats": "ファイルやチャットをメンション",
   "Mention": "メンション",
-  "No matches": "一致する項目がありません",
+  "No results": "結果なし",
   "Open in Tivano": "Tivano で開く",
   "Standalone": "スタンドアロン",
   "Untitled": "無題",

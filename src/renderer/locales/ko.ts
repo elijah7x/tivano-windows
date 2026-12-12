@@ -815,7 +815,7 @@ export const ko: Record<string, string> = {
   "Add context": "컨텍스트 추가",
   "Mention files or chats": "파일 또는 대화 멘션",
   "Mention": "멘션",
-  "No matches": "일치하는 항목 없음",
+  "No results": "결과 없음",
   "Open in Tivano": "Tivano에서 열기",
   "Standalone": "독립 대화",
   "Untitled": "제목 없음",

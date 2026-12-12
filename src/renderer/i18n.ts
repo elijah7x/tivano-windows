@@ -948,7 +948,7 @@ const zhHans: Record<string, string> = {
   "Add context": "添加上下文",
   "Mention files or chats": "提及文件或对话",
   "Mention": "提及",
-  "No matches": "没有匹配项",
+  "No results": "没有结果",
   "Open in Tivano": "在 Tivano 中打开",
   "Standalone": "独立对话",
   "Untitled": "未命名",

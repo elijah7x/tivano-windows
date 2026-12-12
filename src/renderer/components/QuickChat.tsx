@@ -27,7 +27,7 @@ import {
   newChatProviderAvailable,
   resolveNewChatPreset,
 } from "../../shared/newChatDefault";
-import { mentionQueryAt } from "../../shared/fileMention";
+import { encodeThreadMentionToken, mentionQueryAt } from "../../shared/fileMention";
 import { applyTheme } from "../theme";
 
 /** One chip choice: automatic Last selection, a plain model, or (P2-42)
@@ -70,19 +70,6 @@ function choiceKey(c: QuickChoice | null): string {
   return c.kind === "model" ? `m:${c.id}` : `p:${c.pair.id}`;
 }
 
-function cleanThreadTitle(raw: string): string {
-  const cleaned = raw
-    .replace(/[\t\n\r\u000b\u000c\u0085\u2028\u2029]/g, " ")
-    .replace(/\[/g, "(")
-    .replace(/\]/g, ")")
-    .trim();
-  return cleaned || "Untitled";
-}
-
-function encodeThreadMention(thread: ChatThread): string {
-  return `@[${cleanThreadTitle(thread.title || "Untitled")}](tivano://thread/${thread.id.toLowerCase()})`;
-}
-
 function baseName(path: string): string {
   const clean = path.replace(/\/$/, "");
   const parts = clean.split(/[\\/]/);
@@ -106,6 +93,7 @@ function QuickChatInner() {
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const suggestRef = useRef<HTMLDivElement>(null);
   const loadSeq = useRef(0);
   const mentionSeq = useRef(0);
   const resizeSeq = useRef(0);
@@ -321,6 +309,13 @@ function QuickChatInner() {
     areaRef.current?.focus?.();
   }, [noteAttachments]);
 
+  const openFilePicker = useCallback(() => {
+    void api()
+      .invoke("quick:picker", { open: true })
+      .catch(() => undefined)
+      .then(() => fileRef.current?.click?.());
+  }, []);
+
   const removeAttachment = (id: string) => {
     setAttachments((prev) => {
       const removed = prev.find((a) => a.id === id);
@@ -380,8 +375,17 @@ function QuickChatInner() {
     return rows;
   }, [mentionActive, mention, mentionFiles, mentionFilter, snapshot, t]);
 
-  const suggestionsOpen = mentionActive && mentionRows.length > 0;
+  // Frozen keepsOpenWhenEmpty: the All tab disappears when it has no
+  // rows, while the explicit Files/Chats filters stay open and honest.
+  const mentionUiOpen = mentionActive && (mentionRows.length > 0 || mentionFilter !== "all");
+  const suggestionsOpen = mentionUiOpen;
   const sel = Math.min(selIdx, Math.max(0, mentionRows.length - 1));
+
+  useEffect(() => {
+    if (!mentionUiOpen) return;
+    const row = suggestRef.current?.querySelector?.('[aria-selected="true"]');
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [sel, mentionUiOpen, mentionRows.length]);
 
   const replaceMention = (value: string) => {
     if (!mention) return;
@@ -402,7 +406,7 @@ function QuickChatInner() {
 
   const pickMention = (row: MentionRow) => {
     if (row.kind === "file") replaceMention(`@${row.path.replace(/\/$/, "")}`);
-    else replaceMention(encodeThreadMention(row.thread));
+    else replaceMention(encodeThreadMentionToken(row.thread.id, row.thread.title || "Untitled"));
   };
 
   const choicePayload = () =>
@@ -505,13 +509,18 @@ function QuickChatInner() {
         return;
       }
       void api().invoke("quick:hide", {});
-    } else if (e.key === "Backspace" && text === "" && plan) {
-      e.preventDefault();
-      setPlan(false);
-    } else if (e.key === "Backspace" && text === "" && !plan && attachments.length > 0) {
-      e.preventDefault();
-      const last = attachments[attachments.length - 1];
-      if (last) removeAttachment(last.id);
+    } else if (e.key === "Backspace") {
+      const atStart =
+        (e.currentTarget.selectionStart ?? 0) === 0 &&
+        (e.currentTarget.selectionEnd ?? 0) === 0;
+      if (atStart && plan) {
+        e.preventDefault();
+        setPlan(false);
+      } else if (text === "" && attachments.length > 0) {
+        e.preventDefault();
+        const last = attachments[attachments.length - 1];
+        if (last) removeAttachment(last.id);
+      }
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send(e.metaKey || e.ctrlKey);
@@ -581,8 +590,8 @@ function QuickChatInner() {
             }}
             onDragOver={(e) => e.preventDefault()}
           />
-          {mentionActive && (
-            <div className="quick-suggest" role="listbox" aria-label={t("Mention")}>
+          {mentionUiOpen && (
+            <div ref={suggestRef} className="quick-suggest" role="listbox" aria-label={t("Mention")}>
               <div className="quick-suggest-tabs" role="tablist">
                 {(["all", "files", "chats"] as MentionFilter[]).map((f) => (
                   <button
@@ -599,9 +608,10 @@ function QuickChatInner() {
                     {f === "all" ? t("All") : f === "files" ? t("Files") : t("Chats")}
                   </button>
                 ))}
+                <span className="quick-suggest-tabhint" aria-hidden="true">Tab</span>
               </div>
               {mentionRows.length === 0 ? (
-                <div className="quick-suggest-empty">{t("No matches")}</div>
+                <div className="quick-suggest-empty">{t("No results")}</div>
               ) : (
                 mentionRows.map((row, i) => (
                   <button
@@ -695,7 +705,7 @@ function QuickChatInner() {
                   onMouseDown={(e) => {
                     e.preventDefault();
                     setContextOpen(false);
-                    fileRef.current?.click?.();
+                    openFilePicker();
                   }}
                 >
                   <span aria-hidden="true">📎</span>
@@ -762,6 +772,7 @@ function QuickChatInner() {
         onChange={(e) => {
           addFiles(Array.from(e.target.files ?? []));
           e.target.value = "";
+          void api().invoke("quick:picker", { open: false }).catch(() => undefined);
         }}
       />
     </div>
@@ -771,9 +782,23 @@ function QuickChatInner() {
 export function QuickChat() {
   const [lang, setLang] = useState<LanguageId>("en");
   useEffect(() => {
-    void api()
-      .invoke("state:get", {})
-      .then((r) => setLang((r as Snapshot).settings.language));
+    let cancelled = false;
+    const readLanguage = () => {
+      void api()
+        .invoke("state:get", {})
+        .then((r) => {
+          if (!cancelled) setLang((r as Snapshot).settings.language);
+        })
+        .catch(() => undefined);
+    };
+    readLanguage();
+    const offEvent = api().onEvent((event) => {
+      if (event.type === "settings-changed") readLanguage();
+    });
+    return () => {
+      cancelled = true;
+      offEvent();
+    };
   }, []);
   return (
     <LanguageContext.Provider value={lang}>

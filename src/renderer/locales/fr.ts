@@ -815,7 +815,7 @@ export const fr: Record<string, string> = {
   "Add context": "Ajouter du contexte",
   "Mention files or chats": "Mentionner des fichiers ou des discussions",
   "Mention": "Mention",
-  "No matches": "Aucun résultat",
+  "No results": "Aucun résultat",
   "Open in Tivano": "Ouvrir dans Tivano",
   "Standalone": "Autonome",
   "Untitled": "Sans titre",

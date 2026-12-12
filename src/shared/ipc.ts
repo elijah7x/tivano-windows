@@ -206,6 +206,7 @@ export const REQUEST_CHANNELS = [
   "quick:hide",
   "quick:state",
   "quick:resize",
+  "quick:picker",
   "quick:send",
   "quick:expand",
   "projects:scripts:set",
@@ -386,6 +387,7 @@ export const requestValidators = {
   "quick:hide": vObject({}),
   "quick:state": vObject({}),
   "quick:resize": vObject({ height: vInt(120, 520) }),
+  "quick:picker": vObject({ open: vBoolean }),
   "quick:send": vObject({
     // Attachment-only sends are legal (frozen QuickChatState.isEmpty) —
     // main still refuses a genuinely empty turn.

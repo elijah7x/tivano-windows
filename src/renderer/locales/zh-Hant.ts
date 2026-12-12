@@ -815,7 +815,7 @@ export const zhHant: Record<string, string> = {
   "Add context": "加入上下文",
   "Mention files or chats": "提及檔案或對話",
   "Mention": "提及",
-  "No matches": "沒有相符項目",
+  "No results": "沒有結果",
   "Open in Tivano": "在 Tivano 中開啟",
   "Standalone": "獨立對話",
   "Untitled": "未命名",

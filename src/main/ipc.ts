@@ -54,6 +54,7 @@ export interface IpcOptions {
     expand: (text: string, attachments?: { id: string; name: string; size: number }[]) => void;
     isVisible: () => boolean;
     shortcutFailed?: () => boolean;
+    setFilePickerOpen?: (open: boolean) => void;
     resize?: (height: number) => void;
   };
   /** Optional hook to kick deferred post-window startup services early if IPC arrives first. */
@@ -348,6 +349,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     shortcutFailed: opts.quick?.shortcutFailed?.() ?? false,
   }));
   handle("quick:resize", (p) => opts.quick?.resize?.(p.height));
+  handle("quick:picker", (p) => opts.quick?.setFilePickerOpen?.(p.open));
   const quickAffiliationProjectId = (): string | null => {
     // Frozen newThreadPreview: standalone mode always detaches; otherwise
     // Quick chat inherits the current chat's project affiliation.
@@ -355,12 +357,51 @@ export function registerIpc(opts: IpcOptions): () => void {
     if ((snap.settings.newThreadLocation ?? "recent") === "standalone") return null;
     return snap.threads.find((t) => t.id === snap.selectedThreadId)?.projectId ?? null;
   };
+  /** Frozen QuickChatPanel.send workspace handoff: a project chat made
+   *  under the worktree default must not run in the main checkout while
+   *  its worktree is still being created. The Windows store has no
+   *  controlWorkspace phase object, so main observes the real binding and
+   *  the creation failure event until the same 120-second deadline. */
+  const waitForQuickWorkspace = async (threadId: string): Promise<boolean> => {
+    const snap = engine.snapshot();
+    const thread = snap.threads.find((t) => t.id === threadId);
+    if (!thread?.projectId || snap.settings.defaultWorkspaceMode !== "worktree") return true;
+    if (thread.worktreeDir) return true;
+    return new Promise<boolean>((resolve) => {
+      const deadline = Date.now() + 120_000;
+      let settled = false;
+      let off = () => {};
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        off();
+        if (timer) clearInterval(timer);
+        resolve(ok);
+      };
+      const check = () => {
+        const cur = engine.snapshot().threads.find((t) => t.id === threadId);
+        if (!cur) return finish(false);
+        if (cur.worktreeDir) return finish(true);
+        if (Date.now() >= deadline) return finish(false);
+      };
+      off = engine.onEvent((e) => {
+        if (e.type === "worktree-failed" && e.threadId === threadId) finish(false);
+        else if (e.type === "thread-removed" && e.threadId === threadId) finish(false);
+        else if (e.type === "thread-updated" && e.thread.id === threadId) check();
+      });
+      timer = setInterval(check, 100);
+      timer.unref?.();
+      check();
+    });
+  };
   handle("quick:send", async (p) => {
     // P2-42/P2-43: a preset or plain model picked in Quick chat is part
     // of the new thread's first state, never a later correction racing
     // the automatic default or Last-selection pair.
     const explicitLastSelection = p.model === null && p.pairId === null;
     const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
+      workspaceDefault: true,
       newChatDefault: true,
       ...(p.pairId
         ? { presetPairId: p.pairId }
@@ -373,10 +414,20 @@ export function registerIpc(opts: IpcOptions): () => void {
     // Quick chat has no thread while the chips are composed, so the
     // renderer holds only the bytes it picked; once the destination thread
     // exists they enter the same bounded attachment library as paste/drop.
+    let staged: { id: string; name: string; size: number }[] = [];
     if (p.attachments?.length) {
       if (!opts.attachments)
         throw new Error("attachments are not available in this build");
-      await opts.attachments.addBlobs(thread.id, p.attachments);
+      staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+    }
+    const workspaceReady = await waitForQuickWorkspace(thread.id);
+    if (!workspaceReady) {
+      // Do not silently fall back to the project checkout. Remove the
+      // unsent shell (its late creation is abandoned and cleaned up) and
+      // reject so the quick panel keeps the user's draft for a retry.
+      for (const attachment of staged) opts.attachments?.remove(thread.id, attachment.id);
+      engine.deleteThread(thread.id);
+      throw new EngineError("the thread worktree is not ready");
     }
     engine.sendTurn(thread.id, p.text);
     opts.quick?.hide();
@@ -389,6 +440,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     // follows the selection event it creates here.
     const explicitLastSelection = p.model === null && p.pairId === null;
     const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
+      workspaceDefault: true,
       newChatDefault: true,
       ...(p.pairId
         ? { presetPairId: p.pairId }
@@ -403,6 +455,12 @@ export function registerIpc(opts: IpcOptions): () => void {
       if (!opts.attachments)
         throw new Error("attachments are not available in this build");
       staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+    }
+    const workspaceReady = await waitForQuickWorkspace(thread.id);
+    if (!workspaceReady) {
+      for (const attachment of staged) opts.attachments?.remove(thread.id, attachment.id);
+      engine.deleteThread(thread.id);
+      throw new EngineError("the thread worktree is not ready");
     }
     opts.quick?.expand(p.text, staged);
     return { threadId: thread.id };
