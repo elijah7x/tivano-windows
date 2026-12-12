@@ -773,13 +773,24 @@ export class Engine {
     this.badgeUpdater(count);
   }
 
-  /** v2.2.34 quick chat expand: the draft rides a stamped event into
-   *  the selected thread's composer (frozen quickDraft handoff). */
-  announceQuickDraft(text: string, attachments?: AttachmentRef[]): void {
+  /** v2.2.34 quick chat expand/send handoff: the draft rides a stamped
+   *  event into the named thread's composer (frozen quickDraft handoff). */
+  announceQuickDraft(
+    text: string,
+    attachments?: AttachmentRef[],
+    opts?: {
+      threadId?: string;
+      command?: import("../shared/slashCommands").DraftCommand;
+      sendWhenWorktreeReady?: boolean;
+    },
+  ): void {
     this.emit({
       type: "quick-draft",
       text,
+      ...(opts?.threadId ? { threadId: opts.threadId } : {}),
       ...(attachments?.length ? { attachments } : {}),
+      ...(opts?.command ? { command: opts.command } : {}),
+      ...(opts?.sendWhenWorktreeReady ? { sendWhenWorktreeReady: true } : {}),
     });
   }
 

@@ -28,6 +28,13 @@ import {
   resolveNewChatPreset,
 } from "../../shared/newChatDefault";
 import { encodeThreadMentionToken, mentionQueryAt } from "../../shared/fileMention";
+import {
+  builtinSlashCommands,
+  quickSlashQueryAt,
+  slashSuggestions,
+  type DraftCommand,
+  type SlashCommand,
+} from "../../shared/slashCommands";
 import { applyTheme } from "../theme";
 
 /** One chip choice: automatic Last selection, a plain model, or (P2-42)
@@ -104,6 +111,7 @@ function QuickChatInner() {
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
   const [plan, setPlan] = useState(false);
+  const [command, setCommand] = useState<DraftCommand | null>(null);
   const [attachments, setAttachments] = useState<QuickAttachment[]>([]);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [contextOpen, setContextOpen] = useState(false);
@@ -189,7 +197,13 @@ function QuickChatInner() {
     };
     window.addEventListener("focus", onFocus);
     const offEvent = api().onEvent((event) => {
-      if (event.type === "settings-changed" || event.type === "thread-added" || event.type === "thread-updated")
+      if (
+        event.type === "settings-changed" ||
+        event.type === "thread-added" ||
+        event.type === "thread-updated" ||
+        event.type === "thread-removed" ||
+        event.type === "slash-recorded"
+      )
         void load();
     });
     return () => {
@@ -210,10 +224,17 @@ function QuickChatInner() {
         ? card.getBoundingClientRect()
         : { height: 160 };
       const menuHeight = contextOpen ? 116 : modelOpen ? 292 : 0;
-      const height = Math.ceil(rect.height + 48 + menuHeight);
+      const baseHeight = Math.ceil(rect.height + 48 + menuHeight);
+      const suggestRect = typeof suggestRef.current?.getBoundingClientRect === "function"
+        ? suggestRef.current.getBoundingClientRect()
+        : null;
+      const height = Math.max(
+        baseHeight,
+        suggestRect ? Math.ceil(suggestRect.bottom + 24) : 0,
+      );
       void api().invoke("quick:resize", { height }).catch(() => undefined);
     });
-  }, [text, plan, attachments.length, contextOpen, modelOpen, mentionFiles.length, attachmentNotice]);
+  }, [text, plan, command, attachments.length, contextOpen, modelOpen, mentionFiles.length, mentionFilter, attachmentNotice]);
 
   // ComposerTextView's fitted text height, capped at the frozen 26-170px
   // editor range. The textarea itself scrolls beyond the cap.
@@ -329,6 +350,18 @@ function QuickChatInner() {
 
   const mention = mentionQueryAt(text, caret);
   const mentionActive = !!mention && dismissedMentionText !== text;
+  const slash = quickSlashQueryAt(text, caret);
+  const slashActive = !!slash && dismissedMentionText !== text;
+  const slashQuery = slash?.query ?? "";
+  const slashRows = useMemo<SlashCommand[]>(() => {
+    if (!slashActive) return [];
+    const mode = snapshot?.info.mode ?? "mock";
+    return slashSuggestions(
+      builtinSlashCommands(snapshot?.info.supportsCompact === true),
+      slashQuery,
+      snapshot?.recentCommands?.[mode] ?? [],
+    );
+  }, [slashActive, slashQuery, snapshot]);
 
   useEffect(() => {
     if (!mentionActive || !mention || mentionFilter === "chats" || !previewProjectId) {
@@ -378,14 +411,16 @@ function QuickChatInner() {
   // Frozen keepsOpenWhenEmpty: the All tab disappears when it has no
   // rows, while the explicit Files/Chats filters stay open and honest.
   const mentionUiOpen = mentionActive && (mentionRows.length > 0 || mentionFilter !== "all");
-  const suggestionsOpen = mentionUiOpen;
-  const sel = Math.min(selIdx, Math.max(0, mentionRows.length - 1));
+  const slashUiOpen = slashActive && slashRows.length > 0;
+  const suggestionsOpen = mentionUiOpen || slashUiOpen;
+  const suggestionRowCount = mentionUiOpen ? mentionRows.length : slashRows.length;
+  const sel = Math.min(selIdx, Math.max(0, suggestionRowCount - 1));
 
   useEffect(() => {
-    if (!mentionUiOpen) return;
+    if (!suggestionsOpen) return;
     const row = suggestRef.current?.querySelector?.('[aria-selected="true"]');
     row?.scrollIntoView?.({ block: "nearest" });
-  }, [sel, mentionUiOpen, mentionRows.length]);
+  }, [sel, suggestionsOpen, suggestionRowCount]);
 
   const replaceMention = (value: string) => {
     if (!mention) return;
@@ -409,6 +444,34 @@ function QuickChatInner() {
     else replaceMention(encodeThreadMentionToken(row.thread.id, row.thread.title || "Untitled"));
   };
 
+  const pickCommand = (row: SlashCommand) => {
+    if (!slash) return;
+    // Frozen pick(): the slash word disappears into the chip. When it is
+    // a space-bounded inline word, its leading separator goes with it so
+    // "hello /compact world" collapses to "hello world".
+    let removeStart = slash.start;
+    if (
+      slash.start > 0 &&
+      text.charAt(slash.start - 1) === " " &&
+      (slash.end >= text.length || text.charAt(slash.end) === " ")
+    )
+      removeStart = slash.start - 1;
+    const next = text.slice(0, removeStart) + text.slice(slash.end);
+    setText(next);
+    setCaret(removeStart);
+    setSelIdx(0);
+    setDismissedMentionText(null);
+    if (row.isBuiltIn && row.name === "plan") setPlan((v) => !v);
+    else setCommand({ name: row.name, detail: row.detail, isBuiltIn: row.isBuiltIn });
+    nextFrame(() => {
+      const el = areaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(removeStart, removeStart);
+      }
+    });
+  };
+
   const choicePayload = () =>
     choice.kind === "model"
       ? { model: choice.id, pairId: null }
@@ -420,7 +483,7 @@ function QuickChatInner() {
 
   const send = (openApp: boolean) => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || busy) return;
+    if ((!trimmed && attachments.length === 0 && !command) || busy) return;
     setBusy(true);
     void (async () => {
       const files = [] as { name: string; data: Uint8Array }[];
@@ -431,6 +494,7 @@ function QuickChatInner() {
         text: trimmed,
         openApp,
         plan,
+        ...(command ? { command } : {}),
         ...(files.length ? { attachments: files } : {}),
         ...choicePayload(),
       });
@@ -439,6 +503,7 @@ function QuickChatInner() {
         setText("");
         setCaret(0);
         setPlan(false);
+        setCommand(null);
         setAttachments([]);
         setContextOpen(false);
         setChoice(AUTO_CHOICE);
@@ -458,6 +523,7 @@ function QuickChatInner() {
       await api().invoke("quick:expand", {
         text,
         plan,
+        ...(command ? { command } : {}),
         ...(files.length ? { attachments: files } : {}),
         ...choicePayload(),
       });
@@ -466,6 +532,7 @@ function QuickChatInner() {
         setText("");
         setCaret(0);
         setPlan(false);
+        setCommand(null);
         setAttachments([]);
         setChoice(AUTO_CHOICE);
       })
@@ -481,18 +548,23 @@ function QuickChatInner() {
       }
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelIdx((i) => Math.min(mentionRows.length - 1, i + 1));
+        setSelIdx((i) => Math.min(suggestionRowCount - 1, i + 1));
         return;
       }
-      if (e.key === "Tab") {
+      if (e.key === "Tab" && mentionUiOpen) {
         e.preventDefault();
         setMentionFilter((f) => (f === "all" ? "files" : f === "files" ? "chats" : "all"));
         return;
       }
       if (e.key === "Enter") {
         e.preventDefault();
-        const row = mentionRows[sel];
-        if (row) pickMention(row);
+        if (mentionUiOpen) {
+          const row = mentionRows[sel];
+          if (row) pickMention(row);
+        } else {
+          const row = slashRows[sel];
+          if (row) pickCommand(row);
+        }
         return;
       }
       if (e.key === "Escape") {
@@ -513,7 +585,10 @@ function QuickChatInner() {
       const atStart =
         (e.currentTarget.selectionStart ?? 0) === 0 &&
         (e.currentTarget.selectionEnd ?? 0) === 0;
-      if (atStart && plan) {
+      if (atStart && command) {
+        e.preventDefault();
+        setCommand(null);
+      } else if (atStart && plan) {
         e.preventDefault();
         setPlan(false);
       } else if (text === "" && attachments.length > 0) {
@@ -527,17 +602,34 @@ function QuickChatInner() {
     }
   };
 
-  const activeCount = attachments.length + (plan ? 1 : 0);
+  const activeCount = attachments.length + (plan ? 1 : 0) + (command ? 1 : 0);
 
   return (
     <div className="quick-stage">
       <div ref={cardRef} className="quick-root">
-        {plan && (
+        {(plan || command) && (
           <div className="quick-chips">
-            <button type="button" className="quick-chip" onClick={() => setPlan(false)}>
-              <span aria-hidden="true">☰</span> {t("Plan")}
-              <span className="quick-chip-x" aria-hidden="true">×</span>
-            </button>
+            {plan && (
+              <button type="button" className="quick-chip" onClick={() => setPlan(false)}>
+                <span aria-hidden="true">☰</span> {t("Plan")}
+                <span className="quick-chip-x" aria-hidden="true">×</span>
+              </button>
+            )}
+            {command && (
+              <button
+                type="button"
+                className="quick-chip"
+                title={t(command.detail)}
+                aria-label={t("Remove command")}
+                onClick={() => {
+                  setCommand(null);
+                  areaRef.current?.focus?.();
+                }}
+              >
+                <span aria-hidden="true">{command.isBuiltIn ? "⌘" : "✦"}</span> /{command.name}
+                <span className="quick-chip-x" aria-hidden="true">×</span>
+              </button>
+            )}
           </div>
         )}
         {attachments.length > 0 && (
@@ -590,46 +682,76 @@ function QuickChatInner() {
             }}
             onDragOver={(e) => e.preventDefault()}
           />
-          {mentionUiOpen && (
-            <div ref={suggestRef} className="quick-suggest" role="listbox" aria-label={t("Mention")}>
-              <div className="quick-suggest-tabs" role="tablist">
-                {(["all", "files", "chats"] as MentionFilter[]).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    role="tab"
-                    aria-selected={mentionFilter === f}
-                    className={mentionFilter === f ? "on" : ""}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setMentionFilter(f);
-                    }}
-                  >
-                    {f === "all" ? t("All") : f === "files" ? t("Files") : t("Chats")}
-                  </button>
-                ))}
-                <span className="quick-suggest-tabhint" aria-hidden="true">Tab</span>
-              </div>
-              {mentionRows.length === 0 ? (
-                <div className="quick-suggest-empty">{t("No results")}</div>
+          {suggestionsOpen && (
+            <div
+              ref={suggestRef}
+              className="quick-suggest"
+              role="listbox"
+              aria-label={mentionUiOpen ? t("Mention") : t("Commands · Recently used first")}
+            >
+              {mentionUiOpen ? (
+                <>
+                  <div className="quick-suggest-tabs" role="tablist">
+                    {(["all", "files", "chats"] as MentionFilter[]).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        role="tab"
+                        aria-selected={mentionFilter === f}
+                        className={mentionFilter === f ? "on" : ""}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setMentionFilter(f);
+                        }}
+                      >
+                        {f === "all" ? t("All") : f === "files" ? t("Files") : t("Chats")}
+                      </button>
+                    ))}
+                    <span className="quick-suggest-tabhint" aria-hidden="true">Tab</span>
+                  </div>
+                  {mentionRows.length === 0 ? (
+                    <div className="quick-suggest-empty">{t("No results")}</div>
+                  ) : (
+                    mentionRows.map((row, i) => (
+                      <button
+                        key={row.kind === "file" ? `f:${row.path}` : `c:${row.thread.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={i === sel}
+                        className={i === sel ? "on" : ""}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          pickMention(row);
+                        }}
+                      >
+                        <span className="quick-suggest-icon" aria-hidden="true">{row.kind === "file" ? "📄" : "💬"}</span>
+                        <span className="quick-suggest-title">{row.title}</span>
+                        <span className="quick-suggest-detail">{row.detail}</span>
+                      </button>
+                    ))
+                  )}
+                </>
               ) : (
-                mentionRows.map((row, i) => (
-                  <button
-                    key={row.kind === "file" ? `f:${row.path}` : `c:${row.thread.id}`}
-                    type="button"
-                    role="option"
-                    aria-selected={i === sel}
-                    className={i === sel ? "on" : ""}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      pickMention(row);
-                    }}
-                  >
-                    <span className="quick-suggest-icon" aria-hidden="true">{row.kind === "file" ? "📄" : "💬"}</span>
-                    <span className="quick-suggest-title">{row.title}</span>
-                    <span className="quick-suggest-detail">{row.detail}</span>
-                  </button>
-                ))
+                <>
+                  <div className="quick-suggest-head">{t("Commands · Recently used first")}</div>
+                  {slashRows.map((row, i) => (
+                    <button
+                      key={row.name}
+                      type="button"
+                      role="option"
+                      aria-selected={i === sel}
+                      className={i === sel ? "on" : ""}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickCommand(row);
+                      }}
+                    >
+                      <span className="quick-suggest-icon" aria-hidden="true">{row.isBuiltIn ? "⌘" : "✦"}</span>
+                      <span className="quick-suggest-title">/{row.name}</span>
+                      <span className="quick-suggest-detail command">{t(row.detail)}</span>
+                    </button>
+                  ))}
+                </>
               )}
             </div>
           )}
@@ -757,7 +879,7 @@ function QuickChatInner() {
             className="quick-send"
             title={t("Send")}
             aria-label={t("Send")}
-            disabled={(!text.trim() && attachments.length === 0) || busy}
+            disabled={(!text.trim() && attachments.length === 0 && !command) || busy}
             onClick={() => send(false)}
           >
             ↑

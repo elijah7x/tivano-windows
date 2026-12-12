@@ -6492,7 +6492,7 @@ html[data-window-surface="quick"] #root {
   z-index: 20;
   left: 0;
   right: 0;
-  bottom: calc(100% + 8px);
+  top: calc(100% + 8px);
   overflow-y: auto;
   max-height: 440px;
   border: 1px solid var(--border);
@@ -6507,6 +6507,13 @@ html[data-window-surface="quick"] #root {
   padding: 5px;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+}
+.quick-suggest-head {
+  padding: 7px 9px 5px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
 }
 .quick-suggest-tabs button {
   height: 22px;
@@ -6565,6 +6572,7 @@ html[data-window-surface="quick"] #root {
   direction: rtl;
   text-align: left;
 }
+.quick-suggest-detail.command { direction: ltr; }
 .quick-suggest-empty { padding: 12px; color: var(--text-2); font-size: 12px; text-align: center; }
 .quick-actions {
   position: relative;

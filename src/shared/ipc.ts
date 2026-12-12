@@ -363,6 +363,12 @@ const vAnswers: Validator<Record<string, string[]>> = (v) => {
   return out;
 };
 
+const vQuickCommand = vObject({
+  name: vNonEmptyString(64),
+  detail: vMaxString(500),
+  isBuiltIn: vBoolean,
+});
+
 export const requestValidators = {
   "state:get": vObject({}),
   "app:info": vObject({}),
@@ -396,6 +402,7 @@ export const requestValidators = {
     model: vOptional(vNullable(vNonEmptyString(160))),
     pairId: vOptional(vNullable(vNonEmptyString(120))),
     plan: vOptional(vBoolean),
+    command: vOptional(vQuickCommand),
     attachments: vOptional(vArray(
       vObject({ name: vNonEmptyString(500), data: vBlob(64 * 1024 * 1024) }),
       8,
@@ -406,6 +413,7 @@ export const requestValidators = {
     model: vOptional(vNullable(vNonEmptyString(160))),
     pairId: vOptional(vNullable(vNonEmptyString(120))),
     plan: vOptional(vBoolean),
+    command: vOptional(vQuickCommand),
     attachments: vOptional(vArray(
       vObject({ name: vNonEmptyString(500), data: vBlob(64 * 1024 * 1024) }),
       8,
@@ -880,12 +888,17 @@ export type AppEvent = AppEventPayload & { rev?: number };
 
 type AppEventPayload =
   | { type: "snapshot"; snapshot: import("./types").Snapshot }
-  /** v2.2.34 quick chat: expand carries the draft into the main
-   *  composer's selected thread (frozen "expand" button). */
+  /** v2.2.34 quick chat: expand carries the draft into the named full
+   *  chat's composer (frozen quickDraft handoff). A quick send whose
+   *  default worktree is still preparing uses the same handoff and asks
+   *  the composer to send only if the draft remains untouched. */
   | {
       type: "quick-draft";
       text: string;
+      threadId?: string;
       attachments?: import("./types").AttachmentRef[];
+      command?: import("./slashCommands").DraftCommand;
+      sendWhenWorktreeReady?: boolean;
     }
   | { type: "project-added"; project: import("./types").Project }
   | { type: "project-updated"; project: import("./types").Project }

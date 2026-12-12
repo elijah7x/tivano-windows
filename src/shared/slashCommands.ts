@@ -100,3 +100,18 @@ export function slashQueryAt(text: string, caret: number): SlashQuery | null {
   if (start !== 0 || !text.startsWith("/")) return null;
   return { query: text.slice(start + 1, end), start, end };
 }
+
+/** P0-21 quick chat's frozen activation rule is wider than the full
+ *  composer's: any whitespace-bounded slash word under the caret opens
+ *  command suggestions, while a second slash inside the word closes them.
+ *  Picking a row removes that word rather than leaving command text. */
+export function quickSlashQueryAt(text: string, caret: number): SlashQuery | null {
+  const at = Math.max(0, Math.min(caret, text.length));
+  let start = at;
+  while (start > 0 && !/[\s]/.test(text.charAt(start - 1))) start -= 1;
+  let end = at;
+  while (end < text.length && !/[\s]/.test(text.charAt(end))) end += 1;
+  const word = text.slice(start, end);
+  if (!word.startsWith("/") || word.slice(1).includes("/")) return null;
+  return { query: word.slice(1), start, end };
+}

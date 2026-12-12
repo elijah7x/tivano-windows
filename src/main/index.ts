@@ -670,9 +670,18 @@ bootstrap = app.whenReady().then(async () => {
   const broadcastToMain = forwardEvents(win.webContents);
   const broadcast: ReturnType<typeof forwardEvents> = (e) => {
     broadcastToMain(e);
-    // Quick chat is a second persistent renderer: it must observe settings
-    // changes too, or a hidden/reopened panel keeps stale presets.
-    if (e.type === "settings-changed" && quickWin && !quickWin.isDestroyed())
+    // Quick chat is a second persistent renderer: it must observe the
+    // low-frequency state it renders (settings, chat rows for mentions and
+    // slash recency), or a hidden/reopened panel keeps stale presets.
+    if (
+      (e.type === "settings-changed" ||
+        e.type === "thread-added" ||
+        e.type === "thread-updated" ||
+        e.type === "thread-removed" ||
+        e.type === "slash-recorded") &&
+      quickWin &&
+      !quickWin.isDestroyed()
+    )
       forwardEvents(quickWin.webContents)(e);
   };
   const onAccentColorChanged = (_event: Electron.Event, newColor: string) => {
@@ -1163,20 +1172,29 @@ bootstrap = app.whenReady().then(async () => {
       },
       resize: (height) => {
         if (!quickWin || quickWin.isDestroyed()) return;
-        const h = Math.max(120, Math.min(520, Math.round(height)));
+        const h = Math.max(120, Math.min(760, Math.round(height)));
         const w = quickWin.getSize()[0] ?? 688;
         quickWin.setSize(w, h);
       },
       // Expand carries the text into the main composer's selected thread
       // (frozen quickDraft → full chat handoff).
-      expand: (text, attachments) => {
+      expand: (text, attachments, threadId, command) => {
         if (!win || win.isDestroyed()) return;
         if (win.isMinimized()) win.restore();
         win.show();
         win.focus();
         // Must ride engine emit — direct broadcast lacks the rev stamp
         // and the renderer drops unstamped events.
-        eng.announceQuickDraft(text, attachments);
+        eng.announceQuickDraft(
+          text,
+          attachments,
+          threadId || command
+            ? {
+                ...(threadId ? { threadId } : {}),
+                ...(command ? { command } : {}),
+              }
+            : undefined,
+        );
         hideQuick();
       },
     },

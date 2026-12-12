@@ -25,6 +25,7 @@ vi.mock("electron", () => ({
 }));
 import { Engine } from "../src/main/engine";
 import { registerIpc } from "../src/main/ipc";
+import { ClientStore } from "../src/renderer/client";
 import { MockProvider } from "../src/main/mockProvider";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import type { GitService } from "../src/main/gitService";
@@ -618,28 +619,77 @@ describe("P2-42 quick:send and Codex availability", () => {
     engine.attachWorktrees(fakeQuickWorktrees(root));
     engine.setSettings({ defaultWorkspaceMode: "worktree" });
     engine.selectThread(engine.createThread(project.id).id);
+    const expansions: { text: string; threadId?: string; hadWorktree: boolean; command?: string }[] = [];
     const unreg = registerIpc({
       engine,
       allowedUrl: "file:///app/index.html",
       broadcast: () => {},
-      quick: { show: () => {}, hide: () => {}, expand: () => {}, isVisible: () => true },
+      quick: {
+        show: () => {},
+        hide: () => {},
+        expand: (text, _attachments, threadId, command) => {
+          expansions.push({
+            text,
+            ...(threadId ? { threadId } : {}),
+            hadWorktree: !!engine.snapshot().threads.find((t) => t.id === threadId)?.worktreeDir,
+            ...(command ? { command: command.name } : {}),
+          });
+        },
+        isVisible: () => true,
+      },
       focusWindow: () => {},
     });
     const event = {
       sender: { isDestroyed: () => false },
       senderFrame: { url: "file:///app/index.html" },
     };
+    // Exercise the real renderer-side handoff: quick send returns while
+    // preparation is in flight, the draft rides quick-draft, and the
+    // composer sends it only once the binding lands untouched.
+    const client = new ClientStore(async (channel, payload) => {
+      await Promise.resolve();
+      const handler = ipcHandlers.get(channel);
+      if (!handler) throw new Error(`missing test handler ${channel}`);
+      return handler(event, payload);
+    });
+    client.hydrate(engine.snapshot(), client.beginHydration());
+    const offEvents = engine.onEvent((e) => client.onBridgeEvent(e));
     try {
       await ipcHandlers.get("quick:send")!(event, {
         text: "synthetic worktree send",
         openApp: false,
       });
-      const thread = engine.snapshot().threads.find((t) => t.messages.some((m) => m.content === "synthetic worktree send"));
+      let thread: import("../src/shared/types").ChatThread | undefined;
+      for (let i = 0; i < 100; i += 1) {
+        thread = engine.snapshot().threads.find((t) =>
+          t.messages.some((m) => m.content === "synthetic worktree send"));
+        if (thread) break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       expect(thread?.projectId).toBe(project.id);
       expect(thread?.worktreeDir).toBeDefined();
       expect(workspaces[0]).toBe(thread?.worktreeDir);
       expect(workspaces[0]).not.toBe(realpathSync(repoDir));
+
+      // Frozen expand is deliberately different: the full chat comes
+      // forward immediately while its default worktree continues preparing.
+      await ipcHandlers.get("quick:expand")!(event, {
+        text: "expand without waiting",
+        command: {
+          name: "compact",
+          detail: "Summarize the conversation to free up context",
+          isBuiltIn: true,
+        },
+      });
+      expect(expansions).toHaveLength(1);
+      expect(expansions[0]).toMatchObject({
+        text: "expand without waiting",
+        hadWorktree: false,
+        command: "compact",
+      });
+      expect(expansions[0]?.threadId).toBeTruthy();
     } finally {
+      offEvents();
       unreg();
       engine.shutdown();
       store.close();
