@@ -33,6 +33,7 @@ import { INITIAL_PLACEMENT, placementReducer } from "./terminalPlacement";
 import { GlobalWeatherLayer } from "./components/GlobalWeatherLayer";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import { isStreamingMessageCopyControl } from "./textSelection";
+import { threadDisplayTitle } from "./threadTitle";
 
 const store = clientStore;
 
@@ -61,7 +62,7 @@ function ArchivePrompt(props: {
     >
       <div className="modal" role="alertdialog" aria-modal="true" aria-label={t("Archive thread?")}>
         <h2>{t("Archive this thread?")}</h2>
-        <p className="ckpt-note">{props.title}</p>
+        <p className="ckpt-note">{threadDisplayTitle(props.title, t)}</p>
         <p className="ckpt-note">
           {t("Archiving keeps the thread and its history. Deleting removes it entirely.")}
         </p>

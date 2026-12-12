@@ -162,6 +162,64 @@ describe("turn streaming", () => {
     expect(engine.snapshot().projects.find((x) => x.id === p.id)!.isShelved).toBeUndefined();
   });
 
+  it("P0-08: moveThreadToProject refuses helpers, sub-agent heads, and threads with children", () => {
+    const root = freshRoot();
+    const { engine, store } = makeEngine(root);
+    const target = engine.createProject("target");
+
+    const helper = engine.createThread(null, "helper");
+    helper.parentThreadId = "parent-thread";
+    expect(engine.moveThreadToProject(helper.id, target.id)).toBe(false);
+
+    const head = engine.createThread(null, "head");
+    head.hydraHead = {
+      leadId: "lead-thread",
+      headIndex: 0,
+      name: "Hank",
+      task: "work",
+      batchId: "batch",
+      status: "running",
+      spawnedAt: Date.now(),
+    };
+    expect(engine.moveThreadToProject(head.id, target.id)).toBe(false);
+
+    const parent = engine.createThread(null, "parent");
+    const child = engine.createThread(null, "child");
+    child.parentThreadId = parent.id;
+
+    const lead = engine.createThread(null, "lead");
+    const hydraChild = engine.createThread(null, "hydra child");
+    hydraChild.hydraHead = {
+      leadId: lead.id,
+      headIndex: 0,
+      name: "Hank",
+      task: "work",
+      batchId: "batch",
+      status: "running",
+      spawnedAt: Date.now(),
+    };
+    store.update(() => {});
+    expect(engine.moveThreadToProject(parent.id, target.id)).toBe(false);
+    expect(engine.moveThreadToProject(lead.id, target.id)).toBe(false);
+
+    const fresh = engine.createThread(null, "fresh");
+    expect(engine.moveThreadToProject(fresh.id, target.id)).toBe(true);
+  });
+
+  it("P0-08: moving a lead to standalone clears its frozen pair state", () => {
+    const root = freshRoot();
+    const { engine } = makeEngine(root);
+    const source = engine.createProject("source");
+    const thread = engine.createThread(source.id);
+    thread.hydraPairId = "pair-1";
+    thread.subagentMode = "preset";
+
+    expect(engine.moveThreadToProject(thread.id, null)).toBe(true);
+    expect(thread.projectId).toBeNull();
+    expect(thread.hydraPairId).toBeUndefined();
+    expect(thread.subagentMode).toBeUndefined();
+  });
+
   it("v2.2.x: auto-shelve idles only past the window and exempts live chats", () => {
     const root = freshRoot();
     const { engine, store } = makeEngine(root);

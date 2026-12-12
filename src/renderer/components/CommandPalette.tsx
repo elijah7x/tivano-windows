@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Snapshot } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
+import { threadDisplayTitle } from "../threadTitle";
 
 interface Item {
   id: string;
@@ -118,12 +119,12 @@ export function CommandPalette(props: {
     const threads: Item[] = snapshot.threads
       .filter((x) => !x.isArchived)
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .filter((x) => !needle || x.title.toLowerCase().includes(needle))
+      .filter((x) => !needle || threadDisplayTitle(x.title, t).toLowerCase().includes(needle))
       .slice(0, needle ? 10 : 6)
       .map((x) => ({
         id: `thread-${x.id}`,
         kind: "thread" as const,
-        title: x.title,
+        title: threadDisplayTitle(x.title, t),
         subtitle: x.projectId
           ? (snapshot.projects.find((p) => p.id === x.projectId)?.name ?? undefined)
           : t("Task"),

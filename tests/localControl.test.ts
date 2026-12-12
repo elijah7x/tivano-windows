@@ -361,6 +361,16 @@ describe("local control (F33)", () => {
     expect(entries.items.some((e) => e.kind === "user")).toBe(true);
   });
 
+  it("localizes the untitled sentinel in thread summaries", async () => {
+    const { engine, svc, sock } = rig();
+    engine.setSettings({ language: "zh-Hans" });
+    const t = engine.createThread(null);
+    enabled(engine);
+    await svc.refreshListening();
+    const res = await call(sock, svc.instance, "thread", { threadId: t.id });
+    expect(((res.result as Record<string, unknown>).thread as { title: string }).title).toBe("新对话");
+  });
+
   it("rejects instance-mismatched and unknown-method requests", async () => {
     const { engine, svc, sock } = rig();
     enabled(engine);

@@ -1,5 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Source: Tivano/App/Views/Chat/HydraButton.swift and
+// Tivano/App/Views/Chat/HydraIntroPopover.swift (Tivano for macOS v3.2.2).
 // F21/F22/P2-79: the chat-top Hydra / Chimera sub-agent mark — frozen
 // HydraButton parity, bounded. In Hydra mode, click opens the read-once
 // intro until seen, then the explainer note (no heads) or panel toggle
@@ -150,20 +152,24 @@ export function HydraMark(props: {
     if (isChimera && pop === "intro") setPop(null);
   }, [isChimera, pop]);
 
-  // Frozen: the first chat's Hydra intro opens by itself until read (Hydra mode only).
+  // Frozen HydraButton.onAppear normally explains the model once. P0-08 is a
+  // deliberate product departure: a chat that started empty never opens that
+  // guide by itself, before or after its first send; the button and Settings
+  // help remain manual. Continuations and branches already carry conversation
+  // context, so they keep the frozen behavior.
+  const startedEmpty = !props.thread.branchOrigin && !props.thread.continuation;
   const introArmed = useRef(false);
-  useEffect(
-    () =>
-      scheduleHydraAutoIntro({
-        armedRef: introArmed,
-        seenIntro,
-        isOn,
-        isChimera,
-        readOnly: props.readOnly === true,
-        onOpen: () => openPop("intro"),
-      }),
-    [seenIntro, isOn, isChimera, props.readOnly],
-  );
+  useEffect(() => {
+    if (startedEmpty) return;
+    return scheduleHydraAutoIntro({
+      armedRef: introArmed,
+      seenIntro,
+      isOn,
+      isChimera,
+      readOnly: props.readOnly === true,
+      onOpen: () => openPop("intro"),
+    });
+  }, [seenIntro, isOn, isChimera, props.readOnly, startedEmpty]);
 
   const openPop = (p: Pop): void => {
     setPop(p);
@@ -316,7 +322,7 @@ export function HydraMark(props: {
           className="hydra-mark-pop hydra-intro-pop"
           style={anchoredPopoverStyle(hydraPopPos)}
           role="dialog"
-          aria-label={t("Meet Hydra")}
+          aria-label={t("Meet sub-agents")}
         >
           <div className="hi-head">
             <span className="hi-glyphs" aria-hidden="true">
@@ -325,9 +331,9 @@ export function HydraMark(props: {
               ))}
             </span>
             <div>
-              <div className="hi-title">{t("Meet Hydra")}</div>
+              <div className="hi-title">{t("Meet sub-agents")}</div>
               <div className="hi-sub">
-                {t("Hydra is on. Big jobs go out to a team of heads, so this chat leads instead of doing everything itself.")}
+                {t("Sub-agents are on. This chat leads the work, delegating independent pieces to parallel sub-agents instead of doing everything itself.")}
               </div>
             </div>
           </div>
@@ -339,7 +345,7 @@ export function HydraMark(props: {
             </span>
             <div>
               <div className="hi-step-title">{t("You ask, the chat leads")}</div>
-              <div className="hi-step-line">{t("Ask as you always do. Small things it does itself; anything bigger it splits into briefs.")}</div>
+              <div className="hi-step-line">{t("Ask as you always do. The lead keeps tightly coupled work and decides which independent pieces to brief to sub-agents.")}</div>
             </div>
           </div>
           <div className="hi-step">
@@ -349,8 +355,8 @@ export function HydraMark(props: {
               ))}
             </span>
             <div>
-              <div className="hi-step-title">{t("Heads go out in parallel")}</div>
-              <div className="hi-step-line">{t("Each head gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.")}</div>
+              <div className="hi-step-title">{t("Sub-agents go out in parallel")}</div>
+              <div className="hi-step-line">{t("Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.")}</div>
             </div>
           </div>
           <div className="hi-step">
@@ -360,13 +366,14 @@ export function HydraMark(props: {
               <div className="hi-step-line">{t("The lead checks their work, fixes what needs fixing and answers you. Their changes land as one merge.")}</div>
             </div>
           </div>
+          <div className="hi-divider" />
           <div className="hi-pairs">
-            <div className="hi-step-title">{t("Pairs")}</div>
+            <div className="hi-step-title">{t("Combos")}</div>
             <div className="hi-pairs-line">
-              {t("A pair says which model leads and which model, or which provider, runs the heads. Without one, the heads run on this chat's model at a working effort. Pairs live in the model picker and in Settings › Hydra.")}
+              {t("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.")}
             </div>
           </div>
-          <div className="hi-hint">{t("Right-click the mark to switch Hydra off or on per chat.")}</div>
+          <div className="hi-hint">{t("Open the model picker in a chat to switch sub-agents off or on per chat.")}</div>
           <div className="hi-actions">
             <button
               type="button"

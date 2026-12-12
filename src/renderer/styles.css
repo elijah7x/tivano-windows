@@ -1521,6 +1521,7 @@ ol.md-list[data-digits] > li.md-task {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface, #1d1f24);
+  color: var(--text);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   z-index: 40;
   padding: 6px;
@@ -2694,6 +2695,8 @@ select.runtime-mode:disabled {
    message with the editable affiliation link. */
 .ntp {
   gap: 26px;
+  padding-left: 40px;
+  padding-right: 40px;
   animation: ntp-in 0.3s ease-out;
 }
 @keyframes ntp-in {
@@ -2702,7 +2705,7 @@ select.runtime-mode:disabled {
 }
 .ntp-q {
   margin: 0;
-  font-size: calc(28px + var(--fs-ui-off));
+  font-size: 28px;
   color: var(--text);
   max-width: 100%;
   white-space: nowrap;
@@ -2729,10 +2732,7 @@ select.runtime-mode:disabled {
 .ntp-link:hover { text-decoration-color: var(--accent); }
 .ntp-sub .ntp-link { font-size: calc(13px + var(--fs-ui-off)); }
 .ntp-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
+  position: fixed;
   min-width: 220px;
   max-width: 320px;
   max-height: 280px;
@@ -5820,6 +5820,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 }
 .hydra-intro-pop {
   width: 420px;
+  padding: 20px;
   /* The auto-opened intro never blocks the timeline — it is informational
      overlay; only its own buttons take clicks. Any outside mousedown
      counts as read and closes it (bounded interactiveDismissDisabled). */
@@ -5854,6 +5855,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
+  color: var(--text);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
   font-weight: 400;
   text-transform: none;
@@ -5888,6 +5890,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   margin-bottom: 10px;
 }
 .hi-pairs-line { color: var(--text-2); font-size: 12px; line-height: 1.45; margin-top: 3px; }
+.hi-divider { border-top: 1px solid var(--border); opacity: 0.5; margin: 2px 0 12px; }
 .hi-hint { color: var(--text-2); font-size: 12px; margin-bottom: 12px; }
 .hi-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .hi-btn {

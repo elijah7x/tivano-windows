@@ -1190,12 +1190,12 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
   return (
     <div className={`hydra-section${hydraOn ? "" : " hydra-off"}`}>
       <h3>
-        {t("Hydra")}
-        <InfoHover help="How Hydra works" label="Hydra">
+        {t("Sub-agents")}
+        <InfoHover help="How sub-agent teams work" label="Sub-agents">
           <HydraInfo topic="hydra" />
         </InfoHover>
       </h3>
-      <p className="codex-note">{t("One chat leads a team of heads on big jobs.")}</p>
+      <p className="codex-note">{t("One chat leads a team of sub-agents, keeping judgement and delegating independent work.")}</p>
       <div className="choice-row">
         <button
           role="switch"
@@ -1347,8 +1347,8 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       </div>
 
       <h4>
-        {t("Heads")}
-        <InfoHover help="How heads work" label="Heads">
+        {t("Execution & panels")}
+        <InfoHover help="How sub-agents work" label="Sub-agents">
           <HydraInfo topic="heads" />
         </InfoHover>
       </h4>
@@ -1485,8 +1485,8 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       </div>
 
       <h4>
-        {t("Codex head history")}
-        <InfoHover help="About Codex head history" label="Codex head history">
+        {t("Codex sub-agent history")}
+        <InfoHover help="About Codex sub-agent history" label="Codex sub-agent history">
           <HydraInfo topic="history" />
         </InfoHover>
       </h4>

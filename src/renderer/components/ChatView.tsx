@@ -11,6 +11,7 @@ import { INTERRUPTED_MARKER } from "../../shared/types";
 import { AttachChip } from "./AttachChip";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
 import { useT } from "../locale";
+import { threadDisplayTitle } from "../threadTitle";
 import { translateError, translateNotice } from "../i18n";
 import {
   invalidateMarkdownCache,
@@ -1641,7 +1642,7 @@ export function ChatView(props: {
             ☰
           </button>
         )}
-        <h1>{thread.title}</h1>
+        <h1>{threadDisplayTitle(thread.title, t)}</h1>
         <span className="badge mock chat-status-badge" title={badgeTitle}>
           {badgeText}
         </span>
@@ -1839,7 +1840,7 @@ export function ChatView(props: {
       {thread && !thread.hydraHead && popsOn && !hydraPanelHidden && (
         <AutoPopPanels
           heads={heads}
-          parentTitle={thread.title}
+          parentTitle={threadDisplayTitle(thread.title, t)}
           readOnly={!!props.readOnly}
           settings={props.settings}
           popHeld={popHeld}
@@ -1982,11 +1983,12 @@ export function ChatView(props: {
             {t("Show %lld earlier messages", String(windowedHidden))}
           </button>
         )}
-        {thread.messages.length === 0 && !thread.branchOrigin && (
+        {thread.messages.length === 0 && !thread.branchOrigin && !thread.continuation && thread.turn?.status !== "running" && (
           <NewThreadPrompt
             thread={thread}
             project={props.project ?? null}
             projects={props.projects ?? []}
+            threads={props.threads ?? [thread]}
           />
         )}
         {(() => {
@@ -2421,7 +2423,10 @@ export function ChatView(props: {
                 }}
               >
                 {hiddenWorking.length === 1
-                  ? t("%@ is working", first.hydraHead?.name ?? first.title)
+                  ? t(
+                      "%@ is working",
+                      first.hydraHead?.name ?? threadDisplayTitle(first.title, t),
+                    )
                   : t("%d sub-agents working", String(hiddenWorking.length))}
               </button>
             );
@@ -2508,7 +2513,7 @@ function BranchOriginRow(props: { origin: ThreadBranchOrigin; sourceExists: bool
     <div className="branch-origin-row" role="note">
       <span className="branch-origin-line" aria-hidden="true" />
       <span className="branch-origin-label">
-        {t("Branched from %@", props.origin.sourceTitle)}
+        {t("Branched from %@", threadDisplayTitle(props.origin.sourceTitle, t))}
       </span>
       {props.sourceExists && (
         <button
