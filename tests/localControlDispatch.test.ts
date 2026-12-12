@@ -50,6 +50,25 @@ const err = async (p: Promise<unknown>) =>
   );
 
 describe("local control dispatch (F34)", () => {
+  it("lists and searches the localized untitled display title", async () => {
+    const { engine, svc } = rig();
+    engine.setSettings({ alphaEnabled: true, externalControlEnabled: true, language: "zh-Hans" });
+    const thread = engine.createThread(null, "New thread");
+    const all = (await call(svc, "threads", {})) as {
+      threads: { items: { id: string; title: string }[] };
+    };
+    const row = all.threads.items.find((t) => t.id === thread.id);
+    expect(row?.title).toBe("新对话");
+    const found = (await call(svc, "threads", { search: "新对话" })) as {
+      threads: { items: { id: string; title: string }[] };
+    };
+    expect(found.threads.items.some((t) => t.id === thread.id)).toBe(true);
+    const raw = (await call(svc, "threads", { search: "New thread" })) as {
+      threads: { items: { id: string }[] };
+    };
+    expect(raw.threads.items.some((t) => t.id === thread.id)).toBe(false);
+  });
+
   it("create --hydra on needs the app-wide switch and a saved pair", async () => {
     const { engine, svc } = rig();
     engine.setSettings({ alphaEnabled: true, externalControlEnabled: true });

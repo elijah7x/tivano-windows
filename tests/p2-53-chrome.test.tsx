@@ -603,6 +603,48 @@ describe("P2-53 window chrome simplification", () => {
     expect(standaloneHtml).toContain("不在项目里工作");
   });
 
+  it("withholds the new-chat question on continuations and running empty threads", () => {
+    const { settings } = mockEnv("en");
+    const base: ChatThread = {
+      id: "state-p008",
+      title: "New thread",
+      projectId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+    };
+    const renderThread = (thread: ChatThread): string =>
+      renderInLang(
+        "en",
+        createElement(ChatView, {
+          thread,
+          threads: [thread],
+          providerLabel: "Mock Provider",
+          mode: "mock",
+          settings,
+        }),
+      );
+    expect(renderThread(base)).toContain("What should we build?");
+    expect(
+      renderThread({
+        ...base,
+        continuation: {
+          sourceThreadId: "source",
+          sourceTitle: "Source",
+          createdAt: 1,
+          context: "User: earlier",
+          isTruncated: false,
+          sent: false,
+        },
+      }),
+    ).not.toContain("What should we build?");
+    expect(
+      renderThread({ ...base, turn: { status: "running" } as ChatThread["turn"] }),
+    ).not.toContain("What should we build?");
+  });
+
   it("localizes the untitled sentinel on branch provenance and hidden helper rows", () => {
     const { settings } = mockEnv("zh-Hans");
     const branchThread: ChatThread = {
@@ -731,6 +773,56 @@ describe("P2-53 window chrome simplification", () => {
         root.unmount();
       });
     } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("keeps the location menu open and reports the detailed refusal when a move fails", async () => {
+    const { thread: baseThread } = mockEnv("en");
+    const calls: { channel: string; payload: unknown }[] = [];
+    const dom = installMountedDom(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "threads:move-affiliation") return { moved: false };
+      throw new Error(`unexpected IPC channel in NewThreadPrompt refusal test: ${channel}`);
+    });
+    try {
+      clientStore.clearError();
+      const project: Project = { id: "p1", name: "One", createdAt: 1, expanded: true };
+      const thread: ChatThread = { ...baseThread, id: "refused-p008", projectId: project.id, title: "New thread" };
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(NewThreadPrompt, { thread, project, projects: [project] }),
+          ),
+        );
+      });
+      await click(buttonByText(container, "One"));
+      expect(container.toString()).toContain("ntp-menu");
+      const standalone = descendants(container).find(
+        (el) => el.getAttribute("data-testid") === "location-standalone",
+      );
+      expect(standalone).toBeTruthy();
+      await click(standalone!);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(calls).toEqual([
+        { channel: "threads:move-affiliation", payload: { id: thread.id, projectId: null } },
+      ]);
+      expect(clientStore.lastError).toContain("Could not change thread location");
+      expect(clientStore.lastError).toContain("Thread location can only be changed before the first message.");
+      expect(container.toString()).toContain("ntp-menu");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      clientStore.clearError();
       dom.cleanup();
     }
   });

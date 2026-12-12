@@ -15,7 +15,8 @@ const emit = (r) => console.log(`RESULT:${JSON.stringify({ cleanup: "clean", ...
 switch (a["--case"]) {
   case "late-close": {
     const cp = spawn(process.execPath, ["-e", "setTimeout(()=>{},400)"], {
-      stdio: ["ignore", process.stdout, process.stderr],
+      stdio: ["ignore", "inherit", "inherit"],
+      detached: true,
     });
     cp.unref();
     emit({ pass: true });

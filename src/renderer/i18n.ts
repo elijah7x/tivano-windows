@@ -230,7 +230,8 @@ const zhHans: Record<string, string> = {
   "The running total, so the year fills as it goes":
     "累计总量，随时间推移逐渐填满全年",
   "Archive thread": "归档对话",
-  "Could not change thread location": "无法更改对话位置",
+  "Could not change thread location": "无法更改对话归属",
+  "Thread location can only be changed before the first message.": "只能在发送第一条消息前更改对话归属。",
   "Restore thread": "恢复对话",
   "Archived": "已归档",
   "Pin thread": "置顶对话",
@@ -1103,6 +1104,8 @@ const zhHans: Record<string, string> = {
   "1 head working": "1 个子智能体正在工作",
   "%d heads working": "%d 个子智能体正在工作",
   "Sub-agents are on": "子代理已开启",
+  "Sub-agents run on this chat's model": "子代理使用本对话的模型",
+  "Sub-agents run on this chat's model and effort.": "子代理使用本对话的模型和强度。",
   "1 sub-agent working": "1 个子代理工作中",
   "No sub-agents out yet": "尚未派出子代理",
   "Sub-agents are off for this chat": "本对话已关闭子代理",

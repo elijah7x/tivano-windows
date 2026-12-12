@@ -130,7 +130,7 @@ export function HydraMark(props: {
   const activeHeads = props.heads.filter((h) => !h.isArchived);
   const hasHeads = activeHeads.length > 0;
   const running = activeHeads.filter((h) => h.hydraHead?.status === "running").length;
-  const useSubagentCopy = isChimera || subagentMode === "adaptive";
+  const useSubagentCopy = true;
   const { popRef: hydraPopRef, position: hydraPopPos } = useAnchoredPopover<HTMLDivElement>({
     open: pop !== null,
     targetKey: pop === null ? null : `${props.thread.id}:${pop}`,
@@ -242,32 +242,23 @@ export function HydraMark(props: {
 
   const markTitle = (): string => {
     if (!isOn) {
-      if (subagentMode === "adaptive") {
-        return !globalOn
-          ? t("Sub-agents are off in Settings")
-          : t("Sub-agents are off for this chat");
-      }
       return !globalOn
-        ? t("Hydra is off in Settings")
-        : t("Hydra is off for this chat");
+        ? t("Sub-agents are off in Settings")
+        : t("Sub-agents are off for this chat");
     }
-    if (isChimera) {
-      const parts = [t("Sub-agents are on"), t("Adaptive sub-agents")];
-      if (running > 0)
-        parts.push(
-          running === 1
-            ? t("1 sub-agent working")
-            : t("%d sub-agents working", String(running)),
-        );
-      if (!hasHeads) parts.push(t("No sub-agents out yet"));
-      else parts.push(props.panelHidden ? t("Show the panel") : t("Hide the panel"));
-      return parts.join(" · ");
-    }
-    const parts = [t("Hydra is on")];
-    parts.push(t("Heads run on this chat's model"));
+    const parts = [t("Sub-agents are on")];
+    parts.push(
+      isChimera
+        ? t("Adaptive sub-agents")
+        : t("Sub-agents run on this chat's model"),
+    );
     if (running > 0)
-      parts.push(running === 1 ? t("1 head working") : t("%d heads working", String(running)));
-    if (!hasHeads) parts.push(t("No heads out yet"));
+      parts.push(
+        running === 1
+          ? t("1 sub-agent working")
+          : t("%d sub-agents working", String(running)),
+      );
+    if (!hasHeads) parts.push(t("No sub-agents out yet"));
     else parts.push(props.panelHidden ? t("Show the panel") : t("Hide the panel"));
     return parts.join(" · ");
   };
@@ -412,14 +403,16 @@ export function HydraMark(props: {
             </>
           ) : (
             <>
-              <div className="hmi-title">{t("Hydra is on")}</div>
-              <div className="hmi-note">{t("Heads run on this chat's model and effort.")}</div>
+              <div className="hmi-title">{t("Sub-agents are on")}</div>
+              <div className="hmi-note">{t("Sub-agents run on this chat's model and effort.")}</div>
               <div className="hmi-sep" />
               <div className="hmi-note">
-                {t("No heads are out yet. Ask for something big enough to split up and this chat sends them out, each with a panel of its own.")}
+                {t("No sub-agents are out yet. Send a request and the lead will decide what to do itself and what to delegate. Each sub-agent gets a panel of its own.")}
               </div>
               <div className="hmi-sep" />
-              <div className="hmi-note dim">{t("Right-click the mark to switch Hydra off for this chat.")}</div>
+              <div className="hmi-note dim">
+                {t("Right-click the sub-agent button to switch sub-agents off for this chat.")}
+              </div>
             </>
           )}
         </div>

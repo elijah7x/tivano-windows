@@ -1187,7 +1187,7 @@ export async function runHydraChecks({
   const idleText = await page3.locator(".hydra-idle-pop").innerText();
   verify(
     "HY-47 idle explainer on a headless lead",
-    idleText.includes("Hydra is on") && idleText.includes("No heads are out yet"),
+    idleText.includes("Sub-agents are on") && idleText.includes("No sub-agents are out yet"),
     idleText.slice(0, 160),
   );
   // Outside click dismisses it.

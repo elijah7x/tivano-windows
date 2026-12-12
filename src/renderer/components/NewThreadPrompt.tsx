@@ -22,8 +22,11 @@ export function NewThreadPrompt(props: {
   const { thread, project, projects } = props;
   const [choosing, setChoosing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [newName, setNewName] = useState("");
+  const movingRef = useRef(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
+  const canMove = thread.messages.length === 0 && thread.hasStartedTurn !== true;
 
   // Frozen locationMenu: active projects first, shelved projects after them.
   const orderedProjects = [
@@ -59,14 +62,32 @@ export function NewThreadPrompt(props: {
       setChoosing(false);
       return;
     }
+    if (movingRef.current) return;
+    const locationError = () => clientStore.reportError(
+      `${t("Could not change thread location")}\n${t("Thread location can only be changed before the first message.")}`,
+    );
+    if (!canMove) {
+      locationError();
+      return;
+    }
     // Frozen newThreadLocation write: moving an untouched draft retargets the
     // same thread, so the centred sentence changes with the selection at once.
+    movingRef.current = true;
+    setMoving(true);
     void callApi("threads:move-affiliation", { id: thread.id, projectId }).then((r) => {
       const res = r as { moved?: boolean } | undefined;
-      if (res?.moved === false) clientStore.reportError(t("Could not change thread location"));
-    }).catch(() => {});
-    setChoosing(false);
-    setAdding(false);
+      if (res?.moved === false) {
+        locationError();
+        return;
+      }
+      setChoosing(false);
+      setAdding(false);
+    }).catch(() => {
+      /* callApi already surfaced the banner */
+    }).finally(() => {
+      movingRef.current = false;
+      setMoving(false);
+    });
   };
 
   const submitNew = () => {
@@ -94,13 +115,14 @@ export function NewThreadPrompt(props: {
         aria-checked={!thread.projectId}
         className="ntp-item"
         data-testid="location-standalone"
+        disabled={!canMove || moving}
         onClick={() => move(null)}
       >
         <span className="ntp-check" aria-hidden="true">{!thread.projectId ? "✓" : ""}</span>
         <span className="ntp-name">{t("Work without a project")}</span>
       </button>
-      {orderedProjects.length > 0 && <div className="ntp-sep" />}
-      {orderedProjects.length > 0 && <div className="ntp-head">{t("Projects")}</div>}
+      <div className="ntp-sep" />
+      <div className="ntp-head">{t("Projects")}</div>
       {orderedProjects.map((p) => (
         <button
           type="button"
@@ -109,6 +131,7 @@ export function NewThreadPrompt(props: {
           key={p.id}
           className="ntp-item"
           data-testid={`location-project-${p.id}`}
+          disabled={!canMove || moving}
           onClick={() => move(p.id)}
         >
           <span className="ntp-check" aria-hidden="true">{thread.projectId === p.id ? "✓" : ""}</span>
@@ -139,7 +162,7 @@ export function NewThreadPrompt(props: {
           </button>
         </div>
       ) : (
-        <button type="button" className="ntp-item" data-testid="location-add-project" onClick={() => setAdding(true)}>
+        <button type="button" className="ntp-item" data-testid="location-add-project" disabled={!canMove || moving} onClick={() => setAdding(true)}>
           <span className="ntp-check" aria-hidden="true" />
           <span className="ntp-icon" aria-hidden="true">＋</span>
           <span className="ntp-name">{t("Add project…")}</span>
@@ -157,6 +180,7 @@ export function NewThreadPrompt(props: {
         aria-label={title}
         aria-haspopup="menu"
         aria-expanded={choosing}
+        disabled={!canMove}
         onClick={() => setChoosing((c) => !c)}
       >
         {title}

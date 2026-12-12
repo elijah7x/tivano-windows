@@ -1983,7 +1983,7 @@ export function ChatView(props: {
             {t("Show %lld earlier messages", String(windowedHidden))}
           </button>
         )}
-        {thread.messages.length === 0 && !thread.branchOrigin && (
+        {thread.messages.length === 0 && !thread.branchOrigin && !thread.continuation && thread.turn?.status !== "running" && (
           <NewThreadPrompt
             thread={thread}
             project={props.project ?? null}

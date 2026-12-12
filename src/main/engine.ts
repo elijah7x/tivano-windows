@@ -125,6 +125,7 @@ import {
 import { limitHandoffText } from "./limitHandoff";
 import { AttachmentService } from "./attachmentService";
 import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
+import { mainT } from "./mainStrings";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
 import { threadsInAffiliation } from "../shared/threadOrder";
@@ -4313,10 +4314,12 @@ export class Engine {
       source.title,
       source.continuation,
     );
+    const lang = this.store.state.settings.language;
+    const sourceTitle = source.title === "New thread" ? mainT(lang, "New thread") : source.title;
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: source.projectId,
-      title: `Continued: ${source.title}`,
+      title: mainT(lang, "Continued: %@", [sourceTitle]),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       messages: [],
