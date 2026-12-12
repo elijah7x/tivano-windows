@@ -17,6 +17,7 @@ if (initialScheme === "light" || initialScheme === "dark") {
 // The quick-chat panel loads the same bundle with #quick (frozen: one
 // responder, two window surfaces).
 const quick = window.location.hash === "#quick";
+document.documentElement.dataset.windowSurface = quick ? "quick" : "main";
 createRoot(el).render(
   createElement(StrictMode, null, createElement(quick ? QuickChat : App)),
 );

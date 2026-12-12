@@ -774,8 +774,12 @@ export class Engine {
 
   /** v2.2.34 quick chat expand: the draft rides a stamped event into
    *  the selected thread's composer (frozen quickDraft handoff). */
-  announceQuickDraft(text: string): void {
-    this.emit({ type: "quick-draft", text });
+  announceQuickDraft(text: string, attachments?: AttachmentRef[]): void {
+    this.emit({
+      type: "quick-draft",
+      text,
+      ...(attachments?.length ? { attachments } : {}),
+    });
   }
 
   /** Main-owned services announce an execution-directory change through the

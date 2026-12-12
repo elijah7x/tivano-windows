@@ -902,7 +902,8 @@ export class ClientStore {
       case "quick-draft": {
         // v2.2.34 quick chat expand — the draft lands in the selected
         // thread's composer (frozen quickDraft → full chat handoff).
-        if (s.selectedThreadId) this.setDraft(s.selectedThreadId, event.text);
+        if (s.selectedThreadId)
+          this.restoreBranchDraft(s.selectedThreadId, event.text, event.attachments);
         break;
       }
       case "approval-requested": {

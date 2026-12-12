@@ -51,8 +51,10 @@ export interface IpcOptions {
   quick?: {
     show: () => void;
     hide: () => void;
-    expand: (text: string) => void;
+    expand: (text: string, attachments?: { id: string; name: string; size: number }[]) => void;
     isVisible: () => boolean;
+    shortcutFailed?: () => boolean;
+    resize?: (height: number) => void;
   };
   /** Optional hook to kick deferred post-window startup services early if IPC arrives first. */
   ensurePostWindowServices?: () => void;
@@ -116,6 +118,9 @@ export interface IpcOptions {
    *  without the slices. The renderer never sees a path. */
   files?: {
     search(threadId: string, query: string): Promise<{ paths: string[] }>;
+    /** Quick chat's not-yet-created thread searches the project its
+     *  preview belongs to; resolution and availability stay main-owned. */
+    searchProject?(projectId: string, query: string): Promise<{ paths: string[] }>;
   };
   downloads?: {
     list(): Promise<import("../shared/types").DownloadItem[]>;
@@ -275,7 +280,10 @@ export function registerIpc(opts: IpcOptions): () => void {
   });
   handle("mention:search", async (p) => {
     if (!opts.files) return { paths: [] };
-    return opts.files.search(p.threadId, p.query);
+    if (p.threadId) return opts.files.search(p.threadId, p.query);
+    if (p.projectId && opts.files.searchProject)
+      return opts.files.searchProject(p.projectId, p.query);
+    return { paths: [] };
   });
   handle("downloads:list", async () => {
     if (!opts.downloads) return [];
@@ -337,13 +345,22 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("quick:hide", () => opts.quick?.hide());
   handle("quick:state", () => ({
     visible: opts.quick?.isVisible() ?? false,
+    shortcutFailed: opts.quick?.shortcutFailed?.() ?? false,
   }));
-  handle("quick:send", (p) => {
+  handle("quick:resize", (p) => opts.quick?.resize?.(p.height));
+  const quickAffiliationProjectId = (): string | null => {
+    // Frozen newThreadPreview: standalone mode always detaches; otherwise
+    // Quick chat inherits the current chat's project affiliation.
+    const snap = engine.snapshot();
+    if ((snap.settings.newThreadLocation ?? "recent") === "standalone") return null;
+    return snap.threads.find((t) => t.id === snap.selectedThreadId)?.projectId ?? null;
+  };
+  handle("quick:send", async (p) => {
     // P2-42/P2-43: a preset or plain model picked in Quick chat is part
     // of the new thread's first state, never a later correction racing
     // the automatic default or Last-selection pair.
     const explicitLastSelection = p.model === null && p.pairId === null;
-    const thread = engine.createThread(null, undefined, {
+    const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
       newChatDefault: true,
       ...(p.pairId
         ? { presetPairId: p.pairId }
@@ -352,17 +369,26 @@ export function registerIpc(opts: IpcOptions): () => void {
           : {}),
       ...(p.model ? { quickModelId: p.model } : {}),
     });
+    if (p.plan === true) engine.setInteractionMode(thread.id, "plan");
+    // Quick chat has no thread while the chips are composed, so the
+    // renderer holds only the bytes it picked; once the destination thread
+    // exists they enter the same bounded attachment library as paste/drop.
+    if (p.attachments?.length) {
+      if (!opts.attachments)
+        throw new Error("attachments are not available in this build");
+      await opts.attachments.addBlobs(thread.id, p.attachments);
+    }
     engine.sendTurn(thread.id, p.text);
     opts.quick?.hide();
     if (p.openApp) opts.focusWindow?.();
     return { threadId: thread.id };
   });
-  handle("quick:expand", (p) => {
+  handle("quick:expand", async (p) => {
     // Frozen expand starts the full chat the draft belongs to, with the
     // same one-off Quick-chat model choice as a send; the draft event
     // follows the selection event it creates here.
     const explicitLastSelection = p.model === null && p.pairId === null;
-    const thread = engine.createThread(null, undefined, {
+    const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
       newChatDefault: true,
       ...(p.pairId
         ? { presetPairId: p.pairId }
@@ -371,7 +397,14 @@ export function registerIpc(opts: IpcOptions): () => void {
           : {}),
       ...(p.model ? { quickModelId: p.model } : {}),
     });
-    opts.quick?.expand(p.text);
+    if (p.plan === true) engine.setInteractionMode(thread.id, "plan");
+    let staged: { id: string; name: string; size: number }[] = [];
+    if (p.attachments?.length) {
+      if (!opts.attachments)
+        throw new Error("attachments are not available in this build");
+      staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+    }
+    opts.quick?.expand(p.text, staged);
     return { threadId: thread.id };
   });
   handle("projects:set-shelved", (p) => {

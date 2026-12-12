@@ -205,6 +205,7 @@ export const REQUEST_CHANNELS = [
   "quick:show",
   "quick:hide",
   "quick:state",
+  "quick:resize",
   "quick:send",
   "quick:expand",
   "projects:scripts:set",
@@ -384,16 +385,29 @@ export const requestValidators = {
   "quick:show": vObject({}),
   "quick:hide": vObject({}),
   "quick:state": vObject({}),
+  "quick:resize": vObject({ height: vInt(120, 520) }),
   "quick:send": vObject({
-    text: vNonEmptyString(4000),
+    // Attachment-only sends are legal (frozen QuickChatState.isEmpty) —
+    // main still refuses a genuinely empty turn.
+    text: vMaxString(4000),
     openApp: vBoolean,
     model: vOptional(vNullable(vNonEmptyString(160))),
     pairId: vOptional(vNullable(vNonEmptyString(120))),
+    plan: vOptional(vBoolean),
+    attachments: vOptional(vArray(
+      vObject({ name: vNonEmptyString(500), data: vBlob(64 * 1024 * 1024) }),
+      8,
+    )),
   }),
   "quick:expand": vObject({
     text: vString,
     model: vOptional(vNullable(vNonEmptyString(160))),
     pairId: vOptional(vNullable(vNonEmptyString(120))),
+    plan: vOptional(vBoolean),
+    attachments: vOptional(vArray(
+      vObject({ name: vNonEmptyString(500), data: vBlob(64 * 1024 * 1024) }),
+      8,
+    )),
   }),
   "projects:delete": vObject({ id: vId }),
   "threads:create": vObject({
@@ -480,7 +494,10 @@ export const requestValidators = {
   // F05 @-mention: the renderer names a thread and a query only — main
   // resolves the thread's working directory and returns relative paths.
   "mention:search": vObject({
-    threadId: vId,
+    // Normal composer rows name their thread. Quick chat has no thread yet,
+    // so it names the project its preview belongs to; main resolves both.
+    threadId: vOptional(vId),
+    projectId: vOptional(vId),
     query: vMaxString(500),
   }),
   // F05 downloads popover: listing, id-scoped attach, folder reveal.
@@ -863,7 +880,11 @@ type AppEventPayload =
   | { type: "snapshot"; snapshot: import("./types").Snapshot }
   /** v2.2.34 quick chat: expand carries the draft into the main
    *  composer's selected thread (frozen "expand" button). */
-  | { type: "quick-draft"; text: string }
+  | {
+      type: "quick-draft";
+      text: string;
+      attachments?: import("./types").AttachmentRef[];
+    }
   | { type: "project-added"; project: import("./types").Project }
   | { type: "project-updated"; project: import("./types").Project }
   | { type: "project-removed"; projectId: string }

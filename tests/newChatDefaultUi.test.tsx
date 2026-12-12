@@ -64,6 +64,8 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   });
   const head = doc.createElement("head");
   const body = doc.createElement("body");
+  setRuntimeProp(doc.documentElement, "dataset", {});
+  setRuntimeProp(doc.documentElement, "style", { setProperty: () => {} });
   doc.documentElement.appendChild(head);
   doc.documentElement.appendChild(body);
   setRuntimeProp(doc, "head", head);
@@ -163,6 +165,47 @@ describe("P2-42 preset picker UI", () => {
       expect(container.toString()).toContain('data-quick-choice-count="2"');
       expect(container.toString()).toContain('data-quick-preset-count="0"');
       expect(container.toString()).not.toContain("Synthetic team");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("P0-21 renders the frozen quick-chat card composition", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const html = container.toString();
+      expect(html).toContain('class="quick-stage"');
+      expect(html).toContain('class="quick-root"');
+      expect(html).toContain('class="quick-input"');
+      expect(html).toContain("Ask anything, or hand the agent a task…");
+      expect(html).toContain('class="quick-actions"');
+      expect(html).toContain('aria-label="Add context"');
+      expect(html).toContain('aria-label="Open in Tivano"');
+      expect(html).toContain('class="quick-send"');
+      expect(html).toContain('class="quick-file-input"');
       await act(async () => {
         root.unmount();
       });

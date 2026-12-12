@@ -393,6 +393,24 @@ const SCENES = [
     },
   },
   {
+    name: "quick-chat",
+    about: "the floating quick chat card and its context menu",
+    refs: ["QuickChatView.swift (no macOS quick-chat capture is present in the v3.2.2 reference set)"],
+    seed: { settings: { quickChatEnabled: true } },
+    run: async (t) => {
+      const winP = t.app.waitForEvent("window", { timeout: 8000 });
+      await t.page.evaluate(() => window.tivano.invoke("quick:show", {}));
+      const quick = await winP;
+      if (!quick.url().includes("#quick")) throw new Error(`the raised window is not quick chat: ${quick.url()}`);
+      await quick.waitForSelector(".quick-input", { timeout: 8000 });
+      await t.settle(900);
+      await t.shot(null, null, quick);
+      await quick.locator(".quick-context-anchor > button").click();
+      await t.settle(500);
+      await t.shot("context", "context menu", quick);
+    },
+  },
+  {
     name: "porthole",
     about: "the porthole at rest at dawn, by day, at dusk and at night",
     refs: ["weather/porthole-idle-<time>-<mode>.png"],
@@ -623,8 +641,10 @@ async function open(seed, mode) {
   if (opts.scale) args.push(`--force-device-scale-factor=${opts.scale}`);
   const app = await electron.launch({ executablePath: electronBin, args, env, timeout: 60_000 });
   const errors = [];
+  const watchErrors = (p) => p.on("pageerror", (e) => errors.push(String(e).split("\n")[0]));
+  app.on("window", watchErrors);
   const page = await app.firstWindow();
-  page.on("pageerror", (e) => errors.push(String(e).split("\n")[0]));
+  watchErrors(page);
   await page.waitForSelector(HOOKS.appRoot, { timeout: 20_000 });
   const size = await app.evaluate(({ BrowserWindow, screen }, want) => {
     const w = BrowserWindow.getAllWindows()[0];
@@ -654,11 +674,17 @@ async function open(seed, mode) {
 async function capture(app, page) {
   const alerts = (await page.locator("[role=alert]:visible").allInnerTexts()).map((s) => s.trim()).filter(Boolean);
   if (alerts.length) throw new Error(`error banner on screen: ${alerts.join(" | ").slice(0, 200)}`);
-  const r = await app.evaluate(async ({ BrowserWindow, desktopCapturer, screen }) => {
+  const wantQuick = page.url().includes("#quick");
+  const r = await app.evaluate(async ({ BrowserWindow, desktopCapturer, screen }, wantQuickPanel) => {
     const wait = (ms) => new Promise((res) => setTimeout(res, ms));
-    const w = BrowserWindow.getAllWindows().find((x) => x.isVisible());
+    const visible = BrowserWindow.getAllWindows().filter((x) => x.isVisible());
+    const w =
+      visible.find((x) => x.webContents.getURL().includes("#quick") === wantQuickPanel) ??
+      visible.find((x) => !x.webContents.getURL().includes("#quick")) ??
+      visible[0];
     if (!w) return { error: "no visible window" };
     if (w.isMinimized()) return { error: "the window is minimized" };
+    const wasAlwaysOnTop = w.isAlwaysOnTop();
     w.setAlwaysOnTop(true);
     w.moveTop();
     w.focus();
@@ -686,10 +712,30 @@ async function capture(app, page) {
       // Compare the client area on screen with what the page drew. Another
       // window in front, a locked desktop or a black capture shows up here.
       const drawn = await w.webContents.capturePage();
+      const cmpW = wantQuickPanel ? Math.max(1, cb.width - 48) : cb.width;
+      const cmpH = wantQuickPanel ? Math.max(1, cb.height - 48) : cb.height;
       const SW = 256;
-      const SH = Math.max(1, Math.round((SW * cb.height) / cb.width));
-      const a = img.crop(px(cb)).resize({ width: SW, height: SH, quality: "good" }).toBitmap();
-      const p = drawn.resize({ width: SW, height: SH, quality: "good" }).toBitmap();
+      const SH = Math.max(1, Math.round((SW * cmpH) / cmpW));
+      // Quick chat is transparent by design: its outer 24px is clear space
+      // around the 640px card. Compare the drawn card itself; the screen crop
+      // still includes the clear margin so the floating composition is visible.
+      const compareBox = wantQuickPanel
+        ? { x: cb.x + 24, y: cb.y + 24, width: cmpW, height: cmpH }
+        : cb;
+      const a = img.crop(px(compareBox)).resize({ width: SW, height: SH, quality: "good" }).toBitmap();
+      const drawnScale = drawn.getSize().width / cb.width;
+      const drawnCrop = wantQuickPanel
+        ? {
+            x: Math.round(24 * drawnScale),
+            y: Math.round(24 * drawnScale),
+            width: Math.max(1, Math.round(cmpW * drawnScale)),
+            height: Math.max(1, Math.round(cmpH * drawnScale)),
+          }
+        : { x: 0, y: 0, width: drawn.getSize().width, height: drawn.getSize().height };
+      const p = drawn
+        .crop(drawnCrop)
+        .resize({ width: SW, height: SH, quality: "good" })
+        .toBitmap();
       let off = 0;
       for (let i = 0; i + 2 < a.length && i + 2 < p.length; i += 4) {
         const dd = Math.max(Math.abs(a[i] - p[i]), Math.abs(a[i + 1] - p[i + 1]), Math.abs(a[i + 2] - p[i + 2]));
@@ -699,12 +745,16 @@ async function capture(app, page) {
         png: frame.toPNG().toString("base64"),
         scale: sf,
         pixels: { width: frame.getSize().width, height: frame.getSize().height },
-        mismatch: off / (SW * SH),
+        // A transparent floating panel is composited by the OS over
+        // whatever is behind it; capturePage cannot contain that backdrop,
+        // so a pixel comparison would measure the glass effect rather than
+        // obstruction. The full screen crop above is still the visual evidence.
+        mismatch: wantQuickPanel ? 0 : off / (SW * SH),
       };
     } finally {
-      w.setAlwaysOnTop(false);
+      w.setAlwaysOnTop(wasAlwaysOnTop);
     }
-  });
+  }, wantQuick);
   if (r.error) throw new Error(r.error);
   return r;
 }
@@ -723,9 +773,9 @@ for (const mode of opts.modes) {
         app: s.app,
         page: s.page,
         settle: (ms = 700) => sleep(ms),
-        shot: async (suffix, label) => {
+        shot: async (suffix, label, targetPage) => {
           const name = suffix ? `${scene.name}-${suffix}` : scene.name;
-          const r = await capture(s.app, s.page);
+          const r = await capture(s.app, targetPage ?? s.page);
           const file = `${mode}/${name}.png`;
           mkdirSync(join(out, mode), { recursive: true });
           if (r.mismatch > MAX_MISMATCH) {

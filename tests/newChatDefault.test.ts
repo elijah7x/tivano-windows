@@ -287,7 +287,20 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
 
   it("the IPC schemas accept the new fields", () => {
     expect(() =>
-      requestValidators["quick:send"]({ text: "hi", openApp: false, model: null, pairId: "p-1" }),
+      requestValidators["quick:send"]({
+        text: "hi",
+        openApp: false,
+        model: null,
+        pairId: "p-1",
+        plan: true,
+        attachments: [{ name: "note.txt", data: new Uint8Array([1, 2, 3]) }],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      requestValidators["quick:send"]({ text: "", openApp: false }),
+    ).not.toThrow();
+    expect(() =>
+      requestValidators["quick:resize"]({ height: 180 }),
     ).not.toThrow();
     expect(() =>
       requestValidators["quick:expand"]({ text: "hi", model: "gpt-plain", pairId: null }),
@@ -425,6 +438,59 @@ describe("P2-42 quick:send and Codex availability", () => {
       expect(order.indexOf("added:gpt-expanded")).toBeLessThan(order.indexOf("expand"));
     } finally {
       offEvents();
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
+  it("P0-21 quick send carries plan mode and attachment bytes into the new chat", async () => {
+    const { engine, store } = make();
+    let stagedFiles: { name: string; size: number }[] = [];
+    const unreg = registerIpc({
+      engine,
+      allowedUrl: "file:///app/index.html",
+      broadcast: () => {},
+      quick: { show: () => {}, hide: () => {}, expand: () => {}, isVisible: () => true },
+      attachments: {
+        pick: async () => ({ attached: [], dropped: 0, canceled: true }),
+        addBlobs: async (threadId, files) => {
+          stagedFiles = files.map((f) => ({ name: f.name, size: f.data.byteLength }));
+          return engine.addAttachments(
+            threadId,
+            files.map((f, i) => ({
+              id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+              name: f.name,
+              size: f.data.byteLength,
+              path: `synthetic-library/${f.name}`,
+            })),
+          );
+        },
+        addPaths: async () => ({ attached: [], dropped: 0 }),
+        read: () => undefined,
+        remove: () => {},
+      },
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: "file:///app/index.html" },
+    };
+    try {
+      await ipcHandlers.get("quick:send")!(event, {
+        text: "",
+        openApp: false,
+        plan: true,
+        attachments: [{ name: "quick-note.txt", data: new Uint8Array([104, 105]) }],
+      });
+      const thread = engine.snapshot().threads[0];
+      expect(thread).toBeDefined();
+      expect(thread?.interactionMode).toBe("plan");
+      expect(stagedFiles).toEqual([{ name: "quick-note.txt", size: 2 }]);
+      const user = thread?.messages.find((m) => m.role === "user");
+      expect(user?.attachments).toEqual([
+        { id: "00000000-0000-4000-8000-000000000001", name: "quick-note.txt", size: 2 },
+      ]);
+    } finally {
       unreg();
       engine.shutdown();
       store.close();
