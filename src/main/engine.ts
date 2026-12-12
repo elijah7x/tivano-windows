@@ -1204,48 +1204,17 @@ export class Engine {
       if (head.status === "running" || head.landingPending === true)
         busyHydraLeadIds.add(head.leadId);
     }
-    for (const [leadId, reports] of this.hydraPendingReports) {
-      if (reports.length > 0) busyHydraLeadIds.add(leadId);
-    }
-
-    const terminalActiveIds = ((): ReadonlySet<string> => {
-      try {
-        return new Set(this.terminals?.activeThreadIds?.() ?? []);
-      } catch {
-        return new Set<string>();
-      }
-    })();
-    const liveTerminal = (threadId: string): boolean => {
-      if (terminalActiveIds.has(threadId)) return true;
-      if (this.terminals?.activeThreadIds) return false;
-      try {
-        return (this.terminals?.list?.(threadId) ?? []).some(
-          (terminal) =>
-            terminal.state === "starting" ||
-            terminal.state === "running" ||
-            terminal.state === "closing",
-        );
-      } catch {
-        return false;
-      }
-    };
-
     const active = new Set<string>();
     for (const t of threads) {
       if (
         this.threadBusy(t) ||
         t.hydraHead?.status === "running" ||
         t.hydraHead?.landingPending === true ||
-        this.pendingSends.has(t.id) ||
-        (t.followUps?.length ?? 0) > 0 ||
         this.limitWaits.has(t.id) ||
         this.limitResumes.has(t.id) ||
         this.hydraReviewPending.has(t.id) ||
         this.hydraReviewRunning.has(t.id) ||
-        this.revertingThreads.has(t.id) ||
-        (this.hydraWaiting.get(t.id)?.length ?? 0) > 0 ||
-        busyHydraLeadIds.has(t.id) ||
-        liveTerminal(t.id)
+        busyHydraLeadIds.has(t.id)
       ) active.add(t.id);
     }
     for (const t of threads) {

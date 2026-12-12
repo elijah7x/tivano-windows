@@ -313,7 +313,7 @@ describe("sidebar focus activity", () => {
     }
   });
 
-  it("exposes running-head leads and live terminal owners from main-side state", () => {
+  it("exposes running-head leads from main-side state", () => {
     const root = freshRoot();
     const { store, engine } = makeEngine(root);
     const lead = engine.createThread(null, "lead");
@@ -330,10 +330,6 @@ describe("sidebar focus activity", () => {
         spawnedAt: Date.now(),
       };
     });
-    engine.attachTerminals({
-      create: (() => ({ terminal: undefined })) as never,
-      activeThreadIds: () => [lead.id],
-    } as Parameters<Engine["attachTerminals"]>[0]);
     engine.publishFocusActivity();
     const snap = engine.snapshot();
     expect(snap.parentsWithRunningHeads).toEqual([lead.id]);
@@ -345,6 +341,18 @@ describe("sidebar focus activity", () => {
       expect(last.parentsWithRunningHeads).toEqual([lead.id]);
       expect(last.activeTaskThreadIds).toContain(lead.id);
     }
+  });
+
+  it("does not pin Current focus on a dormant queued follow-up", () => {
+    const root = freshRoot();
+    const { store, engine } = makeEngine(root);
+    const t = engine.createThread(null, "queued");
+    store.update((d) => {
+      const row = d.threads.find((x) => x.id === t.id)!;
+      row.followUps = [{ id: "fu-1", text: "queued follow-up", createdAt: Date.now() }];
+    });
+    engine.publishFocusActivity();
+    expect(engine.snapshot().activeTaskThreadIds).not.toContain(t.id);
   });
 });
 
