@@ -13,6 +13,7 @@ export function canChangeThreadAffiliation(
   thread: ChatThread,
   threads: readonly ChatThread[],
   hasUserMessages = thread.messages.some((m) => m.role === "user"),
+  worktreeCreationInFlight = false,
 ): boolean {
   if (
     thread.isArchived ||
@@ -21,7 +22,8 @@ export function canChangeThreadAffiliation(
     thread.branchOrigin !== undefined ||
     thread.turn !== null ||
     thread.hasStartedTurn === true ||
-    hasUserMessages
+    hasUserMessages ||
+    worktreeCreationInFlight
   )
     return false;
   return !threads.some((other) => other.id !== thread.id && other.parentThreadId === thread.id);

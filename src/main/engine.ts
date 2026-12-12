@@ -392,6 +392,7 @@ export class Engine {
   /** P1-44: worktree directories currently being removed by removeThreadWorktree
    *  so branchThread cannot bind a sibling to a checkout mid-removal. */
   private readonly removingWorktreeDirs = new Set<string>();
+  private readonly creatingWorktreeThreads = new Set<string>();
   /** P2-01: per-thread generation token for next-prompt predictions (bumped
    *  on new sends, rewinds, archive/delete, or textGeneration=off) and
    *  external local-control turns that should not trigger predictions. */
@@ -4040,43 +4041,50 @@ export class Engine {
       thread.turn.id !== allowTurnId
     )
       return { kind: "unavailable", reason: "turn-active" };
-    const project = this.store.state.projects.find((p) => p.id === thread.projectId);
-    if (!project?.directory || this.directoryStatusFor(project) !== "available")
-      return { kind: "unavailable", reason: "project-directory-unavailable" };
-    const name = (branch ?? "").trim() || `wt-${threadId.replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase()}`;
-    const check = await this.worktrees.worktreeCheck(thread.projectId, name);
-    if (check.kind !== "ok") return check;
-    const res = await this.worktrees.worktreeAdd(
-      thread.projectId,
-      threadId.replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase() || "thread",
-      check.name,
-    );
-    if (res.kind !== "created") return res;
-    // Frozen abandonCreatedWorktree: the chat may have been deleted or
-    // archived while the git ops ran — an app-owned copy with no live,
-    // unarchived thread to serve is removed on the spot instead of
-    // stranding a checkout. (Bounded: the wt-* branch survives —
-    // `git worktree remove` only drops the checkout.)
-    const surviving = this.store.state.threads.find((x) => x.id === threadId);
-    if (!surviving || surviving.isArchived) {
-      void this.worktrees
-        .worktreeRemove(thread.projectId, res.directory)
-        .catch(() => {});
-      return { kind: "unavailable", reason: "abandoned" };
+    if (this.creatingWorktreeThreads.has(threadId))
+      return { kind: "unavailable", reason: "worktree-creating" };
+    this.creatingWorktreeThreads.add(threadId);
+    try {
+      const project = this.store.state.projects.find((p) => p.id === thread.projectId);
+      if (!project?.directory || this.directoryStatusFor(project) !== "available")
+        return { kind: "unavailable", reason: "project-directory-unavailable" };
+      const name = (branch ?? "").trim() || `wt-${threadId.replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase()}`;
+      const check = await this.worktrees.worktreeCheck(thread.projectId, name);
+      if (check.kind !== "ok") return check;
+      const res = await this.worktrees.worktreeAdd(
+        thread.projectId,
+        threadId.replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase() || "thread",
+        check.name,
+      );
+      if (res.kind !== "created") return res;
+      // Frozen abandonCreatedWorktree: the chat may have been deleted or
+      // archived while the git ops ran — an app-owned copy with no live,
+      // unarchived thread to serve is removed on the spot instead of
+      // stranding a checkout. (Bounded: the wt-* branch survives —
+      // `git worktree remove` only drops the checkout.)
+      const surviving = this.store.state.threads.find((x) => x.id === threadId);
+      if (!surviving || surviving.isArchived) {
+        void this.worktrees
+          .worktreeRemove(thread.projectId, res.directory)
+          .catch(() => {});
+        return { kind: "unavailable", reason: "abandoned" };
+      }
+      this.store.update((d) => {
+        const t = d.threads.find((x) => x.id === threadId);
+        if (!t) return;
+        t.worktreeDir = res.directory;
+        t.updatedAt = Date.now();
+      });
+      // F12: scripts marked "run when a worktree is created" run inside the
+      // fresh worktree via real terminals — failures are reported by name,
+      // never silently skipped and never a worktree-creation failure.
+      const setup = this.runWorktreeSetupScripts(threadId, project);
+      if (setup.ran + setup.failed.length > 0) res.setup = setup;
+      this.emit({ type: "thread-updated", thread: surviving });
+      return res;
+    } finally {
+      this.creatingWorktreeThreads.delete(threadId);
     }
-    this.store.update((d) => {
-      const t = d.threads.find((x) => x.id === threadId);
-      if (!t) return;
-      t.worktreeDir = res.directory;
-      t.updatedAt = Date.now();
-    });
-    // F12: scripts marked "run when a worktree is created" run inside the
-    // fresh worktree via real terminals — failures are reported by name,
-    // never silently skipped and never a worktree-creation failure.
-    const setup = this.runWorktreeSetupScripts(threadId, project);
-    if (setup.ran + setup.failed.length > 0) res.setup = setup;
-    this.emit({ type: "thread-updated", thread: surviving });
-    return res;
   }
 
   /** F11 branch menu — the thread's execution directory (own worktree
@@ -4576,7 +4584,12 @@ export class Engine {
     // lazy thread whose messages are not in memory yet.
     const hasUserMessages = this.readThreadMessages(id).some((m) => m.role === "user");
     if (
-      !canChangeThreadAffiliation(thread, this.store.state.threads, hasUserMessages) ||
+      !canChangeThreadAffiliation(
+        thread,
+        this.store.state.threads,
+        hasUserMessages,
+        this.creatingWorktreeThreads.has(id),
+      ) ||
       this.limitWaits.has(id)
     )
       return false;
