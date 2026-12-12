@@ -968,7 +968,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
     );
     expect(notices).toHaveLength(1);
     expect(notices[0]!.content).toContain("2 tasks are queued");
-    expect(notices[0]!.content).toContain("at most 1 sub-agents run at once (Settings › Hydra)");
+    expect(notices[0]!.content).toContain("at most 1 sub-agents run at once (Settings › Sub-agents & Combos)");
     engine.sendTurn(lead.id, "keep going");
     await waitFor(() =>
       thread(engine, lead.id).messages.some(

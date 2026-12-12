@@ -1160,10 +1160,10 @@ const zhHans: Record<string, string> = {
     "主代理把工作拆成不同角色，并为每个角色匹配合适服务商的模型。",
   "New chats start on this mode; each chat switches it in the model picker. With no saved pair, Preset falls back to Same-model.":
     "新对话使用该模式；每个对话可在模型选择器中切换。没有保存的组合时，“模型搭配”回退为“同模型”。",
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.":
-    "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理（设置 › Hydra）。正在运行的子代理完成后会自动派出。",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.":
-    "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理（设置 › Hydra）。正在运行的子代理完成后会自动派出。",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.":
+    "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理（设置 › 子代理与组合）。正在运行的子代理完成后会自动派出。",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.":
+    "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理（设置 › 子代理与组合）。正在运行的子代理完成后会自动派出。",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.":
     "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理。正在运行的子代理完成后会自动派出。",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.":
@@ -2462,8 +2462,8 @@ const zhHans: Record<string, string> = {
   "How sub-agents work": "子代理的工作方式",
   "About Codex sub-agent history": "关于 Codex 子代理历史",
   "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.": "模型搭配用于指定由哪个模型担任主代理，以及由哪个模型或服务商运行子代理：例如由 Opus 带领 Sonnet，或由 Claude 带领 Gemini 子代理。未设置模型搭配时，子代理会以常规强度使用本对话的模型。模型搭配可在模型选择器和“设置 › 子代理与组合”中管理。",
-  "Open the model picker in a chat to switch sub-agents off or on per chat.": "打开对话中的模型选择器，可按对话关闭或开启子代理。",
-  "Open the model picker in a chat to switch sub-agents off or on for that chat.": "打开对话中的模型选择器，即可为该对话关闭或开启子代理。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.": "右键点击对话中的子代理按钮，可按对话关闭或开启子代理。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.": "右键点击对话中的子代理按钮，即可为该对话关闭或开启子代理。",
   "Sub-agents & Combos": "子代理与组合",
   "Execution & panels": "执行与面板",
 };
@@ -2580,8 +2580,8 @@ const EXTRA_NOTICE_KEYS = [
   "Why it did not land: %@.\n\n",
   "%@ is waiting for your answer. Open it from the Hydra panel to reply.",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.",
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.",
   "The head could not start: %@",

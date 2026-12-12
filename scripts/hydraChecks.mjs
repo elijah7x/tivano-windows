@@ -247,7 +247,7 @@ export async function runHydraChecks({
   await marks.nth(2).hover();
   await page.waitForSelector(".info-pop", { timeout: 5000 });
   const histInfo = await page.locator(".info-pop").textContent();
-  await page.screenshot({ path: `${outDir}/hydra-info-hover.png` });
+  await page.screenshot({ path: `${outDir}/hydra-hover.png` });
   verify(
     "HY-07k history mark explains the archive limits",
     /Only newly dispatched sub-agents/.test(histInfo ?? "") &&
@@ -293,7 +293,7 @@ export async function runHydraChecks({
   const zhNote = await page.locator('[data-testid="hydra-status"]').textContent();
   verify(
     "HY-09 zh locale renders translated copy",
-    zhTitle === "Hydra" && /尚|未|尚不/.test(zhNote ?? ""),
+    zhTitle === "子代理" && /尚|未|尚不/.test(zhNote ?? ""),
     { zhTitle, zhNote },
   );
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));

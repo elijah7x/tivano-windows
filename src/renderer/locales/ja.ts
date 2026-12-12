@@ -2136,10 +2136,10 @@ export const ja: Record<string, string> = {
   "Provider checklist": "プロバイダー一覧",
   "This task's parent is unavailable.": "このタスクの親セッションは利用できません。",
   // P1-36
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.":
-    "サブエージェントの同時実行上限（%d）に達しました\n1 件のタスクが待機中です。同時に実行できるサブエージェントは最大 %d 件です（設定 › Hydra）。実行中のサブエージェントが完了すると自動的に送信されます。",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.":
-    "サブエージェントの同時実行上限（%d）に達しました\n%d 件のタスクが待機中です。同時に実行できるサブエージェントは最大 %d 件です（設定 › Hydra）。実行中のサブエージェントが完了すると順次自動的に送信されます。",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.":
+    "サブエージェントの同時実行上限（%d）に達しました\n1 件のタスクが待機中です。同時に実行できるサブエージェントは最大 %d 件です（設定 › サブエージェントとコンボ）。実行中のサブエージェントが完了すると自動的に送信されます。",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.":
+    "サブエージェントの同時実行上限（%d）に達しました\n%d 件のタスクが待機中です。同時に実行できるサブエージェントは最大 %d 件です（設定 › サブエージェントとコンボ）。実行中のサブエージェントが完了すると順次自動的に送信されます。",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.":
     "サブエージェントの同時実行上限（%d）に達しました\n1 件のタスクが待機中です。同時に実行できるサブエージェントは最大 %d 件です。実行中のサブエージェントが完了すると自動的に送信されます。",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.":
@@ -2271,8 +2271,8 @@ export const ja: Record<string, string> = {
   "How sub-agents work": "サブエージェントの仕組み",
   "About Codex sub-agent history": "Codex サブエージェントの履歴について",
   "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.": "コンボでは、リードを担当するモデルと、サブエージェントを実行するモデルまたはプロバイダーを指定します（Opus が Sonnet を率いる構成や、Claude が Gemini サブエージェントを率いる構成など）。未設定の場合、サブエージェントはこのスレッドのモデルを標準の推論レベルで使用します。コンボはモデルピッカーと「設定 › サブエージェントとコンボ」で管理できます。",
-  "Open the model picker in a chat to switch sub-agents off or on per chat.": "チャットのモデルピッカーを開くと、チャットごとにサブエージェントのオン／オフを切り替えられます。",
-  "Open the model picker in a chat to switch sub-agents off or on for that chat.": "チャットのモデルピッカーを開くと、そのチャットでサブエージェントのオン／オフを切り替えられます。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.": "チャットのサブエージェントボタンを右クリックすると、チャットごとにサブエージェントのオン／オフを切り替えられます。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.": "チャットのサブエージェントボタンを右クリックすると、そのチャットでサブエージェントのオン／オフを切り替えられます。",
   "Sub-agents & Combos": "サブエージェントとコンボ",
   "Execution & panels": "実行とパネル",
 };

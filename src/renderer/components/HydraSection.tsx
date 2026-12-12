@@ -1203,7 +1203,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           className={`choice${hydraOn ? " active" : ""}`}
           onClick={() => toggle("hydraEnabled", !hydraOn)}
         >
-          {t("Hydra")}
+          {t("Sub-agents")}
         </button>
       </div>
       <p className="codex-note hydra-status" data-testid="hydra-status">

@@ -2136,10 +2136,10 @@ export const ko: Record<string, string> = {
   "Provider checklist": "제공자 목록",
   "This task's parent is unavailable.": "이 작업의 상위 세션을 사용할 수 없습니다.",
   // P1-36
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.":
-    "하위 에이전트 동시 실행 한도(%d)에 도달함\n작업 1개가 대기 중입니다. 한 번에 최대 %d개의 하위 에이전트만 실행됩니다(설정 › Hydra). 실행 중인 하위 에이전트가 끝나면 자동으로 시작됩니다.",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.":
-    "하위 에이전트 동시 실행 한도(%d)에 도달함\n작업 %d개가 대기 중입니다. 한 번에 최대 %d개의 하위 에이전트만 실행됩니다(설정 › Hydra). 실행 중인 하위 에이전트가 끝나면 차례대로 자동 시작됩니다.",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.":
+    "하위 에이전트 동시 실행 한도(%d)에 도달함\n작업 1개가 대기 중입니다. 한 번에 최대 %d개의 하위 에이전트만 실행됩니다(설정 › 하위 에이전트 및 콤보). 실행 중인 하위 에이전트가 끝나면 자동으로 시작됩니다.",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.":
+    "하위 에이전트 동시 실행 한도(%d)에 도달함\n작업 %d개가 대기 중입니다. 한 번에 최대 %d개의 하위 에이전트만 실행됩니다(설정 › 하위 에이전트 및 콤보). 실행 중인 하위 에이전트가 끝나면 차례대로 자동 시작됩니다.",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.":
     "하위 에이전트 동시 실행 한도(%d)에 도달함\n작업 1개가 대기 중입니다. 한 번에 최대 %d개의 하위 에이전트만 실행됩니다. 실행 중인 하위 에이전트가 끝나면 자동으로 시작됩니다.",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.":
@@ -2271,8 +2271,8 @@ export const ko: Record<string, string> = {
   "How sub-agents work": "하위 에이전트 작동 방식",
   "About Codex sub-agent history": "Codex 하위 에이전트 기록 정보",
   "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.": "콤보는 리드를 맡을 모델과 하위 에이전트를 실행할 모델 또는 제공자를 지정합니다(예: Opus가 Sonnet을 이끌거나 Claude가 Gemini 하위 에이전트를 이끄는 구성). 지정하지 않으면 하위 에이전트는 현재 대화의 모델을 기본 추론 강도로 사용합니다. 콤보는 모델 선택기와 설정 › 하위 에이전트 및 콤보에서 관리할 수 있습니다.",
-  "Open the model picker in a chat to switch sub-agents off or on per chat.": "대화에서 모델 선택기를 열어 대화별로 하위 에이전트를 켜거나 끌 수 있습니다.",
-  "Open the model picker in a chat to switch sub-agents off or on for that chat.": "대화에서 모델 선택기를 열어 해당 대화의 하위 에이전트를 켜거나 끌 수 있습니다.",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.": "대화의 하위 에이전트 버튼을 마우스 오른쪽 버튼으로 클릭해 대화별로 하위 에이전트를 켜거나 끌 수 있습니다.",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.": "대화의 하위 에이전트 버튼을 마우스 오른쪽 버튼으로 클릭해 해당 대화의 하위 에이전트를 켜거나 끌 수 있습니다.",
   "Sub-agents & Combos": "하위 에이전트 및 콤보",
   "Execution & panels": "실행 및 패널",
 };

@@ -2136,10 +2136,10 @@ export const fr: Record<string, string> = {
   "Provider checklist": "Liste des fournisseurs",
   "This task's parent is unavailable.": "La session parente de cette tâche n’est pas disponible.",
   // P1-36
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.":
-    "Limite de sous-agents atteinte (%d)\n1 tâche est en file d’attente : %d sous-agents au maximum s’exécutent à la fois (Réglages › Hydra). Elle démarrera automatiquement dès qu’un sous-agent en cours aura terminé.",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.":
-    "Limite de sous-agents atteinte (%d)\n%d tâches sont en file d’attente : %d sous-agents au maximum s’exécutent à la fois (Réglages › Hydra). Elles démarreront automatiquement à mesure que les sous-agents en cours termineront.",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.":
+    "Limite de sous-agents atteinte (%d)\n1 tâche est en file d’attente : %d sous-agents au maximum s’exécutent à la fois (Réglages › Sous-agents et combos). Elle démarrera automatiquement dès qu’un sous-agent en cours aura terminé.",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.":
+    "Limite de sous-agents atteinte (%d)\n%d tâches sont en file d’attente : %d sous-agents au maximum s’exécutent à la fois (Réglages › Sous-agents et combos). Elles démarreront automatiquement à mesure que les sous-agents en cours termineront.",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.":
     "Limite de sous-agents atteinte (%d)\n1 tâche est en file d’attente : %d sous-agents au maximum s’exécutent à la fois. Elle démarrera automatiquement dès qu’un sous-agent en cours aura terminé.",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.":
@@ -2271,8 +2271,8 @@ export const fr: Record<string, string> = {
   "How sub-agents work": "Fonctionnement des sous-agents",
   "About Codex sub-agent history": "À propos de l’historique des sous-agents Codex",
   "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.": "Une combinaison définit le modèle principal et le modèle ou fournisseur des sous-agents : Opus dirigeant Sonnet, ou Claude dirigeant des sous-agents Gemini. Sans combinaison, les sous-agents utilisent le modèle de cette discussion à un niveau standard. Les combinaisons se trouvent dans le sélecteur de modèles et dans Réglages › Sous-agents et combos.",
-  "Open the model picker in a chat to switch sub-agents off or on per chat.": "Ouvrez le sélecteur de modèles dans une discussion pour activer ou désactiver les sous-agents par conversation.",
-  "Open the model picker in a chat to switch sub-agents off or on for that chat.": "Ouvrez le sélecteur de modèles dans une discussion pour activer ou désactiver les sous-agents pour celle-ci.",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.": "Cliquez avec le bouton droit sur le bouton des sous-agents dans une discussion pour les activer ou les désactiver par conversation.",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.": "Cliquez avec le bouton droit sur le bouton des sous-agents dans une discussion pour les activer ou les désactiver pour celle-ci.",
   "Sub-agents & Combos": "Sous-agents et combos",
   "Execution & panels": "Exécution et panneaux",
 };

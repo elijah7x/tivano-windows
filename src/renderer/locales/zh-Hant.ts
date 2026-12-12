@@ -2136,10 +2136,10 @@ export const zhHant: Record<string, string> = {
   "Provider checklist": "供應商清單",
   "This task's parent is unavailable.": "此任務的父工作階段無法使用。",
   // P1-36
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.":
-    "已達子代理並行上限（%d）\n1 個任務正在排隊：同時最多執行 %d 個子代理（設定 › Hydra）。執行中的子代理完成後會自動派出。",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.":
-    "已達子代理並行上限（%d）\n%d 個任務正在排隊：同時最多執行 %d 個子代理（設定 › Hydra）。執行中的子代理完成後會自動派出。",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.":
+    "已達子代理並行上限（%d）\n1 個任務正在排隊：同時最多執行 %d 個子代理（設定 › 子代理與組合）。執行中的子代理完成後會自動派出。",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.":
+    "已達子代理並行上限（%d）\n%d 個任務正在排隊：同時最多執行 %d 個子代理（設定 › 子代理與組合）。執行中的子代理完成後會自動派出。",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.":
     "已達子代理並行上限（%d）\n1 個任務正在排隊：同時最多執行 %d 個子代理。執行中的子代理完成後會自動派出。",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.":
@@ -2271,8 +2271,8 @@ export const zhHant: Record<string, string> = {
   "How sub-agents work": "子代理的運作方式",
   "About Codex sub-agent history": "關於 Codex 子代理歷史紀錄",
   "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.": "模型搭配會指定由哪個模型擔任主代理，以及由哪個模型或供應商執行子代理：例如由 Opus 帶領 Sonnet，或由 Claude 帶領 Gemini 子代理。未設定模型搭配時，子代理會以常規推理強度使用本對話的模型。模型搭配位於模型選擇器及「設定 › 子代理與組合」中。",
-  "Open the model picker in a chat to switch sub-agents off or on per chat.": "開啟對話中的模型選擇器，可依對話關閉或開啟子代理。",
-  "Open the model picker in a chat to switch sub-agents off or on for that chat.": "開啟對話中的模型選擇器，即可為該對話關閉或開啟子代理。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.": "以滑鼠右鍵按一下對話中的子代理按鈕，可依對話關閉或開啟子代理。",
+  "Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.": "以滑鼠右鍵按一下對話中的子代理按鈕，即可為該對話關閉或開啟子代理。",
   "Sub-agents & Combos": "子代理與組合",
   "Execution & panels": "執行與面板",
 };
