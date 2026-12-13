@@ -24,6 +24,13 @@ export interface LoneRow {
 }
 export type TimelineItem = TurnGroup | LoneRow;
 
+/** React key for one rendered run of a turn. An untagged lone row can split
+ *  the same turnId into two adjacent runs, so the turn id alone is not unique;
+ *  the run's first persisted row id is. */
+export function turnGroupKey(g: TurnGroup): string {
+  return `turn-${g.turnId}-${g.messages[0]?.id ?? "empty"}`;
+}
+
 export function groupMessages(messages: readonly Message[]): TimelineItem[] {
   const items: TimelineItem[] = [];
   const inferred = inferredLegacyUserTurnIds(messages);

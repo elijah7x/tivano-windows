@@ -10,6 +10,7 @@ import {
   finishedAgentRows,
   finishedOpenRows,
   turnCompletion,
+  turnGroupKey,
   formatDuration,
   type TurnGroup,
 } from "../src/renderer/messageGroups";
@@ -64,6 +65,20 @@ describe("F03 messageGroups", () => {
     const b = msg({ turnId: "t2" });
     const items = groupMessages([a, s, b]);
     expect(items.map((i) => i.kind)).toEqual(["turn", "lone", "turn"]);
+  });
+
+  it("keys split runs of one turn by their first row", () => {
+    const a = msg({ turnId: "t1" });
+    const untagged = msg({ role: "system", content: "limit note" });
+    const b = msg({ turnId: "t1" });
+    const groups = groupMessages([a, untagged, b]).filter(
+      (item): item is TurnGroup => item.kind === "turn",
+    );
+    expect(groups).toHaveLength(2);
+    expect(groups.map((g) => g.turnId)).toEqual(["t1", "t1"]);
+    expect(turnGroupKey(groups[0]!)).toBe(`turn-t1-${a.id}`);
+    expect(turnGroupKey(groups[1]!)).toBe(`turn-t1-${b.id}`);
+    expect(new Set(groups.map(turnGroupKey)).size).toBe(2);
   });
 
   it("an untagged user between turns claims the FOLLOWING turn", () => {
