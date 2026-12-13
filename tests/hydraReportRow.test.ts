@@ -3,14 +3,22 @@
 // F22/P0-32: generic sub-agent note pills keep frozen timeline semantics
 // while their chrome uses public product wording.
 
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
+  HydraReportRow,
   parseHydraReview,
+  publicNoteDetails,
   publicNoteTitle,
 } from "../src/renderer/components/HydraReportRow";
+import { translate } from "../src/renderer/i18n";
+import { LanguageContext } from "../src/renderer/locale";
 
 const identity = (k: string, ...values: string[]): string =>
   values.reduce((s, v) => s.replace("%@", v), k);
+const zh = (k: string, ...values: string[]): string =>
+  translate("zh-Hans", k, values.length ? values : undefined);
 
 describe("HydraReportRow generic notes", () => {
   it("parses the frozen review header without exposing its protocol prefix", () => {
@@ -37,5 +45,49 @@ describe("HydraReportRow generic notes", () => {
     expect(
       publicNoteTitle("Hydra did not send the head you just asked for.", identity),
     ).toBe("Sub-agents did not send the sub-agent you just asked for");
+  });
+
+  it("localizes catalogued refusal titles and hides the lead-only instruction", () => {
+    const first = "[Hydra] A sub-agent did not go out";
+    expect(publicNoteTitle(first, zh)).toBe("子代理未派出");
+    const detail = publicNoteDetails(
+      first,
+      "The sub-agent you just asked for did not go out — sub-agents are off. Do that part yourself and answer the user.",
+      zh,
+    );
+    expect(detail).toBe("它的委派被拒绝，且此前已告知过它。");
+    expect(detail).not.toContain("Do that part yourself");
+    expect(detail).not.toContain("sub-agents are off");
+  });
+
+  it("localizes the every-role-skipped note without exposing Chimera wording", () => {
+    const first = "[Hydra] No sub-agents went out";
+    expect(publicNoteTitle(first, zh)).toBe("未派出子代理");
+    const detail = publicNoteDetails(
+      first,
+      "The user skipped every sub-agent role in that group. Do the work yourself or ask again.",
+      zh,
+    );
+    expect(detail).toBe("已跳过全部子代理角色。");
+    expect(detail).not.toContain("Chimera");
+    expect(detail).not.toContain("Do the work yourself");
+  });
+
+  it("renders the catalogued zh-Hans refusal title without the lead-only instruction", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        LanguageContext.Provider,
+        { value: "zh-Hans" },
+        createElement(HydraReportRow, {
+          heads: [],
+          content:
+            "[Hydra] A sub-agent did not go out\nThe sub-agent you just asked for did not go out — sub-agents are off. Do that part yourself and answer the user.",
+        }),
+      ),
+    );
+    expect(html).toContain("子代理未派出");
+    expect(html).not.toContain("A sub-agent did not go out");
+    expect(html).not.toContain("Do that part yourself");
+    expect(html).not.toContain("Hydra]");
   });
 });

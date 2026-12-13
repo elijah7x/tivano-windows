@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -48,21 +49,16 @@ const scanFiles = [
 ];
 
 function makeScanTree(): string {
-  const tree = mkdtempSync(join(root, "tests", ".tmp-p0-32-"));
+  const tree = mkdtempSync(join(tmpdir(), "tivano-p0-32-"));
   for (const rel of scanFiles) {
     mkdirSync(dirname(join(tree, rel)), { recursive: true });
     copyFileSync(join(root, rel), join(tree, rel));
   }
-  mkdirSync(join(tree, "scripts"), { recursive: true });
-  copyFileSync(
-    join(root, "scripts/check-public-wording.mjs"),
-    join(tree, "scripts/check-public-wording.mjs"),
-  );
   return tree;
 }
 
 function runScanner(tree: string) {
-  return spawnSync(process.execPath, [join(tree, "scripts/check-public-wording.mjs")], {
+  return spawnSync(process.execPath, [join(root, "scripts/check-public-wording.mjs"), tree], {
     cwd: tree,
     encoding: "utf8",
   });

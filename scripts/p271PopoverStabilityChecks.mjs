@@ -631,7 +631,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Hydra is on"),
+      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Sub-agents are on"),
       null,
       { timeout: 10000 },
     );

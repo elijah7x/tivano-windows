@@ -605,7 +605,18 @@ export function hydraIsTransientFailure(error: string): boolean {
   // this carve-out every error it raises would look transient merely because
   // the label says "offline". Real connection evidence in the remainder still
   // classifies as transient.
-  const text = error.toLowerCase().replaceAll("offline provider error", "");
+  let text = error.toLowerCase();
+  for (const label of [
+    "offline process provider",
+    "offline process runtime",
+    "offline process turn failed",
+    "offline process capacity reached",
+    "offline process",
+    "offline provider error",
+    "offline provider",
+  ]) {
+    text = text.replaceAll(label, "");
+  }
   return [
     "rate limit", "rate-limit", "ratelimit", "429", "too many requests", "overloaded",
     "try again", "timed out", "timeout", "network", "connection", "offline",

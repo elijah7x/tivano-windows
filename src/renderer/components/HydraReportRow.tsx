@@ -1,4 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
+// Ported from Tivano/App/Views/Chat/TimelineRows.swift and
+// Tivano/App/Views/Chat/HydraReportsPopover.swift at macOS v3.2.2
+// (7e5e17bdc440ac8c472460ab5e3b37bdb37d4660).
 // Frozen HydraReportRow + HydraReportsPopover: a heads' report batch
 // renders on the user's side as a pill — glyphs, "Hank and Walter are
 // done" — that opens the digest popover: intro, then one card per head
@@ -90,22 +93,49 @@ function splitNote(text: string): { firstLine: string; body: string } {
 /** A note's public label. The frozen title is its first line without one
  *  trailing full stop; the internal protocol prefix/name never leaves the
  *  model-facing payload as application chrome. */
+function noteKey(firstLine: string): string {
+  const line = firstLine.replace(/^\[Hydra\]\s*/, "").trim();
+  return line.endsWith(".") ? line.slice(0, -1) : line;
+}
+
+/** Refusal turns carry a lead-facing instruction after their public first
+ *  line. The timeline keeps that instruction out of the popover and says
+ *  the outcome in catalogued product copy instead; the full instruction is
+ *  still the text the lead model receives. */
+const PUBLIC_NOTE_DETAILS: Record<string, string> = {
+  "A sub-agent did not go out": "Its delegation block was refused, and it had been told so already.",
+  "No sub-agents went out": "Every sub-agent role was skipped.",
+};
+
+export function publicNoteDetails(
+  firstLine: string,
+  body: string,
+  t: (k: string, ...v: string[]) => string,
+): string {
+  const detail = PUBLIC_NOTE_DETAILS[noteKey(firstLine)];
+  return detail === undefined ? body : t(detail);
+}
+
+/** A note's public label. New notes open with a catalogued public title;
+ *  the substitution below only keeps already-persisted legacy notes free of
+ *  internal names. */
 export function publicNoteTitle(
   firstLine: string,
   t: (k: string, ...v: string[]) => string,
 ): string {
+  const key = noteKey(firstLine);
+  if (!key) return t("Sub-agents");
+  const catalogued = t(key);
+  if (catalogued !== key) return catalogued;
   const plural = t("Sub-agents");
   const pluralLower = plural.charAt(0).toLowerCase() + plural.slice(1);
   const singular = t("Sub-agent");
   const singularLower = singular.charAt(0).toLowerCase() + singular.slice(1);
-  const publicLine = firstLine
-    .replace(/^\[Hydra\]\s*/, "")
+  return key
     .replace(/\bHydra\b/g, plural)
     .replace(/\bheads\b/gi, (m) => (m.charAt(0) === "H" ? plural : pluralLower))
     .replace(/\bhead\b/gi, (m) => (m.charAt(0) === "H" ? singular : singularLower))
     .trim();
-  const title = publicLine || t("Sub-agents");
-  return title.endsWith(".") ? title.slice(0, -1) : title;
 }
 
 function effortLabel(effort: string, t: (k: string) => string): string {
@@ -222,7 +252,9 @@ export function HydraReportRow(props: {
       ? t("Independent review by %@", review.reviewer)
       : publicNoteTitle(note.firstLine, t)
     : reportSummary(digest.heads, t);
-  const details = generic ? (review?.findings ?? note.body) : props.content;
+  const details = generic
+    ? (review?.findings ?? publicNoteDetails(note.firstLine, note.body, t))
+    : props.content;
   const hasDetails = details.trim() !== "";
   const collapsible = digest.heads.length > 1;
   const isExpanded = (h: Head) => !collapsible || expanded.has(h.name);

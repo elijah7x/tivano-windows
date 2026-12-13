@@ -76,7 +76,7 @@ describe("F03 messageGroups", () => {
     const refusal = msg({
       role: "user",
       turnId: "t1",
-      content: "Hydra did not send the head you just asked for — Hydra is off. Do that part yourself and answer the user.",
+      content: "[Hydra] A sub-agent did not go out\nThe sub-agent you just asked for did not go out — sub-agents are off. Do that part yourself and answer the user.",
       hydraHeads: [],
       unauthored: true,
     });

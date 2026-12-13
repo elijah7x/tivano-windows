@@ -1123,9 +1123,9 @@ const zhHans: Record<string, string> = {
   "Sub-agents run on the chat's own model until a chat joins a combo.": "在对话选用某个模型搭配之前，子代理使用该对话自己的模型运行。",
   "Another combo": "再添加一个模型搭配",
   "One per provider is enough.": "每个服务商一个就够了。",
-  "Edit this combo": "编辑此组合",
+  "Edit this combo": "编辑此模型搭配",
   "Remove this combo": "移除此模型搭配",
-  "Save combo": "保存组合",
+  "Save combo": "保存模型搭配",
   "Heads": "子代理",
   "A sub-agent working for the lead": "为主对话工作的子代理",
   "Back to lead": "返回主对话",
@@ -1150,6 +1150,11 @@ const zhHans: Record<string, string> = {
   "Sub-agents run on this chat's model": "子代理使用本对话的模型",
   "Sub-agents run on this chat's model and effort.": "子代理使用本对话的模型和强度。",
   "No sub-agents out yet": "尚未派出子代理",
+  "A sub-agent did not go out": "子代理未派出",
+  "No sub-agents went out": "未派出子代理",
+  "Its delegation block was refused, and it had been told so already.": "它的委派被拒绝，且此前已告知过它。",
+  "No sub-agents went out: the turn failed before they could start. Ask again to send them.": "未派出子代理：本轮在派出前失败了。再次请求即可派出。",
+  "No sub-agents went out: the turn was stopped before they could start. Ask again to send them.": "未派出子代理：本轮在派出前已被停止。再次请求即可派出。",
   "Show the panel": "显示面板",
   "Show the sub-agent panel": "显示子代理面板",
   "Sub-agent working": "子代理运行中",
@@ -1184,7 +1189,7 @@ const zhHans: Record<string, string> = {
   "The lead splits the work into roles and matches each to a model across providers.":
     "主代理把工作拆成不同角色，并为每个角色匹配合适服务商的模型。",
   "New chats start on this mode; each chat switches it in the model picker. With no saved combo, Preset falls back to Same-model.":
-    "新对话使用该模式；每个对话可在模型选择器中切换。没有保存的组合时，“模型搭配”回退为“同模型”。",
+    "新对话使用该模式；每个对话可在模型选择器中切换。没有保存的模型搭配时，“模型搭配”回退为“同模型”。",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.": "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理（设置 › 子代理与组合）。正在运行的子代理完成后会自动派出。",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.": "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理（设置 › 子代理与组合）。正在运行的子代理完成后会自动派出。",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.": "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理。正在运行的子代理完成后会自动派出。",
@@ -1340,8 +1345,8 @@ const zhHans: Record<string, string> = {
   "Sub-agent profiles": "子代理配置",
   "Profile model": "配置模型",
   "Profile name (for example: quick, deep, docs)": "配置名称（例如：quick、deep、docs）",
-  "Combo's sub-agent provider": "组合的子代理服务商",
-  "Combo's model": "组合的模型",
+  "Combo's sub-agent provider": "模型搭配的子代理服务商",
+  "Combo's model": "模型搭配的模型",
   "Add a sub-agent profile": "添加子代理配置",
   "Remove this profile": "移除此配置",
   // Frozen cookbook recipe titles/taglines
@@ -2346,7 +2351,7 @@ const zhHans: Record<string, string> = {
   // P2-03: two-column Sub-agents pairs + models picker with recents.
   "Recent": "最近",
   "No combos match": "没有匹配的模型搭配",
-  "Combos & models": "组合与模型",
+  "Combos & models": "模型搭配与模型",
   "Browse models": "浏览模型",
   // P2-01: composer next-prompt prediction hint (v3.0.0 Localizable.xcstrings).
   "Press Tab to accept": "按 Tab 键接受",

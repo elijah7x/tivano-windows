@@ -13,12 +13,14 @@
 // briefing around it stays internal like the frozen Swift implementation.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SyntaxKind } from "typescript/unstable/ast";
 import { createScanner } from "typescript/unstable/ast/scanner";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+const root = process.argv[2]
+  ? resolve(process.argv[2])
+  : fileURLToPath(new URL("..", import.meta.url));
 const rel = (p) => relative(root, p).replaceAll("\\", "/");
 
 function walk(dir, out = []) {

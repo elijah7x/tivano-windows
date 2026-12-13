@@ -961,6 +961,11 @@ export const ko: Record<string, string> = {
   "Sub-agents run on this chat's model": "하위 에이전트가 이 대화의 모델로 실행됩니다",
   "Sub-agents run on this chat's model and effort.": "하위 에이전트가 이 대화의 모델과 추론 강도로 실행됩니다.",
   "No sub-agents out yet": "아직 실행된 하위 에이전트 없음",
+  "A sub-agent did not go out": "하위 에이전트가 시작되지 않았습니다",
+  "No sub-agents went out": "시작된 하위 에이전트가 없습니다",
+  "Its delegation block was refused, and it had been told so already.": "위임 블록이 거부되었으며, 이미 해당 내용이 전달되었습니다.",
+  "No sub-agents went out: the turn failed before they could start. Ask again to send them.": "하위 에이전트가 실행되지 않았습니다: 시작되기 전에 턴이 실패했습니다. 다시 요청하여 실행하세요.",
+  "No sub-agents went out: the turn was stopped before they could start. Ask again to send them.": "하위 에이전트가 실행되지 않았습니다: 시작되기 전에 턴이 중지되었습니다. 다시 요청하여 실행하세요.",
   "Show the panel": "패널 표시",
   "Show the sub-agent panel": "하위 에이전트 패널 표시",
   "Sub-agent working": "하위 에이전트 작업 중",
@@ -2136,7 +2141,7 @@ export const ko: Record<string, string> = {
   // P2-03
   "Recent": "최근",
   "No combos match": "일치하는 콤보 없음",
-  "Combos & models": "조합 및 모델",
+  "Combos & models": "콤보 및 모델",
   "Browse models": "모델 찾아보기",
   // P2-01
   "Press Tab to accept": "Tab 키를 눌러 수락",

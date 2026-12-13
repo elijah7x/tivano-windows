@@ -15,15 +15,11 @@ const emit = (r) => console.log(`RESULT:${JSON.stringify({ cleanup: "clean", ...
 switch (a["--case"]) {
   case "late-close": {
     const cp = spawn(process.execPath, ["-e", "setTimeout(()=>{},400)"], {
-      detached: true,
       stdio: ["ignore", process.stdout, process.stderr],
     });
     cp.unref();
-    cp.once("spawn", () => {
-      emit({ pass: true });
-      process.exit(0);
-    });
-    break;
+    emit({ pass: true });
+    process.exit(0);
   }
   case "unknown-cleanup":
     emit({ pass: true, cleanup: "unknown" });

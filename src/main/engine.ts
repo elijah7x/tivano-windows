@@ -166,6 +166,13 @@ const RUNTIME_MODES: readonly RuntimeMode[] = [
 
 /** Bound on any single message's persisted content. */
 const MAX_MESSAGE_CHARS = 256 * 1024;
+
+// Public note titles are catalogued application copy even though the
+// instruction after them is lead-facing protocol text. The [Hydra] prefix
+// stays on the wire so the lead knows Tivano is speaking; the renderer
+// strips it before drawing the pill.
+const SUBAGENT_REFUSAL_TITLE = "A sub-agent did not go out";
+const SUBAGENT_SKIPPED_TITLE = "No sub-agents went out";
 /** v2.2.34 title cadence — one user message == one completed turn sent. */
 function countUserTurns(thread: ChatThread): number {
   return thread.messages.filter((m) => m.role === "user").length;
@@ -6122,7 +6129,7 @@ export class Engine {
       // is not user-authored — it must not restart the budget.
       this.enqueueFollowUp(
         lead.id,
-        `Hydra did not send the head you just asked for — ${why}. Do that part yourself and answer the user.`,
+        `[Hydra] ${SUBAGENT_REFUSAL_TITLE}\nThe sub-agent you just asked for did not go out — ${why}. Do that part yourself and answer the user.`,
         { unauthored: true },
       );
     } catch {
@@ -6451,13 +6458,13 @@ export class Engine {
     if (this.hydraBatchJob.get(batchId) !== (this.hydraBudgetGen.get(lead.id) ?? 0)) {
       return this.refuseDelegation(
         lead,
-        `${name} was not sent back: it belongs to an earlier request; send a new head with a "files" array`,
+        `${name} was not sent back: it belongs to an earlier request; send a new sub-agent with a "files" array`,
       );
     }
     if (!target || info?.leadId !== lead.id) {
       return this.refuseDelegation(
         lead,
-        `${name} was not sent back: no head of that name`,
+        `${name} was not sent back: no sub-agent of that name`,
       );
     }
     const reason =
@@ -6612,16 +6619,16 @@ export class Engine {
   private dispatchDelegation(lead: ChatThread, d: HydraDelegation): boolean {
     // Heads never delegate — tell the head plainly via its own queue.
     if (lead.hydraHead) {
-      this.refuseDelegation(lead, "heads cannot delegate");
+      this.refuseDelegation(lead, "sub-agents cannot delegate");
       return false;
     }
     const s = this.store.state.settings;
     if (s.hydraEnabled === false) {
-      this.refuseDelegation(lead, "Hydra is off");
+      this.refuseDelegation(lead, "sub-agents are off");
       return false;
     }
     if (lead.hydraEnabled === false) {
-      this.refuseDelegation(lead, "this chat has Hydra off");
+      this.refuseDelegation(lead, "this chat has sub-agents off");
       return false;
     }
     // Frozen maxDelegationRounds: one round per lead TURN that actually
@@ -6636,7 +6643,7 @@ export class Engine {
       if (rounds >= MAX_DELEGATION_ROUNDS) {
         this.refuseDelegation(
           lead,
-          `this request used all ${MAX_DELEGATION_ROUNDS} of its rounds of heads`,
+          `this request used all ${MAX_DELEGATION_ROUNDS} of its rounds of sub-agents`,
         );
         return false;
       }
@@ -6692,7 +6699,7 @@ export class Engine {
         if (!earlier) {
           this.refuseDelegation(
             lead,
-            `${d.continue} was not sent back: no head of that name`,
+            `${d.continue} was not sent back: no sub-agent of that name`,
           );
           return false;
         }
@@ -6701,7 +6708,7 @@ export class Engine {
         if (files === undefined) {
           this.refuseDelegation(
             lead,
-            `${d.continue} was not sent back: it belongs to an earlier request; send a new head with a "files" array`,
+            `${d.continue} was not sent back: it belongs to an earlier request; send a new sub-agent with a "files" array`,
           );
           return false;
         }
@@ -6777,11 +6784,11 @@ export class Engine {
     }
     // Frozen v2MissingFilesRefusal, bounded per entry (the port dispatches
     // as each entry's brace closes, so entries already out cannot
-    // un-start): every new-head entry needs its "files" array.
+    // un-start): every new-sub-agent entry needs its "files" array.
     if (d.filesGiven !== true) {
       this.refuseDelegation(
         lead,
-        `its entry has no "files" array — resend it as a \`\`\`hydra fenced JSON array entry with "files": the paths that head changes, or [] for a head that only reads and reports`,
+        `its entry has no "files" array — resend it as a \`\`\`hydra fenced JSON array entry with "files": the paths that sub-agent changes, or [] for a sub-agent that only reads and reports`,
       );
       return false;
     }
@@ -6953,7 +6960,7 @@ export class Engine {
 
     if (confirmedCount === 0 && batches.length > 0 && queue.length === 0) {
       const refusal =
-        "[Hydra] The user skipped every helper in that Chimera casting. Do the work yourself or ask again.";
+        `[Hydra] ${SUBAGENT_SKIPPED_TITLE}\nThe user skipped every sub-agent role in that group. Do the work yourself or ask again.`;
       const busy =
         (thread.turn &&
           (thread.turn.status === "running" || thread.turn.status === "waiting-approval")) ||
@@ -9140,8 +9147,8 @@ export class Engine {
                 ? `${dispatched} sub-agents went out before the turn stopped; the rest of the block never went out.`
                 : `${dispatched} sub-agents went out before the turn failed; the rest of the block never went out.`
               : stopped
-                ? "The pending sub-agent block was dropped because the turn stopped."
-                : "The pending sub-agent block was dropped because the turn failed.";
+                ? "No sub-agents went out: the turn was stopped before they could start. Ask again to send them."
+                : "No sub-agents went out: the turn failed before they could start. Ask again to send them.";
         msg.content = stripped ? `${stripped}\n\n*${note}*` : `*${note}*`;
         this.store.update(() => {});
         this.emit({ type: "thread-updated", thread });

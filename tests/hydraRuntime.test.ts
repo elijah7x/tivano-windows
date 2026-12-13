@@ -325,9 +325,18 @@ describe("F22 Hydra runtime (frozen delegation slice)", () => {
     expect(heads(engine, lead.id)).toHaveLength(0);
     await waitFor(() =>
       thread(engine, lead.id).messages.some((m) =>
-        m.content.includes("Hydra did not send the head"),
+        m.content.includes("[Hydra] A sub-agent did not go out"),
       ),
     );
+    const refusal = thread(engine, lead.id).messages.find((m) =>
+      m.content.includes("[Hydra] A sub-agent did not go out"),
+    )!;
+    const lines = refusal.content.split("\n");
+    expect(lines[0]).toBe("[Hydra] A sub-agent did not go out");
+    expect(lines[1]).toContain("The sub-agent you just asked for did not go out");
+    expect(lines[1]).toContain("sub-agents are off");
+    expect(refusal.hydraHeads).toEqual([]);
+    expect(refusal.unauthored).toBe(true);
     store.close();
   });
 
@@ -847,7 +856,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
         thread(engine, lead.id).messages.some(
           (m) =>
             m.role === "user" &&
-            m.content.includes("used all 5 of its rounds of heads"),
+            m.content.includes("used all 5 of its rounds of sub-agents"),
         ),
       18_000,
     );
@@ -874,7 +883,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
       thread(engine, lead.id).messages.some(
         (m) =>
           m.role === "user" &&
-          m.content.includes("used all 5 of its rounds of heads"),
+          m.content.includes("used all 5 of its rounds of sub-agents"),
       ),
     );
     // Rounds 1+2 refunded (7 heads spawned over 5 net rounds), then
@@ -1986,7 +1995,7 @@ describe("P2-76 model-assignment waits as attention", () => {
       .messages.filter((m) => m.role === "assistant")
       .map((m) => m.content)
       .join("\n");
-    expect(assistantText).toContain("The pending sub-agent block was dropped because the turn stopped.");
+    expect(assistantText).toContain("No sub-agents went out: the turn was stopped before they could start. Ask again to send them.");
     expect(assistantText).not.toContain("Hydra sent");
     store.close();
   });
