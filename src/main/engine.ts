@@ -4599,6 +4599,7 @@ export class Engine {
     this.handles.get(id)?.cancel();
     this.handles.delete(id);
     this.provider.endSession?.(id);
+    let expandedProject: Project | undefined;
     this.store.update(() => {
       thread.projectId = target;
       delete thread.worktreeDir;
@@ -4609,10 +4610,17 @@ export class Engine {
       }
       if (target) {
         const p = this.store.state.projects.find((x) => x.id === target);
-        if (p) p.expanded = true;
+        if (p && p.expanded !== true) {
+          p.expanded = true;
+          expandedProject = p;
+        }
       }
     });
     this.emit({ type: "thread-updated", thread });
+    // Frozen: expanding the destination keeps the moved row visible in the
+    // sidebar, so listeners need the project change with the thread move.
+    if (expandedProject)
+      this.emit({ type: "project-updated", project: this.withDirectoryStatus(expandedProject) });
     // Frozen: a thread moved into a shelved project wakes it.
     if (target) this.wakeShelvedProject(target);
     return true;

@@ -169,7 +169,7 @@ function pairSummary(
     ? Math.min(...[pair.maxHeads, pageCap].filter((x): x is number => x !== undefined))
     : undefined;
   let line = t(
-    "Lead: %@ - %@ | Head: %@ - %@ - %@",
+    "Lead: %@ - %@ | Sub-agent: %@ - %@ - %@",
     leadModel,
     leadEffort,
     headModel,
@@ -183,7 +183,7 @@ function pairSummary(
     providers.some((p) => p.id === pairHeadsProvider(pair) && p.ready);
   if (!headsReady) {
     line += ` · ${t(
-      "%@ is not set up, heads stay on %@",
+      "%@ is not set up, sub-agents stay on %@",
       providerLabel(providers, pairHeadsProvider(pair)),
       providerLabel(providers, pair.provider),
     )}`;
@@ -246,12 +246,12 @@ function IdentitySection(props: {
       <h4>{t("Sub-agent identities")}</h4>
       <p className="codex-note">
         {t(
-          "Adaptive sub-agents pick from these identities; a head runs on the identity's model or follows the lead.",
+          "Adaptive sub-agents pick from these identities; a sub-agent runs on the identity's model or follows the lead.",
         )}
       </p>
       <ToggleRow
         title="Auto-dispatch"
-        detail="Adaptive heads go out at once; off, each role's model is confirmed first."
+        detail="Adaptive sub-agents go out at once; off, each role's model is confirmed first."
         on={autoDispatch}
         onFlip={props.onToggle}
       />
@@ -709,7 +709,7 @@ export function PairEditor(props: {
           });
         }}
       >
-        <option value="">{t("Pair's model")}</option>
+        <option value="">{t("Combo's model")}</option>
         {p.model !== undefined && !knownModel && (
           <option value={encoded(currentProvider, p.model)}>
             {`${p.model} (${t("saved")})`}
@@ -801,7 +801,7 @@ export function PairEditor(props: {
           )}
         </label>
 
-        <span className="hydra-editor-side">{t("Heads")}</span>
+        <span className="hydra-editor-side">{t("Sub-agents")}</span>
         {/* Frozen ComboSettingsSection: the heads' Provider row offers
          *  "Same as the lead" plus every other provider (the lead's own
          *  is the same-as case); a swap clears the worker model/effort,
@@ -810,7 +810,7 @@ export function PairEditor(props: {
           <span>{t("Provider")}</span>
           <select
             className="model-select"
-            aria-label={t("Heads provider")}
+            aria-label={t("Sub-agents provider")}
             value={headsElsewhere ? draft.workerProvider : ""}
             onChange={(e) =>
               upd((d) => {
@@ -849,7 +849,7 @@ export function PairEditor(props: {
                 else d.workerModel = id;
                 delete d.workerEffort;
               }),
-            "Heads model",
+            "Sub-agents model",
           )}
         </label>
         <label className="wt-field">
@@ -862,15 +862,15 @@ export function PairEditor(props: {
                 if (id === undefined) delete d.workerEffort;
                 else d.workerEffort = id;
               }),
-            "Heads effort",
+            "Sub-agents effort",
           )}
         </label>
 
         <label className="wt-field">
-          <span>{t("Heads at once")}</span>
+          <span>{t("Sub-agents at once per chat")}</span>
           <select
             className="model-select"
-            aria-label={t("Heads at once")}
+            aria-label={t("Sub-agents at once per chat")}
             value={draft.maxHeads === undefined ? "" : String(draft.maxHeads)}
             onChange={(e) =>
               upd((d) => {
@@ -879,7 +879,7 @@ export function PairEditor(props: {
               })
             }
           >
-            <option value="">{t("As many as it takes")}</option>
+            <option value="">{t("No cap")}</option>
             {Array.from(
               {
                 length:
@@ -896,7 +896,7 @@ export function PairEditor(props: {
       </div>
 
       <div className="hydra-profiles">
-        <span className="hydra-editor-side">{t("Head profiles")}</span>
+        <span className="hydra-editor-side">{t("Sub-agent profiles")}</span>
         {draft.headProfiles.map((p) => (
           <div className="hydra-profile" key={p.id}>
             <input
@@ -939,13 +939,13 @@ export function PairEditor(props: {
             })
           }
         >
-          {t("Add a head profile")}
+          {t("Add a sub-agent profile")}
         </button>
       </div>
 
       <div className="choice-row hydra-editor-actions">
         <button className="choice" onClick={() => props.onSave(draft)}>
-          {t("Save pair")}
+          {t("Save combo")}
         </button>
         <button className="choice" onClick={props.onCancel}>
           {t("Cancel")}
@@ -968,11 +968,11 @@ function effortPhraseText(t: T, pair: HydraPair): string | undefined {
     case "same":
       return t("%@ effort", phrase.lead!);
     case "split":
-      return t("Lead %@, heads %@ effort", phrase.lead!.toLowerCase(), phrase.heads!.toLowerCase());
+      return t("Lead %@, sub-agents %@ effort", phrase.lead!.toLowerCase(), phrase.heads!.toLowerCase());
     case "lead":
       return t("Lead %@ effort", phrase.lead!.toLowerCase());
     case "heads":
-      return t("Heads %@ effort", phrase.heads!.toLowerCase());
+      return t("Sub-agents %@ effort", phrase.heads!.toLowerCase());
     default:
       return undefined;
   }
@@ -1038,25 +1038,25 @@ function CookbookPopover(props: {
       ref={popRef}
       className="cook-pop"
       role="dialog"
-      aria-label={t("Pair presets")}
+      aria-label={t("Suggested combos")}
       style={anchoredPopoverStyle(position)}
     >
       <div className="cook-head">
-        <span className="cook-title">{t("Pair presets")}</span>
-        <span className="cook-hint">{t("Add a preset to your model picker.")}</span>
+        <span className="cook-title">{t("Suggested combos")}</span>
+        <span className="cook-hint">{t("Add a suggested combo to your model picker.")}</span>
       </div>
       <div className="cook-list">
         {ready.length === 0 && (
           <p className="codex-note cook-empty">
             {t(
-              "Set up a provider in Settings, and its models bring their pairs here.",
+              "Set up a provider in Settings › Provider management, and its models bring their combos here.",
             )}
           </p>
         )}
         {ready.map(({ recipe, pair }) => {
           const headsElsewhere = pairSendsHeadsElsewhere(pair);
           const providersLine = headsElsewhere
-            ? t("%@ lead, %@ heads", label(pair.provider), label(pairHeadsProvider(pair)))
+            ? t("%@ lead, %@ sub-agents", label(pair.provider), label(pairHeadsProvider(pair)))
             : undefined;
           const efforts = effortPhraseText(t, pair);
           const detail = [providersLine, efforts]
@@ -1113,7 +1113,7 @@ function CookbookPopover(props: {
                   <span className="cook-name">{t(recipe.title)}</span>
                   <span className="cook-tag">{t(recipe.tagline)}</span>
                   <span className="cook-detail">
-                    {t("Set up %@ to add this pair.", label(missing))}
+                    {t("Set up %@ to add this combo.", label(missing))}
                   </span>
                 </span>
               </div>
@@ -1208,7 +1208,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       </div>
       <p className="codex-note hydra-status" data-testid="hydra-status">
         {t(
-          "With “Own copy” each head works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.",
+          "With “Own copy” each sub-agent works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.",
         )}
       </p>
 
@@ -1227,7 +1227,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       />
       <p className="codex-note">
         {t(
-          "New chats start on this mode; each chat switches it in the model picker. With no saved pair, Preset falls back to Same-model.",
+          "New chats start on this mode; each chat switches it in the model picker. With no saved combo, Preset falls back to Same-model.",
         )}
       </p>
 
@@ -1256,7 +1256,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       />
 
       <div className="hydra-pairs-head">
-        <h4>{t("Pairs")}</h4>
+        <h4>{t("Preset sub-agents")}</h4>
         <span className="cook-anchor" ref={cookAnchor}>
           <button
             ref={cookButtonRef}
@@ -1265,7 +1265,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
             aria-expanded={presetsOpen}
             onClick={togglePresets}
           >
-            {t("Pair presets")}
+            {t("Suggested combos")}
           </button>
           {presetsOpen && (
             <CookbookPopover
@@ -1282,9 +1282,9 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       <div className="hydra-pairs">
         {pairs.length === 0 && editing === null && (
           <div className="kv">
-            <span>{t("No pairs yet")}</span>
+            <span>{t("No combos yet")}</span>
             <span>
-              {t("Heads run on the chat's own model until a chat joins a pair.")}
+              {t("Sub-agents run on the chat's own model until a chat joins a combo.")}
             </span>
           </div>
         )}
@@ -1292,7 +1292,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           <div className="hydra-pair" key={pair.id} data-pair={pair.id}>
             <button
               className="hydra-pair-label"
-              title={t("Edit this pair")}
+              title={t("Edit this combo")}
               onClick={() => setEditing(editing?.id === pair.id ? null : { ...pair })}
             >
               <span className="hydra-pair-title">
@@ -1304,8 +1304,8 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
             </button>
             <button
               className="choice hydra-remove"
-              title={t("Remove this pair")}
-              aria-label={t("Remove this pair")}
+              title={t("Remove this combo")}
+              aria-label={t("Remove this combo")}
               onClick={() => savePairs(pairs.filter((p) => p.id !== pair.id))}
             >
               −
@@ -1328,7 +1328,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           />
         )}
         <div className="kv">
-          <span>{t("Another pair")}</span>
+          <span>{t("Another combo")}</span>
           <span>
             <button
               className="choice"
@@ -1354,10 +1354,10 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       </h4>
       <div className="hydra-sub">
         <div className="kv">
-          <span>{t("Checkout")}</span>
+          <span>{t("Working directory")}</span>
           <span>
             <ChoiceRow
-              aria="Checkout"
+              aria="Working directory"
               options={[["own", "Own copy"], ["shared", "Shared"]]}
               value={on(settings.hydraIsolateHeads, true) ? "own" : "shared"}
               onPick={(v) => toggle("hydraIsolateHeads", v === "own")}
@@ -1366,14 +1366,14 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         </div>
         <p className="codex-note">
           {on(settings.hydraIsolateHeads, true)
-            ? t("Each head gets its own copy of the checkout; its work lands back when it reports.")
-            : t("Heads work directly in the chat's checkout.")}
+            ? t("Each sub-agent works in a copy of its own; its changes land in the chat's checkout when it reports.")
+            : t("Sub-agents work in the chat's checkout itself.")}
         </p>
         <div className="kv">
-          <span>{t("Heads at once per chat")}</span>
+          <span>{t("Sub-agents at once per chat")}</span>
           <span>
             <ChoiceRow
-              aria="Heads at once per chat"
+              aria="Sub-agents at once per chat"
               options={[
                 ["none", "No cap"] as const,
                 ...Array.from(
@@ -1393,20 +1393,24 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           </span>
         </div>
         <p className="codex-note">
-          {t("The lower of this limit and the preset's limit applies. No cap adds no limit here.")}
+          {t("The lower of this limit and the combo's limit applies. No cap adds no limit here.")}
         </p>
         <div className="kv">
-          <span>{t("Head panel")}</span>
+          <span>{t("Floating panel content")}</span>
           <span>
             <ChoiceRow
-              aria="Head panel"
+              aria="Floating panel content"
               options={[["progress", "Progress"], ["steps", "Every step"]]}
               value={on(settings.hydraShowsHeadDetails, false) ? "steps" : "progress"}
               onPick={(v) => toggle("hydraShowsHeadDetails", v === "steps")}
             />
           </span>
         </div>
-        <p className="codex-note">{t("The head's progress bar, or each of its steps as it goes.")}</p>
+        <p className="codex-note">
+          {on(settings.hydraShowsHeadDetails, false)
+            ? t("Expands the floating panel over the chat into a scrollable live timeline of tool calls, file edits, and output. Chat messages and the sidebar are unchanged.")
+            : t("Shows a compact floating card over the chat with the task title, step bar, and edit/command/read counts. Chat messages and the sidebar are unchanged.")}
+        </p>
         <div className="kv">
           <span>{t("Floating panel layout")}</span>
           <span>
@@ -1430,12 +1434,12 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           {hydraPanelLayout(settings) === "off"
             ? t("Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.")
             : hydraPanelLayout(settings) === "independent"
-              ? t("When multiple sub-agents run, later running sub-agents automatically open their own floating panels in the chat area.")
-              : t("Opens one team panel; use its rows to open a sub-agent's chat.")}
+              ? t("When multiple sub-agents run, each sub-agent after the first automatically opens its own floating panel: on both sides of the chat when wide enough, or stacked on one side when narrow.")
+              : t("Keeps all running sub-agents in one floating panel; switch between them from its top-left menu, or pop individual sub-agents out manually.")}
         </p>
         <ToggleRow
-          title="Lower the default reasoning effort for heads"
-          detail="Effort set in a pair is unaffected. When no effort is specified and the head uses the same provider as the lead, the head stays at the standard effort (usually medium); if the lead uses a lower effort, the head inherits it."
+          title="Lower the default reasoning effort for sub-agents"
+          detail="Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it."
           on={on(settings.hydraTempersHeadEffort, true)}
           onFlip={(v) => toggle("hydraTempersHeadEffort", v)}
         />
@@ -1444,25 +1448,25 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       <h4>{t("Messages")}</h4>
       <div className="hydra-sub">
         <ToggleRow
-          title="Send queued follow-ups to heads"
-          detail="Each one goes to a head as soon as there is room, instead of waiting for the lead."
+          title="Send queued follow-ups to sub-agents"
+          detail="Each one goes to a sub-agent as soon as there is room, instead of waiting for the lead."
           on={on(settings.hydraQueueHeads, true)}
           onFlip={(v) => toggle("hydraQueueHeads", v)}
           blockedBy={
             on(settings.hydraAlwaysHeads, false)
-              ? "Heads are already preferred for messages."
+              ? "Sub-agents are already preferred for messages."
               : undefined
           }
         />
         <ToggleRow
-          title="Prefer heads for messages"
-          detail="Use heads when there is room. Commands and messages that cannot be delegated stay with the lead."
+          title="Prefer sub-agents for messages"
+          detail="Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead."
           on={on(settings.hydraAlwaysHeads, false)}
           onFlip={(v) => toggle("hydraAlwaysHeads", v)}
         />
       </div>
 
-      <h4>{t("When the team is done")}</h4>
+      <h4>{t("When sub-agents finish")}</h4>
       <div className="hydra-sub">
         <ToggleRow
           title="Independent review"
@@ -1503,7 +1507,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           </span>
         </div>
         <p className="codex-note">
-          {t("Automatically archive head sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.")}
+          {t("Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.")}
         </p>
       </div>
     </div>

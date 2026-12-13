@@ -275,7 +275,10 @@ const zhHans: Record<string, string> = {
   "Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.":
     "不自动打开悬浮面板。对话中仍会显示子代理的运行状态，需要时可手动打开面板。",
   "When multiple sub-agents run, later running sub-agents automatically open their own floating panels in the chat area.": "多个子代理并行时，后续正在运行的子代理会在对话区域中自动打开各自的悬浮面板。",
+  "When multiple sub-agents run, each sub-agent after the first automatically opens its own floating panel: on both sides of the chat when wide enough, or stacked on one side when narrow.": "多个子代理并行时，第一个之后的每个子代理都会自动打开自己的悬浮面板：窗口足够宽时位于对话两侧，较窄时堆叠在一侧。",
   "Opens one team panel; use its rows to open a sub-agent's chat.": "打开一个团队面板；通过其中的行打开子代理的对话。",
+  "Keeps all running sub-agents in one floating panel; switch between them from its top-left menu, or pop individual sub-agents out manually.": "所有运行中的子代理都集中在一个悬浮面板中；可通过面板左上角菜单切换，或手动将单个子代理弹出。",
+  "When sub-agents finish": "子代理完成后",
   "Text generation": "文本生成",
   "Name once": "首次命名",
   "Keep updated": "持续更新",
@@ -1346,29 +1349,29 @@ const zhHans: Record<string, string> = {
   "Astra 6 high, Astra 6 medium": "Astra 6 高强度，Astra 6 中强度",
   "Opus 5.5 max, Opus 5.5 medium": "Opus 5.5 最高强度，Opus 5.5 中强度",
   "Fable 5.1 high, Fable 5.1 medium": "Fable 5.1 高强度，Fable 5.1 中强度",
-  "The deepest lead over the strongest builders: Fable plans and checks, Opus heads build. Set the thinking effort of each side yourself.":
+  "The deepest lead over the strongest builders: Fable plans and checks, Opus sub-agents build. Set the thinking effort of each side yourself.":
     "最深入的主导搭配最强的执行者：Fable 负责规划与检查，Opus 子智能体负责构建。两侧的推理强度由你自行设定。",
-  "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash heads sprint through them.":
+  "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash sub-agents sprint through them.":
     "谨慎的主导加上阵容庞大、行动迅速的团队：Opus 撰写任务简报，六个 Gemini Flash 子智能体飞速完成。",
-  "Opus keeps the plan tight; DeepSeek V4.1 Flash heads keep the bill small on the routine parts.":
+  "Opus keeps the plan tight; DeepSeek V4.1 Flash sub-agents keep the bill small on the routine parts.":
     "Opus 把控计划；DeepSeek V4.1 Flash 子智能体负责常规部分，让成本保持低位。",
-  "Opus keeps the plan tight; GLM-5.3 Flash heads on a Z.ai Coding Plan keep the bill flat.":
+  "Opus keeps the plan tight; GLM-5.3 Flash sub-agents on a Z.ai Coding Plan keep the bill flat.":
     "Opus 把控计划；使用 Z.ai Coding Plan 的 GLM-5.3 Flash 子智能体让费用保持固定。",
-  "Fable thinks; Cursor's Composer heads type at the speed Composer is known for.":
+  "Fable thinks; Cursor's Composer sub-agents type at the speed Composer is known for.":
     "Fable 负责思考；Cursor 的 Composer 子智能体以 Composer 闻名的速度敲出代码。",
-  "GPT-6 Astra orchestrates at high; Muse Spark Contributor heads build at medium.":
+  "GPT-6 Astra orchestrates at high; Muse Spark Contributor sub-agents build at medium.":
     "GPT-6 Astra 以“高”强度统筹；Muse Spark Contributor 子智能体以“中”强度构建。",
   "OpenAI top to bottom: Astra plans and reviews, Terra does the work at medium.":
     "全程使用 OpenAI：Astra 负责规划与审查，Terra 以“中”强度完成具体工作。",
-  "Astra plans and reviews; Sol heads take the complex building at medium.":
+  "Astra plans and reviews; Sol sub-agents take the complex building at medium.":
     "Astra 负责规划与审查；Sol 子智能体以“中”强度承担复杂的构建工作。",
-  "Sol keeps the plan; quick Luna heads get through the routine parts.":
+  "Sol keeps the plan; quick Luna sub-agents get through the routine parts.":
     "Sol 把控计划；动作迅速的 Luna 子智能体负责处理常规部分。",
-  "One model, two efforts: Astra thinks hard about the plan and the review, and Astra heads build at a working effort.":
+  "One model, two efforts: Astra thinks hard about the plan and the review, and Astra sub-agents build at a working effort.":
     "同一个模型，两种强度：Astra 深入思考计划与审查，Astra 子智能体以常规强度构建。",
-  "Opus thinks as hard as it can where it counts; Opus heads at medium do the building.":
+  "Opus thinks as hard as it can where it counts; Opus sub-agents at medium do the building.":
     "Opus 在关键环节全力思考；中强度的 Opus 子智能体负责构建。",
-  "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the heads at medium.":
+  "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the sub-agents at medium.":
     "面向最困难、最耗时的任务：每个席位都用最强的模型，主导用“高”强度，子智能体用“中”强度。",
 
   // F18 — MCP settings (frozen Localizable.xcstrings)
@@ -2464,6 +2467,50 @@ const zhHans: Record<string, string> = {
   "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.": "模型搭配用于指定由哪个模型担任主代理，以及由哪个模型或服务商运行子代理：例如由 Opus 带领 Sonnet，或由 Claude 带领 Gemini 子代理。未设置模型搭配时，子代理会以常规强度使用本对话的模型。模型搭配可在模型选择器和“设置 › 子代理与组合”中管理。",
   "Right-click the sub-agent button in a chat to switch sub-agents off or on per chat.": "右键点击对话中的子代理按钮，可按对话关闭或开启子代理。",
   "Right-click the sub-agent button in a chat to switch sub-agents off or on for that chat.": "右键点击对话中的子代理按钮，即可为该对话关闭或开启子代理。",
+  "Sub-agents on %@": "子代理使用 %@",
+  "Sub-agents on %@ (%@)": "子代理使用 %@（%@）",
+  "Sub-agents on the chat's model": "子代理使用本对话的模型",
+  "Suggested combos": "推荐模型搭配",
+  "Add a suggested combo to your model picker.": "添加推荐模型搭配，即可在模型选择器中使用。",
+  "Set up a provider in Settings › Provider management, and its models bring their combos here.": "在“设置 › 服务商配置”中配置服务商后，其模型对应的推荐模型搭配会显示在这里。",
+  "%@ lead, %@ sub-agents": "主代理 %@，子代理 %@",
+  "Set up %@ to add this combo.": "请先配置 %@，再添加此模型搭配。",
+  "No combos yet": "还没有模型搭配",
+  "Sub-agents run on the chat's own model until a chat joins a combo.": "在对话选用某个模型搭配之前，子代理使用该对话自己的模型运行。",
+  "Edit this combo": "编辑此模型搭配",
+  "Remove this combo": "移除此模型搭配",
+  "Another combo": "再添加一个模型搭配",
+  "Save combo": "保存模型搭配",
+  "Combo's model": "模型搭配的模型",
+  "Sub-agents provider": "子代理服务商",
+  "Sub-agents model": "子代理模型",
+  "Sub-agents effort": "子代理推理强度",
+  "Sub-agent profiles": "子代理配置",
+  "Add a sub-agent profile": "添加子代理配置",
+  "Working directory": "工作目录",
+  "Each sub-agent works in a copy of its own; its changes land in the chat's checkout when it reports.": "每个子代理在独立的副本中工作，汇报时其改动会合并回该对话的工作目录。",
+  "Sub-agents work in the chat's checkout itself.": "子代理直接在该对话的工作目录中工作。",
+  "Sub-agents at once per chat": "每个对话的并发子代理数",
+  "The lower of this limit and the combo's limit applies. No cap adds no limit here.": "此处与模型搭配中较小的上限生效。“不限”表示此处不额外限制。",
+  "Floating panel content": "悬浮面板内容",
+  "Shows a compact floating card over the chat with the task title, step bar, and edit/command/read counts. Chat messages and the sidebar are unchanged.": "在对话区角落悬浮紧凑小卡，仅显示任务标题、进度竖条与编辑/命令/读取统计，少遮挡对话；主消息流与侧边栏不受影响。",
+  "Expands the floating panel over the chat into a scrollable live timeline of tool calls, file edits, and output. Chat messages and the sidebar are unchanged.": "将对话区上方的悬浮面板拉高，实时滚动显示子代理的工具调用、文件修改与输出；主消息流与侧边栏不受影响。",
+  "Lower the default reasoning effort for sub-agents": "降低子代理的默认推理强度",
+  "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.": "模型搭配中指定的推理强度不受影响。未指定推理强度、且子代理与主代理使用同一服务商时，子代理保持常规推理强度（通常为“中”）；若主代理使用更低的推理强度，子代理则沿用。",
+  "Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.": "自动归档成功完成的子代理会话，需要继续时可恢复。仅影响 Codex 本地历史，不清理已有记录，也不删除会话。",
+  "Lead: %@ - %@ | Sub-agent: %@ - %@ - %@": "主代理：%@ - %@ ｜ 子代理：%@ - %@ - %@",
+  "%@ is not set up, sub-agents stay on %@": "%@ 尚未配置，子代理仍使用 %@",
+  "Lead %@, sub-agents %@ effort": "主代理 %@，子代理 %@ 强度",
+  "Sub-agents %@ effort": "子代理 %@ 强度",
+  "Adaptive sub-agents pick from these identities; a sub-agent runs on the identity's model or follows the lead.": "自适应子代理从这些身份中挑选；子代理使用身份的模型，或跟随主代理。",
+  "Adaptive sub-agents go out at once; off, each role's model is confirmed first.": "开启后自适应子代理立即派发；关闭则先确认每个角色的模型。",
+  "With “Own copy” each sub-agent works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.": "选择“独立副本”后，每个子代理都会在检出目录的一次性 worktree 中工作，Tivano 会在它汇报时把改动合并回来；无法复制的检出目录仍保持共享。此版本尚未接入合并请求和审查门禁。",
+  "New chats start on this mode; each chat switches it in the model picker. With no saved combo, Preset falls back to Same-model.": "新对话会使用此模式开始；每个对话可在模型选择器中切换。没有已保存的模型搭配时，“模型搭配”会回退为“同模型”。",
+  "Send queued follow-ups to sub-agents": "用子代理处理排队的追加消息",
+  "Each one goes to a sub-agent as soon as there is room, instead of waiting for the lead.": "每条都会在有名额时立即交给子代理，不必等待主代理。",
+  "Sub-agents are already preferred for messages.": "已优先让子代理处理消息。",
+  "Prefer sub-agents for messages": "优先让子代理处理消息",
+  "Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead.": "有可用名额时使用子代理；命令及无法派发的消息仍由主代理处理。",
   "Sub-agents & Combos": "子代理与组合",
   "Execution & panels": "执行与面板",
 };
