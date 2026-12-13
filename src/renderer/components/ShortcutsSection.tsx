@@ -37,6 +37,7 @@ export function ShortcutsSection(props: {
   const overrides = props.shortcuts ?? {};
   const [recording, setRecording] = useState<ShortcutCommandId | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [quickRegistrationFailed, setQuickRegistrationFailed] = useState(false);
 
   const save = (next: Overrides) => tryCall("settings:set", { shortcuts: next });
 
@@ -92,6 +93,21 @@ export function ShortcutsSection(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recording, isDarwin]);
 
+  useEffect(() => {
+    let live = true;
+    void api()
+      .invoke("quick:state", {})
+      .then((r) => {
+        if (live) setQuickRegistrationFailed((r as { shortcutFailed?: boolean }).shortcutFailed === true);
+      })
+      .catch(() => {
+        if (live) setQuickRegistrationFailed(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [props.quickChatEnabled, props.shortcuts]);
+
   const refusalText = (raw: string): string => {
     // The conflict refusal carries its owner id after the pipe.
     const [key, owner] = raw.split("|");
@@ -146,7 +162,12 @@ export function ShortcutsSection(props: {
                 <div key={id} className="shortcut-row">
                   <div className="shortcut-text">
                     <span className="shortcut-title">{t(SHORTCUT_TITLES[id])}</span>
-                    <span className="shortcut-detail">{t(SHORTCUT_DETAILS[id])}</span>
+                    <span className="shortcut-detail">
+                      {t(SHORTCUT_DETAILS[id])}
+                      {id === "quickChat" && props.quickChatEnabled && quickRegistrationFailed
+                        ? ` ${t("Another app or Windows is using this shortcut. Choose another.")}`
+                        : ""}
+                    </span>
                   </div>
                   {isRecording ? (
                     <div className="shortcut-recorder">
