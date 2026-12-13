@@ -408,12 +408,12 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
   const OUTDATED_CATALOG: CodexModelCatalog = {
     state: "ready",
     models: [
-      { id: "fixture-v1", name: "Fixture 1.0", efforts: [], isDefault: false },
-      { id: "fixture-v2", name: "Fixture 2.0", efforts: [], isDefault: false },
-      { id: "fixture-v3", name: "Fixture 3.0", efforts: [], isDefault: false },
-      { id: "fixture-v4", name: "Fixture 4.0", efforts: [], isDefault: false },
-      { id: "fixture-v5", name: "Fixture 5.0", efforts: [], isDefault: false },
-      { id: "fixture-model", name: "Fixture Model", efforts: ["medium"], isDefault: true },
+      { id: "offline-v1", name: "Offline 1.0", efforts: [], isDefault: false },
+      { id: "offline-v2", name: "Offline 2.0", efforts: [], isDefault: false },
+      { id: "offline-v3", name: "Offline 3.0", efforts: [], isDefault: false },
+      { id: "offline-v4", name: "Offline 4.0", efforts: [], isDefault: false },
+      { id: "offline-v5", name: "Offline 5.0", efforts: [], isDefault: false },
+      { id: "offline-model", name: "Offline Model", efforts: ["medium"], isDefault: true },
     ],
   };
 
@@ -467,7 +467,7 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     renderLang(
       "en",
       createElement(ModelPicker, {
-        thread: makeThread({ codexModel: "fixture-v1" }),
+        thread: makeThread({ codexModel: "offline-v1" }),
         initialCatalog: OUTDATED_CATALOG,
         initialOpen: true,
         trimCache,
@@ -480,7 +480,7 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     renderLang(
       "en",
       createElement(ModelPicker, {
-        thread: makeThread({ codexModel: "fixture-v1" }),
+        thread: makeThread({ codexModel: "offline-v1" }),
         initialCatalog: {
           state: "ready",
           models: [
@@ -499,7 +499,7 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
   it("searches all models in ungrouped mode, clears back to trimmed list, and keeps chosen outdated model visible", () => {
     setMockSettings({ modelList: [], modelSections: [], hideOutdatedModels: true });
 
-    // Open with empty search -> trimmed list omits Fixture 1.0 / 2.0, keeps 3.0..5.0 + Fixture Model.
+    // Open with empty search -> trimmed list omits Offline 1.0 / 2.0, keeps 3.0..5.0 + Offline Model.
     const trimmedHtml = renderLang(
       "en",
       createElement(ModelPicker, {
@@ -513,10 +513,10 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     expect(trimmedHtml).not.toContain("model-groups-btn");
     expect(trimmedHtml).not.toContain("model-pop-clear");
     const trimmedList = trimmedHtml.split('class="model-pop-list"')[1]!;
-    expect(trimmedList).toContain("Fixture 3.0");
-    expect(trimmedList).toContain("Fixture Model");
-    expect(trimmedList).not.toContain("Fixture 1.0");
-    expect(trimmedList).not.toContain("Fixture 2.0");
+    expect(trimmedList).toContain("Offline 3.0");
+    expect(trimmedList).toContain("Offline Model");
+    expect(trimmedList).not.toContain("Offline 1.0");
+    expect(trimmedList).not.toContain("Offline 2.0");
 
     // Typing a query finds hidden outdated models and renders Clear search.
     const searchHtml = renderLang(
@@ -531,8 +531,8 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     expect(searchHtml).toContain("model-pop-clear");
     expect(searchHtml).toContain('aria-label="Clear search"');
     const searchList = searchHtml.split('class="model-pop-list"')[1]!;
-    expect(searchList).toContain("Fixture 1.0");
-    expect(searchList).not.toContain("Fixture 3.0");
+    expect(searchList).toContain("Offline 1.0");
+    expect(searchList).not.toContain("Offline 3.0");
 
     // Non-matching search shows the localized empty state.
     const emptySearchHtml = renderLang(
@@ -551,7 +551,7 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     const chosenHtml = renderLang(
       "en",
       createElement(ModelPicker, {
-        thread: makeThread({ codexModel: "fixture-v1" }),
+        thread: makeThread({ codexModel: "offline-v1" }),
         initialCatalog: OUTDATED_CATALOG,
         initialOpen: true,
         initialQuery: "",
@@ -559,21 +559,21 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     );
     const chosenSelect = chosenHtml.split("</select>")[0]!;
     const chosenList = chosenHtml.split('class="model-pop-list"')[1]!;
-    expect(chosenSelect).toContain("Fixture 1.0");
-    expect(chosenList).toContain("Fixture 1.0");
-    expect(chosenList).not.toContain("Fixture 2.0");
+    expect(chosenSelect).toContain("Offline 1.0");
+    expect(chosenList).toContain("Offline 1.0");
+    expect(chosenList).not.toContain("Offline 2.0");
   });
 
   it("searches unpinned and outdated models under Other models when user groups exist, and keeps unpinned chosen model visible", () => {
     setMockSettings({
-      modelList: [{ provider: "codex", modelID: "fixture-model" }],
+      modelList: [{ provider: "codex", modelID: "offline-model" }],
       modelSections: [{ id: "sec-1", name: "Primary", position: 0 }],
       hideOutdatedModels: true,
     });
     const groupedSearch = renderLang(
       "en",
       createElement(ModelPicker, {
-        thread: makeThread({ codexModel: "fixture-v1" }),
+        thread: makeThread({ codexModel: "offline-v1" }),
         initialCatalog: OUTDATED_CATALOG,
         initialOpen: true,
         initialQuery: "2.0",
@@ -581,12 +581,12 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     );
     const groupedSearchList = groupedSearch.split('class="model-pop-list"')[1]!;
     expect(groupedSearchList).toContain("Other models");
-    expect(groupedSearchList).toContain("Fixture 2.0");
+    expect(groupedSearchList).toContain("Offline 2.0");
 
     const groupedSearchZh = renderLang(
       "zh-Hans",
       createElement(ModelPicker, {
-        thread: makeThread({ codexModel: "fixture-v1" }),
+        thread: makeThread({ codexModel: "offline-v1" }),
         initialCatalog: OUTDATED_CATALOG,
         initialOpen: true,
         initialQuery: "2.0",
@@ -598,14 +598,14 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     const groupedClosedOrAll = renderLang(
       "en",
       createElement(ModelPicker, {
-        thread: makeThread({ codexModel: "fixture-v1" }),
+        thread: makeThread({ codexModel: "offline-v1" }),
         initialCatalog: OUTDATED_CATALOG,
         initialOpen: true,
         initialQuery: "",
       }),
     );
-    expect(groupedClosedOrAll.split("</select>")[0]!).toContain("Fixture 1.0");
-    expect(groupedClosedOrAll.split('class="model-pop-list"')[1]!).toContain("Fixture 1.0");
+    expect(groupedClosedOrAll.split("</select>")[0]!).toContain("Offline 1.0");
+    expect(groupedClosedOrAll.split('class="model-pop-list"')[1]!).toContain("Offline 1.0");
   });
 });
 

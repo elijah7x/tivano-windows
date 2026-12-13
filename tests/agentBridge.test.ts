@@ -609,14 +609,14 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
       expect(listed.version).toBe(1);
       expect(listed.models.length).toBe(8);
       expect(listed.models[0]).toEqual({
-        id: "codex/fixture-model",
+        id: "codex/offline-model",
         label: "Offline Model",
         providerName: "Codex (offline runtime)",
         isDefault: true,
       });
       expect(listed.models.filter((m) => m.isDefault)).toHaveLength(1);
-      expect(listed.models.some((m) => m.id === "codex/fixture-max")).toBe(true);
-      expect(listed.models.some((m) => m.id === "codex/fixture-hidden")).toBe(false);
+      expect(listed.models.some((m) => m.id === "codex/offline-max")).toBe(true);
+      expect(listed.models.some((m) => m.id === "codex/offline-hidden")).toBe(false);
       // Real Engine.codexModels() uses the pre-chat lightweight catalog probe.
       expect((await engine.codexModels()).state).toBe("ready");
     } finally {

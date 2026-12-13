@@ -422,6 +422,9 @@ describe("i18n", () => {
     ).toContain("TIVANO_PROVIDER=mock");
     expect(translateError(t, "editor is not available: terminal")).toBe("编辑器不可用：terminal");
     expect(translateError(t, "could not open Terminal: missing")).toBe("无法打开 终端：missing");
+    expect(translateNotice(t, "the offline runtime requests permissions")).toBe("离线运行环境请求权限");
+    expect(translateNotice(t, "the offline runtime wants to write files")).toBe("离线运行环境想要写入文件");
+    expect(translateNotice(t, "the offline runtime wants to run a command")).toBe("离线运行环境想要运行命令");
     expect(
       translateError(
         t,

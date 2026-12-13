@@ -554,6 +554,9 @@ const zhHans: Record<string, string> = {
   "Codex runtime — real launch not yet verified":
     "Codex 运行环境 —— 真实启动尚未验证",
   "offline runtime": "离线运行环境",
+  "the offline runtime requests permissions": "离线运行环境请求权限",
+  "the offline runtime wants to write files": "离线运行环境想要写入文件",
+  "the offline runtime wants to run a command": "离线运行环境想要运行命令",
   "configured — unverified": "已配置 —— 未验证",
   "unsupported": "不支持",
   "unconfigured": "未配置",

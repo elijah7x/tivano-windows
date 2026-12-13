@@ -228,13 +228,13 @@ describe("Codex model/effort overrides (F17)", () => {
       threadId: "local-1",
       turnId: "t-1",
       workspace: grant(),
-      model: "fixture-max",
+      model: "offline-max",
       effort: "xhigh",
     };
     p.start(ctx, cb);
     await waitFor(() => c.done || c.errors.length > 0);
     expect(c.errors).toEqual([]);
-    expect(c.message).toContain("[m=fixture-max e=xhigh]");
+    expect(c.message).toContain("[m=offline-max e=xhigh]");
     await p.dispose();
   });
 
@@ -247,7 +247,7 @@ describe("Codex model/effort overrides (F17)", () => {
         threadId: "local-1",
         turnId: "t-1",
         workspace: grant(),
-        model: "fixture-model",
+        model: "offline-model",
         effort: "high",
         serviceTier: "fast",
       },
@@ -255,7 +255,7 @@ describe("Codex model/effort overrides (F17)", () => {
     );
     await waitFor(() => c.done || c.errors.length > 0);
     expect(c.errors).toEqual([]);
-    expect(c.message).toContain("[m=fixture-model e=high t=fast]");
+    expect(c.message).toContain("[m=offline-model e=high t=fast]");
     await p.dispose();
   });
 
@@ -268,12 +268,12 @@ describe("Codex model/effort overrides (F17)", () => {
         threadId: "local-1",
         turnId: "t-1",
         workspace: grant(),
-        model: "fixture-max",
+        model: "offline-max",
       },
       cb,
     );
     await waitFor(() => c.done || c.errors.length > 0);
-    expect(c.message).toContain("[m=fixture-max e=default]");
+    expect(c.message).toContain("[m=offline-max e=default]");
     expect(c.message).not.toContain("t=fast");
     await p.dispose();
   });
@@ -287,7 +287,7 @@ describe("Codex model/effort overrides (F17)", () => {
         threadId: "local-1",
         turnId: "t-1",
         workspace: grant(),
-        model: "fixture-max",
+        model: "offline-max",
       },
       cb,
     );
@@ -295,7 +295,7 @@ describe("Codex model/effort overrides (F17)", () => {
     expect(c.errors).toEqual([]);
     // The fixture reports the bound model via the thread object.
     expect(c.reports.length).toBeGreaterThan(0);
-    expect(c.reports[0]!.model).toBe("fixture-max");
+    expect(c.reports[0]!.model).toBe("offline-max");
     await p.dispose();
   });
 
@@ -308,7 +308,7 @@ describe("Codex model/effort overrides (F17)", () => {
     );
     await waitFor(() => c.done || c.errors.length > 0);
     expect(c.message).not.toContain("[m=");
-    expect(c.reports[0]?.model).toBe("fixture-model");
+    expect(c.reports[0]?.model).toBe("offline-model");
     await p.dispose();
   });
 
@@ -317,15 +317,15 @@ describe("Codex model/effort overrides (F17)", () => {
     const models = await p.modelCatalog();
     expect(models).not.toBeNull();
     const ids = models!.map((m) => m.id);
-    expect(ids).toContain("fixture-model");
-    expect(ids).toContain("fixture-max");
-    expect(ids).not.toContain("fixture-hidden");
-    const fm = models!.find((m) => m.id === "fixture-model")!;
+    expect(ids).toContain("offline-model");
+    expect(ids).toContain("offline-max");
+    expect(ids).not.toContain("offline-hidden");
+    const fm = models!.find((m) => m.id === "offline-model")!;
     expect(fm.isDefault).toBe(true);
     expect(fm.efforts).toEqual(["low", "medium", "high"]);
     expect(fm.defaultEffort).toBe("medium");
     expect(fm.fastTier).toBe("fast");
-    const fx = models!.find((m) => m.id === "fixture-max")!;
+    const fx = models!.find((m) => m.id === "offline-max")!;
     expect(fx.fastTier).toBeUndefined();
     await p.dispose();
   });
@@ -343,9 +343,9 @@ describe("engine model selection (F17)", () => {
     const root = tmp("tivano-engmodel-");
     const { engine, store } = makeEngine(root);
     const thread = engine.createThread(null, "chat");
-    engine.setThreadModel(thread.id, "fixture-model", "high", "fast");
+    engine.setThreadModel(thread.id, "offline-model", "high", "fast");
     let t = engine.snapshot().threads.find((x) => x.id === thread.id)!;
-    expect(t.codexModel).toBe("fixture-model");
+    expect(t.codexModel).toBe("offline-model");
     expect(t.codexEffort).toBe("high");
     expect(t.codexServiceTier).toBe("fast");
     store.close();
@@ -353,13 +353,13 @@ describe("engine model selection (F17)", () => {
     // Survives a reopen.
     const r2 = makeEngine(root);
     t = r2.engine.snapshot().threads.find((x) => x.id === thread.id)!;
-    expect(t.codexModel).toBe("fixture-model");
+    expect(t.codexModel).toBe("offline-model");
     expect(t.codexEffort).toBe("high");
     expect(t.codexServiceTier).toBe("fast");
     // Clearing only the tier leaves model/effort untouched.
-    r2.engine.setThreadModel(thread.id, "fixture-model", "high", null);
+    r2.engine.setThreadModel(thread.id, "offline-model", "high", null);
     t = r2.engine.snapshot().threads.find((x) => x.id === thread.id)!;
-    expect(t.codexModel).toBe("fixture-model");
+    expect(t.codexModel).toBe("offline-model");
     expect(t.codexServiceTier).toBeUndefined();
     r2.engine.setThreadModel(thread.id, null, null, null);
     t = r2.engine.snapshot().threads.find((x) => x.id === thread.id)!;
@@ -424,7 +424,7 @@ describe("engine model selection (F17)", () => {
     const [first, second] = await Promise.all([engine.codexModels(), engine.codexModels()]);
     expect(first.state).toBe("ready");
     expect(second.state).toBe("ready");
-    if (first.state === "ready") expect(first.models.map((m) => m.id)).toContain("fixture-model");
+    if (first.state === "ready") expect(first.models.map((m) => m.id)).toContain("offline-model");
     expect(spawnedArgs).toHaveLength(1);
     expect(spawnedArgs[0]).toEqual([FIXTURE, ...CODEX_ONE_SHOT_CONFIG_ARGS]);
 
@@ -626,13 +626,13 @@ describe("engine model selection (F17)", () => {
     const engine = new Engine(store, codex, root, "0.0.0-test", paths);
     const before = await engine.codexModels();
     expect(before.state).toBe("ready");
-    if (before.state === "ready") expect(before.models.map((m) => m.id)).toContain("fixture-max");
+    if (before.state === "ready") expect(before.models.map((m) => m.id)).toContain("offline-max");
 
     const ws = tmp("tivano-codex-ws-");
     const proj = engine.createProject("p1");
     engine.registerWorkspace(proj.id, ws);
     const thread = engine.createThread(proj.id, "chat");
-    engine.setThreadModel(thread.id, "fixture-max", "high");
+    engine.setThreadModel(thread.id, "offline-max", "high");
     engine.sendTurn(thread.id, "hello");
     await waitFor(() => {
       const t = engine.snapshot().threads.find((x) => x.id === thread.id)!;
@@ -643,12 +643,12 @@ describe("engine model selection (F17)", () => {
     if (t.turn?.status !== "done" && t.turn !== null)
       throw new Error(`turn ended as ${t.turn?.status}: ${t.turn?.error}`);
     const msg = t.messages.find((m) => m.role === "assistant")!;
-    expect(msg.content).toContain("[m=fixture-max e=high]");
-    expect(t.codexModelReported).toBe("fixture-max");
+    expect(msg.content).toContain("[m=offline-max e=high]");
+    expect(t.codexModelReported).toBe("offline-max");
 
     const cat = await engine.codexModels();
     expect(cat.state).toBe("ready");
-    if (cat.state === "ready") expect(cat.models.map((m) => m.id)).toContain("fixture-max");
+    if (cat.state === "ready") expect(cat.models.map((m) => m.id)).toContain("offline-max");
     engine.shutdown();
     await codex.dispose();
     store.close();
@@ -721,7 +721,7 @@ describe("interaction mode (F06 build/plan)", () => {
   };
 
   it("plan → collaborationMode.mode=plan reaches the fixture", async () => {
-    const c = await drive("plan", "fixture-max");
+    const c = await drive("plan", "offline-max");
     expect(c.errors).toEqual([]);
     expect(c.message).toContain("[cm=plan]");
   });

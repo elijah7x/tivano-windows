@@ -66,7 +66,7 @@ try {
       if (t && typeof t.id === "string" && typeof t.cwd === "string")
         threads.set(t.id, {
           cwd: t.cwd,
-          model: typeof t.model === "string" ? t.model : "fixture-model",
+          model: typeof t.model === "string" ? t.model : "offline-model",
           effort: typeof t.effort === "string" ? t.effort : null,
           config: t.config && typeof t.config === "object" ? t.config : null,
           developerInstructions:
@@ -129,8 +129,8 @@ function fakeThread(id, cwd, model, effort) {
     sectionEnteredAt: null,
     projectId: null,
     historyMode: "full",
-    modelProvider: "fixture",
-    model: model ?? "fixture-model",
+    modelProvider: "offline",
+    model: model ?? "offline-model",
     reasoningEffort: effort ?? null,
     createdAt: Math.floor(Date.now() / 1000),
     updatedAt: Math.floor(Date.now() / 1000),
@@ -824,7 +824,7 @@ rl.on("line", (line) => {
       const cwd = params?.cwd ?? process.cwd();
       const row = {
         cwd,
-        model: typeof params?.model === "string" ? params.model : "fixture-model",
+        model: typeof params?.model === "string" ? params.model : "offline-model",
         effort: null,
         config: params?.config && typeof params.config === "object" ? params.config : null,
         developerInstructions:
@@ -963,7 +963,7 @@ rl.on("line", (line) => {
       respond(id, {
         data: [
           {
-            id: "fixture-model",
+            id: "offline-model",
             displayName: "Offline Model",
             description: "the offline default",
             hidden: false,
@@ -977,7 +977,7 @@ rl.on("line", (line) => {
             serviceTiers: [{ id: "fast", name: "Fast tier" }],
           },
           {
-            id: "fixture-max",
+            id: "offline-max",
             displayName: "Offline Max",
             description: "the offline heavyweight",
             hidden: false,
@@ -991,7 +991,7 @@ rl.on("line", (line) => {
             serviceTiers: [],
           },
           {
-            id: "fixture-hidden",
+            id: "offline-hidden",
             displayName: "Hidden Row",
             hidden: true,
             supportedReasoningEfforts: [],
@@ -1000,12 +1000,12 @@ rl.on("line", (line) => {
           // P1-25: five versions of one "fixture" vendor line — the
           // hide-outdated trim keeps the three newest; "… High" folds
           // behind its base row while the base is listed.
-          { id: "fixture-v1", displayName: "Offline 1.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v2", displayName: "Offline 2.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v3", displayName: "Offline 3.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v4", displayName: "Offline 4.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v5", displayName: "Offline 5.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v5-high", displayName: "Offline 5.0 High", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "offline-v1", displayName: "Offline 1.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "offline-v2", displayName: "Offline 2.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "offline-v3", displayName: "Offline 3.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "offline-v4", displayName: "Offline 4.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "offline-v5", displayName: "Offline 5.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "offline-v5-high", displayName: "Offline 5.0 High", hidden: false, supportedReasoningEfforts: [], isDefault: false },
           ...(process.env.TIVANO_CODEX_FIXTURE_FAST_MODEL === "1"
             ? [
                 {
