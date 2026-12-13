@@ -2022,6 +2022,7 @@ export function ChatView(props: {
           }
         }}
       >
+        <div className="timeline-column">
         {windowedHidden > 0 && (
           <button type="button" className="history-pill" onClick={pageEarlier}>
             {t("Show %lld earlier messages", String(windowedHidden))}
@@ -2542,6 +2543,7 @@ export function ChatView(props: {
             );
           })()}
         <div ref={endRef} />
+        </div>
       </div>
       {/* v3.2.2 TimelineMinimap — one tick per turn (or standalone user
           row) on the timeline's leading edge, shown when at least two exist. */}
