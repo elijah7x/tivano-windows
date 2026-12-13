@@ -28,7 +28,7 @@ describe("P2-46 spacing rhythm", () => {
   });
   it("balances nested lists and gives turns more room", () => {
     expect(css).toContain(".msg li ul,");
-    expect(css).toMatch(/\.timeline \{[^}]*gap: 24px;/s);
+    expect(css).toMatch(/\.timeline-column \{[^}]*gap: 24px;/s);
   });
   it("keeps task rows flush by cancelling exactly the list indent", () => {
     const indent = "calc(var(--fs-content-size) * 1.67)";
