@@ -645,7 +645,7 @@ const zhHans: Record<string, string> = {
   "Empty. Right-click a model and choose Move to Group.":
     "空分组。右键一个模型并选择「移到分组」。",
   "Set this model's default reasoning effort and fast mode. New chats may inherit the current chat or a combo instead. Right-click to move the model to another group.":
-    "设定该模型的默认推理强度与快速模式。新对话也可能继承当前对话或 子代理 预设。右键可将模型移到其他分组。",
+    "设定该模型的默认推理强度与快速模式。新对话也可能继承当前对话或模型搭配。右键可将模型移到其他分组。",
   "Move to Group": "移到分组",
   "No Group": "不分组",
   "Move Up": "上移",
@@ -1299,15 +1299,15 @@ const zhHans: Record<string, string> = {
   "Every step": "每一步",
   "The sub-agent's progress bar, or each of its steps as it goes.": "显示子代理的进度条，或其执行的每一步。",
   "Lower the default reasoning effort for sub-agents": "降低子代理的默认推理强度",
-  "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.": "模型搭配中指定的推理强度不受影响。未指定推理强度、且子代理与主代理使用同一服务商时，子代理保持常规推理强度（通常为“中”）；若主代理使用更低的推理强度，子代理则沿用。",
+  "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it. This build saves the choice but does not use it yet.": "模型搭配中指定的推理强度不受影响。未指定推理强度、且子代理与主代理使用同一服务商时，子代理保持常规推理强度（通常为“中”）；若主代理使用更低的推理强度，子代理则沿用。此版本会保存该选择，但尚未应用它。",
   "Messages": "消息",
   "Send queued follow-ups to sub-agents": "用子代理处理排队的追加消息",
-  "Each one goes to a sub-agent as soon as there is room, instead of waiting for the lead.":
-    "每条都会在有名额时立即交给子代理，不必等待主代理。",
+  "Each one goes to a sub-agent as soon as there is room, instead of waiting for the lead. This build saves the choice but does not use it yet.":
+    "每条都会在有名额时立即交给子代理，不必等待主代理。此版本会保存该选择，但尚未应用它。",
   "Sub-agents are already preferred for messages.": "已优先让子代理处理消息。",
   "Prefer sub-agents for messages": "优先让子代理处理消息",
-  "Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead.":
-    "有可用名额时使用子代理；命令及无法委派的消息仍由主代理处理。",
+  "Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead. This build saves the choice but does not use it yet.":
+    "有可用名额时使用子代理；命令及无法委派的消息仍由主代理处理。此版本会保存该选择，但尚未应用它。",
   "When sub-agents finish": "子代理完成后",
   "Automatically publish and merge team changes": "自动发布并合并团队改动",
   "Commits and pushes the team's changes, opens a pull/merge request, and attempts to merge it. Requires a configured remote and access.":
@@ -1316,7 +1316,7 @@ const zhHans: Record<string, string> = {
   "After completion": "完成后",
   "Keep visible": "保持可见",
   "Auto-archive": "自动归档",
-  "Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.": "自动归档成功完成的子代理会话，需要继续时可恢复。仅影响 Codex 本地历史，不清理已有记录，也不删除会话。",
+  "Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions. This build saves the choice but does not archive or restore sessions yet.": "自动归档成功完成的子代理会话，需要继续时可恢复。仅影响 Codex 本地历史，不清理已有记录，也不删除会话。此版本会保存该选择，但尚不会归档或恢复会话。",
   "Any model": "任意模型",
   "Default": "默认",
   "Same as the chat": "与对话相同",

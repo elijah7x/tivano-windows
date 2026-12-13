@@ -18,6 +18,7 @@ import {
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { compareThreads } from "../../shared/threadOrder";
 import { useT } from "../locale";
+import { displayThreadTitle } from "../threadTitle";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
 import { ProjectIconPicker } from "./ProjectIconPicker";
 import { RemoveProjectPopover } from "./RemoveProjectPopover";
@@ -264,7 +265,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={worktreeReveal}
-            aria-label={`${worktreeReveal}: ${th.title}`}
+            aria-label={`${worktreeReveal}: ${displayThreadTitle(th.title, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               tryCall("openin:reveal", { threadId: th.id });
@@ -279,7 +280,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={th.isPinned ? t("Unpin thread") : t("Pin thread")}
-            aria-label={`${th.isPinned ? t("Unpin thread") : t("Pin thread")}: ${th.title}`}
+            aria-label={`${th.isPinned ? t("Unpin thread") : t("Pin thread")}: ${displayThreadTitle(th.title, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               tryCall("threads:set-pinned", { threadId: th.id, pinned: !th.isPinned });
@@ -294,7 +295,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={t("Rename thread")}
-            aria-label={`${t("Rename thread")}: ${th.title}`}
+            aria-label={`${t("Rename thread")}: ${displayThreadTitle(th.title, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               setRenameText(th.title);
@@ -310,7 +311,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={t("Thread actions")}
-            aria-label={`${t("Thread actions")}: ${th.title}`}
+            aria-label={`${t("Thread actions")}: ${displayThreadTitle(th.title, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               const btn = e.currentTarget;
@@ -334,7 +335,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={t("Delete thread")}
-            aria-label={`${t("Delete thread")}: ${th.title}`}
+            aria-label={`${t("Delete thread")}: ${displayThreadTitle(th.title, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               requestDelete(th.id);
@@ -368,7 +369,8 @@ export function Sidebar(props: {
       else if (!th.projectId) ungrouped.push(th);
     }
     archived.sort((a, b) => b.updatedAt - a.updatedAt);
-    const matchThread = (th: ChatThread) => !q || th.title.toLowerCase().includes(q);
+    const matchThread = (th: ChatThread) =>
+      !q || displayThreadTitle(th.title, t).toLowerCase().includes(q);
     // F01/F02 frozen order: pinned first, then manual sortOrder, threads
     // never reordered stay on top, newest createdAt last.
     const frozenOrder = (xs: ChatThread[]) => xs.slice().sort(compareThreads);
@@ -464,7 +466,7 @@ export function Sidebar(props: {
       ),
       archived,
     };
-  }, [snapshot.projects, snapshot.threads, q]);
+  }, [snapshot.projects, snapshot.threads, q, t]);
 
   const pendingProjectId = pendingProjectDelete?.projectId ?? null;
   const pendingProject = useMemo(
@@ -682,7 +684,7 @@ export function Sidebar(props: {
       tabIndex={0}
       onClick={() => select(th.id)}
       onKeyDown={(e) => e.key === "Enter" && select(th.id)}
-      title={th.title}
+      title={displayThreadTitle(th.title, t)}
       draggable={q === ""}
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", th.id);
@@ -748,7 +750,7 @@ export function Sidebar(props: {
           onClick={(e) => e.stopPropagation()}
         />
       ) : (
-        <span className="title">{th.title}</span>
+        <span className="title">{displayThreadTitle(th.title, t)}</span>
       )}
       {armedDeleteId === th.id ? (
         <button
@@ -1163,9 +1165,9 @@ export function Sidebar(props: {
           </button>
           {showArchived &&
             groups.archived.map((th) => (
-              <div key={th.id} className="row archived" title={th.title}>
+              <div key={th.id} className="row archived" title={displayThreadTitle(th.title, t)}>
                 {statusMark(th, t)}
-                <span className="title">{th.title}</span>
+                <span className="title">{displayThreadTitle(th.title, t)}</span>
                 {armedDeleteId === th.id ? (
                   <button
                     className="icon-btn danger-arm"
@@ -1183,7 +1185,7 @@ export function Sidebar(props: {
                     <button
                       className="icon-btn"
                       title={t("Restore thread")}
-                      aria-label={`${t("Restore thread")}: ${th.title}`}
+                      aria-label={`${t("Restore thread")}: ${displayThreadTitle(th.title, t)}`}
                       onClick={() => tryCall("threads:unarchive", { id: th.id })}
                     >
                       ↺
@@ -1191,7 +1193,7 @@ export function Sidebar(props: {
                     <button
                       className="icon-btn"
                       title={t("Delete thread")}
-                      aria-label={`${t("Delete thread")}: ${th.title}`}
+                      aria-label={`${t("Delete thread")}: ${displayThreadTitle(th.title, t)}`}
                       onClick={() => requestDelete(th.id)}
                     >
                       ×

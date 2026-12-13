@@ -716,9 +716,9 @@ export function PairEditor(props: {
           </option>
         )}
         {profileProviders.map((provider) => (
-          <optgroup key={provider.id} label={provider.label}>
+          <optgroup key={provider.id} label={t(provider.label)}>
             <option value={encoded(provider.id)}>
-              {t("%@'s default", provider.label)}
+              {t("%@'s default", t(provider.label))}
             </option>
             {provider.models.map((m) => (
               <option key={m.id} value={encoded(provider.id, m.id)}>
@@ -989,11 +989,11 @@ function CookbookPopover(props: {
     isReady: (p) => props.providers.some((x) => x.id === p && x.ready),
     models: (p) => props.providers.find((x) => x.id === p)?.models ?? [],
     defaultModel: (p) => props.providers.find((x) => x.id === p)?.defaultModel,
-    displayName: (p) => providerLabel(props.providers, p),
+    displayName: (p) => t(providerLabel(props.providers, p)),
   };
   const label = (id: string) => {
     const hit = props.providers.find((p) => p.id === id);
-    return hit ? hit.label : hydraProviderName(id);
+    return hit ? t(hit.label) : t(hydraProviderName(id));
   };
   const ready = HYDRA_RECIPES.map((recipe) => ({
     recipe,
@@ -1437,7 +1437,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         </p>
         <ToggleRow
           title="Lower the default reasoning effort for sub-agents"
-          detail="Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it."
+          detail="Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it. This build saves the choice but does not use it yet."
           on={on(settings.hydraTempersHeadEffort, true)}
           onFlip={(v) => toggle("hydraTempersHeadEffort", v)}
         />
@@ -1447,7 +1447,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
       <div className="hydra-sub">
         <ToggleRow
           title="Send queued follow-ups to sub-agents"
-          detail="Each one goes to a sub-agent as soon as there is room, instead of waiting for the lead."
+          detail="Each one goes to a sub-agent as soon as there is room, instead of waiting for the lead. This build saves the choice but does not use it yet."
           on={on(settings.hydraQueueHeads, true)}
           onFlip={(v) => toggle("hydraQueueHeads", v)}
           blockedBy={
@@ -1458,7 +1458,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         />
         <ToggleRow
           title="Prefer sub-agents for messages"
-          detail="Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead."
+          detail="Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead. This build saves the choice but does not use it yet."
           on={on(settings.hydraAlwaysHeads, false)}
           onFlip={(v) => toggle("hydraAlwaysHeads", v)}
         />
@@ -1505,7 +1505,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           </span>
         </div>
         <p className="codex-note">
-          {t("Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.")}
+          {t("Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions. This build saves the choice but does not archive or restore sessions yet.")}
         </p>
       </div>
     </div>

@@ -13,6 +13,7 @@ import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
 import { useT } from "../locale";
 import { translateError, translateNotice } from "../i18n";
 import { checkpointReasonText } from "../checkpointReason";
+import { displayThreadTitle } from "../threadTitle";
 import {
   invalidateMarkdownCache,
   prewarmMarkdown,
@@ -1642,7 +1643,7 @@ export function ChatView(props: {
             ☰
           </button>
         )}
-        <h1>{thread.title}</h1>
+        <h1>{displayThreadTitle(thread.title, t)}</h1>
         <span className="badge mock chat-status-badge" title={badgeTitle}>
           {badgeText}
         </span>
@@ -1840,7 +1841,7 @@ export function ChatView(props: {
       {thread && !thread.hydraHead && popsOn && !hydraPanelHidden && (
         <AutoPopPanels
           heads={heads}
-          parentTitle={thread.title}
+          parentTitle={displayThreadTitle(thread.title, t)}
           readOnly={!!props.readOnly}
           settings={props.settings}
           popHeld={popHeld}
@@ -2424,7 +2425,7 @@ export function ChatView(props: {
                 }}
               >
                 {hiddenWorking.length === 1
-                  ? t("%@ is working", first.hydraHead?.name ?? first.title)
+                  ? t("%@ is working", first.hydraHead?.name ?? displayThreadTitle(first.title, t))
                   : t("%d sub-agents working", String(hiddenWorking.length))}
               </button>
             );

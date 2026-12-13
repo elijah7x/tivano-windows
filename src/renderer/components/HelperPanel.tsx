@@ -20,6 +20,7 @@ import { tryCall } from "../client";
 import { watchSelectionResidue } from "../selectionRepaint";
 import { watchStreamingSelection, watchTextCursorHygiene } from "../textSelection";
 import { translateNotice } from "../i18n";
+import { displayThreadTitle } from "../threadTitle";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
@@ -361,11 +362,11 @@ export function HelperPanel(props: {
         title={t("Drag to move")}
       >
         <div className="helper-head-text">
-          <span className="helper-title">{thread.title}</span>
+          <span className="helper-title">{displayThreadTitle(thread.title, t)}</span>
           <span className="helper-sub">
             {thread.hydraHead
-              ? `${t("Sub-agent")} · ${parentTitle}`
-              : `${t("Helper for")} ${parentTitle}`}
+              ? `${t("Sub-agent")} · ${displayThreadTitle(parentTitle, t)}`
+              : `${t("Helper for")} ${displayThreadTitle(parentTitle, t)}`}
           </span>
         </div>
         {busy && (

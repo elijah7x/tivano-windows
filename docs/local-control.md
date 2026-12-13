@@ -32,7 +32,7 @@ below as *bounded*.
 tivano info | providers | projects | threads
 tivano thread <uuid> | history <uuid>
 tivano create [--provider ID] [--model ID] [--workspace local]
-              [--project UUID] [--hydra on|off]
+              [--project UUID] [--subagents on|off]
 tivano send <uuid> --text TEXT | --stdin
 tivano interrupt <uuid> --turn <uuid>
 tivano operation <ticket>
@@ -40,28 +40,30 @@ tivano settings [get [KEY]] [set KEY=VALUE]...
 ```
 
 - `threads` defaults to `archive=active` and `role=normal`. `normal`
-  excludes Hydra heads (`!isHydraHead`); `role=head` lists heads,
-  `all` lists everything, `helper` is `unsupported` (helpers do not
-  exist in this build).
-- `thread` reports `hydra` — the app-wide Hydra switch AND the chat's
-  own flag — and `role` (`normal` or `head`).
+  excludes sub-agent threads (wire flag `!isHydraHead`); `role=head`
+  lists sub-agent threads, `all` lists everything, `helper` is
+  `unsupported` (helpers do not exist in this build).
+- `thread` reports the compatibility field `hydra` — the app-wide
+  sub-agent switch AND the chat's own flag — and `role` (`normal` or
+  `head`).
 - `create` never inherits the selected UI thread's model, permissions,
-  Hydra pair or the saved new-chat defaults. **New threads start Hydra
-  off** unless `--hydra on` is passed (`--hydra off` disables it
-  explicitly); the UI's per-chat default is not touched. `--hydra on`
-  requires the app-wide Hydra switch — otherwise the create fails
-  `unsupported` / `hydra_disabled` — and a saved Hydra pair for this
-  provider, otherwise `unsupported` / `hydra_pair_missing`. With
-  `--model` omitted, the pair's saved lead model and effort apply.
+  combo or the saved new-chat defaults. **New threads start with
+  sub-agents off** unless `--subagents on` is passed (`--subagents off`
+  disables them explicitly); the UI's per-chat default is not touched.
+  `--hydra` remains a hidden compatibility alias for the same flag.
+  `--subagents on` requires the app-wide sub-agent switch — otherwise
+  the create fails `unsupported` / `hydra_disabled` — and a saved combo
+  for this provider, otherwise `unsupported` / `hydra_pair_missing`.
+  With `--model` omitted, the combo's saved lead model and effort apply.
   Bounded deviation: upstream `createExternalThread` tolerates a nil
-  pair (Hydra on, heads run on the chat's model); this build refuses
-  the create instead so a Hydra-led remote chat never starts
+  pair (sub-agents on, running on the chat's model); this build refuses
+  the create instead so a sub-agent-led remote chat never starts
   pair-less. Bounded: `workspace=worktree` and foreign providers are
   `unsupported`.
-- A Hydra-LED chat accepts `send` and `interrupt`. `send` replies
-  `busy` while any of its heads is working or its head reports wait to
-  land. Writes aimed **at** a head thread fail `unsupported` /
-  `hydra-head-target`.
+- A sub-agent-led chat accepts `send` and `interrupt`. `send` replies
+  `busy` while any of its sub-agents is working or its sub-agent reports
+  wait to land. Writes aimed **at** a sub-agent thread fail
+  `unsupported` / `hydra-head-target`.
 - `send` rejects slash-command input, archived threads, running or
   waiting turns and unsupported continuations (`transcript` needs a
   native-API provider this build does not have).
@@ -72,7 +74,7 @@ tivano settings [get [KEY]] [set KEY=VALUE]...
   Connections on `127.0.0.1` with OAuth 2.1 (`tivano.read` /
   `tivano.write`). Remote-created chats start in `supervised` unless
   "Run remote chats without approval" (`remoteMCPFullAccess`) is on;
-  `submit` to a Hydra-led chat via Remote MCP refuses `permission` /
+  `submit` to a sub-agent-led chat via Remote MCP refuses `permission` /
   `hydra_requires_remote_full_access` unless `remoteMCPFullAccess` is on
   (local CLI submits remain unaffected), and `settingsGet`/`settingsSet`
   are refused for remote callers.

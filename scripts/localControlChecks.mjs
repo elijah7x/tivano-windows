@@ -298,19 +298,29 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
   });
   verify("LC-35 interrupt accepted on a Hydra-led chat",
     hi.result?.operation?.state === "ended", hi);
-  // The real CLI drives --hydra end to end (frozen main.swift flag).
+  // The real CLI drives the public --subagents spelling end to end, with
+  // --hydra kept only as a hidden compatibility alias.
   const cliCreate = await promisify(execFile)(
     "node", [join(process.cwd(), "cli", "tivano.mjs"), "create",
-      "--workspace", "local", "--hydra", "on"],
+      "--workspace", "local", "--subagents", "on"],
     { env: { ...process.env, TIVANO_CONTROL_SOCKET: sock }, timeout: 15000 })
     .then((r) => JSON.parse(r.stdout))
     .catch((e) => ({ err: String(e) }));
-  verify("LC-36 tivano.mjs create --hydra on",
+  verify("LC-36 tivano.mjs create --subagents on",
     cliCreate?.operation?.state === "ready" && cliCreate?.operation?.threadId,
     cliCreate);
   const { res: hv2 } = await req("thread", { id: cliCreate.operation.threadId });
   verify("LC-37 CLI-created chat reports hydra",
     hv2.result?.thread?.hydra === true, hv2.result?.thread);
+  const cliAliasCreate = await promisify(execFile)(
+    "node", [join(process.cwd(), "cli", "tivano.mjs"), "create",
+      "--workspace", "local", "--hydra", "on"],
+    { env: { ...process.env, TIVANO_CONTROL_SOCKET: sock }, timeout: 15000 })
+    .then((r) => JSON.parse(r.stdout))
+    .catch((e) => ({ err: String(e) }));
+  verify("LC-37b hidden --hydra alias still creates",
+    cliAliasCreate?.operation?.state === "ready" && cliAliasCreate?.operation?.threadId,
+    cliAliasCreate);
   // App-wide switch off -> a clear failure, in both UI languages.
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { hydraEnabled: false }));
