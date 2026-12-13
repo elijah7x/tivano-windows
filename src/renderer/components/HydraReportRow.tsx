@@ -15,6 +15,17 @@ import { renderMarkdown } from "../markdown";
 
 const hex = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
+/** Frozen HydraReportsPopover.stillAtWorkSentence: the report batch's
+ *  machine-readable opening stays out of the popover; only a pending
+ *  "still at work" sentence is user-facing there. */
+function stillAtWorkSentence(intro: string): string | undefined {
+  const at = intro.indexOf("still at work");
+  if (at < 0) return undefined;
+  const stop = intro.lastIndexOf(".", at);
+  const sentence = intro.slice(stop < 0 ? 0 : stop + 1).trim();
+  return sentence === "" ? undefined : sentence;
+}
+
 function list(names: string[], t: (k: string, ...v: string[]) => string): string {
   if (names.length <= 1) return names[0] ?? "";
   return (
@@ -36,6 +47,65 @@ function reportSummary(
   for (const h of others)
     parts.push(t(h.outcome === "stopped" ? "%@ stopped" : "%@ failed", h.name));
   return parts.join(t(", "));
+}
+
+/** Frozen TimelineRows.review: the findings turn's protocol header stays
+ *  out of the pill; only the reviewer and the findings are user-facing. */
+export function parseHydraReview(
+  text: string,
+): { reviewer: string; findings: string } | undefined {
+  if (!text.startsWith("[Hydra] Review")) return undefined;
+  const lines = text.split("\n");
+  const header = lines[0] ?? "";
+  const prefix = "[Hydra] Review: an independent review by ";
+  const reviewer = header.startsWith(prefix)
+    ? (header.slice(prefix.length).split(" of this job")[0] || "Sub-agents")
+    : "Sub-agents";
+  const body = lines.slice(1).join("\n").trim();
+  const bodyLines = body.split("\n");
+  const separator = bodyLines.findIndex((line, index) => {
+    if (line.trim() !== "---") return false;
+    return bodyLines
+      .slice(index + 1)
+      .find((l) => l.trim() !== "")
+      ?.trim()
+      .startsWith("For the lead:");
+  });
+  if (separator >= 0)
+    return { reviewer, findings: bodyLines.slice(0, separator).join("\n").trim() };
+  return {
+    reviewer,
+    findings: (body.split("\n\nFor each finding, write one line")[0] ?? body).trim(),
+  };
+}
+
+function splitNote(text: string): { firstLine: string; body: string } {
+  const lines = text.split("\n");
+  return {
+    firstLine: (lines[0] ?? "").trim(),
+    body: lines.slice(1).join("\n").trim(),
+  };
+}
+
+/** A note's public label. The frozen title is its first line without one
+ *  trailing full stop; the internal protocol prefix/name never leaves the
+ *  model-facing payload as application chrome. */
+export function publicNoteTitle(
+  firstLine: string,
+  t: (k: string, ...v: string[]) => string,
+): string {
+  const plural = t("Sub-agents");
+  const pluralLower = plural.charAt(0).toLowerCase() + plural.slice(1);
+  const singular = t("Sub-agent");
+  const singularLower = singular.charAt(0).toLowerCase() + singular.slice(1);
+  const publicLine = firstLine
+    .replace(/^\[Hydra\]\s*/, "")
+    .replace(/\bHydra\b/g, plural)
+    .replace(/\bheads\b/gi, (m) => (m.charAt(0) === "H" ? plural : pluralLower))
+    .replace(/\bhead\b/gi, (m) => (m.charAt(0) === "H" ? singular : singularLower))
+    .trim();
+  const title = publicLine || t("Sub-agents");
+  return title.endsWith(".") ? title.slice(0, -1) : title;
 }
 
 function effortLabel(effort: string, t: (k: string) => string): string {
@@ -110,6 +180,9 @@ export function HydraReportRow(props: {
   const rootRef = useRef<HTMLDivElement>(null);
   const digest = useMemo(() => parseHydraReportDigest(props.content), [props.content]);
   const personas = useMemo(() => props.heads.map((i) => personaAt(i)), [props.heads]);
+  const generic = props.heads.length === 0;
+  const review = useMemo(() => parseHydraReview(props.content), [props.content]);
+  const note = useMemo(() => splitNote(props.content), [props.content]);
   const single = digest.heads.length === 1 ? digest.heads[0]! : null;
 
   const toggleOpen = (): void => {
@@ -144,7 +217,13 @@ export function HydraReportRow(props: {
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  const title = reportSummary(digest.heads, t);
+  const title = generic
+    ? review
+      ? t("Independent review by %@", review.reviewer)
+      : publicNoteTitle(note.firstLine, t)
+    : reportSummary(digest.heads, t);
+  const details = generic ? (review?.findings ?? note.body) : props.content;
+  const hasDetails = details.trim() !== "";
   const collapsible = digest.heads.length > 1;
   const isExpanded = (h: Head) => !collapsible || expanded.has(h.name);
   const toggle = (name: string) =>
@@ -192,10 +271,11 @@ export function HydraReportRow(props: {
         type="button"
         className="hydra-report-pill"
         aria-expanded={open}
+        disabled={!hasDetails}
         onClick={toggleOpen}
       >
         <span className="hr-glyphs" aria-hidden="true">
-          {personas.slice(0, 9).map((p, i) => (
+          {(generic ? [0, 1, 2].map((i) => personaAt(i)) : personas.slice(0, 9)).map((p, i) => (
             <span
               key={i}
               className="hydra-dot"
@@ -204,13 +284,13 @@ export function HydraReportRow(props: {
           ))}
         </span>
         <span className="hr-title">{title}</span>
-        <span className="hr-pill-chev" aria-hidden="true" />
+        {hasDetails && <span className="hr-pill-chev" aria-hidden="true" />}
       </button>
       {open && pos && (
         <div
           className="hydra-report-pop"
           role="dialog"
-          aria-label={t("Heads' reports")}
+          aria-label={generic ? title : t("Sub-agent reports")}
           style={{
             left: pos.left,
             maxHeight: pos.maxH,
@@ -218,18 +298,28 @@ export function HydraReportRow(props: {
             ...(pos.bottom !== undefined ? { bottom: pos.bottom } : {}),
           }}
         >
-          {!single && (
-            <div className="hr-pop-head">
-              <span className="hr-glyphs" aria-hidden="true">
-                {personas.slice(0, 9).map((p, i) => (
-                  <span key={i} className="hydra-dot" style={{ background: hex(p.hex) }} />
-                ))}
-              </span>
-              <span className="hr-pop-names">{digest.heads.map((h) => h.name).join(", ")}</span>
+          {generic ? (
+            <div className="hr-body hr-note-body">
+              {renderMarkdown(details, { copy: t("Copy"), copied: t("Copied") })}
             </div>
+          ) : (
+            <>
+              {!single && (
+                <div className="hr-pop-head">
+                  <span className="hr-glyphs" aria-hidden="true">
+                    {personas.slice(0, 9).map((p, i) => (
+                      <span key={i} className="hydra-dot" style={{ background: hex(p.hex) }} />
+                    ))}
+                  </span>
+                  <span className="hr-pop-names">{digest.heads.map((h) => h.name).join(", ")}</span>
+                </div>
+              )}
+              {digest.intro && stillAtWorkSentence(digest.intro) && (
+                <p className="hr-intro">{stillAtWorkSentence(digest.intro)}</p>
+              )}
+              <div className="hr-cards">{digest.heads.map(headCard)}</div>
+            </>
           )}
-          {digest.intro && <p className="hr-intro">{digest.intro}</p>}
-          <div className="hr-cards">{digest.heads.map(headCard)}</div>
         </div>
       )}
     </div>

@@ -180,11 +180,11 @@ describe("P1-41 artifact IPC", () => {
       await waitFor(() => {
         const current = engine.snapshot().threads.find((t) => t.id === thread.id);
         const edit = current?.messages.find((m) => m.kind === "tool" && m.tool?.kind === "edit");
-        return edit?.tool?.state === "running" && edit.tool.paths?.includes("fixture-checkpoint.txt") === true;
+        return edit?.tool?.state === "running" && edit.tool.paths?.includes("offline-checkpoint.txt") === true;
       });
       const started = engine.snapshot().threads.find((t) => t.id === thread.id)!;
       const startedEdit = started.messages.find((m) => m.kind === "tool" && m.tool?.kind === "edit")!;
-      expect(startedEdit.tool?.paths).toEqual(["fixture-checkpoint.txt"]);
+      expect(startedEdit.tool?.paths).toEqual(["offline-checkpoint.txt"]);
       expect(startedEdit.tool?.state).toBe("running");
 
       await waitFor(() => {
@@ -195,22 +195,22 @@ describe("P1-41 artifact IPC", () => {
       const settled = engine.snapshot().threads.find((t) => t.id === thread.id)!;
       const edits = settled.messages.filter((m) => m.kind === "tool" && m.tool?.kind === "edit");
       expect(edits).toHaveLength(1);
-      expect(edits[0]!.tool?.paths).toEqual(["fixture-checkpoint.txt"]);
+      expect(edits[0]!.tool?.paths).toEqual(["offline-checkpoint.txt"]);
       expect(edits[0]!.tool?.state).toBe("completed");
       store.flushNow();
       const persistedSegment = readFileSync(join(root, "turns", `${thread.id}.json`), "utf8");
-      expect(persistedSegment).toContain("fixture-checkpoint.txt");
+      expect(persistedSegment).toContain("offline-checkpoint.txt");
 
       const workspace = engine.threadExecutionDirectory(thread.id)!;
       expect(workspace).not.toBeNull();
-      expect(readFileSync(join(workspace, "fixture-checkpoint.txt"), "utf8")).toContain("checkpoint fixture");
+      expect(readFileSync(join(workspace, "offline-checkpoint.txt"), "utf8")).toContain("checkpoint offline");
 
       const list = (await ipcHandlers.get("artifacts:list")!(event, { threadId: thread.id })) as ThreadArtifactItem[];
       expect(list).toHaveLength(1);
       expect(list[0]).toEqual(expect.objectContaining({
-        name: "fixture-checkpoint.txt",
+        name: "offline-checkpoint.txt",
         kind: "document",
-        mentionPath: "fixture-checkpoint.txt",
+        mentionPath: "offline-checkpoint.txt",
       }));
       expect(JSON.stringify(list[0]).includes(workspace)).toBe(false);
     } finally {

@@ -218,7 +218,7 @@ afterEach(() => {
   while (servers.length) servers.pop()!.close();
 });
 
-function httpFixture(mode: "json" | "sse" | "garbage" | "noReply" | "hang" = "json") {
+function httpFixture(mode: "json" | "sse" | "garbage" | "empty" | "noReply" | "hang" = "json") {
   let deleted = false;
   const srv = createServer((req, res) => {
     if (req.method === "DELETE") {
@@ -239,6 +239,10 @@ function httpFixture(mode: "json" | "sse" | "garbage" | "noReply" | "hang" = "js
       }
       if (mode === "noReply") {
         res.writeHead(500).end();
+        return;
+      }
+      if (mode === "empty") {
+        res.writeHead(200).end();
         return;
       }
       if (mode === "garbage") {
@@ -325,6 +329,17 @@ describe("F18 streamable-HTTP probe", () => {
       8000,
     );
     expect(r.status).toBe("malformed");
+  });
+
+  it("a contentless success status reports malformed with public wording and the code", async () => {
+    const fx = await httpFixture("empty");
+    const r = await probeMcpServer(
+      { transport: "http", url: fx.url, command: "", args: [] },
+      8000,
+    );
+    expect(r.status).toBe("malformed");
+    expect((r as { reason: string }).reason).toBe("HTTP 200 — no valid reply");
+    expect((r as { reason: string }).reason).not.toContain("JSON-RPC");
   });
 
   it("an HTTP error status reports error with the code", async () => {

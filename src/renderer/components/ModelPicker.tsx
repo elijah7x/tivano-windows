@@ -213,7 +213,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   // P1-25 / P1-24: frozen hidesOutdatedModels + PickerModelsCache —
   // the unpinned catalog trims once per change of models or settings
   // (never on keystrokes or unrelated renders); the thread's own model,
-  // recent model, pins and Hydra pair models always stay (frozen protectedModelIDs).
+  // recent model, pins and Sub-agents pair models always stay (frozen protectedModelIDs).
   const protectedIds = useMemo(
     () => {
       const extra: string[] = [];
@@ -250,7 +250,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
 
   // P1-36: the sub-agent mode row from the frozen picker's
   // SubagentModeRow set, bounded to a select in the model menu — shown
-  // while Hydra runs for app and chat; heads never get a mode.
+  // while Sub-agents runs for app and chat; heads never get a mode.
   const hydraOn =
     settings?.hydraEnabled !== false &&
     thread.hydraEnabled !== false &&
@@ -335,7 +335,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     if (pairCustomName(pair)) parts.push(pairModelsSub(pair));
     if (pairSendsHeadsElsewhere(pair)) {
       parts.push(
-        t("%@ lead, %@ heads", providerLabel(pair.provider), providerLabel(pairHeadsProvider(pair))),
+        t("%@ lead, %@ sub-agents", providerLabel(pair.provider), providerLabel(pairHeadsProvider(pair))),
       );
     }
     const effortParts: string[] = [];
@@ -846,7 +846,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const renderPairsColumnBody = () => {
     if (isSearching) {
       if (filteredPairs.length === 0) {
-        return <div className="model-pop-empty">{t("No pairs match")}</div>;
+        return <div className="model-pop-empty">{t("No combos match")}</div>;
       }
       return filteredPairs.map((pair) => renderPairRow(pair, false, "left"));
     }
@@ -859,7 +859,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           </div>
         )}
         <div className="model-pop-sec">
-          <div className="model-pop-head">{t("Pairs")}</div>
+          <div className="model-pop-head">{t("Combos")}</div>
           {pairs.map((pair) => renderPairRow(pair, false, "left"))}
         </div>
       </>
@@ -943,7 +943,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           ))}
           {showsPairs && filteredPairs.length > 0 && (
             <div key="pairs" className="model-pop-sec">
-              <div className="model-pop-head">{t("Pairs")}</div>
+              <div className="model-pop-head">{t("Combos")}</div>
               {filteredPairs.map((p) => renderPairRow(p, false, "right"))}
             </div>
           )}
@@ -953,7 +953,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
 
     if (activeCategory.kind === "combos") {
       if (pairs.length === 0) {
-        return <div className="model-pop-empty">{t("No pairs match")}</div>;
+        return <div className="model-pop-empty">{t("No combos match")}</div>;
       }
       return (
         <>
@@ -964,7 +964,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
             </div>
           )}
           <div className="model-pop-sec">
-            <div className="model-pop-head">{t("Pairs")}</div>
+            <div className="model-pop-head">{t("Combos")}</div>
             {pairs.map((p) => renderPairRow(p, false, "right"))}
           </div>
         </>
@@ -1028,12 +1028,12 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     : activePair
       ? pairTitle(activePair)
       : twoColumns
-        ? t("Pairs & models")
+        ? t("Combos & models")
         : t("Browse models");
   const popTriggerAria = hasUserGroups
     ? t("Model groups")
     : twoColumns
-      ? t("Pairs & models")
+      ? t("Combos & models")
       : t("Browse models");
 
   const currentModelDisplayName = activePair
@@ -1387,7 +1387,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                       onFocus={() => setActiveLeftKey("combos")}
                       onClick={() => setSelectedCategory({ kind: "combos" })}
                     >
-                      <span className="model-pop-cat-name">{t("Pairs")}</span>
+                      <span className="model-pop-cat-name">{t("Combos")}</span>
                       <span className="model-pop-cat-count">{pairs.length}</span>
                     </button>
                   )}
@@ -1397,7 +1397,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                   className="model-pop-list"
                   role="listbox"
                   aria-label={
-                    activeCategory.kind === "combos" && !isSearching ? t("Pairs") : t("Models")
+                    activeCategory.kind === "combos" && !isSearching ? t("Combos") : t("Models")
                   }
                 >
                   {renderPopListBody()}
@@ -1409,7 +1409,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                   ref={leftColRef}
                   className="model-pop-pairs-col"
                   role="listbox"
-                  aria-label={t("Pairs")}
+                  aria-label={t("Combos")}
                 >
                   {renderPairsColumnBody()}
                 </div>
@@ -1508,7 +1508,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       {subagentVisible && subagentMode === "adaptive" && (
         <label
           className="fast-tier"
-          title={t("Adaptive heads go out at once; off, each role's model is confirmed first.")}
+          title={t("Send sub-agents out as soon as the lead picks them, without waiting for you.")}
         >
           <input
             type="checkbox"

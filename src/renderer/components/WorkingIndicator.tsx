@@ -186,12 +186,12 @@ const FIXED_TOOL_LABELS = new Set([
   "Tool",
   "Web search",
   "Image",
-  "Send out a head",
-  "Brief a head",
-  "Wait for heads",
-  "Recall a head",
-  "Resume a head",
-  "List heads",
+  "Send out a sub-agent",
+  "Brief a sub-agent",
+  "Wait for sub-agents",
+  "Recall a sub-agent",
+  "Resume a sub-agent",
+  "List sub-agents",
   "Agent",
 ]);
 

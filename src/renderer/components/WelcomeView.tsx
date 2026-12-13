@@ -51,7 +51,7 @@ export function resolveWelcomeProviders(
     const ready = state === "fixture" || state === "configured-unverified";
     const statusSummary =
       state === "fixture"
-        ? "offline fixture (synthetic)"
+        ? "offline runtime"
         : state === "configured-unverified"
           ? "configured — unverified"
           : state === "unsupported"
@@ -78,7 +78,7 @@ export function resolveWelcomeProviders(
   const activeEntry: WelcomeProviderStatus = {
     id: info.providerId || info.mode,
     name: info.providerLabel,
-    routeKey: info.mode === "mock" ? "Synthetic provider" : "Synthetic stdio",
+    routeKey: info.mode === "mock" ? "Offline provider" : "Offline process",
     statusSummary: "Ready",
     isChecking: false,
     isInstalled: true,

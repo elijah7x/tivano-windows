@@ -29,7 +29,7 @@ import type { Envelope } from "./stdioFrames";
 
 export const SYNTHETIC_PROVIDER_ID = "synthetic-stdio";
 export const SYNTHETIC_PROVIDER_LABEL =
-  "Synthetic stdio provider (controlled local child process — no real model, tools or network)";
+  "Offline process provider (controlled local child process — no live model, tools or network)";
 
 /** Fixed scenarios; selected by main/test config only, never by prompts. */
 export type SyntheticScenario =
@@ -373,7 +373,7 @@ export class Connection {
         this.terminal = true;
         this.clearDeadline();
         this.cb.onError(
-          typeof payload.message === "string" ? payload.message : "synthetic turn failed",
+          typeof payload.message === "string" ? payload.message : "Offline process turn failed",
         );
         void this.transport.dispose();
         break;
@@ -619,7 +619,7 @@ export class SyntheticStdioProvider implements ProviderAdapter {
     if (this.connections.size >= this.limits.maxChildren)
       throw new SyntheticProviderError(
         "SYNTHETIC_CAPACITY",
-        `SYNTHETIC_CAPACITY: at most ${this.limits.maxChildren} synthetic children may run at once`,
+        "Offline process capacity reached",
       );
     const spec = this.opts.makeSpec(ctx.workspace.directory, this.opts.scenario ?? "chat");
     const conn = new Connection(this, ctx, cb, this.limits, spec, this.opts.spawnImpl);

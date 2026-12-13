@@ -293,7 +293,7 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     const head3 = heads(engine, lead3.id)[0]!;
     await waitFor(() => head3.hydraHead!.status !== "running");
     expect(head3.hydraHead!.status).toBe("failed");
-    expect(head3.hydraHead!.summary).toContain(`Hydra: ${typedMissing} is not a folder`);
+    expect(head3.hydraHead!.summary).toContain(`Sub-agents: ${typedMissing} is not a folder`);
     expect(head3.hydraHead!.summary).not.toContain(homedir());
   });
 
@@ -1194,7 +1194,7 @@ describe("P2-05 owned-files contract (frozen v2)", () => {
     expect(info.files).toEqual(["b.txt"]);
     expect(info.backupOwnedPaths).toEqual(expect.arrayContaining(["a.txt", "b.txt"]));
     expect(readFileSync(join(backup, "b.txt"), "utf8")).toBe("two\n");
-    expect(readFileSync(join(folder, "b.txt"), "utf8")).toContain("mock touch");
+    expect(readFileSync(join(folder, "b.txt"), "utf8")).toContain("offline write");
   }, 20_000);
 
   it("a home-routed head narrows to the deepest common folder of its files", async () => {
@@ -1271,7 +1271,7 @@ describe("P2-05 owned-files contract (frozen v2)", () => {
     expect(stub.diffProjects.length).toBeGreaterThan(0);
     expect(stub.diffProjects.every((p) => p === undefined)).toBe(true);
     expect(stub.diffs.length).toBeGreaterThan(0);
-    expect(readFileSync(filePath, "utf8")).toContain("mock touch");
+    expect(readFileSync(filePath, "utf8")).toContain("offline write");
   }, 20_000);
 
   it("an owned path outside the home folder is refused", async () => {

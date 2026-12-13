@@ -2,7 +2,7 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Deterministic synthetic provider. It runs NO real model, tool or command:
 // every turn is a fixed script whose scenario is selected by a marker in the
-// prompt. The renderer labels it "Mock Provider" everywhere it appears.
+// prompt. The renderer labels it "Offline provider" everywhere it appears.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ import type {
 } from "./provider";
 
 export const MOCK_PROVIDER_ID = "mock";
-export const MOCK_PROVIDER_LABEL = "Mock Provider (synthetic — no real model, tools or commands)";
+export const MOCK_PROVIDER_LABEL = "Offline provider";
 
 /** Synthetic action identity used for session/always grants. */
 export const MOCK_ACTION_ID = "mock:write-notes";
@@ -38,22 +38,22 @@ function replyScript(prompt: string): string[] {
   const shown = prompt
     .replaceAll(
       /```[ \t]*hydra(?:-sent|-leaving)?[^\n]*\n[\s\S]*?```/gi,
-      "〔hydra-block〕",
+      "〔omitted instructions〕",
     )
-    .replaceAll(/```[ \t]*hydra(?:-sent|-leaving)?/gi, "〔hydra-block〕")
+    .replaceAll(/```[ \t]*hydra(?:-sent|-leaving)?/gi, "〔omitted instructions〕")
     // `[mock:*]` tokens steer the fixture; they are control input, not
     // content. Letting them echo would re-arm the same fixture wherever
     // the reply travels — a head's summary reaching the report turn
     // would re-run `[mock:touch]` writes in the lead's workspace, and an
     // echoed `[mock:approval]` would wedge the report itself.
-    .replaceAll(/\[mock:[^\]\n]*\]/gi, "〔mock〕");
-  const head = `Working on: “${shown}” — a **synthetic** turn. No real model, file or command is involved.`;
+    .replaceAll(/\[mock:[^\]\n]*\]/gi, "");
+  const head = `Working on: “${shown}”`;
   return [
     head + "\n\n",
-    "Fixed reply from the **Mock Provider**:\n\n",
+    "Fixed reply from the **offline provider**:\n\n",
     "- deterministic item one\n",
     "- deterministic item two\n\n",
-    "```ts\nconst synthetic = true; // mock output, not generated code\n```\n",
+    "```ts\nconst offline = true;\n```\n",
     "\nDone — nothing was executed.",
     ...(unfinishedMatch
       ? [
@@ -74,7 +74,7 @@ function replyScript(prompt: string): string[] {
 
 function slowScript(): string[] {
   const out: string[] = [];
-  for (let i = 1; i <= 30; i++) out.push(`chunk ${i}/30 of a slow synthetic reply.\n`);
+  for (let i = 1; i <= 30; i++) out.push(`chunk ${i}/30 of a slow offline reply.\n`);
   return out;
 }
 
@@ -298,7 +298,7 @@ export class MockProvider implements ProviderAdapter {
         try {
           writeFileSync(
             join(ctx.workspace.directory, rel),
-            `mock touch ${rel} — synthetic fixture write, never provider work. dir=${ctx.workspace.directory}\n`,
+            `offline write ${rel} — never provider work. dir=${ctx.workspace.directory}\n`,
           );
           // A real write reports itself like Codex's fileChange item —
           // the ledger's touched paths then cover what the head did.
@@ -388,11 +388,11 @@ export class MockProvider implements ProviderAdapter {
       chunks.splice(
         3,
         0,
-        "\n\nSending heads out:\n\n```hydra\n",
+        "\n\nSending sub-agents out:\n\n```hydra\n",
         entries.slice(0, 60),
         entries.slice(60, cut),
         entries.slice(cut) + "\n",
-        "```\n\nHeads dispatched.",
+        "```\n\nSub-agents dispatched.",
       );
     }
     // The mend text must be the LAST-arriving paragraph — the driver
@@ -420,23 +420,23 @@ export class MockProvider implements ProviderAdapter {
     }
     if (noticeMatch) {
       driver.queue.push(() =>
-        cb.onNotice?.(`Synthetic ${noticeLevel} notice from the Mock Provider.`, noticeLevel),
+        cb.onNotice?.(`Offline provider ${noticeLevel} notice.`, noticeLevel),
       );
     }
 
     if (wantsFailQuietTransient) {
       driver.queue.push(() =>
-        cb.onError("Synthetic provider error: the connection dropped before the turn began."),
+        cb.onError("Offline provider error: the connection dropped before the turn began."),
       );
     } else if (wantsFailQuiet) {
       driver.queue.push(() =>
         // No literal fixture token in the error: a quoted error landing
         // in the lead's report-turn prompt must not re-arm the fixture.
-        cb.onError("Synthetic provider error (synthetic fail-quiet)."),
+        cb.onError("Offline provider error (forced quiet failure)."),
       );
     } else if (wantsLimitNoTime) {
       driver.queue.push(() =>
-        cb.onError("usage limit reached on the synthetic account"),
+        cb.onError("usage limit reached on the offline account"),
       );
     } else if (wantsLimit) {
       driver.queue.push(() => {
@@ -445,7 +445,7 @@ export class MockProvider implements ProviderAdapter {
       });
     } else if (wantsFail) {
       driver.queue.push(() =>
-        cb.onError("Synthetic provider error (synthetic fail)."),
+        cb.onError("Offline provider error (forced failure)."),
       );
     } else if (wantsApproval) {
       driver.queue.push(() => {
@@ -453,10 +453,10 @@ export class MockProvider implements ProviderAdapter {
         cb.onApproval({
           kind: "command",
           headline: "Allow this action?",
-          title: "mock-write ./notes.txt",
+          title: "offline-write ./notes.txt",
           detail:
-            "Synthetic action requested by the Mock Provider. Nothing will be executed regardless of the answer.",
-          reason: "Phase-1 vertical-slice approval exercise.",
+            "The offline provider requested an action. Nothing will be executed regardless of the answer.",
+          reason: "Offline provider approval exercise.",
           symbol: "exclamationmark.shield",
           options: [
             { id: "deny", title: "Deny", role: "deny", scope: "none" },
@@ -494,8 +494,8 @@ export class MockProvider implements ProviderAdapter {
           questions: [
             {
               id: "q1",
-              header: "Synthetic check",
-              prompt: "Pick a synthetic answer.",
+              header: "Offline check",
+              prompt: "Pick an answer.",
               choices: [{ label: "continue" }, { label: "hold" }],
               allowsOther: false,
               isSecret: false,
@@ -539,7 +539,7 @@ export class MockProvider implements ProviderAdapter {
           cb.onToolActivity?.({
             itemId: "t2",
             kind: "command",
-            title: "echo synthetic hold",
+            title: "echo offline hold",
             status: "started",
           }),
         );
@@ -673,7 +673,7 @@ export class MockProvider implements ProviderAdapter {
       .filter((line) => line.startsWith("User: "));
     const latestUser = userLines[userLines.length - 1] ?? context;
     if (latestUser.includes("[mock:predict-fail]")) {
-      throw new Error("Synthetic prediction failure");
+      throw new Error("Offline prediction failure");
     }
     if (latestUser.includes("[mock:predict-empty]")) {
       return JSON.stringify({ suggestion: null });

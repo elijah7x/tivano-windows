@@ -84,13 +84,13 @@ function runChat(req) {
   turns.set(turnId, { requestId, prompt });
 
   const head = [
-    `Synthetic turn on "${prompt}" — a controlled local child process.`,
+    `Offline turn on "${prompt}" — a controlled local child process.`,
     "No real model, file, tool or network is involved.",
   ];
 
   if (prompt.includes("[syn:fail]")) {
     for (const d of head) emitEvent(requestId, turnId, "chunk", { delta: d + "\n" });
-    emitEvent(requestId, turnId, "error", { message: "synthetic failure marker seen" });
+    emitEvent(requestId, turnId, "error", { message: "offline failure marker seen" });
     turns.delete(turnId);
     process.exit(0);
     return;
@@ -100,9 +100,9 @@ function runChat(req) {
   if (prompt.includes("[syn:approval]")) {
     emitEvent(requestId, turnId, "approval", {
       approval: {
-        title: "synthetic-write ./scratch.txt",
+        title: "offline-write ./scratch.txt",
         detail:
-          "Synthetic action from the controlled fixture child. The child itself ran; approving never produces a real file, command or model side effect.",
+          "Offline action from the controlled child process. The process itself ran; approving never produces a real file, command or model side effect.",
         reason: "Phase-2a stdio approval exercise.",
         options: [{ id: "once" }, { id: "deny" }],
       },
@@ -111,7 +111,7 @@ function runChat(req) {
   }
   const rest = [
     head[1],
-    "Done — a controlled local synthetic child ran; no real model request, tool or command was executed.",
+    "Done — a controlled local offline process ran; no real model request, tool or command was executed.",
   ];
   finishTurn(requestId, turnId, rest);
 }
@@ -192,7 +192,7 @@ function onRequest(env) {
       if (optionId === "once") {
         finishTurn(t.requestId, turnId, [
           "Approved once — continuing.\n",
-          "Done — a controlled local synthetic child ran; no real model request, tool or command was executed.",
+          "Done — a controlled local offline process ran; no real model request, tool or command was executed.",
         ]);
       } else {
         emitEvent(t.requestId, turnId, "done", { outcome: "denied" });

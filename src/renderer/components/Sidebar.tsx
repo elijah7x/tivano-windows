@@ -358,7 +358,7 @@ export function Sidebar(props: {
         archived.push(th);
         continue;
       }
-      // F22: Hydra heads surface in the lead's head panel, never here.
+      // F22: Sub-agents heads surface in the lead's head panel, never here.
       if (th.hydraHead) continue;
       // F25: a helper lives in its panel while it is open — only a
       // CLOSED helper drops to the sidebar, nested under its parent

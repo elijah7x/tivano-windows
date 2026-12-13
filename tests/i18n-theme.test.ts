@@ -62,8 +62,10 @@ describe("i18n", () => {
         expect(baseSet.has(k), `${lang}: extra key ${k}`).toBe(true);
         const v = translate(lang, k);
         expect(v.length, `${lang}: ${k}`).toBeGreaterThan(0);
-        const expectedVars = k.match(/%@|%d/g) ?? [];
-        const actualVars = v.match(/%@|%d/g) ?? [];
+        const placeholder = /%(?:\d+\$)?(?:@|d|lld)/g;
+        const normalize = (m: string[]) => m.map((x) => x.replace(/^%(?:\d+\$)?/, "%"));
+        const expectedVars = normalize(k.match(placeholder) ?? []);
+        const actualVars = normalize(v.match(placeholder) ?? []);
         expect(actualVars, `${lang}: placeholder mismatch for ${k}`).toEqual(expectedVars);
       }
     }
@@ -81,7 +83,7 @@ describe("i18n", () => {
   });
 
   it("translates notices and parameters across all four new languages", () => {
-    const en = "Hydra: C:\\Windows is a system folder, so Hank did not start.";
+    const en = "Sub-agents: C:\\Windows is a system folder, so Hank did not start.";
     for (const lang of ["zh-Hant", "ja", "ko", "fr"] as const) {
       const t = (k: string, ...v: string[]) => translate(lang, k, v);
       const out = translateNotice(t, en);
@@ -127,11 +129,11 @@ describe("i18n", () => {
     // must still reach the parameterized zh-Hans key (frozen notices
     // localise — a zh UI never reads English refusals).
     const en =
-      "Hydra: C:\\Windows is a system folder, so Hank did not start.";
+      "Sub-agents: C:\\Windows is a system folder, so Hank did not start.";
     expect(translateNotice(t, en)).toBe(
       translate(
         "zh-Hans",
-        "Hydra: %@ is a system folder, so %@ did not start.",
+        "Sub-agents: %@ is a system folder, so %@ did not start.",
         ["C:\\Windows", "Hank"],
       ),
     );
@@ -177,13 +179,13 @@ describe("i18n", () => {
       "Codex refused the MCP server configuration, so this session runs without MCP servers. Check MCP in Settings.",
       "Codex's stored login has expired. Run `codex login` in a terminal, then check again.",
       "Codex could not be asked for its usage.",
-      "Codex app-server (unconfigured)",
-      "Codex (offline fixture)",
+      "Codex runtime (unconfigured)",
+      "Codex (offline runtime)",
       "unknown Codex error",
       "Codex turn failed",
       "Codex error",
       "CODEX_EXECUTABLE_INVALID",
-      "CODEX_FIXTURE_INVALID",
+      "CODEX_OFFLINE_RUNTIME_INVALID",
       "CODEX_HOME_UNSAFE",
       "CODEX_CONFIG_INCOMPATIBLE",
       "CLEANUP_INCOMPLETE",
@@ -211,7 +213,6 @@ describe("i18n", () => {
       "tomorrow at %@",
       "Usage limit reached · resets %@",
       // Tool-call rows
-      "Send out a head",
       "Send out a sub-agent",
       "Web search",
       "Image",
@@ -244,7 +245,7 @@ describe("i18n", () => {
         expect(langKeySets.get(lang)!.has(key), `${lang} catalog missing ${key}`).toBe(true);
       }
     }
-    for (const key of ["Codex app-server", "Ultra"]) {
+    for (const key of ["Codex runtime", "Ultra"]) {
       for (const lang of TRANSLATED_LANGUAGES) {
         expect(langKeySets.get(lang)!.has(key), `${lang} catalog missing ${key}`).toBe(true);
       }
@@ -351,8 +352,8 @@ describe("i18n", () => {
         "interrupt request failed: CODEX_CONNECTION_CLOSED: process closed (code 1, signal null)",
       ),
     ).toBe("中断请求失败：Codex 连接已关闭: 进程已关闭（退出码 1，信号 null）");
-    expect(translate("zh-Hans", "Lead %@, heads %@ effort", ["$&%@", "high"])).toBe(
-      "主导 $&%@，执行 high 强度",
+    expect(translate("zh-Hans", "Lead %@, sub-agents %@ effort", ["$&%@", "high"])).toBe(
+      "主代理 $&%@ 强度，子代理 high 强度",
     );
     expect(
       translateNotice(
@@ -421,6 +422,9 @@ describe("i18n", () => {
     ).toContain("TIVANO_PROVIDER=mock");
     expect(translateError(t, "editor is not available: terminal")).toBe("编辑器不可用：terminal");
     expect(translateError(t, "could not open Terminal: missing")).toBe("无法打开 终端：missing");
+    expect(translateNotice(t, "the offline runtime requests permissions")).toBe("离线运行环境请求权限");
+    expect(translateNotice(t, "the offline runtime wants to write files")).toBe("离线运行环境想要写入文件");
+    expect(translateNotice(t, "the offline runtime wants to run a command")).toBe("离线运行环境想要运行命令");
     expect(
       translateError(
         t,
@@ -488,14 +492,13 @@ describe("theme", () => {
 
   it("translates the P1-36 concurrency-limit chat notice in all languages", () => {
     const en =
-      "Sub-agent limit reached (1)\n2 tasks are queued: at most 1 sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.";
+      "Sub-agent limit reached (1)\n2 tasks are queued: at most 1 sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.";
     for (const lang of TRANSLATED_LANGUAGES) {
       const t = (k: string, ...v: string[]) => translate(lang, k, v);
       const out = translateNotice(t, en);
       expect(out, lang).not.toBe(en);
       expect(out, lang).toContain("1");
       expect(out, lang).toContain("2");
-      expect(out, lang).toContain("Hydra");
     }
   });
 });

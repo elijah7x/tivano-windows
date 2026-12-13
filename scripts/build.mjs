@@ -11,6 +11,7 @@
 // IPC flag can mint it).
 
 import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, copyFileSync, chmodSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -25,6 +26,10 @@ if (process.platform === "darwin") {
 mkdirSync(join(out, "main"), { recursive: true });
 mkdirSync(join(out, "preload"), { recursive: true });
 mkdirSync(join(out, "renderer"), { recursive: true });
+
+execFileSync(process.execPath, [join(root, "scripts/check-public-wording.mjs")], {
+  stdio: "inherit",
+});
 
 const terminalCandidate = process.argv.includes("--terminal-candidate");
 

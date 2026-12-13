@@ -181,9 +181,9 @@ export async function runSmokeFlow(opts) {
 
     const badge = page.locator(".chat-head .badge.mock");
     check(
-      "mock provider badge visible",
+      "offline provider badge visible",
       (await badge.count()) === 1 && (await badge.isVisible()) &&
-        /Mock Provider|模拟提供方/.test(await badge.innerText()),
+        /Offline provider|离线服务商/.test(await badge.innerText()),
     );
 
     await page.locator(".composer textarea").fill("please [mock:approval] run the sync");

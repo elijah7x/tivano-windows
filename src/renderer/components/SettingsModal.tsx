@@ -77,7 +77,7 @@ export const SETTINGS_PAGES: readonly { id: SettingsPageId; label: string }[] = 
   { id: "appearance", label: "Appearance" },
   { id: "conversation", label: "Conversation" },
   { id: "models", label: "Models & Providers" },
-  { id: "hydra", label: "Hydra" },
+  { id: "hydra", label: "Sub-agents & Combos" },
   { id: "connections", label: "Connections" },
   { id: "shortcuts", label: "Shortcuts" },
   { id: "storage", label: "Storage" },
@@ -99,7 +99,7 @@ function sourceLabel(
 ): string {
   switch (s.effectiveSource) {
     case "fixture":
-      return t("offline fixture (synthetic)");
+      return t("offline runtime");
     case "environment":
       return t("environment variable");
     case "saved":
@@ -681,7 +681,7 @@ export function SettingsModal(props: {
                     <span>{t("Runtime status")}</span>
                     <span className="mono">
                       {codex.runtime.state === "fixture"
-                        ? t("offline fixture (synthetic)")
+                        ? t("offline runtime")
                         : codex.runtime.state === "configured-unverified"
                           ? t("configured — unverified")
                           : codex.runtime.state === "unsupported"
@@ -974,14 +974,14 @@ export function SettingsModal(props: {
                     <span>{t("Codex")}</span>
                     <span className="mono">
                       {info.codex.state === "fixture"
-                        ? t("offline fixture (synthetic)")
+                        ? t("offline runtime")
                         : info.codex.state === "configured-unverified"
                           ? t("configured — unverified")
                           : info.codex.state === "unsupported"
                             ? t("unsupported")
                             : t("unconfigured")}
                     </span>
-                    <span>{t("Protocol pin")}</span>
+                    <span>{t("Compatibility version")}</span>
                     <span className="mono">{info.codex.protocolPin}</span>
                     {info.codex.executable && (
                       <>
@@ -999,7 +999,7 @@ export function SettingsModal(props: {
                 )}
                 {info.syntheticRuntime && (
                   <>
-                    <span>{t("Runtime")}</span>
+                    <span>{t("Offline process executable")}</span>
                     <span className="mono">
                       {info.syntheticRuntime.executable} ({info.syntheticRuntime.version})
                     </span>

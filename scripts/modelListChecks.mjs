@@ -234,10 +234,10 @@ export async function runModelListChecks({
     (await settingsOf(page)).modelSections[0].id === secondSectionId,
   );
 
-  // ML-08/09: click fixture-model chip in All view to jump to its group,
+  // ML-08/09: click offline-model chip in All view to jump to its group,
   // then set effort + fast via effort popover.
   await page.locator(".ml-rail-card", { hasText: "All" }).first().click();
-  await page.locator('.ml-chip[data-pin-id="codex/fixture-model"]').click();
+  await page.locator('.ml-chip[data-pin-id="codex/offline-model"]').click();
   await page.waitForSelector(".ml-pin:not(.static)", { timeout: 5000 });
   await page.locator(".ml-pin:not(.static)").first().click();
   await page.waitForSelector(".effort-pop", { timeout: 5000 });
@@ -247,7 +247,7 @@ export async function runModelListChecks({
     return Object.values(st.modelPreferences ?? {}).some((p) => p.effort === "high");
   });
   const fastBox = page.locator(".effort-fast input");
-  verify("ML-08b fast tier offered for fixture-model", (await fastBox.count()) === 1);
+  verify("ML-08b fast tier offered for offline-model", (await fastBox.count()) === 1);
   await fastBox.check();
   await waitSnapshot(page, async () => {
     const st = await settingsOf(page);
@@ -278,7 +278,7 @@ export async function runModelListChecks({
   await page.locator(".model-groups-btn").click();
   await page.waitForSelector(".model-picker-pop", { timeout: 5000 });
   await page.locator('.model-pop-cat[data-picker-cat="all"]').click();
-  await page.locator(".model-pop-row", { hasText: "Fixture Model" }).first().click();
+  await page.locator(".model-pop-row", { hasText: "Offline Model" }).first().click();
   await waitSnapshot(page, async () => {
     const st = await snap(page);
     const t = st.threads.find((x) => x.id === threadId);
@@ -303,7 +303,7 @@ export async function runModelListChecks({
     .allInnerTexts();
   verify(
     "ML-12 search narrows pins",
-    visibleNames.length === 1 && visibleNames[0] === "Fixture Model",
+    visibleNames.length === 1 && visibleNames[0] === "Offline Model",
     visibleNames,
   );
   await page.locator(".ml-search").fill("");
@@ -477,7 +477,7 @@ export async function runModelListChecks({
   verify(
     "ML-17a picker keeps three newest versions + versionless rows",
     trimmedVals.join() ===
-      ["", "fixture-model", "fixture-max", "fixture-v3", "fixture-v4", "fixture-v5"]
+      ["", "offline-model", "offline-max", "offline-v3", "offline-v4", "offline-v5"]
         .sort()
         .join(),
     trimmedVals,
@@ -524,9 +524,9 @@ export async function runModelListChecks({
   await page.waitForSelector(".model-picker-pop.single-col", { timeout: 5000 });
   const popTrimmedNames = await page.locator(".model-pop-row .model-pop-name").allInnerTexts();
   verify(
-    "ML-17f composer picker opens with trimmed list (omitting Fixture 1.0)",
-    popTrimmedNames.some((n) => n.includes("Fixture 3.0")) &&
-      !popTrimmedNames.some((n) => n.includes("Fixture 1.0")),
+    "ML-17f composer picker opens with trimmed list (omitting Offline 1.0)",
+    popTrimmedNames.some((n) => n.includes("Offline 3.0")) &&
+      !popTrimmedNames.some((n) => n.includes("Offline 1.0")),
     popTrimmedNames,
   );
   await page.locator(".model-pop-search").fill("1.0");
@@ -534,7 +534,7 @@ export async function runModelListChecks({
   const popSearchedNames = await page.locator(".model-pop-row .model-pop-name").allInnerTexts();
   verify(
     "ML-17g composer picker search finds hidden outdated model",
-    popSearchedNames.length === 1 && popSearchedNames[0].includes("Fixture 1.0"),
+    popSearchedNames.length === 1 && popSearchedNames[0].includes("Offline 1.0"),
     popSearchedNames,
   );
   await page.locator(".model-pop-clear").click();
@@ -542,16 +542,16 @@ export async function runModelListChecks({
   const popClearedNames = await page.locator(".model-pop-row .model-pop-name").allInnerTexts();
   verify(
     "ML-17h clearing composer picker search returns to trimmed list",
-    popClearedNames.some((n) => n.includes("Fixture 3.0")) &&
-      !popClearedNames.some((n) => n.includes("Fixture 1.0")),
+    popClearedNames.some((n) => n.includes("Offline 3.0")) &&
+      !popClearedNames.some((n) => n.includes("Offline 1.0")),
     popClearedNames,
   );
   await page.locator(".model-pop-search").fill("1.0");
   await page.waitForTimeout(150);
-  await page.locator(".model-pop-row", { hasText: "Fixture 1.0" }).click();
+  await page.locator(".model-pop-row", { hasText: "Offline 1.0" }).click();
   await waitSnapshot(page, (st) => {
     const t = st.threads.find((x) => x.id === threadId);
-    return t?.codexModel === "fixture-v1";
+    return t?.codexModel === "offline-v1";
   });
   await page.locator(".model-picker-btn").click();
   await page.waitForSelector(".model-picker-pop.single-col", { timeout: 5000 });
@@ -559,9 +559,9 @@ export async function runModelListChecks({
   const selectWithChosenVals = await optionValues(page);
   verify(
     "ML-17i chosen outdated model remains visible in picker after clearing search",
-    popWithChosenNames.some((n) => n.includes("Fixture 1.0")) &&
-      !popWithChosenNames.some((n) => n.includes("Fixture 2.0")) &&
-      selectWithChosenVals.includes("fixture-v1"),
+    popWithChosenNames.some((n) => n.includes("Offline 1.0")) &&
+      !popWithChosenNames.some((n) => n.includes("Offline 2.0")) &&
+      selectWithChosenVals.includes("offline-v1"),
     { popWithChosenNames, selectWithChosenVals },
   );
   await page.keyboard.press("Escape");
@@ -594,24 +594,24 @@ export async function runModelListChecks({
   const pairAlpha = {
     id: "p203-pair-alpha",
     provider: "codex",
-    orchestratorModel: "fixture-model",
-    workerModel: "fixture-max",
+    orchestratorModel: "offline-model",
+    workerModel: "offline-max",
     name: "Alpha Pair",
     headProfiles: [],
   };
   const pairBeta = {
     id: "p203-pair-beta",
     provider: "codex",
-    orchestratorModel: "fixture-max",
-    workerModel: "fixture-model",
+    orchestratorModel: "offline-max",
+    workerModel: "offline-model",
     name: "Beta Pair",
     headProfiles: [],
   };
   const extraPairs = Array.from({ length: 7 }, (_, i) => ({
     id: `p203-pair-extra-${i + 1}`,
     provider: "codex",
-    orchestratorModel: "fixture-model",
-    workerModel: "fixture-max",
+    orchestratorModel: "offline-model",
+    workerModel: "offline-max",
     name: `Extra Pair ${i + 1}`,
     headProfiles: [],
   }));
@@ -622,7 +622,7 @@ export async function runModelListChecks({
         hydraPairs: allPairs,
         lastHydraPairId: recentPairId,
         lastNewChatPairId: recentPairId,
-        lastNewChatModel: { provider: "codex", modelID: "fixture-max" },
+        lastNewChatModel: { provider: "codex", modelID: "offline-max" },
       }),
     { allPairs: [pairAlpha, pairBeta, ...extraPairs], recentPairId: pairBeta.id },
   );
@@ -665,7 +665,7 @@ export async function runModelListChecks({
       twoColMetrics.pairsHead === "Recent" &&
       twoColMetrics.modelsHead === "Recent" &&
       twoColMetrics.pairItems[0] === "recent-pair:p203-pair-beta" &&
-      twoColMetrics.modelItems[0] === "recent-model:fixture-max",
+      twoColMetrics.modelItems[0] === "recent-model:offline-max",
     twoColMetrics,
   );
 
@@ -724,7 +724,7 @@ export async function runModelListChecks({
       focusInModelsAfterTab &&
       focusInModels &&
       pickedThread?.hydraPairId === "p203-pair-alpha" &&
-      pickedThread?.codexModel === "fixture-model" &&
+      pickedThread?.codexModel === "offline-model" &&
       pickedThread?.subagentMode === "preset" &&
       afterPairPick.settings.lastHydraPairId === "p203-pair-alpha" &&
       afterPairPick.settings.lastNewChatPairId === "p203-pair-alpha",
@@ -743,15 +743,15 @@ export async function runModelListChecks({
   // do not inherit the left pair), and keeps lastNewChatPairId + lastNewChatModel for Recent.
   await page.locator(".model-picker-btn").click();
   await page.waitForSelector(".model-picker-pop.two-col", { timeout: 5000 });
-  await page.locator('.model-pop-list [data-pop-item="model:fixture-max"]').click();
+  await page.locator('.model-pop-list [data-pop-item="model:offline-max"]').click();
   const afterLeave = await waitSnapshot(page, (st) => {
     const t = st.threads.find((x) => x.id === threadId);
     return (
-      t?.codexModel === "fixture-max" &&
+      t?.codexModel === "offline-max" &&
       t?.hydraPairId === undefined &&
       st.settings.lastHydraPairId === undefined &&
       st.settings.lastNewChatPairId === "p203-pair-alpha" &&
-      st.settings.lastNewChatModel?.modelID === "fixture-max"
+      st.settings.lastNewChatModel?.modelID === "offline-max"
     );
   });
   const createdAfterLeave = await page.evaluate(() =>
@@ -782,7 +782,7 @@ export async function runModelListChecks({
   // ML-19 (P2-80): model/reasoning popover collapsed -> expanded layout,
   // chevron beside model name, reasoning-level label above slider,
   // localization width, and keyboard slider/Escape interaction.
-  // Restore selection to threadId (which has fixture-max selected with 3 efforts).
+  // Restore selection to threadId (which has offline-max selected with 3 efforts).
   await page.evaluate((tid) => window.tivano.invoke("threads:select", { id: tid }), threadId);
   await page.waitForSelector(".effort-picker-btn", { timeout: 5000 });
   await page.locator(".effort-picker-btn").click();
@@ -824,7 +824,7 @@ export async function runModelListChecks({
     p280Collapsed,
   );
 
-  // Keyboard step on the slider updates the thread effort and label (fixture-max: medium/high/xhigh, starting at high -> medium).
+  // Keyboard step on the slider updates the thread effort and label (offline-max: medium/high/xhigh, starting at high -> medium).
   await page.locator(".effort-slider").focus();
   await page.keyboard.press("ArrowLeft");
   await waitSnapshot(page, (st) => {

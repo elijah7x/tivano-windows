@@ -179,7 +179,7 @@ describe("P2-79 Chimera mark and sub-agent panel button", () => {
     expect(sameHtml).toContain("hydra-mark-dots");
     expect(sameHtml).not.toContain("chimera-mark-icon");
     expect(sameHtml).toContain('data-subagent-mode="same"');
-    expect(sameHtml).toContain('aria-label="Hydra"');
+    expect(sameHtml).toContain('aria-label="Sub-agents"');
 
     const presetHtml = renderMark({ thread: makeLead({ subagentMode: "preset" }) });
     expect(presetHtml).toContain("hydra-mark-dots");
@@ -266,7 +266,7 @@ describe("P2-79 Chimera mark and sub-agent panel button", () => {
         threads: [thread, active, archived],
       }),
     );
-    expect(panelHtml).toContain("Heads · 1");
+    expect(panelHtml).toContain("Sub-agents · 1");
     expect(panelHtml).not.toContain(archived.hydraHead!.name);
   });
 

@@ -601,7 +601,11 @@ export interface HydraReport {
  *  rate limits, dropped connections, timeouts — is never evidence the
  *  provider is broken, so it never marks a startup failure. */
 export function hydraIsTransientFailure(error: string): boolean {
-  const text = error.toLowerCase();
+  // The offline practice provider's own label is not a network state; without
+  // this carve-out every error it raises would look transient merely because
+  // the label says "offline". Real connection evidence in the remainder still
+  // classifies as transient.
+  const text = error.toLowerCase().replaceAll("offline provider error", "");
   return [
     "rate limit", "rate-limit", "ratelimit", "429", "too many requests", "overloaded",
     "try again", "timed out", "timeout", "network", "connection", "offline",

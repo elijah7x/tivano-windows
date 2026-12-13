@@ -33,18 +33,18 @@ export function HydraDelegationCard(props: {
   const streaming = !(reading?.isComplete ?? false) && !props.sent;
 
   const title = (): string => {
-    if (streaming || delegations.length === 0) return t("Summoning heads");
+    if (streaming || delegations.length === 0) return t("Starting sub-agents");
     if (delegations.length === 1) {
       const p = personaNamed(delegations[0]!.name ?? "");
       if (p)
         return props.sent
-          ? t("Summoned %@", p.name)
-          : t("Summoning %@", p.name);
-      return props.sent ? t("Summoned a head") : t("Summoning a head");
+          ? t("Started %@", p.name)
+          : t("Starting %@", p.name);
+      return props.sent ? t("Started a sub-agent") : t("Starting a sub-agent");
     }
     return props.sent
-      ? t("Summoned %d heads", String(delegations.length))
-      : t("Summoning %d heads", String(delegations.length));
+      ? t("Started %d sub-agents", String(delegations.length))
+      : t("Starting %d sub-agents", String(delegations.length));
   };
 
   const projectName = (project?: string): string | null => {

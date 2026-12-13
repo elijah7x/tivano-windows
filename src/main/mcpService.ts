@@ -608,7 +608,7 @@ async function probeHttpServer(
       throw {
         kind: http >= 400 ? "http" : "malformed",
         http,
-        reason: `HTTP ${http} — no JSON-RPC reply`,
+        reason: `HTTP ${http} — no valid reply`,
       };
     }
     return reply;

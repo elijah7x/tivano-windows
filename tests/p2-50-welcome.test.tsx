@@ -226,7 +226,7 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
       expect(html).toMatch(/data-testid="welcome-start-chat"(?![^>]*disabled)/);
       expect(html).not.toContain("Install a coding agent first");
       expect(html).toContain(
-        state === "fixture" ? "offline fixture (synthetic)" : "configured — unverified",
+        state === "fixture" ? "offline runtime" : "configured — unverified",
       );
     }
   });
@@ -627,7 +627,7 @@ describe("P2-50 standalone task-workspaces for Just chat on Codex", () => {
 
     const after = engine.snapshot().threads.find((x) => x.id === thread.id)!;
     const assistant = after.messages.find((m) => m.role === "assistant");
-    expect(assistant?.content).toMatch(/fixture response/);
+    expect(assistant?.content).toMatch(/offline response/);
 
     const expectedTaskDir = realpathSync(join(root, "task-workspaces", thread.id));
     expect(existsSync(expectedTaskDir)).toBe(true);
