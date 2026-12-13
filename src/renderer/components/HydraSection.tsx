@@ -1407,9 +1407,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           </span>
         </div>
         <p className="codex-note">
-          {on(settings.hydraShowsHeadDetails, false)
-            ? t("Expands the floating panel over the chat into a scrollable live timeline of tool calls, file edits, and output. Chat messages and the sidebar are unchanged.")
-            : t("Shows a compact floating card over the chat with the task title, step bar, and edit/command/read counts. Chat messages and the sidebar are unchanged.")}
+          {t("Live steps are not wired in this build yet. The choice is saved, but floating panels keep their current layout.")}
         </p>
         <div className="kv">
           <span>{t("Floating panel layout")}</span>
@@ -1482,7 +1480,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         />
         <ToggleRow
           title="Commit and merge automatically when done"
-          detail="Off: the team's changes stay in your working copy for you to handle. On: Tivano commits them, pushes to the remote, opens a pull or merge request and tries to merge it; needs a configured remote and access."
+          detail="Commits and pushes the team's changes, opens a pull/merge request, and attempts to merge it. Requires a configured remote and access. Not wired in this build yet."
           on={on(settings.hydraAutoMerge, false)}
           onFlip={(v) => toggle("hydraAutoMerge", v)}
         />

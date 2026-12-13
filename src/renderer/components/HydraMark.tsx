@@ -365,7 +365,7 @@ export function HydraMark(props: {
               {t("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.")}
             </div>
           </div>
-          <div className="hi-hint">{t("Open the model picker in a chat to switch sub-agents off or on per chat.")}</div>
+          <div className="hi-hint">{t("Right-click the sub-agent button to switch sub-agents off or on per chat.")}</div>
           <div className="hi-actions">
             <button
               type="button"

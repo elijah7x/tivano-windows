@@ -95,7 +95,7 @@ export function HydraInfo(props: {
           />
           <div className="hi-hint">
             {t(
-              "Open the model picker in a chat to switch sub-agents off or on for that chat.",
+              "Right-click the sub-agent button to switch sub-agents off or on per chat.",
             )}
           </div>
         </>
