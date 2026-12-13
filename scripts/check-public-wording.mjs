@@ -4,8 +4,10 @@
 // sub-agent notices composed in main/shared code. It requires a zh-Hans
 // catalog entry for visible English copy and rejects internal codenames,
 // fixture/protocol terminology, and legacy head wording in that copy.
-// Internal identifiers, comments, IPC names, CSS classes, test fixtures and
+// Internal identifiers, comments, IPC names, CSS classes, test-only data and
 // model-facing delegation prompts/protocols are intentionally outside the scan.
+// The offline runtime children are scanned only for banned public terminology
+// because their generated chunks, approvals, plans and labels reach the UI.
 // The only user-visible extract of a report batch is the pending-work sentence
 // rendered by HydraReportRow, which the renderer scan covers; the machine
 // briefing around it stays internal like the frozen Swift implementation.
@@ -358,6 +360,22 @@ function scanMcpCatalog(file) {
   }
 }
 
+function scanOfflineFixture(file) {
+  // The offline runtime children are test doubles, but chunks, approval
+  // cards, tool rows, plans and model labels they emit are rendered in the
+  // real UI. Generated content is not catalogued as application copy; the
+  // public-term ban still applies so implementation names never reach it.
+  for (const lit of literals(file)) {
+    const text = lit.text;
+    const x = text.trim();
+    if (!x || lit.inTemplateHole) continue;
+    if (obviousInternal(x) && !/\s/.test(x)) continue;
+    if (x.startsWith("[mock:") || x.startsWith("[syn:")) continue; // scripted trigger markers
+    if (x.startsWith("codex-app-server-fixture/")) continue; // frozen wire user-agent
+    for (const b of banned) if (b.re.test(text)) add(`banned public term ${b.term}`, lit, text);
+  }
+}
+
 function scanVisibleProducer(file) {
   const providerSettings = /src[\\/]shared[\\/]providerSettings\.ts$/.test(file);
   for (const lit of literals(file)) {
@@ -415,6 +433,13 @@ for (const f of [
   const f = join(root, "src/shared/mcpCatalog.ts");
   if (process.env.PUBLIC_WORDING_DEBUG) console.error(`scan ${rel(f)}`);
   scanMcpCatalog(f);
+}
+for (const f of [
+  join(root, "tests/fixtures/codex-app-server.mjs"),
+  join(root, "tests/fixtures/synthetic-stdio.mjs"),
+]) {
+  if (process.env.PUBLIC_WORDING_DEBUG) console.error(`scan ${rel(f)}`);
+  scanOfflineFixture(f);
 }
 
 if (findings.length) {

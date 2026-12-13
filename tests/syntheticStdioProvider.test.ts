@@ -240,12 +240,12 @@ describe("SyntheticStdioProvider lifecycle", () => {
     expect(c.done).toBe(false);
   });
 
-  it("[syn:fail] surfaces a synthetic error event", async () => {
+  it("[syn:fail] surfaces an offline error event", async () => {
     const p = providerFor("chat");
     const { cb, c } = cbCollect();
     p.start(ctx("[syn:fail]", tmpWorkspace()), cb);
     await waitFor(() => c.errors.length === 1);
-    expect(c.errors[0]).toContain("synthetic failure");
+    expect(c.errors[0]).toContain("offline failure");
     await p.dispose();
   });
 

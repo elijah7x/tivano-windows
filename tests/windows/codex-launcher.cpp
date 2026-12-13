@@ -355,7 +355,7 @@ json fakeThread(const std::string& id, const std::string& cwd) {
       {"agentNickname", nullptr},
       {"agentRole", nullptr},
       {"gitInfo", nullptr},
-      {"name", "fixture-thread"},
+      {"name", "offline-thread"},
       {"turns", json::array()},
   };
 }

@@ -12,6 +12,7 @@ import { AttachChip } from "./AttachChip";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
 import { useT } from "../locale";
 import { translateError, translateNotice } from "../i18n";
+import { checkpointReasonText } from "../checkpointReason";
 import {
   invalidateMarkdownCache,
   prewarmMarkdown,
@@ -2245,7 +2246,9 @@ export function ChatView(props: {
                           ? t("Checkpoint invalidated")
                           : t("Checkpoint unavailable")}
                   </span>
-                  {ck.reason && <span className="ckpt-reason">{ck.reason}</span>}
+                  {checkpointReasonText(t, ck.reason) && (
+                    <span className="ckpt-reason">{checkpointReasonText(t, ck.reason)}</span>
+                  )}
                   {ck.touchedPaths.length > 0 && (
                     <span className="ckpt-paths">
                       {t("Files")}: {ck.touchedPaths.slice(0, 5).join(", ")}

@@ -898,10 +898,10 @@ describe("plan/todos/tool items (F03)", () => {
     expect(c.plans.size).toBe(1);
     const pi = [...c.plans.values()][0]!;
     expect(pi.done).toBe(true);
-    expect(pi.text).toBe("## Fixture plan\n1. Survey\n2. Draft\n3. Verify");
+    expect(pi.text).toBe("## Offline plan\n1. Survey\n2. Draft\n3. Verify");
     // The plan text never leaks into the assistant message.
-    expect(c.message).toContain("fixture response: plan the change");
-    expect(c.message).not.toContain("Fixture plan");
+    expect(c.message).toContain("offline response: plan the change");
+    expect(c.message).not.toContain("Offline plan");
     await p.dispose();
   });
 
@@ -944,16 +944,16 @@ describe("plan/todos/tool items (F03)", () => {
     const mcp = pick("item-mcp-")!;
     expect(mcp[0]!.status).toBe("started");
     expect(mcp[0]!.kind).toBe("mcp");
-    expect(mcp[0]!.title).toBe("fixture-mcp · lookup");
+    expect(mcp[0]!.title).toBe("offline-mcp · lookup");
     expect(mcp[1]!.status).toBe("completed");
-    expect(mcp[1]!.detail).toBe("mcp fixture result");
+    expect(mcp[1]!.detail).toBe("mcp offline result");
     const web = pick("item-web-")!;
     expect(web[0]!.kind).toBe("web");
-    expect(web[0]!.title).toBe("fixture plan search");
+    expect(web[0]!.title).toBe("offline plan search");
     expect(web[1]!.status).toBe("completed");
     const dyn = pick("item-dyn-")!;
     expect(dyn[0]!.kind).toBe("other");
-    expect(dyn[0]!.title).toBe("fixtureDynamicTool");
+    expect(dyn[0]!.title).toBe("offlineDynamicTool");
     expect(dyn[1]!.status).toBe("completed");
     await p.dispose();
   });
@@ -992,7 +992,7 @@ describe("engine plan/tool persistence (F03)", () => {
     const t = engine.snapshot().threads.find((x) => x.id === thread.id)!;
     const pm = t.messages.find((m) => m.kind === "plan")!;
     expect(pm.status).toBe("done");
-    expect(pm.content).toBe("## Fixture plan\n1. Survey\n2. Draft\n3. Verify");
+    expect(pm.content).toBe("## Offline plan\n1. Survey\n2. Draft\n3. Verify");
     const tm = t.messages.find((m) => m.kind === "todos")!;
     expect(tm.steps).toEqual([
       { text: "Survey the workspace", status: "done" },
@@ -1003,10 +1003,10 @@ describe("engine plan/tool persistence (F03)", () => {
     expect(toolMsgs.length).toBe(3);
     const mcpMsg = toolMsgs.find((m) => m.tool?.kind === "mcp")!;
     expect(mcpMsg.tool!.state).toBe("completed");
-    expect(mcpMsg.tool!.title).toBe("fixture-mcp · lookup");
-    expect(mcpMsg.tool!.detail).toBe("mcp fixture result");
+    expect(mcpMsg.tool!.title).toBe("offline-mcp · lookup");
+    expect(mcpMsg.tool!.detail).toBe("mcp offline result");
     const assistant = t.messages.find((m) => m.role === "assistant")!;
-    expect(assistant.content).not.toContain("Fixture plan");
+    expect(assistant.content).not.toContain("Offline plan");
     engine.shutdown();
     await codex.dispose();
     store.close();
@@ -1015,7 +1015,7 @@ describe("engine plan/tool persistence (F03)", () => {
     const store2 = new Store(root);
     store2.open();
     const t2 = store2.state.threads.find((x) => x.id === thread.id)!;
-    expect(t2.messages.find((m) => m.kind === "plan")!.content).toContain("Fixture plan");
+    expect(t2.messages.find((m) => m.kind === "plan")!.content).toContain("Offline plan");
     expect(t2.messages.find((m) => m.kind === "todos")!.steps!.length).toBe(3);
     expect(t2.messages.filter((m) => m.kind === "tool").length).toBe(3);
     store2.close();

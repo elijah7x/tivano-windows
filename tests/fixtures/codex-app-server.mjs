@@ -27,7 +27,7 @@
 //   "tool"           → commandExecution started + outputDelta + completed
 //   "plan"           → turn/plan/updated + plan item + mcpToolCall/webSearch/
 //                      dynamicToolCall items (NOT for "imode" prompts)
-//   "ckptfile"       → REALLY writes fixture-checkpoint.txt (and appends
+//   "ckptfile"       → REALLY writes offline-checkpoint.txt (and appends
 //                      to tracked.txt when present) inside the granted
 //                      cwd, then reports a structured fileChange item —
 //                      the checkpoint-turn fixture path (P2L);
@@ -123,7 +123,7 @@ function fakeThread(id, cwd, model, effort) {
     sessionId: `sess-${id}`,
     forkedFromId: null,
     parentThreadId: null,
-    preview: "fixture",
+    preview: "offline",
     ephemeral: false,
     section: null,
     sectionEnteredAt: null,
@@ -145,7 +145,7 @@ function fakeThread(id, cwd, model, effort) {
     agentNickname: null,
     agentRole: null,
     gitInfo: null,
-    name: "fixture-thread",
+    name: "offline-thread",
     turns: [],
   };
 }
@@ -215,7 +215,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
     schedule(() => {
       if (activeTurn !== t) return;
       if (failPred) {
-        completeTurn("failed", "fixture prediction failure");
+        completeTurn("failed", "offline prediction failure");
         return;
       }
       notify("item/started", {
@@ -360,7 +360,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
         // renderer's incremental streaming path is exercised end to end.
         lower.includes("long")
         ? (() => {
-            const seg = ["LONG-REPLY-HEAD"];
+            const seg = ["LONG-REPLY-START"];
             for (let i = 0; i < 300; i++) {
               seg.push(
                 `## Long ${i}\n\nLONG-REPLY part ${i} with **bold** and \`code\` ` +
@@ -374,7 +374,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
             seg.push("LONG-REPLY-TAIL");
             return seg.join("\n\n");
           })()
-        : `fixture response: ${prompt.slice(0, 80)}${meTag}${polTag}${cmTag}${diTag}`;
+        : `offline response: ${prompt.slice(0, 80)}${meTag}${polTag}${cmTag}${diTag}`;
     const chunks = lower.includes("long")
       ? (text.match(/[\s\S]{1,2000}/g) ?? [text])
       : lower.includes("slow")
@@ -399,14 +399,14 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
       }
       if (lower.includes("fail")) {
         notify("error", {
-          error: { message: "fixture failure", codexErrorInfo: "other", additionalDetails: null, misalignment: null },
+          error: { message: "offline failure", codexErrorInfo: "other", additionalDetails: null, misalignment: null },
           willRetry: false,
           threadId,
           turnId,
         });
         completeTurn("failed");
       } else if (lower.includes("limit forever")) {
-        completeTurn("failed", "usage limit reached on the fixture account");
+        completeTurn("failed", "usage limit reached on the offline account");
       } else if (/\blimit\b/.test(lower)) {
         // "limit[:N]" — a provider-worded failure whose bar-timestamp is
         // N seconds out (default 90): the F20 auto-continue exercise.
@@ -490,19 +490,19 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
       params = {
         threadId, turnId, itemId: "item-perm", environmentId: null, startedAtMs: Date.now(),
         cwd: w,
-        reason: "fixture requests permissions",
+        reason: "the offline runtime requests permissions",
         permissions: {
           network: { enabled: true },
           // Paths must live inside the granted workspace or the adapter
           // legitimately declines the request as unverifiable.
-          fileSystem: { read: [w + "/fixture-read"], write: [w + "/fixture-write"] },
+          fileSystem: { read: [w + "/offline-read"], write: [w + "/offline-write"] },
         },
       };
     } else if (wantFile) {
       method = "item/fileChange/requestApproval";
       params = {
         threadId, turnId, itemId: "item-file", startedAtMs: Date.now(),
-        reason: "fixture wants to write files",
+        reason: "the offline runtime wants to write files",
         grantRoot: threads.get(threadId)?.cwd ?? "/",
         availableDecisions: ["accept", "acceptForSession", "decline", "cancel"],
       };
@@ -510,8 +510,8 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
       method = "item/commandExecution/requestApproval";
       params = {
         kind: "command", threadId, turnId, itemId: "item-cmd", startedAtMs: Date.now(),
-        environmentId: null, reason: "fixture wants to run a command",
-        command: "echo fixture-command", cwd: threads.get(threadId)?.cwd ?? "/",
+        environmentId: null, reason: "the offline runtime wants to run a command",
+        command: "echo offline-command", cwd: threads.get(threadId)?.cwd ?? "/",
         // Frozen wire shape — the "amend" scenario adds the execpolicy
         // amendment object that only command requests may carry.
         availableDecisions: lower.includes("amend")
@@ -541,12 +541,12 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
         threadId, turnId, startedAtMs: Date.now(),
         item: {
           type: "commandExecution", id: itemId, pluginId: null, scriptPath: null,
-          command: "fixture-tool --run", cwd: threads.get(threadId)?.cwd ?? "/",
+          command: "offline-tool --run", cwd: threads.get(threadId)?.cwd ?? "/",
           processId: null, source: "fixture", status: "inProgress",
           commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null,
         },
       });
-      notify("item/commandExecution/outputDelta", { threadId, turnId, itemId, delta: "fixture tool output\n" });
+      notify("item/commandExecution/outputDelta", { threadId, turnId, itemId, delta: "offline tool output\n" });
     }, 10);
     schedule(() => {
       if (activeTurn !== t) return;
@@ -554,9 +554,9 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
         threadId, turnId, completedAtMs: Date.now(),
         item: {
           type: "commandExecution", id: itemId, pluginId: null, scriptPath: null,
-          command: "fixture-tool --run", cwd: threads.get(threadId)?.cwd ?? "/",
+          command: "offline-tool --run", cwd: threads.get(threadId)?.cwd ?? "/",
           processId: null, source: "fixture", status: "completed",
-          commandActions: [], aggregatedOutput: "fixture tool output\n", exitCode: 0, durationMs: 20,
+          commandActions: [], aggregatedOutput: "offline tool output\n", exitCode: 0, durationMs: 20,
         },
       });
       begin();
@@ -587,44 +587,44 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
         threadId, turnId, startedAtMs: Date.now(),
         item: { type: "plan", id: planItemId, text: "" },
       });
-      notify("item/plan/delta", { threadId, turnId, itemId: planItemId, delta: "## Fixture plan\n- streamed step" });
+      notify("item/plan/delta", { threadId, turnId, itemId: planItemId, delta: "## Offline plan\n- streamed step" });
       notify("item/started", {
         threadId, turnId, startedAtMs: Date.now(),
         item: {
-          type: "mcpToolCall", id: mcpId, server: "fixture-mcp", tool: "lookup",
+          type: "mcpToolCall", id: mcpId, server: "offline-mcp", tool: "lookup",
           arguments: { q: "plan" }, status: "inProgress", result: null, error: null,
         },
       });
       notify("item/started", {
         threadId, turnId, startedAtMs: Date.now(),
-        item: { type: "webSearch", id: webId, query: "fixture plan search", status: "inProgress" },
+        item: { type: "webSearch", id: webId, query: "offline plan search", status: "inProgress" },
       });
       notify("item/started", {
         threadId, turnId, startedAtMs: Date.now(),
-        item: { type: "dynamicToolCall", id: dynId, tool: "fixtureDynamicTool", status: "inProgress" },
+        item: { type: "dynamicToolCall", id: dynId, tool: "offlineDynamicTool", status: "inProgress" },
       });
     }, 10);
     schedule(() => {
       if (activeTurn !== t) return;
       notify("item/completed", {
         threadId, turnId, completedAtMs: Date.now(),
-        item: { type: "plan", id: planItemId, text: "## Fixture plan\n1. Survey\n2. Draft\n3. Verify" },
+        item: { type: "plan", id: planItemId, text: "## Offline plan\n1. Survey\n2. Draft\n3. Verify" },
       });
       notify("item/completed", {
         threadId, turnId, completedAtMs: Date.now(),
         item: {
-          type: "mcpToolCall", id: mcpId, server: "fixture-mcp", tool: "lookup",
+          type: "mcpToolCall", id: mcpId, server: "offline-mcp", tool: "lookup",
           arguments: { q: "plan" }, status: "completed",
-          result: { content: [{ type: "text", text: "mcp fixture result" }] }, error: null,
+          result: { content: [{ type: "text", text: "mcp offline result" }] }, error: null,
         },
       });
       notify("item/completed", {
         threadId, turnId, completedAtMs: Date.now(),
-        item: { type: "webSearch", id: webId, query: "fixture plan search", status: "completed" },
+        item: { type: "webSearch", id: webId, query: "offline plan search", status: "completed" },
       });
       notify("item/completed", {
         threadId, turnId, completedAtMs: Date.now(),
-        item: { type: "dynamicToolCall", id: dynId, tool: "fixtureDynamicTool", status: "completed" },
+        item: { type: "dynamicToolCall", id: dynId, tool: "offlineDynamicTool", status: "completed" },
       });
       notify("turn/plan/updated", {
         threadId, turnId,
@@ -647,8 +647,8 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
     const w = threads.get(threadId)?.cwd ?? "/";
     const changes = [];
     try {
-      writeFileSync(join(w, "fixture-checkpoint.txt"), `checkpoint fixture ${turnId}\n`);
-      changes.push({ path: "fixture-checkpoint.txt", kind: "add" });
+      writeFileSync(join(w, "offline-checkpoint.txt"), `checkpoint offline ${turnId}\n`);
+      changes.push({ path: "offline-checkpoint.txt", kind: "add" });
     } catch {
       /* workspace not writable — still reports only what it did */
     }
@@ -964,8 +964,8 @@ rl.on("line", (line) => {
         data: [
           {
             id: "fixture-model",
-            displayName: "Fixture Model",
-            description: "the synthetic default",
+            displayName: "Offline Model",
+            description: "the offline default",
             hidden: false,
             supportedReasoningEfforts: [
               { reasoningEffort: "low" },
@@ -978,8 +978,8 @@ rl.on("line", (line) => {
           },
           {
             id: "fixture-max",
-            displayName: "Fixture Max",
-            description: "the synthetic heavyweight",
+            displayName: "Offline Max",
+            description: "the offline heavyweight",
             hidden: false,
             supportedReasoningEfforts: [
               { reasoningEffort: "medium" },
@@ -1000,18 +1000,18 @@ rl.on("line", (line) => {
           // P1-25: five versions of one "fixture" vendor line — the
           // hide-outdated trim keeps the three newest; "… High" folds
           // behind its base row while the base is listed.
-          { id: "fixture-v1", displayName: "Fixture 1.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v2", displayName: "Fixture 2.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v3", displayName: "Fixture 3.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v4", displayName: "Fixture 4.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v5", displayName: "Fixture 5.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
-          { id: "fixture-v5-high", displayName: "Fixture 5.0 High", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "fixture-v1", displayName: "Offline 1.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "fixture-v2", displayName: "Offline 2.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "fixture-v3", displayName: "Offline 3.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "fixture-v4", displayName: "Offline 4.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "fixture-v5", displayName: "Offline 5.0", hidden: false, supportedReasoningEfforts: [], isDefault: false },
+          { id: "fixture-v5-high", displayName: "Offline 5.0 High", hidden: false, supportedReasoningEfforts: [], isDefault: false },
           ...(process.env.TIVANO_CODEX_FIXTURE_FAST_MODEL === "1"
             ? [
                 {
                   id: "gpt-5.6-terra",
                   displayName: "GPT-5.6 Terra",
-                  description: "the synthetic fast Terra model",
+                  description: "the offline fast Terra model",
                   hidden: false,
                   supportedReasoningEfforts: [
                     { reasoningEffort: "low" },
