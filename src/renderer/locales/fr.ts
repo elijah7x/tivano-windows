@@ -466,6 +466,8 @@ export const fr: Record<string, string> = {
   "WORKSPACE_INVALID": "ESPACE DE TRAVAIL INVALIDE",
   "Offline process capacity reached": "Limite de processus hors ligne atteinte",
   "Offline process runtime is not configured": "Le runtime de processus hors ligne n’est pas configuré",
+  "Offline process turn failed": "Échec du tour du processus hors ligne",
+  "the runtime executable must be an absolute path": "l’exécutable du runtime doit être un chemin absolu",
   "HANDSHAKE_TIMEOUT": "Délai de poignée de main du processus enfant dépassé",
   "PREMATURE_EXIT": "ARRÊT PRÉMATURÉ",
   "PROTOCOL_ERROR": "ERREUR DE PROTOCOLE",

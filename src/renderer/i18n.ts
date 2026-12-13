@@ -532,6 +532,8 @@ const zhHans: Record<string, string> = {
   "WORKSPACE_INVALID": "工作区路径无效",
   "Offline process capacity reached": "离线进程数量已达上限",
   "Offline process runtime is not configured": "离线进程运行环境未配置",
+  "Offline process turn failed": "离线进程本轮执行失败",
+  "the runtime executable must be an absolute path": "运行时执行文件必须是绝对路径",
   "HANDSHAKE_TIMEOUT": "子进程握手超时",
   "PREMATURE_EXIT": "子进程过早退出",
   "PROTOCOL_ERROR": "协议错误",

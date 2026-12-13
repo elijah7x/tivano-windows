@@ -216,8 +216,23 @@ function nearErrorConstructor(lit) {
   return /\b(?:EngineError|Error|CodexProviderError|CodexConfigError|CodexProtocolError|SyntheticProviderError)\s*\([^()]*$/.test(before);
 }
 function nearProviderEvent(lit) {
-  const before = lit.source.slice(Math.max(0, lit.index - 120), lit.index);
-  return /\bcb\.on(?:Error\s*\(|Notice\?\.\()\s*$/.test(before);
+  const before = lit.source.slice(Math.max(0, lit.index - 200), lit.index);
+  const call = /\bcb\.on(?:Error\s*\(|Notice\?\.\()/g;
+  let last = null;
+  let m;
+  while ((m = call.exec(before))) last = m;
+  if (!last) return false;
+  let depth = 1;
+  const tail = before.slice(last.index + last[0].length);
+  for (const ch of tail) {
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return false;
+    }
+  }
+  const immediate = before.slice(-80);
+  return /(?:\?\?|\|\||:)\s*$/.test(immediate) || /[\(,]\s*$/.test(immediate);
 }
 function nearVisibleProducerField(lit) {
   const before = lit.source.slice(Math.max(0, lit.index - 120), lit.index);
@@ -267,6 +282,7 @@ const unlocalizedExact = new Set(["T3 Code"]);
 function exemptFromCoverage(text) {
   const x = text.trim();
   if (unlocalizedExact.has(x)) return true;
+  if (x === "%@\n\n%@") return true;
   if (/^%@\s?(?:B|KB|MB|GB|TB|M|K)$/.test(x)) return true;
   if (/^%@\s(?:B|KB|MB|GB|TB)\s%@$/.test(x)) return true;
   if (/^%@\s?[—–\-·:.,]\s?%@$/.test(x)) return true;
@@ -378,6 +394,7 @@ function scanOfflineFixture(file) {
 
 function scanVisibleProducer(file) {
   const providerSettings = /src[\\/]shared[\\/]providerSettings\.ts$/.test(file);
+  const mainIndex = /src[\\/]main[\\/]index\.ts$/.test(file);
   for (const lit of literals(file)) {
     const text = lit.text;
     if (!text.trim() || internalInstruction.test(text)) continue;
@@ -399,7 +416,8 @@ function scanVisibleProducer(file) {
     // provider callback errors are scanned in their own visible contexts.
     const machineDiagnostic = /^[A-Z][A-Z0-9_]+(?:\s+mismatch)?:/.test(text);
     const visible =
-      (nearErrorConstructor(lit) && machineDiagnostic) ||
+      (nearErrorConstructor(lit) &&
+        (machineDiagnostic || (mainIndex && plausibleCopy(text)))) ||
       nearProviderEvent(lit) ||
       nearVisibleProducerField(lit) ||
       nearProviderLabel(lit) ||
@@ -423,6 +441,7 @@ for (const f of [
   join(root, "src/main/codexAppServerProvider.ts"),
   join(root, "src/main/codexRuntimeConfig.ts"),
   join(root, "src/main/mockProvider.ts"),
+  join(root, "src/main/index.ts"),
   join(root, "src/main/syntheticStdioProvider.ts"),
   join(root, "src/shared/providerSettings.ts"),
 ]) {

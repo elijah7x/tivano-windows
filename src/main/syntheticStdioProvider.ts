@@ -373,7 +373,7 @@ export class Connection {
         this.terminal = true;
         this.clearDeadline();
         this.cb.onError(
-          typeof payload.message === "string" ? payload.message : "synthetic turn failed",
+          typeof payload.message === "string" ? payload.message : "Offline process turn failed",
         );
         void this.transport.dispose();
         break;

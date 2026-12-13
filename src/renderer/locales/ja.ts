@@ -466,6 +466,8 @@ export const ja: Record<string, string> = {
   "WORKSPACE_INVALID": "ワークスペースのパスが無効です",
   "Offline process capacity reached": "オフラインプロセスの上限に達しました",
   "Offline process runtime is not configured": "オフラインプロセスランタイムが未設定です",
+  "Offline process turn failed": "オフラインプロセスのターンが失敗しました",
+  "the runtime executable must be an absolute path": "ランタイム実行ファイルは絶対パスである必要があります",
   "HANDSHAKE_TIMEOUT": "子プロセスのハンドシェイクがタイムアウトしました",
   "PREMATURE_EXIT": "子プロセスが予期せず終了しました",
   "PROTOCOL_ERROR": "プロトコルエラー",

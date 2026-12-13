@@ -466,6 +466,8 @@ export const ko: Record<string, string> = {
   "WORKSPACE_INVALID": "작업 공간 경로가 잘못됨",
   "Offline process capacity reached": "오프라인 프로세스 한도에 도달함",
   "Offline process runtime is not configured": "오프라인 프로세스 런타임이 구성되지 않음",
+  "Offline process turn failed": "오프라인 프로세스 턴 실패",
+  "the runtime executable must be an absolute path": "런타임 실행 파일은 절대 경로여야 합니다",
   "HANDSHAKE_TIMEOUT": "자식 프로세스 핸드셰이크 시간 초과",
   "PREMATURE_EXIT": "자식 프로세스가 조기 종료됨",
   "PROTOCOL_ERROR": "프로토콜 오류",

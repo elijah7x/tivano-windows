@@ -466,6 +466,8 @@ export const zhHant: Record<string, string> = {
   "WORKSPACE_INVALID": "工作區路徑無效",
   "Offline process capacity reached": "離線處理程序數量已達上限",
   "Offline process runtime is not configured": "離線處理程序執行環境未設定",
+  "Offline process turn failed": "離線處理程序本輪執行失敗",
+  "the runtime executable must be an absolute path": "執行環境執行檔必須是絕對路徑",
   "HANDSHAKE_TIMEOUT": "子處理程序握手逾時",
   "PREMATURE_EXIT": "子處理序過早結束",
   "PROTOCOL_ERROR": "通訊協定錯誤",
