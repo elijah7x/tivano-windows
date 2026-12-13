@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Frozen NewThreadPrompt e2e checks — the centred question and editable
 // affiliation before a thread's first message: project name as the link,
@@ -8,7 +8,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { boundedClose as closeBounded } from "./closeBound.mjs";
@@ -22,7 +22,9 @@ export async function runNewThreadPromptChecks({
   check,
   boundedClose,
 }) {
-  const launch = (label) => launchApp({}, label);
+  const pickedDir = mkdtempSync(join(tmpdir(), "tivano-ntp-picked-"));
+  const pickedName = basename(pickedDir);
+  const launch = (label) => launchApp({ TIVANO_TEST_OPEN_DIRECTORY: pickedDir }, label);
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
     if (!ok) throw new Error(name);
@@ -100,7 +102,7 @@ export async function runNewThreadPromptChecks({
   verify(
     "NTP-02 menu lists standalone + projects + add",
     menuText.includes("Work without a project") &&
-      menuText.includes("PROJECTS") &&
+      menuText.includes("Projects") &&
       menuText.includes("NTP Proj") &&
       menuText.includes("Add project…"),
     menuText,
@@ -157,19 +159,24 @@ export async function runNewThreadPromptChecks({
   await page.waitForSelector('.ntp-q .ntp-link:text-is("NTP Proj")', { timeout: 8000 });
   verify("NTP-04 moved back to the project", true);
 
-  // "Add project…" creates + moves in one flow (bounded inline field).
+  // "Add project…" uses the frozen folder panel path: every chosen folder is
+  // bound main-side and the thread moves into the last opened project. The
+  // deterministic main-owned test chooser supplies this synthetic folder.
   await page.locator(".ntp-q .ntp-link").click();
   await page.locator('.ntp-item:has-text("Add project…")').click();
-  await page.locator(".ntp-input").fill("NTP Added");
-  await page.locator('.ntp-add .btn:has-text("Add")').click();
   const s2 = await waitSnap(
     page,
     (s) =>
-      s.projects.some((p) => p.name === "NTP Added") &&
+      s.projects.some((p) => p.name === pickedName) &&
       s.threads.find((x) => x.id === th.id)?.projectId ===
-        s.projects.find((p) => p.name === "NTP Added")?.id,
+        s.projects.find((p) => p.name === pickedName)?.id,
   );
-  verify("NTP-05 add creates the project and moves the thread", true, s2.projects.length);
+  const pickedProject = s2.projects.find((p) => p.name === pickedName);
+  verify(
+    "NTP-05 add binds the picked folder and moves the thread",
+    pickedProject?.directoryStatus === "available" && typeof pickedProject?.directory === "string",
+    { projects: s2.projects.length, directoryStatus: pickedProject?.directoryStatus },
+  );
 
   // Escape closes the menu without moving.
   await page.locator(".ntp-q .ntp-link").click();
@@ -186,7 +193,7 @@ export async function runNewThreadPromptChecks({
   verify(
     "NTP-07 zh-Hans question + link",
     qZh.includes("我们要在") && qZh.includes("里构建什么") &&
-      (await page.locator(".ntp-q .ntp-link").innerText()) === "NTP Added" &&
+      (await page.locator(".ntp-q .ntp-link").innerText()) === pickedName &&
       headerZh === "新对话",
     { qZh, headerZh },
   );
@@ -254,6 +261,7 @@ export async function runNewThreadPromptChecks({
   ledger.exited = r.exited;
   ledger.outcome = r.killed ? `${r.outcome}+killed` : r.outcome;
   verify("NTP-12 instance closed cleanly", r.exited, r.outcome);
+  rmSync(pickedDir, { recursive: true, force: true });
 }
 
 export async function runNewThreadPromptStandalone() {

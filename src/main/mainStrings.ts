@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 
 import type { LanguageId } from "../shared/types";
@@ -17,6 +17,20 @@ export const MAIN_STRINGS = {
     ja: "フォルダーを開く",
     ko: "폴더 열기",
     fr: "Ouvrir un dossier",
+  },
+  "Add project": {
+    "zh-Hans": "添加项目",
+    "zh-Hant": "新增專案",
+    ja: "プロジェクトを追加",
+    ko: "프로젝트 추가",
+    fr: "Ajouter un projet",
+  },
+  "Choose a folder for your agents to work in.": {
+    "zh-Hans": "选择供智能体工作的文件夹。",
+    "zh-Hant": "選擇供代理運作的資料夾。",
+    ja: "エージェントが作業するフォルダーを選択してください。",
+    ko: "에이전트가 작업할 폴더를 선택하세요.",
+    fr: "Choisissez un dossier de travail pour vos agents.",
   },
   "Choose Codex executable": {
     "zh-Hans": "选择 Codex 程序",

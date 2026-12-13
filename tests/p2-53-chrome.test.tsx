@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-26.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-53 component tests: floating tray sidebar, lean top bar (capsule +
 // overflow menu + top-bar changes popover anchor), 8 consolidated Settings
@@ -743,7 +743,15 @@ describe("P2-53 window chrome simplification", () => {
     const dom = installMountedDom(async (channel, payload) => {
       calls.push({ channel, payload });
       if (channel === "threads:move-affiliation") return { moved: true };
-      if (channel === "projects:create") return { project: { id: "new-project" } };
+      if (channel === "projects:open-directory") {
+        return {
+          opened: [
+            { id: "first-opened", name: "First", createdAt: 10, expanded: true },
+            { id: "new-project", name: "Fresh", createdAt: 11, expanded: true },
+          ],
+          cancelled: false,
+        };
+      }
       throw new Error(`unexpected IPC channel in NewThreadPrompt test: ${channel}`);
     });
     try {
@@ -797,20 +805,15 @@ describe("P2-53 window chrome simplification", () => {
       );
       expect(addProject).toBeTruthy();
       await click(addProject!);
-      const input = elementByClass(dom.document.body, "ntp-input");
-      await act(async () => {
-        (reactProps(input).onChange as ((event: object) => void) | undefined)?.({
-          target: { value: "Fresh" },
-        });
-      });
-      await click(buttonByText(dom.document.body, "Add"));
       await act(async () => {
         await Promise.resolve();
         await Promise.resolve();
+        await Promise.resolve();
       });
+      expect(elementsByClass(dom.document.body, "ntp-input")).toHaveLength(0);
       expect(calls).toEqual([
         { channel: "threads:move-affiliation", payload: { id: thread.id, projectId: two.id } },
-        { channel: "projects:create", payload: { name: "Fresh" } },
+        { channel: "projects:open-directory", payload: {} },
         { channel: "threads:move-affiliation", payload: { id: thread.id, projectId: "new-project" } },
       ]);
 
@@ -827,7 +830,50 @@ describe("P2-53 window chrome simplification", () => {
     }
   });
 
-  it("keeps the location menu open and reports the detailed refusal when a move fails", async () => {
+  it("does not move the draft when the add-project folder chooser is cancelled", async () => {
+    const { thread: baseThread } = mockEnv("en");
+    const calls: { channel: string; payload: unknown }[] = [];
+    const dom = installMountedDom(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "projects:open-directory") return { opened: [], cancelled: true };
+      if (channel === "threads:move-affiliation") return { moved: true };
+      throw new Error(`unexpected IPC channel in NewThreadPrompt cancel test: ${channel}`);
+    });
+    try {
+      const thread: ChatThread = { ...baseThread, id: "cancel-p008", projectId: null, title: "New thread" };
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(NewThreadPrompt, { thread, project: null, projects: [] }),
+          ),
+        );
+      });
+      await click(buttonByText(container, "Work without a project"));
+      const addProject = descendants(dom.document.body).find(
+        (el) => el.getAttribute("data-testid") === "location-add-project",
+      );
+      expect(addProject).toBeTruthy();
+      await click(addProject!);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(calls).toEqual([{ channel: "projects:open-directory", payload: {} }]);
+      expect(dom.document.body.toString()).not.toContain("ntp-menu");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("closes the location menu before reporting the detailed refusal when a move fails", async () => {
     const { thread: baseThread } = mockEnv("en");
     const calls: { channel: string; payload: unknown }[] = [];
     const dom = installMountedDom(async (channel, payload) => {
@@ -867,7 +913,7 @@ describe("P2-53 window chrome simplification", () => {
       ]);
       expect(clientStore.lastError).toContain("Could not change thread location");
       expect(clientStore.lastError).toContain("Thread location can only be changed before the first message.");
-      expect(dom.document.body.toString()).toContain("ntp-menu");
+      expect(dom.document.body.toString()).not.toContain("ntp-menu");
       await act(async () => {
         root.unmount();
       });

@@ -1,16 +1,18 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-12.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Bounded port of Tivano/App/Views/Chat/NewThreadPrompt.swift (v3.2.2):
+// Bounded port of Tivano/App/Views/Chat/NewThreadPrompt.swift and the
+// PopoverItem row contract in Tivano/UI/Chrome/Popovers.swift (v3.2.2):
 // the centred question and editable affiliation before a thread's first
 // message. Moves go through threads:move-affiliation — the engine only
 // allows them before the first message and main closes the thread's
-// terminals, matching frozen. Bounded: "Add project…" uses the same
-// name-first inline field the sidebar offers (projects:create auto-binds a
-// managed directory); the frozen folder panel is not ported.
+// terminals, matching frozen. "Add project…" uses the main-owned folder
+// chooser (projects:open-directory), adds every chosen folder, and moves
+// into the last opened project; cancelling the chooser leaves the thread
+// where it is.
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ChatThread, Project } from "../../shared/types";
+import type { ChatThread, OpenDirectoryResult, Project } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { canChangeThreadAffiliation } from "../../shared/threadAffiliation";
 import { useT } from "../locale";
@@ -28,9 +30,7 @@ export function NewThreadPrompt(props: {
   const t = useT();
   const { thread, project, projects } = props;
   const [choosing, setChoosing] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [moving, setMoving] = useState(false);
-  const [newName, setNewName] = useState("");
   const [menuAnchor, setMenuAnchor] = useState<AnchorRect | null>(null);
   const movingRef = useRef(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
@@ -54,7 +54,7 @@ export function NewThreadPrompt(props: {
     align: "center",
     constrainSideHeight: true,
     gap: 4,
-    layoutKey: `${orderedProjects.length}:${adding}:${moving}`,
+    layoutKey: `${orderedProjects.length}:${moving}`,
   });
 
   useEffect(() => {
@@ -63,13 +63,11 @@ export function NewThreadPrompt(props: {
       const target = e.target as Node;
       if (wrapRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       setChoosing(false);
-      setAdding(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         setChoosing(false);
-        setAdding(false);
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -104,7 +102,6 @@ export function NewThreadPrompt(props: {
         return;
       }
       setChoosing(false);
-      setAdding(false);
     }).catch(() => {
       /* callApi already surfaced the banner */
     }).finally(() => {
@@ -113,14 +110,19 @@ export function NewThreadPrompt(props: {
     });
   };
 
-  const submitNew = () => {
-    const name = newName.trim();
-    if (!name) return;
-    void callApi("projects:create", { name }).then((r) => {
-      const made = r as { project?: { id: string } } | { id?: string } | undefined;
-      const id = (made as { project?: { id: string } })?.project?.id ?? (made as { id?: string })?.id;
-      if (id) move(id);
-    }).catch(() => {});
+  // Frozen addProjectAndMove: the panel may add several folders and the
+  // last added project receives the chat; cancellation simply returns nil,
+  // so an empty/cancelled result never moves the thread.
+  const addProjectAndMove = () => {
+    if (!canMove) return;
+    void callApi("projects:open-directory", {}).then((r) => {
+      const res = r as OpenDirectoryResult | undefined;
+      if (res?.errors?.length) clientStore.reportError(res.errors.join("\n"));
+      const added = res?.opened?.length ? res.opened[res.opened.length - 1] : undefined;
+      if (added) move(added.id);
+    }).catch(() => {
+      /* callApi already surfaced the banner */
+    });
   };
 
   // LocalizedStringKey interpolation cannot style one substituted phrase in
@@ -145,9 +147,15 @@ export function NewThreadPrompt(props: {
         className="ntp-item"
         data-testid="location-standalone"
         disabled={!canMove || moving}
-        onClick={() => move(null)}
+        onClick={() => {
+          // Frozen PopoverItem: the row closes its popover first, then runs
+          // its action asynchronously so a panel/alert is never swallowed.
+          setChoosing(false);
+          move(null);
+        }}
       >
         <span className="ntp-check" aria-hidden="true">{!thread.projectId ? "✓" : ""}</span>
+        <span className="ntp-icon" aria-hidden="true">🗨</span>
         <span className="ntp-name">{t("Work without a project")}</span>
       </button>
       <div className="ntp-sep" />
@@ -161,7 +169,10 @@ export function NewThreadPrompt(props: {
           className="ntp-item"
           data-testid={`location-project-${p.id}`}
           disabled={!canMove || moving}
-          onClick={() => move(p.id)}
+          onClick={() => {
+            setChoosing(false);
+            move(p.id);
+          }}
         >
           <span className="ntp-check" aria-hidden="true">{thread.projectId === p.id ? "✓" : ""}</span>
           <span className="ntp-icon" aria-hidden="true">{p.icon ?? "📁"}</span>
@@ -169,34 +180,20 @@ export function NewThreadPrompt(props: {
         </button>
       ))}
       <div className="ntp-sep" />
-      {adding ? (
-        <div className="ntp-add">
-          <input
-            className="ntp-input"
-            autoFocus
-            value={newName}
-            placeholder={t("Project name")}
-            aria-label={t("Project name")}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") submitNew();
-              if (e.key === "Escape") {
-                e.stopPropagation();
-                setAdding(false);
-              }
-            }}
-          />
-          <button type="button" className="btn" onClick={submitNew} disabled={!newName.trim()}>
-            {t("Add")}
-          </button>
-        </div>
-      ) : (
-        <button type="button" className="ntp-item" data-testid="location-add-project" disabled={!canMove || moving} onClick={() => setAdding(true)}>
-          <span className="ntp-check" aria-hidden="true" />
-          <span className="ntp-icon" aria-hidden="true">＋</span>
-          <span className="ntp-name">{t("Add project…")}</span>
-        </button>
-      )}
+      <button
+        type="button"
+        className="ntp-item"
+        data-testid="location-add-project"
+        disabled={!canMove || moving}
+        onClick={() => {
+          setChoosing(false);
+          addProjectAndMove();
+        }}
+      >
+        <span className="ntp-check" aria-hidden="true" />
+        <span className="ntp-icon" aria-hidden="true">＋</span>
+        <span className="ntp-name">{t("Add project…")}</span>
+      </button>
     </div>
   );
 
