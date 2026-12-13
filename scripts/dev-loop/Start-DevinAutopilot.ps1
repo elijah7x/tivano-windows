@@ -2544,10 +2544,53 @@ function Resolve-HydrogenProgressPath {
   return (Join-Path (Join-Path (Join-Path (Join-Path $HydrogenRoot 'lanes') $laneId) 'state') 'progress-hydrogen.json')
 }
 
+function Get-PrGateSummaryInfo {
+  param([string]$SummaryPath)
+  if (-not (Test-Path -LiteralPath $SummaryPath -PathType Leaf)) { return $null }
+  $read = Read-JsonFileChecked $SummaryPath
+  if (-not $read.ok -or $null -eq $read.data) { return $null }
+  $verdict = ([string](Get-JsonProp $read.data 'verdict')).Trim().ToLowerInvariant()
+  $headSha = ([string](Get-JsonProp $read.data 'headSha')).Trim()
+  $mtimeUtc = $null
+  try { $mtimeUtc = (Get-Item -LiteralPath $SummaryPath -ErrorAction Stop).LastWriteTimeUtc } catch { $mtimeUtc = $null }
+  return [pscustomobject]@{
+    verdict = $verdict
+    headSha = $headSha
+    lastWriteUtc = $mtimeUtc
+  }
+}
+
+function Test-PrHasActiveGate {
+  param(
+    [int]$PrNumber,
+    $BusyProcs = @(),
+    [switch]$SkipScheduledTaskCheck
+  )
+  if ($PrNumber -le 0) { return $false }
+  $prPat = '(?i)(?:-PrNumber[\s:"]+' + $PrNumber + '\b|\bpr-' + $PrNumber + '-)'
+  $dirPat = '(?i)(?:\\|/)gate(?:\\|/)pr-' + $PrNumber + '-|(?:\\|/)runs(?:\\|/)pr-' + $PrNumber + '-'
+  foreach ($p in @($BusyProcs)) {
+    if ($null -eq $p) { continue }
+    $cmd = [string](Get-JsonProp $p 'CommandLine')
+    if ([string]::IsNullOrWhiteSpace($cmd)) { continue }
+    if (($cmd -match $script:IdentifiedTaskPattern -and $cmd -match $prPat) -or ($cmd -match $dirPat)) {
+      return $true
+    }
+  }
+  if (-not $SkipScheduledTaskCheck) {
+    try {
+      $runningTasks = @(Get-ScheduledTask -TaskPath '\TivanoDevLoop\' -ErrorAction SilentlyContinue |
+        Where-Object { $_.TaskName -like ('gate-pr-' + $PrNumber + '-*') -and ([string]$_.State) -eq 'Running' })
+      if ($runningTasks.Count -gt 0) { return $true }
+    } catch { }
+  }
+  return $false
+}
+
 function Write-StalePrReport {
   # Lists open nyx/ PRs whose head commit is at least $StalePrHours hours old and that have used
-  # at least $StalePrGateRuns gate runs, in <autopilot>\stale-prs.json, and returns the list for
-  # Invoke-AutoParkStale; the report itself changes nothing.
+  # at least $StalePrGateRuns failing gate runs, in <autopilot>\stale-prs.json, and returns the list
+  # for Invoke-AutoParkStale; the report itself changes nothing.
   param($OpenPrs)
   $gateRoot = Join-Path $script:AutopilotDir 'gate'
   $parkedPath = Join-Path $script:AutopilotDir 'parked.json'
@@ -2558,6 +2601,9 @@ function Write-StalePrReport {
       $parkedEntries = @($parkedRead.data)
     }
   }
+  $busyProcs = @()
+  try { $busyProcs = @(Get-BusyAutopilotProcesses) } catch { $busyProcs = @() }
+  $forceStaleMinAgeHours = 2.0
   $nowUtc = [DateTime]::UtcNow
   $stale = New-Object Collections.Generic.List[object]
   $backfill = New-Object Collections.Generic.List[object]
@@ -2567,12 +2613,18 @@ function Write-StalePrReport {
     if (-not $head.StartsWith('nyx/')) { continue }
     if ($head -like 'nyx/parity-sync-*') { continue }
     $num = [int](Get-JsonProp $pr 'number')
-    $runs = 0
+    $failedSummaries = New-Object Collections.Generic.List[object]
     if (Test-Path -LiteralPath $gateRoot -PathType Container) {
-      $runs = @(Get-ChildItem -LiteralPath $gateRoot -Directory -Filter ('pr-' + $num + '-*') -ErrorAction SilentlyContinue |
-          Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'summary.json') -PathType Leaf }).Count
+      foreach ($rd in @(Get-ChildItem -LiteralPath $gateRoot -Directory -Filter ('pr-' + $num + '-*') -ErrorAction SilentlyContinue)) {
+        $info = Get-PrGateSummaryInfo -SummaryPath (Join-Path $rd.FullName 'summary.json')
+        if ($null -ne $info -and $info.verdict -eq 'fail') {
+          $null = $failedSummaries.Add($info)
+        }
+      }
     }
+    $runs = $failedSummaries.Count
     if ($runs -lt $StalePrGateRuns) { continue }
+    if (Test-PrHasActiveGate -PrNumber $num -BusyProcs $busyProcs) { continue }
     $headSha = ([string](Get-JsonProp $pr 'headRefOid')).Trim()
     $skipParked = $false
     $forceStale = $false
@@ -2594,21 +2646,16 @@ function Write-StalePrReport {
         $skipParked = $true
         break
       }
-      # Reworked parked PR (new head): stale again once it has used $StalePrGateRuns gate runs since it was parked,
-      # whatever its commit age, so a PR that keeps getting pushed cannot be reworked forever.
+      # Reworked parked PR (new head): stale again once it has accumulated $StalePrGateRuns
+      # failing gate runs since it was parked (excluding pass/unavailable) and the latest commit
+      # is past the grace window with no active gate running.
       $parkedAt = Parse-UtcTimestamp ([string](Get-JsonProp $pEntry 'parkedAtUtc'))
       $reworkRuns = 0
-      foreach ($rd in @(Get-ChildItem -LiteralPath $gateRoot -Directory -Filter ('pr-' + $num + '-*') -ErrorAction SilentlyContinue)) {
-        $rs = Join-Path $rd.FullName 'summary.json'
-        if (-not (Test-Path -LiteralPath $rs -PathType Leaf)) { continue }
+      foreach ($fs in $failedSummaries) {
         if ($null -ne $parkedAt) {
-          if ((Get-Item -LiteralPath $rs).LastWriteTimeUtc -gt $parkedAt) { $reworkRuns++ }
+          if ($null -ne $fs.lastWriteUtc -and $fs.lastWriteUtc -gt $parkedAt) { $reworkRuns++ }
         } else {
-          $rsRead = Read-JsonFileChecked $rs
-          if ($rsRead.ok -and $null -ne $rsRead.data) {
-            $rsSha = ([string](Get-JsonProp $rsRead.data 'headSha')).Trim()
-            if (-not [string]::IsNullOrWhiteSpace($rsSha) -and -not $rsSha.Equals($pSha, [StringComparison]::OrdinalIgnoreCase)) { $reworkRuns++ }
-          }
+          if (-not [string]::IsNullOrWhiteSpace($fs.headSha) -and -not $fs.headSha.Equals($pSha, [StringComparison]::OrdinalIgnoreCase)) { $reworkRuns++ }
         }
       }
       if ($reworkRuns -ge $StalePrGateRuns) {
@@ -2642,10 +2689,13 @@ function Write-StalePrReport {
       }
     }
     # Without the head commit date (lookup failed) make no stale decision this tick.
-    if ($null -eq $lastCommit -and -not $forceStale) { continue }
-    if ($null -eq $lastCommit) { $lastCommit = $nowUtc }
+    if ($null -eq $lastCommit) { continue }
     $ageHours = ($nowUtc - $lastCommit).TotalHours
-    if ($ageHours -lt $StalePrHours -and -not $forceStale) { continue }
+    if ($forceStale) {
+      if ($ageHours -lt $forceStaleMinAgeHours) { continue }
+    } elseif ($ageHours -lt $StalePrHours) {
+      continue
+    }
     $lane = 'devin'
     if ($head.StartsWith('nyx/h-')) { $lane = 'hydrogen' }
     $null = $stale.Add([ordered]@{
