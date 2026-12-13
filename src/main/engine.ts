@@ -2179,6 +2179,7 @@ export class Engine {
         ? { hydraHeads: opts.hydraReport }
         : {}),
       ...(opts?.hydraBrief === true ? { hydraBrief: true } : {}),
+      ...(opts?.authored === false ? { unauthored: true } : {}),
       ...(attached.length > 0
         ? {
             attachments: attached.map(({ id, name, size }) => ({ id, name, size })),
@@ -2276,7 +2277,7 @@ export class Engine {
             turn,
             text,
             opts,
-            "WORKSPACE_NOT_CONFIGURED: the head's checkout is missing or moved",
+            "WORKSPACE_NOT_CONFIGURED: the sub-agent's checkout is missing or moved",
             attached,
           );
           return turn;
@@ -2685,7 +2686,7 @@ export class Engine {
           // grant checks instead of widening this exception.
           if (!this.paths!.dirLive(workspace.directory)) {
             throw new Error(
-              "WORKSPACE_NOT_CONFIGURED: the head's checkout is missing or moved",
+              "WORKSPACE_NOT_CONFIGURED: the sub-agent's checkout is missing or moved",
             );
           }
         } else if (!live.projectId) {
@@ -3044,7 +3045,9 @@ export class Engine {
           : Math.round(this.quietStopMs / 60_000);
         this.appendNotice(
           thread,
-          `${this.provider.descriptor.label} sent nothing for ${minutes} minutes${toolRunning ? " while a tool ran" : ""}, so Tivano stopped the turn.`,
+          toolRunning
+            ? `${this.provider.descriptor.label} sent nothing for ${minutes} minutes while a tool ran, so Tivano stopped the turn.`
+            : `${this.provider.descriptor.label} sent nothing for ${minutes} minutes, so Tivano stopped the turn.`,
           "error",
           turn.id,
         );
@@ -3946,7 +3949,7 @@ export class Engine {
       hydraPairId !== null &&
       (hydraPairId.length === 0 || hydraPairId.length > 120)
     )
-      throw new EngineError("invalid hydra pair id");
+      throw new EngineError("invalid combo id");
     if (
       hydraPairId !== undefined &&
       hydraPairId !== null &&
@@ -4786,7 +4789,7 @@ export class Engine {
     this.assertMutable();
     const thread = this.mustThread(threadId);
     this.ensureThreadLoaded(threadId);
-    if (thread.hydraHead) throw new EngineError("heads have no sub-agent mode");
+    if (thread.hydraHead) throw new EngineError("sub-agents cannot delegate further");
     // Frozen canSwitchChimeraMode: the adaptive switch is locked in both
     // directions while the chat's sub-agents are at work, delegations
     // still wait to report (hydraLeadBusy covers running heads and
@@ -5758,7 +5761,7 @@ export class Engine {
     if (!lead || lead.hydraHead) return;
     this.appendNotice(
       lead,
-      `${info.name} is waiting for your answer. Open it from the Hydra panel to reply.`,
+      `${info.name} is waiting for your answer. Open it from the sub-agents panel to reply.`,
       "info",
     );
   }
@@ -6120,7 +6123,7 @@ export class Engine {
 
   /** The pair-bound launch view for a lead (frozen AppModel.hydraLaunch,
    *  bounded): the stored pair applies only while it names this build's
-   *  one provider; undefined while Hydra is off for app or chat. */
+   *  one provider; undefined while sub-agents are off for app or chat. */
   /** P1-36: the chat's sub-agent mode (frozen picker semantics —
    *  absent = derived: a saved pair means Preset, otherwise
    *  Same-model). */
@@ -6132,7 +6135,7 @@ export class Engine {
    *  consults a saved pair (frozen selectCurrentModelHydra); Preset
    *  and Adaptive resolve it, a missing one degrading to the
    *  same-model launch (bounded — the combo editor lives in
-   *  Settings › Hydra). */
+   *  Settings › Sub-agents & Combos). */
   private hydraPairForMode(lead: ChatThread): HydraPair | undefined {
     if (this.subagentModeFor(lead) === "same") return undefined;
     const s = this.store.state.settings;
@@ -6372,10 +6375,10 @@ export class Engine {
     const msg =
       queuedCount === 1
         ? hasCap
-          ? `Sub-agent limit reached (${cap})\n1 task is queued: at most ${cap} sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.`
+          ? `Sub-agent limit reached (${cap})\n1 task is queued: at most ${cap} sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.`
           : `Sub-agent limit reached (${cap})\n1 task is queued: at most ${cap} sub-agents run at once. It goes out on its own as a running sub-agent finishes.`
         : hasCap
-          ? `Sub-agent limit reached (${cap})\n${queuedCount} tasks are queued: at most ${cap} sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.`
+          ? `Sub-agent limit reached (${cap})\n${queuedCount} tasks are queued: at most ${cap} sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.`
           : `Sub-agent limit reached (${cap})\n${queuedCount} tasks are queued: at most ${cap} sub-agents run at once. They go out on their own as running sub-agents finish.`;
     this.appendNotice(lead, msg, "info");
   }
@@ -6560,7 +6563,7 @@ export class Engine {
           // concurrency slot forever unless the head ends honestly.
           this.failHydraStart(
             cur,
-            `Hydra: the rework of ${name} could not start: ${(err as Error)?.message ?? String(err)}`,
+            `Sub-agents: the rework of ${name} could not start: ${(err as Error)?.message ?? String(err)}`,
             { note: true },
           );
           return;
@@ -6576,7 +6579,7 @@ export class Engine {
         if (cur?.hydraHead?.status === "running")
           this.failHydraStart(
             cur,
-            `Hydra: the rework of ${name} could not start because its backup could not finish (${
+            `Sub-agents: the rework of ${name} could not start because its backup could not finish (${
               e instanceof Error ? e.message : "unknown error"
             }).`,
             { note: true },
@@ -6998,7 +7001,7 @@ export class Engine {
         this.hydraFallbackNoted.add(noteKey);
         this.appendNotice(
           lead,
-          `Hydra: ${launch.headsFallbackNote}`,
+          `Sub-agents: ${launch.headsFallbackNote}`,
           "info",
         );
       }
@@ -7103,7 +7106,7 @@ export class Engine {
       if (!isAbsolute(expanded)) {
         return this.failHydraStart(
           head,
-          `Hydra: no project named ${routeRef} is in the sidebar, so ${persona.name} did not start.`,
+          `Sub-agents: no project named ${routeRef} is in the sidebar, so ${persona.name} did not start.`,
           { note: true },
         );
       }
@@ -7144,7 +7147,7 @@ export class Engine {
         if (cur?.hydraHead?.status === "running")
           this.failHydraStart(
             cur,
-            `Hydra: ${persona.name} did not start because its backup could not finish (${
+            `Sub-agents: ${persona.name} did not start because its backup could not finish (${
               e instanceof Error ? e.message : "unknown error"
             }).`,
             { note: true },
@@ -7170,7 +7173,7 @@ export class Engine {
     if (!this.hydraCheckoutUsable(head)) {
       return this.failHydraStart(
         head,
-        `Hydra: ${persona.name} did not start because its checkout could not be read.`,
+        `Sub-agents: ${persona.name} did not start because its checkout could not be read.`,
         { note: true },
       );
     }
@@ -7182,7 +7185,7 @@ export class Engine {
     } catch (err) {
       return this.failHydraStart(
         head,
-        `The head could not start: ${(err as Error)?.message ?? String(err)}`,
+        `The sub-agent could not start: ${(err as Error)?.message ?? String(err)}`,
       );
     }
     // A turn that failed synchronously already ended the head through
@@ -7210,7 +7213,7 @@ export class Engine {
     const head: ChatThread = {
       id: randomUUID(),
       projectId,
-      title: d.task.slice(0, 60) || `Hydra head ${persona.name}`,
+      title: d.task.slice(0, 60) || `Sub-agent ${persona.name}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       messages: [],
@@ -7868,7 +7871,7 @@ export class Engine {
     // than fail later at exec-verify.
     if (!this.paths) {
       return refuse(
-        `Hydra: ${personaName} did not start because its checkout could not be read.`,
+        `Sub-agents: ${personaName} did not start because its checkout could not be read.`,
       );
     }
     // HydraPaths.canonical: normalized absolute, realpath when live.
@@ -7882,7 +7885,7 @@ export class Engine {
     // it would fall through to mkdirSync in the process CWD.
     if (!isAbsolute(raw)) {
       return refuse(
-        `Hydra: ${display} is not a folder on this PC, so ${personaName} did not start.`,
+        `Sub-agents: ${display} is not a folder on this PC, so ${personaName} did not start.`,
       );
     }
     // HydraPaths.canonical resolves symlinks in the EXISTING prefix —
@@ -7920,7 +7923,7 @@ export class Engine {
     const homeLower = sepFold(home);
     if (lower !== homeLower && this.hydraTouchesProtectedRoot(canonical)) {
       return refuse(
-        `Hydra: ${display} is a system folder, so ${personaName} did not start.`,
+        `Sub-agents: ${display} is a system folder, so ${personaName} did not start.`,
       );
     }
     // Frozen home route: every owned file must stay under home and out
@@ -7932,7 +7935,7 @@ export class Engine {
       for (const file of files) {
         if (!hydraOwnedPathIsSafe(file, home)) {
           return refuse(
-            `Hydra: ${file} lists files outside ${home}, so ${personaName} did not start.`,
+            `Sub-agents: ${file} lists files outside ${home}, so ${personaName} did not start.`,
           );
         }
       }
@@ -7943,7 +7946,7 @@ export class Engine {
           this.hydraTouchesProtectedRoot(resolved)
         ) {
           return refuse(
-            `Hydra: ${file} is a system folder, so ${personaName} did not start.`,
+            `Sub-agents: ${file} is a system folder, so ${personaName} did not start.`,
           );
         }
       }
@@ -7960,7 +7963,7 @@ export class Engine {
       this.hydraTouchesProtectedRoot(canonical)
     ) {
       return refuse(
-        `Hydra: ${canonical} is a system folder, so ${personaName} did not start.`,
+        `Sub-agents: ${canonical} is a system folder, so ${personaName} did not start.`,
       );
     }
     // Missing folder → created only when its parent is a live folder
@@ -7981,7 +7984,7 @@ export class Engine {
       }
       if (exists)
         return refuse(
-          `Hydra: ${display} is not a folder on this PC, so ${personaName} did not start.`,
+          `Sub-agents: ${display} is not a folder on this PC, so ${personaName} did not start.`,
         );
       let parentIsDir = false;
       try {
@@ -7991,13 +7994,13 @@ export class Engine {
       }
       if (!parentIsDir)
         return refuse(
-          `Hydra: ${display} is not a folder on this PC, so ${personaName} did not start.`,
+          `Sub-agents: ${display} is not a folder on this PC, so ${personaName} did not start.`,
         );
       try {
         mkdirSync(canonical);
       } catch {
         return refuse(
-          `Hydra: ${display} is not a folder on this PC, so ${personaName} did not start.`,
+          `Sub-agents: ${display} is not a folder on this PC, so ${personaName} did not start.`,
         );
       }
       // The folder was born this instant — its canonical form is itself.
@@ -8012,7 +8015,7 @@ export class Engine {
     const probe = this.hydraGitProbe(canonical);
     if (probe.state === "broken")
       return refuse(
-        `Hydra: ${display} is not a Git checkout Tivano can read, so ${personaName} did not start.`,
+        `Sub-agents: ${display} is not a Git checkout Tivano can read, so ${personaName} did not start.`,
       );
     // Frozen applyHydraRoute(checkout: identity.checkout): a routed
     // subdir's checkout is the enclosing repo's top-level — the head
@@ -8032,7 +8035,7 @@ export class Engine {
         this.hydraTouchesProtectedRoot(probe.root)
       ) {
         return refuse(
-          `Hydra: ${display} is a system folder, so ${personaName} did not start.`,
+          `Sub-agents: ${display} is a system folder, so ${personaName} did not start.`,
         );
       }
       canonical = probe.root;
@@ -8083,7 +8086,7 @@ export class Engine {
         this.paths.registerUser(project.id, attachDir);
       } catch {
         return refuse(
-          `Hydra: ${personaName} did not start because its checkout could not be read.`,
+          `Sub-agents: ${personaName} did not start because its checkout could not be read.`,
         );
       }
     }
@@ -8115,7 +8118,7 @@ export class Engine {
         lead.messages.push({
           id: `hydranote-${randomUUID()}`,
           role: "system",
-          content: `Hydra: routed a head into ${canonical}, which joined the sidebar as project ${project.name}.`,
+          content: `Sub-agents: routed a sub-agent into ${canonical}, which joined the sidebar as project ${project.name}.`,
           status: "done",
           ts: Date.now(),
           kind: "notice",
@@ -8138,7 +8141,7 @@ export class Engine {
         });
         project = undefined;
         return refuse(
-          `Hydra: ${personaName} did not start because its checkout could not be read.`,
+          `Sub-agents: ${personaName} did not start because its checkout could not be read.`,
         );
       }
     }
@@ -8249,7 +8252,7 @@ export class Engine {
     if (!this.hydraCheckoutUsable(cur)) {
       return this.failHydraStart(
         cur,
-        `Hydra: ${persona.name} did not start because its checkout could not be read.`,
+        `Sub-agents: ${persona.name} did not start because its checkout could not be read.`,
         { note: true },
       );
     }
@@ -8287,7 +8290,7 @@ export class Engine {
       }
       return this.failHydraStart(
         cur,
-        `The head could not start: ${(err as Error)?.message ?? String(err)}`,
+        `The sub-agent could not start: ${(err as Error)?.message ?? String(err)}`,
       );
     }
     if (cur.hydraHead!.status !== "running") return;
@@ -8315,7 +8318,7 @@ export class Engine {
     if (!this.hydraCheckoutUsable(head)) {
       return this.failHydraStart(
         head,
-        `Hydra: ${persona.name} did not start because its checkout could not be read.`,
+        `Sub-agents: ${persona.name} did not start because its checkout could not be read.`,
         { note: true },
       );
     }
@@ -8361,7 +8364,7 @@ export class Engine {
     } catch (err) {
       return this.failHydraStart(
         cur,
-        `The head could not start: ${(err as Error)?.message ?? String(err)}`,
+        `The sub-agent could not start: ${(err as Error)?.message ?? String(err)}`,
       );
     }
     if (cur.hydraHead!.status !== "running") return;
@@ -8474,9 +8477,13 @@ export class Engine {
     if (lead) {
       if (landing.conflicts.length) {
         const files = landing.conflicts.map((f) => `\`${f}\``).join(", ");
+        const conflictNote =
+          landing.conflicts.length === 1
+            ? `${name}'s work landed; the lead is settling a conflict in 1 file.\n${files}\n\nThe checkout had moved on where ${name} was working, so the merge was three-way and left markers in this file. The lead resolves them before the work goes out; nothing to do on your side.`
+            : `${name}'s work landed; the lead is settling a conflict in ${landing.conflicts.length} files.\n${files}\n\nThe checkout had moved on where ${name} was working, so the merge was three-way and left markers in these files. The lead resolves them before the work goes out; nothing to do on your side.`;
         this.appendNotice(
           lead,
-          `${name}'s work landed; the lead is settling a conflict in ${landing.conflicts.length === 1 ? "1 file" : `${landing.conflicts.length} files`}.\n${files}\n\nThe checkout had moved on where ${name} was working, so the merge was three-way and left markers in ${landing.conflicts.length === 1 ? "this file" : "these files"}. The lead resolves them before the work goes out; nothing to do on your side.`,
+          conflictNote,
           "info",
         );
       }
@@ -8753,7 +8760,8 @@ export class Engine {
             m.role === "user" &&
             m.hydraHeads === undefined &&
             !m.content.startsWith("[Hydra]") &&
-            !m.content.startsWith("Hydra did not send"),
+            !m.content.startsWith("Hydra did not send") &&
+            !m.content.startsWith("Sub-agents did not send"),
         )
         .at(-1)?.content ?? ""
     );
@@ -9003,7 +9011,7 @@ export class Engine {
     this.assertMutable();
     const thread = this.mustThread(threadId);
     this.ensureThreadLoaded(threadId);
-    if (!thread.hydraHead) throw new EngineError("not a hydra head");
+    if (!thread.hydraHead) throw new EngineError("not a sub-agent");
     if (thread.hydraHead.status !== "running") return;
     const w = this.hydraWatchdogs.get(threadId);
     if (w) clearTimeout(w);
@@ -9068,11 +9076,11 @@ export class Engine {
     const thread = this.mustThread(threadId);
     this.ensureThreadLoaded(threadId);
     const info = thread.hydraHead;
-    if (!info) throw new EngineError("not a hydra head");
+    if (!info) throw new EngineError("not a sub-agent");
     if (info.status !== "stopped" && info.status !== "failed")
-      throw new EngineError("only a failed or stopped head can be continued");
+      throw new EngineError("only a failed or stopped sub-agent can be continued");
     if (info.baseTree === undefined || thread.worktreeDir === undefined)
-      throw new EngineError("the head has no retained copy to continue in");
+      throw new EngineError("the sub-agent has no retained copy to continue in");
     return this.sendTurn(threadId, Engine.FAILED_TURN_CONTINUE_MESSAGE);
   }
 
@@ -9113,12 +9121,19 @@ export class Engine {
       if (msg) {
         const stripped = withoutDelegationBlock(msg.content);
         const dispatched = Math.max(0, sent - castHeld);
-        const verb =
-          status === "interrupted" || status === "cancelled" ? "was stopped" : "failed";
+        const stopped = status === "interrupted" || status === "cancelled";
         const note =
-          dispatched > 0
-            ? `Hydra sent ${dispatched === 1 ? "one head" : `${dispatched} heads`} before the turn ${verb}; the rest of the block never went out.`
-            : `Hydra dropped the pending sub-agent block because the turn ${verb}.`;
+          dispatched === 1
+            ? stopped
+              ? "One sub-agent went out before the turn stopped; the rest of the block never went out."
+              : "One sub-agent went out before the turn failed; the rest of the block never went out."
+            : dispatched > 1
+              ? stopped
+                ? `${dispatched} sub-agents went out before the turn stopped; the rest of the block never went out.`
+                : `${dispatched} sub-agents went out before the turn failed; the rest of the block never went out.`
+              : stopped
+                ? "The pending sub-agent block was dropped because the turn stopped."
+                : "The pending sub-agent block was dropped because the turn failed.";
         msg.content = stripped ? `${stripped}\n\n*${note}*` : `*${note}*`;
         this.store.update(() => {});
         this.emit({ type: "thread-updated", thread });
@@ -9825,7 +9840,7 @@ export class Engine {
       // project or the app-owned standalone task workspace.
       if (!this.paths?.dirLive(homeCheckout)) {
         throw new EngineError(
-          "WORKSPACE_NOT_CONFIGURED: the head's checkout is missing or moved",
+          "WORKSPACE_NOT_CONFIGURED: the sub-agent's checkout is missing or moved",
         );
       }
       return { projectId: "", directory: homeCheckout };

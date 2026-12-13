@@ -248,7 +248,7 @@ describe("P2-39 provider model", () => {
     });
   });
 
-  it("labels the Codex offline fixture instead of presenting it as a real CLI", () => {
+  it("labels the Codex offline runtime instead of presenting it as a real CLI", () => {
     const fixture = providerEntries(
       appInfo({ mode: "codex", providerId: "codex" }),
       setup({
@@ -259,8 +259,8 @@ describe("P2-39 provider model", () => {
     )[0]!;
     expect(fixture).toMatchObject({
       id: "codex",
-      name: "Codex (offline fixture)",
-      route: "Offline Codex protocol fixture — deterministic, no real CLI or model",
+      name: "Codex (offline runtime)",
+      route: "Offline Codex runtime — deterministic, no live CLI or model",
       status: "ready",
     });
     const fixtureSetup = setup({
@@ -269,7 +269,7 @@ describe("P2-39 provider model", () => {
       runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
     });
     const html = renderToStaticMarkup(section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), fixtureSetup));
-    expect(html).toContain("Codex (offline fixture)");
+    expect(html).toContain("Codex (offline runtime)");
     expect(html).not.toContain("Automatic update checks are off.");
     expect(html).not.toContain("Version unknown");
   });
@@ -336,7 +336,7 @@ describe("P2-39 Settings > Providers view", () => {
       expect(html).toContain(s);
     }
     expect(translate("zh-Hans", "Needs attention")).toBe("需要关注");
-    expect(translate("zh-Hans", "Codex (offline fixture)")).toBe("Codex（离线夹具）");
+    expect(translate("zh-Hans", "Codex (offline runtime)")).toBe("Codex（离线运行环境）");
   });
 
   it("opens provider choosing inside its card and saves visibility", async () => {

@@ -612,6 +612,10 @@ export interface Message {
    *  message.isHydraBrief) — rendered as the "Name's brief" pill,
    *  not a plain user bubble. */
   hydraBrief?: boolean;
+  /** System-authored control turns (delegation refusals/reviews) are
+   *  provider input, never user-visible copy. Report batches and head
+   *  briefs carry their own render markers and stay visible. */
+  unauthored?: boolean;
 }
 
 export type ApprovalOptionRole = "approve" | "deny";

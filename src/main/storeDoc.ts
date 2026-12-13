@@ -191,6 +191,8 @@ const vMessage = vObject({
   // F22 head-brief marker — absent on every pre-A70 store (frozen
   // isHydraBrief); the pill render keys off its presence.
   hydraBrief: vOptional(vBoolean),
+  // System-authored control turns stay out of the visible timeline.
+  unauthored: vOptional(vBoolean),
 });
 
 const vProviderThread = vObject({

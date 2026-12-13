@@ -201,7 +201,15 @@ describe("SyntheticStdioProvider lifecycle", () => {
     const ws = tmpWorkspace();
     p.start(ctx("one", ws), cb);
     await waitFor(() => p.activeChildren >= 1);
-    expect(() => p.start(ctx("two", ws), cb)).toThrowError(/SYNTHETIC_CAPACITY/);
+    let capacityError: unknown;
+    try {
+      p.start(ctx("two", ws), cb);
+    } catch (error) {
+      capacityError = error;
+    }
+    expect(capacityError).toBeInstanceOf(SyntheticProviderError);
+    expect((capacityError as SyntheticProviderError).code).toBe("SYNTHETIC_CAPACITY");
+    expect((capacityError as Error).message).toBe("Offline process capacity reached");
     await p.dispose();
   });
 
@@ -686,7 +694,15 @@ describe("lead integration — reservations and response ordering", () => {
       const first = p.start(context, cb);
       p.start({ ...context, turnId: "second" }, cb);
       expect(p.activeChildren).toBe(0);
-      expect(() => p.start({ ...context, turnId: "overflow" }, cb)).toThrowError(/CAPACITY/);
+      let capacityError: unknown;
+      try {
+        p.start({ ...context, turnId: "overflow" }, cb);
+      } catch (error) {
+        capacityError = error;
+      }
+      expect(capacityError).toBeInstanceOf(SyntheticProviderError);
+      expect((capacityError as SyntheticProviderError).code).toBe("SYNTHETIC_CAPACITY");
+      expect((capacityError as Error).message).toBe("Offline process capacity reached");
       first.cancel();
       p.start({ ...context, turnId: "replacement" }, cb);
       await Promise.resolve();

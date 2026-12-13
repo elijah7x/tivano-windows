@@ -1111,7 +1111,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
       {!isSearching && (
         <p className="codex-note">
           {t(
-            "Set this model's default reasoning effort and fast mode. New chats may inherit the current chat or a Hydra preset instead. Right-click to move the model to another group.",
+            "Set this model's default reasoning effort and fast mode. New chats may inherit the current chat or a combo instead. Right-click to move the model to another group.",
           )}
         </p>
       )}

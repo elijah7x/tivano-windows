@@ -20,7 +20,7 @@ import { useT } from "../locale";
 import { api, callApi, clientStore, tryCall } from "../client";
 
 /** Port of v3.0.0 `MessageText.markdown`: returns the markdown source
- *  without Hydra delegation fences (which render as cards), trimmed. */
+ *  without Sub-agents delegation fences (which render as cards), trimmed. */
 export function markdownMessageText(source: string): string {
   const kept: string[] = [];
   let skipping = false;

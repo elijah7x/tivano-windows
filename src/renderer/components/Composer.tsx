@@ -300,10 +300,10 @@ export function Composer(props: {
   };
   const providerName =
     props.mode === "synthetic-stdio"
-      ? t("Synthetic stdio")
+      ? t("Offline process")
       : props.mode === "codex"
         ? t("Codex")
-        : t("Mock Provider");
+        : t("Offline provider");
 
   const send = () => {
     if (readOnly) return;

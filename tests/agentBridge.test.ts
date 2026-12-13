@@ -611,7 +611,7 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
       expect(listed.models[0]).toEqual({
         id: "codex/fixture-model",
         label: "Fixture Model",
-        providerName: "Codex (offline fixture)",
+        providerName: "Codex (offline runtime)",
         isDefault: true,
       });
       expect(listed.models.filter((m) => m.isDefault)).toHaveLength(1);

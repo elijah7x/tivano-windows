@@ -15,6 +15,17 @@ import { renderMarkdown } from "../markdown";
 
 const hex = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
+/** Frozen HydraReportsPopover.stillAtWorkSentence: the report batch's
+ *  machine-readable opening stays out of the popover; only a pending
+ *  "still at work" sentence is user-facing there. */
+function stillAtWorkSentence(intro: string): string | undefined {
+  const at = intro.indexOf("still at work");
+  if (at < 0) return undefined;
+  const stop = intro.lastIndexOf(".", at);
+  const sentence = intro.slice(stop < 0 ? 0 : stop + 1).trim();
+  return sentence === "" ? undefined : sentence;
+}
+
 function list(names: string[], t: (k: string, ...v: string[]) => string): string {
   if (names.length <= 1) return names[0] ?? "";
   return (
@@ -210,7 +221,7 @@ export function HydraReportRow(props: {
         <div
           className="hydra-report-pop"
           role="dialog"
-          aria-label={t("Heads' reports")}
+          aria-label={t("Sub-agent reports")}
           style={{
             left: pos.left,
             maxHeight: pos.maxH,
@@ -228,7 +239,9 @@ export function HydraReportRow(props: {
               <span className="hr-pop-names">{digest.heads.map((h) => h.name).join(", ")}</span>
             </div>
           )}
-          {digest.intro && <p className="hr-intro">{digest.intro}</p>}
+          {digest.intro && stillAtWorkSentence(digest.intro) && (
+            <p className="hr-intro">{stillAtWorkSentence(digest.intro)}</p>
+          )}
           <div className="hr-cards">{digest.heads.map(headCard)}</div>
         </div>
       )}

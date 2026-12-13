@@ -23,7 +23,7 @@ const zhHans: Record<string, string> = {
   "Allow": "允许",
   "Allow once": "允许一次",
   "Grant requested permissions": "授予请求的权限",
-  "Apply file changes": "应用文件更改",
+  "Apply file changes": "应用文件改动",
   "Allow for this turn": "允许本轮",
   "Codex requests permissions": "Codex 请求权限",
   "Codex requests approval": "Codex 请求批准",
@@ -31,7 +31,7 @@ const zhHans: Record<string, string> = {
   "answered": "已答",
   "Other…": "其他…",
   "Skip": "跳过",
-  "Next": "下一题",
+  "Next": "下一个",
   "Sent — waiting for Codex": "已发送 —— 等待 Codex",
   "Allow for session": "本次会话允许",
   "Always allow": "始终允许",
@@ -54,17 +54,17 @@ const zhHans: Record<string, string> = {
   "found": "已找到",
   "not found on PATH": "未在 PATH 中找到",
   "Worktrees": "Worktree",
-  "Pair presets": "结对预设",
-  "Add a preset to your model picker.": "一键把预设加入模型选择器。",
-  "Needs a provider": "需要 Provider",
-  "Set up %@ to add this pair.": "先配置 %@ 才能添加此结对。",
-  "Set up a provider in Settings, and its models bring their pairs here.":
-    "在设置中配置 Provider 后，其模型对应的结对会出现在这里。",
-  "%@ lead, %@ heads": "%@ 主导，%@ 执行",
-  "%@ effort": "%@ 强度",
-  "Lead %@, heads %@ effort": "主导 %@，执行 %@ 强度",
-  "Lead %@ effort": "主导 %@ 强度",
-  "Heads %@ effort": "执行 %@ 强度",
+  "Suggested combos": "推荐模型搭配",
+  "Add a suggested combo to your model picker.": "添加推荐模型搭配，即可在模型选择器中使用。",
+  "Needs a provider": "需要配置服务商",
+  "Set up %@ to add this combo.": "请先配置 %@，再添加此模型搭配。",
+  "Set up a provider in Settings, and its models bring their combos here.":
+    "在设置中配置服务商后，其模型对应的模型搭配会显示在这里。",
+  "%@ lead, %@ sub-agents": "主代理 %@，子代理 %@",
+  "%@ effort": "%@ 推理强度",
+  "Lead %@, sub-agents %@ effort": "主代理 %1$@ 强度，子代理 %2$@ 强度",
+  "Lead %@ effort": "主代理 %@ 强度",
+  "Sub-agents %@ effort": "子代理 %@ 强度",
   "Pull requests open with the GitHub CLI (gh), GitLab CLI (glab), Cursor Origin CLI (origin) or Gitea CLI (tea) from your PATH.":
     "拉取请求由 PATH 中的 GitHub CLI (gh)、GitLab CLI (glab)、Cursor Origin CLI (origin) 或 Gitea CLI (tea) 打开。",
   "Merge/PR handoffs need the matching CLI on PATH. Sign-in is never probed — Tivano does not touch forge credentials, and browser sign-in needs a real authorization server this build does not have.":
@@ -79,23 +79,23 @@ const zhHans: Record<string, string> = {
   "Stop": "停止",
   "Retry": "重试",
   "Continue": "继续",
-  "Continue this head in its own session": "在该子智能体自己的会话中继续",
+  "Continue sub-agent": "继续此子代理",
   "Error": "错误",
-  "Today": "今日聚焦",
+  "Today": "今日",
   "Yesterday": "昨天",
   "Archive": "归档",
-  "Search archived chats": "搜索已归档的聊天",
-  "All chats": "全部聊天",
+  "Search archived chats": "搜索已归档对话",
+  "All chats": "全部对话",
   "Chats": "对话",
   "All projects": "所有项目",
   "No project": "无项目",
-  "No matching chats": "没有匹配的聊天",
-  "Delete all archived chats (%lld)": "删除全部归档对话（%lld）",
+  "No matching chats": "没有匹配的对话",
+  "Delete all archived chats (%lld)": "删除全部已归档对话（%lld）",
   "Delete matching chats (%lld)": "删除匹配的对话（%lld）",
   "Delete all archived threads?": "删除所有已归档的对话？",
-  "Delete matching archived chats?": "删除匹配的已归档聊天？",
-  "%lld chats": "%lld 个聊天",
-  "Chat type": "聊天类型",
+  "Delete matching archived chats?": "删除匹配的已归档对话？",
+  "%lld chats": "%lld 个对话",
+  "Chat type": "对话类型",
   "Project": "项目",
   "Confirm before deleting threads": "删除对话前确认",
   "Conversation outline": "对话大纲",
@@ -111,27 +111,27 @@ const zhHans: Record<string, string> = {
   "Thinking": "思考中",
   // F03 WorkingIndicator — rotating words (frozen WorkingWords) + live
   // work summary + quiet label.
-  "Pondering": "斟酌中",
+  "Pondering": "琢磨中",
   "Scheming": "谋划中",
   "Brewing": "酝酿中",
   "Weaving": "编织中",
-  "Tinkering": "打磨中",
+  "Tinkering": "摆弄中",
   "Musing": "沉思中",
   "Composing": "构思中",
-  "Sifting": "梳理中",
-  "Untangling": "理顺中",
+  "Sifting": "筛选中",
+  "Untangling": "梳理中",
   "Distilling": "提炼中",
-  "Sketching": "勾勒中",
-  "Plotting": "筹划中",
-  "Riffing": "展开中",
-  "Combobulating": "整合中",
-  "Percolating": "过滤中",
-  "Marinating": "浸润中",
-  "Noodling": "琢磨中",
-  "Puzzling": "推敲中",
-  "Conjuring": "唤想中",
-  "Creating": "生成中",
-  "Dancing": "跃动中",
+  "Sketching": "草拟中",
+  "Plotting": "规划中",
+  "Riffing": "即兴发挥中",
+  "Combobulating": "整理思绪中",
+  "Percolating": "沉淀中",
+  "Marinating": "酝酿中",
+  "Noodling": "随想中",
+  "Puzzling": "钻研中",
+  "Conjuring": "施法中",
+  "Creating": "创建中",
+  "Dancing": "起舞中",
   "No response for %@ min…": "已 %@ 分钟无响应…",
   "Earlier steps": "之前的步骤",
   "Worked": "已处理",
@@ -182,7 +182,7 @@ const zhHans: Record<string, string> = {
   "Nature & Animals": "自然与动物",
   "Everyday Life": "日常生活",
   "Leisure & Entertainment": "休闲娱乐",
-  "Symbols & Communication": "标记与沟通",
+  "Symbols & Communication": "符号与沟通",
   "Project name": "项目名称",
   "Delete project": "删除项目",
   "Delete thread": "删除对话",
@@ -195,21 +195,21 @@ const zhHans: Record<string, string> = {
   "Declined": "已拒绝",
   "Failed": "失败",
   "Command": "命令",
-  "Read": "读取",
+  "Read": "已读取",
   "Search": "搜索",
   "Web": "网页",
-  "Agent": "子代理",
+  "Agent": "智能体",
   "Tool": "工具",
   "Edit %@ files": "编辑 %@ 个文件",
   "Generate image": "生成图片",
   "Review": "审查",
-  "Send out a head": "派出子代理",
-  "Brief a head": "向子代理下达任务",
-  "Wait for heads": "等待子代理",
-  "Recall a head": "召回子代理",
-  "Resume a head": "恢复子代理",
-  "List heads": "列出子代理",
-  "Web search": "网页搜索",
+  "Send out a sub-agent": "派出子代理",
+  "Brief a sub-agent": "向子代理交代任务",
+  "Wait for sub-agents": "等待子代理",
+  "Recall a sub-agent": "召回子代理",
+  "Resume a sub-agent": "恢复子代理",
+  "List sub-agents": "列出子代理",
+  "Web search": "网络搜索",
   "Context window": "上下文窗口",
   "%@ of the context window used": "已使用上下文窗口的 %@",
   "Usage": "用量",
@@ -222,7 +222,7 @@ const zhHans: Record<string, string> = {
   "%@ tokens": "%@ tokens",
   "Total tokens recorded this year.": "今年记录的 token 总量。",
   "Less": "少",
-  "More": "多",
+  "More": "更多",
   "Each day on its own, against the busiest day of the year":
     "每天单独统计，与全年最忙的一天对比",
   "Each week as one shade, against the busiest week":
@@ -230,7 +230,7 @@ const zhHans: Record<string, string> = {
   "The running total, so the year fills as it goes":
     "累计总量，随时间推移逐渐填满全年",
   "Archive thread": "归档对话",
-  "Could not change thread location": "无法更改对话位置",
+  "Could not change thread location": "无法更改对话归属",
   "Restore thread": "恢复对话",
   "Archived": "已归档",
   "Pin thread": "置顶对话",
@@ -256,10 +256,10 @@ const zhHans: Record<string, string> = {
   "Cancel wait": "取消等待",
   "Hand off to a new chat": "转交新对话",
   "Command palette": "命令面板",
-  "Search threads, projects and actions": "搜索对话、项目与操作",
-  "Nothing matches “%@”": "没有匹配“%@”的结果",
-  "Toggle terminal": "切换终端",
-  "Toggle changes": "切换更改",
+  "Search threads, projects and actions": "搜索对话、项目和操作",
+  "Nothing matches “%@”": "没有与“%@”匹配的内容",
+  "Toggle terminal": "显示或隐藏终端",
+  "Toggle changes": "显示或隐藏改动",
   "Switch to plan mode": "切换到计划模式",
   "Switch to build mode": "切换到构建模式",
   "Task": "任务",
@@ -271,8 +271,7 @@ const zhHans: Record<string, string> = {
   "%@ is working": "%@ 正在工作",
   "%d sub-agents working": "%d 个子代理工作中",
   "Sub-agent": "子代理",
-  "Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.":
-    "不自动打开悬浮面板。对话中仍会显示子代理的运行状态，需要时可手动打开面板。",
+  "Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.": "不自动打开悬浮面板。对话中仍会显示子代理的运行状态，需要时可手动打开面板。",
   "When multiple sub-agents run, later running sub-agents automatically open their own floating panels in the chat area.": "多个子代理并行时，后续正在运行的子代理会在对话区域中自动打开各自的悬浮面板。",
   "Opens one team panel; use its rows to open a sub-agent's chat.": "打开一个团队面板；通过其中的行打开子代理的对话。",
   "Text generation": "文本生成",
@@ -296,9 +295,9 @@ const zhHans: Record<string, string> = {
   "Stopped after %@": "%@ 后停止",
   "Failed after %@": "%@ 后失败",
   "Show this turn's steps": "显示本轮的步骤",
-  "1 step": "1 个步骤",
+  "1 step": "1 步",
   "%@ steps": "%@ 个步骤",
-  "Prevent sleep while tasks are running": "任务运行时阻止睡眠",
+  "Prevent sleep while tasks are running": "任务运行时防止休眠",
   "Keep computer awake": "保持电脑唤醒",
   "Keep computer and screen awake": "保持电脑与屏幕唤醒",
   "While tasks run, the computer won't doze off. Keep computer awake lets the screen turn off on its own; Keep computer and screen awake leaves it lit too, which helps when an agent needs to see a front end. Manual sleep and closing the lid still work.": "任务运行时，电脑不会休眠。「保持电脑唤醒」允许屏幕自行熄灭；「保持电脑与屏幕唤醒」会让屏幕保持点亮，便于 Agent 查看前端界面。手动睡眠与合上盖子仍然有效。",
@@ -374,15 +373,15 @@ const zhHans: Record<string, string> = {
   // F01 frozen General "New threads" + "Conversation" rows
   "New threads": "新对话",
   "Default location": "默认位置",
-  "Follow the latest chat": "跟随最近的对话",
+  "Follow the latest chat": "跟随最近对话",
   "Tasks (no project)": "任务(不属于项目)",
   "By default, follow the latest chat's location, including Tasks. Applies only to ordinary new chats; creating a chat from a project still places it in that project.":
-    "默认跟随最近对话的位置(包括任务)。仅适用于普通新对话;从项目中创建的对话仍然放在该项目里。",
+    "默认跟随最近对话所在位置，包括任务。此设置仅影响普通新建对话；从项目中明确新建的对话仍归属该项目。",
   "Permissions": "权限",
   "Workspace": "工作区",
   "Where a new thread makes its changes": "新对话在哪里做出修改",
   "Local": "本地",
-  "New worktree": "新 worktree",
+  "New worktree": "新建 worktree",
   // P1-39: workspace modes — frozen verbatim zh-Hans.
   "Edits your project folder directly, and creates a Git worktree when another chat is already active there.":
     "默认直接修改当前文件夹；同一 Git 项目已有对话运行时，自动新建 worktree 隔离改动。",
@@ -397,19 +396,19 @@ const zhHans: Record<string, string> = {
   "Could not save the library": "无法保存资料库",
   "Conversation": "对话",
   "Show thinking": "显示思考过程",
-  "The working line opens to the agent's thinking": "工作行可展开查看 agent 的思考过程",
-  "Working line": "工作行",
-  "A card with the turn's progress bar, or a plain line": "带轮次进度条的卡片,或一行纯文本",
+  "The working line opens to the agent's thinking": "展开工作状态栏可查看智能体的思考过程",
+  "Working line": "工作状态栏",
+  "A card with the turn's progress bar, or a plain line": "以带进度条的卡片或简洁的单行形式显示",
   "Card": "卡片",
   "Line": "单行",
-  "Supervised": "监督",
+  "Supervised": "需确认",
   "Auto-accept edits": "自动接受编辑",
   "Auto": "自动",
   "Full access": "完全访问",
-  "Asks before commands and file changes": "执行命令和文件修改前先询问",
-  "Edits files freely, asks before other actions": "可自由编辑文件,其他操作先询问",
-  "The provider's reviewer approves routine actions": "由提供方的审查器批准常规操作",
-  "Runs commands and edits without asking": "直接执行命令和编辑,不再询问",
+  "Asks before commands and file changes": "执行命令和修改文件前先征求确认",
+  "Edits files freely, asks before other actions": "直接编辑文件，执行其他操作前先征求确认",
+  "The provider's reviewer approves routine actions": "由服务商的审核机制批准常规操作",
+  "Runs commands and edits without asking": "执行命令和编辑文件时无需确认",
   "Untitled project": "未命名项目",
   "No threads yet": "还没有对话",
   "This thread had an interrupted turn. It was not resumed automatically.":
@@ -422,7 +421,7 @@ const zhHans: Record<string, string> = {
   "Stopped.": "已停止。",
   "Stopped with an error.": "出错停止。",
   "Interrupted": "已中断",
-  "Synthetic command": "合成命令",
+  "Offline command": "离线命令",
   "Nothing will be executed regardless of the answer.":
     "无论选择什么都不会真正执行任何命令。",
   "Auto-approved by an earlier grant": "由之前的授权自动批准",
@@ -435,7 +434,7 @@ const zhHans: Record<string, string> = {
   "Softness": "柔和度",
   "That file isn't a supported image.": "该文件不是受支持的图片。",
   "That image is too large (25 MB max).": "图片过大（上限 25 MB）。",
-  "Could not use that picture.": "无法使用该图片。",
+  "Could not use that picture.": "无法使用这张图片。",
   "Transparency": "透明度",
   "Backdrop opacity": "背景不透明度",
   "This window stays opaque — the slider controls how strongly the wallpaper shows through the interface, not the desktop behind it.":
@@ -469,13 +468,12 @@ const zhHans: Record<string, string> = {
   "Close": "关闭",
   "Create": "创建",
   "Type a message": "输入消息",
-  "Mock Provider": "模拟提供方",
-  "Synthetic provider — no real model, tools or commands":
-    "合成提供方 —— 无真实模型、工具或命令",
+  "Offline provider": "离线服务商",
+  "Offline provider — no live model, tools or commands":
+    "离线服务商 —— 无真实模型、工具或命令",
   "Turn already running": "已有轮次在运行",
   "A turn is already running on this thread": "此对话已有轮次在运行",
   "a turn is already running on this thread": "此对话已有轮次在运行",
-  "heads have no sub-agent mode": "子智能体没有子代理模式",
   "switch modes when no sub-agents are at work": "请在没有子代理正在工作时切换模式",
   "Open link": "打开链接",
   "Tivano Windows": "Tivano Windows",
@@ -483,10 +481,10 @@ const zhHans: Record<string, string> = {
   "not resumed": "未继续",
   "Nothing here yet — send a message below": "还没有内容 —— 在下方发送一条消息",
   "What should we build?": "我们要构建什么？",
-  "What should we build in %@?": "要在 %@ 里构建什么？",
-  "Work without a project": "不关联项目",
-  "Choose another project": "选择另一个项目",
-  "Choose thread location": "选择对话位置",
+  "What should we build in %@?": "我们要在 %@ 里构建什么？",
+  "Work without a project": "不在项目里工作",
+  "Choose another project": "选择其他项目",
+  "Choose thread location": "选择对话归属",
   "Add project…": "添加项目…",
   "Add": "添加",
   "Replied": "已回复",
@@ -496,8 +494,8 @@ const zhHans: Record<string, string> = {
   "%@ commands": "%@ 条命令",
   "1 read": "1 次读取",
   "%@ reads": "%@ 次读取",
-  "Nothing done yet": "还没有动作",
-  "New thread in %@": "在“%@”中新建对话",
+  "Nothing done yet": "尚未完成任何操作",
+  "New thread in %@": "在 %@ 中新建对话",
   "Ask %@ to build, fix or explain.": "让 %@ 构建、修复或解释。",
   "interrupted by restart — not resumed": "因重启中断 —— 未继续",
   "Dismiss": "忽略",
@@ -506,15 +504,15 @@ const zhHans: Record<string, string> = {
   "no such pending approval": "没有对应的待审批请求",
   "approval already resolved": "该审批已处理",
   "unknown approval option": "未知审批选项",
-  "Synthetic provider error (synthetic fail).":
-    "合成提供方错误（synthetic fail）。",
-  "Synthetic provider error (synthetic fail-quiet).":
-    "合成提供方错误（synthetic fail-quiet）。",
-  "Mock Provider (synthetic — no real model, tools or commands)":
-    "模拟提供方（合成 —— 无真实模型、工具或命令）",
-  "Synthetic action requested by the Mock Provider. Nothing will be executed regardless of the answer.":
-    "模拟提供方发起的合成动作，无论选择什么都不会真正执行。",
-  "Phase-1 vertical-slice approval exercise.": "Phase-1 纵向切片审批演练。",
+  "Offline provider error (forced failure).":
+    "离线服务商错误（故意失败）。",
+  "Offline provider error (forced quiet failure).":
+    "离线服务商错误（静默的故意失败）。",
+  "Offline provider (no live model, tools or commands)":
+    "离线服务商（无真实模型、工具或命令）",
+  "The offline provider requested an action. Nothing will be executed regardless of the answer.":
+    "离线服务商请求执行一个操作。无论选择哪个答案，都不会真正执行。",
+  "Offline provider approval exercise.": "离线服务商审批演练。",
   "An independent derivative of Tivano.": "Tivano 的独立衍生实现。",
   "Not affiliated with or endorsed by Droppy or Jordy Spruit.":
     "与 Droppy 或 Jordy Spruit 无隶属、背书或关联关系。",
@@ -524,16 +522,16 @@ const zhHans: Record<string, string> = {
     "基于 AGPL-3.0 许可（含第 7 条归属条款）；详见 LICENSE 与 THIRD_PARTY_NOTICES.md。",
 
   // Phase-2a keys (synthetic stdio / lifecycle states)
-  "Synthetic stdio": "合成子进程",
-  "Synthetic stdio provider (controlled local child process — no real model, tools or network)":
-    "合成 stdio 提供方（受控本地子进程 —— 无真实模型、工具或网络）",
+  "Offline process": "离线进程",
+  "Offline process provider (controlled local process — no live model, tools or network)":
+    "离线进程服务商（受控本地进程 —— 无实时模型、工具或网络）",
   "Controlled local child process — no real model, tools or network":
-    "受控本地子进程 —— 无真实模型、工具或网络",
+    "受控本地进程 —— 无实时模型、工具或网络",
   "WORKSPACE_NOT_CONFIGURED": "未配置工作区",
   "WORKSPACE_REVOKED": "工作区授权已撤销",
   "WORKSPACE_INVALID": "工作区路径无效",
-  "SYNTHETIC_CAPACITY": "合成子进程数量已达上限",
-  "SYNTHETIC_RUNTIME_NOT_CONFIGURED": "合成子进程运行环境未配置",
+  "Offline process capacity reached": "离线进程数量已达上限",
+  "Offline process runtime is not configured": "离线进程运行环境未配置",
   "HANDSHAKE_TIMEOUT": "子进程握手超时",
   "PREMATURE_EXIT": "子进程过早退出",
   "PROTOCOL_ERROR": "协议错误",
@@ -545,21 +543,21 @@ const zhHans: Record<string, string> = {
     "上次关闭未能完成 —— 应用处于只读状态，无法开始新轮次。可通过系统菜单重试关闭。",
   "Real CLI": "真实 CLI",
   "Not configured": "未配置",
-  "Runtime": "运行时",
+  "Offline process executable": "离线进程可执行文件",
 
   // Phase-2b keys (Codex app-server adapter)
-  "Codex fixture": "Codex 离线夹具",
+  "Offline Codex": "Codex 离线运行环境",
   "Codex": "Codex",
-  "Offline Codex protocol fixture — deterministic, no real CLI or model":
-    "离线 Codex 协议夹具 —— 确定性回放，无真实 CLI 或模型",
-  "Codex app-server is not configured": "Codex app-server 未配置",
-  "Codex app-server — real launch not yet verified":
-    "Codex app-server —— 真实启动尚未验证",
-  "offline fixture (synthetic)": "离线夹具（合成）",
+  "Offline Codex runtime — deterministic, no live CLI or model":
+    "离线 Codex 运行环境 —— 确定性回放，无实时 CLI 或模型",
+  "Codex runtime is not configured": "Codex 运行环境未配置",
+  "Codex runtime — real launch not yet verified":
+    "Codex 运行环境 —— 真实启动尚未验证",
+  "offline runtime": "离线运行环境",
   "configured — unverified": "已配置 —— 未验证",
   "unsupported": "不支持",
   "unconfigured": "未配置",
-  "Protocol pin": "协议固定版本",
+  "Compatibility version": "兼容版本",
   "Codex executable": "Codex 可执行文件",
   "Codex status": "Codex 状态",
   "CODEX_NOT_CONFIGURED": "Codex 未配置",
@@ -598,11 +596,11 @@ const zhHans: Record<string, string> = {
   "After restart": "重启后",
   // F17 — per-thread Codex model/effort picker
   "Model": "模型",
-  "Effort": "思考强度",
+  "Effort": "推理强度",
   "Model — applies to the next turn": "模型 — 下一轮生效",
   "Reasoning effort — applies to the next turn": "思考强度 — 下一轮生效",
   "Default (provider decides)": "默认（由服务商决定）",
-  "Default effort": "默认强度",
+  "Default effort": "默认推理强度",
   "model default": "模型默认",
   "Fast tier": "Fast 通道",
   "Fast service tier — applies to the next turn": "Fast 服务通道 — 下一轮生效",
@@ -629,7 +627,7 @@ const zhHans: Record<string, string> = {
   "Your models": "你的模型",
   "New group": "新建分组",
   "Group name": "分组名称",
-  "No models chosen yet": "还没有选定的模型",
+  "No models chosen yet": "尚未选择模型",
   "Until you add some below, the picker shows every model from your providers.":
     "在下方添加之前，选择器会显示来自各服务商的全部模型。",
   "Drag to reorder or into another group": "拖拽以重新排序或移入其他分组",
@@ -640,8 +638,8 @@ const zhHans: Record<string, string> = {
   "Remove group heading. Models stay in the list.": "移除分组标题。模型保留在列表中。",
   "Empty. Right-click a model and choose Move to Group.":
     "空分组。右键一个模型并选择「移到分组」。",
-  "Set this model's default reasoning effort and fast mode. New chats may inherit the current chat or a Hydra preset instead. Right-click to move the model to another group.":
-    "设定该模型的默认推理强度与快速模式。新对话也可能继承当前对话或 Hydra 预设。右键可将模型移到其他分组。",
+  "Set this model's default reasoning effort and fast mode. New chats may inherit the current chat or a combo instead. Right-click to move the model to another group.":
+    "设定该模型的默认推理强度与快速模式。新对话也可能继承当前对话或 子代理 预设。右键可将模型移到其他分组。",
   "Move to Group": "移到分组",
   "No Group": "不分组",
   "Move Up": "上移",
@@ -661,11 +659,11 @@ const zhHans: Record<string, string> = {
   "Empty": "空",
   "%d models": "%d 个模型",
   "1 model": "1 个模型",
-  "effort": "强度",
+  "effort": "推理强度",
   "High": "高",
   "Medium": "中",
   "Low": "低",
-  "Minimal": "最小",
+  "Minimal": "极低",
   "Max": "最高",
   "Extra High": "超高",
   "Fast": "快速",
@@ -792,7 +790,7 @@ const zhHans: Record<string, string> = {
   "Restored": "已恢复",
   "Deleted": "已删除",
   "Loading preview…": "正在加载预览…",
-  "Preview unavailable": "预览不可用",
+  "Preview unavailable": "无法预览",
   "No attributed file changes for this turn.": "本轮没有可归因的文件更改。",
   "Limitations": "限制",
   "Would restore": "将还原",
@@ -831,7 +829,7 @@ const zhHans: Record<string, string> = {
     "此分支已推送为 %@。只会修改本地名称：远端分支和拉取请求仍保留旧名称，之后推送可能需要重新设置上游。",
   "New branch name": "新分支名",
   "optional — defaults to wt-<thread>": "可选 —— 默认为 wt-<线程>",
-  "Worktree unavailable": "Worktree 不可用",
+  "Worktree unavailable": "无法使用 worktree",
   "Removing worktree…": "正在移除 worktree…",
   "Remove worktree": "移除 worktree",
   "Creating worktree…": "正在创建 worktree…",
@@ -849,7 +847,7 @@ const zhHans: Record<string, string> = {
   "Add script": "添加脚本",
   "New script": "新脚本",
   "Edit scripts…": "编辑脚本…",
-  "Add a script…": "添加一个脚本…",
+  "Add a script…": "添加脚本…",
   "Every script needs a command.": "每个脚本都需要命令。",
   "Save these scripts": "保存这些脚本",
   "Run when a worktree is created": "创建 worktree 时运行",
@@ -883,7 +881,7 @@ const zhHans: Record<string, string> = {
   "Opened the pull request page": "已打开拉取请求页面",
   "Commit…": "提交…",
   "Push": "推送",
-  "Pushing": "正在推送",
+  "Pushing": "推送中",
   "Pushed": "已推送",
   "Push failed": "推送失败",
   "Create pull request": "创建拉取请求",
@@ -893,10 +891,10 @@ const zhHans: Record<string, string> = {
   "Changes": "改动",
   "No changes to commit": "没有可提交的改动",
   "Commit message": "提交信息",
-  "Writing a message…": "正在撰写提交信息…",
+  "Writing a message…": "正在撰写…",
   "Write for me": "帮我写",
   "Write a commit message from these changes": "根据这些改动撰写提交信息",
-  "Turn on text generation in Settings > Source control": "请在“设置 > 源代码管理”中开启文本生成",
+  "Turn on text generation in Settings > Source control": "请在“设置 › 源代码管理”中开启文本生成",
   "Push after committing": "提交后推送",
   "Commit": "提交",
   "Committing": "正在提交",
@@ -914,12 +912,12 @@ const zhHans: Record<string, string> = {
   "Let a command-line client control this running edition of Tivano. Other processes in your account can use this access. Approvals stay in Tivano. No network listener or automatic app launch.":
     "允许命令行客户端控制这个正在运行的 Tivano 版本。你账号下的其他进程可以使用该访问权限。审批仍留在 Tivano 内。没有网络监听，也不会自动启动应用。",
   "Local control status": "本地控制状态",
-  "Disabled": "已停用",
+  "Disabled": "已禁用",
   "Listening for this account only": "仅监听本账号",
   "Local control could not start. Retry after resolving the socket or permission conflict.":
-    "本地控制无法启动。解决套接字或权限冲突后重试。",
+    "本地控制未能启动。请解决 socket 或权限冲突后重试。",
   // F33 CLI command (frozen CLIInstallationSettings).
-  "CLI command": "命令行命令",
+  "CLI command": "CLI 命令",
   "Install the command in a user-owned bin directory on your request only. Installation never enables local control. Add that directory to PATH yourself if needed; Tivano does not edit shell configuration.":
     "仅在你要求时把命令安装到用户拥有的 bin 目录。安装不会启用本地控制。如需使用请自行把该目录加入 PATH；Tivano 不会修改 shell 配置。",
   "Not installed": "未安装",
@@ -933,7 +931,7 @@ const zhHans: Record<string, string> = {
   "Reinstall CLI": "重新安装 CLI",
   "Repair CLI": "修复 CLI",
   "Uninstall CLI": "卸载 CLI",
-  "Could not change the CLI command": "无法更改命令行命令",
+  "Could not change the CLI command": "无法更改 CLI 命令",
   // v2.2.34 quick chat (frozen QuickChatView / shortcut detail).
   "Quick chat": "快速对话",
   "On": "开启",
@@ -952,15 +950,15 @@ const zhHans: Record<string, string> = {
   "%d turns": "%d 轮",
   "Mention files or chats": "提及文件或对话",
   "Mention": "提及",
-  "No results": "没有结果",
-  "Open in Tivano": "在 Tivano 中打开",
+  "No results": "无结果",
+  "Open in Tivano": "在 Tivano 中展开完整对话",
   "Standalone": "独立会话",
   "Untitled": "未命名",
   "Message Tivano": "向 Tivano 发送消息",
   "↩ send · ⌘↩ open Tivano · Esc hide": "↩ 发送 · ⌘↩ 打开 Tivano · Esc 收起",
   "Adjust Tivano's base font size": "调整 Tivano 的基础字号",
   "Adjust the base font size of conversations": "调整对话的基础字号",
-  "Adjust the base font size of code in chat and diff views": "调整聊天和差异视图中代码的基础字号",
+  "Adjust the base font size of code in chat and diff views": "调整对话和差异视图中代码的基础字号",
   "Decrease font size": "减小字号",
   "Increase font size": "增大字号",
   // F27 configurable shortcuts (frozen ShortcutsSettingsPage zh where present).
@@ -1018,10 +1016,10 @@ const zhHans: Record<string, string> = {
   "No recorded change for this file.": "此文件没有记录到变化。",
   "Turn diff": "本轮差异",
   "Files": "文件",
-  // F21 Hydra (A41) — frozen HydraSettingsPage zh where upstream defines it
-  "One chat leads a team of heads on big jobs.": "遇到大任务时，由一个对话带领一组子智能体协作完成。",
-  "With “Own copy” each head works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.":
-    "选择“独立副本”后，每个子智能体在检出目录的一次性 worktree 中工作，汇报时 Tivano 将其改动落回检出目录；无法复制的检出目录仍为共用。合并请求与评审门在本版本中尚未接通。",
+  // F21 Sub-agents (A41) — frozen HydraSettingsPage zh where upstream defines it
+  "One chat leads a team of sub-agents on big jobs.": "遇到大任务时，由一个对话带领一组子代理协作完成。",
+  "With “Own copy” each sub-agent works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.":
+    "选择“独立副本”后，每个子代理在检出目录的一次性 worktree 中工作，汇报时 Tivano 将其改动落回检出目录；无法复制的检出目录仍为共用。合并请求与评审门在本版本中尚未接通。",
   "Commits and pushes the team's changes, opens a pull/merge request, and attempts to merge it. Requires a configured remote and access. Not wired in this build yet.":
     "提交并推送团队改动，发起 pull/merge 请求并尝试合并。需要已配置的远端与访问权限。本版本尚未接通。",
   "Landing…": "正在落回…",
@@ -1035,12 +1033,12 @@ const zhHans: Record<string, string> = {
   "files": "个文件",
   "binary": "二进制",
   "diff n/a": "无 diff",
-  "done": "完成",
+  "done": "已完成",
   "stopped": "已停止",
   "waiting": "等待中",
   "Landed in your checkout": "已落回你的检出",
-  "Did not land": "未能落回",
-  "Nothing landed": "没有落回内容",
+  "Did not land": "未合入",
+  "Nothing landed": "没有合入任何内容",
   "Changed nothing.": "没有改动。",
   "%@ is done": "%@ 已完成",
   "%@ are done": "%@ 已完成",
@@ -1048,141 +1046,109 @@ const zhHans: Record<string, string> = {
   "%@ failed": "%@ 失败",
   "Restart stopped sub-agent %@ before it finished.": "重启使子代理 %@ 在完成前停止。",
   "Restart stopped sub-agents %@ before they finished.": "重启使子代理 %@ 在完成前停止。",
-  "Hydra: no project named %@ is in the sidebar, so %@ did not start.":
-    "Hydra：侧边栏中没有名为 %@ 的项目，因此 %@ 未启动。",
-  "Hydra: %@ did not start because its checkout could not be read.":
-    "Hydra：无法读取 %@ 的检出目录，因此未启动。",
-  "Hydra: %@ did not start because its backup could not finish (%@).":
-    "Hydra：%@ 的备份未能完成（%@），因此未启动。",
-  "Hydra: routed a head into %@, which joined the sidebar as project %@.":
-    "Hydra：将一个 head 路由至 %@，该文件夹已作为项目 %@ 加入侧边栏。",
-  "Hydra: %@ is a system folder, so %@ did not start.":
-    "Hydra：%@ 是系统文件夹，因此 %@ 未启动。",
-  "Hydra: %@ lists files outside %@, so %@ did not start.":
-    "Hydra：列出的路径 %@ 位于 %@ 之外，因此 %@ 未启动。",
-  "Hydra: %@ is not a folder on this PC, so %@ did not start.":
-    "Hydra：%@ 不是这台电脑上的文件夹，因此 %@ 未启动。",
-  "Hydra: %@ is not a Git checkout Tivano can read, so %@ did not start.":
-    "Hydra：%@ 不是 Tivano 可读取的 Git 检出目录，因此 %@ 未启动。",
-  "Hydra: the rework of %@ could not start: %@":
-    "Hydra：%@ 的返工无法启动：%@",
-  "Hydra: the rework of %@ could not start because its backup could not finish (%@).":
-    "Hydra：%@ 的备份未能完成（%@），因此其返工无法启动。",
+  "Sub-agents: no project named %@ is in the sidebar, so %@ did not start.": "子代理：侧边栏中没有名为 %1$@ 的项目，因此 %2$@ 未启动。",
+  "Sub-agents: %@ did not start because its checkout could not be read.": "子代理：无法读取 %@ 的检出目录，因此未启动。",
+  "Sub-agents: %@ did not start because its backup could not finish (%@).":
+    "子代理：%@ 的备份未能完成（%@），因此未启动。",
+  "Sub-agents: routed a sub-agent into %@, which joined the sidebar as project %@.":
+    "子代理：已将一个子代理路由至 %@，该文件夹已作为项目 %@ 加入侧边栏。",
+  "Sub-agents: %@ is a system folder, so %@ did not start.": "子代理：%1$@ 是系统文件夹，因此 %2$@ 未启动。",
+  "Sub-agents: %@ lists files outside %@, so %@ did not start.": "子代理：列出的路径 %1$@ 位于 %2$@ 之外，因此 %3$@ 未启动。",
+  "Sub-agents: %@ is not a folder on this PC, so %@ did not start.":
+    "子代理：%@ 不是这台电脑上的文件夹，因此 %@ 未启动。",
+  "Sub-agents: %@ is not a Git checkout Tivano can read, so %@ did not start.": "子代理：%1$@ 不是 Tivano 可读取的 Git 检出目录，因此 %2$@ 未启动。",
+  "Sub-agents: the rework of %@ could not start: %@":
+    "子代理：%@ 的返工无法启动：%@",
+  "Sub-agents: the rework of %@ could not start because its backup could not finish (%@).":
+    "子代理：%@ 的备份未能完成（%@），因此其返工无法启动。",
   "The turn failed without a recorded error.": "这一轮失败了，但没有记录下错误。",
   "Partial output before the failure:\n\n%@": "失败前的部分输出：\n\n%@",
   " and ": " 和 ",
   ", ": "、",
-  "Heads' reports": "子智能体报告",
+  "Sub-agent reports": "子代理报告",
   "Thread changes": "本对话的改动",
   "Changes in this thread": "本对话的改动",
   "copy kept": "副本已保留",
   "own copy": "独立副本",
-  "Pairs": "组合",
-  "No pairs yet": "还没有组合",
-  "Heads run on the chat's own model until a chat joins a pair.": "在对话加入某个组合之前，子智能体使用该对话自己的模型运行。",
-  "Another pair": "再添加一个组合",
+  "Combos": "模型搭配",
+  "No combos yet": "还没有模型搭配",
+  "Sub-agents run on the chat's own model until a chat joins a combo.": "在对话选用某个模型搭配之前，子代理使用该对话自己的模型运行。",
+  "Another combo": "再添加一个模型搭配",
   "One per provider is enough.": "每个服务商一个就够了。",
-  "Edit this pair": "编辑此组合",
-  "Remove this pair": "移除此组合",
-  "Save pair": "保存组合",
-  "Heads": "子智能体",
-  "A Hydra head working for the lead": "为主对话工作的 Hydra 子智能体",
+  "Edit this combo": "编辑此组合",
+  "Remove this combo": "移除此模型搭配",
+  "Save combo": "保存组合",
+  "Heads": "子代理",
+  "A sub-agent working for the lead": "为主对话工作的子代理",
   "Back to lead": "返回主对话",
   // P1-31: frozen panel menu rows (upstream HydraPanel.panelMenu) —
   // zh-Hans verbatim from the frozen catalog; "Dock the panel" is
   // port-added (no upstream string — the port's dock bound for the
   // always-floating panel).
   "Open %@'s chat": "打开 %@ 的对话",
-  "Continue sub-agent": "继续此子代理",
   "Stop %@": "停止 %@",
   "this sub-agent": "此子代理",
   "Dock the panel": "将面板归位",
   "Dismiss the panel; sub-agents keep working": "收起面板；子代理继续工作",
-  "Hydra": "Hydra",
-  "Hydra is on": "Hydra 已开启",
-  "Hydra is on in Settings": "Hydra 已在设置中开启",
-  "Hydra is off in Settings": "Hydra 已在设置中关闭",
-  "Hydra is on for this chat": "此对话已开启 Hydra",
-  "Hydra is off for this chat": "此对话已关闭 Hydra",
-  "Turn Hydra on": "开启 Hydra",
-  "Turn Hydra on for this chat": "为此对话开启 Hydra",
-  "Turn Hydra off for this chat": "为此对话关闭 Hydra",
-  "Heads run on this chat's model": "子智能体使用此对话的模型",
-  "Heads run on this chat's model and effort.": "子智能体使用此对话的模型与推理强度。",
-  "No heads out yet": "尚未派出子智能体",
+  "Sub-agents": "子代理",
+  "Sub-agents are on": "子代理已开启",
+  "Sub-agents are on in Settings": "子代理已在设置中开启",
+  "Sub-agents are off in Settings": "子代理已在设置中关闭",
+  "Sub-agents are on for this chat": "本对话已开启子代理",
+  "Sub-agents are off for this chat": "本对话已关闭子代理",
+  "Turn sub-agents on": "开启子代理",
+  "Turn sub-agents on for this chat": "为本对话开启子代理",
+  "Turn sub-agents off for this chat": "为本对话关闭子代理",
+  "Sub-agents run on this chat's model": "子代理使用本对话的模型",
+  "Sub-agents run on this chat's model and effort.": "子代理使用本对话的模型和强度。",
+  "No sub-agents out yet": "尚未派出子代理",
   "Show the panel": "显示面板",
   "Show the sub-agent panel": "显示子代理面板",
   "Sub-agent working": "子代理运行中",
   "Hide the panel": "隐藏面板",
-  "1 head working": "1 个子智能体正在工作",
-  "%d heads working": "%d 个子智能体正在工作",
-  "Sub-agents are on": "子代理已开启",
   "1 sub-agent working": "1 个子代理工作中",
-  "No sub-agents out yet": "尚未派出子代理",
-  "Sub-agents are off for this chat": "本对话已关闭子代理",
-  "Sub-agents are off in Settings": "子代理已在设置中关闭",
   "Sub-agents are on, no sub-agents out yet": "子代理已开启，尚未派出",
   "Sub-agents are on, show the panel": "子代理已开启，显示面板",
   "Sub-agents are on, 1 sub-agent working, show or hide the panel": "子代理已开启，1 个子代理工作中，显示或隐藏面板",
   "Sub-agents are on, %d sub-agents working, show or hide the panel": "子代理已开启，%d 个子代理工作中，显示或隐藏面板",
-  "No sub-agents are out yet. Send a request and the lead will decide what to do itself and what to delegate. Each sub-agent gets a panel of its own.":
-    "还没有派出子代理。提出需求后，主代理会决定哪些自己做、哪些交出去。每个子代理都有自己的面板。",
-  "Right-click the sub-agent button to switch sub-agents off for this chat.":
-    "右键点击子代理按钮，可为本对话关闭子代理。",
-  "Turn sub-agents on": "开启子代理",
-  "Turn sub-agents on for this chat": "为本对话开启子代理",
-  "Turn sub-agents off for this chat": "为本对话关闭子代理",
-  "Sub-agents are on for this chat": "本对话已开启子代理",
-  "Meet Hydra": "认识 Hydra",
-  "How Hydra works": "Hydra 的工作方式",
-  "How heads work": "子智能体的工作方式",
-  "About Codex head history": "关于 Codex 子智能体历史",
+  "No sub-agents are out yet. Send a request and the lead will decide what to do itself and what to delegate. Each sub-agent gets a panel of its own.": "还没有派出子代理。提出需求后，主代理会决定哪些自己做、哪些交出去。每个子代理都有自己的面板。",
+  "Right-click the sub-agent button to switch sub-agents off for this chat.": "右键点击子代理按钮，可为本对话关闭子代理。",
+  "Meet sub-agents": "认识子代理",
+  "How sub-agents work": "子代理的工作方式",
+  "About Codex sub-agent history": "关于 Codex 子代理历史",
   "The helpers a chat sends out, one brief each.": "对话派出的助手，每个领一份简报。",
-  "Archive completed heads and keep the option to continue.": "归档已完成的子智能体会话，仍可继续对话。",
+  "Archive completed sub-agents and keep the option to continue.": "归档已完成的子代理，并保留继续对话的可能。",
   "One brief, one panel": "一份简报，一个面板",
-  "A head gets a self-contained brief and its own panel beside the chat, on the model its pair names or the chat's own.":
-    "每个子智能体会收到一份独立完整的任务简报，并在对话旁拥有自己的面板，使用其组合指定的模型或本对话的模型。",
+  "A sub-agent gets a self-contained brief and its own panel beside the chat, on the model its combo names or the chat's own.": "子代理会收到一份独立的简报，并在对话旁拥有自己的面板，使用模型搭配中指定的模型或对话自己的模型。",
   "Its own copy of the checkout": "独立的检出目录副本",
-  "With the switch on, each head works in a copy of the project so heads never trip over each other; its changes land in the chat's checkout when it reports.":
-    "开启后，每个子智能体会在项目副本中工作，互不干扰；它汇报时，改动会合入对话的检出目录。",
-  "Reports back to the lead": "向主导模型汇报",
-  "A finished head hands its report to the lead, which checks the work and answers you. Completed heads collapse automatically; their reports stay in completion cards in the chat.":
-    "子智能体完成后将报告交给主导模型，由它检查工作并回复你。完成的子智能体会自动收起，工作报告保留在聊天里的完成卡片中。",
+  "With the switch on, each sub-agent works in a copy of the project so sub-agents never trip over each other; its changes land in the chat's checkout when it reports.": "开启后，每个子代理在独立的项目副本中工作，互不干扰；汇报时其改动会合并回该对话的检出目录。",
+  "Reports back to the lead": "向主代理汇报",
+  "A finished sub-agent hands its report to the lead, which checks the work and answers you. Completed sub-agents collapse automatically; their reports stay in completion cards in the chat.": "完成工作的子代理会将报告交回主代理，由主代理检查结果并回复你。已完成的子代理会自动收起，报告保留在对话的完成卡片中。",
   // P1-36: sub-agent modes — frozen verbatim zh-Hans.
-  "Sub-agents": "子代理",
   "Sub-agent mode": "子代理模式",
   "Sub-agent mode — applies to the next turn": "子代理模式 — 下一轮生效",
   "Same-model sub-agents": "同模型子代理",
   "Preset sub-agents": "模型搭配",
   "Adaptive sub-agents": "自适应子代理",
-  "This model splits the work and hands parts to sub-agents running the same model.":
-    "由当前模型拆分任务，交给同一模型的子代理执行。",
-  "A saved lead and sub-agent combo; sub-agents run the combo's models.":
-    "使用已保存的主代理与子代理的模型搭配，子代理运行搭配指定的模型。",
+  "This model splits the work and hands parts to sub-agents running the same model.": "由当前模型拆分任务，交给同一模型的子代理执行。",
+  "A saved lead and sub-agent combo; sub-agents run the combo's models.": "使用已保存的主代理与子代理的模型搭配，子代理运行搭配指定的模型。",
   "The lead splits the work into roles and matches each to a model across providers.":
     "主代理把工作拆成不同角色，并为每个角色匹配合适服务商的模型。",
-  "New chats start on this mode; each chat switches it in the model picker. With no saved pair, Preset falls back to Same-model.":
+  "New chats start on this mode; each chat switches it in the model picker. With no saved combo, Preset falls back to Same-model.":
     "新对话使用该模式；每个对话可在模型选择器中切换。没有保存的组合时，“模型搭配”回退为“同模型”。",
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.":
-    "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理（设置 › Hydra）。正在运行的子代理完成后会自动派出。",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.":
-    "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理（设置 › Hydra）。正在运行的子代理完成后会自动派出。",
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.":
-    "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理。正在运行的子代理完成后会自动派出。",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.":
-    "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理。正在运行的子代理完成后会自动派出。",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.": "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理（设置 › 子代理与组合）。正在运行的子代理完成后会自动派出。",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.": "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理（设置 › 子代理与组合）。正在运行的子代理完成后会自动派出。",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.": "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理。正在运行的子代理完成后会自动派出。",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.": "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理。正在运行的子代理完成后会自动派出。",
   // P1-12: delegation level picker — titles use the upstream canonical
   // zh-Hans verbatim.
   "How much sub-agents take on": "子代理承担多少工作",
   "Restrained": "克制",
   "Proactive": "主动",
   "Aggressive": "激进",
-  "The lead does most of the work and sends sub-agents only the parts too big for one context: audits, broad research, several parallel pieces. Steadiest quality; the lead model does the most work.":
-    "主代理自己完成大部分工作，只把一个上下文装不下的部分交给子代理：审计、大范围调研、可并行的多个部分。质量最稳，主代理承担的工作最多。",
-  "The lead hands sub-agents any self-contained part that takes more than a few steps and keeps short or judgement-heavy work. A balance between quality and how much the lead model does.":
-    "主代理把需要几步以上、能单独写清的部分交给子代理，简短或需要判断的工作自己做。在质量和主代理的工作量之间取平衡。",
-  "Sub-agents take nearly every part the lead can brief; the lead plans, integrates and checks. The least work for the lead model; with weaker sub-agent models, quality can drop slightly.":
-    "能写清楚的部分几乎都交给子代理，主代理负责规划、集成和检查。主代理的工作量最少；子代理使用较弱的模型时，质量可能略有下降。",
+  "The lead does most of the work and sends sub-agents only the parts too big for one context: audits, broad research, several parallel pieces. Steadiest quality; the lead model does the most work.": "主代理自己完成大部分工作，只把一个上下文装不下的部分交给子代理：审计、大范围调研、可并行的多个部分。质量最稳，主代理承担的工作最多。",
+  "The lead hands sub-agents any self-contained part that takes more than a few steps and keeps short or judgement-heavy work. A balance between quality and how much the lead model does.": "主代理把需要几步以上、能单独写清的部分交给子代理，简短或需要判断的工作自己做。在质量和主代理的工作量之间取平衡。",
+  "Sub-agents take nearly every part the lead can brief; the lead plans, integrates and checks. The least work for the lead model; with weaker sub-agent models, quality can drop slightly.": "能写清楚的部分几乎都交给子代理，主代理负责规划、集成和检查。主代理的工作量最少；子代理使用较弱的模型时，质量可能略有下降。",
   "Report format not followed.": "报告未遵循规定格式。",
   "Deviations: %@": "方案调整：%@",
   "Unfinished: %@": "未完成：%@",
@@ -1190,8 +1156,7 @@ const zhHans: Record<string, string> = {
   // P1-38/P1-09: independent review — title/detail use the upstream
   // canonical zh-Hans verbatim.
   "Independent review": "独立审查",
-  "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead, before auto-merge when that is on.":
-    "主代理和子代理完成后，由你选择的模型审查团队改动，并把发现发给主代理；开启自动合并时会在合并前进行。",
+  "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead, before auto-merge when that is on.": "主代理和子代理完成后，由你选择的模型审查团队改动，并把发现发给主代理；开启自动合并时会在合并前进行。",
   "Review models": "审查模型",
   "First choice": "首选",
   "Second choice": "次选",
@@ -1209,11 +1174,11 @@ const zhHans: Record<string, string> = {
   // P1-37: adaptive identities — titles/Auto-dispatch use the upstream
   // canonical zh-Hans verbatim.
   "Sub-agent identities": "子代理身份",
-  "Adaptive sub-agents pick from these identities; a head runs on the identity's model or follows the lead.":
-    "自适应子代理从这些身份中挑选；子智能体使用身份的模型，或跟随主代理。",
+  "Adaptive sub-agents pick from these identities; a sub-agent runs on the identity's model or follows the lead.":
+    "自适应子代理从这些身份中挑选；子代理使用身份的模型，或跟随主代理。",
   "Auto-dispatch": "自动派发",
-  "Adaptive heads go out at once; off, each role's model is confirmed first.":
-    "开启后自适应子智能体立即派发；关闭则先确认每个角色的模型。",
+  "Adaptive sub-agents go out at once; off, each role's model is confirmed first.":
+    "开启后自适应子代理立即派发；关闭则先确认每个角色的模型。",
   "Follow the lead": "跟随主代理",
   "%@ cannot run here; the identity follows the lead": "%@ 无法在此运行；该身份将跟随主代理",
   "Edit this identity": "编辑此身份",
@@ -1228,116 +1193,107 @@ const zhHans: Record<string, string> = {
   "Designer": "设计",
   "Researcher": "调研",
   "Writer": "文案",
-  "Only newly dispatched heads": "仅限新派发的子智能体",
-  "Only newly dispatched Codex heads managed by Tivano can be archived after successful completion. Lead chats, older sessions, heads with user follow-ups or descendant sessions, and heads not confirmed idle stay visible.":
-    "仅新派发且由 Tivano 管理的 Codex 子智能体会在成功完成后归档。主会话、较早会话，以及收到用户后续消息、有后代会话或尚未确认空闲的子智能体会话，均保持可见。",
+  "Only newly dispatched sub-agents": "仅新派发的子代理",
+  "Only newly dispatched Codex sub-agents managed by Tivano can be archived after successful completion. Lead chats, older sessions, sub-agents with user follow-ups or descendant sessions, and sub-agents not confirmed idle stay visible.": "仅由 Tivano 管理、新派发且成功完成的 Codex 子代理会在完成后自动归档。主对话、旧会话、有用户追问或派生子会话的子代理，以及尚未确认空闲的子代理仍保持可见。",
   "Continue when needed": "需要时继续",
   "Archived sessions keep their IDs and can be resumed. Archiving does not affect Tivano's sidebar or history on provider websites.":
     "归档后的会话保留原 ID，可恢复并继续。归档不影响 Tivano 侧边栏或服务商网站上的历史记录。",
   "Codex only, no permanent deletion": "仅支持 Codex，不提供永久删除",
   "Other providers do not currently offer this archive option. Permanent deletion is unavailable to avoid also deleting child sessions.":
     "其他服务商目前不提供此归档选项。为避免连带删除子会话，不提供永久删除。",
-  "Right-click the Hydra mark in a chat to switch it off or on for that chat.":
-    "在对话中右键点击 Hydra 标记，可为该对话关闭或开启 Hydra。",
-  "Hydra is on. Big jobs go out to a team of heads, so this chat leads instead of doing everything itself.":
-    "Hydra 已开启。较大的任务会分派给一组子智能体，此对话负责统筹，而不是独自完成所有工作。",
-  "You ask, the chat leads": "你提需求，对话来统筹",
+  "Right-click the sub-agents mark in a chat to switch them off or on for that chat.":
+    "在对话中右键点击 子代理 标记，可为该对话关闭或开启 子代理。",
+  "Sub-agents are on. This chat leads the work, delegating independent pieces to parallel sub-agents instead of doing everything itself.": "子代理已开启。当前对话负责统筹，将独立部分交给多个子代理并行完成，而不是全部自己处理。",
+  "You ask, the chat leads": "你提需求，主对话统筹",
   "Ask as you always do. Small things it does itself; anything bigger it splits into briefs.":
     "像平常一样提问。小事它自己完成，较大的任务会拆分成简报。",
-  "Heads go out in parallel": "子智能体并行出发",
-  "Each head gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.":
-    "每个子智能体领取一份简报，并在对话旁拥有自己的面板。Hank、Walter、Ada 等会同时工作。",
-  "Reports come back, the lead finishes": "汇报返回，主对话收尾",
+  "Sub-agents go out in parallel": "子代理并行工作",
+  "Each sub-agent gets one brief and a panel of its own beside the chat, all working at the same time. Sub-agents use the selected models to do their tasks, then return their reports to the lead chat.": "每个子代理各领一份简报，在对话旁拥有自己的面板并同时工作，使用所选模型完成任务后将报告返回主对话。",
+  "Reports come back, the lead finishes": "汇报回来，由主代理收尾",
   "The lead checks their work, fixes what needs fixing and answers you. Their changes land as one merge.":
-    "主对话检查它们的工作、修复需要修复的部分并回答你。它们的改动作为一次合并落回。",
-  "A pair says which model leads and which model, or which provider, runs the heads. Without one, the heads run on this chat's model at a working effort. Pairs live in the model picker and in Settings › Hydra.":
-    "组合指定哪个模型统筹、哪个模型或服务商运行子智能体。没有组合时，子智能体以工作强度使用此对话的模型。组合在模型选择器和「设置 › Hydra」中配置。",
-  "Right-click the mark to switch Hydra off or on per chat.": "右键点击标记可按对话开关 Hydra。",
-  "Right-click the mark to switch Hydra off for this chat.": "右键点击标记可为此对话关闭 Hydra。",
-  "No heads are out yet. Ask for something big enough to split up and this chat sends them out, each with a panel of its own.":
-    "尚未派出子智能体。提出大到值得拆分的任务，此对话就会把它们派出去，各自拥有面板。",
-  "Set up in Settings": "前往设置配置",
+    "主代理会检查结果、修正问题并回复你，所有改动将一次性合入。",
+  "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.": "模型搭配用于指定由哪个模型担任主代理，以及由哪个模型或服务商运行子代理：例如由 Opus 带领 Sonnet，或由 Claude 带领 Gemini 子代理。未设置模型搭配时，子代理会以常规强度使用本对话的模型。模型搭配可在模型选择器和“设置 › 子代理与组合”中管理。",
+  "Right-click the mark to switch sub-agents off or on per chat.": "右键点击标记可按对话开关 子代理。",
+  "Right-click the mark to switch sub-agents off for this chat.": "右键点击标记可为此对话关闭 子代理。",
+  "Set up in Settings": "前往设置",
   "Got it": "知道了",
-  "Summoning heads": "正在召唤子智能体",
-  "Summoning %@": "正在召唤 %@",
-  "Summoned %@": "已召唤 %@",
-  "Summoning a head": "正在召唤一个子智能体",
-  "Summoned a head": "已召唤一个子智能体",
-  "Summoning %d heads": "正在召唤 %d 个子智能体",
-  "Summoned %d heads": "已召唤 %d 个子智能体",
-  "Sent": "已派出",
-  "Writing the next brief…": "正在写下一份简报…",
-  "%@ is starting to cook…": "%@ 开始动工…",
+  "Starting sub-agents": "正在派出子代理",
+  "Starting %@": "正在派出 %@",
+  "Started %@": "已派出 %@",
+  "Starting a sub-agent": "正在派出一个子代理",
+  "Started a sub-agent": "已派出一个子代理",
+  "Starting %d sub-agents": "正在派出 %d 个子代理",
+  "Started %d sub-agents": "已派出 %d 个子代理",
+  "Sent": "已发送",
+  "Writing the next brief…": "正在撰写下一份简报…",
+  "%@ is starting to cook…": "%@ 开始动手了…",
   "%@'s brief": "%@ 的简报",
-  "Show the brief": "显示简报",
-  "Brief": "简报",
+  "Show the brief": "显示任务简报",
+  "Brief": "任务简报",
   "Stopped": "已停止",
   "Awaiting approval": "待批准",
   "Awaiting your answer": "待回答",
   "Stalled": "卡住",
-  "Stop this head": "停止此子智能体",
+  "Stop sub-agent": "停止此子代理",
   "Checkout": "检出目录",
   "Own copy": "独立副本",
   "Shared": "共用",
-  "Each head gets its own copy of the checkout; its work lands back when it reports.":
-    "每个子智能体获得检出目录的独立副本，其改动在汇报时落回原检出目录。",
-  "Heads work directly in the chat's checkout.": "子智能体直接在对话的检出目录中工作。",
-  "Heads at once per chat": "每个对话的并发子智能体数",
+  "Each sub-agent gets its own copy of the checkout; its work lands back when it reports.":
+    "每个子代理获得检出目录的独立副本，其改动在汇报时落回原检出目录。",
+  "Sub-agents work directly in the chat's checkout.": "子代理直接在对话的检出目录中工作。",
+  "Sub-agents at once per chat": "每个对话的并发子代理数",
   "No cap": "不限",
   "The lower of this limit and the preset's limit applies. No cap adds no limit here.":
-    "此处与搭配方案中较小的上限生效。“不限”表示此处不额外限制。",
-  "Head panel": "子智能体面板",
+    "此处与模型搭配中较小的上限生效。“不限”表示此处不额外限制。",
+  "Sub-agent panel": "子代理面板",
   "Progress": "进度",
   "Every step": "每一步",
-  "The head's progress bar, or each of its steps as it goes.": "显示子智能体的进度条，或其执行的每一步。",
-  "Lower the default reasoning effort for heads": "降低子智能体的默认推理强度",
-  "Effort set in a pair is unaffected. When no effort is specified and the head uses the same provider as the lead, the head stays at the standard effort (usually medium); if the lead uses a lower effort, the head inherits it.":
-    "搭配方案中指定的推理强度不受影响。未指定推理强度、且子智能体与主智能体使用同一服务商时，子智能体使用常规推理强度（通常为“中”）；若主智能体使用更低的推理强度，子智能体则沿用。",
+  "The sub-agent's progress bar, or each of its steps as it goes.": "显示子代理的进度条，或其执行的每一步。",
+  "Lower the default reasoning effort for sub-agents": "降低子代理的默认推理强度",
+  "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.": "模型搭配中指定的推理强度不受影响。未指定推理强度、且子代理与主代理使用同一服务商时，子代理保持常规推理强度（通常为“中”）；若主代理使用更低的推理强度，子代理则沿用。",
   "Messages": "消息",
-  "Send queued follow-ups to heads": "用子智能体处理排队的追加消息",
-  "Each one goes to a head as soon as there is room, instead of waiting for the lead.":
-    "每条都会在有名额时立即交给子智能体，不必等待主智能体。",
-  "Heads are already preferred for messages.": "已优先让子智能体处理消息。",
-  "Prefer heads for messages": "优先让子智能体处理消息",
-  "Use heads when there is room. Commands and messages that cannot be delegated stay with the lead.":
-    "有可用名额时使用子智能体；命令及无法派发的消息仍由主智能体处理。",
-  "When the team is done": "团队完成后",
+  "Send queued follow-ups to sub-agents": "用子代理处理排队的追加消息",
+  "Each one goes to a sub-agent as soon as there is room, instead of waiting for the lead.":
+    "每条都会在有名额时立即交给子代理，不必等待主代理。",
+  "Sub-agents are already preferred for messages.": "已优先让子代理处理消息。",
+  "Prefer sub-agents for messages": "优先让子代理处理消息",
+  "Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead.":
+    "有可用名额时使用子代理；命令及无法委派的消息仍由主代理处理。",
+  "When sub-agents finish": "子代理完成后",
   "Automatically publish and merge team changes": "自动发布并合并团队改动",
   "Commits and pushes the team's changes, opens a pull/merge request, and attempts to merge it. Requires a configured remote and access.":
     "提交并推送团队改动，创建拉取／合并请求并尝试合并；需要已配置远端及相应权限。",
-  "Codex head history": "Codex 子智能体历史",
+  "Codex sub-agent history": "Codex 子代理历史",
   "After completion": "完成后",
   "Keep visible": "保持可见",
   "Auto-archive": "自动归档",
-  "Automatically archive head sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.":
-    "自动归档成功完成的子智能体会话，需要继续时可恢复。仅影响 Codex 本地历史，不清理已有记录，也不删除会话。",
+  "Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.": "自动归档成功完成的子代理会话，需要继续时可恢复。仅影响 Codex 本地历史，不清理已有记录，也不删除会话。",
   "Any model": "任意模型",
   "Default": "默认",
   "Same as the chat": "与对话相同",
   "Up to %d": "最多 %d 个",
-  "Lead: %@ - %@ | Head: %@ - %@ - %@": "主智能体：%@ - %@ | 子智能体：%@ - %@ - %@",
+  "Lead: %@ - %@ | Sub-agent: %@ - %@ - %@": "主代理：%@ - %@ ｜ 子代理：%@ - %@ - %@",
   "Any %@ model": "任意 %@ 模型",
   "Default: %@": "默认：%@",
   "No preset": "无预设",
   "%@ + itself": "%@ + 自身",
-  "%@'s default": "%@ 的默认设置",
-  "%@ is not set up, heads stay on %@": "%@ 尚未配置，子智能体仍使用 %@",
-  "Same as the lead": "与主智能体相同",
-  "Lead": "主智能体",
+  "%@'s default": "%@ 默认模型",
+  "%@ is not set up, sub-agents stay on %@": "%@ 尚未配置，子代理仍使用 %@",
+  "Same as the lead": "与主代理相同",
+  "Lead": "主代理",
   "As many as it takes": "按需而定",
-  "Lead provider": "主智能体服务商",
-  "Lead model": "主智能体模型",
-  "Lead effort": "主智能体推理强度",
-  "Heads provider": "子智能体服务商",
-  "Heads model": "子智能体模型",
-  "Heads effort": "子智能体推理强度",
-  "Heads at once": "并发子智能体数",
-  "Head profiles": "子智能体配置",
+  "Lead provider": "主代理服务商",
+  "Lead model": "主代理模型",
+  "Lead effort": "主代理推理强度",
+  "Sub-agent provider": "子代理服务商",
+  "Sub-agent effort": "子代理推理强度",
+  "Sub-agents at once": "并发子代理数",
+  "Sub-agent profiles": "子代理配置",
   "Profile model": "配置模型",
   "Profile name (for example: quick, deep, docs)": "配置名称（例如：quick、deep、docs）",
-  "Pair's heads provider": "组合的子智能体服务商",
-  "Pair's model": "组合的模型",
-  "Add a head profile": "添加子智能体配置",
+  "Combo's sub-agent provider": "组合的子代理服务商",
+  "Combo's model": "组合的模型",
+  "Add a sub-agent profile": "添加子代理配置",
   "Remove this profile": "移除此配置",
   // Frozen cookbook recipe titles/taglines
   "Fable 5.1 leads Opus 5.5": "Fable 5.1 主导 Opus 5.5",
@@ -1352,30 +1308,27 @@ const zhHans: Record<string, string> = {
   "Astra 6 high, Astra 6 medium": "Astra 6 高强度，Astra 6 中强度",
   "Opus 5.5 max, Opus 5.5 medium": "Opus 5.5 最高强度，Opus 5.5 中强度",
   "Fable 5.1 high, Fable 5.1 medium": "Fable 5.1 高强度，Fable 5.1 中强度",
-  "The deepest lead over the strongest builders: Fable plans and checks, Opus heads build. Set the thinking effort of each side yourself.":
-    "最深入的主导搭配最强的执行者：Fable 负责规划与检查，Opus 子智能体负责构建。两侧的推理强度由你自行设定。",
-  "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash heads sprint through them.":
-    "谨慎的主导加上阵容庞大、行动迅速的团队：Opus 撰写任务简报，六个 Gemini Flash 子智能体飞速完成。",
-  "Opus keeps the plan tight; DeepSeek V4.1 Flash heads keep the bill small on the routine parts.":
-    "Opus 把控计划；DeepSeek V4.1 Flash 子智能体负责常规部分，让成本保持低位。",
-  "Opus keeps the plan tight; GLM-5.3 Flash heads on a Z.ai Coding Plan keep the bill flat.":
-    "Opus 把控计划；使用 Z.ai Coding Plan 的 GLM-5.3 Flash 子智能体让费用保持固定。",
-  "Fable thinks; Cursor's Composer heads type at the speed Composer is known for.":
-    "Fable 负责思考；Cursor 的 Composer 子智能体以 Composer 闻名的速度敲出代码。",
-  "GPT-6 Astra orchestrates at high; Muse Spark Contributor heads build at medium.":
-    "GPT-6 Astra 以“高”强度统筹；Muse Spark Contributor 子智能体以“中”强度构建。",
+  "The strongest model plans and reviews, the all-rounder builds.": "最强模型负责规划与审查，全能模型负责构建。",
+  "Opus writes the briefs, and up to six Flash sub-agents run them in parallel.": "Opus 拆解任务简报，最多六个 Flash 子代理并行飞速执行。",
+  "Opus keeps the plan tight; DeepSeek V4.1 Flash sub-agents keep the bill small on the routine parts.":
+    "Opus 把控计划；DeepSeek V4.1 Flash 子代理负责常规部分，让成本保持低位。",
+  "Opus keeps the plan tight; GLM-5.3 Flash sub-agents on a Z.ai Coding Plan keep the bill flat.":
+    "Opus 把控计划；使用 Z.ai Coding Plan 的 GLM-5.3 Flash 子代理让费用保持固定。",
+  "Fable thinks; Cursor's Composer sub-agents type at the speed Composer is known for.":
+    "Fable 负责思考；Cursor 的 Composer 子代理以 Composer 闻名的速度敲出代码。",
+  "GPT-6 Astra orchestrates at high; Muse Spark Contributor sub-agents build at medium.":
+    "GPT-6 Astra 以“高”强度统筹；Muse Spark Contributor 子代理以“中”强度构建。",
   "OpenAI top to bottom: Astra plans and reviews, Terra does the work at medium.":
     "全程使用 OpenAI：Astra 负责规划与审查，Terra 以“中”强度完成具体工作。",
-  "Astra plans and reviews; Sol heads take the complex building at medium.":
-    "Astra 负责规划与审查；Sol 子智能体以“中”强度承担复杂的构建工作。",
-  "Sol keeps the plan; quick Luna heads get through the routine parts.":
-    "Sol 把控计划；动作迅速的 Luna 子智能体负责处理常规部分。",
-  "One model, two efforts: Astra thinks hard about the plan and the review, and Astra heads build at a working effort.":
-    "同一个模型，两种强度：Astra 深入思考计划与审查，Astra 子智能体以常规强度构建。",
-  "Opus thinks as hard as it can where it counts; Opus heads at medium do the building.":
-    "Opus 在关键环节全力思考；中强度的 Opus 子智能体负责构建。",
-  "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the heads at medium.":
-    "面向最困难、最耗时的任务：每个席位都用最强的模型，主导用“高”强度，子智能体用“中”强度。",
+  "Astra plans and reviews; Sol handles the implementation.": "Astra 负责规划与审查，Sol 负责具体实现。",
+  "Sol keeps the plan; quick Luna sub-agents get through the routine parts.":
+    "Sol 把控计划；动作迅速的 Luna 子代理负责处理常规部分。",
+  "One model, two efforts: Astra thinks hard about the plan and the review, and Astra sub-agents build at a working effort.":
+    "同一个模型，两种强度：Astra 深入思考计划与审查，Astra 子代理以常规强度构建。",
+  "Opus thinks as hard as it can where it counts; Opus sub-agents at medium do the building.":
+    "Opus 在关键环节全力思考；中强度的 Opus 子代理负责构建。",
+  "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the sub-agents at medium.":
+    "面向最困难、最耗时的任务：每个席位都用最强的模型，主代理用“高”强度，子代理用“中”强度。",
 
   // F18 — MCP settings (frozen Localizable.xcstrings)
   "Servers of your own: a command that runs on this computer, with the variables it needs. Check runs the command for real and lists its tools; servers are not connected to providers yet.":
@@ -1400,8 +1353,8 @@ const zhHans: Record<string, string> = {
   "An HTTP server needs an http(s) URL.": "HTTP 服务器需要一个 http(s) URL。",
   "The endpoint isn't reachable.": "该端点不可达。",
   "Add a stdio or HTTP server to check what it offers.": "添加一个 stdio 或 HTTP 服务器来检查其提供的工具。",
-  "Servers of your own: a command that runs on this computer, or a streamable-HTTP endpoint. Check runs a real JSON-RPC handshake and lists the tools the server actually reported; saved servers ride into Codex sessions when a thread starts — other providers never see them.":
-    "你自己的服务器：在本机运行的命令，或 streamable-HTTP 端点。「检查」会执行真实的 JSON-RPC 握手并列出服务器实际报告的工具；已保存的服务器会在线程启动时注入 Codex 会话——其他服务商看不到它们。",
+  "Servers of your own: a command that runs on this computer, or a streamable-HTTP endpoint. Check opens a real connection and lists the tools the server actually reported; saved servers ride into Codex sessions when a thread starts — other providers never see them.":
+    "你自己的服务器：在本机运行的命令，或 streamable-HTTP 端点。「检查」会执行真实的 连接 握手并列出服务器实际报告的工具；已保存的服务器会在线程启动时注入 Codex 会话——其他服务商看不到它们。",
   "Check now": "立即检查",
   "Check failed": "检查失败",
   "Connected · %d tools": "已连接 · %d 个工具",
@@ -1436,11 +1389,11 @@ const zhHans: Record<string, string> = {
 
   // A74 frozen MCPKeyPanel steps + actions.
   "Save and connect": "保存并连接",
-  "Open it again": "再次打开",
-  "The page is open in your browser": "页面已在浏览器中打开",
+  "Open it again": "重新打开",
+  "The page is open in your browser": "该页面已在浏览器中打开",
   "Copy the %@": "复制%@",
   "Paste it below and save": "粘贴到下方并保存",
-  "Enter the %@": "输入%@",
+  "Enter the %@": "输入 %@",
   "key": "密钥",
   "value": "值",
   "Choose a file or folder": "选择文件或文件夹",
@@ -1992,7 +1945,7 @@ const zhHans: Record<string, string> = {
   "MCP configuration could not be loaded. Repair the file and retry in Settings before making changes.": "无法加载 MCP 配置。请修复文件并在设置中重试后再修改。",
   "The server returned an error without a message.": "服务器返回了错误，但没有说明。",
   "tools": "工具",
-  "Tivano local control (the app must already be running and manually enabled in Settings › Connections).\nCommands: info | providers | projects | threads | thread UUID | history UUID\n  create --workspace local|worktree --provider ID [--project UUID] [--model ID] [--hydra on|off]\n  send UUID --text TEXT [--continuation automatic|fresh|providerSession|transcript]\n  send UUID --stdin [--continuation MODE]\n  interrupt UUID --turn UUID\n  operation INSTANCE/UUID/TIMESTAMP\n  settings get | settings set textGeneration automatic|claude|codex|grok|pi|off\n  settings set weatherWindow true|false\nList flags: --limit N --cursor TOKEN\nThread flags: --archive active|archived|all --role normal|helper|head|all\n  --affiliation all|standalone|project|missing_project [--project UUID] [--search TEXT]\nWrites: --operation INSTANCE/UUID/TIMESTAMP reuses an existing ticket in that instance only.\nSave the ticket printed before delivery. A disconnect is not failure; query the ticket instead of repeating the write.\nJSON output reports acceptance, not task success. Expired/restarted outcomes are unknown. No automatic retries or app launch.": "Tivano 本地控制（应用必须已运行，并在“设置 › 连接”中手动启用）。\n命令：info | providers | projects | threads | thread UUID | history UUID\n  create --workspace local|worktree --provider ID [--project UUID] [--model ID] [--hydra on|off]\n  send UUID --text TEXT [--continuation automatic|fresh|providerSession|transcript]\n  send UUID --stdin [--continuation MODE]\n  interrupt UUID --turn UUID\n  operation INSTANCE/UUID/TIMESTAMP\n  settings get | settings set textGeneration automatic|claude|codex|grok|pi|off\n  settings set weatherWindow true|false\n列表选项：--limit N --cursor TOKEN\n对话选项：--archive active|archived|all --role normal|helper|head|all\n  --affiliation all|standalone|project|missing_project [--project UUID] [--search TEXT]\n写操作：--operation INSTANCE/UUID/TIMESTAMP 仅在同一应用实例中复用已有操作凭据。\n请保存发送前打印的操作凭据。断开连接不代表失败；应查询凭据，而非重复执行写操作。\nJSON 输出表示操作已接受，不代表任务成功。过期或重启后的结果为 unknown。不会自动重试或启动应用。",
+  "Tivano local control (the app must already be running and manually enabled in Settings › Connections).\nCommands: info | providers | projects | threads | thread UUID | history UUID\n  create --workspace local|worktree --provider ID [--project UUID] [--model ID] [--subagents on|off]\n  send UUID --text TEXT [--continuation automatic|fresh|providerSession|transcript]\n  send UUID --stdin [--continuation MODE]\n  interrupt UUID --turn UUID\n  operation INSTANCE/UUID/TIMESTAMP\n  settings get | settings set textGeneration automatic|claude|codex|grok|pi|off\n  settings set weatherWindow true|false\nList flags: --limit N --cursor TOKEN\nThread flags: --archive active|archived|all --role normal|helper|head|all\n  --affiliation all|standalone|project|missing_project [--project UUID] [--search TEXT]\nWrites: --operation INSTANCE/UUID/TIMESTAMP reuses an existing ticket in that instance only.\nSave the ticket printed before delivery. A disconnect is not failure; query the ticket instead of repeating the write.\nJSON output reports acceptance, not task success. Expired/restarted outcomes are unknown. No automatic retries or app launch.": "Tivano 本地控制（应用必须已运行，并在“设置 › 连接”中手动启用）。\n命令：info | providers | projects | threads | thread UUID | history UUID\n  create --workspace local|worktree --provider ID [--project UUID] [--model ID] [--subagents on|off]\n  send UUID --text TEXT [--continuation automatic|fresh|providerSession|transcript]\n  send UUID --stdin [--continuation MODE]\n  interrupt UUID --turn UUID\n  operation INSTANCE/UUID/TIMESTAMP\n  settings get | settings set textGeneration automatic|claude|codex|grok|pi|off\n  settings set weatherWindow true|false\n列表选项：--limit N --cursor TOKEN\n对话选项：--archive active|archived|all --role normal|helper|head|all\n  --affiliation all|standalone|project|missing_project [--project UUID] [--search TEXT]\n写操作：--operation INSTANCE/UUID/TIMESTAMP 仅在同一应用实例中复用已有操作凭据。\n请保存发送前打印的操作凭据。断开连接不代表失败；应查询凭据，而非重复执行写操作。\nJSON 输出表示操作已接受，不代表任务成功。过期或重启后的结果为 unknown。不会自动重试或启动应用。",
   "Your answer didn't reach %@. The request may no longer be available, or the provider could not accept the answer. Try again or send a message to carry on.": "你的回答未能送达 %@。请求可能已失效，或服务商无法接受该回答。请重试，或发送消息继续。",
   "Your answer didn't reach %@: its session had already closed. Send a message to carry on.": "你的回答未送达 %@：其会话已关闭。发送消息以继续。",
   "%@ lost the connection while answering. That reply was cut off, and this response is restarting.": "%@ 在回答时断开了连接。那条回复已中断，这次回答会重新开始。",
@@ -2029,12 +1982,6 @@ const zhHans: Record<string, string> = {
   "Resets the weekly limit": "重置每周额度",
   "Show remaining usage": "显示剩余额度",
   "Extra usage": "额外用量",
-  "Send out a sub-agent": "派出子代理",
-  "Brief a sub-agent": "向子代理交代任务",
-  "Wait for sub-agents": "等待子代理",
-  "Recall a sub-agent": "召回子代理",
-  "Resume a sub-agent": "恢复子代理",
-  "List sub-agents": "列出子代理",
   "Image": "图片",
   "tool": "工具",
   "Tools": "工具",
@@ -2092,8 +2039,8 @@ const zhHans: Record<string, string> = {
   "%d-hour limit": "%d 小时额度",
   "Claude usage request failed (HTTP %d): %@": "Claude 用量查询失败（HTTP %d）：%@",
   "Connection to Antigravity dropped. Continuing the same conversation in %d s (attempt %d of %d)…": "与 Antigravity 的连接中断，%d 秒后在同一对话中继续（第 %d/%d 次）…",
-  "Switched Codex from %@ to %@: the usage limit resets at %@.": "Codex 已从 %@ 切换到 %@：原账号额度将于 %@ 重置。",
-  "Switched Codex from %@ to %@: the usage limit was reached.": "Codex 已从 %@ 切换到 %@：原账号额度已用完。",
+  "Switched Codex from %@ to %@: the usage limit resets at %@.": "Codex 已从 %1$@ 切换到 %2$@：原账号额度将于 %3$@ 重置。",
+  "Switched Codex from %@ to %@: the usage limit was reached.": "Codex 已从 %1$@ 切换到 %2$@：原账号额度已用完。",
   "in %d hr %d min": "%d 小时 %d 分钟后",
   "in %d min": "%d 分钟后",
   "%d available": "可用 %d 次",
@@ -2124,13 +2071,12 @@ const zhHans: Record<string, string> = {
   "question answer %@ — the request was expired unanswered": "问题回答%@ — 请求未作答已过期",
   "approval answer %@ — the request was expired unanswered": "审批回答%@ — 请求未作答已过期",
   "Compact failed.": "压缩上下文失败。",
-  "The head could not start: %@": "子代理无法启动：%@",
-  "%@ is waiting for your answer. Open it from the Hydra panel to reply.": "%@ 在等你回答，可在 Hydra 面板中打开它作答。",
+  "The sub-agent could not start: %@": "子代理无法启动：%@",
   "the app closed before the landing finished": "应用在工作落地完成前关闭",
   "the copy was gone before its work could land": "工作区副本在工作落地前已不存在",
   "Conversation rewound to before this turn. File changes were kept — restoring files isn't available in this build.": "对话已回退到此轮之前。文件更改已保留 — 当前版本暂不支持还原文件。",
   "Stop the running agents before reverting this conversation.": "撤回此对话前，请先停止正在运行的智能体。",
-  "This message is no longer in the thread.": "这条消息已不在此对话中。",
+  "This message is no longer in the thread.": "这条消息已经不在对话中了。",
   "⚠ Usage limit reached, and the provider did not say when it resets. Send a message to continue.": "⚠ 已达用量上限，服务商未说明重置时间。发送消息即可继续。",
   "Usage limit reached. Continuing automatically at %@.": "已达用量上限，将于 %@ 自动继续。",
   "⚠ Automatic continue failed: %@": "⚠ 自动继续失败：%@",
@@ -2143,7 +2089,7 @@ const zhHans: Record<string, string> = {
   "missing result": "缺少结果",
   "tools/list failed": "获取工具列表（tools/list）失败",
   "invalid JSON body": "JSON 响应体无效",
-  "HTTP %@ — no JSON-RPC reply": "HTTP %@ — 没有收到 JSON-RPC 回复",
+  "HTTP %@ — no valid reply": "HTTP %@ — 未收到有效回复",
   "bad reply": "回复无效",
   "invalid reply": "回复无效",
   "invalid tool list": "工具列表无效",
@@ -2211,7 +2157,8 @@ const zhHans: Record<string, string> = {
   "the answer could not be queued": "回答未能进入发送队列",
   "the answer write failed: %@": "回答写入失败：%@",
   "CODEX_EXECUTABLE_INVALID": "Codex 可执行文件无效",
-  "CODEX_FIXTURE_INVALID": "Codex 夹具配置无效",
+  "CODEX_OFFLINE_RUNTIME_INVALID": "离线 Codex 运行环境配置无效",
+  "The offline Codex runtime configuration is invalid": "Codex 运行环境配置无效",
   "CODEX_HOME_UNSAFE": "Codex 主目录不安全",
   "CODEX_CONFIG_INCOMPATIBLE": "Codex 配置不兼容",
   "CLEANUP_INCOMPLETE": "进程树清理未完成",
@@ -2222,25 +2169,25 @@ const zhHans: Record<string, string> = {
   "not a regular file: %@": "不是普通文件：%@",
   "path cannot be resolved: %@": "无法解析路径：%@",
   "TIVANO_CODEX_NODE must be an absolute executable path": "TIVANO_CODEX_NODE 必须是可执行文件的绝对路径",
-  "TIVANO_CODEX_FIXTURE must be an absolute .mjs path": "TIVANO_CODEX_FIXTURE 必须是 .mjs 文件的绝对路径",
-  "TIVANO_CODEX_FIXTURE and TIVANO_CODEX_EXECUTABLE are both set — refusing to guess which runtime you meant": "同时设置了 TIVANO_CODEX_FIXTURE 和 TIVANO_CODEX_EXECUTABLE — 拒绝猜测要使用的运行时",
+  "The offline Codex runtime entrypoint must be an absolute .mjs path": "离线 Codex 运行环境覆盖项 必须是 .mjs 文件的绝对路径",
+  "The offline Codex runtime override and the executable override are both set — refusing to guess which runtime you meant": "同时设置了 离线 Codex 运行环境覆盖项 和 TIVANO_CODEX_EXECUTABLE — 拒绝猜测要使用的运行时",
   "existing config.toml is not the app's minimal credential-store policy — refusing to adopt or modify it": "现有的 config.toml 不符合应用的最小凭证存储策略 — 拒绝采用或修改",
   "saved executable no longer valid": "已保存的可执行文件不再有效",
   "TIVANO_PROVIDER=%@ routes this launch away from Codex — the saved path can only apply when Codex routing is selected": "TIVANO_PROVIDER=%@ 将本次启动路由到了其他服务商 — 已保存的路径仅在选择 Codex 路由时生效",
-  "TIVANO_CODEX_EXECUTABLE and TIVANO_CODEX_FIXTURE are both set — explicit environment always wins over the saved path": "同时设置了 TIVANO_CODEX_EXECUTABLE 和 TIVANO_CODEX_FIXTURE — 显式环境变量始终优先于已保存路径",
+  "The executable override and offline Codex runtime override are both set — explicit environment always wins over the saved path": "同时设置了 TIVANO_CODEX_EXECUTABLE 和 离线 Codex 运行环境覆盖项 — 显式环境变量始终优先于已保存路径",
   "TIVANO_CODEX_EXECUTABLE overrides the saved path for this launch": "TIVANO_CODEX_EXECUTABLE 已覆盖本次启动的已保存路径",
-  "TIVANO_CODEX_FIXTURE overrides the saved path for this launch": "TIVANO_CODEX_FIXTURE 已覆盖本次启动的已保存路径",
+  "The offline Codex runtime override replaces the saved path for this launch": "离线 Codex 运行环境覆盖项 已覆盖本次启动的已保存路径",
   "read-only": "只读",
   "job-helper exited 4; tree cleanup unproven": "作业辅助进程以退出码 4 结束；进程树清理未证实",
   "the session is not live": "会话未处于运行状态",
   "previous job cleanup is unproven": "上次作业的进程清理未证实",
   "provider is disposed": "服务商已释放",
-  "set TIVANO_CODEX_EXECUTABLE to a codex.exe absolute path (or TIVANO_CODEX_FIXTURE for the offline protocol fixture)": "请将 TIVANO_CODEX_EXECUTABLE 设为 codex.exe 的绝对路径（或设置 TIVANO_CODEX_FIXTURE 以使用离线协议夹具）",
+  "set TIVANO_CODEX_EXECUTABLE to a codex.exe absolute path (or configure the offline Codex runtime)": "请将 TIVANO_CODEX_EXECUTABLE 设为 codex.exe 的绝对路径（或配置离线 Codex 运行环境）",
   "process-tree cleanup unproven": "进程树清理能力未证实",
   "codex requires a main-authorized workspace": "Codex 需要主进程授权的工作区",
   "this thread's session is bound to a different workspace": "此对话的会话绑定到了另一个工作区",
   "no session is bound to this thread": "此对话尚未绑定会话",
-  "app-server connection closed": "app-server 连接已关闭",
+  "runtime connection closed": "运行环境 连接已关闭",
   "session shutdown": "会话已关闭",
   "process closed (code %@, signal %@)": "进程已关闭（退出码 %@，信号 %@）",
   "process closed (code %@, signal %@) — stderr tail: %@": "进程已关闭（退出码 %@，信号 %@）— stderr 末尾：%@",
@@ -2263,9 +2210,9 @@ const zhHans: Record<string, string> = {
   "cannot create tmp: %@": "无法创建 tmp：%@",
   "tmp escapes codex-home: %@": "tmp 超出 codex-home 范围：%@",
   "tmp cannot be resolved: %@": "无法解析 tmp：%@",
-  "Codex app-server": "Codex app-server",
-  "Codex app-server (unconfigured)": "Codex app-server（未配置）",
-  "Codex (offline fixture)": "Codex（离线夹具）",
+  "Codex runtime": "Codex 运行环境",
+  "Codex runtime (unconfigured)": "Codex 运行环境（未配置）",
+  "Codex (offline runtime)": "Codex（离线运行环境）",
   "no working directory — the thread has no available folder": "没有工作目录 — 此对话没有可用的文件夹",
   "editor is not available: %@": "编辑器不可用：%@",
   "could not open %@: %@": "无法打开 %@：%@",
@@ -2345,13 +2292,12 @@ const zhHans: Record<string, string> = {
   "Install": "安装",
   "Ready": "已就绪",
   "ChatGPT plan or API key": "ChatGPT 套餐或 API 密钥",
-  "Synthetic provider": "合成提供方",
   "Provider checklist": "服务商列表",
   "This task's parent is unavailable.": "此任务的父会话不可用。",
-  // P2-03: two-column Hydra pairs + models picker with recents.
+  // P2-03: two-column Sub-agents pairs + models picker with recents.
   "Recent": "最近",
-  "No pairs match": "没有匹配的组合",
-  "Pairs & models": "组合与模型",
+  "No combos match": "没有匹配的模型搭配",
+  "Combos & models": "组合与模型",
   "Browse models": "浏览模型",
   // P2-01: composer next-prompt prediction hint (v3.0.0 Localizable.xcstrings).
   "Press Tab to accept": "按 Tab 键接受",
@@ -2390,8 +2336,7 @@ const zhHans: Record<string, string> = {
   "Fast mode is on": "快速模式已开启",
   // P2-78: Remove-this-project confirmation popover (v3.0.15 SidebarView.swift).
   "Remove this project?": "移除这个项目？",
-  "This permanently deletes %lld chats, including linked sub-agents and helpers in other projects. Project source files will not be deleted.":
-    "这将永久删除 %lld 个对话，包括关联到其他项目的子代理和助手。项目源文件不会被删除。",
+  "This permanently deletes %lld chats, including linked sub-agents and helpers in other projects. Project source files will not be deleted.": "这将永久删除 %lld 个对话，包括关联到其他项目的子代理和助手。项目源文件不会被删除。",
   "Remove project": "移除项目",
   // P1-41: Toolbox outputs panel (v3.0.26 UtilityChestPanel.swift).
   "Toolbox": "百宝箱",
@@ -2443,8 +2388,8 @@ const zhHans: Record<string, string> = {
   "All providers": "全部服务商",
   "Agent CLIs": "智能体 CLI",
   "Offline providers": "离线服务商",
-  "Offline synthetic provider": "离线合成服务商",
-  "Synthetic stdio runtime": "合成 stdio 运行时",
+  "Offline provider (no live model)": "离线服务商（无实时模型）",
+  "Offline process runtime": "离线进程运行环境",
   "Accounts": "账号",
   "Default account": "默认账号",
   "In use": "使用中",
@@ -2466,6 +2411,109 @@ const zhHans: Record<string, string> = {
   "Standalone chats": "项目外独立对话",
   "Files & attachments": "文件与附件",
   "Recent chats": "最近对话",
+  "One chat leads a team of sub-agents, keeping judgement and delegating independent work.": "一个对话由主代理带领一组子代理，负责核心判断并委派独立工作。",
+  "Ask as you always do. The lead keeps tightly coupled work and decides which independent pieces to brief to sub-agents.": "像平常一样提出需求。主代理自己处理紧密关联的工作，并决定将哪些独立部分写成简报交给子代理。",
+  "Open the model picker in a chat to switch sub-agents off or on for that chat.": "打开对话中的模型选择器，即可为该对话关闭或开启子代理。",
+  "Profile effort": "配置推理强度",
+  "WORKSPACE_NOT_CONFIGURED: the sub-agent's checkout is missing or moved": "WORKSPACE_NOT_CONFIGURED: 子代理的检出目录缺失或已移动",
+  "%@ sent nothing for %@ minutes while a tool ran, so Tivano stopped the turn.": "工具运行期间，%@ 已 %@ 分钟没有任何输出，Tivano 已停止这一轮。",
+  "%@ sent nothing for %@ minutes, so Tivano stopped the turn.": "%@ 已 %@ 分钟没有任何输出，Tivano 已停止这一轮。",
+  "Sub-agent %@": "子代理 %@",
+  "One sub-agent went out before the turn stopped; the rest of the block never went out.": "本轮停止前已派出 1 个子代理；块中的其余部分未派出。",
+  "One sub-agent went out before the turn failed; the rest of the block never went out.": "本轮失败前已派出 1 个子代理；块中的其余部分未派出。",
+  "%@ sub-agents went out before the turn stopped; the rest of the block never went out.": "本轮停止前已派出 %@ 个子代理；块中的其余部分未派出。",
+  "%@ sub-agents went out before the turn failed; the rest of the block never went out.": "本轮失败前已派出 %@ 个子代理；块中的其余部分未派出。",
+  "The pending sub-agent block was dropped because the turn stopped.": "本轮已停止，待处理的子代理块已放弃。",
+  "The pending sub-agent block was dropped because the turn failed.": "本轮已失败，待处理的子代理块已放弃。",
+  "The combo's sub-agents run on %@ for now: %@ is not available in this build.": "模型搭配的子代理暂时运行在 %@ 上：%@ 在此版本中不可用。",
+  "Offline process provider (controlled local child process — no live model, tools or network)": "离线进程提供商（受控本地子进程，不使用真实模型、工具或网络）",
+  "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "每个子代理各领一份简报，在对话旁拥有自己的面板。Hank、Walter、Ada 等同时工作。",
+  "Open the model picker in a chat to switch sub-agents off or on per chat.": "打开对话中的模型选择器，可按对话关闭或开启子代理。",
+  "Sub-agents & Combos": "子代理与组合",
+
+  "Let the lead model split independent work across parallel sub-agents.": "让主代理把独立的工作拆给多个子代理并行完成。",
+  "Working directory": "工作目录",
+  "Each sub-agent works in a copy of its own; its changes land in the chat's checkout when it reports.": "每个子代理在独立的副本中工作，汇报时其改动会合并回该对话的工作目录。",
+  "Sub-agents work in the chat's checkout itself.": "子代理直接在该对话的工作目录中工作。",
+  "The lower of this limit and the combo's limit applies. No cap adds no limit here.": "此处与模型搭配中较小的上限生效。“不限”表示此处不额外限制。",
+  "Floating panel content": "悬浮面板内容",
+  "Progress bar": "进度条",
+  "Live steps": "实时步骤",
+  "Expands the floating panel over the chat into a scrollable live timeline of tool calls, file edits, and output. Chat messages and the sidebar are unchanged.": "将对话区上方的悬浮面板拉高，实时滚动显示子代理的工具调用、文件修改与输出；主消息流与侧边栏不受影响。",
+  "Shows a compact floating card over the chat with the task title, step bar, and edit/command/read counts. Chat messages and the sidebar are unchanged.": "在对话区角落悬浮紧凑小卡，仅显示任务标题、进度竖条与编辑/命令/读取统计，少遮挡对话；主消息流与侧边栏不受影响。",
+  "Off: the team's changes stay in your working copy for you to handle. On: Tivano commits them, pushes to the remote, opens a pull or merge request and tries to merge it; needs a configured remote and access.": "关闭时，团队的改动留在你的工作区，由你处理。开启时，Tivano 会提交改动、推送到远端、创建拉取 / 合并请求并尝试合并；需要已配置远端和相应权限。",
+  "Send sub-agents out as soon as the lead picks them, without waiting for you.": "主代理选好角色和模型后直接派出，不再等你确认。",  "workspace grants are not configured in this build": "此版本未配置工作区授权",
+  "directory attached, but the project record could not be confirmed on disk: %@": "文件夹已附加，但无法在磁盘上确认项目记录：%@",
+  "invalid model id": "模型 ID 无效",
+  "an empty turn has nothing to send": "空轮次没有可发送的内容",
+  "empty follow-up": "后续消息为空",
+  "follow-up queue is full": "后续消息队列已满",
+  "no such queued follow-up": "没有这条排队的后续消息",
+  "cannot move this follow-up there": "无法把这条后续消息移到那里",
+  "cannot bundle these follow-ups": "无法合并这些后续消息",
+  "empty message": "消息为空",
+  "turn is not waiting on this approval": "当前轮次并未等待此批准",
+  "approval has no live turn to resume": "此批准没有可恢复的活动轮次",
+  "approval answer is being written": "批准答复正在写入",
+  "store is not writable — the saved path cannot be persisted": "存储不可写——无法持久保存已保存的路径",
+  "invalid effort": "推理强度无效",
+  "invalid service tier": "服务层级无效",
+  "invalid combo id": "模型搭配 ID 无效",
+  "project not found": "未找到项目",
+  "unknown project %@": "未知项目 %@",
+  "too many scripts": "脚本过多",
+  "every script needs a command": "每个脚本都需要命令",
+  "invalid command name": "命令名称无效",
+  "invalid interaction mode": "交互模式无效",
+  "Could not branch chat: Wait for the current reply to finish before branching.": "无法分叉对话：请等待当前回复完成后再分叉。",
+  "Could not branch chat: Wait for worktree removal to finish before branching.": "无法分叉对话：请等待 worktree 移除完成后再分叉。",
+  "Could not branch chat: This message can no longer be branched from.": "无法分叉对话：此消息已不能作为分叉起点。",
+  "invalid runtime mode": "运行模式无效",
+  "sub-agents cannot delegate further": "子代理不能继续委派",
+  "no such pending question": "没有此待回答问题",
+  "question key does not match the pending request": "问题键与待处理请求不匹配",
+  "provider thread already bound to %@ — refusing rebind": "服务商线程已绑定到 %@——拒绝重新绑定",
+  "provider-thread binding could not be persisted: %@": "无法持久保存服务商线程绑定：%@",
+  "not a sub-agent": "不是子代理",
+  "this turn cannot be continued": "此轮次无法继续",
+  "only a failed or stopped sub-agent can be continued": "只有失败或已停止的子代理才能继续",
+  "the sub-agent has no retained copy to continue in": "该子代理没有可用于继续的保留副本",
+  "busy": "忙碌",
+  "no usage-limit wait on this thread": "此对话没有用量限制等待",
+  "empty helper prompt": "助手提示为空",
+  "thread is not a helper": "此对话不是助手",
+  "WORKSPACE_NOT_CONFIGURED: thread has no project": "WORKSPACE_NOT_CONFIGURED: 此对话没有项目",
+  "WORKSPACE_NOT_CONFIGURED: no authorized directory is bound to this project": "WORKSPACE_NOT_CONFIGURED: 没有授权目录绑定到此项目",
+  "WORKSPACE_NOT_CONFIGURED: the thread's worktree is missing or moved": "WORKSPACE_NOT_CONFIGURED: 此对话的 worktree 缺失或已移动",
+  "unknown thread %@": "未知对话 %@",
+
+  "a turn is already active on this session": "此会话已有正在进行的轮次",
+  "previous child pid %@ still unconfirmed — refusing a new spawn": "之前的子进程 %@ 仍未确认退出——拒绝启动新进程",
+  "mutating request %@ timed out — wire state unknown": "变更请求 %@ 超时——线路状态未知",
+  "CODEX_HOME mismatch": "CODEX_HOME 不匹配",
+  "server reports %@": "服务器报告 %@",
+  "stored binding belongs to a different provider": "存储的绑定属于其他服务商",
+  "binding was written for protocol pin %@, this build speaks %@": "绑定是为协议固定版本 %@ 写入的，此版本使用 %@",
+  "CODEX_HOME changed — refusing to resume into the wrong history": "CODEX_HOME 已更改——拒绝恢复到错误的历史记录",
+  "binding cwd %@ does not match the authorized workspace": "绑定的工作目录 %@ 与授权工作区不匹配",
+  "CODEX_RESUME_FAILED: %@": "Codex 会话恢复失败：%@",
+  "thread/resume response lacks thread.id": "thread/resume 响应缺少 thread.id",
+  "server resumed %@, expected %@": "服务器恢复了 %@，预期为 %@",
+  "CODEX_NOT_RUNNING": "Codex 会话未运行",
+  "rollback timed out": "回滚超时",
+  "CODEX_REAL_UNAVAILABLE: %@": "真实 Codex 启动不可用：%@",
+  "%@ sessions": "%@ 个会话",
+  "cannot mix ephemeral and persisted turns on one session": "不能在一个会话中混用临时轮次和持久轮次",
+  "codex requires a local main-authorized workspace": "Codex 需要主进程授权的本地工作区",
+  "workspace directory cannot be resolved": "无法解析工作区目录",
+  "one-shot connection closed": "一次性连接已关闭",
+  "one-shot text turn timed out": "一次性文本轮次超时",
+  "CODEX_HOME_UNSAFE: %@": "Codex 主目录不安全：%@",
+  "saved executable no longer valid: %@": "已保存的可执行文件不再有效：%@",
+  "Offline provider %@ notice.": "离线服务商 %@ 通知。",
+  "Offline provider error: the connection dropped before the turn began.": "离线服务商错误：连接在轮次开始前断开。",
+  "child closed before completing the turn": "子进程在完成轮次前退出",
+  "protocol error: %@": "协议错误：%@",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -2482,10 +2530,18 @@ const dictionaries: Record<LanguageId, Record<string, string>> = {
 
 export function translate(lang: LanguageId, key: string, vars?: string[]): string {
   let s = dictionaries[lang][key] ?? hydraBackupMessageTemplate(lang, key) ?? key;
-  // Upstream uses %@ for objects and %d for counts — both are positional.
+  // Upstream uses %@ for objects and %d/%lld for counts. Swift format
+  // placeholders may be explicitly positional (%1$@) when a translation
+  // reorders them; unnumbered placeholders fill in order.
   if (vars?.length) {
     let i = 0;
-    s = s.replace(/%lld|%@|%d/g, (m) => (i < vars.length ? vars[i++]! : m));
+    s = s.replace(/%(\d+)\$(@|d|lld)|%lld|%@|%d/g, (m, position: string | undefined) => {
+      if (position !== undefined) {
+        const idx = Number(position) - 1;
+        return idx >= 0 && idx < vars.length ? vars[idx]! : m;
+      }
+      return i < vars.length ? vars[i++]! : m;
+    });
   }
   return s;
 }
@@ -2519,6 +2575,19 @@ const ERROR_TEMPLATE_KEYS = [
   "tmp cannot be resolved: %@",
   "editor is not available: %@",
   "could not open %@: %@",
+  "previous child pid %@ still unconfirmed — refusing a new spawn",
+  "mutating request %@ timed out — wire state unknown",
+  "server reports %@",
+  "binding was written for protocol pin %@, this build speaks %@",
+  "binding cwd %@ does not match the authorized workspace",
+  "CODEX_RESUME_FAILED: %@",
+  "server resumed %@, expected %@",
+  "CODEX_REAL_UNAVAILABLE: %@",
+  "%@ sessions",
+  "CODEX_HOME_UNSAFE: %@",
+  "saved executable no longer valid: %@",
+  "Offline provider %@ notice.",
+  "protocol error: %@",
 ] as const;
 
 let errorTemplates: { key: string; re: RegExp }[] | undefined;
@@ -2570,7 +2639,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 let noticeTemplates: { key: string; re: RegExp }[] | undefined;
 
 const WEEKDAY_PATTERN = "(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
-const NOTICE_PREFIXES = ["Hydra:", "Hydra settings:", "Sub-agents:", "Auto-merge"];
+const NOTICE_PREFIXES = ["Sub-agents:", "Auto-merge"];
 const EXTRA_NOTICE_KEYS = [
   "Restart stopped sub-agent %@ before it finished.",
   "Restart stopped sub-agents %@ before they finished.",
@@ -2578,13 +2647,12 @@ const EXTRA_NOTICE_KEYS = [
   "%@'s work landed; the lead is settling a conflict in %d files.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in these files. The lead resolves them before the work goes out; nothing to do on your side.",
   "%@'s work did not land and was kept as a patch.\n%@\n\n%@Apply it with `git apply --3way %@` and settle what conflicts.",
   "Why it did not land: %@.\n\n",
-  "%@ is waiting for your answer. Open it from the Hydra panel to reply.",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.",
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.",
-  "The head could not start: %@",
+  "The sub-agent could not start: %@",
   "%@ sent nothing for 10 minutes, so Tivano stopped the turn.",
   "%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.",
   "Usage limit reached. Continuing automatically at %@.",
@@ -2599,7 +2667,7 @@ const EXTRA_NOTICE_KEYS = [
   "question answer %@ — the request was expired unanswered",
   "approval answer %@ — the request was expired unanswered",
   "The endpoint answered HTTP %@.",
-  "HTTP %@ — no JSON-RPC reply",
+  "HTTP %@ — no valid reply",
   "MCP servers skipped for this session because their command was not found on PATH: %@",
   "tomorrow at %@",
   "%@ at %@",
@@ -2675,7 +2743,7 @@ function buildNoticeTemplates(): { key: string; re: RegExp }[] {
 
 /**
  * Engine-emitted notices carry already-substituted English — a catalog
- * key like "Hydra: %@ is a system folder, so %@ did not start." never
+ * key like "Sub-agents: %@ is a system folder, so %@ did not start." never
  * matches the literal text, so a zh-Hans UI would read English. Recover
  * the template by matching every parameterized key against the message,
  * then translate with the captured values. Falls back to the prefix
@@ -2685,9 +2753,14 @@ export function translateNotice(
   t: (k: string, ...vars: string[]) => string,
   message: string,
 ): string {
+  const canonical = message.startsWith("Sub-agents:")
+    ? `Sub-agents:${message.slice("Sub-agents:".length)}`
+    : message.startsWith("Sub-agents settings:")
+      ? `Sub-agents:${message.slice("Sub-agents settings:".length)}`
+      : message;
   noticeTemplates ??= buildNoticeTemplates();
   for (const { key, re } of noticeTemplates) {
-    const m = re.exec(message);
+    const m = re.exec(canonical);
     if (!m) continue;
     const args = m.slice(1);
     if (key === PATCH_LANDING_KEY && args[2]) {
@@ -2700,7 +2773,7 @@ export function translateNotice(
       args[0] = t(args[0]);
     } else if (
       (key === "⚠ Automatic continue failed: %@" ||
-        key === "The head could not start: %@" ||
+        key === "The sub-agent could not start: %@" ||
         key === "Queued message could not be sent: %@" ||
         key === "Codex error (retrying): %@" ||
         key === "interrupt request failed: %@" ||
@@ -2712,7 +2785,7 @@ export function translateNotice(
     }
     return t(key, ...args);
   }
-  return translateError(t, message);
+  return translateError(t, canonical);
 }
 
 const DETAIL_CLAUSE_BOUNDARY =

@@ -439,12 +439,12 @@ function toolCall(item: Record<string, unknown>, workspaceDir: string): ToolCall
       return { kind: "web", title: s(item.query) ?? "Web search" };
     case "collabAgentToolCall": {
       const verb =
-        item.tool === "spawnAgent" ? "Send out a head"
-        : item.tool === "sendInput" || item.tool === "sendMessage" || item.tool === "followupTask" ? "Brief a head"
-        : item.tool === "wait" ? "Wait for heads"
-        : item.tool === "closeAgent" || item.tool === "interruptAgent" ? "Recall a head"
-        : item.tool === "resumeAgent" ? "Resume a head"
-        : item.tool === "listAgents" ? "List heads"
+        item.tool === "spawnAgent" ? "Send out a sub-agent"
+        : item.tool === "sendInput" || item.tool === "sendMessage" || item.tool === "followupTask" ? "Brief a sub-agent"
+        : item.tool === "wait" ? "Wait for sub-agents"
+        : item.tool === "closeAgent" || item.tool === "interruptAgent" ? "Recall a sub-agent"
+        : item.tool === "resumeAgent" ? "Resume a sub-agent"
+        : item.tool === "listAgents" ? "List sub-agents"
         : "Agent";
       const brief = s(item.prompt)?.slice(0, 90);
       return { kind: "agent", title: brief ?? verb, detail: brief ? verb : undefined };
@@ -2833,7 +2833,7 @@ class CodexSession {
     }
     const tail = tr.stderrTail();
     const rpc = wasCurrent ? this.rpc : null;
-    rpc?.failAllPending("CODEX_CONNECTION_CLOSED: app-server connection closed");
+    rpc?.failAllPending("CODEX_CONNECTION_CLOSED: runtime connection closed");
     if (wasCurrent) this.rpc = null;
     const turn = this.turn;
     if (wasCurrent && turn && !turn.terminal) {
@@ -3062,10 +3062,10 @@ export class CodexAppServerProvider implements ProviderAdapter {
     this.clientVersion = opts.clientVersion ?? "0.0.0-dev";
     const label =
       this.config.mode === "fixture"
-        ? "Codex (offline fixture)"
+        ? "Codex (offline runtime)"
         : this.config.mode === "real"
-          ? "Codex app-server"
-          : "Codex app-server (unconfigured)";
+          ? "Codex runtime"
+          : "Codex runtime (unconfigured)";
     this.descriptor = {
       id: CODEX_PROVIDER_ID,
       label,
@@ -3136,8 +3136,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
       throw new CodexProviderError("CODEX_BUSY: provider is disposed", "CODEX_BUSY");
     if (this.config.mode === "unconfigured")
       throw new CodexProviderError(
-        "CODEX_NOT_CONFIGURED: set TIVANO_CODEX_EXECUTABLE to a codex.exe absolute path " +
-          "(or TIVANO_CODEX_FIXTURE for the offline protocol fixture)",
+        "CODEX_NOT_CONFIGURED: set TIVANO_CODEX_EXECUTABLE to a codex.exe absolute path (or configure the offline Codex runtime)",
         "CODEX_NOT_CONFIGURED",
       );
     if (this.config.mode === "real" && !this.config.treeCapability.supported)

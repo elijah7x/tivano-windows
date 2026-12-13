@@ -52,7 +52,7 @@ describe("turn streaming", () => {
     const asst = thread.messages.find((m) => m.role === "assistant")!;
     expect(thread.turn!.status).toBe("done");
     expect(asst.status).toBe("done");
-    expect(asst.content).toContain("Mock Provider");
+    expect(asst.content).toContain("offline provider");
     // seq strictly increased; chunk events were ordered
     const chunks = events.filter((e) => e.type === "turn-chunk") as Array<{ seq: number }>;
     expect(chunks.length).toBeGreaterThan(1);
@@ -410,7 +410,7 @@ describe("cancel and errors", () => {
     pump();
     const turn = engine.snapshot().threads.find((x) => x.id === t.id)!.turn!;
     expect(turn.status).toBe("error");
-    expect(turn.error).toContain("Synthetic provider error");
+    expect(turn.error).toContain("Offline provider error");
   });
 });
 

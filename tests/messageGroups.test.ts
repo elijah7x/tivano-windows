@@ -72,6 +72,26 @@ describe("F03 messageGroups", () => {
     expect(g.messages[0]!.id).toBe(u.id);
   });
 
+  it("hides system-authored sub-agent control turns but keeps report batches and briefs", () => {
+    const refusal = msg({
+      role: "user",
+      turnId: "t1",
+      content: "Hydra did not send the head you just asked for — Hydra is off. Do that part yourself and answer the user.",
+      unauthored: true,
+    });
+    const legacyRefusal = msg({
+      role: "user",
+      turnId: "t1",
+      content: "[Hydra] Review: an independent review of this job's changes.",
+    });
+    const report = msg({ role: "user", turnId: "t2", hydraHeads: [0], unauthored: true });
+    const brief = msg({ role: "user", turnId: "t3", hydraBrief: true, unauthored: true });
+    const answer = msg({ turnId: "t1", content: "answer" });
+    const items = groupMessages([refusal, legacyRefusal, answer, report, brief]);
+    const all = items.flatMap((item) => item.kind === "turn" ? item.messages : [item.message]);
+    expect(all.map((m) => m.id)).toEqual([answer.id, report.id, brief.id]);
+  });
+
   it("partitionGroup splits step kinds from open rows", () => {
     const u = msg({ role: "user", turnId: "t1" });
     const r = msg({ turnId: "t1", kind: "reasoning" });

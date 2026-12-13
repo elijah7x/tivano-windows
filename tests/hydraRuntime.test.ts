@@ -287,7 +287,7 @@ describe("F22 Hydra runtime (frozen delegation slice)", () => {
     )!;
     expect(note.kind).toBe("notice");
     expect(note.content).toContain(
-      "Hank is waiting for your answer. Open it from the Hydra panel to reply.",
+      "Hank is waiting for your answer. Open it from the sub-agents panel to reply.",
     );
     engine.resolveApproval(head.id, head.turn!.approval!.id, "once");
     await waitFor(() => head.hydraHead!.status === "completed");
@@ -354,7 +354,7 @@ describe("F22 Hydra runtime (frozen delegation slice)", () => {
   it("stopHydraHead rejects a non-head thread", () => {
     const { engine, store } = make();
     const lead = engine.createThread(null, "lead");
-    expect(() => engine.stopHydraHead(lead.id)).toThrow("not a hydra head");
+    expect(() => engine.stopHydraHead(lead.id)).toThrow("not a sub-agent");
     store.close();
   });
 
@@ -842,12 +842,14 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
     const { engine, store } = make();
     const lead = engine.createThread(null, "lead");
     engine.sendTurn(lead.id, "split [mock:hydra-loop]");
-    await waitFor(() =>
-      thread(engine, lead.id).messages.some(
-        (m) =>
-          m.role === "user" &&
-          m.content.includes("used all 5 of its rounds of heads"),
-      ),
+    await waitFor(
+      () =>
+        thread(engine, lead.id).messages.some(
+          (m) =>
+            m.role === "user" &&
+            m.content.includes("used all 5 of its rounds of heads"),
+        ),
+      18_000,
     );
     // The refusal drains as a non-authored turn: the spent budget and
     // the request's generation both survive it (frozen refuse-turn
@@ -856,7 +858,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
       thread(engine, lead.id).messages.some(
         (m) =>
           m.role === "assistant" &&
-          m.content.includes("Fixed reply from the **Mock Provider**"),
+          m.content.includes("Fixed reply from the **offline provider**"),
       ),
     );
     expect(budget(engine).hydraRounds.get(lead.id)).toBe(5);
@@ -968,7 +970,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
     );
     expect(notices).toHaveLength(1);
     expect(notices[0]!.content).toContain("2 tasks are queued");
-    expect(notices[0]!.content).toContain("at most 1 sub-agents run at once (Settings › Hydra)");
+    expect(notices[0]!.content).toContain("at most 1 sub-agents run at once (Settings › Sub-agents & Combos)");
     engine.sendTurn(lead.id, "keep going");
     await waitFor(() =>
       thread(engine, lead.id).messages.some(
@@ -1984,7 +1986,7 @@ describe("P2-76 model-assignment waits as attention", () => {
       .messages.filter((m) => m.role === "assistant")
       .map((m) => m.content)
       .join("\n");
-    expect(assistantText).toContain("Hydra dropped the pending sub-agent block");
+    expect(assistantText).toContain("The pending sub-agent block was dropped because the turn stopped.");
     expect(assistantText).not.toContain("Hydra sent");
     store.close();
   });

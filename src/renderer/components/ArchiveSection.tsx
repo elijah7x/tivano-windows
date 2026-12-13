@@ -131,7 +131,7 @@ export function ArchiveSection(props: {
           onChange={(e) => setChatType(e.target.value as ChatType)}
         >
           <option value="all">{t("All chats")}</option>
-          <option value="heads">{t("Heads")}</option>
+          <option value="heads">{t("Sub-agents")}</option>
           <option value="chats">{t("Chats")}</option>
         </select>
         <select

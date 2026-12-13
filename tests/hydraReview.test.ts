@@ -91,7 +91,7 @@ describe("P1-38 independent review", () => {
     expect(r.calls[0]!.paths).toEqual(["hydra-alpha.txt", "hydra-beta.txt"]);
     const card = thread(r.engine, lead.id).hydraReviews![0]!;
     expect(card.findingCount).toBe(2);
-    expect(card.reviewer).toContain("Mock");
+    expect(card.reviewer).toContain("Offline provider");
     expect(card.diffBytes).toBeGreaterThan(0);
     expect(card.accepted).toBe(1);
     expect(card.rejected).toBe(1);
@@ -138,7 +138,7 @@ describe("P1-38 independent review", () => {
     const lead = r.engine.createThread(r.projectId, "lead");
     r.engine.sendTurn(lead.id, "split it [mock:hydra-touch]");
     await waitFor(() => (thread(r.engine, lead.id).hydraReviews?.length ?? 0) === 1);
-    expect(thread(r.engine, lead.id).hydraReviews![0]!.reviewer).toMatch(/^Mock .* review-model · High$/);
+    expect(thread(r.engine, lead.id).hydraReviews![0]!.reviewer).toMatch(/^Offline provider review-model · High$/);
   });
 
   it("a reviewer that returns nothing usable leaves no card", async () => {

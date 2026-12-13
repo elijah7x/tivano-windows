@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-01.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// A83: frozen HydraInfoPopover — the static explainer the Hydra settings
-// sections hang off an InfoHover mark: hydra / heads / Codex head history.
+// A83: frozen HydraInfoPopover — the static explainer the Sub-agents settings
+// sections hang off an InfoHover mark: hydra / heads / Codex sub-agent history.
 
 import type React from "react";
 import { personaAt } from "../../shared/hydraDelegation";
@@ -49,11 +49,14 @@ export function HydraInfo(props: {
 }): React.JSX.Element {
   const t = useT();
   const head: Record<HydraInfoTopic, [string, string]> = {
-    hydra: [t("Hydra"), t("One chat leads a team of heads on big jobs.")],
-    heads: [t("Heads"), t("The helpers a chat sends out, one brief each.")],
+    hydra: [
+      t("Sub-agents"),
+      t("One chat leads a team of sub-agents, keeping judgement and delegating independent work."),
+    ],
+    heads: [t("Sub-agents"), t("The helpers a chat sends out, one brief each.")],
     history: [
-      t("Codex head history"),
-      t("Archive completed heads and keep the option to continue."),
+      t("Codex sub-agent history"),
+      t("Archive completed sub-agents and keep the option to continue."),
     ],
   };
   const [title, sub] = head[props.topic];
@@ -72,14 +75,14 @@ export function HydraInfo(props: {
             glyph={<Dots count={1} />}
             title={t("You ask, the chat leads")}
             line={t(
-              "Ask as you always do. Small things it does itself; anything bigger it splits into briefs.",
+              "Ask as you always do. The lead keeps tightly coupled work and decides which independent pieces to brief to sub-agents.",
             )}
           />
           <Step
             glyph={<Dots count={2} />}
-            title={t("Heads go out in parallel")}
+            title={t("Sub-agents go out in parallel")}
             line={t(
-              "Each head gets one brief and a panel of its own beside the chat, all working at the same time. Heads use the selected models to do their tasks, then return their reports to the lead chat.",
+              "Each sub-agent gets one brief and a panel of its own beside the chat, all working at the same time. Sub-agents use the selected models to do their tasks, then return their reports to the lead chat.",
             )}
           />
           <Step
@@ -92,7 +95,7 @@ export function HydraInfo(props: {
           />
           <div className="hi-hint">
             {t(
-              "Right-click the Hydra mark in a chat to switch it off or on for that chat.",
+              "Open the model picker in a chat to switch sub-agents off or on for that chat.",
             )}
           </div>
         </>
@@ -103,14 +106,14 @@ export function HydraInfo(props: {
             glyph={<Dots count={1} />}
             title={t("One brief, one panel")}
             line={t(
-              "A head gets a self-contained brief and its own panel beside the chat, on the model its pair names or the chat's own.",
+              "A sub-agent gets a self-contained brief and its own panel beside the chat, on the model its combo names or the chat's own.",
             )}
           />
           <Step
             glyph="⧉"
             title={t("Its own copy of the checkout")}
             line={t(
-              "With the switch on, each head works in a copy of the project so heads never trip over each other; its changes land in the chat's checkout when it reports.",
+              "With the switch on, each sub-agent works in a copy of the project so sub-agents never trip over each other; its changes land in the chat's checkout when it reports.",
             )}
           />
           <Step
@@ -118,7 +121,7 @@ export function HydraInfo(props: {
             ok
             title={t("Reports back to the lead")}
             line={t(
-              "A finished head hands its report to the lead, which checks the work and answers you. Completed heads collapse automatically; their reports stay in completion cards in the chat.",
+              "A finished sub-agent hands its report to the lead, which checks the work and answers you. Completed sub-agents collapse automatically; their reports stay in completion cards in the chat.",
             )}
           />
         </>
@@ -128,9 +131,9 @@ export function HydraInfo(props: {
           <Step
             glyph="✓"
             ok
-            title={t("Only newly dispatched heads")}
+            title={t("Only newly dispatched sub-agents")}
             line={t(
-              "Only newly dispatched Codex heads managed by Tivano can be archived after successful completion. Lead chats, older sessions, heads with user follow-ups or descendant sessions, and heads not confirmed idle stay visible.",
+              "Only newly dispatched Codex sub-agents managed by Tivano can be archived after successful completion. Lead chats, older sessions, sub-agents with user follow-ups or descendant sessions, and sub-agents not confirmed idle stay visible.",
             )}
           />
           <Step

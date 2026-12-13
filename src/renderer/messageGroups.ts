@@ -18,6 +18,20 @@ export interface LoneRow {
 }
 export type TimelineItem = TurnGroup | LoneRow;
 
+/** Internal sub-agent control turns are model-facing instructions, not
+ *  conversation copy. The persisted unauthored marker hides current ones;
+ *  the protocol-prefix fallback hides stores written before the marker. */
+function visibleConversationMessage(m: Message): boolean {
+  if (m.role !== "user" || m.hydraHeads !== undefined || m.hydraBrief === true)
+    return true;
+  if (m.unauthored === true) return false;
+  return !(
+    m.content.startsWith("[Hydra]") ||
+    m.content.startsWith("Hydra did not send") ||
+    m.content.startsWith("Sub-agents did not send")
+  );
+}
+
 export function groupMessages(messages: readonly Message[]): TimelineItem[] {
   const items: TimelineItem[] = [];
   let pendingUsers: Message[] = [];
@@ -33,6 +47,7 @@ export function groupMessages(messages: readonly Message[]): TimelineItem[] {
   };
 
   for (const m of messages) {
+    if (!visibleConversationMessage(m)) continue;
     if (m.turnId) {
       if (!current || current.turnId !== m.turnId) {
         closeGroup();

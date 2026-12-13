@@ -552,7 +552,7 @@ function captureTimelineScrollAnchor(el: HTMLDivElement): TimelineScrollAnchor {
 
 export function ChatView(props: {
   thread: ChatThread | null;
-  /** F22: every thread — the Hydra panel resolves a lead's heads and a
+  /** F22: every thread — the Sub-agents panel resolves a lead's heads and a
    *  head's lead from it (heads never enter the sidebar). */
   threads?: ChatThread[];
   /** The thread's project — presence enables project-scoped actions
@@ -593,7 +593,7 @@ export function ChatView(props: {
   onSetTopControlsExpanded?: (
     next: boolean | ((prev: boolean) => boolean),
   ) => void;
-  /** Hydra intro's "Set up in Settings" & WelcomeView's Manage — the modal lives on the shell. */
+  /** Sub-agents intro's "Set up in Settings" & WelcomeView's Manage — the modal lives on the shell. */
   onOpenSettings?: ((page?: SettingsPageId) => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
@@ -1121,7 +1121,7 @@ export function ChatView(props: {
 
   // F22: the lead's resolved heads for the mark and the panel (frozen
   // HydraButton.panelHeads). Runtime-only panel visibility — a new head
-  // auto-shows it (frozen AppModel+Hydra spawn parity).
+  // auto-shows it (frozen AppModel+Sub-agents spawn parity).
   const heads = useMemo(
     () =>
       (props.threads ?? [])
@@ -1591,7 +1591,7 @@ export function ChatView(props: {
   const waiting = turn?.status === "waiting-approval";
   // P1-35: frozen continuableTurnID — the Continue affordance shows on a
   // failed or stopped last turn of an ordinary thread. Heads continue
-  // from the Hydra panel; codex without a provider binding has no
+  // from the Sub-agents panel; codex without a provider binding has no
   // session to resume; the engine re-checks the gate on turns:continue.
   const continuable =
     thread.isArchived !== true &&
@@ -1606,21 +1606,21 @@ export function ChatView(props: {
   const syntheticStdio = props.mode === "synthetic-stdio";
   const codex = props.mode === "codex" ? props.codex : undefined;
   const badgeText = syntheticStdio
-    ? t("Synthetic stdio")
+    ? t("Offline process")
     : codex
       ? codex.state === "fixture"
-        ? t("Codex fixture")
+        ? t("Offline Codex")
         : t("Codex")
-      : t("Mock Provider");
+      : t("Offline provider");
   const badgeTitle = syntheticStdio
     ? t("Controlled local child process — no real model, tools or network")
     : codex
       ? codex.state === "fixture"
-        ? t("Offline Codex protocol fixture — deterministic, no real CLI or model")
+        ? t("Offline Codex runtime — deterministic, no live CLI or model")
         : codex.state === "unconfigured"
-          ? t("Codex app-server is not configured")
-          : t("Codex app-server — real launch not yet verified")
-      : t("Synthetic provider — no real model, tools or commands");
+          ? t("Codex runtime is not configured")
+          : t("Codex runtime — real launch not yet verified")
+      : t("Offline provider — no live model, tools or commands");
 
   const hasDirectory = props.directory !== undefined && props.directory !== null;
   const placement = props.placement ?? localPlacement;

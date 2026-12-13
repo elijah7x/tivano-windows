@@ -287,7 +287,7 @@ describe("local control dispatch (F34)", () => {
     store.open();
     const codexMock = new MockProvider({ tickMs: 1 });
     Object.defineProperty(codexMock, "descriptor", {
-      value: { id: "codex", label: "Codex (offline fixture)", mode: "codex", synthetic: true },
+      value: { id: "codex", label: "Codex (offline runtime)", mode: "codex", synthetic: true },
     });
     const codexEngine = new Engine(store, codexMock, root, "t");
     codexEngine.setSettings({ alphaEnabled: true, externalControlEnabled: true });

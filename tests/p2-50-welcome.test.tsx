@@ -226,7 +226,7 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
       expect(html).toMatch(/data-testid="welcome-start-chat"(?![^>]*disabled)/);
       expect(html).not.toContain("Install a coding agent first");
       expect(html).toContain(
-        state === "fixture" ? "offline fixture (synthetic)" : "configured — unverified",
+        state === "fixture" ? "offline runtime" : "configured — unverified",
       );
     }
   });

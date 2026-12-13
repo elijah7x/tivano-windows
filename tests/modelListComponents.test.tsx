@@ -329,7 +329,7 @@ describe("ModelPicker (P2-03 two-column pairs & models with recents)", () => {
     );
     expect(twoColHtml).toContain("model-picker-pop two-col");
     expect(twoColHtml).toContain("model-pop-pairs-col");
-    expect(twoColHtml).toContain('role="listbox" aria-label="Pairs"');
+    expect(twoColHtml).toContain('role="listbox" aria-label="Combos"');
     expect(twoColHtml).toContain('role="listbox" aria-label="Models"');
     expect(twoColHtml).toContain("Alpha Team");
     expect(twoColHtml).toContain("Beta Squad");
@@ -399,7 +399,7 @@ describe("ModelPicker (P2-03 two-column pairs & models with recents)", () => {
     );
     expect(html).toContain('data-picker-cat="combos"');
     expect(html).toContain("最近");
-    expect(html).toContain("组合");
+    expect(html).toContain("模型搭配");
     expect(html).toContain("Alpha Team");
   });
 });
