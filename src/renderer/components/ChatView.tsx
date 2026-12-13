@@ -88,6 +88,7 @@ import {
   finishedAgentRows,
   finishedOpenRows,
   turnCompletion,
+  turnGroupKey,
   formatDuration,
   type TimelineItem,
   type TurnGroup,
@@ -2419,7 +2420,7 @@ export function ChatView(props: {
             const agentRows = finishedAgentRows(g);
             const stepsShown = expanded && steps.length > 0;
             return (
-              <div key={`turn-${g.turnId}`} className="turn-finished-block" data-turn-id={g.turnId}>
+              <div key={turnGroupKey(g)} className="turn-finished-block" data-turn-id={g.turnId}>
                 {userRows.map(renderMessage)}
                 <div className="turn-worked-row">
                   <button
