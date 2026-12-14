@@ -630,6 +630,7 @@ describe("P2-42 quick:send and Codex availability", () => {
     let expandedAttachments: { id: string; name: string; size: number }[] | undefined;
     let expandKeepPanelOpen: boolean | undefined;
     let quickHideCount = 0;
+    const focusCalls: ({ preserveQuickPanel?: boolean } | undefined)[] = [];
     const unreg = registerIpc({
       engine,
       allowedUrl: "file:///app/index.html",
@@ -644,6 +645,9 @@ describe("P2-42 quick:send and Codex availability", () => {
           expandKeepPanelOpen = opts?.keepPanelOpen === true;
         },
         isVisible: () => true,
+      },
+      focusWindow: (opts) => {
+        focusCalls.push(opts);
       },
       attachments: {
         pick: async () => ({ attached: [], dropped: 0, canceled: true }),
@@ -679,7 +683,7 @@ describe("P2-42 quick:send and Codex availability", () => {
     try {
       const sendResult = await ipcHandlers.get("quick:send")!(event, {
         text: "with download",
-        openApp: false,
+        openApp: true,
         downloadIds: ["dl-good", "dl-missing"],
       });
       expect(sendResult).toMatchObject({
@@ -688,6 +692,7 @@ describe("P2-42 quick:send and Codex availability", () => {
         leftOutDownloads: 1,
       });
       expect(quickHideCount).toBe(0);
+      expect(focusCalls).toEqual([{ preserveQuickPanel: true }]);
       const sentThread = engine.snapshot().threads[0];
       expect(sentThread).toBeDefined();
       expect(resolveCalls).toEqual(["dl-good", "dl-missing"]);

@@ -788,4 +788,71 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   );
 
   await boundedClose(app, proc, {});
+
+  // QC-06: real blur-hide handoff. The main quick-chat session keeps the
+  // deterministic no-blur test seam because it drives two windows through
+  // CDP; this separate instance does not, so a regression that focuses the
+  // main window during a failed-download expand is observed as the panel
+  // disappearing before its marked chip can be read.
+  writeFileSync(join(downloadsDir, "gamma-vanishing-download.txt"), "synthetic vanishing download");
+  const sBlur = await launchApp({
+    TIVANO_DOWNLOADS_DIR: downloadsDir,
+  }, "quick-chat-real-blur");
+  instances.push(sBlur);
+  const { app: blurApp, proc: blurProc } = sBlur;
+  const blurPage = await blurApp.firstWindow();
+  await blurPage.waitForSelector(".sidebar-head", { timeout: 15000 });
+  await blurPage.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      language: "en",
+      quickChatEnabled: true,
+      recentDownloadsPicker: true,
+    }));
+  const blurWinP = blurApp.waitForEvent("window", { timeout: 8000 });
+  await blurPage.evaluate(() => window.tivano.invoke("quick:show", {}));
+  await blurWinP;
+  const blurQuick = blurApp.windows().find((w) => w.url().includes("#quick"));
+  verify("QC-06a real-blur quick chat window opens", !!blurQuick, {
+    windows: blurApp.windows().length,
+  });
+  await blurQuick.waitForSelector(".quick-input", { timeout: 8000 });
+  await blurQuick.locator('[aria-label="Add files, chats, or skills"]').click();
+  await blurQuick.waitForSelector(".quick-context-tabs", { timeout: 5000 });
+  await blurQuick.fill(".quick-context-search input", "gamma-vanishing");
+  const blurVanishingRow = blurQuick.locator(".quick-context-row", { hasText: "gamma-vanishing-download.txt" });
+  await blurVanishingRow.waitFor({ timeout: 5000 });
+  await blurVanishingRow.click();
+  await blurQuick.waitForSelector(".quick-attachment-cell", { timeout: 5000 });
+  rmSync(join(downloadsDir, "gamma-vanishing-download.txt"), { force: true });
+  await blurQuick.fill(".quick-input", "expand with a vanished download");
+  await blurQuick.locator('[aria-label="Open in Tivano"]').click();
+  await blurQuick.waitForSelector(".quick-attachment-cell.failed", { timeout: 5000 });
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  const realBlurFailureState = await blurPage.evaluate(() =>
+    window.tivano.invoke("quick:state", {}).then((s) => s.visible));
+  const realBlurChipState = await blurQuick.evaluate(() => ({
+    notice: document.querySelector(".quick-attachment-notice")?.textContent ?? "",
+    failedChips: document.querySelectorAll(".quick-attachment-cell.failed").length,
+  }));
+  verify(
+    "QC-06b failed expand keeps the panel open for its marked download chip",
+    realBlurFailureState === true &&
+      realBlurChipState.failedChips === 1 &&
+      realBlurChipState.notice.includes("download"),
+    { realBlurFailureState, realBlurChipState },
+  );
+  await blurPage.evaluate(() => window.tivano.invoke("window:focus", {}));
+  await blurPage.waitForFunction(
+    () => window.tivano.invoke("quick:state", {}).then((s) => s.visible === false),
+    null,
+    { timeout: 8000 },
+  );
+  const clickAwayQuickVisible = await blurPage.evaluate(() =>
+    window.tivano.invoke("quick:state", {}).then((s) => s.visible));
+  verify(
+    "QC-06c an ordinary later focus of the main window still counts as click-away",
+    clickAwayQuickVisible === false,
+    { clickAwayQuickVisible },
+  );
+  await boundedClose(blurApp, blurProc, {});
 }

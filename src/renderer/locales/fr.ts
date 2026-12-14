@@ -2266,7 +2266,6 @@ export const fr: Record<string, string> = {
   "Skills": "Compétences",
   "Search files, chats, or skills…": "Rechercher des fichiers, discussions ou compétences…",
   "No matching items": "Aucun élément correspondant",
-  "No workspace files": "Aucun fichier d’espace de travail",
   "No workspace files or recent downloads": "Aucun fichier d’espace de travail ni téléchargement récent",
   "No other chats yet": "Aucune autre discussion pour le moment",
   "No skills available": "Aucune compétence disponible",

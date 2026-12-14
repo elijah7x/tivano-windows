@@ -30,8 +30,7 @@ describe("quick chat recent-download rows", () => {
     expect(matchingQuickChatDownloads(rows, "notes", true).map((row) => row.id)).toEqual(["1"]);
   });
 
-  it("uses empty wording that matches whether downloads are listed", () => {
-    expect(quickChatFilesEmptyLabel(true)).toBe("No workspace files or recent downloads");
-    expect(quickChatFilesEmptyLabel(false)).toBe("No workspace files");
+  it("uses the frozen files-tab empty wording regardless of the downloads setting", () => {
+    expect(quickChatFilesEmptyLabel()).toBe("No workspace files or recent downloads");
   });
 });

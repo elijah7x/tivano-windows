@@ -2266,7 +2266,6 @@ export const ko: Record<string, string> = {
   "Skills": "스킬",
   "Search files, chats, or skills…": "파일, 대화 또는 스킬 검색…",
   "No matching items": "일치하는 항목 없음",
-  "No workspace files": "워크스페이스 파일이 없습니다",
   "No workspace files or recent downloads": "워크스페이스 파일이나 최근 다운로드가 없습니다",
   "No other chats yet": "다른 대화가 아직 없습니다",
   "No skills available": "사용 가능한 스킬이 없습니다",

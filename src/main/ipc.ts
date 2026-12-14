@@ -39,8 +39,10 @@ export interface IpcOptions {
    */
   openDirectory?: () => Promise<OpenDirectoryResult>;
   /** F27 "Show Tivano": bring the main window to the front — a window
-   *  management action only, absent only in builds without a window. */
-  focusWindow?: () => void;
+   *  management action only, absent only in builds without a window. A
+   *  failed Quick Chat download handoff asks for the inactive presentation
+   *  so the panel's failure notice is not hidden by its blur handler. */
+  focusWindow?: (opts?: { preserveQuickPanel?: boolean }) => void;
   /** P0-03: match the caption buttons and window background to the
    *  renderer's resolved scheme. Only the main window's contents count. */
   setWindowChrome?: (
@@ -526,7 +528,8 @@ export function registerIpc(opts: IpcOptions): () => void {
       if (!workspacePending) {
         sendQuickOutgoing(thread.id, p.text, p.command);
         if (downloadStage.failedIds.length === 0) opts.quick?.hide();
-        if (p.openApp) opts.focusWindow?.();
+        if (p.openApp)
+          opts.focusWindow?.({ preserveQuickPanel: downloadStage.failedIds.length > 0 });
         return { threadId: thread.id, sent: true, ...downloadOutcome };
       }
       // Frozen send hands the draft to the new chat and hides the panel at
@@ -539,10 +542,12 @@ export function registerIpc(opts: IpcOptions): () => void {
         sendWhenWorktreeReady: !workspaceFailedBeforeHandoff,
       });
       if (downloadStage.failedIds.length === 0) opts.quick?.hide();
-      if (p.openApp) opts.focusWindow?.();
+      if (p.openApp)
+        opts.focusWindow?.({ preserveQuickPanel: downloadStage.failedIds.length > 0 });
       void workspaceWait.then((ready) => {
         if (ready) return;
-        if (engine.snapshot().threads.some((t) => t.id === thread.id)) opts.focusWindow?.();
+        if (engine.snapshot().threads.some((t) => t.id === thread.id))
+          opts.focusWindow?.({ preserveQuickPanel: downloadStage.failedIds.length > 0 });
       });
       return { threadId: thread.id, sent: true, ...downloadOutcome };
     } finally {

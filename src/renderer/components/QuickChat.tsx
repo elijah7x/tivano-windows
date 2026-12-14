@@ -1677,7 +1677,7 @@ function QuickChatInner() {
                       {contextNeedle
                         ? t("No matching items")
                         : contextTab === "files"
-                          ? t(quickChatFilesEmptyLabel(snapshot?.settings.recentDownloadsPicker !== false))
+                          ? t(quickChatFilesEmptyLabel())
                           : contextTab === "chats"
                             ? t("No other chats yet")
                             : contextTab === "skills"

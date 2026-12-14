@@ -2266,7 +2266,6 @@ export const zhHant: Record<string, string> = {
   "Skills": "技能",
   "Search files, chats, or skills…": "搜尋檔案、對話或技能…",
   "No matching items": "沒有符合的項目",
-  "No workspace files": "沒有工作區檔案",
   "No workspace files or recent downloads": "沒有工作區檔案或最近下載",
   "No other chats yet": "尚無其他對話",
   "No skills available": "尚無可用技能",

@@ -19,8 +19,6 @@ export function matchingQuickChatDownloads(
   return overview ? filtered.slice(0, 1) : filtered;
 }
 
-export function quickChatFilesEmptyLabel(recentDownloadsEnabled: boolean): string {
-  return recentDownloadsEnabled
-    ? "No workspace files or recent downloads"
-    : "No workspace files";
+export function quickChatFilesEmptyLabel(): string {
+  return "No workspace files or recent downloads";
 }

@@ -95,6 +95,7 @@ import { resolveDataRoot } from "./appDataPaths";
 import { probeAndAttestPackagedJobHelper, disposeJobHelperProbes } from "./packagedJobHelper";
 import { packagedJobHelperTestLayout } from "./packagedJobHelperTestHook";
 import { mainT } from "./mainStrings";
+import { presentMainWindowForQuickHandoff } from "./mainWindowFocus";
 
 /** P0-03: height of the strip the Windows caption buttons occupy. The
  *  renderer reads the same band from env(titlebar-area-*). */
@@ -1045,6 +1046,9 @@ bootstrap = app.whenReady().then(async () => {
   const hideQuick = (): void => {
     quickWin?.hide();
   };
+  const presentMainWindow = (preserveQuickPanel: boolean): void => {
+    presentMainWindowForQuickHandoff(win, quickWin, preserveQuickPanel);
+  };
   const toggleQuick = (): void => {
     // Frozen QuickChatPanelController.toggle: pressing the global chord
     // while the key panel is up dismisses it; otherwise it shows.
@@ -1174,11 +1178,8 @@ bootstrap = app.whenReady().then(async () => {
       if (process.platform !== "darwin") win.setTitleBarOverlay(captionOverlay(scheme));
       if (process.platform === "win32") revealMainWindow?.();
     },
-    focusWindow: () => {
-      if (!win || win.isDestroyed()) return;
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
+    focusWindow: (opts) => {
+      presentMainWindow(opts?.preserveQuickPanel === true);
     },
     quick: {
       show: showQuick,
@@ -1198,9 +1199,7 @@ bootstrap = app.whenReady().then(async () => {
       // (frozen quickDraft → full chat handoff).
       expand: (text, attachments, threadId, command, opts) => {
         if (!win || win.isDestroyed()) return;
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
+        presentMainWindow(opts?.keepPanelOpen === true);
         // Must ride engine emit — direct broadcast lacks the rev stamp
         // and the renderer drops unstamped events.
         eng.announceQuickDraft(
