@@ -804,6 +804,9 @@ export const ja: Record<string, string> = {
   "Uninstall CLI": "CLI をアンインストール",
   "Could not change the CLI command": "CLI コマンドを変更できませんでした",
   "Quick chat": "クイックチャット",
+  "Quick chat could not send. Your draft is still here.": "クイックチャットを送信できませんでした。下書きはここに残っています。",
+  "Quick chat could not open in Tivano. Your draft is still here.": "クイックチャットを Tivano で開けませんでした。下書きはここに残っています。",
+  "Messages are limited to %d characters. Shorten the draft and try again.": "メッセージは最大 %d 文字です。下書きを短くしてもう一度お試しください。",
   "On": "オン",
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.": "どのアプリの上にもクイックチャット欄を開きます。Return キーで通常の新規チャットと同じ配置・モデルで送信します。",
   "Another app or Windows is using this shortcut. Choose another.":

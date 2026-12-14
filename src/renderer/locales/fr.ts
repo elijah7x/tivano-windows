@@ -804,6 +804,9 @@ export const fr: Record<string, string> = {
   "Uninstall CLI": "Désinstaller la CLI",
   "Could not change the CLI command": "Impossible de modifier la commande CLI",
   "Quick chat": "Discussion rapide",
+  "Quick chat could not send. Your draft is still here.": "La discussion rapide n’a pas pu être envoyée. Votre brouillon est toujours là.",
+  "Quick chat could not open in Tivano. Your draft is still here.": "La discussion rapide n’a pas pu s’ouvrir dans Tivano. Votre brouillon est toujours là.",
+  "Messages are limited to %d characters. Shorten the draft and try again.": "Les messages sont limités à %d caractères. Raccourcissez le brouillon puis réessayez.",
   "On": "Activé",
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.": "Ouvre une fenêtre de discussion rapide par-dessus toute app. Entrée l’envoie comme nouvelle conversation, avec le même emplacement et modèle.",
   "Another app or Windows is using this shortcut. Choose another.":

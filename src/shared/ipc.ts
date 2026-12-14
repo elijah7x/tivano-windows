@@ -22,7 +22,7 @@ import {
   ValidationError,
   type Validator,
 } from "./validate";
-import { APPEARANCE_MODES, LANGUAGE_IDS, THEME_IDS, WEATHER_WINDOW_MODES } from "./types";
+import { APPEARANCE_MODES, LANGUAGE_IDS, THEME_IDS, TURN_TEXT_LIMIT, WEATHER_WINDOW_MODES } from "./types";
 import { SHORTCUT_COMMANDS, type KeyChord } from "./shortcuts";
 import type { ModelPreference } from "./modelList";
 
@@ -397,7 +397,7 @@ export const requestValidators = {
   "quick:send": vObject({
     // Attachment-only sends are legal (frozen QuickChatState.isEmpty) —
     // main still refuses a genuinely empty turn.
-    text: vMaxString(4000),
+    text: vMaxString(TURN_TEXT_LIMIT),
     openApp: vBoolean,
     model: vOptional(vNullable(vNonEmptyString(160))),
     pairId: vOptional(vNullable(vNonEmptyString(120))),
@@ -544,7 +544,7 @@ export const requestValidators = {
   }),
   // Empty-allowed: an attachment-carried send (F05) arrives with no
   // typed text; the engine refuses empty turns with nothing attached.
-  "turns:send": vObject({ threadId: vId, text: vMaxString(16000) }),
+  "turns:send": vObject({ threadId: vId, text: vMaxString(TURN_TEXT_LIMIT) }),
   "turns:cancel": vObject({ threadId: vId }),
   // P1-35: continue a failed or stopped turn — opaque id only (frozen
   // sendContinuation; the engine picks the canned resume prompt).
@@ -876,7 +876,7 @@ export const requestValidators = {
   "followUps:bundle": vObject({ threadId: vId, id: vId, ontoId: vId }),
   "followUps:unbundle": vObject({ threadId: vId, id: vId }),
   "followUps:send-now": vObject({ threadId: vId, id: vId }),
-  "followUps:interrupt-send": vObject({ threadId: vId, text: vNonEmptyString(16000) }),
+  "followUps:interrupt-send": vObject({ threadId: vId, text: vNonEmptyString(TURN_TEXT_LIMIT) }),
 } as const;
 
 export type RequestPayload<C extends RequestChannel> = ReturnType<

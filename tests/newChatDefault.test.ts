@@ -604,6 +604,86 @@ describe("P2-42 quick:send and Codex availability", () => {
     }
   });
 
+  it("opens the full chat with its notice and restored draft when a quick turn cannot start", async () => {
+    const provider = new MockProvider({ tickMs: 1 });
+    Object.defineProperty(provider, "descriptor", {
+      value: { ...provider.descriptor, mode: "codex" },
+    });
+    const { engine, store } = make(provider);
+    const prior = engine.createThread(null, "prior chat");
+    engine.selectThread(prior.id);
+    let hidden = false;
+    let focusCount = 0;
+    const removed: string[] = [];
+    const events: AppEvent[] = [];
+    const offEvents = engine.onEvent((e) => events.push(e));
+    const unreg = registerIpc({
+      engine,
+      allowedUrl: "file:///app/index.html",
+      broadcast: () => {},
+      quick: {
+        show: () => {},
+        hide: () => {
+          hidden = true;
+        },
+        expand: () => {},
+        isVisible: () => true,
+      },
+      focusWindow: () => {
+        focusCount += 1;
+      },
+      attachments: {
+        pick: async () => ({ attached: [], dropped: 0, canceled: true }),
+        addBlobs: async (threadId, files) =>
+          engine.addAttachments(
+            threadId,
+            files.map((f, i) => ({
+              id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+              name: f.name,
+              size: f.data.byteLength,
+              path: `synthetic-library/${f.name}`,
+            })),
+          ),
+        addPaths: async () => ({ attached: [], dropped: 0 }),
+        read: () => undefined,
+        remove: (threadId, id) => {
+          removed.push(id);
+          engine.removeAttachment(threadId, id);
+        },
+      },
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: "file:///app/index.html" },
+    };
+    try {
+      const result = await ipcHandlers.get("quick:send")!(event, {
+        text: "synthetic unstarted send",
+        openApp: false,
+        attachments: [{ name: "quick-note.txt", data: new Uint8Array([104, 105]) }],
+      }) as { threadId: string };
+      const thread = engine.snapshot().threads.find((t) => t.id === result.threadId);
+      expect(thread).toBeDefined();
+      expect(thread?.messages.some((m) => m.role === "user")).toBe(false);
+      expect(thread?.messages.some((m) => m.kind === "notice")).toBe(true);
+      expect(engine.snapshot().selectedThreadId).toBe(thread?.id);
+      expect(hidden).toBe(true);
+      expect(focusCount).toBe(1);
+      expect(removed).toEqual([]);
+      expect(events.some((e) =>
+        e.type === "turn-unsent" &&
+        e.threadId === thread?.id &&
+        e.text === "synthetic unstarted send" &&
+        e.attachments?.some((a) => a.name === "quick-note.txt") === true,
+      )).toBe(true);
+    } finally {
+      offEvents();
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
   it("waits for the workspace-default worktree before a quick send starts", async () => {
     const root = mkdtempSync(join(tmpdir(), "tivano-p021-workspace-"));
     roots.push(root);

@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { requestValidators, REQUEST_CHANNELS } from "../src/shared/ipc";
+import { TURN_TEXT_LIMIT } from "../src/shared/types";
 import { ValidationError } from "../src/shared/validate";
 
 const uuid = "3f6b7c90-1a2b-4c3d-8e9f-a1b2c3d4e5f6";
@@ -326,6 +327,12 @@ describe("IPC request validators", () => {
     ).toThrow(ValidationError);
     expect(() =>
       requestValidators["turns:send"]({ threadId: uuid, text: "x".repeat(16001) }),
+    ).toThrow(ValidationError);
+    expect(
+      requestValidators["quick:send"]({ text: "x".repeat(TURN_TEXT_LIMIT), openApp: false }).text,
+    ).toHaveLength(TURN_TEXT_LIMIT);
+    expect(() =>
+      requestValidators["quick:send"]({ text: "x".repeat(TURN_TEXT_LIMIT + 1), openApp: false }),
     ).toThrow(ValidationError);
   });
 

@@ -419,19 +419,59 @@ export function registerIpc(opts: IpcOptions): () => void {
     threadId: string,
     text: string,
     command?: DraftCommand,
-  ): void => {
+  ): "local" | "sent" | "unsent" => {
     const outgoing = serializeOutgoing([], text, command);
     if (outgoing === "/plan") {
       engine.recordCommand("plan");
       const cur = engine.snapshot().threads.find((t) => t.id === threadId)?.interactionMode;
       engine.setInteractionMode(threadId, cur === "plan" ? "build" : "plan");
-      return;
+      return "local";
     }
     if (outgoing === "/compact" && engine.snapshot().info.supportsCompact === true) {
       void engine.compactThread(threadId).catch(() => undefined);
-      return;
+      return "local";
     }
-    engine.sendTurn(threadId, outgoing);
+    const turn = engine.sendTurn(threadId, outgoing);
+    const current = engine.snapshot().threads.find((t) => t.id === threadId);
+    return current?.messages.some((m) => m.turnId === turn.id && m.role === "user") === true
+      ? "sent"
+      : "unsent";
+  };
+
+  const removeUnstartedQuickThread = (
+    threadId: string,
+    staged: { id: string; name: string; size: number }[],
+    previousThreadId: string | null,
+  ): void => {
+    const current = engine.snapshot().threads.find((t) => t.id === threadId);
+    if (!current || current.turn || current.messages.some((m) => m.role === "user")) return;
+    for (const attachment of staged) {
+      try {
+        opts.attachments?.remove(threadId, attachment.id);
+      } catch {}
+    }
+    try {
+      engine.deleteThread(threadId);
+      if (previousThreadId && engine.snapshot().threads.some((t) => t.id === previousThreadId))
+        engine.selectThread(previousThreadId);
+    } catch {}
+  };
+
+  const focusQuickUnsentRollback = (threadId: string): void => {
+    let off: () => void = () => {};
+    const timer = setTimeout(() => off(), 120_000);
+    timer.unref?.();
+    off = engine.onEvent((event) => {
+      if (event.type === "thread-removed" && event.threadId === threadId) {
+        clearTimeout(timer);
+        off();
+        return;
+      }
+      if (event.type !== "turn-unsent" || event.threadId !== threadId) return;
+      clearTimeout(timer);
+      off();
+      if (engine.snapshot().threads.some((t) => t.id === threadId)) opts.focusWindow?.();
+    });
   };
   handle("quick:send", async (p) => {
     if (!p.text.trim() && !p.command && !p.attachments?.length)
@@ -453,6 +493,7 @@ export function registerIpc(opts: IpcOptions): () => void {
         workspaceFailedBeforeHandoff = true;
     });
     try {
+      const previousThreadId = engine.snapshot().selectedThreadId;
       const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
         workspaceDefault: true,
         newChatDefault: true,
@@ -475,15 +516,27 @@ export function registerIpc(opts: IpcOptions): () => void {
       // renderer holds only the bytes it picked; once the destination thread
       // exists they enter the same bounded attachment library as paste/drop.
       let staged: { id: string; name: string; size: number }[] = [];
-      if (p.attachments?.length) {
-        if (!opts.attachments)
-          throw new Error("attachments are not available in this build");
-        staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+      try {
+        if (p.attachments?.length) {
+          if (!opts.attachments)
+            throw new Error("attachments are not available in this build");
+          staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+        }
+      } catch (err) {
+        removeUnstartedQuickThread(thread.id, staged, previousThreadId);
+        throw err;
       }
       if (!workspacePending) {
-        sendQuickOutgoing(thread.id, p.text, p.command);
+        let outcome: "local" | "sent" | "unsent";
+        try {
+          outcome = sendQuickOutgoing(thread.id, p.text, p.command);
+        } catch (err) {
+          removeUnstartedQuickThread(thread.id, staged, previousThreadId);
+          throw err;
+        }
+        if (outcome === "sent") focusQuickUnsentRollback(thread.id);
         opts.quick?.hide();
-        if (p.openApp) opts.focusWindow?.();
+        if (p.openApp || outcome === "unsent") opts.focusWindow?.();
         return { threadId: thread.id };
       }
       // Frozen send hands the draft to the new chat and hides the panel at
@@ -511,6 +564,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     // same one-off Quick-chat model choice as a send; the draft event
     // follows the selection event it creates here.
     const explicitLastSelection = p.model === null && p.pairId === null;
+    const previousThreadId = engine.snapshot().selectedThreadId;
     const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
       workspaceDefault: true,
       newChatDefault: true,
@@ -523,15 +577,20 @@ export function registerIpc(opts: IpcOptions): () => void {
     });
     if (p.plan === true) engine.setInteractionMode(thread.id, "plan");
     let staged: { id: string; name: string; size: number }[] = [];
-    if (p.attachments?.length) {
-      if (!opts.attachments)
-        throw new Error("attachments are not available in this build");
-      staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+    try {
+      if (p.attachments?.length) {
+        if (!opts.attachments)
+          throw new Error("attachments are not available in this build");
+        staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+      }
+      // Frozen expand never waits for the default worktree: the new full
+      // chat comes forward immediately with its draft while preparation
+      // continues in the background.
+      opts.quick?.expand(p.text, staged, thread.id, p.command);
+    } catch (err) {
+      removeUnstartedQuickThread(thread.id, staged, previousThreadId);
+      throw err;
     }
-    // Frozen expand never waits for the default worktree: the new full
-    // chat comes forward immediately with its draft while preparation
-    // continues in the background.
-    opts.quick?.expand(p.text, staged, thread.id, p.command);
     return { threadId: thread.id };
   });
   handle("projects:set-shelved", (p) => {

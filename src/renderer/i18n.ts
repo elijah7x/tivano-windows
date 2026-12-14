@@ -936,6 +936,9 @@ const zhHans: Record<string, string> = {
   "Could not change the CLI command": "无法更改命令行命令",
   // v2.2.34 quick chat (frozen QuickChatView / shortcut detail).
   "Quick chat": "快速对话",
+  "Quick chat could not send. Your draft is still here.": "快速对话发送失败。草稿仍保留在这里。",
+  "Quick chat could not open in Tivano. Your draft is still here.": "快速对话无法打开 Tivano。草稿仍保留在这里。",
+  "Messages are limited to %d characters. Shorten the draft and try again.": "消息最多 %d 个字符。请缩短草稿后重试。",
   "On": "开启",
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.":
     "在任意应用上方呼出快速对话框。按 ↩ 发送为新对话，位置和模型与普通新对话一致。",

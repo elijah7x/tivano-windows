@@ -19,6 +19,8 @@ export type SubagentMode = "same" | "preset" | "adaptive";
 
 export const SCHEMA_VERSION = 1;
 
+export const TURN_TEXT_LIMIT = 16_000;
+
 /** Persisted marker appended to interrupted streaming messages. The
  *  renderer localizes it for display; stored content stays stable. */
 export const INTERRUPTED_MARKER = "[interrupted by restart — not resumed]";

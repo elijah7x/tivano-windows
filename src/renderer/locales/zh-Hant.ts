@@ -804,6 +804,9 @@ export const zhHant: Record<string, string> = {
   "Uninstall CLI": "解除安裝 CLI",
   "Could not change the CLI command": "無法更改 CLI 指令",
   "Quick chat": "快速對話",
+  "Quick chat could not send. Your draft is still here.": "快速對話傳送失敗。草稿仍保留在這裡。",
+  "Quick chat could not open in Tivano. Your draft is still here.": "快速對話無法開啟 Tivano。草稿仍保留在這裡。",
+  "Messages are limited to %d characters. Shorten the draft and try again.": "訊息最多 %d 個字元。請縮短草稿後重試。",
   "On": "開啟",
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.": "在任意應用程式上方開啟快速對話框。按 Return 鍵即可作為新對話送出，位置與所用模型皆與一般新對話相同。",
   "Another app or Windows is using this shortcut. Choose another.":
