@@ -15,6 +15,22 @@ import { renderMarkdown } from "../markdown";
 
 const hex = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
+const delegatedBriefIntro =
+  /^You are [^\n]+, a Hydra head in Tivano: one of several helpers working in parallel for a lead agent\. The lead delegated this task to you\.\n\n?/;
+const generatedInstructionsHeading = /\n## Where you work\n/g;
+const controlToken = /\[(?:mock|syn):[^\]\n]*\]/gi;
+
+export function publicHydraBriefText(content: string): string {
+  const withoutIntro = content.replace(delegatedBriefIntro, "");
+  const headings = Array.from(withoutIntro.matchAll(generatedInstructionsHeading), (match) => match.index);
+  const instructionsAt = headings.at(-1) ?? -1;
+  return (instructionsAt >= 0 ? withoutIntro.slice(0, instructionsAt) : withoutIntro)
+    .replace(controlToken, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function HydraBriefPill(props: {
   /** The head's thread — supplies the persona, task and cooking state. */
   thread: ChatThread;
@@ -40,6 +56,7 @@ export function HydraBriefPill(props: {
   const title = cooking
     ? t("%@ is starting to cook…", persona.name)
     : t("%@'s brief", persona.name);
+  const publicContent = publicHydraBriefText(props.content);
 
   const toggle = (): void => {
     if (open) return setOpen(false);
@@ -99,13 +116,13 @@ export function HydraBriefPill(props: {
               data-md-copy="1"
               data-label-copy={t("Copy")}
               data-label-copied={t("Copied")}
-              data-copy-text={props.content}
+              data-copy-text={publicContent}
             >
               {t("Copy")}
             </button>
           </div>
           <div className="hb-pop-body">
-            {renderMarkdown(props.content, { copy: t("Copy"), copied: t("Copied") })}
+            {renderMarkdown(publicContent, { copy: t("Copy"), copied: t("Copied") })}
           </div>
         </div>
       )}

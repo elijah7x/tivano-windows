@@ -1282,9 +1282,12 @@ export async function runHydraChecks({
   await page3.waitForSelector(".hydra-brief-pop", { timeout: 8000 });
   const briefPop = await page3.locator(".hydra-brief-pop").innerText();
   verify(
-    "HY-53 brief popover shows header + brief",
+    "HY-53 brief popover shows header + public brief",
     briefPop.includes("Brief") && briefPop.includes("Hank") &&
-      briefPop.includes("Write alpha"),
+      briefPop.includes("Write alpha") && briefPop.includes("Write the file.") &&
+      !briefPop.includes("Hydra head") && !/\bheads?\b/i.test(briefPop) &&
+      !briefPop.includes("[mock:") && !briefPop.includes("Where you work") &&
+      !briefPop.includes("How to work") && !briefPop.includes("How to report"),
     briefPop.slice(0, 200),
   );
   await page3.screenshot({ path: join(outDir, "hydra-brief.png") });
