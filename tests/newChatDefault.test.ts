@@ -739,6 +739,7 @@ describe("P2-42 quick:send and Codex availability", () => {
     const prior = engine.createThread(null);
     let quickHideCount = 0;
     let expandCalls = 0;
+    const expandedTexts: string[] = [];
     const pathCalls: string[][] = [];
     const unreg = registerIpc({
       engine,
@@ -749,8 +750,9 @@ describe("P2-42 quick:send and Codex availability", () => {
         hide: () => {
           quickHideCount += 1;
         },
-        expand: () => {
+        expand: (text) => {
           expandCalls += 1;
+          expandedTexts.push(text);
         },
         isVisible: () => true,
       },
@@ -805,6 +807,36 @@ describe("P2-42 quick:send and Codex availability", () => {
       expect(engine.snapshot().selectedThreadId).toBe(prior.id);
       expect(expandCalls).toBe(0);
       expect(quickHideCount).toBe(0);
+
+      const emptyExpand = (await ipcHandlers.get("quick:expand")!(event, {
+        text: "",
+      })) as { threadId: string | null };
+      expect(emptyExpand).toMatchObject({
+        sent: true,
+        failedDownloadIds: [],
+        leftOutDownloads: 0,
+      });
+      expect(emptyExpand.threadId).toBeTruthy();
+      expect(expandCalls).toBe(1);
+      expect(engine.snapshot().threads.some((t) => t.id === emptyExpand.threadId)).toBe(true);
+      expect(engine.snapshot().selectedThreadId).toBe(emptyExpand.threadId);
+
+      const planExpand = (await ipcHandlers.get("quick:expand")!(event, {
+        text: "",
+        plan: true,
+      })) as { threadId: string | null };
+      expect(planExpand).toMatchObject({
+        sent: true,
+        failedDownloadIds: [],
+        leftOutDownloads: 0,
+      });
+      expect(planExpand.threadId).toBeTruthy();
+      expect(expandCalls).toBe(2);
+      expect(expandedTexts).toEqual(["", ""]);
+      expect(engine.snapshot().threads.some((t) => t.id === planExpand.threadId)).toBe(true);
+      expect(
+        engine.snapshot().threads.find((t) => t.id === planExpand.threadId)?.interactionMode,
+      ).toBe("plan");
     } finally {
       unreg();
       engine.shutdown();

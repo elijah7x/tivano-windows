@@ -516,7 +516,12 @@ export function registerIpc(opts: IpcOptions): () => void {
         failedDownloadIds: downloadStage.failedIds,
         leftOutDownloads: downloadStage.failedIds.length,
       };
-      if (!p.text.trim() && !p.command && staged.length === 0) {
+      if (
+        (p.downloadIds?.length ?? 0) > 0 &&
+        !p.text.trim() &&
+        !p.command &&
+        staged.length === 0
+      ) {
         engine.deleteThread(thread.id);
         if (
           previousSelectedThreadId &&
@@ -583,7 +588,12 @@ export function registerIpc(opts: IpcOptions): () => void {
       failedDownloadIds: downloadStage.failedIds,
       leftOutDownloads: downloadStage.failedIds.length,
     };
-    if (!p.text.trim() && !p.command && staged.length === 0) {
+    if (
+      (p.downloadIds?.length ?? 0) > 0 &&
+      !p.text.trim() &&
+      !p.command &&
+      staged.length === 0
+    ) {
       engine.deleteThread(thread.id);
       if (
         previousSelectedThreadId &&
