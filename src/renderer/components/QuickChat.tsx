@@ -1,8 +1,9 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-12.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P0-21 quick chat, translated from Tivano macOS v3.2.2
-// Tivano/App/QuickChat/QuickChatView.swift, QuickChatPanel.swift and
-// GlobalHotKey.swift. The Swift composition is one 640-wide floating glass
+// Tivano/App/QuickChat/QuickChatView.swift, QuickChatPanel.swift,
+// GlobalHotKey.swift, Tivano/App/Views/Composer/ComposerContextPopover.swift
+// and ComposerView.swift. The Swift composition is one 640-wide floating glass
 // card (plus 24px of clear space around it): chips, attachment rows, a 16pt
 // composer that grows from 26 to 170px, then a bottom row with the model
 // picker, context + button, expand control and a 32px round send button.
@@ -28,7 +29,7 @@ import {
   resolveNewChatPreset,
 } from "../../shared/newChatDefault";
 import { encodeThreadMentionToken, mentionQueryAt, threadMentionTokens } from "../../shared/fileMention";
-import { matchingQuickChatThreads } from "../../shared/quickChatMatching";
+import { isReferenceableQuickChatThread, matchingQuickChatThreads, topUpQuickChatOverviewThreads } from "../../shared/quickChatMatching";
 import {
   builtinSlashCommands,
   quickSlashQueryAt,
@@ -36,6 +37,7 @@ import {
   type DraftCommand,
   type SlashCommand,
 } from "../../shared/slashCommands";
+import { fontSizeOffsets } from "../../shared/typeScale";
 import { applyTheme } from "../theme";
 
 /** One chip choice: automatic Last selection, a plain model, or (P2-42)
@@ -131,6 +133,8 @@ function QuickChatInner() {
   const [contextScope, setContextScope] = useState<ContextScope>("all");
   const [contextQuery, setContextQuery] = useState("");
   const [contextFiles, setContextFiles] = useState<string[]>([]);
+  const [contextFilesLoading, setContextFilesLoading] = useState(false);
+  const [contextFilesLoaded, setContextFilesLoaded] = useState(false);
   const contextNeedle = contextQuery.trim();
   const [dismissedMentionText, setDismissedMentionText] = useState<string | null>(null);
   const [selIdx, setSelIdx] = useState(0);
@@ -201,6 +205,15 @@ function QuickChatInner() {
     mq?.addEventListener("change", apply);
     return () => mq?.removeEventListener("change", apply);
   }, [snapshot?.settings.theme, snapshot?.settings.appearanceMode, snapshot?.info?.systemAccentColor]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const off = fontSizeOffsets(snapshot.settings.fontSizes);
+    const root = document.documentElement;
+    root.style.setProperty("--fs-ui-off", `${off.ui}px`);
+    root.style.setProperty("--fs-content-off", `${off.content}px`);
+    root.style.setProperty("--fs-code-off", `${off.code}px`);
+  }, [snapshot?.settings.fontSizes]);
 
   useEffect(() => {
     void load();
@@ -465,6 +478,7 @@ function QuickChatInner() {
   useEffect(() => {
     if (!contextOpen || contextTab === "chats" || contextTab === "skills" || !previewProjectId) {
       setContextFiles([]);
+      setContextFilesLoading(false);
       return;
     }
     const seq = ++contextSeq.current;
@@ -475,10 +489,16 @@ function QuickChatInner() {
         limit: contextTab === "all" ? 12 : 24,
       })
       .then((r) => {
-        if (seq === contextSeq.current) setContextFiles((r as { paths: string[] }).paths);
+        if (seq !== contextSeq.current) return;
+        setContextFiles((r as { paths: string[] }).paths);
+        setContextFilesLoading(false);
+        setContextFilesLoaded(true);
       })
       .catch(() => {
-        if (seq === contextSeq.current) setContextFiles([]);
+        if (seq !== contextSeq.current) return;
+        setContextFiles([]);
+        setContextFilesLoading(false);
+        setContextFilesLoaded(true);
       });
   }, [contextOpen, contextTab, contextNeedle, previewProjectId]);
 
@@ -488,9 +508,7 @@ function QuickChatInner() {
     ];
     if (previewProjectId) scopes.push({ id: "currentProject", title: t("Current project") });
     if (!snapshot) return scopes;
-    const referenceable = snapshot.threads.filter((th) =>
-      !th.isInPanel && !th.hydraHead && (th.hasStartedTurn === true || th.title.trim().length > 0),
-    );
+    const referenceable = snapshot.threads.filter((th) => isReferenceableQuickChatThread(th, null));
     if (referenceable.some((th) => !th.projectId)) {
       scopes.push({ id: "standalone", title: t("Standalone") });
     }
@@ -499,7 +517,12 @@ function QuickChatInner() {
       if (!th.projectId || th.projectId === previewProjectId) continue;
       latest.set(th.projectId, Math.max(latest.get(th.projectId) ?? 0, th.updatedAt));
     }
-    for (const [projectId] of [...latest.entries()].sort((a, b) => b[1] - a[1])) {
+    for (const [projectId] of [...latest.entries()].sort((a, b) => {
+      if (a[1] !== b[1]) return b[1] - a[1];
+      const an = snapshot.projects.find((project) => project.id === a[0])?.name ?? "";
+      const bn = snapshot.projects.find((project) => project.id === b[0])?.name ?? "";
+      return an.localeCompare(bn, undefined, { sensitivity: "base" });
+    })) {
       const name = snapshot.projects.find((project) => project.id === projectId)?.name;
       if (name) scopes.push({ id: `project:${projectId}`, title: name });
     }
@@ -524,21 +547,35 @@ function QuickChatInner() {
       }
     }
     const unfiltered = contextNeedle.length === 0 && (contextTab === "all" || activeContextScope === "all");
+    const labels = {
+      standalone: t("Standalone"),
+      running: t("Running"),
+      oneTurn: t("1 turn"),
+      manyTurns: (count: number) => t("%d turns", String(count)),
+      newThread: t("New thread"),
+    };
+    if (unfiltered) {
+      return topUpQuickChatOverviewThreads({
+        threads,
+        projects: snapshot.projects,
+        preferredProjectId: previewProjectId,
+        limit: 40,
+        topUpLimit: contextTab === "chats" ? 6 : 1,
+        labels,
+        otherProjectIds: contextScopes.flatMap((scope) =>
+          scope.id.startsWith("project:") ? [scope.id.slice("project:".length)] : [],
+        ),
+      });
+    }
     return matchingQuickChatThreads({
       query: contextNeedle,
       threads,
       projects: snapshot.projects,
       preferredProjectId: previewProjectId,
-      limit: unfiltered ? 40 : contextTab === "chats" ? 24 : 12,
-      labels: {
-        standalone: t("Standalone"),
-        running: t("Running"),
-        oneTurn: t("1 turn"),
-        manyTurns: (count) => t("%d turns", String(count)),
-        newThread: t("New thread"),
-      },
+      limit: contextTab === "chats" ? 24 : 12,
+      labels,
     });
-  }, [snapshot, contextOpen, contextTab, activeContextScope, contextNeedle, previewProjectId, t]);
+  }, [snapshot, contextOpen, contextTab, activeContextScope, contextNeedle, previewProjectId, contextScopes, t]);
 
   const contextOverview = contextTab === "all" && contextNeedle.length === 0;
   const contextShownThreads = useMemo(() => {
@@ -581,7 +618,7 @@ function QuickChatInner() {
       (!needle || "plan".includes(needle) || t(planCommand.detail).toLowerCase().includes(needle))
     )
       rows.push(planCommand);
-    const rest = commands.filter((row) => row.name !== "plan");
+    const rest = commands.filter((row) => row.name !== "plan" && row.name !== "compact");
     const mode = snapshot?.info.mode ?? "mock";
     rows.push(...slashSuggestions(rest, contextNeedle, snapshot?.recentCommands?.[mode] ?? []));
     return contextOverview ? rows.slice(0, 2) : rows;
@@ -871,6 +908,7 @@ function QuickChatInner() {
       else if (detail.startsWith(`${projectName} · `)) detail = detail.slice(projectName.length + 3);
     }
     const selected = mentionedThreadIds.has(hit.thread.id.toLowerCase());
+    const isRunning = hit.thread.turn?.status === "running" || hit.thread.turn?.status === "waiting-approval";
     return (
       <button
         key={`chat:${hit.thread.id}`}
@@ -881,14 +919,22 @@ function QuickChatInner() {
           toggleContextThread(hit.thread);
         }}
       >
-        <span className="quick-context-row-icon" aria-hidden="true">💬</span>
+        <span className="quick-context-thread-icon" aria-hidden="true">
+          <span className="quick-context-row-icon">💬</span>
+          {isRunning && <span className="quick-context-running-dot" />}
+        </span>
         <span className="quick-context-row-main">
           <span className="quick-context-row-title">
             {hit.thread.title === "New thread" ? t("New thread") : hit.thread.title || t("Untitled")}
           </span>
           {detail && <span className="quick-context-row-detail">{detail}</span>}
         </span>
-        {projectName && <span className="quick-context-badge">{projectName}</span>}
+        {projectName && (
+          <span className="quick-context-badge">
+            <span className="quick-context-badge-icon" aria-hidden="true">{hit.thread.projectId ? "📁" : "✦"}</span>
+            {projectName}
+          </span>
+        )}
         {selected && <span className="quick-check">✓</span>}
       </button>
     );
@@ -901,6 +947,7 @@ function QuickChatInner() {
         key={`file:${path}`}
         type="button"
         className={`quick-context-row${selected ? " selected" : ""}`}
+        title={path}
         onMouseDown={(e) => {
           e.preventDefault();
           toggleContextFile(path);
@@ -911,6 +958,7 @@ function QuickChatInner() {
           <span className="quick-context-row-title">{baseName(path)}</span>
           {parentName(path) && <span className="quick-context-row-detail">{parentName(path)}</span>}
         </span>
+        {!selected && <span className="quick-context-file-hint" aria-hidden="true">@</span>}
         {selected && <span className="quick-check">✓</span>}
       </button>
     );
@@ -922,7 +970,7 @@ function QuickChatInner() {
       <button
         key={`skill:${row.name}`}
         type="button"
-        className={`quick-context-row${selected ? " selected" : ""}`}
+        className={`quick-context-row skill${selected ? " selected" : ""}`}
         onMouseDown={(e) => {
           e.preventDefault();
           chooseContextSkill(row);
@@ -950,6 +998,7 @@ function QuickChatInner() {
 
   const contextGroupedChats = contextTab === "chats" && activeContextScope === "all" && contextNeedle.length === 0;
   const contextHasAny = contextShownThreads.length > 0 || contextShownFiles.length > 0 || contextSkills.length > 0;
+  const contextLoading = contextOpen && contextFilesLoading && contextTab === "files" && !contextHasAny;
 
   const activeCount = attachments.length + (plan ? 1 : 0) + (command ? 1 : 0);
   const previewAttachment = attachments.find(
@@ -1070,21 +1119,23 @@ function QuickChatInner() {
               {mentionUiOpen ? (
                 <>
                   <div className="quick-suggest-tabs" role="tablist">
-                    {(["all", "files", "chats"] as MentionFilter[]).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        role="tab"
-                        aria-selected={mentionFilter === f}
-                        className={mentionFilter === f ? "on" : ""}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setMentionFilter(f);
-                        }}
-                      >
-                        {f === "all" ? t("All") : f === "files" ? t("Files") : t("Chats")}
-                      </button>
-                    ))}
+                    <span className="quick-suggest-filter-group">
+                      {(["all", "files", "chats"] as MentionFilter[]).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          role="tab"
+                          aria-selected={mentionFilter === f}
+                          className={mentionFilter === f ? "on" : ""}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setMentionFilter(f);
+                          }}
+                        >
+                          {f === "all" ? t("All") : f === "files" ? t("Files") : t("Chats")}
+                        </button>
+                      ))}
+                    </span>
                     <span className="quick-suggest-tabhint" aria-hidden="true">Tab</span>
                   </div>
                   {mentionRows.length === 0 ? (
@@ -1147,7 +1198,7 @@ function QuickChatInner() {
             >
               <span className="quick-provider-dot" aria-hidden="true" />
               <span className="quick-model-label">{chipLabel}</span>
-              <span aria-hidden="true">⌄</span>
+              <span className="quick-model-chevron" aria-hidden="true">⌄</span>
             </button>
           )}
           {modelOpen && (
@@ -1177,7 +1228,15 @@ function QuickChatInner() {
               title={t("Add files, chats, or skills")}
               aria-label={t("Add files, chats, or skills")}
               aria-expanded={contextOpen}
-              onClick={() => setContextOpen((v) => !v)}
+              onClick={() => {
+                const opening = !contextOpen;
+                setContextOpen(opening);
+                if (opening) {
+                  setContextFiles([]);
+                  setContextFilesLoaded(false);
+                  if (contextTab !== "chats" && contextTab !== "skills" && previewProjectId) setContextFilesLoading(true);
+                }
+              }}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                 <circle cx="7.9" cy="8" r="2.35" />
@@ -1199,6 +1258,7 @@ function QuickChatInner() {
                         onMouseDown={(e) => {
                           e.preventDefault();
                           setContextTab(tab);
+                          if (!contextFilesLoaded && tab !== "chats" && tab !== "skills" && previewProjectId) setContextFilesLoading(true);
                         }}
                       >
                         {tab === "all" ? t("All") : tab === "files" ? t("Files") : tab === "chats" ? t("Chats") : t("Skills")}
@@ -1258,13 +1318,20 @@ function QuickChatInner() {
                           setContextScope(scope.id);
                         }}
                       >
+                        {scope.id === "standalone" && <span className="quick-context-scope-icon" aria-hidden="true">✦</span>}
+                        {scope.id.startsWith("project:") && <span className="quick-context-scope-icon" aria-hidden="true">📁</span>}
                         {scope.title}
                       </button>
                     ))}
                   </div>
                 )}
                 <div className="quick-context-list">
-                  {!contextHasAny && (
+                  {contextLoading && (
+                    <div className="quick-context-loading" aria-label={t("Loading")}>
+                      <span className="quick-context-spinner" aria-hidden="true" />
+                    </div>
+                  )}
+                  {!contextLoading && !contextHasAny && (
                     <div className="quick-context-empty">
                       {contextNeedle
                         ? t("No matching items")
