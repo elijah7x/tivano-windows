@@ -28,15 +28,12 @@ const IMAGE_EXTS = new Set([
 ]);
 
 export class DownloadsService {
-  /** id → the exact file identity a row showed. Quick Chat can carry a
-   *  picked id while its thread does not exist yet, so resolution keeps a
-   *  bounded history across refreshes. Before handing out the path it
-   *  re-checks size+mtime: an id can never bind to a different file than
-   *  the row showed. */
-  private listings = new Map<string, { path: string; mtime: number; size: number }>();
-  private listingOrder: string[] = [];
-  /** Every listing mints a new generation so row identity is unique even
-   *  when the same unchanged file appears again. */
+  /** id → absolute path for the most recent listing. Stale listings are
+   *  replaced whole, so a late attach can never bind an old id to a
+   *  different file than the row showed. */
+  private lastListing = new Map<string, string>();
+  /** Every listing mints a new generation — an id from an older list
+   *  can never resolve against the new one. */
   private generation = 0;
 
   constructor(private readonly directory: string | null) {}
@@ -46,6 +43,7 @@ export class DownloadsService {
   }
 
   async list(): Promise<DownloadItem[]> {
+    this.lastListing.clear();
     const dir = this.directory;
     if (!dir) return [];
     let names: string[];
@@ -70,8 +68,7 @@ export class DownloadsService {
     const gen = ++this.generation;
     const items = found.slice(0, LIMIT).map((f, i) => {
       const id = `${gen}:${i}:${f.mtime.toString(36)}`;
-      this.listings.set(id, { path: f.path, mtime: f.mtime, size: f.size });
-      this.listingOrder.push(id);
+      this.lastListing.set(id, f.path);
       const ext = f.path.slice(f.path.lastIndexOf(".") + 1).toLowerCase();
       return {
         id,
@@ -81,26 +78,12 @@ export class DownloadsService {
         mtime: Math.floor(f.mtime),
       };
     });
-    while (this.listingOrder.length > 8 * LIMIT) {
-      const stale = this.listingOrder.shift();
-      if (stale) this.listings.delete(stale);
-    }
     return items;
   }
 
-  /** The real path behind a listed id — null for anything no retained
-   *  listing handed out, and null again once the file no longer has the
-   *  exact size+mtime identity its row displayed (an id is never trusted
-   *  as a path). */
+  /** The real path behind a listed id — null for anything the last
+   *  listing did not hand out (an id is never trusted as a path). */
   resolve(id: string): string | null {
-    const listed = this.listings.get(id);
-    if (!listed) return null;
-    try {
-      const st = statSync(listed.path);
-      if (!st.isFile() || st.size !== listed.size || st.mtimeMs !== listed.mtime) return null;
-      return listed.path;
-    } catch {
-      return null;
-    }
+    return this.lastListing.get(id) ?? null;
   }
 }
