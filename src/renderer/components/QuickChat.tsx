@@ -1053,7 +1053,7 @@ function QuickChatInner() {
   const send = (openApp: boolean) => {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0 && downloadAttachments.length === 0 && !command) || busy) return;
-    if (text.length > TURN_TEXT_LIMIT) {
+    if (trimmed.length > TURN_TEXT_LIMIT) {
       setAttachmentNotice(
         t(
           "Messages are limited to %d characters. Shorten the draft and try again.",
