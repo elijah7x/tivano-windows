@@ -35,7 +35,7 @@ function displayTitle(thread: ChatThread, labels: QuickChatMatchLabels): string 
   return thread.title === NEW_THREAD_TITLE ? labels.newThread : thread.title;
 }
 
-function isReferenceableThread(thread: ChatThread, excludingThreadId?: string | null): boolean {
+export function isReferenceableQuickChatThread(thread: ChatThread, excludingThreadId?: string | null): boolean {
   if (thread.id === excludingThreadId || thread.isInPanel === true || thread.hydraHead) return false;
   const trimmedTitle = thread.title.trim();
   // ChatThread.lastStatus does not exist as a separate persisted field in
@@ -125,7 +125,7 @@ export function matchingQuickChatThreads(opts: {
   const limit = opts.limit ?? 10;
   if (limit <= 0) return [];
   const candidates = opts.threads.filter((thread) =>
-    isReferenceableThread(thread, opts.excludingThreadId ?? null),
+    isReferenceableQuickChatThread(thread, opts.excludingThreadId ?? null),
   );
   if (candidates.length === 0) return [];
 
@@ -273,4 +273,109 @@ export function matchingQuickChatThreads(opts: {
   }
 
   return results;
+}
+
+/** Frozen ComposerContextPopover overview top-up. The first unfiltered search
+ * runs over every referenceable thread; when it misses one of the three scope
+ * families, the popover performs a separate unfiltered scoped search and
+ * appends those hits rather than leaving the family out of the overview. */
+export function topUpQuickChatOverviewThreads(opts: {
+  threads: readonly ChatThread[];
+  projects: readonly Project[];
+  excludingThreadId?: string | null;
+  preferredProjectId?: string | null;
+  limit?: number;
+  topUpLimit?: number;
+  labels: QuickChatMatchLabels;
+  now?: number;
+  otherProjectIds?: readonly string[];
+}): QuickChatThreadMatch[] {
+  const limit = opts.limit ?? 40;
+  const topUpLimit = opts.topUpLimit ?? 1;
+  const base = {
+    query: "",
+    threads: opts.threads,
+    projects: opts.projects,
+    excludingThreadId: opts.excludingThreadId ?? null,
+    preferredProjectId: opts.preferredProjectId ?? null,
+    labels: opts.labels,
+    ...(opts.now !== undefined ? { now: opts.now } : {}),
+  };
+  const matched = matchingQuickChatThreads({ ...base, limit });
+  const seen = new Set(matched.map((hit) => hit.thread.id));
+  const preferredProjectId = opts.preferredProjectId ?? null;
+  const appendScoped = (scopeThreads: readonly ChatThread[]) => {
+    if (scopeThreads.length === 0) return;
+    const hits = matchingQuickChatThreads({
+      ...base,
+      threads: scopeThreads,
+      limit: topUpLimit,
+    });
+    for (const hit of hits) {
+      if (seen.has(hit.thread.id)) continue;
+      seen.add(hit.thread.id);
+      matched.push(hit);
+    }
+  };
+
+  if (preferredProjectId && !matched.some((hit) => hit.thread.projectId === preferredProjectId)) {
+    appendScoped(opts.threads.filter((thread) => thread.projectId === preferredProjectId));
+  }
+  if (!matched.some((hit) => !hit.thread.projectId)) {
+    appendScoped(opts.threads.filter((thread) => !thread.projectId));
+  }
+  if (!matched.some((hit) => !!hit.thread.projectId && hit.thread.projectId !== preferredProjectId)) {
+    const latest = new Map<string, number>();
+    for (const thread of opts.threads) {
+      if (!thread.projectId || thread.projectId === preferredProjectId) continue;
+      latest.set(thread.projectId, Math.max(latest.get(thread.projectId) ?? 0, thread.updatedAt));
+    }
+    const projectName = (id: string) => opts.projects.find((project) => project.id === id)?.name ?? "";
+    const ordered = opts.otherProjectIds?.filter((id) => id !== preferredProjectId)
+      ?? [...latest.entries()]
+        .sort((a, b) => (b[1] - a[1]) || projectName(a[0]).localeCompare(projectName(b[0]), undefined, { sensitivity: "base" }))
+        .map(([id]) => id);
+    for (const projectId of ordered) {
+      appendScoped(opts.threads.filter((thread) => thread.projectId === projectId));
+      if (matched.some((hit) => !!hit.thread.projectId && hit.thread.projectId !== preferredProjectId)) break;
+    }
+  }
+  return matched;
+}
+
+export function isPreferredProjectQuickChatThread(thread: ChatThread, preferredProjectId?: string | null): boolean {
+  return !!preferredProjectId && thread.projectId === preferredProjectId;
+}
+
+/** Frozen ComposerContextPopover.balancedOverviewThreads. A null Quick Chat
+ * affiliation is standalone, not a project id, so only a non-null preferred id
+ * can seed the current-project family. */
+export function balanceQuickChatOverviewThreads(
+  entries: readonly QuickChatThreadMatch[],
+  preferredProjectId?: string | null,
+): QuickChatThreadMatch[] {
+  if (entries.length === 0) return [];
+  const picked: QuickChatThreadMatch[] = [];
+  const seen = new Set<string>();
+  const pushFirst = (pred: (hit: QuickChatThreadMatch) => boolean) => {
+    const hit = entries.find((entry) => !seen.has(entry.thread.id) && pred(entry));
+    if (!hit) return;
+    seen.add(hit.thread.id);
+    picked.push(hit);
+  };
+
+  if (preferredProjectId) pushFirst((hit) => isPreferredProjectQuickChatThread(hit.thread, preferredProjectId));
+  pushFirst((hit) => !!hit.thread.projectId && hit.thread.projectId !== preferredProjectId);
+  pushFirst((hit) => !hit.thread.projectId);
+  for (const hit of entries) {
+    if (picked.length >= 3) break;
+    if (!seen.has(hit.thread.id)) {
+      seen.add(hit.thread.id);
+      picked.push(hit);
+    }
+  }
+  return picked.sort((a, b) => {
+    if (a.thread.updatedAt !== b.thread.updatedAt) return b.thread.updatedAt - a.thread.updatedAt;
+    return a.thread.id < b.thread.id ? -1 : a.thread.id > b.thread.id ? 1 : 0;
+  });
 }

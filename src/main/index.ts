@@ -978,6 +978,7 @@ bootstrap = app.whenReady().then(async () => {
       frame: false,
       resizable: false,
       transparent: true,
+      hasShadow: false,
       alwaysOnTop: true,
       skipTaskbar: true,
       show: false,

@@ -6374,6 +6374,12 @@ html[data-window-surface="quick"] #root {
   min-height: 100vh;
   padding: 24px;
   background: transparent;
+  --quick-panel-control-fill: color-mix(in srgb, color-mix(in srgb, var(--surface) 96%, black) 42%, transparent);
+  --quick-panel-control-hover: color-mix(in srgb, color-mix(in srgb, var(--surface) 88%, black) 42%, transparent);
+}
+html[data-appearance="dark"] .quick-stage {
+  --quick-panel-control-fill: color-mix(in srgb, color-mix(in srgb, var(--surface) 88%, white) 55%, transparent);
+  --quick-panel-control-hover: color-mix(in srgb, color-mix(in srgb, var(--surface) 76%, white) 55%, transparent);
 }
 .quick-root {
   position: relative;
@@ -6390,7 +6396,6 @@ html[data-window-surface="quick"] #root {
   background: color-mix(in srgb, var(--surface) 98%, transparent);
   border: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
   border-radius: 26px;
-  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.28), 0 3px 16px rgba(0, 0, 0, 0.16);
   backdrop-filter: blur(28px) saturate(1.25);
   -webkit-backdrop-filter: blur(28px) saturate(1.25);
   box-sizing: border-box;
@@ -6547,6 +6552,7 @@ html[data-window-surface="quick"] #root {
   top: calc(100% + 8px);
   overflow-y: auto;
   max-height: 440px;
+  padding: 6px;
   border: 1px solid var(--border);
   border-radius: 13px;
   background: color-mix(in srgb, var(--surface) 98%, transparent);
@@ -6555,40 +6561,41 @@ html[data-window-surface="quick"] #root {
 }
 .quick-suggest-tabs {
   display: flex;
-  gap: 2px;
-  padding: 5px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: transparent;
 }
 .quick-suggest-head {
-  padding: 7px 9px 5px;
-  border-bottom: 1px solid var(--border);
+  padding: 6px 8px 3px;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: calc(11px + var(--fs-ui-off));
   font-weight: 600;
 }
 .quick-suggest-tabs button {
-  height: 22px;
-  padding: 0 9px;
+  padding: 3px 8px;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: calc(10px + var(--fs-ui-off));
+  font-weight: 500;
 }
+.quick-suggest-tabs button:hover { background: transparent; }
 .quick-suggest-tabhint {
   margin-left: auto;
   padding: 2px 5px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--surface-3) 72%, transparent);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text-2);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: calc(10px + var(--fs-ui-off));
+  font-weight: 500;
 }
 .quick-suggest-tabs button.on,
 .quick-suggest-tabs button[aria-selected="true"] {
-  background: var(--surface-3);
+  background: color-mix(in srgb, var(--text) 12%, transparent);
   color: var(--text);
+  font-weight: 600;
 }
 .quick-suggest > button {
   display: flex;
@@ -6598,34 +6605,53 @@ html[data-window-surface="quick"] #root {
   gap: 8px;
   padding: 0 8px;
   border: none;
-  border-radius: 0;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
 }
+.quick-suggest > button:hover,
 .quick-suggest > button.on,
-.quick-suggest > button[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 17%, transparent); }
-.quick-suggest-icon { width: 18px; text-align: center; font-size: 13px; }
+.quick-suggest > button[aria-selected="true"] { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.quick-suggest-icon {
+  flex: 0 0 16px;
+  width: 16px;
+  text-align: center;
+  font-size: calc(12px + var(--fs-ui-off));
+}
+.quick-suggest-text-layout {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
 .quick-suggest-title {
-  flex: 0 1 auto;
+  display: block;
+  flex: 0 0 auto;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: calc(13px + var(--fs-ui-off));
+}
+.quick-suggest-detail-space {
+  flex: 1 0 12px;
+  min-width: 12px;
+}
+.quick-suggest-detail-space.empty {
+  flex-basis: 0;
+  min-width: 0;
 }
 .quick-suggest-detail {
-  flex: 1;
+  display: block;
+  flex: 0 0 auto;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
   color: var(--text-2);
-  font-size: 12px;
-  direction: rtl;
-  text-align: left;
+  font-size: calc(12px + var(--fs-ui-off));
 }
-.quick-suggest-detail.command { direction: ltr; }
-.quick-suggest-empty { padding: 12px; color: var(--text-2); font-size: 12px; text-align: center; }
+.quick-suggest-empty { padding: 5px 8px; color: var(--text-2); font-size: calc(12px + var(--fs-ui-off)); }
 .quick-actions {
   position: relative;
   display: flex;
@@ -6638,21 +6664,27 @@ html[data-window-surface="quick"] #root {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 250px;
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
+  min-width: 0;
+  height: 32px;
+  padding: 2px 12px;
+  border: none;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+  background: var(--quick-panel-control-fill);
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(11px + var(--fs-ui-off));
 }
+.quick-model:hover { background: var(--quick-panel-control-hover); }
 .quick-provider-dot {
   width: 14px;
   height: 14px;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 52%, white));
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--surface) 50%, transparent);
+}
+.quick-model-chevron {
+  color: var(--text-2);
+  font-size: 8px;
+  font-weight: 700;
 }
 .quick-model-label {
   min-width: 0;
@@ -6733,16 +6765,18 @@ html[data-window-surface="quick"] #root {
 }
 .quick-circle {
   position: relative;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-2) 66%, transparent);
+  border: none;
+  background: var(--quick-panel-control-fill);
   color: var(--text);
-  font-size: 15px;
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 600;
   line-height: 1;
 }
+.quick-circle:hover { background: var(--quick-panel-control-hover); }
 .quick-circle.on { background: color-mix(in srgb, var(--accent) 18%, var(--surface-2)); }
 .quick-count {
   position: absolute;
@@ -6796,7 +6830,7 @@ html[data-window-surface="quick"] #root {
   gap: 2px;
   padding: 2px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface-3) 42%, transparent);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .quick-context-tabs button {
   height: 24px;
@@ -6805,30 +6839,32 @@ html[data-window-surface="quick"] #root {
   border-radius: 999px;
   background: transparent;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: calc(12px + var(--fs-ui-off));
   font-weight: 500;
 }
+.quick-context-tabs button:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
 .quick-context-tabs button.on,
 .quick-context-tabs button[aria-selected="true"] {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 12%, transparent);
   color: var(--text);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 .quick-context-choose {
   display: inline-flex;
   align-items: center;
-  height: 28px;
+  height: 24px;
   margin-left: auto;
   gap: 6px;
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: none;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+  background: var(--quick-panel-control-fill);
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 500;
   white-space: nowrap;
 }
+.quick-context-choose:hover { background: var(--quick-panel-control-hover); }
 .quick-context-search {
   display: flex;
   align-items: center;
@@ -6836,7 +6872,7 @@ html[data-window-surface="quick"] #root {
   gap: 7px;
   padding: 0 10px;
   border-radius: 9px;
-  background: color-mix(in srgb, var(--surface-3) 42%, transparent);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text-2);
 }
 .quick-context-search input {
@@ -6848,9 +6884,13 @@ html[data-window-surface="quick"] #root {
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px + var(--fs-ui-off));
 }
 .quick-context-search input::placeholder { color: var(--text-2); }
+.quick-context-search > span {
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 500;
+}
 .quick-context-search button {
   width: 18px;
   height: 18px;
@@ -6859,6 +6899,7 @@ html[data-window-surface="quick"] #root {
   border-radius: 50%;
   background: transparent;
   color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
 }
 .quick-context-scopes {
   display: flex;
@@ -6868,59 +6909,95 @@ html[data-window-surface="quick"] #root {
 }
 .quick-context-scopes button {
   flex: 0 0 auto;
-  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
   padding: 0 9px;
   border: none;
   border-radius: 999px;
-  background: transparent;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: calc(10px + var(--fs-ui-off));
+  font-weight: 500;
+}
+.quick-context-scopes button:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
 }
 .quick-context-scopes button.on {
-  background: color-mix(in srgb, var(--surface-3) 72%, transparent);
-  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
   font-weight: 600;
+  box-shadow: inset 0 0 0 0.75px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .quick-context-list {
   min-height: 220px;
   max-height: 340px;
-  margin: 0 -4px;
-  padding: 2px 4px;
+  padding: 2px 0;
   overflow-y: auto;
 }
+.quick-context-section { display: flex; flex-direction: column; gap: 2px; }
 .quick-context-section + .quick-context-section { margin-top: 10px; }
 .quick-context-section-label {
   padding: 2px 8px;
   color: var(--text-2);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: calc(10px + var(--fs-ui-off));
+  font-weight: 600;
 }
 .quick-context-row {
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 34px;
-  gap: 8px;
-  padding: 4px 8px;
+  gap: 10px;
+  padding: 6px 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text);
   text-align: left;
-  font-size: 13px;
+  font-size: calc(13px + var(--fs-ui-off));
 }
-.quick-context-row:hover,
-.quick-context-row.selected { background: var(--hover); }
+.quick-context-row:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
 .quick-context-row-icon {
-  flex: 0 0 18px;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: calc(12px + var(--fs-ui-off));
   text-align: center;
+}
+.quick-context-thread-icon {
+  position: relative;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+}
+.quick-context-thread-icon .quick-context-row-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.quick-context-running-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
 }
 .quick-context-row-main {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 1px;
   min-width: 0;
   line-height: 1.2;
 }
@@ -6928,32 +7005,72 @@ html[data-window-surface="quick"] #root {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
+  font-weight: 400;
 }
+.quick-context-row.skill .quick-context-row-title { font-weight: 500; }
 .quick-context-row-detail {
   overflow: hidden;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: calc(10px + var(--fs-ui-off));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.quick-context-row-file-text { text-overflow: clip; }
 .quick-context-badge {
   flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   max-width: 110px;
   margin-left: auto;
   overflow: hidden;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 6.5%, transparent);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: calc(10px + var(--fs-ui-off));
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.quick-context-empty {
-  display: grid;
-  min-height: 210px;
-  place-items: center;
+.quick-context-badge-icon,
+.quick-context-scope-icon {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+}
+.quick-context-file-hint {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: calc(10px + var(--fs-ui-off));
+  font-weight: 600;
+  line-height: 1.2;
+}
+.quick-context-empty {
+  padding: 28px 0;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
   text-align: center;
+}
+.quick-context-loading {
+  display: flex;
+  justify-content: center;
+  padding: 28px 0;
+}
+.quick-context-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in srgb, var(--text) 18%, transparent);
+  border-top-color: var(--text-2);
+  border-radius: 50%;
+  animation: quick-context-spin 0.8s linear infinite;
+}
+@keyframes quick-context-spin {
+  to { transform: rotate(360deg); }
 }
 .quick-check { margin-left: auto; color: var(--accent); }
 .quick-send {
@@ -6963,12 +7080,11 @@ html[data-window-surface="quick"] #root {
   border: none;
   border-radius: 50%;
   background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 18px;
-  font-weight: 700;
+  color: #fff;
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 600;
   line-height: 32px;
   text-align: center;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .quick-send:disabled { opacity: 0.4; }
 .quick-file-input {

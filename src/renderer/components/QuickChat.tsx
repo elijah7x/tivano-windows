@@ -1,8 +1,9 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-12.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P0-21 quick chat, translated from Tivano macOS v3.2.2
-// Tivano/App/QuickChat/QuickChatView.swift, QuickChatPanel.swift and
-// GlobalHotKey.swift. The Swift composition is one 640-wide floating glass
+// Tivano/App/QuickChat/QuickChatView.swift, QuickChatPanel.swift,
+// GlobalHotKey.swift, Tivano/App/Views/Composer/ComposerContextPopover.swift
+// and ComposerView.swift. The Swift composition is one 640-wide floating glass
 // card (plus 24px of clear space around it): chips, attachment rows, a 16pt
 // composer that grows from 26 to 170px, then a bottom row with the model
 // picker, context + button, expand control and a 32px round send button.
@@ -10,7 +11,7 @@
 // window takes real focus only while shown; model rows list only the
 // provider-reported catalog rather than fabricating unavailable models.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
 import type {
@@ -28,7 +29,13 @@ import {
   resolveNewChatPreset,
 } from "../../shared/newChatDefault";
 import { encodeThreadMentionToken, mentionQueryAt, threadMentionTokens } from "../../shared/fileMention";
-import { matchingQuickChatThreads } from "../../shared/quickChatMatching";
+import {
+  balanceQuickChatOverviewThreads,
+  isPreferredProjectQuickChatThread,
+  isReferenceableQuickChatThread,
+  matchingQuickChatThreads,
+  topUpQuickChatOverviewThreads,
+} from "../../shared/quickChatMatching";
 import {
   builtinSlashCommands,
   quickSlashQueryAt,
@@ -36,6 +43,7 @@ import {
   type DraftCommand,
   type SlashCommand,
 } from "../../shared/slashCommands";
+import { fontSizeOffsets } from "../../shared/typeScale";
 import { applyTheme } from "../theme";
 
 /** One chip choice: automatic Last selection, a plain model, or (P2-42)
@@ -102,6 +110,168 @@ function readFileDataUrl(file: File): Promise<string | undefined> {
   });
 }
 
+type TextTruncationMode = "middle" | "tail";
+
+let measureCanvas: HTMLCanvasElement | null = null;
+
+function textMeasureContext(): CanvasRenderingContext2D | null {
+  if (typeof document === "undefined") return null;
+  if (!measureCanvas) measureCanvas = document.createElement("canvas") as HTMLCanvasElement;
+  if (typeof measureCanvas.getContext !== "function") return null;
+  return measureCanvas.getContext("2d");
+}
+
+function fontForText(element: HTMLElement): string {
+  const view = element.ownerDocument.defaultView;
+  if (!view || typeof view.getComputedStyle !== "function") return "";
+  const style = view.getComputedStyle(element);
+  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+}
+
+function measureTextWidth(text: string, font: string): number {
+  if (!text || !font) return 0;
+  const context = textMeasureContext();
+  if (!context) return 0;
+  context.font = font;
+  return context.measureText(text).width;
+}
+
+function truncateTextToWidth(text: string, width: number, font: string, mode: TextTruncationMode): string {
+  if (!text) return "";
+  if (width <= 0) return "";
+  const measure = (value: string) => measureTextWidth(value, font);
+  if (measure(text) <= width) return text;
+  const ellipsis = "…";
+  if (measure(ellipsis) > width) return "";
+  const chars = Array.from(text);
+  let low = 1;
+  let high = Math.max(0, chars.length - 1);
+  let best = "";
+  while (low <= high) {
+    const count = Math.floor((low + high + 1) / 2);
+    const headCount = mode === "middle" ? Math.ceil(count / 2) : count;
+    const tailCount = mode === "middle" ? Math.floor(count / 2) : 0;
+    const candidate =
+      chars.slice(0, headCount).join("") +
+      ellipsis +
+      (tailCount > 0 ? chars.slice(chars.length - tailCount).join("") : "");
+    if (measure(candidate) <= width) {
+      best = candidate;
+      low = count + 1;
+    } else {
+      high = count - 1;
+    }
+  }
+  return best || ellipsis;
+}
+
+function TruncatedText(props: { text: string; mode: TextTruncationMode; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [rendered, setRendered] = useState(props.text);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => {
+      const width = element.clientWidth;
+      const font = width > 0 ? fontForText(element) : "";
+      const next = width > 0 && font && measureTextWidth(props.text, font) > 0
+        ? truncateTextToWidth(props.text, width, font, props.mode)
+        : props.text;
+      setRendered((current) => (current === next ? current : next));
+    };
+    update();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    if (observer) observer.observe(element);
+    return () => observer?.disconnect();
+  }, [props.text, props.mode]);
+  return <span ref={ref} className={props.className}>{rendered}</span>;
+}
+
+function QuickSuggestionRowText(props: { title: string; detail: string; detailMode: TextTruncationMode }) {
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const detailRef = useRef<HTMLSpanElement>(null);
+  const [parts, setParts] = useState({
+    titleText: props.title,
+    detailText: props.detail,
+    titleWidth: null as number | null,
+    detailWidth: null as number | null,
+  });
+
+  useLayoutEffect(() => {
+    const update = () => {
+      const wrap = wrapRef.current;
+      const titleEl = titleRef.current;
+      const detailEl = detailRef.current;
+      if (!wrap || !titleEl) return;
+      const width = wrap.clientWidth;
+      const titleFont = fontForText(titleEl);
+      const detailFont = detailEl ? fontForText(detailEl) : titleFont;
+      if (!width || !titleFont || measureTextWidth(props.title, titleFont) <= 0) {
+        setParts((current) => (
+          current.titleText === props.title && current.detailText === props.detail && current.titleWidth === null && current.detailWidth === null
+            ? current
+            : { titleText: props.title, detailText: props.detail, titleWidth: null, detailWidth: null }
+        ));
+        return;
+      }
+      const spacing = 12;
+      const titleIdeal = measureTextWidth(props.title, titleFont);
+      const detailIdeal = props.detail ? measureTextWidth(props.detail, detailFont) : 0;
+      let titleWidth = titleIdeal;
+      let detailWidth = detailIdeal;
+      if (!props.detail) {
+        titleWidth = Math.min(titleIdeal, width);
+      } else if (titleIdeal + detailIdeal + spacing > width) {
+        const available = Math.max(0, width - spacing);
+        const minDetail = Math.min(detailIdeal, Math.floor(available * 0.36));
+        titleWidth = Math.min(titleIdeal, Math.max(0, available - minDetail));
+        detailWidth = Math.max(0, available - titleWidth);
+      }
+      const next = {
+        titleText: truncateTextToWidth(props.title, titleWidth, titleFont, "middle"),
+        detailText: props.detail ? truncateTextToWidth(props.detail, detailWidth, detailFont, props.detailMode) : "",
+        titleWidth,
+        detailWidth,
+      };
+      setParts((current) => (
+        current.titleText === next.titleText &&
+        current.detailText === next.detailText &&
+        current.titleWidth === next.titleWidth &&
+        current.detailWidth === next.detailWidth
+          ? current
+          : next
+      ));
+    };
+    update();
+    const observer = typeof ResizeObserver === "function" && wrapRef.current ? new ResizeObserver(update) : null;
+    if (observer && wrapRef.current) observer.observe(wrapRef.current);
+    return () => observer?.disconnect();
+  }, [props.title, props.detail, props.detailMode]);
+
+  return (
+    <span ref={wrapRef} className="quick-suggest-text-layout">
+      <span
+        ref={titleRef}
+        className="quick-suggest-title"
+        style={parts.titleWidth === null ? undefined : { width: parts.titleWidth }}
+      >
+        {parts.titleText}
+      </span>
+      <span className={`quick-suggest-detail-space${props.detail ? "" : " empty"}`} aria-hidden="true" />
+      {props.detail && (
+        <span
+          ref={detailRef}
+          className="quick-suggest-detail"
+          style={parts.detailWidth === null ? undefined : { width: parts.detailWidth }}
+        >
+          {parts.detailText}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function QuickChatInner() {
   const t = useT();
   const areaRef = useRef<HTMLTextAreaElement>(null);
@@ -131,6 +301,8 @@ function QuickChatInner() {
   const [contextScope, setContextScope] = useState<ContextScope>("all");
   const [contextQuery, setContextQuery] = useState("");
   const [contextFiles, setContextFiles] = useState<string[]>([]);
+  const [contextFilesLoading, setContextFilesLoading] = useState(false);
+  const [contextFilesLoaded, setContextFilesLoaded] = useState(false);
   const contextNeedle = contextQuery.trim();
   const [dismissedMentionText, setDismissedMentionText] = useState<string | null>(null);
   const [selIdx, setSelIdx] = useState(0);
@@ -201,6 +373,15 @@ function QuickChatInner() {
     mq?.addEventListener("change", apply);
     return () => mq?.removeEventListener("change", apply);
   }, [snapshot?.settings.theme, snapshot?.settings.appearanceMode, snapshot?.info?.systemAccentColor]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const off = fontSizeOffsets(snapshot.settings.fontSizes);
+    const root = document.documentElement;
+    root.style.setProperty("--fs-ui-off", `${off.ui}px`);
+    root.style.setProperty("--fs-content-off", `${off.content}px`);
+    root.style.setProperty("--fs-code-off", `${off.code}px`);
+  }, [snapshot?.settings.fontSizes]);
 
   useEffect(() => {
     void load();
@@ -463,10 +644,13 @@ function QuickChatInner() {
   }, [mentionActive, mention, mentionFiles, mentionFilter, snapshot, previewProjectId, t]);
 
   useEffect(() => {
-    if (!contextOpen || contextTab === "chats" || contextTab === "skills" || !previewProjectId) {
+    if (!contextOpen || !previewProjectId) {
       setContextFiles([]);
+      setContextFilesLoading(false);
+      setContextFilesLoaded(false);
       return;
     }
+    if (contextTab === "chats" || contextTab === "skills") return;
     const seq = ++contextSeq.current;
     void api()
       .invoke("mention:search", {
@@ -475,10 +659,16 @@ function QuickChatInner() {
         limit: contextTab === "all" ? 12 : 24,
       })
       .then((r) => {
-        if (seq === contextSeq.current) setContextFiles((r as { paths: string[] }).paths);
+        if (seq !== contextSeq.current) return;
+        setContextFiles((r as { paths: string[] }).paths);
+        setContextFilesLoading(false);
+        setContextFilesLoaded(true);
       })
       .catch(() => {
-        if (seq === contextSeq.current) setContextFiles([]);
+        if (seq !== contextSeq.current) return;
+        setContextFiles([]);
+        setContextFilesLoading(false);
+        setContextFilesLoaded(true);
       });
   }, [contextOpen, contextTab, contextNeedle, previewProjectId]);
 
@@ -488,9 +678,7 @@ function QuickChatInner() {
     ];
     if (previewProjectId) scopes.push({ id: "currentProject", title: t("Current project") });
     if (!snapshot) return scopes;
-    const referenceable = snapshot.threads.filter((th) =>
-      !th.isInPanel && !th.hydraHead && (th.hasStartedTurn === true || th.title.trim().length > 0),
-    );
+    const referenceable = snapshot.threads.filter((th) => isReferenceableQuickChatThread(th, null));
     if (referenceable.some((th) => !th.projectId)) {
       scopes.push({ id: "standalone", title: t("Standalone") });
     }
@@ -499,7 +687,12 @@ function QuickChatInner() {
       if (!th.projectId || th.projectId === previewProjectId) continue;
       latest.set(th.projectId, Math.max(latest.get(th.projectId) ?? 0, th.updatedAt));
     }
-    for (const [projectId] of [...latest.entries()].sort((a, b) => b[1] - a[1])) {
+    for (const [projectId] of [...latest.entries()].sort((a, b) => {
+      if (a[1] !== b[1]) return b[1] - a[1];
+      const an = snapshot.projects.find((project) => project.id === a[0])?.name ?? "";
+      const bn = snapshot.projects.find((project) => project.id === b[0])?.name ?? "";
+      return an.localeCompare(bn, undefined, { sensitivity: "base" });
+    })) {
       const name = snapshot.projects.find((project) => project.id === projectId)?.name;
       if (name) scopes.push({ id: `project:${projectId}`, title: name });
     }
@@ -515,7 +708,7 @@ function QuickChatInner() {
     let threads = snapshot.threads;
     if (contextTab === "chats") {
       if (activeContextScope === "currentProject") {
-        threads = threads.filter((th) => th.projectId === previewProjectId);
+        threads = threads.filter((th) => isPreferredProjectQuickChatThread(th, previewProjectId));
       } else if (activeContextScope === "standalone") {
         threads = threads.filter((th) => !th.projectId);
       } else if (activeContextScope.startsWith("project:")) {
@@ -524,45 +717,40 @@ function QuickChatInner() {
       }
     }
     const unfiltered = contextNeedle.length === 0 && (contextTab === "all" || activeContextScope === "all");
+    const labels = {
+      standalone: t("Standalone"),
+      running: t("Running"),
+      oneTurn: t("1 turn"),
+      manyTurns: (count: number) => t("%d turns", String(count)),
+      newThread: t("New thread"),
+    };
+    if (unfiltered) {
+      return topUpQuickChatOverviewThreads({
+        threads,
+        projects: snapshot.projects,
+        preferredProjectId: previewProjectId,
+        limit: 40,
+        topUpLimit: contextTab === "chats" ? 6 : 1,
+        labels,
+        otherProjectIds: contextScopes.flatMap((scope) =>
+          scope.id.startsWith("project:") ? [scope.id.slice("project:".length)] : [],
+        ),
+      });
+    }
     return matchingQuickChatThreads({
       query: contextNeedle,
       threads,
       projects: snapshot.projects,
       preferredProjectId: previewProjectId,
-      limit: unfiltered ? 40 : contextTab === "chats" ? 24 : 12,
-      labels: {
-        standalone: t("Standalone"),
-        running: t("Running"),
-        oneTurn: t("1 turn"),
-        manyTurns: (count) => t("%d turns", String(count)),
-        newThread: t("New thread"),
-      },
+      limit: contextTab === "chats" ? 24 : 12,
+      labels,
     });
-  }, [snapshot, contextOpen, contextTab, activeContextScope, contextNeedle, previewProjectId, t]);
+  }, [snapshot, contextOpen, contextTab, activeContextScope, contextNeedle, previewProjectId, contextScopes, t]);
 
   const contextOverview = contextTab === "all" && contextNeedle.length === 0;
   const contextShownThreads = useMemo(() => {
     if (!contextOverview) return contextThreadMatches;
-    const picked: typeof contextThreadMatches = [];
-    const seen = new Set<string>();
-    const pushFirst = (pred: (hit: (typeof contextThreadMatches)[number]) => boolean) => {
-      const hit = contextThreadMatches.find((entry) => !seen.has(entry.thread.id) && pred(entry));
-      if (hit) {
-        seen.add(hit.thread.id);
-        picked.push(hit);
-      }
-    };
-    pushFirst((hit) => hit.thread.projectId === previewProjectId);
-    pushFirst((hit) => !!hit.thread.projectId && hit.thread.projectId !== previewProjectId);
-    pushFirst((hit) => !hit.thread.projectId);
-    for (const hit of contextThreadMatches) {
-      if (picked.length >= 3) break;
-      if (!seen.has(hit.thread.id)) {
-        seen.add(hit.thread.id);
-        picked.push(hit);
-      }
-    }
-    return picked.sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
+    return balanceQuickChatOverviewThreads(contextThreadMatches, previewProjectId);
   }, [contextOverview, contextThreadMatches, previewProjectId]);
 
   const contextShownFiles = useMemo(() => {
@@ -581,7 +769,7 @@ function QuickChatInner() {
       (!needle || "plan".includes(needle) || t(planCommand.detail).toLowerCase().includes(needle))
     )
       rows.push(planCommand);
-    const rest = commands.filter((row) => row.name !== "plan");
+    const rest = commands.filter((row) => row.name !== "plan" && row.name !== "compact");
     const mode = snapshot?.info.mode ?? "mock";
     rows.push(...slashSuggestions(rest, contextNeedle, snapshot?.recentCommands?.[mode] ?? []));
     return contextOverview ? rows.slice(0, 2) : rows;
@@ -871,6 +1059,7 @@ function QuickChatInner() {
       else if (detail.startsWith(`${projectName} · `)) detail = detail.slice(projectName.length + 3);
     }
     const selected = mentionedThreadIds.has(hit.thread.id.toLowerCase());
+    const isRunning = hit.thread.turn?.status === "running" || hit.thread.turn?.status === "waiting-approval";
     return (
       <button
         key={`chat:${hit.thread.id}`}
@@ -881,14 +1070,22 @@ function QuickChatInner() {
           toggleContextThread(hit.thread);
         }}
       >
-        <span className="quick-context-row-icon" aria-hidden="true">💬</span>
+        <span className="quick-context-thread-icon" aria-hidden="true">
+          <span className="quick-context-row-icon">💬</span>
+          {isRunning && <span className="quick-context-running-dot" />}
+        </span>
         <span className="quick-context-row-main">
           <span className="quick-context-row-title">
             {hit.thread.title === "New thread" ? t("New thread") : hit.thread.title || t("Untitled")}
           </span>
           {detail && <span className="quick-context-row-detail">{detail}</span>}
         </span>
-        {projectName && <span className="quick-context-badge">{projectName}</span>}
+        {projectName && (
+          <span className="quick-context-badge">
+            <span className="quick-context-badge-icon" aria-hidden="true">{hit.thread.projectId ? "📁" : "✦"}</span>
+            {projectName}
+          </span>
+        )}
         {selected && <span className="quick-check">✓</span>}
       </button>
     );
@@ -901,6 +1098,7 @@ function QuickChatInner() {
         key={`file:${path}`}
         type="button"
         className={`quick-context-row${selected ? " selected" : ""}`}
+        title={path}
         onMouseDown={(e) => {
           e.preventDefault();
           toggleContextFile(path);
@@ -908,9 +1106,10 @@ function QuickChatInner() {
       >
         <span className="quick-context-row-icon" aria-hidden="true">{path.endsWith("/") ? "📁" : "📄"}</span>
         <span className="quick-context-row-main">
-          <span className="quick-context-row-title">{baseName(path)}</span>
-          {parentName(path) && <span className="quick-context-row-detail">{parentName(path)}</span>}
+          <TruncatedText className="quick-context-row-title quick-context-row-file-text" text={baseName(path)} mode="middle" />
+          {parentName(path) && <TruncatedText className="quick-context-row-detail quick-context-row-file-text" text={parentName(path)} mode="middle" />}
         </span>
+        {!selected && <span className="quick-context-file-hint" aria-hidden="true">@</span>}
         {selected && <span className="quick-check">✓</span>}
       </button>
     );
@@ -922,7 +1121,7 @@ function QuickChatInner() {
       <button
         key={`skill:${row.name}`}
         type="button"
-        className={`quick-context-row${selected ? " selected" : ""}`}
+        className={`quick-context-row skill${selected ? " selected" : ""}`}
         onMouseDown={(e) => {
           e.preventDefault();
           chooseContextSkill(row);
@@ -950,6 +1149,7 @@ function QuickChatInner() {
 
   const contextGroupedChats = contextTab === "chats" && activeContextScope === "all" && contextNeedle.length === 0;
   const contextHasAny = contextShownThreads.length > 0 || contextShownFiles.length > 0 || contextSkills.length > 0;
+  const contextLoading = contextOpen && contextFilesLoading && contextTab === "files" && !contextHasAny;
 
   const activeCount = attachments.length + (plan ? 1 : 0) + (command ? 1 : 0);
   const previewAttachment = attachments.find(
@@ -1103,8 +1303,11 @@ function QuickChatInner() {
                         }}
                       >
                         <span className="quick-suggest-icon" aria-hidden="true">{row.kind === "file" ? "📄" : "💬"}</span>
-                        <span className="quick-suggest-title">{row.title}</span>
-                        <span className="quick-suggest-detail">{row.detail}</span>
+                        <QuickSuggestionRowText
+                          title={row.title}
+                          detail={row.detail}
+                          detailMode={row.kind === "file" ? "middle" : "tail"}
+                        />
                       </button>
                     ))
                   )}
@@ -1125,8 +1328,7 @@ function QuickChatInner() {
                       }}
                     >
                       <span className="quick-suggest-icon" aria-hidden="true">{row.isBuiltIn ? "⌘" : "✦"}</span>
-                      <span className="quick-suggest-title">/{row.name}</span>
-                      <span className="quick-suggest-detail command">{t(row.detail)}</span>
+                      <QuickSuggestionRowText title={`/${row.name}`} detail={t(row.detail)} detailMode="tail" />
                     </button>
                   ))}
                 </>
@@ -1147,7 +1349,7 @@ function QuickChatInner() {
             >
               <span className="quick-provider-dot" aria-hidden="true" />
               <span className="quick-model-label">{chipLabel}</span>
-              <span aria-hidden="true">⌄</span>
+              <span className="quick-model-chevron" aria-hidden="true">⌄</span>
             </button>
           )}
           {modelOpen && (
@@ -1177,7 +1379,18 @@ function QuickChatInner() {
               title={t("Add files, chats, or skills")}
               aria-label={t("Add files, chats, or skills")}
               aria-expanded={contextOpen}
-              onClick={() => setContextOpen((v) => !v)}
+              onClick={() => {
+                const opening = !contextOpen;
+                setContextOpen(opening);
+                if (opening) {
+                  setContextTab("all");
+                  setContextScope("all");
+                  setContextQuery("");
+                  setContextFiles([]);
+                  setContextFilesLoaded(false);
+                  if (previewProjectId) setContextFilesLoading(true);
+                }
+              }}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                 <circle cx="7.9" cy="8" r="2.35" />
@@ -1199,6 +1412,7 @@ function QuickChatInner() {
                         onMouseDown={(e) => {
                           e.preventDefault();
                           setContextTab(tab);
+                          if (!contextFilesLoaded && tab !== "chats" && tab !== "skills" && previewProjectId) setContextFilesLoading(true);
                         }}
                       >
                         {tab === "all" ? t("All") : tab === "files" ? t("Files") : tab === "chats" ? t("Chats") : t("Skills")}
@@ -1258,13 +1472,20 @@ function QuickChatInner() {
                           setContextScope(scope.id);
                         }}
                       >
+                        {scope.id === "standalone" && <span className="quick-context-scope-icon" aria-hidden="true">✦</span>}
+                        {scope.id.startsWith("project:") && <span className="quick-context-scope-icon" aria-hidden="true">📁</span>}
                         {scope.title}
                       </button>
                     ))}
                   </div>
                 )}
                 <div className="quick-context-list">
-                  {!contextHasAny && (
+                  {contextLoading && (
+                    <div className="quick-context-loading" aria-label={t("Loading")}>
+                      <span className="quick-context-spinner" aria-hidden="true" />
+                    </div>
+                  )}
+                  {!contextLoading && !contextHasAny && (
                     <div className="quick-context-empty">
                       {contextNeedle
                         ? t("No matching items")
@@ -1281,7 +1502,7 @@ function QuickChatInner() {
                     <>
                       {renderContextThreadSection(
                         t("Current project"),
-                        contextShownThreads.filter((hit) => hit.thread.projectId === previewProjectId),
+                        contextShownThreads.filter((hit) => isPreferredProjectQuickChatThread(hit.thread, previewProjectId)),
                       )}
                       {renderContextThreadSection(
                         t("Other projects"),
@@ -1294,7 +1515,11 @@ function QuickChatInner() {
                     </>
                   ) : contextShownThreads.length > 0 ? (
                     renderContextThreadSection(
-                      contextOverview ? t("Recent chats") : t("Chats"),
+                      contextOverview
+                        ? t("Recent chats")
+                        : contextTab === "chats" && contextNeedle.length === 0 && activeContextScope !== "all"
+                          ? contextScopes.find((scope) => scope.id === activeContextScope)?.title ?? t("Chats")
+                          : t("Chats"),
                       contextShownThreads,
                     )
                   ) : null}
@@ -1330,7 +1555,7 @@ function QuickChatInner() {
               if (e.detail === 0) expand();
             }}
           >
-            ⤢
+            ⤡
           </button>
           <button
             type="button"

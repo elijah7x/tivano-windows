@@ -4,7 +4,7 @@
 // matchingThreads ordering, filtering, details and project quota.
 
 import { describe, expect, it } from "vitest";
-import { matchingQuickChatThreads } from "../src/shared/quickChatMatching";
+import { balanceQuickChatOverviewThreads, isPreferredProjectQuickChatThread, matchingQuickChatThreads, topUpQuickChatOverviewThreads } from "../src/shared/quickChatMatching";
 import type { ChatThread, Project } from "../src/shared/types";
 
 const labels = {
@@ -164,5 +164,63 @@ describe("frozen quick-chat thread matching", () => {
     const rows = match(threads, "", { limit: 4 });
     expect(rows.filter((row) => row.thread.projectId === "p1").length).toBe(1);
     expect(rows.filter((row) => row.thread.projectId !== "p1").length).toBe(3);
+  });
+
+  it("tops up an unfiltered overview with the missing current project", () => {
+    const threads = [
+      thread("other", "Other project", "p2", 9_900_000),
+      thread("current", "Current project", "p1", 9_700_000),
+    ];
+    const rows = topUpQuickChatOverviewThreads({
+      threads,
+      projects: [project("p1", "Nebula Notes"), project("p2", "Orbit")],
+      preferredProjectId: "p1",
+      limit: 1,
+      topUpLimit: 1,
+      labels,
+      now: 10_000_000,
+    });
+    expect(rows.map((row) => row.thread.id)).toEqual(["other", "current"]);
+  });
+
+  it("tops up standalone and other-project families after scoped searches", () => {
+    const threads = [
+      thread("current", "Current project", "p1", 9_900_000),
+      thread("other", "Other project", "p2", 9_800_000),
+      thread("alone", "Standalone", null, 9_700_000),
+    ];
+    const rows = topUpQuickChatOverviewThreads({
+      threads,
+      projects: [project("p1", "Nebula Notes"), project("p2", "Orbit")],
+      preferredProjectId: "p1",
+      limit: 1,
+      topUpLimit: 1,
+      labels,
+      now: 10_000_000,
+    });
+    expect(rows.map((row) => row.thread.id)).toEqual(["current", "alone", "other"]);
+  });
+
+  it("does not treat standalone rows as current-project rows for a null affiliation", () => {
+    expect(isPreferredProjectQuickChatThread(thread("alone-direct", "Standalone", null, 9_900_000), null)).toBe(false);
+    const entries = [
+      { thread: thread("alone-new", "Standalone newest", null, 9_900_000), detail: "Standalone" },
+      { thread: thread("alone-old", "Standalone older", null, 9_800_000), detail: "Standalone" },
+      { thread: thread("other", "Other project", "p2", 9_700_000), detail: "Orbit" },
+    ];
+    const rows = balanceQuickChatOverviewThreads(entries, null);
+    expect(rows.map((row) => row.thread.id)).toEqual(["alone-new", "alone-old", "other"]);
+    expect(rows.filter((row) => row.thread.projectId === null).length).toBe(2);
+  });
+
+  it("balances current, other-project and standalone families when a project affiliation exists", () => {
+    const entries = [
+      { thread: thread("other", "Other project", "p2", 9_900_000), detail: "Orbit" },
+      { thread: thread("alone", "Standalone", null, 9_800_000), detail: "Standalone" },
+      { thread: thread("current", "Current project", "p1", 9_700_000), detail: "Nebula Notes" },
+    ];
+    const rows = balanceQuickChatOverviewThreads(entries, "p1");
+    expect(rows.map((row) => row.thread.id)).toEqual(["other", "alone", "current"]);
+    expect(new Set(rows.map((row) => row.thread.id))).toEqual(new Set(["other", "alone", "current"]));
   });
 });
