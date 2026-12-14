@@ -27,7 +27,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
-import { awaitExit, boundedClose, killOwnedProcessTree } from "./closeBound.mjs";
+import { awaitExit, boundedClose } from "./closeBound.mjs";
 import { runGitPanelChecks } from "./gitPanelChecks.mjs";
 import { runCheckpointChecks } from "./checkpointPreviewChecks.mjs";
 import { runWorktreeChecks } from "./worktreeChecks.mjs";
@@ -413,7 +413,7 @@ try {
   }
   check("pending approval persisted to disk before crash", approvalPersisted(crashTurnId));
 
-  killOwnedProcessTree(proc);
+  proc.kill("SIGKILL");
   const exited = await awaitExit(proc, 5000);
   ledger.exited = exited;
   ledger.outcome = "sigkill";
@@ -655,7 +655,7 @@ try {
   );
   await page.screenshot({ path: join(outDir, "15-readonly-zh-hans.png") });
   // still alive — tear it down hard (its own lifecycle already refused)
-  killOwnedProcessTree(proc);
+  proc.kill("SIGKILL");
   ledger.exited = await awaitExit(proc, 5000);
   ledger.outcome = "sigkill";
 

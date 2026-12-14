@@ -11,31 +11,6 @@
 // later reaped — the run cannot be painted green by cleanup afterwards.
 
 import { once } from "node:events";
-import { spawnSync } from "node:child_process";
-
-/** Terminate the owned process tree. Electron's launcher process can exit
- *  while its real browser process survives as an orphan on Windows, so a
- *  bare ChildProcess.kill is not proof that the instance is gone. */
-export function killOwnedProcessTree(proc) {
-  if (!proc) return false;
-  if (process.platform === "win32" && proc.pid) {
-    try {
-      const r = spawnSync(
-        "taskkill.exe",
-        ["/PID", String(proc.pid), "/T", "/F"],
-        { stdio: "ignore", timeout: 10000, windowsHide: true },
-      );
-      if (!r.error && r.status === 0) return true;
-    } catch {
-      /* fall through to the owned handle */
-    }
-  }
-  try {
-    return proc.kill("SIGKILL") === true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * True only when the process really exited: exitCode/signalCode already
@@ -81,7 +56,11 @@ export async function boundedClose(
   let exited = await awaitExit(proc, exitMs);
   let killed = false;
   if (!exited && proc && proc.exitCode === null && proc.signalCode === null) {
-    killed = killOwnedProcessTree(proc);
+    try {
+      killed = proc.kill("SIGKILL") === true;
+    } catch {
+      /* already gone */
+    }
     exited = await awaitExit(proc, killWaitMs);
   }
   return {
