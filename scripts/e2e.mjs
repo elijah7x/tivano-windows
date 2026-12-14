@@ -34,6 +34,7 @@ import { runWorktreeChecks } from "./worktreeChecks.mjs";
 import { runScriptsChecks } from "./scriptsChecks.mjs";
 import { runGitCommitChecks } from "./gitCommitChecks.mjs";
 import { runShortcutChecks } from "./shortcutChecks.mjs";
+import { runQuickHotkeyStandalone } from "./quickHotkeyChecks.mjs";
 import { runCodexSetupChecks } from "./codexSetupChecks.mjs";
 import { runCodexModelChecks } from "./codexModelChecks.mjs";
 import { runCodexQuestionChecks } from "./codexQuestionChecks.mjs";
@@ -135,6 +136,9 @@ if (onlySuite) {
   }
   if (onlySuite === "scroll" || onlySuite === "scroll-follow") {
     process.exit(await runScrollFollowStandalone());
+  }
+  if (onlySuite === "quickhotkey" || onlySuite === "quick-hotkey") {
+    process.exit(await runQuickHotkeyStandalone());
   }
   console.error(`unknown --only suite: ${onlySuite}`);
   process.exit(2);
