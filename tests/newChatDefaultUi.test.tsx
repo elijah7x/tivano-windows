@@ -279,7 +279,7 @@ describe("P2-42 preset picker UI", () => {
         root.render(createElement(QuickChat));
       });
       const textarea = container.getElementsByTagName("textarea")[0]!;
-      const overLimit = "x".repeat(TURN_TEXT_LIMIT + 1);
+      const overLimit = " " + "x".repeat(TURN_TEXT_LIMIT - 1) + " ";
       await act(async () => {
         setTextareaValue(textarea, overLimit);
       });
