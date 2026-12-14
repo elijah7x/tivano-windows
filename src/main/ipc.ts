@@ -415,6 +415,20 @@ export function registerIpc(opts: IpcOptions): () => void {
       check();
     });
   };
+  const stageQuickDownloads = async (
+    threadId: string,
+    ids: string[] | undefined,
+  ): Promise<{ id: string; name: string; size: number }[]> => {
+    if (!ids?.length) return [];
+    if (!opts.downloads || !opts.attachments)
+      throw new Error("downloads are not available in this build");
+    const paths = ids
+      .map((id) => opts.downloads!.resolve(id))
+      .filter((x): x is string => x !== null);
+    if (paths.length === 0) return [];
+    return (await opts.attachments.addPaths(threadId, paths)).attached;
+  };
+
   const sendQuickOutgoing = (
     threadId: string,
     text: string,
@@ -434,7 +448,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     engine.sendTurn(threadId, outgoing);
   };
   handle("quick:send", async (p) => {
-    if (!p.text.trim() && !p.command && !p.attachments?.length)
+    if (!p.text.trim() && !p.command && !p.attachments?.length && !p.downloadIds?.length)
       throw new EngineError("quick chat is empty");
     // P2-42/P2-43: a preset or plain model picked in Quick chat is part
     // of the new thread's first state, never a later correction racing
@@ -480,6 +494,7 @@ export function registerIpc(opts: IpcOptions): () => void {
           throw new Error("attachments are not available in this build");
         staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
       }
+      staged = [...staged, ...(await stageQuickDownloads(thread.id, p.downloadIds))];
       if (!workspacePending) {
         sendQuickOutgoing(thread.id, p.text, p.command);
         opts.quick?.hide();
@@ -528,6 +543,7 @@ export function registerIpc(opts: IpcOptions): () => void {
         throw new Error("attachments are not available in this build");
       staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
     }
+    staged = [...staged, ...(await stageQuickDownloads(thread.id, p.downloadIds))];
     // Frozen expand never waits for the default worktree: the new full
     // chat comes forward immediately with its draft while preparation
     // continues in the background.

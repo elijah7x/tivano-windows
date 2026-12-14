@@ -314,6 +314,7 @@ export const ja: Record<string, string> = {
   "Attachment preview": "添付ファイルのプレビュー",
   "One file was left out: a message holds %d attachments": "1 件のファイルが除外されました：1 つのメッセージに添付できるのは %d 件までです",
   "%d files were left out: a message holds %d attachments": "%d 個のファイルが除外されました：1 通のメッセージに添付できるのは %d 件までです",
+  "Recent download": "最近のダウンロード",
   "Recent downloads": "最近のダウンロード",
   "The attach button offers recent downloads first": "添付ボタンに最近のダウンロードを優先表示",
   "No downloads yet. Anything you download appears here.": "ダウンロード履歴はまだありません。ダウンロードしたファイルはここに表示されます。",

@@ -494,13 +494,20 @@ export async function runShelfChecks({ launch: launchApp, instances, snap, check
 
 // ---- session 31: P0-21 quick chat — floating panel, context, send, expand, hide -------
 export async function runQuickChecks({ launch: launchApp, instances, snap, outDir, check, boundedClose }) {
-  const { mkdirSync } = await import("node:fs");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
     if (!ok) throw new Error(name);
   };
-  const s = await launchApp({ TIVANO_TEST_QUICK_NO_BLUR: "1" }, "quick-chat");
+  const downloadsDir = join(outDir, "quick-downloads");
+  mkdirSync(downloadsDir, { recursive: true });
+  writeFileSync(join(downloadsDir, "alpha-quick-download.txt"), "synthetic quick download");
+  writeFileSync(join(downloadsDir, "beta-quick-image.png"), Buffer.from([137, 80, 78, 71]));
+  const s = await launchApp({
+    TIVANO_TEST_QUICK_NO_BLUR: "1",
+    TIVANO_DOWNLOADS_DIR: downloadsDir,
+  }, "quick-chat");
   instances.push(s);
   const { app, proc } = s;
   const page = await app.firstWindow();
@@ -563,6 +570,45 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
       contextMetrics.search,
     contextMetrics,
   );
+  const alphaDownload = quick.locator(".quick-context-row", { hasText: "alpha-quick-download.txt" });
+  await alphaDownload.waitFor({ timeout: 5000 });
+  const downloadRowMetrics = await quick.evaluate(() => {
+    const row = [...document.querySelectorAll(".quick-context-row")]
+      .find((el) => el.textContent?.includes("alpha-quick-download.txt"));
+    return {
+      section: row?.closest(".quick-context-section")?.querySelector(".quick-context-section-label")?.textContent,
+      detail: row?.querySelector(".quick-context-row-detail")?.textContent,
+    };
+  });
+  verify(
+    "QC-01c2 recent downloads appear as opaque rows under Files & attachments",
+    downloadRowMetrics.section === "Files & attachments" &&
+      typeof downloadRowMetrics.detail === "string" &&
+      downloadRowMetrics.detail.startsWith("Recent download"),
+    downloadRowMetrics,
+  );
+  await quick.fill(".quick-context-search input", "beta-quick");
+  await quick.locator(".quick-context-row", { hasText: "beta-quick-image.png" }).waitFor({ timeout: 5000 });
+  const filteredDownloadRows = await quick.evaluate(() => ({
+    alpha: [...document.querySelectorAll(".quick-context-row")].some((el) => el.textContent?.includes("alpha-quick-download.txt")),
+    beta: [...document.querySelectorAll(".quick-context-row")].some((el) => el.textContent?.includes("beta-quick-image.png")),
+  }));
+  verify(
+    "QC-01c3 context search filters recent downloads by name",
+    !filteredDownloadRows.alpha && filteredDownloadRows.beta,
+    filteredDownloadRows,
+  );
+  await quick.fill(".quick-context-search input", "");
+  await alphaDownload.waitFor({ timeout: 5000 });
+  await alphaDownload.click();
+  await quick.waitForSelector(".quick-attachment-cell", { timeout: 5000 });
+  const downloadChip = await quick.evaluate(() =>
+    [...document.querySelectorAll(".quick-attachment-cell")].some((el) => el.getAttribute("title") === "alpha-quick-download.txt"),
+  );
+  verify("QC-01c4 picking a download attaches its opaque id to the quick draft", downloadChip, { downloadChip });
+
+  await quick.locator('[aria-label="Add files, chats, or skills"]').click();
+  await quick.waitForSelector(".quick-context-tabs", { timeout: 5000 });
   await quick.locator(".quick-context-row", { hasText: "/plan" }).click();
   const planVisible = await quick.evaluate(() => ({
     chip: !!document.querySelector(".quick-chip"),
@@ -618,7 +664,8 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
         (m) =>
           m.role === "user" &&
           m.content === "quick hello" &&
-          m.attachments?.some((a) => a.name === "quick-note.txt"),
+          m.attachments?.some((a) => a.name === "quick-note.txt") &&
+          m.attachments?.some((a) => a.name === "alpha-quick-download.txt"),
       ),
     { id: quickThread?.id, selected: sentSnap.selectedThreadId },
   );

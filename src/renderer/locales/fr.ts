@@ -314,6 +314,7 @@ export const fr: Record<string, string> = {
   "Attachment preview": "Aperçu de la pièce jointe",
   "One file was left out: a message holds %d attachments": "Un fichier ignoré : %d pièces jointes maximum par message",
   "%d files were left out: a message holds %d attachments": "%d fichiers ont été écartés : un message accepte au maximum %d pièces jointes",
+  "Recent download": "Téléchargement récent",
   "Recent downloads": "Téléchargements récents",
   "The attach button offers recent downloads first": "Le bouton Joindre propose d’abord les téléchargements récents",
   "No downloads yet. Anything you download appears here.": "Aucun téléchargement. Vos fichiers téléchargés apparaîtront ici.",

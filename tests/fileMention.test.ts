@@ -3,8 +3,8 @@
 // F05 @-mention + downloads: the frozen word-scan and FileIndex scoring
 // port, the cached directory index (git → enumerate fallback, skip set,
 // depth/cap bounds, 60s freshness and the refresh when it expires), and
-// the downloads listing (15 newest, hidden/dir skipped, id→path
-// resolution by generation).
+// the downloads listing (15 newest, hidden/dir skipped, retained
+// id→path resolution with exact file-identity revalidation).
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -353,8 +353,12 @@ describe("DownloadsService (frozen RecentDownloads)", () => {
     const items = await svc.list();
     expect(svc.resolve(items[0]!.id)).toBe(join(dir, "a.txt"));
     expect(svc.resolve("99:zz")).toBeNull();
-    // A new listing replaces the generation: old ids no longer resolve.
+    // A refresh mints fresh row ids, but an unchanged file remains the
+    // same identity a Quick Chat selection may carry while its thread is
+    // created. Changing the file invalidates the old row honestly.
     await svc.list();
+    expect(svc.resolve(items[0]!.id)).toBe(join(dir, "a.txt"));
+    writeFileSync(join(dir, "a.txt"), "changed");
     expect(svc.resolve(items[0]!.id)).toBeNull();
   });
 

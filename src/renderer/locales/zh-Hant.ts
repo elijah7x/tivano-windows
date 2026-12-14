@@ -314,6 +314,7 @@ export const zhHant: Record<string, string> = {
   "Attachment preview": "附件預覽",
   "One file was left out: a message holds %d attachments": "已略過 1 個檔案：每則訊息最多可含 %d 個附件",
   "%d files were left out: a message holds %d attachments": "略過 %d 個檔案：單則訊息最多只能包含 %d 個附件",
+  "Recent download": "最近下載",
   "Recent downloads": "最近下載",
   "The attach button offers recent downloads first": "按下附件按鈕時優先顯示最近下載的檔案",
   "No downloads yet. Anything you download appears here.": "尚無下載項目。下載的檔案會顯示在這裡。",

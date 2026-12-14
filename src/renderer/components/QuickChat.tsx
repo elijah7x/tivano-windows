@@ -18,6 +18,7 @@ import type {
   AppInfo,
   ChatThread,
   CodexModelCatalog,
+  DownloadItem,
   LanguageId,
   Snapshot,
 } from "../../shared/types";
@@ -43,6 +44,7 @@ import {
   type DraftCommand,
   type SlashCommand,
 } from "../../shared/slashCommands";
+import { matchingQuickChatDownloads, quickChatFilesEmptyLabel } from "../../shared/quickChatDownloads";
 import { fontSizeOffsets } from "../../shared/typeScale";
 import { applyTheme } from "../theme";
 
@@ -63,6 +65,14 @@ type QuickAttachment = {
   size: number;
   image: boolean;
   previewUrl?: string;
+};
+
+type QuickDownloadAttachment = {
+  id: string;
+  downloadId: string;
+  name: string;
+  size: number;
+  image: boolean;
 };
 
 type MentionFilter = "all" | "files" | "chats";
@@ -86,6 +96,12 @@ function choiceKey(c: QuickChoice | null): string {
   if (c.kind === "auto") return "auto";
   if (c.kind === "none") return "none";
   return c.kind === "model" ? `m:${c.id}` : `p:${c.pair.id}`;
+}
+
+function fmtSize(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
 }
 
 function baseName(path: string): string {
@@ -281,6 +297,7 @@ function QuickChatInner() {
   const loadSeq = useRef(0);
   const mentionSeq = useRef(0);
   const contextSeq = useRef(0);
+  const contextDownloadSeq = useRef(0);
   const resizeSeq = useRef(0);
   const [choices, setChoices] = useState<QuickChoice[]>([AUTO_CHOICE]);
   const [choice, setChoice] = useState<QuickChoice>(AUTO_CHOICE);
@@ -291,6 +308,7 @@ function QuickChatInner() {
   const [plan, setPlan] = useState(false);
   const [command, setCommand] = useState<DraftCommand | null>(null);
   const [attachments, setAttachments] = useState<QuickAttachment[]>([]);
+  const [downloadAttachments, setDownloadAttachments] = useState<QuickDownloadAttachment[]>([]);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [previewAttachmentId, setPreviewAttachmentId] = useState<string | null>(null);
   const [contextOpen, setContextOpen] = useState(false);
@@ -303,6 +321,9 @@ function QuickChatInner() {
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const [contextFilesLoading, setContextFilesLoading] = useState(false);
   const [contextFilesLoaded, setContextFilesLoaded] = useState(false);
+  const [contextDownloads, setContextDownloads] = useState<DownloadItem[]>([]);
+  const [contextDownloadsLoading, setContextDownloadsLoading] = useState(false);
+  const [contextDownloadsLoaded, setContextDownloadsLoaded] = useState(false);
   const contextNeedle = contextQuery.trim();
   const [dismissedMentionText, setDismissedMentionText] = useState<string | null>(null);
   const [selIdx, setSelIdx] = useState(0);
@@ -452,7 +473,7 @@ function QuickChatInner() {
       );
       void api().invoke("quick:resize", { height }).catch(() => undefined);
     });
-  }, [text, plan, command, attachments.length, previewAttachmentId, contextOpen, modelOpen, mentionFiles.length, mentionFilter, attachmentNotice, contextFiles.length, contextTab, contextNeedle, contextScope]);
+  }, [text, plan, command, attachments.length, downloadAttachments.length, previewAttachmentId, contextOpen, modelOpen, mentionFiles.length, mentionFilter, attachmentNotice, contextFiles.length, contextDownloads.length, contextTab, contextNeedle, contextScope]);
 
   // ComposerTextView's fitted text height, capped at the frozen 26-170px
   // editor range. The textarea itself scrolls beyond the cap.
@@ -532,7 +553,7 @@ function QuickChatInner() {
     const incoming = Array.from(files);
     if (!incoming.length) return;
     setAttachments((prev) => {
-      const room = Math.max(0, ATTACHMENT_LIMIT - prev.length);
+      const room = Math.max(0, ATTACHMENT_LIMIT - downloadAttachments.length - prev.length);
       const kept = incoming.slice(0, room);
       noteAttachments(incoming.length - kept.length);
       const rows = kept.map((file) => {
@@ -557,7 +578,7 @@ function QuickChatInner() {
       return [...prev, ...rows];
     });
     areaRef.current?.focus?.();
-  }, [noteAttachments]);
+  }, [downloadAttachments.length, noteAttachments]);
 
   const openFilePicker = useCallback(() => {
     void api()
@@ -672,6 +693,44 @@ function QuickChatInner() {
       });
   }, [contextOpen, contextTab, contextNeedle, previewProjectId]);
 
+  useEffect(() => {
+    const enabled = snapshot?.settings.recentDownloadsPicker !== false;
+    if (!contextOpen) {
+      setContextDownloadsLoading(false);
+      return;
+    }
+    if (contextTab === "chats" || contextTab === "skills") {
+      setContextDownloadsLoading(false);
+      return;
+    }
+    if (!enabled) {
+      setContextDownloads([]);
+      setContextDownloadsLoading(false);
+      setContextDownloadsLoaded(true);
+      return;
+    }
+    if (contextDownloadsLoaded) {
+      setContextDownloadsLoading(false);
+      return;
+    }
+    const seq = ++contextDownloadSeq.current;
+    setContextDownloadsLoading(true);
+    void api()
+      .invoke("downloads:list", {})
+      .then((items) => {
+        if (seq !== contextDownloadSeq.current) return;
+        setContextDownloads(items as DownloadItem[]);
+        setContextDownloadsLoading(false);
+        setContextDownloadsLoaded(true);
+      })
+      .catch(() => {
+        if (seq !== contextDownloadSeq.current) return;
+        setContextDownloads([]);
+        setContextDownloadsLoading(false);
+        setContextDownloadsLoaded(true);
+      });
+  }, [contextOpen, contextTab, contextDownloadsLoaded, snapshot?.settings.recentDownloadsPicker]);
+
   const contextScopes = useMemo(() => {
     const scopes: { id: ContextScope; title: string }[] = [
       { id: "all", title: t("All chats") },
@@ -757,6 +816,11 @@ function QuickChatInner() {
     if (!contextOpen || contextTab === "chats" || contextTab === "skills") return [];
     return contextOverview ? contextFiles.slice(0, 2) : contextFiles;
   }, [contextOpen, contextTab, contextOverview, contextFiles]);
+
+  const contextShownDownloads = useMemo(() => {
+    if (!contextOpen || contextTab === "chats" || contextTab === "skills") return [];
+    return matchingQuickChatDownloads(contextDownloads, contextNeedle, contextOverview);
+  }, [contextOpen, contextTab, contextDownloads, contextNeedle, contextOverview]);
 
   const contextSkills = useMemo(() => {
     if (!contextOpen || contextTab === "files" || contextTab === "chats") return [] as SlashCommand[];
@@ -895,6 +959,34 @@ function QuickChatInner() {
     else insertContextToken(encodeThreadMentionToken(thread.id, thread.title || t("Untitled")));
   };
 
+  const pickContextDownload = (item: DownloadItem) => {
+    setDownloadAttachments((prev) => {
+      if (prev.some((row) => row.downloadId === item.id)) return prev;
+      const room = Math.max(0, ATTACHMENT_LIMIT - attachments.length - prev.length);
+      if (room === 0) {
+        noteAttachments(1);
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          id: `download:${item.id}`,
+          downloadId: item.id,
+          name: item.name,
+          size: item.size,
+          image: item.isImage,
+        },
+      ];
+    });
+    setContextOpen(false);
+    areaRef.current?.focus?.();
+  };
+
+  const removeDownloadAttachment = (id: string) => {
+    setDownloadAttachments((prev) => prev.filter((row) => row.id !== id));
+    areaRef.current?.focus?.();
+  };
+
   const chooseContextSkill = (row: SlashCommand) => {
     if (row.name === "plan") {
       setPlan((v) => !v);
@@ -919,7 +1011,7 @@ function QuickChatInner() {
 
   const send = (openApp: boolean) => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0 && !command) || busy) return;
+    if ((!trimmed && attachments.length === 0 && downloadAttachments.length === 0 && !command) || busy) return;
     setBusy(true);
     void (async () => {
       const files = [] as { name: string; data: Uint8Array }[];
@@ -932,6 +1024,7 @@ function QuickChatInner() {
         plan,
         ...(command ? { command } : {}),
         ...(files.length ? { attachments: files } : {}),
+        ...(downloadAttachments.length ? { downloadIds: downloadAttachments.map((row) => row.downloadId) } : {}),
         ...choicePayload(),
       });
     })()
@@ -941,6 +1034,7 @@ function QuickChatInner() {
         setPlan(false);
         setCommand(null);
         setAttachments([]);
+        setDownloadAttachments([]);
         setPreviewAttachmentId(null);
         setContextOpen(false);
         setChoice(AUTO_CHOICE);
@@ -962,6 +1056,7 @@ function QuickChatInner() {
         plan,
         ...(command ? { command } : {}),
         ...(files.length ? { attachments: files } : {}),
+        ...(downloadAttachments.length ? { downloadIds: downloadAttachments.map((row) => row.downloadId) } : {}),
         ...choicePayload(),
       });
     })()
@@ -971,6 +1066,7 @@ function QuickChatInner() {
         setPlan(false);
         setCommand(null);
         setAttachments([]);
+        setDownloadAttachments([]);
         setPreviewAttachmentId(null);
         setChoice(AUTO_CHOICE);
       })
@@ -1115,6 +1211,30 @@ function QuickChatInner() {
     );
   };
 
+  const renderContextDownload = (item: DownloadItem) => {
+    const selected = downloadAttachments.some((row) => row.downloadId === item.id);
+    const label = t("Recent download");
+    return (
+      <button
+        key={`download:${item.id}`}
+        type="button"
+        className={`quick-context-row${selected ? " selected" : ""}`}
+        title={item.name}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          pickContextDownload(item);
+        }}
+      >
+        <span className="quick-context-row-icon" aria-hidden="true">{item.isImage ? "🖼" : "📄"}</span>
+        <span className="quick-context-row-main">
+          <TruncatedText className="quick-context-row-title quick-context-row-file-text" text={item.name} mode="middle" />
+          <span className="quick-context-row-detail">{item.size > 0 ? `${label} · ${fmtSize(item.size)}` : label}</span>
+        </span>
+        {selected && <span className="quick-check">✓</span>}
+      </button>
+    );
+  };
+
   const renderContextSkill = (row: SlashCommand) => {
     const selected = row.name === "plan" ? plan : command?.name === row.name;
     return (
@@ -1148,10 +1268,11 @@ function QuickChatInner() {
   };
 
   const contextGroupedChats = contextTab === "chats" && activeContextScope === "all" && contextNeedle.length === 0;
-  const contextHasAny = contextShownThreads.length > 0 || contextShownFiles.length > 0 || contextSkills.length > 0;
-  const contextLoading = contextOpen && contextFilesLoading && contextTab === "files" && !contextHasAny;
+  const contextHasAny = contextShownThreads.length > 0 || contextShownFiles.length > 0 || contextShownDownloads.length > 0 || contextSkills.length > 0;
+  const contextLoading = contextOpen && contextTab === "files" && !contextHasAny &&
+    ((!!previewProjectId && !contextFilesLoaded) || (snapshot?.settings.recentDownloadsPicker !== false && !contextDownloadsLoaded));
 
-  const activeCount = attachments.length + (plan ? 1 : 0) + (command ? 1 : 0);
+  const activeCount = attachments.length + downloadAttachments.length + (plan ? 1 : 0) + (command ? 1 : 0);
   const previewAttachment = attachments.find(
     (a): a is QuickAttachment & { previewUrl: string } => a.id === previewAttachmentId && !!a.previewUrl,
   );
@@ -1184,8 +1305,23 @@ function QuickChatInner() {
             )}
           </div>
         )}
-        {attachments.length > 0 && (
+        {(attachments.length > 0 || downloadAttachments.length > 0) && (
           <div className="quick-attachments">
+            {downloadAttachments.map((a) => (
+              <span key={a.id} className="quick-attachment-cell" title={a.name}>
+                <span className={`quick-attachment-thumb${a.image ? " image" : ""}`} aria-label={a.name}>
+                  <span className="quick-file-icon" aria-hidden="true">{a.image ? "🖼" : "📄"}</span>
+                </span>
+                <button
+                  type="button"
+                  className="quick-attachment-remove"
+                  aria-label={t("Remove attachment")}
+                  onClick={() => removeDownloadAttachment(a.id)}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
             {attachments.map((a) => (
               <span key={a.id} className="quick-attachment-cell" title={a.name}>
                 <button
@@ -1388,6 +1524,12 @@ function QuickChatInner() {
                   setContextQuery("");
                   setContextFiles([]);
                   setContextFilesLoaded(false);
+                  const preserveDownloadRows = downloadAttachments.length > 0;
+                  if (!preserveDownloadRows) {
+                    setContextDownloads([]);
+                    setContextDownloadsLoaded(false);
+                    if (snapshot?.settings.recentDownloadsPicker !== false) setContextDownloadsLoading(true);
+                  }
                   if (previewProjectId) setContextFilesLoading(true);
                 }
               }}
@@ -1490,7 +1632,7 @@ function QuickChatInner() {
                       {contextNeedle
                         ? t("No matching items")
                         : contextTab === "files"
-                          ? t("No workspace files or recent downloads")
+                          ? t(quickChatFilesEmptyLabel(snapshot?.settings.recentDownloadsPicker !== false))
                           : contextTab === "chats"
                             ? t("No other chats yet")
                             : contextTab === "skills"
@@ -1523,10 +1665,11 @@ function QuickChatInner() {
                       contextShownThreads,
                     )
                   ) : null}
-                  {contextShownFiles.length > 0 && (
+                  {(contextShownFiles.length > 0 || contextShownDownloads.length > 0) && (
                     <div className="quick-context-section">
                       <div className="quick-context-section-label">{t("Files & attachments")}</div>
                       {contextShownFiles.map(renderContextFile)}
+                      {contextShownDownloads.map(renderContextDownload)}
                     </div>
                   )}
                   {contextSkills.length > 0 && (
@@ -1562,7 +1705,7 @@ function QuickChatInner() {
             className="quick-send"
             title={t("Send")}
             aria-label={t("Send")}
-            disabled={(!text.trim() && attachments.length === 0 && !command) || busy}
+            disabled={(!text.trim() && attachments.length === 0 && downloadAttachments.length === 0 && !command) || busy}
             onClick={() => send(false)}
           >
             ↑

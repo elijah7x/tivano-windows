@@ -357,6 +357,7 @@ const zhHans: Record<string, string> = {
   "%d files were left out: a message holds %d attachments":
     "有 %d 个文件未添加：每条消息最多 %d 个附件",
   // F05 downloads popover + @-mention (frozen Localizable.xcstrings)
+  "Recent download": "最近下载",
   "Recent downloads": "最近下载",
   "The attach button offers recent downloads first":
     "点击附件按钮时优先显示最近下载的文件",

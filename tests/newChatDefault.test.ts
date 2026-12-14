@@ -340,8 +340,23 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
         pairId: "p-1",
         plan: true,
         attachments: [{ name: "note.txt", data: new Uint8Array([1, 2, 3]) }],
+        downloadIds: ["1:0:abc"],
       }),
     ).not.toThrow();
+    expect(() =>
+      requestValidators["quick:send"]({
+        text: "hi",
+        openApp: false,
+        downloadIds: Array.from({ length: 9 }, (_, i) => `dl-${i}`),
+      }),
+    ).toThrow();
+    expect(() =>
+      requestValidators["quick:send"]({
+        text: "hi",
+        openApp: false,
+        downloadIds: ["x".repeat(61)],
+      }),
+    ).toThrow();
     expect(() =>
       requestValidators["quick:send"]({ text: "", openApp: false }),
     ).not.toThrow();
@@ -358,8 +373,11 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
       requestValidators["quick:picker"]({ open: true }),
     ).not.toThrow();
     expect(() =>
-      requestValidators["quick:expand"]({ text: "hi", model: "gpt-plain", pairId: null }),
+      requestValidators["quick:expand"]({ text: "hi", model: "gpt-plain", pairId: null, downloadIds: ["1:0:abc"] }),
     ).not.toThrow();
+    expect(() =>
+      requestValidators["quick:expand"]({ text: "hi", downloadIds: [""] }),
+    ).toThrow();
     expect(() =>
       requestValidators["settings:set"]({ newThreadDefaultPairId: null }),
     ).not.toThrow();
@@ -596,6 +614,89 @@ describe("P2-42 quick:send and Codex availability", () => {
       const user = thread?.messages.find((m) => m.role === "user");
       expect(user?.attachments).toEqual([
         { id: "00000000-0000-4000-8000-000000000001", name: "quick-note.txt", size: 2 },
+      ]);
+    } finally {
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
+  it("resolves quick download ids in main only after the thread exists", async () => {
+    const { engine, store } = make();
+    const pathCalls: { threadId: string; paths: string[] }[] = [];
+    const resolveCalls: string[] = [];
+    let expandedAttachments: { id: string; name: string; size: number }[] | undefined;
+    const unreg = registerIpc({
+      engine,
+      allowedUrl: "file:///app/index.html",
+      broadcast: () => {},
+      quick: {
+        show: () => {},
+        hide: () => {},
+        expand: (_text, attachments) => {
+          expandedAttachments = attachments;
+        },
+        isVisible: () => true,
+      },
+      attachments: {
+        pick: async () => ({ attached: [], dropped: 0, canceled: true }),
+        addBlobs: async () => ({ attached: [], dropped: 0 }),
+        addPaths: async (threadId, paths) => {
+          pathCalls.push({ threadId, paths: [...paths] });
+          return engine.addAttachments(
+            threadId,
+            paths.map((path, i) => ({
+              id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+              name: "quick-download.txt",
+              size: 7,
+              path,
+            })),
+          );
+        },
+        read: () => undefined,
+        remove: () => {},
+      },
+      downloads: {
+        list: async () => [],
+        resolve: (id) => {
+          resolveCalls.push(id);
+          return id === "dl-good" ? "C:\synthetic\downloads\quick-download.txt" : null;
+        },
+        reveal: async () => {},
+      },
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: "file:///app/index.html" },
+    };
+    try {
+      await ipcHandlers.get("quick:send")!(event, {
+        text: "with download",
+        openApp: false,
+        downloadIds: ["dl-good", "dl-missing"],
+      });
+      const sentThread = engine.snapshot().threads[0];
+      expect(sentThread).toBeDefined();
+      expect(resolveCalls).toEqual(["dl-good", "dl-missing"]);
+      expect(pathCalls).toEqual([
+        { threadId: sentThread!.id, paths: ["C:\synthetic\downloads\quick-download.txt"] },
+      ]);
+      expect(sentThread?.messages.find((m) => m.role === "user")?.attachments).toEqual([
+        { id: "00000000-0000-4000-8000-000000000001", name: "quick-download.txt", size: 7 },
+      ]);
+
+      await ipcHandlers.get("quick:expand")!(event, {
+        text: "expand with download",
+        downloadIds: ["dl-good"],
+      });
+      const expandThread = engine.snapshot().threads.find((t) => t.id !== sentThread!.id);
+      expect(pathCalls[1]).toEqual({
+        threadId: expandThread!.id,
+        paths: ["C:\synthetic\downloads\quick-download.txt"],
+      });
+      expect(expandedAttachments).toEqual([
+        { id: "00000000-0000-4000-8000-000000000001", name: "quick-download.txt", size: 7 },
       ]);
     } finally {
       unreg();
