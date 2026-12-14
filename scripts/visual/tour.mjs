@@ -21,6 +21,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -401,8 +402,10 @@ const SCENES = [
       // Quick Chat lists the same synthetic downloads the frozen context
       // chest offers; writing them before the panel opens keeps the tour
       // fully isolated from the machine's real Downloads folder.
-      writeFileSync(join(t.base, "downloads", "tivano-synthetic-download.txt"), "synthetic visual download");
       writeFileSync(join(t.base, "downloads", "tivano-synthetic-image.png"), Buffer.from([137, 80, 78, 71]));
+      writeFileSync(join(t.base, "downloads", "tivano-synthetic-download.txt"), "synthetic visual download");
+      utimesSync(join(t.base, "downloads", "tivano-synthetic-image.png"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+      utimesSync(join(t.base, "downloads", "tivano-synthetic-download.txt"), new Date("2026-01-01T00:01:00Z"), new Date("2026-01-01T00:01:00Z"));
       const winP = t.app.waitForEvent("window", { timeout: 8000 });
       await t.page.evaluate(() => window.tivano.invoke("quick:show", {}));
       const quick = await winP;

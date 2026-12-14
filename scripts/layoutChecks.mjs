@@ -494,7 +494,7 @@ export async function runShelfChecks({ launch: launchApp, instances, snap, check
 
 // ---- session 31: P0-21 quick chat — floating panel, context, send, expand, hide -------
 export async function runQuickChecks({ launch: launchApp, instances, snap, outDir, check, boundedClose }) {
-  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { mkdirSync, utimesSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
@@ -502,8 +502,10 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   };
   const downloadsDir = join(outDir, "quick-downloads");
   mkdirSync(downloadsDir, { recursive: true });
-  writeFileSync(join(downloadsDir, "alpha-quick-download.txt"), "synthetic quick download");
   writeFileSync(join(downloadsDir, "beta-quick-image.png"), Buffer.from([137, 80, 78, 71]));
+  writeFileSync(join(downloadsDir, "alpha-quick-download.txt"), "synthetic quick download");
+  utimesSync(join(downloadsDir, "beta-quick-image.png"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+  utimesSync(join(downloadsDir, "alpha-quick-download.txt"), new Date("2026-01-01T00:01:00Z"), new Date("2026-01-01T00:01:00Z"));
   const s = await launchApp({
     TIVANO_TEST_QUICK_NO_BLUR: "1",
     TIVANO_DOWNLOADS_DIR: downloadsDir,
