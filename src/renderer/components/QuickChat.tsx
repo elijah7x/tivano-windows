@@ -11,7 +11,7 @@
 // window takes real focus only while shown; model rows list only the
 // provider-reported catalog rather than fabricating unavailable models.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
 import type {
@@ -29,7 +29,13 @@ import {
   resolveNewChatPreset,
 } from "../../shared/newChatDefault";
 import { encodeThreadMentionToken, mentionQueryAt, threadMentionTokens } from "../../shared/fileMention";
-import { isReferenceableQuickChatThread, matchingQuickChatThreads, topUpQuickChatOverviewThreads } from "../../shared/quickChatMatching";
+import {
+  balanceQuickChatOverviewThreads,
+  isPreferredProjectQuickChatThread,
+  isReferenceableQuickChatThread,
+  matchingQuickChatThreads,
+  topUpQuickChatOverviewThreads,
+} from "../../shared/quickChatMatching";
 import {
   builtinSlashCommands,
   quickSlashQueryAt,
@@ -102,6 +108,168 @@ function readFileDataUrl(file: File): Promise<string | undefined> {
     reader.onerror = () => resolve(undefined);
     reader.readAsDataURL(file);
   });
+}
+
+type TextTruncationMode = "middle" | "tail";
+
+let measureCanvas: HTMLCanvasElement | null = null;
+
+function textMeasureContext(): CanvasRenderingContext2D | null {
+  if (typeof document === "undefined") return null;
+  if (!measureCanvas) measureCanvas = document.createElement("canvas") as HTMLCanvasElement;
+  if (typeof measureCanvas.getContext !== "function") return null;
+  return measureCanvas.getContext("2d");
+}
+
+function fontForText(element: HTMLElement): string {
+  const view = element.ownerDocument.defaultView;
+  if (!view || typeof view.getComputedStyle !== "function") return "";
+  const style = view.getComputedStyle(element);
+  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+}
+
+function measureTextWidth(text: string, font: string): number {
+  if (!text || !font) return 0;
+  const context = textMeasureContext();
+  if (!context) return 0;
+  context.font = font;
+  return context.measureText(text).width;
+}
+
+function truncateTextToWidth(text: string, width: number, font: string, mode: TextTruncationMode): string {
+  if (!text) return "";
+  if (width <= 0) return "";
+  const measure = (value: string) => measureTextWidth(value, font);
+  if (measure(text) <= width) return text;
+  const ellipsis = "…";
+  if (measure(ellipsis) > width) return "";
+  const chars = Array.from(text);
+  let low = 1;
+  let high = Math.max(0, chars.length - 1);
+  let best = "";
+  while (low <= high) {
+    const count = Math.floor((low + high + 1) / 2);
+    const headCount = mode === "middle" ? Math.ceil(count / 2) : count;
+    const tailCount = mode === "middle" ? Math.floor(count / 2) : 0;
+    const candidate =
+      chars.slice(0, headCount).join("") +
+      ellipsis +
+      (tailCount > 0 ? chars.slice(chars.length - tailCount).join("") : "");
+    if (measure(candidate) <= width) {
+      best = candidate;
+      low = count + 1;
+    } else {
+      high = count - 1;
+    }
+  }
+  return best || ellipsis;
+}
+
+function TruncatedText(props: { text: string; mode: TextTruncationMode; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [rendered, setRendered] = useState(props.text);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => {
+      const width = element.clientWidth;
+      const font = width > 0 ? fontForText(element) : "";
+      const next = width > 0 && font && measureTextWidth(props.text, font) > 0
+        ? truncateTextToWidth(props.text, width, font, props.mode)
+        : props.text;
+      setRendered((current) => (current === next ? current : next));
+    };
+    update();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    if (observer) observer.observe(element);
+    return () => observer?.disconnect();
+  }, [props.text, props.mode]);
+  return <span ref={ref} className={props.className}>{rendered}</span>;
+}
+
+function QuickSuggestionRowText(props: { title: string; detail: string; detailMode: TextTruncationMode }) {
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const detailRef = useRef<HTMLSpanElement>(null);
+  const [parts, setParts] = useState({
+    titleText: props.title,
+    detailText: props.detail,
+    titleWidth: null as number | null,
+    detailWidth: null as number | null,
+  });
+
+  useLayoutEffect(() => {
+    const update = () => {
+      const wrap = wrapRef.current;
+      const titleEl = titleRef.current;
+      const detailEl = detailRef.current;
+      if (!wrap || !titleEl) return;
+      const width = wrap.clientWidth;
+      const titleFont = fontForText(titleEl);
+      const detailFont = detailEl ? fontForText(detailEl) : titleFont;
+      if (!width || !titleFont || measureTextWidth(props.title, titleFont) <= 0) {
+        setParts((current) => (
+          current.titleText === props.title && current.detailText === props.detail && current.titleWidth === null && current.detailWidth === null
+            ? current
+            : { titleText: props.title, detailText: props.detail, titleWidth: null, detailWidth: null }
+        ));
+        return;
+      }
+      const spacing = 12;
+      const titleIdeal = measureTextWidth(props.title, titleFont);
+      const detailIdeal = props.detail ? measureTextWidth(props.detail, detailFont) : 0;
+      let titleWidth = titleIdeal;
+      let detailWidth = detailIdeal;
+      if (!props.detail) {
+        titleWidth = Math.min(titleIdeal, width);
+      } else if (titleIdeal + detailIdeal + spacing > width) {
+        const available = Math.max(0, width - spacing);
+        const minDetail = Math.min(detailIdeal, Math.floor(available * 0.36));
+        titleWidth = Math.min(titleIdeal, Math.max(0, available - minDetail));
+        detailWidth = Math.max(0, available - titleWidth);
+      }
+      const next = {
+        titleText: truncateTextToWidth(props.title, titleWidth, titleFont, "middle"),
+        detailText: props.detail ? truncateTextToWidth(props.detail, detailWidth, detailFont, props.detailMode) : "",
+        titleWidth,
+        detailWidth,
+      };
+      setParts((current) => (
+        current.titleText === next.titleText &&
+        current.detailText === next.detailText &&
+        current.titleWidth === next.titleWidth &&
+        current.detailWidth === next.detailWidth
+          ? current
+          : next
+      ));
+    };
+    update();
+    const observer = typeof ResizeObserver === "function" && wrapRef.current ? new ResizeObserver(update) : null;
+    if (observer && wrapRef.current) observer.observe(wrapRef.current);
+    return () => observer?.disconnect();
+  }, [props.title, props.detail, props.detailMode]);
+
+  return (
+    <span ref={wrapRef} className="quick-suggest-text-layout">
+      <span
+        ref={titleRef}
+        className="quick-suggest-title"
+        style={parts.titleWidth === null ? undefined : { width: parts.titleWidth }}
+      >
+        {parts.titleText}
+      </span>
+      <span className={`quick-suggest-detail-space${props.detail ? "" : " empty"}`} aria-hidden="true" />
+      {props.detail && (
+        <span
+          ref={detailRef}
+          className="quick-suggest-detail"
+          style={parts.detailWidth === null ? undefined : { width: parts.detailWidth }}
+        >
+          {parts.detailText}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function QuickChatInner() {
@@ -476,11 +644,13 @@ function QuickChatInner() {
   }, [mentionActive, mention, mentionFiles, mentionFilter, snapshot, previewProjectId, t]);
 
   useEffect(() => {
-    if (!contextOpen || contextTab === "chats" || contextTab === "skills" || !previewProjectId) {
+    if (!contextOpen || !previewProjectId) {
       setContextFiles([]);
       setContextFilesLoading(false);
+      setContextFilesLoaded(false);
       return;
     }
+    if (contextTab === "chats" || contextTab === "skills") return;
     const seq = ++contextSeq.current;
     void api()
       .invoke("mention:search", {
@@ -538,7 +708,7 @@ function QuickChatInner() {
     let threads = snapshot.threads;
     if (contextTab === "chats") {
       if (activeContextScope === "currentProject") {
-        threads = threads.filter((th) => th.projectId === previewProjectId);
+        threads = threads.filter((th) => isPreferredProjectQuickChatThread(th, previewProjectId));
       } else if (activeContextScope === "standalone") {
         threads = threads.filter((th) => !th.projectId);
       } else if (activeContextScope.startsWith("project:")) {
@@ -580,26 +750,7 @@ function QuickChatInner() {
   const contextOverview = contextTab === "all" && contextNeedle.length === 0;
   const contextShownThreads = useMemo(() => {
     if (!contextOverview) return contextThreadMatches;
-    const picked: typeof contextThreadMatches = [];
-    const seen = new Set<string>();
-    const pushFirst = (pred: (hit: (typeof contextThreadMatches)[number]) => boolean) => {
-      const hit = contextThreadMatches.find((entry) => !seen.has(entry.thread.id) && pred(entry));
-      if (hit) {
-        seen.add(hit.thread.id);
-        picked.push(hit);
-      }
-    };
-    pushFirst((hit) => hit.thread.projectId === previewProjectId);
-    pushFirst((hit) => !!hit.thread.projectId && hit.thread.projectId !== previewProjectId);
-    pushFirst((hit) => !hit.thread.projectId);
-    for (const hit of contextThreadMatches) {
-      if (picked.length >= 3) break;
-      if (!seen.has(hit.thread.id)) {
-        seen.add(hit.thread.id);
-        picked.push(hit);
-      }
-    }
-    return picked.sort((a, b) => b.thread.updatedAt - a.thread.updatedAt);
+    return balanceQuickChatOverviewThreads(contextThreadMatches, previewProjectId);
   }, [contextOverview, contextThreadMatches, previewProjectId]);
 
   const contextShownFiles = useMemo(() => {
@@ -955,8 +1106,8 @@ function QuickChatInner() {
       >
         <span className="quick-context-row-icon" aria-hidden="true">{path.endsWith("/") ? "📁" : "📄"}</span>
         <span className="quick-context-row-main">
-          <span className="quick-context-row-title">{baseName(path)}</span>
-          {parentName(path) && <span className="quick-context-row-detail">{parentName(path)}</span>}
+          <TruncatedText className="quick-context-row-title quick-context-row-file-text" text={baseName(path)} mode="middle" />
+          {parentName(path) && <TruncatedText className="quick-context-row-detail quick-context-row-file-text" text={parentName(path)} mode="middle" />}
         </span>
         {!selected && <span className="quick-context-file-hint" aria-hidden="true">@</span>}
         {selected && <span className="quick-check">✓</span>}
@@ -1119,23 +1270,21 @@ function QuickChatInner() {
               {mentionUiOpen ? (
                 <>
                   <div className="quick-suggest-tabs" role="tablist">
-                    <span className="quick-suggest-filter-group">
-                      {(["all", "files", "chats"] as MentionFilter[]).map((f) => (
-                        <button
-                          key={f}
-                          type="button"
-                          role="tab"
-                          aria-selected={mentionFilter === f}
-                          className={mentionFilter === f ? "on" : ""}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            setMentionFilter(f);
-                          }}
-                        >
-                          {f === "all" ? t("All") : f === "files" ? t("Files") : t("Chats")}
-                        </button>
-                      ))}
-                    </span>
+                    {(["all", "files", "chats"] as MentionFilter[]).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        role="tab"
+                        aria-selected={mentionFilter === f}
+                        className={mentionFilter === f ? "on" : ""}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setMentionFilter(f);
+                        }}
+                      >
+                        {f === "all" ? t("All") : f === "files" ? t("Files") : t("Chats")}
+                      </button>
+                    ))}
                     <span className="quick-suggest-tabhint" aria-hidden="true">Tab</span>
                   </div>
                   {mentionRows.length === 0 ? (
@@ -1154,8 +1303,11 @@ function QuickChatInner() {
                         }}
                       >
                         <span className="quick-suggest-icon" aria-hidden="true">{row.kind === "file" ? "📄" : "💬"}</span>
-                        <span className="quick-suggest-title">{row.title}</span>
-                        <span className="quick-suggest-detail">{row.detail}</span>
+                        <QuickSuggestionRowText
+                          title={row.title}
+                          detail={row.detail}
+                          detailMode={row.kind === "file" ? "middle" : "tail"}
+                        />
                       </button>
                     ))
                   )}
@@ -1176,8 +1328,7 @@ function QuickChatInner() {
                       }}
                     >
                       <span className="quick-suggest-icon" aria-hidden="true">{row.isBuiltIn ? "⌘" : "✦"}</span>
-                      <span className="quick-suggest-title">/{row.name}</span>
-                      <span className="quick-suggest-detail command">{t(row.detail)}</span>
+                      <QuickSuggestionRowText title={`/${row.name}`} detail={t(row.detail)} detailMode="tail" />
                     </button>
                   ))}
                 </>
@@ -1232,9 +1383,12 @@ function QuickChatInner() {
                 const opening = !contextOpen;
                 setContextOpen(opening);
                 if (opening) {
+                  setContextTab("all");
+                  setContextScope("all");
+                  setContextQuery("");
                   setContextFiles([]);
                   setContextFilesLoaded(false);
-                  if (contextTab !== "chats" && contextTab !== "skills" && previewProjectId) setContextFilesLoading(true);
+                  if (previewProjectId) setContextFilesLoading(true);
                 }
               }}
             >
@@ -1348,7 +1502,7 @@ function QuickChatInner() {
                     <>
                       {renderContextThreadSection(
                         t("Current project"),
-                        contextShownThreads.filter((hit) => hit.thread.projectId === previewProjectId),
+                        contextShownThreads.filter((hit) => isPreferredProjectQuickChatThread(hit.thread, previewProjectId)),
                       )}
                       {renderContextThreadSection(
                         t("Other projects"),
@@ -1361,7 +1515,11 @@ function QuickChatInner() {
                     </>
                   ) : contextShownThreads.length > 0 ? (
                     renderContextThreadSection(
-                      contextOverview ? t("Recent chats") : t("Chats"),
+                      contextOverview
+                        ? t("Recent chats")
+                        : contextTab === "chats" && contextNeedle.length === 0 && activeContextScope !== "all"
+                          ? contextScopes.find((scope) => scope.id === activeContextScope)?.title ?? t("Chats")
+                          : t("Chats"),
                       contextShownThreads,
                     )
                   ) : null}
@@ -1397,7 +1555,7 @@ function QuickChatInner() {
               if (e.detail === 0) expand();
             }}
           >
-            ⤢
+            ⤡
           </button>
           <button
             type="button"

@@ -342,3 +342,40 @@ export function topUpQuickChatOverviewThreads(opts: {
   }
   return matched;
 }
+
+export function isPreferredProjectQuickChatThread(thread: ChatThread, preferredProjectId?: string | null): boolean {
+  return !!preferredProjectId && thread.projectId === preferredProjectId;
+}
+
+/** Frozen ComposerContextPopover.balancedOverviewThreads. A null Quick Chat
+ * affiliation is standalone, not a project id, so only a non-null preferred id
+ * can seed the current-project family. */
+export function balanceQuickChatOverviewThreads(
+  entries: readonly QuickChatThreadMatch[],
+  preferredProjectId?: string | null,
+): QuickChatThreadMatch[] {
+  if (entries.length === 0) return [];
+  const picked: QuickChatThreadMatch[] = [];
+  const seen = new Set<string>();
+  const pushFirst = (pred: (hit: QuickChatThreadMatch) => boolean) => {
+    const hit = entries.find((entry) => !seen.has(entry.thread.id) && pred(entry));
+    if (!hit) return;
+    seen.add(hit.thread.id);
+    picked.push(hit);
+  };
+
+  if (preferredProjectId) pushFirst((hit) => isPreferredProjectQuickChatThread(hit.thread, preferredProjectId));
+  pushFirst((hit) => !!hit.thread.projectId && hit.thread.projectId !== preferredProjectId);
+  pushFirst((hit) => !hit.thread.projectId);
+  for (const hit of entries) {
+    if (picked.length >= 3) break;
+    if (!seen.has(hit.thread.id)) {
+      seen.add(hit.thread.id);
+      picked.push(hit);
+    }
+  }
+  return picked.sort((a, b) => {
+    if (a.thread.updatedAt !== b.thread.updatedAt) return b.thread.updatedAt - a.thread.updatedAt;
+    return a.thread.id < b.thread.id ? -1 : a.thread.id > b.thread.id ? 1 : 0;
+  });
+}
