@@ -515,6 +515,15 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   const page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
+  const waitThreadCount = async (count, timeout = 10000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      const state = await snap(page);
+      if (state.threads.length > count) return state;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`timed out waiting for more than ${count} quick-chat threads`);
+  };
   const threadsBefore = new Set(
     (await snap(page)).threads.map((t) => t.id),
   );
@@ -650,11 +659,7 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   );
   await quick.fill(".quick-input", "quick hello");
   await quick.press(".quick-input", "Enter");
-  await page.waitForFunction(
-    (n) => window.tivano.invoke("state:get", {}).then((s) => s.threads.length > n),
-    threadsBefore.size,
-    { timeout: 10000 },
-  );
+  await waitThreadCount(threadsBefore.size, 10000);
   const sentSnap = await snap(page);
   const quickThread = sentSnap.threads.find((t) => !threadsBefore.has(t.id));
   verify(
@@ -693,11 +698,7 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   // the text into its composer on the first click.
   const expandBefore = await snap(page);
   await quick2.locator('[aria-label="Open in Tivano"]').click();
-  await page.waitForFunction(
-    (n) => window.tivano.invoke("state:get", {}).then((s) => s.threads.length > n),
-    expandBefore.threads.length,
-    { timeout: 8000 },
-  );
+  await waitThreadCount(expandBefore.threads.length, 8000);
   await page.waitForFunction(
     () => document.querySelector(".composer textarea")?.value === "draft survives",
     null,
