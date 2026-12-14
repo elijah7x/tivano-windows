@@ -736,6 +736,28 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   const kept = await quick2.inputValue(".quick-input");
   verify("QC-03 Esc hides and the draft is kept", kept === "draft survives", { kept });
 
+  const threadsBeforeOverLimit = (await snap(page)).threads.length;
+  await quick2.fill(".quick-input", "x".repeat(16001));
+  await quick2.press(".quick-input", "Enter");
+  await quick2.waitForFunction(
+    () => document.querySelector(".quick-attachment-notice")?.textContent?.includes("Messages are limited to 16000 characters"),
+    null,
+    { timeout: 5000 },
+  );
+  const overLimitState = await quick2.evaluate(() => ({
+    notice: document.querySelector(".quick-attachment-notice")?.textContent ?? "",
+    length: document.querySelector(".quick-input")?.value.length,
+  }));
+  const threadsAfterOverLimit = (await snap(page)).threads.length;
+  verify(
+    "QC-03b an over-limit quick draft shows a notice and is not sent",
+    overLimitState.notice.includes("Messages are limited to 16000 characters") &&
+      overLimitState.length === 16001 &&
+      threadsAfterOverLimit === threadsBeforeOverLimit,
+    { overLimitState, threadsBeforeOverLimit, threadsAfterOverLimit },
+  );
+  await quick2.fill(".quick-input", "draft survives");
+
   // QC-04: expand starts the full chat the draft belongs to and carries
   // the text into its composer on the first click.
   const expandBefore = await snap(page);

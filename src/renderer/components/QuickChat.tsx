@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
+import { TURN_TEXT_LIMIT } from "../../shared/types";
 import type {
   AppInfo,
   ChatThread,
@@ -1052,6 +1053,15 @@ function QuickChatInner() {
   const send = (openApp: boolean) => {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0 && downloadAttachments.length === 0 && !command) || busy) return;
+    if (trimmed.length > TURN_TEXT_LIMIT) {
+      setAttachmentNotice(
+        t(
+          "Messages are limited to %d characters. Shorten the draft and try again.",
+          String(TURN_TEXT_LIMIT),
+        ),
+      );
+      return;
+    }
     setBusy(true);
     void (async () => {
       const files = [] as { name: string; data: Uint8Array }[];
@@ -1083,6 +1093,7 @@ function QuickChatInner() {
       })
       .catch(() => {
         /* keep the draft and chips on failure */
+        setAttachmentNotice(t("Quick chat could not send. Your draft is still here."));
       })
       .finally(() => setBusy(false));
   };
@@ -1115,7 +1126,9 @@ function QuickChatInner() {
         }
         clearAfterQuickHandoff(failedIds, false);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        setAttachmentNotice(t("Quick chat could not open in Tivano. Your draft is still here."));
+      });
   };
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
