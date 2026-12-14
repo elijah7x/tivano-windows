@@ -2458,6 +2458,7 @@ const zhHans: Record<string, string> = {
   "Skills": "技能",
   "Search files, chats, or skills…": "搜索文件、对话或技能…",
   "No matching items": "没有匹配的内容",
+  "No workspace files": "暂无工作区文件",
   "No workspace files or recent downloads": "暂无工作区文件或最近下载",
   "No other chats yet": "暂无其他对话",
   "No skills available": "暂无可用技能",

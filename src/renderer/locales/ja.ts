@@ -2264,6 +2264,7 @@ export const ja: Record<string, string> = {
   "Skills": "スキル",
   "Search files, chats, or skills…": "ファイル、チャット、スキルを検索…",
   "No matching items": "一致する項目はありません",
+  "No workspace files": "ワークスペースファイルがありません",
   "No workspace files or recent downloads": "ワークスペースファイルも最近のダウンロードもありません",
   "No other chats yet": "他のチャットはまだありません",
   "No skills available": "利用できるスキルはありません",
