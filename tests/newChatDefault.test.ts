@@ -626,6 +626,7 @@ describe("P2-42 quick:send and Codex availability", () => {
     const { engine, store } = make();
     const pathCalls: { threadId: string; paths: string[] }[] = [];
     const resolveCalls: string[] = [];
+    const downloadPath = join(tmpdir(), "synthetic-quick-download.txt");
     let expandedAttachments: { id: string; name: string; size: number }[] | undefined;
     const unreg = registerIpc({
       engine,
@@ -661,7 +662,7 @@ describe("P2-42 quick:send and Codex availability", () => {
         list: async () => [],
         resolve: (id) => {
           resolveCalls.push(id);
-          return id === "dl-good" ? "C:\synthetic\downloads\quick-download.txt" : null;
+          return id === "dl-good" ? downloadPath : null;
         },
         reveal: async () => {},
       },
@@ -680,7 +681,7 @@ describe("P2-42 quick:send and Codex availability", () => {
       expect(sentThread).toBeDefined();
       expect(resolveCalls).toEqual(["dl-good", "dl-missing"]);
       expect(pathCalls).toEqual([
-        { threadId: sentThread!.id, paths: ["C:\synthetic\downloads\quick-download.txt"] },
+        { threadId: sentThread!.id, paths: [downloadPath] },
       ]);
       expect(sentThread?.messages.find((m) => m.role === "user")?.attachments).toEqual([
         { id: "00000000-0000-4000-8000-000000000001", name: "quick-download.txt", size: 7 },
@@ -693,7 +694,7 @@ describe("P2-42 quick:send and Codex availability", () => {
       const expandThread = engine.snapshot().threads.find((t) => t.id !== sentThread!.id);
       expect(pathCalls[1]).toEqual({
         threadId: expandThread!.id,
-        paths: ["C:\synthetic\downloads\quick-download.txt"],
+        paths: [downloadPath],
       });
       expect(expandedAttachments).toEqual([
         { id: "00000000-0000-4000-8000-000000000001", name: "quick-download.txt", size: 7 },

@@ -819,8 +819,9 @@ function QuickChatInner() {
 
   const contextShownDownloads = useMemo(() => {
     if (!contextOpen || contextTab === "chats" || contextTab === "skills") return [];
+    if (snapshot?.settings.recentDownloadsPicker === false) return [];
     return matchingQuickChatDownloads(contextDownloads, contextNeedle, contextOverview);
-  }, [contextOpen, contextTab, contextDownloads, contextNeedle, contextOverview]);
+  }, [contextOpen, contextTab, contextDownloads, contextNeedle, contextOverview, snapshot?.settings.recentDownloadsPicker]);
 
   const contextSkills = useMemo(() => {
     if (!contextOpen || contextTab === "files" || contextTab === "chats") return [] as SlashCommand[];
@@ -1212,7 +1213,7 @@ function QuickChatInner() {
   };
 
   const renderContextDownload = (item: DownloadItem) => {
-    const selected = downloadAttachments.some((row) => row.downloadId === item.id);
+    const selected = downloadAttachments.some((row) => row.name === item.name);
     const label = t("Recent download");
     return (
       <button
