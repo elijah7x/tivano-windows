@@ -873,6 +873,8 @@ export const fr: Record<string, string> = {
   "Add a key to the modifiers.": "Ajoutez une touche aux modificateurs.",
   "Add a modifier so typing still works.": "Ajoutez un modificateur pour ne pas bloquer la saisie.",
   "This key cannot be a shortcut.": "Cette touche ne peut pas servir de raccourci.",
+  "Windows cannot register this key as a global shortcut. Choose another.": "Windows ne peut pas enregistrer cette touche comme raccourci global. Choisissez-en une autre.",
+  "Add Ctrl or Alt so the shortcut works in every app.": "Ajoutez Ctrl ou Alt pour que le raccourci fonctionne dans toutes les applications.",
   "The system or Tivano already uses this chord.": "Le système ou Tivano utilise déjà ce raccourci.",
   "%@ already uses this chord.": "%@ utilise déjà ce raccourci.",
   "Modifiers are captured as pressed — Cmd is the primary key on macOS, Ctrl on Windows. Reserved system chords and keys that would steal typing cannot be recorded.": "Les modificateurs sont enregistrés tels qu’appuyés — Cmd est la touche principale sur macOS, Ctrl sur Windows. Les raccourcis système réservés et les touches de saisie ne peuvent pas être enregistrés.",

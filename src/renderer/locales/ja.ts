@@ -873,6 +873,8 @@ export const ja: Record<string, string> = {
   "Add a key to the modifiers.": "修飾キーに加えてもう 1 つキーを押してください。",
   "Add a modifier so typing still works.": "文字入力に影響しないよう修飾キーを追加してください。",
   "This key cannot be a shortcut.": "このキーはショートカットに設定できません。",
+  "Windows cannot register this key as a global shortcut. Choose another.": "Windows はこのキーをグローバルショートカットとして登録できません。別のキーを選んでください。",
+  "Add Ctrl or Alt so the shortcut works in every app.": "すべてのアプリで機能するように、Ctrl または Alt を追加してください。",
   "The system or Tivano already uses this chord.": "システムまたは Tivano が既にこのショートカットを使用しています。",
   "%@ already uses this chord.": "%@ ではすでにこのショートカットが使用されています。",
   "Modifiers are captured as pressed — Cmd is the primary key on macOS, Ctrl on Windows. Reserved system chords and keys that would steal typing cannot be recorded.": "修飾キーは押された通りに記録されます — 主修飾キーは macOS では Cmd、Windows では Ctrl です。システム予約のショートカットや文字入力を奪うキーは記録できません。",

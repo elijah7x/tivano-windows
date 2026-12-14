@@ -1615,6 +1615,7 @@ try {
   // ---- session 13c: F27 configurable shortcuts — record/dispatch/refuse ---
   await runShortcutChecks({
     launch,
+    launchFresh,
     instances,
     snap,
     codexFixture,

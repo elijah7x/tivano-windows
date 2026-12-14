@@ -1,9 +1,13 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Configurable keyboard shortcuts (F27) — a port of the frozen
-// `Shortcuts.swift` KeyChord/AppShortcut/ShortcutStore model. A chord is a
-// PHYSICAL key (KeyboardEvent.code, position-based like the frozen macOS
-// keyCode) plus four modifier flags. `mod` is the platform primary
+// Configurable keyboard shortcuts (F27) — a port of Tivano for macOS
+// v3.2.2 (`7e5e17bdc440ac8c472460ab5e3b37bdb37d4660`):
+// `Tivano/Core/Models/Shortcuts.swift` (KeyChord/AppShortcut/ShortcutStore),
+// `Tivano/App/Views/Settings/ShortcutsSettingsPage.swift` (the Quick Chat
+// recorder's stricter global-chord validation), and
+// `Tivano/App/QuickChat/GlobalHotKey.swift` (registration failure state).
+// A chord is a PHYSICAL key (KeyboardEvent.code, position-based like the
+// frozen macOS keyCode) plus four modifier flags. `mod` is the platform primary
 // modifier — Cmd on macOS, Ctrl on Windows/Linux; `ctrl` is the literal
 // Control key (macOS only — on Windows Ctrl IS the primary modifier, so a
 // recorded chord never carries the separate flag). Only OVERRIDES are
@@ -44,6 +48,11 @@ export interface KeyChord {
   alt: boolean;
   shift: boolean;
 }
+
+/** Why the global Quick Chat chord is not active: the physical key has no
+ *  honest Electron accelerator (`unmappable`), or the OS refused a valid
+ *  accelerator because another registration owns it (`unavailable`). */
+export type QuickShortcutFailure = "unmappable" | "unavailable";
 
 export const SHORTCUT_COMMANDS: readonly ShortcutCommandId[] = [
   "newThread",
@@ -281,6 +290,80 @@ export function keyLabel(code: string): string | null {
   return SPECIAL_LABELS[code] ?? null;
 }
 
+/** DOM physical-key code → Electron accelerator key. Electron's documented
+ *  accelerator set covers letters, digits, F1-F24, ordinary punctuation,
+ *  navigation keys and the numpad operator keys, but has no distinct
+ *  NumpadEnter, NumpadComma or NumpadEqual key. Those three deliberately
+ *  stay absent here: mapping them to another physical key would make the
+ *  global chord fire for the wrong key. */
+const ACCELERATOR_KEYS: Record<string, string> = {
+  Equal: "=",
+  Minus: "-",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Backquote: "`",
+  Space: "Space",
+  Tab: "Tab",
+  Enter: "Enter",
+  Backspace: "Backspace",
+  Delete: "Delete",
+  Escape: "Escape",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  Insert: "Insert",
+  PrintScreen: "PrintScreen",
+  CapsLock: "Capslock",
+  NumLock: "Numlock",
+  ScrollLock: "Scrolllock",
+  AudioVolumeUp: "VolumeUp",
+  AudioVolumeDown: "VolumeDown",
+  AudioVolumeMute: "VolumeMute",
+  MediaTrackNext: "MediaNextTrack",
+  MediaTrackPrevious: "MediaPreviousTrack",
+  MediaStop: "MediaStop",
+  MediaPlayPause: "MediaPlayPause",
+  NumpadAdd: "numadd",
+  NumpadSubtract: "numsub",
+  NumpadMultiply: "nummult",
+  NumpadDivide: "numdiv",
+  NumpadDecimal: "numdec",
+};
+
+export function acceleratorKey(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^Numpad[0-9]$/.test(code)) return `num${code.slice(6)}`;
+  if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+  return ACCELERATOR_KEYS[code] ?? null;
+}
+
+/** Electron accelerator form of a platform-normalized chord, or null when
+ *  no truthful accelerator exists. Modifier order intentionally matches the
+ *  order the main process used before this map was shared. */
+export function acceleratorFromChord(chord: KeyChord): string | null {
+  const key = acceleratorKey(chord.key);
+  if (!key) return null;
+  const parts: string[] = [];
+  if (chord.ctrl) parts.push("Ctrl");
+  if (chord.alt) parts.push("Alt");
+  if (chord.shift) parts.push("Shift");
+  if (chord.mod) parts.push("CommandOrControl");
+  parts.push(key);
+  return parts.join("+");
+}
+
 const PUNCT_GLYPHS: Record<string, string> = {
   Equal: "=",
   Minus: "-",
@@ -357,6 +440,35 @@ export function shortcutRefusal(
     if (other === commandId) continue;
     const oc = effectiveChord(other, overrides, isDarwin);
     if (oc && sameChord(oc, norm)) return `%@ already uses this chord.|${other}`;
+  }
+  return null;
+}
+
+/** Quick Chat's recorder is stricter than an in-app shortcut because the
+ *  chord is registered with the OS: the frozen QuickChatShortcutRecorder
+ *  requires a non-Shift modifier and checks ownership against the ordinary
+ *  commands, but does not apply menu-key or in-app reserved-chord rules.
+ *  The Windows port additionally refuses physical keys for which Electron
+ *  has no truthful global accelerator; keys that validly map but collide
+ *  with the OS/another app are reported as registration failures instead. */
+export function quickChatShortcutRefusal(
+  chord: KeyChord,
+  overrides: Record<string, KeyChord | null> | undefined,
+  isDarwin: boolean,
+): string | null {
+  const norm = normalizeChord(chord, isDarwin);
+  if (isModifierKey(norm.key)) return "Add a key to the modifiers.";
+  if (!norm.mod && !norm.ctrl && !norm.alt) {
+    return isDarwin
+      ? "Add ⌘, ⌃ or ⌥ so the shortcut works in every app."
+      : "Add Ctrl or Alt so the shortcut works in every app.";
+  }
+  if (!isDarwin && acceleratorFromChord(norm) === null)
+    return "Windows cannot register this key as a global shortcut. Choose another.";
+  for (const other of SHORTCUT_COMMANDS) {
+    if (other === "quickChat") continue;
+    const oc = effectiveChord(other, overrides, isDarwin);
+    if (oc && sameChord(oc, norm)) return `%@ already uses this shortcut.|${other}`;
   }
   return null;
 }

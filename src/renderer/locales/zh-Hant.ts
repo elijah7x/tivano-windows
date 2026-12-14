@@ -873,6 +873,8 @@ export const zhHant: Record<string, string> = {
   "Add a key to the modifiers.": "請在修飾鍵之外再加入一個按鍵。",
   "Add a modifier so typing still works.": "請加上修飾鍵，以確保文字輸入不受影響。",
   "This key cannot be a shortcut.": "此按鍵無法作為快捷鍵。",
+  "Windows cannot register this key as a global shortcut. Choose another.": "Windows 無法將此按鍵註冊為全域快速鍵。請選擇其他按鍵。",
+  "Add Ctrl or Alt so the shortcut works in every app.": "請加入 Ctrl 或 Alt，讓快速鍵在所有應用程式中都能使用。",
   "The system or Tivano already uses this chord.": "系統或 Tivano 已使用此組合鍵。",
   "%@ already uses this chord.": "%@ 已使用此快速鍵組合。",
   "Modifiers are captured as pressed — Cmd is the primary key on macOS, Ctrl on Windows. Reserved system chords and keys that would steal typing cannot be recorded.": "會依實際按下的修飾鍵錄製 — macOS 的主修飾鍵為 Cmd，Windows 為 Ctrl。系統保留的組合鍵與會攔截輸入的按鍵無法錄製。",

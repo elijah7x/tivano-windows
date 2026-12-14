@@ -23,6 +23,7 @@ import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings
 import { probeMcpServer } from "./mcpService";
 import { serializeOutgoing } from "../shared/replyQuote";
 import type { DraftCommand } from "../shared/slashCommands";
+import type { QuickShortcutFailure } from "../shared/shortcuts";
 
 export interface IpcOptions {
   engine: Engine;
@@ -64,6 +65,8 @@ export interface IpcOptions {
     ) => void;
     isVisible: () => boolean;
     shortcutFailed?: () => boolean;
+    shortcutFailure?: () => QuickShortcutFailure | null;
+    shortcutRegistered?: () => boolean;
     setFilePickerOpen?: (open: boolean) => void;
     resize?: (height: number) => void;
   };
@@ -357,6 +360,10 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("quick:state", () => ({
     visible: opts.quick?.isVisible() ?? false,
     shortcutFailed: opts.quick?.shortcutFailed?.() ?? false,
+    shortcutFailure:
+      opts.quick?.shortcutFailure?.() ??
+      (opts.quick?.shortcutFailed?.() === true ? "unavailable" : null),
+    shortcutRegistered: opts.quick?.shortcutRegistered?.() ?? false,
   }));
   handle("quick:resize", (p) => opts.quick?.resize?.(p.height));
   handle("quick:picker", (p) => opts.quick?.setFilePickerOpen?.(p.open));

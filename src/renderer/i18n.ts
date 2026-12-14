@@ -1009,6 +1009,8 @@ const zhHans: Record<string, string> = {
   "Add a key to the modifiers.": "请在修饰键之外再加一个按键。",
   "Add a modifier so typing still works.": "请加上修饰键，保证文字输入不受影响。",
   "This key cannot be a shortcut.": "此按键不能用作快捷键。",
+  "Windows cannot register this key as a global shortcut. Choose another.": "Windows 无法将此按键注册为全局快捷键。请选择其他按键。",
+  "Add Ctrl or Alt so the shortcut works in every app.": "请添加 Ctrl 或 Alt，让快捷键在所有应用中都能使用。",
   "The system or Tivano already uses this chord.": "系统或 Tivano 已占用此组合键。",
   "%@ already uses this chord.": "%@ 已使用此快捷键。",
   "Modifiers are captured as pressed — Cmd is the primary key on macOS, Ctrl on Windows. Reserved system chords and keys that would steal typing cannot be recorded.":

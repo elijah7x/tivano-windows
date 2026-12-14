@@ -9,11 +9,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   SHORTCUT_COMMANDS,
+  acceleratorFromChord,
+  acceleratorKey,
   chordFromEvent,
   chordLabel,
   defaultChord,
   effectiveChord,
   keyLabel,
+  quickChatShortcutRefusal,
   shortcutRefusal,
   type KeyChord,
 } from "../src/shared/shortcuts";
@@ -127,6 +130,65 @@ describe("shortcut refusal rules (frozen ShortcutStore.refusal)", () => {
     expect(shortcutRefusal(C("KeyT", true), "stopTurn", o, true)).toBe(
       "%@ already uses this chord.|toggleTerminal",
     );
+  });
+});
+
+describe("quick chat global accelerator mapping", () => {
+  it("maps physical letters, digits, function keys, punctuation, navigation and numpad keys", () => {
+    expect(acceleratorKey("KeyK")).toBe("K");
+    expect(acceleratorKey("Digit7")).toBe("7");
+    expect(acceleratorKey("F24")).toBe("F24");
+    expect(acceleratorKey("Comma")).toBe(",");
+    expect(acceleratorKey("ArrowLeft")).toBe("Left");
+    expect(acceleratorKey("PageDown")).toBe("PageDown");
+    expect(acceleratorKey("Numpad4")).toBe("num4");
+    expect(acceleratorKey("NumpadAdd")).toBe("numadd");
+    expect(acceleratorKey("Insert")).toBe("Insert");
+    expect(acceleratorKey("PrintScreen")).toBe("PrintScreen");
+    expect(acceleratorKey("CapsLock")).toBe("Capslock");
+    expect(acceleratorKey("NumLock")).toBe("Numlock");
+    expect(acceleratorKey("AudioVolumeMute")).toBe("VolumeMute");
+    expect(acceleratorKey("MediaTrackNext")).toBe("MediaNextTrack");
+    expect(acceleratorFromChord(C("Comma", true, false, true))).toBe(
+      "Alt+CommandOrControl+,",
+    );
+  });
+
+  it("refuses keys Electron cannot register as the same physical key", () => {
+    expect(acceleratorKey("NumpadEnter")).toBeNull();
+    expect(acceleratorKey("NumpadComma")).toBeNull();
+    expect(acceleratorKey("NumpadEqual")).toBeNull();
+    expect(acceleratorKey("IntlBackslash")).toBeNull();
+    expect(acceleratorFromChord(C("NumpadEnter", true))).toBeNull();
+  });
+
+  it("the quick chat recorder reports an unmappable Windows key distinctly", () => {
+    expect(quickChatShortcutRefusal(C("NumpadEnter", true), {}, false)).toBe(
+      "Windows cannot register this key as a global shortcut. Choose another.",
+    );
+    expect(quickChatShortcutRefusal(C("NumpadComma", true), {}, false)).toBe(
+      "Windows cannot register this key as a global shortcut. Choose another.",
+    );
+    expect(quickChatShortcutRefusal(C("IntlBackslash", true), {}, false)).toBe(
+      "Windows cannot register this key as a global shortcut. Choose another.",
+    );
+  });
+
+  it("the quick chat recorder requires a non-Shift global modifier and allows a mappable chord", () => {
+    expect(quickChatShortcutRefusal(C("F24", false, false, false, true), {}, false)).toBe(
+      "Add Ctrl or Alt so the shortcut works in every app.",
+    );
+    expect(quickChatShortcutRefusal(C("F24", true), {}, false)).toBeNull();
+  });
+
+  it("the quick chat recorder names an ordinary shortcut owner with the frozen wording", () => {
+    expect(quickChatShortcutRefusal(C("KeyK", true), {}, false)).toBe(
+      "%@ already uses this shortcut.|commandPalette",
+    );
+    // Re-recording quick chat's own current chord is not a collision.
+    expect(
+      quickChatShortcutRefusal(C("Space", true, false, false, true), {}, false),
+    ).toBeNull();
   });
 });
 

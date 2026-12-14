@@ -16,11 +16,13 @@ import {
   defaultChord,
   effectiveChord,
   isModifierKey,
+  quickChatShortcutRefusal,
   sameChord,
   shortcutRefusal,
   SHORTCUT_DETAILS,
   SHORTCUT_TITLES,
   type KeyChord,
+  type QuickShortcutFailure,
   type ShortcutCommandId,
 } from "../../shared/shortcuts";
 
@@ -37,7 +39,7 @@ export function ShortcutsSection(props: {
   const overrides = props.shortcuts ?? {};
   const [recording, setRecording] = useState<ShortcutCommandId | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [quickRegistrationFailed, setQuickRegistrationFailed] = useState(false);
+  const [quickShortcutFailure, setQuickShortcutFailure] = useState<QuickShortcutFailure | null>(null);
 
   const save = (next: Overrides) => tryCall("settings:set", { shortcuts: next });
 
@@ -77,7 +79,9 @@ export function ShortcutsSection(props: {
       }
       if (isModifierKey(e.code)) return;
       const chord = chordFromEvent(e, isDarwin);
-      const why = shortcutRefusal(chord, recording, overrides, isDarwin);
+      const why = recording === "quickChat"
+        ? quickChatShortcutRefusal(chord, overrides, isDarwin)
+        : shortcutRefusal(chord, recording, overrides, isDarwin);
       if (why !== null) {
         setRefusal(why);
         return;
@@ -98,10 +102,17 @@ export function ShortcutsSection(props: {
     void api()
       .invoke("quick:state", {})
       .then((r) => {
-        if (live) setQuickRegistrationFailed((r as { shortcutFailed?: boolean }).shortcutFailed === true);
+        if (!live) return;
+        const state = r as {
+          shortcutFailed?: boolean;
+          shortcutFailure?: QuickShortcutFailure | null;
+        };
+        setQuickShortcutFailure(
+          state.shortcutFailure ?? (state.shortcutFailed === true ? "unavailable" : null),
+        );
       })
       .catch(() => {
-        if (live) setQuickRegistrationFailed(false);
+        if (live) setQuickShortcutFailure(null);
       });
     return () => {
       live = false;
@@ -164,9 +175,11 @@ export function ShortcutsSection(props: {
                     <span className="shortcut-title">{t(SHORTCUT_TITLES[id])}</span>
                     <span className="shortcut-detail">
                       {t(SHORTCUT_DETAILS[id])}
-                      {id === "quickChat" && props.quickChatEnabled && quickRegistrationFailed
-                        ? ` ${t("Another app or Windows is using this shortcut. Choose another.")}`
-                        : ""}
+                      {id === "quickChat" && props.quickChatEnabled && quickShortcutFailure === "unmappable"
+                        ? ` ${t("Windows cannot register this key as a global shortcut. Choose another.")}`
+                        : id === "quickChat" && props.quickChatEnabled && quickShortcutFailure !== null
+                          ? ` ${t("Another app or Windows is using this shortcut. Choose another.")}`
+                          : ""}
                     </span>
                   </div>
                   {isRecording ? (

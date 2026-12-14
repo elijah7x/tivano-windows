@@ -873,6 +873,8 @@ export const ko: Record<string, string> = {
   "Add a key to the modifiers.": "보조 키 외에 키를 하나 더 추가하세요.",
   "Add a modifier so typing still works.": "문자 입력이 정상 작동하도록 보조 키를 추가하세요.",
   "This key cannot be a shortcut.": "이 키는 단축키로 사용할 수 없습니다.",
+  "Windows cannot register this key as a global shortcut. Choose another.": "Windows에서 이 키를 전역 단축키로 등록할 수 없습니다. 다른 키를 선택하세요.",
+  "Add Ctrl or Alt so the shortcut works in every app.": "모든 앱에서 작동하도록 Ctrl 또는 Alt를 추가하세요.",
   "The system or Tivano already uses this chord.": "시스템 또는 Tivano가 이미 이 단축키를 사용 중입니다.",
   "%@ already uses this chord.": "%@에서 이미 이 단축키 조합을 사용 중입니다.",
   "Modifiers are captured as pressed — Cmd is the primary key on macOS, Ctrl on Windows. Reserved system chords and keys that would steal typing cannot be recorded.": "보조 키는 누른 그대로 기록됩니다 — 기본 보조 키는 macOS에서 Cmd, Windows에서 Ctrl입니다. 시스템 예약 단축키와 입력을 가로채는 키는 기록할 수 없습니다.",
