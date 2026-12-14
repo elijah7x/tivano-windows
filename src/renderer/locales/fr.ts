@@ -2287,6 +2287,7 @@ export const fr: Record<string, string> = {
   "The pending sub-agent block was dropped because the turn stopped.": "Le bloc de sous-agents en attente a été abandonné parce que le tour s’est arrêté.",
   "The pending sub-agent block was dropped because the turn failed.": "Le bloc de sous-agents en attente a été abandonné parce que le tour a échoué.",
   "The combo's sub-agents run on %@ for now: %@ is not available in this build.": "Les sous-agents de ce combo utilisent %@ pour l’instant : %@ n’est pas disponible dans cette version.",
+  "Sub-agents: %@": "Sous-agents : %@",
   "Offline process provider (controlled local child process — no live model, tools or network)": "Fournisseur de processus hors ligne (processus enfant local contrôlé, sans modèle, outil ni réseau réel)",
   "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "Chaque sous-agent reçoit une note de mission et son propre panneau à côté de la discussion. Hank, Walter, Ada et les autres travaillent en même temps.",
   "Open the model picker in a chat to switch sub-agents off or on per chat.": "Ouvrez le sélecteur de modèles dans une discussion pour activer ou désactiver les sous-agents par conversation.",

@@ -2287,6 +2287,7 @@ export const zhHant: Record<string, string> = {
   "The pending sub-agent block was dropped because the turn stopped.": "本輪已停止，待處理的子代理區塊已放棄。",
   "The pending sub-agent block was dropped because the turn failed.": "本輪已失敗，待處理的子代理區塊已放棄。",
   "The combo's sub-agents run on %@ for now: %@ is not available in this build.": "模型搭配的子代理暫時在 %@ 上執行：%@ 在此版本中不可用。",
+  "Sub-agents: %@": "子代理：%@",
   "Offline process provider (controlled local child process — no live model, tools or network)": "離線處理程序提供商（受控本機子處理程序，不使用真實模型、工具或網路）",
   "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "每個子代理都會領取一份任務簡報，並在對話旁擁有獨立面板。Hank、Walter、Ada 等成員會同時展開工作。",
   "Open the model picker in a chat to switch sub-agents off or on per chat.": "開啟對話中的模型選擇器，可依對話關閉或開啟子代理。",

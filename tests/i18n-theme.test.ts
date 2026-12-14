@@ -161,6 +161,22 @@ describe("i18n", () => {
     expect(translateNotice(t, raw)).toBe(translateError(t, raw));
   });
 
+  it("translateNotice localizes the sub-agent provider fallback wrapper", () => {
+    const en =
+      "Sub-agents: The combo's sub-agents run on Codex for now: Offline provider is not available in this build.";
+    for (const lang of TRANSLATED_LANGUAGES) {
+      const t = (k: string, ...v: string[]) => translate(lang, k, v);
+      const out = translateNotice(t, en);
+      expect(out, lang).not.toBe(en);
+      expect(out, lang).not.toContain("Sub-agents:");
+      expect(out, lang).not.toContain("The combo's sub-agents");
+    }
+    const zh = translate("zh-Hans", "Sub-agents: %@", [
+      translate("zh-Hans", "The combo's sub-agents run on %@ for now: %@ is not available in this build.", ["Codex", "Offline provider"]),
+    ]);
+    expect(translateNotice((k, ...v) => translate("zh-Hans", k, v), en)).toBe(zh);
+  });
+
   it("translateNotice translates the P1-33 skipped MCP servers notice across all locales", () => {
     const en =
       "MCP servers skipped for this session because their command was not found on PATH: alpha, beta";

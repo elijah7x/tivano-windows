@@ -2287,6 +2287,7 @@ export const ko: Record<string, string> = {
   "The pending sub-agent block was dropped because the turn stopped.": "턴이 중지되어 대기 중인 하위 에이전트 블록이 취소되었습니다.",
   "The pending sub-agent block was dropped because the turn failed.": "턴이 실패하여 대기 중인 하위 에이전트 블록이 취소되었습니다.",
   "The combo's sub-agents run on %@ for now: %@ is not available in this build.": "이 콤보의 하위 에이전트는 현재 %@에서 실행됩니다: %@은(는) 이 빌드에서 사용할 수 없습니다.",
+  "Sub-agents: %@": "하위 에이전트: %@",
   "Offline process provider (controlled local child process — no live model, tools or network)": "오프라인 프로세스 공급자(제어된 로컬 자식 프로세스, 실제 모델·도구·네트워크 사용 안 함)",
   "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "각 하위 에이전트는 하나의 브리핑과 대화 옆 전용 패널을 받습니다. Hank, Walter, Ada 등이 동시에 작업합니다.",
   "Open the model picker in a chat to switch sub-agents off or on per chat.": "대화에서 모델 선택기를 열어 대화별로 하위 에이전트를 켜거나 끌 수 있습니다.",

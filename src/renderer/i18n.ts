@@ -2498,6 +2498,7 @@ const zhHans: Record<string, string> = {
   "The pending sub-agent block was dropped because the turn stopped.": "本轮已停止，待处理的子代理块已放弃。",
   "The pending sub-agent block was dropped because the turn failed.": "本轮已失败，待处理的子代理块已放弃。",
   "The combo's sub-agents run on %@ for now: %@ is not available in this build.": "模型搭配的子代理暂时运行在 %@ 上：%@ 在此版本中不可用。",
+  "Sub-agents: %@": "子代理：%@",
   "Offline process provider (controlled local child process — no live model, tools or network)": "离线进程提供商（受控本地子进程，不使用真实模型、工具或网络）",
   "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "每个子代理各领一份简报，在对话旁拥有自己的面板。Hank、Walter、Ada 等同时工作。",
   "Open the model picker in a chat to switch sub-agents off or on per chat.": "打开对话中的模型选择器，可按对话关闭或开启子代理。",
@@ -2714,6 +2715,8 @@ let noticeTemplates: { key: string; re: RegExp }[] | undefined;
 const WEEKDAY_PATTERN = "(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
 const NOTICE_PREFIXES = ["Sub-agents:", "Auto-merge"];
 const EXTRA_NOTICE_KEYS = [
+  "Sub-agents: %@",
+  "The combo's sub-agents run on %@ for now: %@ is not available in this build.",
   "Restart stopped sub-agent %@ before it finished.",
   "Restart stopped sub-agents %@ before they finished.",
   "%@'s work landed; the lead is settling a conflict in 1 file.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in this file. The lead resolves them before the work goes out; nothing to do on your side.",
@@ -2836,7 +2839,9 @@ export function translateNotice(
     const m = re.exec(canonical);
     if (!m) continue;
     const args = m.slice(1);
-    if (key === PATCH_LANDING_KEY && args[2]) {
+    if (key === "Sub-agents: %@" && args[0]) {
+      args[0] = translateNotice(t, args[0]);
+    } else if (key === PATCH_LANDING_KEY && args[2]) {
       args[2] = translateNotice(t, args[2]);
     } else if (key === "Why it did not land: %@.\n\n" && args[0]) {
       args[0] = translateError(t, args[0]);

@@ -2287,6 +2287,7 @@ export const ja: Record<string, string> = {
   "The pending sub-agent block was dropped because the turn stopped.": "ターンが停止したため、保留中のサブエージェントブロックは破棄されました。",
   "The pending sub-agent block was dropped because the turn failed.": "ターンが失敗したため、保留中のサブエージェントブロックは破棄されました。",
   "The combo's sub-agents run on %@ for now: %@ is not available in this build.": "このコンボのサブエージェントは現在 %@ で実行されます: %@ はこのビルドでは利用できません。",
+  "Sub-agents: %@": "サブエージェント：%@",
   "Offline process provider (controlled local child process — no live model, tools or network)": "オフラインプロセスプロバイダー（制御されたローカル子プロセス。実際のモデル、ツール、ネットワークは使用しません）",
   "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "各サブエージェントに 1 つの指示書とチャット横の専用パネルが割り当てられます。Hank、Walter、Ada たちが同時に作業を進めます。",
   "Open the model picker in a chat to switch sub-agents off or on per chat.": "チャットのモデルピッカーを開くと、チャットごとにサブエージェントのオン／オフを切り替えられます。",
