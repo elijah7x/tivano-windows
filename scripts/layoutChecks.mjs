@@ -494,7 +494,7 @@ export async function runShelfChecks({ launch: launchApp, instances, snap, check
 
 // ---- session 31: P0-21 quick chat — floating panel, context, send, expand, hide -------
 export async function runQuickChecks({ launch: launchApp, instances, snap, outDir, check, boundedClose }) {
-  const { mkdirSync, utimesSync, writeFileSync } = await import("node:fs");
+  const { mkdirSync, rmSync, utimesSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
@@ -504,8 +504,10 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   mkdirSync(downloadsDir, { recursive: true });
   writeFileSync(join(downloadsDir, "beta-quick-image.png"), Buffer.from([137, 80, 78, 71]));
   writeFileSync(join(downloadsDir, "alpha-quick-download.txt"), "synthetic quick download");
+  writeFileSync(join(downloadsDir, "gamma-vanishing-download.txt"), "synthetic vanishing download");
   utimesSync(join(downloadsDir, "beta-quick-image.png"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
   utimesSync(join(downloadsDir, "alpha-quick-download.txt"), new Date("2026-01-01T00:01:00Z"), new Date("2026-01-01T00:01:00Z"));
+  utimesSync(join(downloadsDir, "gamma-vanishing-download.txt"), new Date("2025-12-31T23:59:00Z"), new Date("2025-12-31T23:59:00Z"));
   const s = await launchApp({
     TIVANO_TEST_QUICK_NO_BLUR: "1",
     TIVANO_DOWNLOADS_DIR: downloadsDir,
@@ -676,6 +678,14 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
       ),
     { id: quickThread?.id, selected: sentSnap.selectedThreadId },
   );
+  // Wait for the send promise's renderer cleanup as well as the engine
+  // turn: the panel hides immediately, and a draft composed before that
+  // cleanup lands must not be mistaken for the submitted one.
+  await quick.waitForFunction(
+    () => document.querySelector(".quick-input")?.value === "" && !document.querySelector(".quick-attachment-cell"),
+    null,
+    { timeout: 5000 },
+  );
 
   // QC-03: typed draft survives hide + show (the panel keeps its DOM).
   // OS-window visibility is read back through the main-owned probe —
@@ -683,6 +693,38 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   await page.evaluate(() => window.tivano.invoke("quick:show", {}));
   const quick2 = app.windows().find((w) => w.url().includes("#quick"));
   await quick2.waitForSelector(".quick-input", { timeout: 8000 });
+
+  const threadsBeforeVanishedSend = (await snap(page)).threads.length;
+  await quick2.locator('[aria-label="Add files, chats, or skills"]').click();
+  await quick2.waitForSelector(".quick-context-tabs", { timeout: 5000 });
+  await quick2.fill(".quick-context-search input", "gamma-vanishing");
+  const vanishingRow = quick2.locator(".quick-context-row", { hasText: "gamma-vanishing-download.txt" });
+  await vanishingRow.waitFor({ timeout: 5000 });
+  await vanishingRow.click();
+  await quick2.waitForSelector(".quick-attachment-cell", { timeout: 5000 });
+  rmSync(join(downloadsDir, "gamma-vanishing-download.txt"), { force: true });
+  await quick2.press(".quick-input", "Enter");
+  await quick2.waitForSelector(".quick-attachment-cell.failed", { timeout: 5000 });
+  const vanishedSendState = await quick2.evaluate(() => ({
+    notice: document.querySelector(".quick-attachment-notice")?.textContent ?? "",
+    failedChips: document.querySelectorAll(".quick-attachment-cell.failed").length,
+    chips: document.querySelectorAll(".quick-attachment-cell").length,
+  }));
+  const quickVisibleAfterFailure = await page.evaluate(() =>
+    window.tivano.invoke("quick:state", {}).then((s) => s.visible));
+  const threadsAfterVanishedSend = (await snap(page)).threads.length;
+  verify(
+    "QC-02b a vanished download stays as a marked chip and no empty thread is left",
+    quickVisibleAfterFailure === true &&
+      vanishedSendState.failedChips === 1 &&
+      vanishedSendState.chips === 1 &&
+      vanishedSendState.notice.includes("download") &&
+      threadsAfterVanishedSend === threadsBeforeVanishedSend,
+    { vanishedSendState, quickVisibleAfterFailure, threadsBeforeVanishedSend, threadsAfterVanishedSend },
+  );
+  await quick2.locator(".quick-attachment-remove").click();
+  await quick2.waitForFunction(() => !document.querySelector(".quick-attachment-cell"), null, { timeout: 5000 });
+
   await quick2.fill(".quick-input", "draft survives");
   await quick2.press(".quick-input", "Escape");
   await page.waitForFunction(

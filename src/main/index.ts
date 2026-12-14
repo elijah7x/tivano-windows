@@ -1196,7 +1196,7 @@ bootstrap = app.whenReady().then(async () => {
       },
       // Expand carries the text into the main composer's selected thread
       // (frozen quickDraft → full chat handoff).
-      expand: (text, attachments, threadId, command) => {
+      expand: (text, attachments, threadId, command, opts) => {
         if (!win || win.isDestroyed()) return;
         if (win.isMinimized()) win.restore();
         win.show();
@@ -1213,7 +1213,7 @@ bootstrap = app.whenReady().then(async () => {
               }
             : undefined,
         );
-        hideQuick();
+        if (opts?.keepPanelOpen !== true) hideQuick();
       },
     },
     codexSetup: {

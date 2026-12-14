@@ -73,7 +73,19 @@ type QuickDownloadAttachment = {
   name: string;
   size: number;
   image: boolean;
+  failed?: boolean;
 };
+
+type QuickDownloadOutcome = {
+  sent?: boolean;
+  failedDownloadIds?: unknown;
+};
+
+function quickFailedDownloadIds(raw: unknown): Set<string> {
+  const ids = (raw as QuickDownloadOutcome | undefined)?.failedDownloadIds;
+  if (!Array.isArray(ids)) return new Set();
+  return new Set(ids.filter((id): id is string => typeof id === "string"));
+}
 
 type MentionFilter = "all" | "files" | "chats";
 type ContextTab = "all" | "files" | "chats" | "skills";
@@ -543,6 +555,15 @@ function QuickChatInner() {
     );
   }, [t]);
 
+  const noteDownloadFailures = useCallback((count: number) => {
+    if (count <= 0) return;
+    setAttachmentNotice(
+      count === 1
+        ? t("One download was left out because it could not be attached.")
+        : t("%d downloads were left out because they could not be attached.", String(count)),
+    );
+  }, [t]);
+
   useEffect(() => {
     if (!attachmentNotice) return;
     const timer = setTimeout(() => setAttachmentNotice(null), 5000);
@@ -706,7 +727,7 @@ function QuickChatInner() {
     if (!enabled) {
       setContextDownloads([]);
       setContextDownloadsLoading(false);
-      setContextDownloadsLoaded(true);
+      setContextDownloadsLoaded(false);
       return;
     }
     if (contextDownloadsLoaded) {
@@ -1010,6 +1031,24 @@ function QuickChatInner() {
           ? { model: null, pairId: null }
           : {};
 
+  const clearAfterQuickHandoff = (failedIds: Set<string>, closeContext: boolean) => {
+    setText("");
+    setCaret(0);
+    setPlan(false);
+    setCommand(null);
+    setAttachments([]);
+    setDownloadAttachments((prev) =>
+      failedIds.size === 0
+        ? []
+        : prev
+            .filter((row) => failedIds.has(row.downloadId))
+            .map((row) => ({ ...row, failed: true })),
+    );
+    setPreviewAttachmentId(null);
+    if (closeContext) setContextOpen(false);
+    setChoice(AUTO_CHOICE);
+  };
+
   const send = (openApp: boolean) => {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0 && downloadAttachments.length === 0 && !command) || busy) return;
@@ -1019,7 +1058,7 @@ function QuickChatInner() {
       for (const a of attachments) {
         files.push({ name: a.name, data: new Uint8Array(await a.file.arrayBuffer()) });
       }
-      await api().invoke("quick:send", {
+      return api().invoke("quick:send", {
         text: trimmed,
         openApp,
         plan,
@@ -1029,16 +1068,18 @@ function QuickChatInner() {
         ...choicePayload(),
       });
     })()
-      .then(() => {
-        setText("");
-        setCaret(0);
-        setPlan(false);
-        setCommand(null);
-        setAttachments([]);
-        setDownloadAttachments([]);
-        setPreviewAttachmentId(null);
-        setContextOpen(false);
-        setChoice(AUTO_CHOICE);
+      .then((raw) => {
+        const failedIds = quickFailedDownloadIds(raw);
+        if (failedIds.size > 0) noteDownloadFailures(failedIds.size);
+        if ((raw as QuickDownloadOutcome | undefined)?.sent === false) {
+          if (failedIds.size > 0) {
+            setDownloadAttachments((prev) =>
+              prev.map((row) => (failedIds.has(row.downloadId) ? { ...row, failed: true } : row)),
+            );
+          }
+          return;
+        }
+        clearAfterQuickHandoff(failedIds, true);
       })
       .catch(() => {
         /* keep the draft and chips on failure */
@@ -1052,7 +1093,7 @@ function QuickChatInner() {
       for (const a of attachments) {
         files.push({ name: a.name, data: new Uint8Array(await a.file.arrayBuffer()) });
       }
-      await api().invoke("quick:expand", {
+      return api().invoke("quick:expand", {
         text,
         plan,
         ...(command ? { command } : {}),
@@ -1061,15 +1102,18 @@ function QuickChatInner() {
         ...choicePayload(),
       });
     })()
-      .then(() => {
-        setText("");
-        setCaret(0);
-        setPlan(false);
-        setCommand(null);
-        setAttachments([]);
-        setDownloadAttachments([]);
-        setPreviewAttachmentId(null);
-        setChoice(AUTO_CHOICE);
+      .then((raw) => {
+        const failedIds = quickFailedDownloadIds(raw);
+        if (failedIds.size > 0) noteDownloadFailures(failedIds.size);
+        if ((raw as QuickDownloadOutcome | undefined)?.sent === false) {
+          if (failedIds.size > 0) {
+            setDownloadAttachments((prev) =>
+              prev.map((row) => (failedIds.has(row.downloadId) ? { ...row, failed: true } : row)),
+            );
+          }
+          return;
+        }
+        clearAfterQuickHandoff(failedIds, false);
       })
       .catch(() => undefined);
   };
@@ -1271,7 +1315,7 @@ function QuickChatInner() {
   const contextGroupedChats = contextTab === "chats" && activeContextScope === "all" && contextNeedle.length === 0;
   const contextHasAny = contextShownThreads.length > 0 || contextShownFiles.length > 0 || contextShownDownloads.length > 0 || contextSkills.length > 0;
   const contextLoading = contextOpen && contextTab === "files" && !contextHasAny &&
-    ((!!previewProjectId && !contextFilesLoaded) || (snapshot?.settings.recentDownloadsPicker !== false && !contextDownloadsLoaded));
+    (contextFilesLoading || contextDownloadsLoading);
 
   const activeCount = attachments.length + downloadAttachments.length + (plan ? 1 : 0) + (command ? 1 : 0);
   const previewAttachment = attachments.find(
@@ -1309,7 +1353,7 @@ function QuickChatInner() {
         {(attachments.length > 0 || downloadAttachments.length > 0) && (
           <div className="quick-attachments">
             {downloadAttachments.map((a) => (
-              <span key={a.id} className="quick-attachment-cell" title={a.name}>
+              <span key={a.id} className={`quick-attachment-cell${a.failed ? " failed" : ""}`} title={a.name}>
                 <span className={`quick-attachment-thumb${a.image ? " image" : ""}`} aria-label={a.name}>
                   <span className="quick-file-icon" aria-hidden="true">{a.image ? "🖼" : "📄"}</span>
                 </span>

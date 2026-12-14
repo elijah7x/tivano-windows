@@ -356,6 +356,10 @@ const zhHans: Record<string, string> = {
     "有 1 个文件未添加：每条消息最多 %d 个附件",
   "%d files were left out: a message holds %d attachments":
     "有 %d 个文件未添加：每条消息最多 %d 个附件",
+  "One download was left out because it could not be attached.":
+    "有 1 个下载未添加：无法附加该文件",
+  "%d downloads were left out because they could not be attached.":
+    "有 %d 个下载未添加：无法附加这些文件",
   // F05 downloads popover + @-mention (frozen Localizable.xcstrings)
   "Recent download": "最近下载",
   "Recent downloads": "最近下载",

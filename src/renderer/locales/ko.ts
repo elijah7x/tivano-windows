@@ -314,6 +314,8 @@ export const ko: Record<string, string> = {
   "Attachment preview": "첨부 파일 미리 보기",
   "One file was left out: a message holds %d attachments": "파일 1개가 제외되었습니다. 메시지당 첨부 파일은 %d개까지 가능합니다",
   "%d files were left out: a message holds %d attachments": "파일 %d개가 제외되었습니다: 메시지당 최대 %d개까지 첨부할 수 있습니다",
+  "One download was left out because it could not be attached.": "다운로드 1개는 첨부할 수 없어 제외되었습니다.",
+  "%d downloads were left out because they could not be attached.": "다운로드 %d개는 첨부할 수 없어 제외되었습니다.",
   "Recent download": "최근 다운로드",
   "Recent downloads": "최근 다운로드",
   "The attach button offers recent downloads first": "첨부 버튼에서 최근 다운로드 파일 우선 표시",

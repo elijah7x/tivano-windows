@@ -58,6 +58,7 @@ export interface IpcOptions {
       attachments?: { id: string; name: string; size: number }[],
       threadId?: string,
       command?: DraftCommand,
+      opts?: { keepPanelOpen?: boolean },
     ) => void;
     isVisible: () => boolean;
     shortcutFailed?: () => boolean;
@@ -418,15 +419,27 @@ export function registerIpc(opts: IpcOptions): () => void {
   const stageQuickDownloads = async (
     threadId: string,
     ids: string[] | undefined,
-  ): Promise<{ id: string; name: string; size: number }[]> => {
-    if (!ids?.length) return [];
+  ): Promise<{ attached: { id: string; name: string; size: number }[]; failedIds: string[] }> => {
+    if (!ids?.length) return { attached: [], failedIds: [] };
     if (!opts.downloads || !opts.attachments)
       throw new Error("downloads are not available in this build");
-    const paths = ids
-      .map((id) => opts.downloads!.resolve(id))
-      .filter((x): x is string => x !== null);
-    if (paths.length === 0) return [];
-    return (await opts.attachments.addPaths(threadId, paths)).attached;
+    const attached: { id: string; name: string; size: number }[] = [];
+    const failedIds: string[] = [];
+    for (const id of ids) {
+      const path = opts.downloads.resolve(id);
+      if (path === null) {
+        failedIds.push(id);
+        continue;
+      }
+      try {
+        const r = await opts.attachments.addPaths(threadId, [path]);
+        if (r.attached.length > 0) attached.push(...r.attached);
+        else failedIds.push(id);
+      } catch {
+        failedIds.push(id);
+      }
+    }
+    return { attached, failedIds };
   };
 
   const sendQuickOutgoing = (
@@ -467,6 +480,7 @@ export function registerIpc(opts: IpcOptions): () => void {
         workspaceFailedBeforeHandoff = true;
     });
     try {
+      const previousSelectedThreadId = engine.snapshot().selectedThreadId;
       const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
         workspaceDefault: true,
         newChatDefault: true,
@@ -494,12 +508,26 @@ export function registerIpc(opts: IpcOptions): () => void {
           throw new Error("attachments are not available in this build");
         staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
       }
-      staged = [...staged, ...(await stageQuickDownloads(thread.id, p.downloadIds))];
+      const downloadStage = await stageQuickDownloads(thread.id, p.downloadIds);
+      staged = [...staged, ...downloadStage.attached];
+      const downloadOutcome = {
+        failedDownloadIds: downloadStage.failedIds,
+        leftOutDownloads: downloadStage.failedIds.length,
+      };
+      if (!p.text.trim() && !p.command && staged.length === 0) {
+        engine.deleteThread(thread.id);
+        if (
+          previousSelectedThreadId &&
+          engine.snapshot().threads.some((t) => t.id === previousSelectedThreadId)
+        )
+          engine.selectThread(previousSelectedThreadId);
+        return { threadId: null, sent: false, ...downloadOutcome };
+      }
       if (!workspacePending) {
         sendQuickOutgoing(thread.id, p.text, p.command);
-        opts.quick?.hide();
+        if (downloadStage.failedIds.length === 0) opts.quick?.hide();
         if (p.openApp) opts.focusWindow?.();
-        return { threadId: thread.id };
+        return { threadId: thread.id, sent: true, ...downloadOutcome };
       }
       // Frozen send hands the draft to the new chat and hides the panel at
       // once. While the worktree is preparing, the full composer owns the
@@ -510,13 +538,13 @@ export function registerIpc(opts: IpcOptions): () => void {
         ...(p.command ? { command: p.command } : {}),
         sendWhenWorktreeReady: !workspaceFailedBeforeHandoff,
       });
-      opts.quick?.hide();
+      if (downloadStage.failedIds.length === 0) opts.quick?.hide();
       if (p.openApp) opts.focusWindow?.();
       void workspaceWait.then((ready) => {
         if (ready) return;
         if (engine.snapshot().threads.some((t) => t.id === thread.id)) opts.focusWindow?.();
       });
-      return { threadId: thread.id };
+      return { threadId: thread.id, sent: true, ...downloadOutcome };
     } finally {
       offEarlyWorkspaceFailure();
     }
@@ -526,6 +554,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     // same one-off Quick-chat model choice as a send; the draft event
     // follows the selection event it creates here.
     const explicitLastSelection = p.model === null && p.pairId === null;
+    const previousSelectedThreadId = engine.snapshot().selectedThreadId;
     const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
       workspaceDefault: true,
       newChatDefault: true,
@@ -543,12 +572,32 @@ export function registerIpc(opts: IpcOptions): () => void {
         throw new Error("attachments are not available in this build");
       staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
     }
-    staged = [...staged, ...(await stageQuickDownloads(thread.id, p.downloadIds))];
+    const downloadStage = await stageQuickDownloads(thread.id, p.downloadIds);
+    staged = [...staged, ...downloadStage.attached];
+    const downloadOutcome = {
+      failedDownloadIds: downloadStage.failedIds,
+      leftOutDownloads: downloadStage.failedIds.length,
+    };
+    if (!p.text.trim() && !p.command && staged.length === 0) {
+      engine.deleteThread(thread.id);
+      if (
+        previousSelectedThreadId &&
+        engine.snapshot().threads.some((t) => t.id === previousSelectedThreadId)
+      )
+        engine.selectThread(previousSelectedThreadId);
+      return { threadId: null, sent: false, ...downloadOutcome };
+    }
     // Frozen expand never waits for the default worktree: the new full
     // chat comes forward immediately with its draft while preparation
     // continues in the background.
-    opts.quick?.expand(p.text, staged, thread.id, p.command);
-    return { threadId: thread.id };
+    opts.quick?.expand(p.text, staged, thread.id, p.command, {
+      keepPanelOpen: downloadStage.failedIds.length > 0,
+    });
+    return {
+      threadId: thread.id,
+      sent: true,
+      ...downloadOutcome,
+    };
   });
   handle("projects:set-shelved", (p) => {
     engine.setProjectShelved(p.id, p.shelved);
