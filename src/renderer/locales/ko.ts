@@ -807,6 +807,9 @@ export const ko: Record<string, string> = {
   "Uninstall CLI": "CLI 제거",
   "Could not change the CLI command": "CLI 명령어를 변경할 수 없습니다",
   "Quick chat": "빠른 채팅",
+  "Quick chat could not send. Your draft is still here.": "빠른 채팅을 보내지 못했습니다. 초안은 그대로 남아 있습니다.",
+  "Quick chat could not open in Tivano. Your draft is still here.": "빠른 채팅을 Tivano에서 열지 못했습니다. 초안은 그대로 남아 있습니다.",
+  "Messages are limited to %d characters. Shorten the draft and try again.": "메시지는 최대 %d자입니다. 초안을 줄인 후 다시 시도하세요.",
   "On": "켬",
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.": "모든 앱 위에 빠른 대화 창을 엽니다. Return 키를 누르면 일반 새 대화와 동일한 위치 및 모델로 전송됩니다.",
   "Another app or Windows is using this shortcut. Choose another.":

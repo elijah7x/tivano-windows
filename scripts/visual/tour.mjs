@@ -436,6 +436,11 @@ const SCENES = [
       await quick.waitForSelector(".quick-suggest", { timeout: 5000 });
       await t.settle(1000);
       await t.shot("mention", "@ picker", quick);
+      await quick.locator(".quick-input").fill("x".repeat(16001));
+      await quick.locator(".quick-input").press("Enter");
+      await quick.waitForSelector(".quick-attachment-notice", { timeout: 5000 });
+      await t.settle(700);
+      await t.shot("over-limit", "over-limit draft notice", quick);
     },
   },
   {

@@ -14,6 +14,7 @@ import { QuickChat } from "../src/renderer/components/QuickChat";
 import { SettingsModal } from "../src/renderer/components/SettingsModal";
 import { LanguageContext } from "../src/renderer/locale";
 import { newHydraPair } from "../src/shared/hydra";
+import { TURN_TEXT_LIMIT } from "../src/shared/types";
 import type { AppInfo, Settings, Snapshot } from "../src/shared/types";
 
 type GlobalDomSlots = {
@@ -126,6 +127,26 @@ function patchMountContainer(container: Element): Element {
   return container;
 }
 
+function reactProps(el: Element): Record<string, unknown> {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  return key ? (Reflect.get(el, key) as Record<string, unknown>) : {};
+}
+
+function setTextareaValue(el: Element, value: string): void {
+  setRuntimeProp(el, "value", value);
+  setRuntimeProp(el, "selectionStart", value.length);
+  const onChange = reactProps(el).onChange as ((event: object) => void) | undefined;
+  onChange?.({ target: el, currentTarget: el });
+}
+
+function buttonByAria(container: Element, label: string): Element {
+  const button = Array.from(container.getElementsByTagName("button")).find(
+    (el) => el.getAttribute("aria-label") === label,
+  );
+  if (!button) throw new Error(`missing button ${label}`);
+  return button;
+}
+
 function syntheticInfo(mode: "mock" | "codex", codexState?: "fixture" | "unconfigured" | "unsupported"): AppInfo {
   return {
     appVersion: "0.1.0",
@@ -221,6 +242,119 @@ describe("P2-42 preset picker UI", () => {
       expect(html).toContain('aria-label="Open in Tivano"');
       expect(html).toContain('class="quick-send"');
       expect(html).toContain('class="quick-file-input"');
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("shows a visible limit notice and keeps an over-limit Quick chat draft", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    let sendCalls = 0;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      if (channel === "quick:send") {
+        sendCalls += 1;
+        return { threadId: "00000000-0000-4000-8000-000000000099" };
+      }
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      const overLimit = "x".repeat(TURN_TEXT_LIMIT + 1);
+      await act(async () => {
+        setTextareaValue(textarea, overLimit);
+      });
+      await act(async () => {
+        const onClick = reactProps(buttonByAria(container, "Send")).onClick as ((event: object) => void) | undefined;
+        onClick?.({});
+        await Promise.resolve();
+      });
+      expect(sendCalls).toBe(0);
+      expect(container.textContent ?? "").toContain(
+        `Messages are limited to ${TURN_TEXT_LIMIT} characters. Shorten the draft and try again.`,
+      );
+      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe(overLimit);
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("shows localized failure notices and keeps Quick chat drafts when send or expand fails", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    let sendCalls = 0;
+    let expandCalls = 0;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      if (channel === "quick:send") {
+        sendCalls += 1;
+        throw new Error("synthetic send failure");
+      }
+      if (channel === "quick:expand") {
+        expandCalls += 1;
+        throw new Error("synthetic expand failure");
+      }
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      await act(async () => {
+        setTextareaValue(textarea, "keep this draft");
+      });
+      await act(async () => {
+        const onClick = reactProps(buttonByAria(container, "Send")).onClick as ((event: object) => void) | undefined;
+        onClick?.({});
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(sendCalls).toBe(1);
+      expect(container.textContent ?? "").toContain("Quick chat could not send. Your draft is still here.");
+      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe("keep this draft");
+
+      await act(async () => {
+        const onClick = reactProps(buttonByAria(container, "Open in Tivano")).onClick as ((event: object) => void) | undefined;
+        onClick?.({ detail: 0 });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(expandCalls).toBe(1);
+      expect(container.textContent ?? "").toContain("Quick chat could not open in Tivano. Your draft is still here.");
+      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe("keep this draft");
       await act(async () => {
         root.unmount();
       });
