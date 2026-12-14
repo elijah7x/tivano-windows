@@ -6446,6 +6446,9 @@ html[data-appearance="dark"] .quick-stage {
   background: color-mix(in srgb, var(--surface-3) 54%, transparent);
   color: var(--text-2);
 }
+.quick-attachment-cell.failed .quick-attachment-thumb {
+  box-shadow: inset 0 0 0 2px var(--warning);
+}
 .quick-attachment-thumb img {
   display: block;
   width: 48px;

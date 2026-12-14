@@ -21,6 +21,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -398,6 +399,13 @@ const SCENES = [
     refs: ["QuickChatView.swift (no macOS quick-chat capture is present in the v3.2.2 reference set)"],
     seed: { settings: { quickChatEnabled: true } },
     run: async (t) => {
+      // Quick Chat lists the same synthetic downloads the frozen context
+      // chest offers; writing them before the panel opens keeps the tour
+      // fully isolated from the machine's real Downloads folder.
+      writeFileSync(join(t.base, "downloads", "tivano-synthetic-image.png"), Buffer.from([137, 80, 78, 71]));
+      writeFileSync(join(t.base, "downloads", "tivano-synthetic-download.txt"), "synthetic visual download");
+      utimesSync(join(t.base, "downloads", "tivano-synthetic-image.png"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+      utimesSync(join(t.base, "downloads", "tivano-synthetic-download.txt"), new Date("2026-01-01T00:01:00Z"), new Date("2026-01-01T00:01:00Z"));
       const winP = t.app.waitForEvent("window", { timeout: 8000 });
       await t.page.evaluate(() => window.tivano.invoke("quick:show", {}));
       const quick = await winP;
@@ -830,6 +838,7 @@ for (const mode of opts.modes) {
       const t = {
         app: s.app,
         page: s.page,
+        base: s.base,
         settle: (ms = 700) => sleep(ms),
         shot: async (suffix, label, targetPage) => {
           const name = suffix ? `${scene.name}-${suffix}` : scene.name;

@@ -326,7 +326,7 @@ describe("IPC request validators", () => {
       requestValidators["projects:create"]({ name: "x".repeat(121) }),
     ).toThrow(ValidationError);
     expect(() =>
-      requestValidators["turns:send"]({ threadId: uuid, text: "x".repeat(16001) }),
+      requestValidators["turns:send"]({ threadId: uuid, text: "x".repeat(TURN_TEXT_LIMIT + 1) }),
     ).toThrow(ValidationError);
     expect(
       requestValidators["quick:send"]({ text: "x".repeat(TURN_TEXT_LIMIT), openApp: false }).text,

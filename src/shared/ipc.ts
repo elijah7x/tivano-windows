@@ -407,6 +407,9 @@ export const requestValidators = {
       vObject({ name: vNonEmptyString(500), data: vBlob(64 * 1024 * 1024) }),
       8,
     )),
+    // Quick Chat download rows are opaque ids from downloads:list; main
+    // resolves them only after the new thread exists.
+    downloadIds: vOptional(vArray(vNonEmptyString(60), 8)),
   }),
   "quick:expand": vObject({
     text: vString,
@@ -418,6 +421,7 @@ export const requestValidators = {
       vObject({ name: vNonEmptyString(500), data: vBlob(64 * 1024 * 1024) }),
       8,
     )),
+    downloadIds: vOptional(vArray(vNonEmptyString(60), 8)),
   }),
   "projects:delete": vObject({ id: vId }),
   "threads:create": vObject({

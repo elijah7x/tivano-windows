@@ -494,18 +494,38 @@ export async function runShelfChecks({ launch: launchApp, instances, snap, check
 
 // ---- session 31: P0-21 quick chat — floating panel, context, send, expand, hide -------
 export async function runQuickChecks({ launch: launchApp, instances, snap, outDir, check, boundedClose }) {
-  const { mkdirSync } = await import("node:fs");
+  const { mkdirSync, rmSync, utimesSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
     if (!ok) throw new Error(name);
   };
-  const s = await launchApp({ TIVANO_TEST_QUICK_NO_BLUR: "1" }, "quick-chat");
+  const downloadsDir = join(outDir, "quick-downloads");
+  mkdirSync(downloadsDir, { recursive: true });
+  writeFileSync(join(downloadsDir, "beta-quick-image.png"), Buffer.from([137, 80, 78, 71]));
+  writeFileSync(join(downloadsDir, "alpha-quick-download.txt"), "synthetic quick download");
+  writeFileSync(join(downloadsDir, "gamma-vanishing-download.txt"), "synthetic vanishing download");
+  utimesSync(join(downloadsDir, "beta-quick-image.png"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+  utimesSync(join(downloadsDir, "alpha-quick-download.txt"), new Date("2026-01-01T00:01:00Z"), new Date("2026-01-01T00:01:00Z"));
+  utimesSync(join(downloadsDir, "gamma-vanishing-download.txt"), new Date("2025-12-31T23:59:00Z"), new Date("2025-12-31T23:59:00Z"));
+  const s = await launchApp({
+    TIVANO_TEST_QUICK_NO_BLUR: "1",
+    TIVANO_DOWNLOADS_DIR: downloadsDir,
+  }, "quick-chat");
   instances.push(s);
   const { app, proc } = s;
   const page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
+  const waitThreadCount = async (count, timeout = 10000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      const state = await snap(page);
+      if (state.threads.length > count) return state;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`timed out waiting for more than ${count} quick-chat threads`);
+  };
   const threadsBefore = new Set(
     (await snap(page)).threads.map((t) => t.id),
   );
@@ -563,6 +583,45 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
       contextMetrics.search,
     contextMetrics,
   );
+  const alphaDownload = quick.locator(".quick-context-row", { hasText: "alpha-quick-download.txt" });
+  await alphaDownload.waitFor({ timeout: 5000 });
+  const downloadRowMetrics = await quick.evaluate(() => {
+    const row = [...document.querySelectorAll(".quick-context-row")]
+      .find((el) => el.textContent?.includes("alpha-quick-download.txt"));
+    return {
+      section: row?.closest(".quick-context-section")?.querySelector(".quick-context-section-label")?.textContent,
+      detail: row?.querySelector(".quick-context-row-detail")?.textContent,
+    };
+  });
+  verify(
+    "QC-01c2 recent downloads appear as opaque rows under Files & attachments",
+    downloadRowMetrics.section === "Files & attachments" &&
+      typeof downloadRowMetrics.detail === "string" &&
+      downloadRowMetrics.detail.startsWith("Recent download"),
+    downloadRowMetrics,
+  );
+  await quick.fill(".quick-context-search input", "beta-quick");
+  await quick.locator(".quick-context-row", { hasText: "beta-quick-image.png" }).waitFor({ timeout: 5000 });
+  const filteredDownloadRows = await quick.evaluate(() => ({
+    alpha: [...document.querySelectorAll(".quick-context-row")].some((el) => el.textContent?.includes("alpha-quick-download.txt")),
+    beta: [...document.querySelectorAll(".quick-context-row")].some((el) => el.textContent?.includes("beta-quick-image.png")),
+  }));
+  verify(
+    "QC-01c3 context search filters recent downloads by name",
+    !filteredDownloadRows.alpha && filteredDownloadRows.beta,
+    filteredDownloadRows,
+  );
+  await quick.fill(".quick-context-search input", "");
+  await alphaDownload.waitFor({ timeout: 5000 });
+  await alphaDownload.click();
+  await quick.waitForSelector(".quick-attachment-cell", { timeout: 5000 });
+  const downloadChip = await quick.evaluate(() =>
+    [...document.querySelectorAll(".quick-attachment-cell")].some((el) => el.getAttribute("title") === "alpha-quick-download.txt"),
+  );
+  verify("QC-01c4 picking a download attaches its opaque id to the quick draft", downloadChip, { downloadChip });
+
+  await quick.locator('[aria-label="Add files, chats, or skills"]').click();
+  await quick.waitForSelector(".quick-context-tabs", { timeout: 5000 });
   await quick.locator(".quick-context-row", { hasText: "/plan" }).click();
   const planVisible = await quick.evaluate(() => ({
     chip: !!document.querySelector(".quick-chip"),
@@ -602,11 +661,7 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   );
   await quick.fill(".quick-input", "quick hello");
   await quick.press(".quick-input", "Enter");
-  await page.waitForFunction(
-    (n) => window.tivano.invoke("state:get", {}).then((s) => s.threads.length > n),
-    threadsBefore.size,
-    { timeout: 10000 },
-  );
+  await waitThreadCount(threadsBefore.size, 10000);
   const sentSnap = await snap(page);
   const quickThread = sentSnap.threads.find((t) => !threadsBefore.has(t.id));
   verify(
@@ -618,9 +673,18 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
         (m) =>
           m.role === "user" &&
           m.content === "quick hello" &&
-          m.attachments?.some((a) => a.name === "quick-note.txt"),
+          m.attachments?.some((a) => a.name === "quick-note.txt") &&
+          m.attachments?.some((a) => a.name === "alpha-quick-download.txt"),
       ),
     { id: quickThread?.id, selected: sentSnap.selectedThreadId },
+  );
+  // Wait for the send promise's renderer cleanup as well as the engine
+  // turn: the panel hides immediately, and a draft composed before that
+  // cleanup lands must not be mistaken for the submitted one.
+  await quick.waitForFunction(
+    () => document.querySelector(".quick-input")?.value === "" && !document.querySelector(".quick-attachment-cell"),
+    null,
+    { timeout: 5000 },
   );
 
   // QC-03: typed draft survives hide + show (the panel keeps its DOM).
@@ -629,6 +693,38 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   await page.evaluate(() => window.tivano.invoke("quick:show", {}));
   const quick2 = app.windows().find((w) => w.url().includes("#quick"));
   await quick2.waitForSelector(".quick-input", { timeout: 8000 });
+
+  const threadsBeforeVanishedSend = (await snap(page)).threads.length;
+  await quick2.locator('[aria-label="Add files, chats, or skills"]').click();
+  await quick2.waitForSelector(".quick-context-tabs", { timeout: 5000 });
+  await quick2.fill(".quick-context-search input", "gamma-vanishing");
+  const vanishingRow = quick2.locator(".quick-context-row", { hasText: "gamma-vanishing-download.txt" });
+  await vanishingRow.waitFor({ timeout: 5000 });
+  await vanishingRow.click();
+  await quick2.waitForSelector(".quick-attachment-cell", { timeout: 5000 });
+  rmSync(join(downloadsDir, "gamma-vanishing-download.txt"), { force: true });
+  await quick2.press(".quick-input", "Enter");
+  await quick2.waitForSelector(".quick-attachment-cell.failed", { timeout: 5000 });
+  const vanishedSendState = await quick2.evaluate(() => ({
+    notice: document.querySelector(".quick-attachment-notice")?.textContent ?? "",
+    failedChips: document.querySelectorAll(".quick-attachment-cell.failed").length,
+    chips: document.querySelectorAll(".quick-attachment-cell").length,
+  }));
+  const quickVisibleAfterFailure = await page.evaluate(() =>
+    window.tivano.invoke("quick:state", {}).then((s) => s.visible));
+  const threadsAfterVanishedSend = (await snap(page)).threads.length;
+  verify(
+    "QC-02b a vanished download stays as a marked chip and no empty thread is left",
+    quickVisibleAfterFailure === true &&
+      vanishedSendState.failedChips === 1 &&
+      vanishedSendState.chips === 1 &&
+      vanishedSendState.notice.includes("download") &&
+      threadsAfterVanishedSend === threadsBeforeVanishedSend,
+    { vanishedSendState, quickVisibleAfterFailure, threadsBeforeVanishedSend, threadsAfterVanishedSend },
+  );
+  await quick2.locator(".quick-attachment-remove").click();
+  await quick2.waitForFunction(() => !document.querySelector(".quick-attachment-cell"), null, { timeout: 5000 });
+
   await quick2.fill(".quick-input", "draft survives");
   await quick2.press(".quick-input", "Escape");
   await page.waitForFunction(
@@ -644,11 +740,7 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   // the text into its composer on the first click.
   const expandBefore = await snap(page);
   await quick2.locator('[aria-label="Open in Tivano"]').click();
-  await page.waitForFunction(
-    (n) => window.tivano.invoke("state:get", {}).then((s) => s.threads.length > n),
-    expandBefore.threads.length,
-    { timeout: 8000 },
-  );
+  await waitThreadCount(expandBefore.threads.length, 8000);
   await page.waitForFunction(
     () => document.querySelector(".composer textarea")?.value === "draft survives",
     null,
@@ -696,4 +788,71 @@ export async function runQuickChecks({ launch: launchApp, instances, snap, outDi
   );
 
   await boundedClose(app, proc, {});
+
+  // QC-06: real blur-hide handoff. The main quick-chat session keeps the
+  // deterministic no-blur test seam because it drives two windows through
+  // CDP; this separate instance does not, so a regression that focuses the
+  // main window during a failed-download expand is observed as the panel
+  // disappearing before its marked chip can be read.
+  writeFileSync(join(downloadsDir, "gamma-vanishing-download.txt"), "synthetic vanishing download");
+  const sBlur = await launchApp({
+    TIVANO_DOWNLOADS_DIR: downloadsDir,
+  }, "quick-chat-real-blur");
+  instances.push(sBlur);
+  const { app: blurApp, proc: blurProc } = sBlur;
+  const blurPage = await blurApp.firstWindow();
+  await blurPage.waitForSelector(".sidebar-head", { timeout: 15000 });
+  await blurPage.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      language: "en",
+      quickChatEnabled: true,
+      recentDownloadsPicker: true,
+    }));
+  const blurWinP = blurApp.waitForEvent("window", { timeout: 8000 });
+  await blurPage.evaluate(() => window.tivano.invoke("quick:show", {}));
+  await blurWinP;
+  const blurQuick = blurApp.windows().find((w) => w.url().includes("#quick"));
+  verify("QC-06a real-blur quick chat window opens", !!blurQuick, {
+    windows: blurApp.windows().length,
+  });
+  await blurQuick.waitForSelector(".quick-input", { timeout: 8000 });
+  await blurQuick.locator('[aria-label="Add files, chats, or skills"]').click();
+  await blurQuick.waitForSelector(".quick-context-tabs", { timeout: 5000 });
+  await blurQuick.fill(".quick-context-search input", "gamma-vanishing");
+  const blurVanishingRow = blurQuick.locator(".quick-context-row", { hasText: "gamma-vanishing-download.txt" });
+  await blurVanishingRow.waitFor({ timeout: 5000 });
+  await blurVanishingRow.click();
+  await blurQuick.waitForSelector(".quick-attachment-cell", { timeout: 5000 });
+  rmSync(join(downloadsDir, "gamma-vanishing-download.txt"), { force: true });
+  await blurQuick.fill(".quick-input", "expand with a vanished download");
+  await blurQuick.locator('[aria-label="Open in Tivano"]').click();
+  await blurQuick.waitForSelector(".quick-attachment-cell.failed", { timeout: 5000 });
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  const realBlurFailureState = await blurPage.evaluate(() =>
+    window.tivano.invoke("quick:state", {}).then((s) => s.visible));
+  const realBlurChipState = await blurQuick.evaluate(() => ({
+    notice: document.querySelector(".quick-attachment-notice")?.textContent ?? "",
+    failedChips: document.querySelectorAll(".quick-attachment-cell.failed").length,
+  }));
+  verify(
+    "QC-06b failed expand keeps the panel open for its marked download chip",
+    realBlurFailureState === true &&
+      realBlurChipState.failedChips === 1 &&
+      realBlurChipState.notice.includes("download"),
+    { realBlurFailureState, realBlurChipState },
+  );
+  await blurPage.evaluate(() => window.tivano.invoke("window:focus", {}));
+  await blurPage.waitForFunction(
+    () => window.tivano.invoke("quick:state", {}).then((s) => s.visible === false),
+    null,
+    { timeout: 8000 },
+  );
+  const clickAwayQuickVisible = await blurPage.evaluate(() =>
+    window.tivano.invoke("quick:state", {}).then((s) => s.visible));
+  verify(
+    "QC-06c an ordinary later focus of the main window still counts as click-away",
+    clickAwayQuickVisible === false,
+    { clickAwayQuickVisible },
+  );
+  await boundedClose(blurApp, blurProc, {});
 }

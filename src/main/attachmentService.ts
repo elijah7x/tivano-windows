@@ -9,7 +9,9 @@
 // file path — no provider in this build consumes image blocks, so the
 // frozen image-input split is honestly out of scope.
 
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, createWriteStream, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { basename, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -50,8 +52,6 @@ interface AttachmentDeps {
 /** A single dialog batch can't pick more than this many files — the
  *  frozen per-message cap is enforced separately downstream. */
 const MAX_PICK_BATCH = 32;
-/** Refuse pathological copies (frozen Storage bounds the library too). */
-const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
 export class AttachmentService {
   constructor(private readonly deps: AttachmentDeps) {}
@@ -78,17 +78,21 @@ export class AttachmentService {
   async addPaths(threadId: string, paths: string[]): Promise<AttachPickResult> {
     const files: { id: string; name: string; size: number; path: string }[] = [];
     for (const src of paths.slice(0, MAX_PICK_BATCH)) {
+      let id: string | undefined;
       try {
-        const stat = statSync(src);
-        if (!stat.isFile() || stat.size > MAX_FILE_BYTES) continue;
-        const id = randomUUID();
+        const info = await stat(src);
+        if (!info.isFile()) continue;
+        id = randomUUID();
         const name = AttachmentService.copyName(src);
         const dest = join(this.deps.attachmentsRoot, id, name);
-        mkdirSync(join(this.deps.attachmentsRoot, id), { recursive: true });
-        copyFileSync(src, dest);
-        files.push({ id, name: basename(src), size: stat.size, path: dest });
+        await mkdir(join(this.deps.attachmentsRoot, id), { recursive: true });
+        // Streaming keeps large copies off the main thread and also reads
+        // Windows alternate-stream paths that CopyFile rejects.
+        await pipeline(createReadStream(src), createWriteStream(dest));
+        files.push({ id, name: basename(src), size: info.size, path: dest });
       } catch {
         // Unreadable/vanishing picks are skipped, never fatal.
+        if (id) rmSync(join(this.deps.attachmentsRoot, id), { recursive: true, force: true });
       }
     }
     return this.commit(threadId, files);
@@ -103,14 +107,16 @@ export class AttachmentService {
   ): Promise<AttachPickResult> {
     const files: { id: string; name: string; size: number; path: string }[] = [];
     for (const b of blobs.slice(0, MAX_PICK_BATCH)) {
+      let id: string | undefined;
       try {
-        const id = randomUUID();
+        id = randomUUID();
         const dest = join(this.deps.attachmentsRoot, id, AttachmentService.copyName(b.name));
-        mkdirSync(join(this.deps.attachmentsRoot, id), { recursive: true });
-        writeFileSync(dest, b.data);
+        await mkdir(join(this.deps.attachmentsRoot, id), { recursive: true });
+        await writeFile(dest, b.data);
         files.push({ id, name: basename(b.name) || "file", size: b.data.byteLength, path: dest });
       } catch {
         // Write failures are skipped, never fatal.
+        if (id) rmSync(join(this.deps.attachmentsRoot, id), { recursive: true, force: true });
       }
     }
     return this.commit(threadId, files);
