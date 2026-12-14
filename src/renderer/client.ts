@@ -12,6 +12,7 @@ import type { AttachmentRef, ChatThread, Snapshot } from "../shared/types";
 import { makeQuote, serializeOutgoing } from "../shared/replyQuote";
 import type { ReplyQuote } from "../shared/replyQuote";
 import { translate } from "./i18n";
+import { displayThreadTitle } from "./threadTitle";
 import { playFinishChime } from "./finishChime";
 import { emitMemoryPressure, setWindowActive } from "./appActivity";
 import { clearMarkdownCache } from "./markdown";
@@ -55,11 +56,14 @@ function postThreadNotification(
   const fire = () => {
     try {
       // Clicking the notification selects that thread.
-      const n = new Notification(thread.title || "Tivano", {
-        body: translate(s.settings.language, opts.body),
-        tag: opts.tag,
-        silent: opts.silent,
-      });
+      const n = new Notification(
+        displayThreadTitle(thread.title, (key) => translate(s.settings.language, key)) || "Tivano",
+        {
+          body: translate(s.settings.language, opts.body),
+          tag: opts.tag,
+          silent: opts.silent,
+        },
+      );
       n.onclick = () => {
         void api().invoke("threads:select", { id: targetId });
       };

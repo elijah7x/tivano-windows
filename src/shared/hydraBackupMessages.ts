@@ -74,31 +74,89 @@ const catalogs: Record<Exclude<LanguageId, "en">, Record<string, string>> = {
   },
 };
 
+const subagentTimelineCatalogs: Partial<Record<Exclude<LanguageId, "en">, Record<string, string>>> = {
+  "zh-Hans": {
+    "Out of time; stopped by Tivano.": "超时；已由 Tivano 停止。",
+    "Stalled: no edits or tool calls for 10 minutes; stopped by Tivano.": "卡住了：10 分钟没有编辑或工具调用，已由 Tivano 停止。",
+    "One sub-agent went out before the turn stopped; the rest were not sent.": "一个子代理在本轮停止前已派出；其余子代理未派出。",
+    "One sub-agent went out before the turn failed; the rest were not sent.": "一个子代理在本轮失败前已派出；其余子代理未派出。",
+    "%d sub-agents went out before the turn stopped; the rest were not sent.": "%d 个子代理在本轮停止前已派出；其余子代理未派出。",
+    "%d sub-agents went out before the turn failed; the rest were not sent.": "%d 个子代理在本轮失败前已派出；其余子代理未派出。",
+    "No sub-agents went out: the turn stopped before they could start. Ask again to send them.": "未派出子代理：本轮在派出前已停止。再次请求即可派出。",
+    "No sub-agents went out: the turn was stopped before they could start. Ask again to send them.": "未派出子代理：本轮在派出前已被停止。再次请求即可派出。",
+    "No sub-agents went out: the turn failed before they could start. Ask again to send them.": "未派出子代理：本轮在派出前失败了。再次请求即可派出。",
+  },
+  "zh-Hant": {
+    "Out of time; stopped by Tivano.": "超時；已由 Tivano 停止。",
+    "Stalled: no edits or tool calls for 10 minutes; stopped by Tivano.": "已停滯：10 分鐘內沒有編輯或工具呼叫，已由 Tivano 停止。",
+    "One sub-agent went out before the turn stopped; the rest were not sent.": "一個子代理在本輪停止前已派出；其餘子代理未派出。",
+    "One sub-agent went out before the turn failed; the rest were not sent.": "一個子代理在本輪失敗前已派出；其餘子代理未派出。",
+    "%d sub-agents went out before the turn stopped; the rest were not sent.": "%d 個子代理在本輪停止前已派出；其餘子代理未派出。",
+    "%d sub-agents went out before the turn failed; the rest were not sent.": "%d 個子代理在本輪失敗前已派出；其餘子代理未派出。",
+    "No sub-agents went out: the turn stopped before they could start. Ask again to send them.": "未派出子代理：本輪在派出前已停止。再次請求即可派出。",
+    "No sub-agents went out: the turn was stopped before they could start. Ask again to send them.": "未派出子代理：本輪在派出前已停止。再次請求即可派出。",
+    "No sub-agents went out: the turn failed before they could start. Ask again to send them.": "未派出子代理：本輪在派出前失敗。再次請求即可派出。",
+  },
+  ja: {
+    "Out of time; stopped by Tivano.": "時間切れのため、Tivano が停止しました。",
+    "Stalled: no edits or tool calls for 10 minutes; stopped by Tivano.": "停滞：10 分間編集やツール呼び出しがなかったため、Tivano が停止しました。",
+    "One sub-agent went out before the turn stopped; the rest were not sent.": "1 つのサブエージェントはターンが停止する前に開始されました。残りは開始されませんでした。",
+    "One sub-agent went out before the turn failed; the rest were not sent.": "1 つのサブエージェントはターンが失敗する前に開始されました。残りは開始されませんでした。",
+    "%d sub-agents went out before the turn stopped; the rest were not sent.": "%d 個のサブエージェントはターンが停止する前に開始されました。残りは開始されませんでした。",
+    "%d sub-agents went out before the turn failed; the rest were not sent.": "%d 個のサブエージェントはターンが失敗する前に開始されました。残りは開始されませんでした。",
+    "No sub-agents went out: the turn stopped before they could start. Ask again to send them.": "サブエージェントは起動しませんでした：開始前にターンが停止しました。再度リクエストして起動してください。",
+    "No sub-agents went out: the turn was stopped before they could start. Ask again to send them.": "サブエージェントは起動しませんでした：開始前にターンが停止されました。再度リクエストして起動してください。",
+    "No sub-agents went out: the turn failed before they could start. Ask again to send them.": "サブエージェントは起動しませんでした：開始前にターンが失敗しました。再度リクエストして起動してください。",
+  },
+  ko: {
+    "Out of time; stopped by Tivano.": "시간이 초과되어 Tivano가 중지했습니다.",
+    "Stalled: no edits or tool calls for 10 minutes; stopped by Tivano.": "정체됨: 10분 동안 편집이나 도구 호출이 없어 Tivano가 중지했습니다.",
+    "One sub-agent went out before the turn stopped; the rest were not sent.": "턴이 중지되기 전에 하위 에이전트 1개가 시작되었고, 나머지는 시작되지 않았습니다.",
+    "One sub-agent went out before the turn failed; the rest were not sent.": "턴이 실패하기 전에 하위 에이전트 1개가 시작되었고, 나머지는 시작되지 않았습니다.",
+    "%d sub-agents went out before the turn stopped; the rest were not sent.": "턴이 중지되기 전에 하위 에이전트 %d개가 시작되었고, 나머지는 시작되지 않았습니다.",
+    "%d sub-agents went out before the turn failed; the rest were not sent.": "턴이 실패하기 전에 하위 에이전트 %d개가 시작되었고, 나머지는 시작되지 않았습니다.",
+    "No sub-agents went out: the turn stopped before they could start. Ask again to send them.": "하위 에이전트가 실행되지 않았습니다: 시작되기 전에 턴이 중지되었습니다. 다시 요청하여 실행하세요.",
+    "No sub-agents went out: the turn was stopped before they could start. Ask again to send them.": "하위 에이전트가 실행되지 않았습니다: 시작되기 전에 턴이 중지되었습니다. 다시 요청하여 실행하세요.",
+    "No sub-agents went out: the turn failed before they could start. Ask again to send them.": "하위 에이전트가 실행되지 않았습니다: 시작되기 전에 턴이 실패했습니다. 다시 요청하여 실행하세요.",
+  },
+  fr: {
+    "Out of time; stopped by Tivano.": "Temps écoulé ; arrêté par Tivano.",
+    "Stalled: no edits or tool calls for 10 minutes; stopped by Tivano.": "Bloqué : aucune modification ni appel d’outil pendant 10 minutes ; arrêté par Tivano.",
+    "One sub-agent went out before the turn stopped; the rest were not sent.": "Un sous-agent est parti avant l’arrêt du tour ; les autres n’ont pas été envoyés.",
+    "One sub-agent went out before the turn failed; the rest were not sent.": "Un sous-agent est parti avant l’échec du tour ; les autres n’ont pas été envoyés.",
+    "%d sub-agents went out before the turn stopped; the rest were not sent.": "%d sous-agents sont partis avant l’arrêt du tour ; les autres n’ont pas été envoyés.",
+    "%d sub-agents went out before the turn failed; the rest were not sent.": "%d sous-agents sont partis avant l’échec du tour ; les autres n’ont pas été envoyés.",
+    "No sub-agents went out: the turn stopped before they could start. Ask again to send them.": "Aucun sous-agent envoyé : le tour a été arrêté avant leur démarrage. Redemandez pour les lancer.",
+    "No sub-agents went out: the turn was stopped before they could start. Ask again to send them.": "Aucun sous-agent envoyé : le tour a été arrêté avant leur démarrage. Redemandez pour les lancer.",
+    "No sub-agents went out: the turn failed before they could start. Ask again to send them.": "Aucun sous-agent envoyé : le tour a échoué avant leur démarrage. Redemandez pour les lancer.",
+  },
+};
+
 export function translateHydraBackupMessage(
   lang: LanguageId,
   key: string,
   vars: string[] = [],
 ): string {
-  let s = lang === "en" ? key : (catalogs[lang]?.[key] ?? key);
+  let s = lang === "en" ? key : (catalogs[lang]?.[key] ?? subagentTimelineCatalogs[lang]?.[key] ?? key);
   let i = 0;
   s = s.replace(/%lld|%@|%d/g, (m) => (i < vars.length ? vars[i++]! : m));
   return s;
 }
 
 export function hydraBackupMessageKeys(): string[] {
-  return Object.keys(catalogs["zh-Hans"]);
+  return [...Object.keys(catalogs["zh-Hans"]), ...Object.keys(subagentTimelineCatalogs["zh-Hans"] ?? {})];
 }
 
 export function hydraBackupMessageTemplate(
   lang: LanguageId,
   key: string,
 ): string | undefined {
-  return lang === "en" ? undefined : catalogs[lang]?.[key];
+  return lang === "en" ? undefined : (catalogs[lang]?.[key] ?? subagentTimelineCatalogs[lang]?.[key]);
 }
 
 export function hydraBackupMessageFor(
   lang: Exclude<LanguageId, "en">,
   key: string,
 ): string | undefined {
-  return catalogs[lang][key];
+  return catalogs[lang][key] ?? subagentTimelineCatalogs[lang]?.[key];
 }

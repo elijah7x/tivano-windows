@@ -287,6 +287,13 @@ describe("configuration gates", () => {
     expect(() => p.start(ctx("hi"), cb)).toThrow(CodexProviderError);
     expect(() => p.start(ctx("hi"), cb)).toThrow(/CODEX_NOT_CONFIGURED/);
   });
+  it("keeps the offline runtime child launch out of the public descriptor", () => {
+    const { p } = provider({}, cfg());
+    expect(p.descriptor.label).toBe("Codex (offline runtime)");
+    expect(p.descriptor.runtimeInfo).toBeUndefined();
+    expect(JSON.stringify(p.descriptor)).not.toContain("codex-app-server.mjs");
+  });
+
   it("real + unsupported tree capability → CODEX_REAL_UNAVAILABLE (fail closed)", () => {
     const { p } = provider(
       {},
@@ -356,7 +363,7 @@ describe("fixture end-to-end (real child)", () => {
     p.start(ctx("hello there"), cb);
     await waitFor(() => c.done);
     expect(c.errors).toEqual([]);
-    expect(c.chunks.join("")).toContain("fixture response: hello there");
+    expect(c.chunks.join("")).toContain("offline response: hello there");
     expect(bindings.get("local-1")?.codexThreadId).toMatch(/^thread-\d+-\w+-\d+$/);
     expect(bound).toHaveLength(1);
     expect(bound[0]!.providerId).toBe("codex");
@@ -375,7 +382,7 @@ describe("fixture end-to-end (real child)", () => {
     // a different directory is a contract violation, not a new turn.
     p.start(ctx("second", { turnId: "local-turn-2", ...(firstCtx.workspace ? { workspace: firstCtx.workspace } : {}) }), c2.cb);
     await waitFor(() => c2.c.done);
-    expect(c2.c.chunks.join("")).toContain("fixture response: second");
+    expect(c2.c.chunks.join("")).toContain("offline response: second");
     expect(p.sessionCount()).toBe(1);
     await p.dispose();
   }, 20000);
@@ -386,7 +393,7 @@ describe("fixture end-to-end (real child)", () => {
     const handle = p.start(ctx("please approval"), cb);
     await waitFor(() => c.approvals.length === 1);
     expect(c.approvals[0]!.kind).toBe("command");
-    expect(c.approvals[0]!.title).toBe("echo fixture-command");
+    expect(c.approvals[0]!.title).toBe("echo offline-command");
     // Frozen decisionOptions: the server's availableDecisions become the
     // card options — deny-class first in the array, ApprovalCard reverses.
     expect(c.approvals[0]!.options.map((o) => o.id)).toEqual([
@@ -438,7 +445,7 @@ describe("fixture end-to-end (real child)", () => {
     const { cb, c } = cbCollect();
     p.start(ctx("run tool"), cb);
     await waitFor(() => c.done);
-    expect(c.tools.some((t) => t.status === "started" && t.title.includes("fixture-tool"))).toBe(true);
+    expect(c.tools.some((t) => t.status === "started" && t.title.includes("offline-tool"))).toBe(true);
     expect(c.tools.some((t) => t.status === "completed")).toBe(true);
     await p.dispose();
   }, 15000);
@@ -448,7 +455,7 @@ describe("fixture end-to-end (real child)", () => {
     const { cb, c } = cbCollect();
     p.start(ctx("fail now"), cb);
     await waitFor(() => c.errors.length === 1);
-    expect(c.errors[0]).toContain("fixture failure");
+    expect(c.errors[0]).toContain("offline failure");
     await p.dispose();
   }, 15000);
 

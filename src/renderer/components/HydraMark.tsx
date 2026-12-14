@@ -1,10 +1,10 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F21/F22/P2-79: the chat-top Hydra / Chimera sub-agent mark — frozen
-// HydraButton parity, bounded. In Hydra mode, click opens the read-once
+// F21/F22/P2-79: the chat-top Sub-agents / Chimera sub-agent mark — frozen
+// HydraButton parity, bounded. In Sub-agents mode, click opens the read-once
 // intro until seen, then the explainer note (no heads) or panel toggle
 // (heads out); in adaptive (Chimera) mode, renders the Chimera emblem
-// with live working count, suppresses the Hydra intro, and toggles the
+// with live working count, suppresses the Sub-agents intro, and toggles the
 // sub-agent panel directly when heads are present. Right-click opens
 // the per-chat switch; the mark dims while sub-agents are off.
 
@@ -128,7 +128,6 @@ export function HydraMark(props: {
   const activeHeads = props.heads.filter((h) => !h.isArchived);
   const hasHeads = activeHeads.length > 0;
   const running = activeHeads.filter((h) => h.hydraHead?.status === "running").length;
-  const useSubagentCopy = isChimera || subagentMode === "adaptive";
   const { popRef: hydraPopRef, position: hydraPopPos } = useAnchoredPopover<HTMLDivElement>({
     open: pop !== null,
     targetKey: pop === null ? null : `${props.thread.id}:${pop}`,
@@ -139,7 +138,7 @@ export function HydraMark(props: {
     align: "center",
     constrainSideHeight: true,
     gap: 8,
-    layoutKey: `${pop ?? "closed"}:${useSubagentCopy}:${globalOn}:${isOn}:${isChimera}`,
+    layoutKey: `${pop ?? "closed"}:${globalOn}:${isOn}:${isChimera}`,
   });
 
   useEffect(() => {
@@ -150,7 +149,7 @@ export function HydraMark(props: {
     if (isChimera && pop === "intro") setPop(null);
   }, [isChimera, pop]);
 
-  // Frozen: the first chat's Hydra intro opens by itself until read (Hydra mode only).
+  // Frozen: the first chat's Sub-agents intro opens by itself until read (Sub-agents mode only).
   const introArmed = useRef(false);
   useEffect(
     () =>
@@ -205,7 +204,7 @@ export function HydraMark(props: {
     const calls: Promise<unknown>[] = [
       callApi("threads:set-hydra", { threadId: props.thread.id, enabled }),
     ];
-    // Frozen "Turn Hydra on" (global off) flips Settings and the chat.
+    // Frozen "Turn sub-agents on" (global off) flips Settings and the chat.
     if (enabled && !globalOn)
       calls.unshift(callApi("settings:set", { hydraEnabled: true }));
     for (const c of calls) void c.catch(() => {});
@@ -243,8 +242,8 @@ export function HydraMark(props: {
           : t("Sub-agents are off for this chat");
       }
       return !globalOn
-        ? t("Hydra is off in Settings")
-        : t("Hydra is off for this chat");
+        ? t("Sub-agents are off in Settings")
+        : t("Sub-agents are off for this chat");
     }
     if (isChimera) {
       const parts = [t("Sub-agents are on"), t("Adaptive sub-agents")];
@@ -258,17 +257,17 @@ export function HydraMark(props: {
       else parts.push(props.panelHidden ? t("Show the panel") : t("Hide the panel"));
       return parts.join(" · ");
     }
-    const parts = [t("Hydra is on")];
-    parts.push(t("Heads run on this chat's model"));
+    const parts = [t("Sub-agents are on")];
+    parts.push(t("Sub-agents run on this chat's model"));
     if (running > 0)
-      parts.push(running === 1 ? t("1 head working") : t("%d heads working", String(running)));
-    if (!hasHeads) parts.push(t("No heads out yet"));
+      parts.push(running === 1 ? t("1 sub-agent working") : t("%d sub-agents working", String(running)));
+    if (!hasHeads) parts.push(t("No sub-agents out yet"));
     else parts.push(props.panelHidden ? t("Show the panel") : t("Hide the panel"));
     return parts.join(" · ");
   };
 
   const ariaLabel = (): string => {
-    if (!isChimera) return useSubagentCopy ? t("Sub-agents") : t("Hydra");
+    if (!isChimera) return t("Sub-agents");
     if (!hasHeads) return t("Sub-agents are on, no sub-agents out yet");
     if (running === 0) return t("Sub-agents are on, show the panel");
     return running === 1
@@ -316,7 +315,7 @@ export function HydraMark(props: {
           className="hydra-mark-pop hydra-intro-pop"
           style={anchoredPopoverStyle(hydraPopPos)}
           role="dialog"
-          aria-label={t("Meet Hydra")}
+          aria-label={t("Meet sub-agents")}
         >
           <div className="hi-head">
             <span className="hi-glyphs" aria-hidden="true">
@@ -325,9 +324,9 @@ export function HydraMark(props: {
               ))}
             </span>
             <div>
-              <div className="hi-title">{t("Meet Hydra")}</div>
+              <div className="hi-title">{t("Meet sub-agents")}</div>
               <div className="hi-sub">
-                {t("Hydra is on. Big jobs go out to a team of heads, so this chat leads instead of doing everything itself.")}
+                {t("Sub-agents are on. This chat leads the work, delegating independent pieces to parallel sub-agents instead of doing everything itself.")}
               </div>
             </div>
           </div>
@@ -339,7 +338,7 @@ export function HydraMark(props: {
             </span>
             <div>
               <div className="hi-step-title">{t("You ask, the chat leads")}</div>
-              <div className="hi-step-line">{t("Ask as you always do. Small things it does itself; anything bigger it splits into briefs.")}</div>
+              <div className="hi-step-line">{t("Ask as you always do. The lead keeps tightly coupled work and decides which independent pieces to brief to sub-agents.")}</div>
             </div>
           </div>
           <div className="hi-step">
@@ -349,8 +348,8 @@ export function HydraMark(props: {
               ))}
             </span>
             <div>
-              <div className="hi-step-title">{t("Heads go out in parallel")}</div>
-              <div className="hi-step-line">{t("Each head gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.")}</div>
+              <div className="hi-step-title">{t("Sub-agents go out in parallel")}</div>
+              <div className="hi-step-line">{t("Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.")}</div>
             </div>
           </div>
           <div className="hi-step">
@@ -361,12 +360,12 @@ export function HydraMark(props: {
             </div>
           </div>
           <div className="hi-pairs">
-            <div className="hi-step-title">{t("Pairs")}</div>
+            <div className="hi-step-title">{t("Combos")}</div>
             <div className="hi-pairs-line">
-              {t("A pair says which model leads and which model, or which provider, runs the heads. Without one, the heads run on this chat's model at a working effort. Pairs live in the model picker and in Settings › Hydra.")}
+              {t("A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agents & Combos.")}
             </div>
           </div>
-          <div className="hi-hint">{t("Right-click the mark to switch Hydra off or on per chat.")}</div>
+          <div className="hi-hint">{t("Right-click the sub-agent button to switch sub-agents off or on per chat.")}</div>
           <div className="hi-actions">
             <button
               type="button"
@@ -390,7 +389,7 @@ export function HydraMark(props: {
           className="hydra-mark-pop hydra-idle-pop"
           style={anchoredPopoverStyle(hydraPopPos)}
           role="dialog"
-          aria-label={isChimera ? t("Sub-agents") : t("Hydra")}
+          aria-label={t("Sub-agents")}
         >
           {isChimera ? (
             <>
@@ -407,14 +406,14 @@ export function HydraMark(props: {
             </>
           ) : (
             <>
-              <div className="hmi-title">{t("Hydra is on")}</div>
-              <div className="hmi-note">{t("Heads run on this chat's model and effort.")}</div>
+              <div className="hmi-title">{t("Sub-agents are on")}</div>
+              <div className="hmi-note">{t("Sub-agents run on this chat's model and effort.")}</div>
               <div className="hmi-sep" />
               <div className="hmi-note">
-                {t("No heads are out yet. Ask for something big enough to split up and this chat sends them out, each with a panel of its own.")}
+                {t("No sub-agents are out yet. Send a request and the lead will decide what to do itself and what to delegate. Each sub-agent gets a panel of its own.")}
               </div>
               <div className="hmi-sep" />
-              <div className="hmi-note dim">{t("Right-click the mark to switch Hydra off for this chat.")}</div>
+              <div className="hmi-note dim">{t("Right-click the sub-agent button to switch sub-agents off for this chat.")}</div>
             </>
           )}
         </div>
@@ -428,31 +427,23 @@ export function HydraMark(props: {
         >
           {!globalOn ? (
             <>
-              <div className="hmi-title">
-                {useSubagentCopy ? t("Sub-agents are off in Settings") : t("Hydra is off in Settings")}
-              </div>
+              <div className="hmi-title">{t("Sub-agents are off in Settings")}</div>
               <button type="button" className="hmi-item" onClick={() => flip(true)}>
-                {useSubagentCopy ? t("Turn sub-agents on") : t("Turn Hydra on")}
+                {t("Turn sub-agents on")}
               </button>
             </>
           ) : (
             <>
               <div className="hmi-title">
-                {useSubagentCopy
-                  ? isOn
-                    ? t("Sub-agents are on for this chat")
-                    : t("Sub-agents are off for this chat")
-                  : isOn
-                    ? t("Hydra is on for this chat")
-                    : t("Hydra is off for this chat")}
+                {isOn ? t("Sub-agents are on for this chat") : t("Sub-agents are off for this chat")}
               </div>
               <button type="button" className="hmi-item" onClick={() => flip(true)}>
                 <span className="hmi-check" aria-hidden="true">{isOn ? "✓" : ""}</span>
-                {useSubagentCopy ? t("Turn sub-agents on for this chat") : t("Turn Hydra on for this chat")}
+                {t("Turn sub-agents on for this chat")}
               </button>
               <button type="button" className="hmi-item" onClick={() => flip(false)}>
                 <span className="hmi-check" aria-hidden="true">{!isOn ? "✓" : ""}</span>
-                {useSubagentCopy ? t("Turn sub-agents off for this chat") : t("Turn Hydra off for this chat")}
+                {t("Turn sub-agents off for this chat")}
               </button>
             </>
           )}

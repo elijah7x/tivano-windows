@@ -95,12 +95,12 @@ export async function runCodexModelChecks({
   verify(
     "models:list ready after session binds; hidden rows filtered",
     cat.state === "ready" &&
-      cat.models.some((m) => m.id === "fixture-model") &&
-      cat.models.some((m) => m.id === "fixture-max") &&
-      !cat.models.some((m) => m.id === "fixture-hidden"),
+      cat.models.some((m) => m.id === "offline-model") &&
+      cat.models.some((m) => m.id === "offline-max") &&
+      !cat.models.some((m) => m.id === "offline-hidden"),
     cat.state === "ready" ? cat.models.map((m) => m.id) : cat,
   );
-  const fm = cat.models.find((m) => m.id === "fixture-model");
+  const fm = cat.models.find((m) => m.id === "offline-model");
   verify(
     "catalog carries efforts/default/fastTier from the provider",
     fm.isDefault === true &&
@@ -113,14 +113,14 @@ export async function runCodexModelChecks({
   // Pick model+effort through the REAL selects.
   await page.locator(".model-select").focus();
   await page.waitForFunction(
-    () => [...document.querySelectorAll(".model-select option")].some((o) => o.value === "fixture-max"),
+    () => [...document.querySelectorAll(".model-select option")].some((o) => o.value === "offline-max"),
     null,
     { timeout: 10000 },
   );
-  await page.locator(".model-select").selectOption("fixture-max");
+  await page.locator(".model-select").selectOption("offline-max");
   await waitSnapshot(page, (s) => {
     const t = s.threads.find((x) => x.id === threadId);
-    return t?.codexModel === "fixture-max";
+    return t?.codexModel === "offline-max";
   });
   await page.locator(".effort-select").selectOption("high");
   await waitSnapshot(page, (s) => {
@@ -137,26 +137,26 @@ export async function runCodexModelChecks({
     .at(-1);
   verify(
     "model+effort reached turn/start verbatim (fixture echo)",
-    msg.content.includes("[m=fixture-max e=high]"),
+    msg.content.includes("[m=offline-max e=high]"),
     msg.content.slice(0, 140),
   );
   const t2 = await threadOf(page, threadId);
   verify(
     "provider-reported model persisted next to the selection",
-    t2.codexModelReported === "fixture-model" || t2.codexModelReported === "fixture-max",
+    t2.codexModelReported === "offline-model" || t2.codexModelReported === "offline-max",
     { reported: t2.codexModelReported, selected: t2.codexModel },
   );
 
-  // Fast tier (A3): only fixture-model advertises a fast service tier —
-  // the toggle must NOT render while fixture-max is selected.
+  // Fast tier (A3): only offline-model advertises a fast service tier —
+  // the toggle must NOT render while offline-max is selected.
   verify(
     "no fast-tier toggle for a model without serviceTiers",
     (await page.locator(".fast-tier").count()) === 0,
   );
-  await page.locator(".model-select").selectOption("fixture-model");
+  await page.locator(".model-select").selectOption("offline-model");
   await waitSnapshot(page, (s) => {
     const t = s.threads.find((x) => x.id === threadId);
-    return t?.codexModel === "fixture-model";
+    return t?.codexModel === "offline-model";
   });
   await page.waitForSelector(".fast-tier", { timeout: 10000 });
   verify(
@@ -174,7 +174,7 @@ export async function runCodexModelChecks({
     .at(-1);
   verify(
     "serviceTier reached turn/start verbatim as serviceTierForTurn",
-    msgTier.content.includes("[m=fixture-model e=high t=fast]"),
+    msgTier.content.includes("[m=offline-model e=high t=fast]"),
     msgTier.content.slice(0, 140),
   );
   await page.screenshot({ path: join(outDir, "61-modelturn-echo.png") });
@@ -200,7 +200,7 @@ export async function runCodexModelChecks({
   const restored = await threadOf(page, threadId);
   verify(
     "model+effort+tier selection survives restart",
-    restored.codexModel === "fixture-model" &&
+    restored.codexModel === "offline-model" &&
       restored.codexEffort === "high" &&
       restored.codexServiceTier === "fast",
     {
@@ -224,7 +224,7 @@ export async function runCodexModelChecks({
   });
   verify(
     "picker shows the persisted model after restart",
-    selDebug?.value === "fixture-model",
+    selDebug?.value === "offline-model",
     selDebug,
   );
   await page.waitForSelector(".fast-tier", { timeout: 10000 });
@@ -239,13 +239,13 @@ export async function runCodexModelChecks({
   const t3 = await threadOf(page, threadId);
   verify(
     "resumed thread reports the selected model",
-    t3.codexModelReported === "fixture-model",
+    t3.codexModelReported === "offline-model",
     t3.codexModelReported,
   );
   const msg2 = t3.messages.filter((m) => m.role === "assistant").at(-1);
   verify(
     "post-restart turn still sends model+effort+tier",
-    msg2.content.includes("[m=fixture-model e=high t=fast]"),
+    msg2.content.includes("[m=offline-model e=high t=fast]"),
     msg2.content.slice(0, 140),
   );
   await page.screenshot({ path: join(outDir, "62-modelpicker-restart.png") });
@@ -256,10 +256,10 @@ export async function runCodexModelChecks({
   await page.locator('[data-settings-page="conversation"]').click();
   await page.locator('[data-testid="text-generation-model-button"]').click();
   await page.waitForSelector('[data-testid="text-generation-model-popover"]', { timeout: 10000 });
-  await page.locator('[data-testid="tg-model-select"]').selectOption("fixture-max");
+  await page.locator('[data-testid="tg-model-select"]').selectOption("offline-max");
   await waitSnapshot(
     page,
-    (s) => s.settings.textGeneration === "codex" && s.settings.textGenerationModelID === "fixture-max",
+    (s) => s.settings.textGeneration === "codex" && s.settings.textGenerationModelID === "offline-max",
   );
   // Popover stays open after model pick so effort can be selected.
   await page.locator('[data-testid="tg-effort-select"]').selectOption("high");
@@ -291,7 +291,7 @@ export async function runCodexModelChecks({
     .at(-1);
   verify(
     "cleared model → next turn sends no override and no tier",
-    !msg3.content.includes("[m=fixture-model") && !msg3.content.includes("t=fast"),
+    !msg3.content.includes("[m=offline-model") && !msg3.content.includes("t=fast"),
     msg3.content.slice(0, 140),
   );
   {

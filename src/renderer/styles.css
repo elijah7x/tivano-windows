@@ -3793,6 +3793,7 @@ select.runtime-mode:disabled {
   border: 1.5px solid var(--surface);
 }
 .hr-glyphs .hydra-dot:first-child { margin-left: 0; }
+.hr-note-mark { background: var(--text-2); }
 .hr-pill-chev {
   width: 7px;
   height: 7px;

@@ -161,7 +161,7 @@ export async function runGitCommitChecks({
   const codexDraft = await page.locator(".commit-message").inputValue();
   verify(
     "Codex fixture drafted a commit message in Automatic mode",
-    codexDraft.includes("[m=fixture-model e=low]") &&
+    codexDraft.includes("[m=offline-model e=low]") &&
       codexDraft.includes("sb=readOnly"),
     codexDraft,
   );

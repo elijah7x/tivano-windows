@@ -339,8 +339,8 @@ json fakeThread(const std::string& id, const std::string& cwd) {
       {"sectionEnteredAt", nullptr},
       {"projectId", nullptr},
       {"historyMode", "full"},
-      {"modelProvider", "fixture"},
-      {"model", "fixture-model"},
+      {"modelProvider", "offline"},
+      {"model", "offline-model"},
       {"reasoningEffort", nullptr},
       {"createdAt", epochSec()},
       {"updatedAt", epochSec()},
@@ -355,7 +355,7 @@ json fakeThread(const std::string& id, const std::string& cwd) {
       {"agentNickname", nullptr},
       {"agentRole", nullptr},
       {"gitInfo", nullptr},
-      {"name", "fixture-thread"},
+      {"name", "offline-thread"},
       {"turns", json::array()},
   };
 }

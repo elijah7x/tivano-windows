@@ -101,6 +101,16 @@ function cleanedSnippet(text: string, needle: string): string | null {
 function contentSnippet(thread: ChatThread, needle: string): string | null {
   for (const message of thread.messages) {
     if (!message.content) continue;
+    // Sub-agent reports, briefs and lead-facing protocol notes keep their
+    // model-facing text in the transcript, but they are rendered as pills
+    // rather than user copy. They must never leak into search snippets.
+    if (
+      message.hydraHeads !== undefined ||
+      message.hydraBrief === true ||
+      message.content.startsWith("[Hydra]") ||
+      message.content.startsWith("Hydra ")
+    )
+      continue;
     const snippet = cleanedSnippet(message.content, needle);
     if (snippet) return snippet;
   }

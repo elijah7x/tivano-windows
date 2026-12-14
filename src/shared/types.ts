@@ -604,14 +604,19 @@ export interface Message {
    *  only (id/name/size); the library copies' paths stay main-side. */
   attachments?: AttachmentRef[];
   /** F22: roster indexes of the heads whose reports this user-side
-   *  message carries (frozen message.hydraHeads). Its presence marks
-   *  the message as a heads' report batch, rendered as the digest
-   *  pill rather than a plain user bubble. */
+   *  message carries, or empty for a sub-agent note (frozen
+   *  message.hydraHeads). Its presence renders the message as a pill
+   *  rather than a plain user bubble. */
   hydraHeads?: number[];
   /** F22: the lead's brief arriving on a head's thread (frozen
    *  message.isHydraBrief) — rendered as the "Name's brief" pill,
    *  not a plain user bubble. */
   hydraBrief?: boolean;
+  /** System-authored control turns (delegation refusals/reviews) are
+   *  provider input rather than user copy. Report batches and head briefs
+   *  carry their own render markers, while the automatic usage-limit
+   *  continuation remains visible as the frozen continuation turn. */
+  unauthored?: boolean;
 }
 
 export type ApprovalOptionRole = "approve" | "deny";

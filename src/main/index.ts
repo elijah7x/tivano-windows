@@ -287,10 +287,12 @@ export function codexInfoFor(cfg: CodexRuntimeConfig): CodexInfo {
   };
   switch (cfg.mode) {
     case "fixture":
+      // The offline runtime is product infrastructure, not a user-chosen
+      // executable. Its child-launch path is diagnostic detail and must not
+      // surface as a visible executable row.
       return {
         ...base,
         state: "fixture",
-        executable: `${cfg.fixtureNode} ${cfg.fixtureScript}`,
       };
     case "real": {
       if (cfg.treeCapability.supported)
@@ -380,7 +382,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
     makeSpec(workspaceDir, sc) {
       if (!nodeExe || !isAbsolute(nodeExe) || nodeExe.includes("\0"))
         throw new Error(
-          "SYNTHETIC_RUNTIME_NOT_CONFIGURED: TIVANO_SYNTHETIC_NODE must be an absolute executable path",
+          "Offline process runtime is not configured: the runtime executable must be an absolute path",
         );
       return {
         executable: nodeExe,

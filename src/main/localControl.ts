@@ -591,7 +591,7 @@ export class LocalControlService {
         const archive = str(params, "archive") ?? "active";
         if (!["active", "archived", "all"].includes(archive)) fail("invalidRequest");
         const role = str(params, "role") ?? "normal";
-        if (!["normal", "helper", "head", "all"].includes(role)) fail("invalidRequest");
+        if (!["normal", "helper", "subagent", "head", "all"].includes(role)) fail("invalidRequest");
         // F34: head threads exist — they answer `head` and `all` and
         // stay out of `normal` (frozen non-head listing). Helpers do
         // not exist in this build.
@@ -605,7 +605,7 @@ export class LocalControlService {
         if (projFilter !== undefined && !isUuid(projFilter)) fail("invalidRequest");
         let items = snap.threads.map((t) => this.threadSummary(t));
         if (role === "normal") items = items.filter((t) => t.role === "normal");
-        else if (role === "head") items = items.filter((t) => t.role === "head");
+        else if (role === "subagent" || role === "head") items = items.filter((t) => t.role === "head");
         if (archive === "active") items = items.filter((t) => !t.archived);
         else if (archive === "archived") items = items.filter((t) => t.archived);
         if (affiliation === "standalone") items = items.filter((t) => t.affiliation === "standalone");

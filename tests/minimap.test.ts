@@ -31,6 +31,18 @@ describe("minimapEntries (F03)", () => {
     expect(entries.map((e) => e.id)).toEqual(["u1", "u2", "u3"]);
   });
 
+  it("keeps sub-agent report and protocol turns out of the outline", () => {
+    const internal = {
+      ...msg("h1", "user", "[Hydra] No sub-agents went out\nThe user skipped every role."),
+      hydraHeads: [],
+    };
+    const legacy = msg("h2", "user", "[Hydra] Review: an independent review by reviewer\nsecret protocol text");
+    const brief = { ...msg("h3", "user", "brief for the worker"), hydraBrief: true };
+    const entries = minimapEntries([msg("u1", "user", "first prompt"), internal, legacy, brief, msg("u2", "user", "follow up")], L);
+    expect(entries.map((e) => e.id)).toEqual(["u1", "u2"]);
+    expect(entries.map((e) => e.title + e.snippet).join(" ")).not.toContain("Hydra");
+  });
+
   it("titles by the first 8 words with an ellipsis beyond that", () => {
     const [e] = minimapEntries(
       [msg("u", "user", "one two three four five six seven eight nine ten")],

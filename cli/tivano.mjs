@@ -13,7 +13,7 @@
 //   tivano thread <uuid> | history <uuid>
 //   tivano create [--provider ID] [--model ID] [--workspace local]
 //                 [--project UUID] [--prompt TEXT] [--continuation MODE]
-//                 [--hydra on|off]
+//                 [--subagents on|off]
 //   tivano send <uuid> --text TEXT|--stdin [--continuation MODE]
 //   tivano interrupt <uuid> --turn <uuid>
 //   tivano operation <ticket>
@@ -252,7 +252,7 @@ function usage(stream = process.stderr, code = 2) {
     `Tivano local control (the app must already be running and manually enabled under Local control in Settings › Connections).
 usage: tivano info|providers|projects|threads
        tivano thread <uuid> | history <uuid>
-       tivano create [--provider ID] [--model ID] [--workspace local] [--project UUID] [--prompt TEXT] [--continuation MODE] [--hydra on|off]
+       tivano create [--provider ID] [--model ID] [--workspace local] [--project UUID] [--prompt TEXT] [--continuation MODE] [--subagents on|off]
        tivano send <uuid> --text TEXT|--stdin [--continuation automatic|providerSession|fresh|transcript]
        tivano interrupt <uuid> --turn <uuid>
        tivano operation <ticket>
@@ -390,8 +390,12 @@ async function main() {
       if (params === null) usage();
       const prompt = params.prompt;
       delete params.prompt;
-      // --hydra on|off rides the create request as a boolean (frozen
-      // ControlCreate.hydra).
+      // --subagents on|off rides the create request as ControlCreate.hydra;
+      // the retired spelling stays a hidden compatibility alias.
+      if (params.subagents !== undefined) {
+        params.hydra = params.subagents;
+        delete params.subagents;
+      }
       if (params.hydra !== undefined) {
         if (params.hydra === "on") params.hydra = true;
         else if (params.hydra === "off") params.hydra = false;

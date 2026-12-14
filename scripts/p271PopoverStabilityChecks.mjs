@@ -116,24 +116,24 @@ export async function runP271PopoverStabilityChecks({
     const pairAlpha = {
       id: "p271-pair-alpha",
       provider: "codex",
-      orchestratorModel: "fixture-max",
-      workerModel: "fixture-model",
+      orchestratorModel: "offline-max",
+      workerModel: "offline-model",
       name: "Alpha Combo",
       headProfiles: [],
     };
     const pairBeta = {
       id: "p271-pair-beta",
       provider: "codex",
-      orchestratorModel: "fixture-model",
-      workerModel: "fixture-max",
+      orchestratorModel: "offline-model",
+      workerModel: "offline-max",
       name: "Beta Combo",
       headProfiles: [],
     };
     const extraPairs = Array.from({ length: 6 }, (_, i) => ({
       id: `p271-pair-extra-${i + 1}`,
       provider: "codex",
-      orchestratorModel: "fixture-model",
-      workerModel: "fixture-max",
+      orchestratorModel: "offline-model",
+      workerModel: "offline-max",
       name: `Combo ${i + 1}`,
       headProfiles: [],
     }));
@@ -160,7 +160,7 @@ export async function runP271PopoverStabilityChecks({
         await window.tivano.invoke("threads:select", { id: activeId });
         await window.tivano.invoke("threads:set-model", {
           threadId: activeId,
-          model: "fixture-max",
+          model: "offline-max",
           effort: "high",
           fastTier: null,
         });
@@ -631,7 +631,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Hydra is on"),
+      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Sub-agents are on"),
       null,
       { timeout: 10000 },
     );
@@ -677,7 +677,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-switch-pop")?.textContent?.includes("Hydra is"),
+      () => document.querySelector(".hydra-switch-pop")?.textContent?.includes("Sub-agents are"),
       null,
       { timeout: 10000 },
     );

@@ -192,10 +192,10 @@ describe("resolveCodexRuntime", () => {
     expect(
       resolveCodexRuntime({ TIVANO_CODEX_FIXTURE: "/f/app.js", TIVANO_CODEX_NODE: "/bin/node" }, root)
         .realUnavailableReason,
-    ).toContain("CODEX_FIXTURE_INVALID");
+    ).toContain("CODEX_OFFLINE_RUNTIME_INVALID");
     expect(
       resolveCodexRuntime({ TIVANO_CODEX_FIXTURE: "/f/app.mjs" }, root).realUnavailableReason,
-    ).toContain("CODEX_FIXTURE_INVALID");
+    ).toContain("CODEX_OFFLINE_RUNTIME_INVALID");
     const ok = resolveCodexRuntime(
       { TIVANO_CODEX_FIXTURE: "/f/app-server.mjs", TIVANO_CODEX_NODE: "/bin/node" },
       root,

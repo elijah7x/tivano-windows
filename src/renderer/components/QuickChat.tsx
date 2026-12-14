@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
+import { displayThreadTitle } from "../threadTitle";
 import type {
   AppInfo,
   ChatThread,
@@ -454,7 +455,7 @@ function QuickChatInner() {
         rows.push({
           kind: "chat",
           thread: hit.thread,
-          title: hit.thread.title === "New thread" ? t("New thread") : hit.thread.title || t("Untitled"),
+          title: hit.thread.title ? displayThreadTitle(hit.thread.title, t) : t("Untitled"),
           detail: hit.detail,
         });
       }
@@ -625,7 +626,12 @@ function QuickChatInner() {
 
   const pickMention = (row: MentionRow) => {
     if (row.kind === "file") replaceMention(`@${row.path.replace(/\/$/, "")}`);
-    else replaceMention(encodeThreadMentionToken(row.thread.id, row.thread.title || "Untitled"));
+    else replaceMention(
+      encodeThreadMentionToken(
+        row.thread.id,
+        row.thread.title ? displayThreadTitle(row.thread.title, t) : t("Untitled"),
+      ),
+    );
     setMentionFilter("all");
   };
 
@@ -704,7 +710,12 @@ function QuickChatInner() {
   const toggleContextThread = (thread: ChatThread) => {
     const token = threadMentionTokens(text).find((entry) => entry.threadId === thread.id.toLowerCase());
     if (token) removeRangeCollapsingSpace(token.start, token.end);
-    else insertContextToken(encodeThreadMentionToken(thread.id, thread.title || t("Untitled")));
+    else insertContextToken(
+      encodeThreadMentionToken(
+        thread.id,
+        thread.title ? displayThreadTitle(thread.title, t) : t("Untitled"),
+      ),
+    );
   };
 
   const chooseContextSkill = (row: SlashCommand) => {
@@ -884,7 +895,7 @@ function QuickChatInner() {
         <span className="quick-context-row-icon" aria-hidden="true">💬</span>
         <span className="quick-context-row-main">
           <span className="quick-context-row-title">
-            {hit.thread.title === "New thread" ? t("New thread") : hit.thread.title || t("Untitled")}
+            {hit.thread.title ? displayThreadTitle(hit.thread.title, t) : t("Untitled")}
           </span>
           {detail && <span className="quick-context-row-detail">{detail}</span>}
         </span>

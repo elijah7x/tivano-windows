@@ -61,7 +61,7 @@ export async function runWelcomeChecks({
   );
 
   const startEnabled = await page1.locator('[data-testid="welcome-start-chat"]').isEnabled();
-  verify("WEL-02 Start a chat is enabled when Mock Provider is ready", startEnabled);
+  verify("WEL-02 Start a chat is enabled when the offline provider is ready", startEnabled);
 
   // Collapsed by default -> clicking expands the checklist.
   verify(
@@ -72,8 +72,8 @@ export async function runWelcomeChecks({
   await page1.waitForSelector("#welcome-provider-checklist", { timeout: 5000 });
   const checklistText = await page1.locator("#welcome-provider-checklist").innerText();
   verify(
-    "WEL-04 expanding provider strip reveals Mock Provider and Codex",
-    checklistText.includes("Mock Provider") && checklistText.includes("Codex"),
+    "WEL-04 expanding provider strip reveals the offline provider and Codex",
+    checklistText.includes("Offline provider") && checklistText.includes("Codex"),
     checklistText,
   );
 
@@ -236,7 +236,7 @@ export async function runWelcomeChecks({
     verify(
       "WEL-12 Just chat standalone thread completes a Codex turn in its task-workspace",
       doneThread?.projectId === null &&
-        /fixture response/.test(lastAsst?.content ?? "") &&
+        /offline response/.test(lastAsst?.content ?? "") &&
         existsSync(taskWsDir),
       {
         projectId: doneThread?.projectId,
@@ -280,7 +280,7 @@ export async function runWelcomeChecks({
     verify(
       "WEL-14 NoThreadView New thread completes a Codex turn in its task-workspace",
       doneNoThread?.projectId === null &&
-        /fixture response/.test(noThreadAsst?.content ?? "") &&
+        /offline response/.test(noThreadAsst?.content ?? "") &&
         existsSync(noThreadWsDir),
       {
         projectId: doneNoThread?.projectId,

@@ -16,6 +16,7 @@ import {
 } from "../shared/shortcuts";
 import { visibleThreads } from "../shared/threadOrder";
 import { LanguageContext, useT } from "./locale";
+import { displayThreadTitle } from "./threadTitle";
 import { translateError } from "./i18n";
 import { applyTheme } from "./theme";
 import { Sidebar } from "./components/Sidebar";
@@ -61,7 +62,7 @@ function ArchivePrompt(props: {
     >
       <div className="modal" role="alertdialog" aria-modal="true" aria-label={t("Archive thread?")}>
         <h2>{t("Archive this thread?")}</h2>
-        <p className="ckpt-note">{props.title}</p>
+        <p className="ckpt-note">{displayThreadTitle(props.title, t)}</p>
         <p className="ckpt-note">
           {t("Archiving keeps the thread and its history. Deleting removes it entirely.")}
         </p>

@@ -173,6 +173,10 @@ describe("local control dispatch (F34)", () => {
     expect(heads.threads.items.map((t) => t.id)).toEqual([head.id]);
     expect(heads.threads.items[0]?.role).toBe("head");
     expect(heads.threads.items[0]?.hydra).toBe(false);
+    const publicHeads = (await call(svc, "threads", { role: "subagent" })) as {
+      threads: { items: { id: string }[] };
+    };
+    expect(publicHeads.threads.items.map((t) => t.id)).toEqual([head.id]);
     store.update((d) => {
       d.threads.find((t) => t.id === head.id)!.hydraHead!.status = "completed";
     });
@@ -287,7 +291,7 @@ describe("local control dispatch (F34)", () => {
     store.open();
     const codexMock = new MockProvider({ tickMs: 1 });
     Object.defineProperty(codexMock, "descriptor", {
-      value: { id: "codex", label: "Codex (offline fixture)", mode: "codex", synthetic: true },
+      value: { id: "codex", label: "Codex (offline runtime)", mode: "codex", synthetic: true },
     });
     const codexEngine = new Engine(store, codexMock, root, "t");
     codexEngine.setSettings({ alphaEnabled: true, externalControlEnabled: true });

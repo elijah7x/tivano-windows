@@ -72,6 +72,43 @@ describe("F03 messageGroups", () => {
     expect(g.messages[0]!.id).toBe(u.id);
   });
 
+  it("keeps system-authored sub-agent notes, report batches and briefs in the timeline", () => {
+    const refusal = msg({
+      role: "user",
+      turnId: "t1",
+      content: "[Hydra] A sub-agent did not go out\nThe sub-agent you just asked for did not go out — sub-agents are off. Do that part yourself and answer the user.",
+      hydraHeads: [],
+      unauthored: true,
+    });
+    const review = msg({
+      role: "user",
+      turnId: "t1",
+      content: "[Hydra] Review: an independent review of this job's changes.",
+      hydraHeads: [],
+      unauthored: true,
+    });
+    const report = msg({ role: "user", turnId: "t2", hydraHeads: [0], unauthored: true });
+    const brief = msg({ role: "user", turnId: "t3", hydraBrief: true, unauthored: true });
+    const answer = msg({ turnId: "t1", content: "answer" });
+    const items = groupMessages([refusal, review, answer, report, brief]);
+    const all = items.flatMap((item) => item.kind === "turn" ? item.messages : [item.message]);
+    expect(all.map((m) => m.id)).toEqual([refusal.id, review.id, answer.id, report.id, brief.id]);
+  });
+
+  it("keeps the automatic usage-limit continuation visible like the frozen Mac timeline", () => {
+    const continuation = msg({
+      role: "user",
+      turnId: "t1",
+      content:
+        "The usage limit has reset. Continue exactly where you left off and finish the task.",
+      unauthored: true,
+    });
+    const answer = msg({ turnId: "t1", content: "answer" });
+    const items = groupMessages([continuation, answer]);
+    const all = items.flatMap((item) => item.kind === "turn" ? item.messages : [item.message]);
+    expect(all.map((m) => m.id)).toEqual([continuation.id, answer.id]);
+  });
+
   it("partitionGroup splits step kinds from open rows", () => {
     const u = msg({ role: "user", turnId: "t1" });
     const r = msg({ turnId: "t1", kind: "reasoning" });

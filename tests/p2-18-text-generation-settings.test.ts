@@ -64,7 +64,7 @@ function rig(catalog: CodexModelOption[] | null | (() => Promise<CodexModelOptio
   store.open();
   const provider = new MockProvider({ tickMs: 1 });
   Object.defineProperty(provider, "descriptor", {
-    value: { id: "codex", label: "Codex (offline fixture)", mode: "codex", synthetic: true },
+    value: { id: "codex", label: "Codex (offline runtime)", mode: "codex", synthetic: true },
   });
   Object.defineProperty(provider, "modelCatalog", {
     value: typeof catalog === "function" ? catalog : async () => catalog,

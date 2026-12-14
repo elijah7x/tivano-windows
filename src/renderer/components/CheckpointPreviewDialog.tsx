@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CheckpointDiffView, CheckpointPreviewView } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
+import { checkpointReasonText } from "../checkpointReason";
 
 type LoadState =
   | { kind: "loading" }
@@ -94,7 +95,8 @@ export function CheckpointPreviewDialog(props: {
     if (v.kind === "unavailable")
       return (
         <p className="ckpt-note" role="status">
-          {t("Diff unavailable")}: {v.reason}
+          {t("Diff unavailable")}
+          {checkpointReasonText(t, v.reason) ? `: ${checkpointReasonText(t, v.reason)}` : ""}
         </p>
       );
     if (v.kind === "empty")
@@ -164,7 +166,10 @@ export function CheckpointPreviewDialog(props: {
         )}
         {state.kind === "ready" && state.view.kind === "unavailable" && (
           <p className="ckpt-note" role="status">
-            {t("Preview unavailable")}: {state.view.reason ?? t("unknown")}
+            {t("Preview unavailable")}
+            {checkpointReasonText(t, state.view.reason)
+              ? `: ${checkpointReasonText(t, state.view.reason)}`
+              : ""}
           </p>
         )}
         {state.kind === "ready" && state.view.kind === "ready" && (
@@ -177,7 +182,9 @@ export function CheckpointPreviewDialog(props: {
                   <li key={e.path} className={`ckpt-entry a-${e.action}`}>
                     <span className="ckpt-action">{actionLabel(e.action)}</span>
                     <code className="ckpt-path">{e.path}</code>
-                    {e.reason && <span className="ckpt-reason">{e.reason}</span>}
+                    {checkpointReasonText(t, e.reason) && (
+                      <span className="ckpt-reason">{checkpointReasonText(t, e.reason)}</span>
+                    )}
                     <button
                       className="ckpt-diff-btn"
                       onClick={() => toggleDiff(e.path)}

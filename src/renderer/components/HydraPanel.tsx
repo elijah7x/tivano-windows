@@ -1,6 +1,6 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F22: Hydra head strip — frozen HydraPanel parity, bounded. A lead
+// F22: Sub-agents head strip — frozen HydraPanel parity, bounded. A lead
 // thread lists its heads (roster colour, name, task, status); a head
 // thread shows a banner with a way back to its lead. Heads never appear
 // in the sidebar — this strip is their only surface. "Stop" routes
@@ -358,7 +358,7 @@ export function HydraPanel(props: {
       <div className="hydra-strip" role="note">
         <span className="hydra-dot" style={{ background: hex(persona.hex) }} />
         <span className="hydra-strip-text">
-          {t("A Hydra head working for the lead")} — {ownHead.name}
+          {t("A sub-agent working for the lead")} — {ownHead.name}
           {waiting && ` · ${waiting}`}
         </span>
         {lead && (
@@ -505,7 +505,7 @@ export function HydraPanel(props: {
           ? { position: "fixed", left: floatPos.x, top: floatPos.y, width: floatPos.w, zIndex: 60 }
           : undefined
       }
-      aria-label={t("Heads")}
+      aria-label={t("Sub-agents")}
       onKeyDown={(e) => {
         if (e.key === "Escape" && !menu && props.onDismiss) {
           e.preventDefault();
@@ -526,7 +526,7 @@ export function HydraPanel(props: {
       }}
     >
       <span className="hydra-title hydra-drag-surface" {...dragProps}>
-        {t("Heads")} · {heads.length}
+        {t("Sub-agents")} · {heads.length}
         {waitingCount > 0 && ` · ${waitingCount} ${t("waiting")}`}
       </span>
       <ul>
@@ -566,7 +566,7 @@ export function HydraPanel(props: {
               {info.status === "running" && (
                 <button
                   className="hydra-stop"
-                  title={t("Stop this head")}
+                  title={t("Stop sub-agent")}
                   aria-label={`${t("Stop")} ${info.name}`}
                   disabled={props.readOnly === true}
                   onClick={() =>
@@ -582,7 +582,7 @@ export function HydraPanel(props: {
               {hydraContinueEligible(info, h) && (
                   <button
                     className="hydra-continue"
-                    title={t("Continue this head in its own session")}
+                    title={t("Continue sub-agent")}
                     aria-label={`${t("Continue")} ${info.name}`}
                     disabled={props.readOnly === true}
                     onClick={() =>
@@ -616,7 +616,7 @@ export function HydraPanel(props: {
           ref={menuRef}
           className="link-pop hydra-menu"
           role="menu"
-          aria-label={t("Heads")}
+          aria-label={t("Sub-agents")}
           style={{
             left: Math.min(menu.x, Math.max(8, window.innerWidth - 240)),
             top: Math.min(menu.y, Math.max(8, window.innerHeight - 160)),

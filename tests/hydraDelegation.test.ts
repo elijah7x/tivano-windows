@@ -354,9 +354,21 @@ describe("hydraIsTransientFailure — frozen isTransientFailure", () => {
       "agent exited: not signed in",
       "binary not found on PATH",
       "MCP server failed to start",
+      "Offline process runtime is not configured: the runtime executable must be an absolute path",
+      "Offline provider error (forced failure).",
     ]) {
       expect(hydraIsTransientFailure(e), e).toBe(false);
     }
+  });
+
+  it("offline provider labels do not hide real connection evidence", () => {
+    expect(
+      hydraIsTransientFailure("Offline process runtime connection timed out"),
+    ).toBe(true);
+    expect(
+      hydraIsTransientFailure("Offline provider error: the connection dropped before the turn began."),
+    ).toBe(true);
+    expect(hydraIsTransientFailure("the computer is offline")).toBe(true);
   });
 });
 

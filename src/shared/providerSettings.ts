@@ -57,8 +57,8 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
   const version = runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined;
   return {
     id: "codex",
-    name: fixture ? "Codex (offline fixture)" : "Codex",
-    route: fixture ? "Offline Codex protocol fixture — deterministic, no real CLI or model" : "Codex CLI",
+    name: fixture ? "Codex (offline runtime)" : "Codex",
+    route: fixture ? "Offline Codex runtime — deterministic, no live CLI or model" : "Codex CLI",
     group: "agentCLI",
     status,
     reason,
@@ -78,7 +78,7 @@ export function providerEntries(info: AppInfo, setup: CodexSetupState | null): P
     entries.push({
       id: info.providerId,
       name: info.providerLabel,
-      route: info.mode === "mock" ? "Offline synthetic provider" : "Synthetic stdio runtime",
+      route: info.mode === "mock" ? "Offline provider (no live model)" : "Offline process runtime",
       group: "offline",
       status: "ready",
       version: info.syntheticRuntime?.version,

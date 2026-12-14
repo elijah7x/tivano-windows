@@ -601,7 +601,22 @@ export interface HydraReport {
  *  rate limits, dropped connections, timeouts — is never evidence the
  *  provider is broken, so it never marks a startup failure. */
 export function hydraIsTransientFailure(error: string): boolean {
-  const text = error.toLowerCase();
+  // The offline practice provider's own label is not a network state; without
+  // this carve-out every error it raises would look transient merely because
+  // the label says "offline". Real connection evidence in the remainder still
+  // classifies as transient.
+  let text = error.toLowerCase();
+  for (const label of [
+    "offline process provider",
+    "offline process runtime",
+    "offline process turn failed",
+    "offline process capacity reached",
+    "offline process",
+    "offline provider error",
+    "offline provider",
+  ]) {
+    text = text.replaceAll(label, "");
+  }
   return [
     "rate limit", "rate-limit", "ratelimit", "429", "too many requests", "overloaded",
     "try again", "timed out", "timeout", "network", "connection", "offline",
@@ -806,7 +821,7 @@ export const MAX_REFUNDED_ROUNDS = 2;
 export const MAX_DELEGATED_TASKS = 32;
 /** Frozen `HydraWatchdog.stalledNote` lead-in for budget-stopped heads. */
 export const STALLED_NOTE =
-  "[Tivano] This head was stopped for spending its budget.";
+  "Out of time; stopped by Tivano.";
 /** Frozen `HydraWatchdog.stalledNote` — the report's own words when the
  *  quiet watchdog stopped the head for sitting still. Upstream appends
  *  the provider's last-output age; that is Antigravity-only there, so

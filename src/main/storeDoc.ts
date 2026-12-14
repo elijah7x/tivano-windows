@@ -185,12 +185,15 @@ const vMessage = vObject({
       8,
     ),
   ),
-  // F22 report-batch marker — roster indexes; pre-A68 stores load
-  // verbatim (field absent → plain user message).
+  // F22 report/note marker — roster indexes for a report batch, empty for
+  // a sub-agent note; pre-A68 stores load verbatim (absent → plain user).
   hydraHeads: vOptional(vArray(vInt(0, 1000), 64)),
   // F22 head-brief marker — absent on every pre-A70 store (frozen
   // isHydraBrief); the pill render keys off its presence.
   hydraBrief: vOptional(vBoolean),
+  // System-authored turns never restart the delegation budget; the empty
+  // hydraHeads marker controls the note-pill rendering.
+  unauthored: vOptional(vBoolean),
 });
 
 const vProviderThread = vObject({

@@ -103,7 +103,7 @@ export class CodexConfigError extends Error {
     readonly code:
       | "CODEX_NOT_CONFIGURED"
       | "CODEX_EXECUTABLE_INVALID"
-      | "CODEX_FIXTURE_INVALID"
+      | "CODEX_OFFLINE_RUNTIME_INVALID"
       | "CODEX_HOME_UNSAFE"
       | "CODEX_CONFIG_INCOMPATIBLE"
       | typeof PROCESS_TREE_UNSUPPORTED,
@@ -325,8 +325,7 @@ export function resolveCodexHome(dataRoot: string): { codexHome: string; codexHo
   if (!configTomlIsSafe(content)) {
     throw new CodexConfigError(
       "CODEX_CONFIG_INCOMPATIBLE",
-      `CODEX_CONFIG_INCOMPATIBLE: existing config.toml is not the app's minimal ` +
-        `credential-store policy — refusing to adopt or modify it`,
+      `CODEX_CONFIG_INCOMPATIBLE: existing config.toml is not the app's minimal credential-store policy — refusing to adopt or modify it`,
     );
   }
 
@@ -419,7 +418,7 @@ export function resolveCodexRuntime(
     return {
       ...base,
       realUnavailableReason:
-        "TIVANO_CODEX_FIXTURE and TIVANO_CODEX_EXECUTABLE are both set — refusing to guess which runtime you meant",
+        "The offline Codex runtime override and the executable override are both set — refusing to guess which runtime you meant",
     };
   }
 
@@ -429,14 +428,14 @@ export function resolveCodexRuntime(
       return {
         ...base,
         realUnavailableReason:
-          "CODEX_FIXTURE_INVALID: TIVANO_CODEX_NODE must be an absolute executable path",
+          "CODEX_OFFLINE_RUNTIME_INVALID: TIVANO_CODEX_NODE must be an absolute executable path",
       };
     }
     if (!isAbsolute(fixture) || fixture.includes("\0") || !fixture.endsWith(".mjs")) {
       return {
         ...base,
         realUnavailableReason:
-          "CODEX_FIXTURE_INVALID: TIVANO_CODEX_FIXTURE must be an absolute .mjs path",
+          "CODEX_OFFLINE_RUNTIME_INVALID: The offline Codex runtime entrypoint must be an absolute .mjs path",
       };
     }
     return {
@@ -522,10 +521,10 @@ export function codexSavedEffect(
     return {
       savedEffect: "blocked",
       savedBlockReason: envExe && envFixture
-        ? "TIVANO_CODEX_EXECUTABLE and TIVANO_CODEX_FIXTURE are both set — explicit environment always wins over the saved path"
+        ? "The executable override and offline Codex runtime override are both set — explicit environment always wins over the saved path"
         : envExe
           ? "TIVANO_CODEX_EXECUTABLE overrides the saved path for this launch"
-          : "TIVANO_CODEX_FIXTURE overrides the saved path for this launch",
+          : "The offline Codex runtime override replaces the saved path for this launch",
     };
   }
   if (invalidReason) return { savedEffect: "blocked", savedBlockReason: invalidReason };

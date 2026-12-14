@@ -50,7 +50,14 @@ export function minimapEntries(
   label: { oneImage: string; images: (n: number) => string; fallback: string },
 ): MinimapEntry[] {
   return messages
-    .filter((m) => m.role === "user")
+    .filter(
+      (m) =>
+        m.role === "user" &&
+        m.hydraHeads === undefined &&
+        m.hydraBrief !== true &&
+        !m.content.startsWith("[Hydra]") &&
+        !m.content.startsWith("Hydra "),
+    )
     .map((m) => {
       const images = (m.attachments ?? []).filter((a) => IMAGE_RE.test(a.name)).length;
       const title =

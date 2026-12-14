@@ -300,10 +300,10 @@ export function Composer(props: {
   };
   const providerName =
     props.mode === "synthetic-stdio"
-      ? t("Synthetic stdio")
+      ? t("Offline process")
       : props.mode === "codex"
         ? t("Codex")
-        : t("Mock Provider");
+        : t("Offline provider");
 
   const send = () => {
     if (readOnly) return;
@@ -504,7 +504,7 @@ export function Composer(props: {
               ? t("read-only: close failed earlier — no new work is accepted")
               : thread.interactionMode === "plan"
                 ? t("Describe what you want to plan")
-                : t("Ask %@ to build, fix or explain.", providerName)
+                : t("Ask %@ to build, fix or explain. @ for files & chats, / for skills", providerName)
           }
           value={text}
           rows={2}

@@ -226,8 +226,8 @@ describe("CodexAppServerProvider P2-57 lightweight-start", () => {
 
     // 2. Background model catalog check via lightweight one-shot.
     const models = await p.fetchModelCatalogOneShot(ws);
-    expect(models.map((m) => m.id)).toContain("fixture-model");
-    expect(models.map((m) => m.id)).not.toContain("fixture-hidden");
+    expect(models.map((m) => m.id)).toContain("offline-model");
+    expect(models.map((m) => m.id)).not.toContain("offline-hidden");
     // Production modelCatalog() uses the same one-shot path before any chat.
 
     // 3. Regular chat turn stays unchanged (no lightweight config overrides).

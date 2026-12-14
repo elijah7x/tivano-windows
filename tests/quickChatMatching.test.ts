@@ -152,6 +152,23 @@ describe("frozen quick-chat thread matching", () => {
     expect(rows[1]?.detail).toContain("hidden comet renderer");
   });
 
+  it("does not search sub-agent report or protocol content", () => {
+    const internal = {
+      ...msg("user", "[Hydra] No sub-agents went out\nThe hidden comet instruction stays model-facing"),
+      hydraHeads: [],
+    };
+    const visible = thread("visible", "Unrelated", null, 9_900_000, {
+      messages: [internal, msg("user", "please inspect the hidden comet renderer")],
+    });
+    const onlyInternal = thread("internal", "Unrelated", null, 9_800_000, {
+      messages: [internal],
+    });
+    const rows = match([visible, onlyInternal], "comet", { limit: 4 });
+    expect(rows.map((row) => row.thread.id)).toEqual(["visible"]);
+    expect(rows[0]?.detail).toContain("please inspect the hidden comet renderer");
+    expect(rows[0]?.detail).not.toContain("[Hydra]");
+  });
+
   it("applies the frozen preferred-project quota to an empty query", () => {
     const threads = [
       thread("x1", "External 1", null, 9_900_000),

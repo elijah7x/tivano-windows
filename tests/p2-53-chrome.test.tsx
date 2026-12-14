@@ -730,7 +730,7 @@ describe("P2-53 window chrome simplification", () => {
       }),
     );
     expect(zhConnections).toContain("本地控制");
-    expect(zhConnections).toContain("命令行命令");
+    expect(zhConnections).toContain("CLI 命令");
     expect(zhConnections).not.toContain(">Alpha<");
   });
 

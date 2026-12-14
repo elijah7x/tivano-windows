@@ -273,8 +273,8 @@ describe("P1-12 rework send-back (frozen continue entry)", () => {
       thread(engine, lead.id).messages.some(
         (m) =>
           m.role === "user" &&
-          m.content.includes("Hydra did not send") &&
-          m.content.includes("Nova was not sent back: no head of that name"),
+          m.content.includes("A sub-agent did not go out") &&
+          m.content.includes("Nova was not sent back: no sub-agent of that name"),
       ),
     );
     expect(heads(engine, lead.id).length).toBe(2);

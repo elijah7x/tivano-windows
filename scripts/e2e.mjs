@@ -27,7 +27,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
-import { awaitExit, boundedClose } from "./closeBound.mjs";
+import { awaitExit, boundedClose, killOwnedProcessTree } from "./closeBound.mjs";
 import { runGitPanelChecks } from "./gitPanelChecks.mjs";
 import { runCheckpointChecks } from "./checkpointPreviewChecks.mjs";
 import { runWorktreeChecks } from "./worktreeChecks.mjs";
@@ -304,10 +304,10 @@ try {
 
   const badge = page.locator(".chat-head .badge.mock");
   check(
-    "mock provider badge is visibly labelled",
+    "offline provider badge is visibly labelled",
     (await badge.count()) === 1 &&
       (await badge.isVisible()) &&
-      /Mock Provider|模拟提供方/.test(await badge.innerText()),
+      /Offline provider|离线服务商/.test(await badge.innerText()),
   );
 
   // send a prompt that triggers the scripted approval — bind the turn id
@@ -355,8 +355,9 @@ try {
       about.includes("AGPL"),
   );
   check(
-    "About is honest about the mock provider",
-    /Mock Provider|模拟提供方/.test(about) && /synthetic|合成/.test(about),
+    "About is honest about the offline provider",
+    /Offline provider|离线服务商/.test(about) &&
+      /no live model, tools or commands|无真实模型、工具或命令/.test(about),
   );
   const creditsSection = page.locator(".modal .credits-section");
   const creditsText = await creditsSection.innerText();
@@ -412,7 +413,7 @@ try {
   }
   check("pending approval persisted to disk before crash", approvalPersisted(crashTurnId));
 
-  proc.kill("SIGKILL");
+  killOwnedProcessTree(proc);
   const exited = await awaitExit(proc, 5000);
   ledger.exited = exited;
   ledger.outcome = "sigkill";
@@ -512,9 +513,9 @@ try {
   const s3thread = (await snap(page)).selectedThreadId;
   const synBadge = page.locator(".chat-head .badge.mock");
   check(
-    "synthetic child badge labels the controlled local process",
+    "offline process badge labels the controlled local process",
     (await synBadge.isVisible()) &&
-      /Synthetic stdio|合成子进程/.test(await synBadge.innerText()),
+      /Offline process|离线进程/.test(await synBadge.innerText()),
   );
   await page.screenshot({ path: join(outDir, "08-synthetic-stdio-badge.png") });
 
@@ -544,7 +545,7 @@ try {
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.waitForSelector(".chat-head .badge.mock", { timeout: 5000 });
   const zhBadgeText = await page.locator(".chat-head .badge.mock").innerText();
-  check("zh-Hans synthetic badge is rendered", /合成子进程/.test(zhBadgeText), zhBadgeText);
+  check("zh-Hans offline process badge is rendered", /离线进程/.test(zhBadgeText), zhBadgeText);
   await page.screenshot({ path: join(outDir, "11-synthetic-zh-hans.png") });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
@@ -654,7 +655,7 @@ try {
   );
   await page.screenshot({ path: join(outDir, "15-readonly-zh-hans.png") });
   // still alive — tear it down hard (its own lifecycle already refused)
-  proc.kill("SIGKILL");
+  killOwnedProcessTree(proc);
   ledger.exited = await awaitExit(proc, 5000);
   ledger.outcome = "sigkill";
 
@@ -720,9 +721,9 @@ try {
   const s7thread = (await snap(page)).selectedThreadId;
   const codexBadge = page.locator(".chat-head .badge.mock");
   check(
-    "codex fixture badge is labelled (not mock, not real-CLI)",
+    "offline Codex badge is labelled (not a live CLI)",
     (await codexBadge.isVisible()) &&
-      /Codex fixture|Codex 夹具/.test(await codexBadge.innerText()),
+      /Offline Codex|Codex 离线运行环境/.test(await codexBadge.innerText()),
     await codexBadge.innerText(),
   );
   await page.screenshot({ path: join(outDir, "17-codex-fixture-badge.png") });
@@ -798,7 +799,7 @@ try {
   const zhPermText = await page.locator(".approval").last().innerText();
   check(
     "zh-Hans permission card localizes the turn-scoped option",
-    zhPermText.includes("允许一次") && zhPermText.includes("fixture"),
+    zhPermText.includes("允许一次") && zhPermText.includes("离线"),
     zhPermText.slice(0, 160).replace(/\n/g, " | "),
   );
   await page.screenshot({ path: join(outDir, "20b-codex-zh-perm-card.png") });
@@ -882,7 +883,7 @@ try {
   const lastAssistant = [...s8msgs].reverse().find((m) => m.role === "assistant");
   check(
     "resumed turn produced assistant output on the same thread",
-    /fixture response/.test(lastAssistant?.content ?? ""),
+    /offline response/.test(lastAssistant?.content ?? ""),
     (lastAssistant?.content ?? "").slice(0, 80),
   );
   const s8bound2 = s8snap2.threads.find((t) => t.id === s7thread)?.providerThread;
