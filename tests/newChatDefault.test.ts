@@ -340,8 +340,23 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
         pairId: "p-1",
         plan: true,
         attachments: [{ name: "note.txt", data: new Uint8Array([1, 2, 3]) }],
+        downloadIds: ["1:0:abc"],
       }),
     ).not.toThrow();
+    expect(() =>
+      requestValidators["quick:send"]({
+        text: "hi",
+        openApp: false,
+        downloadIds: Array.from({ length: 9 }, (_, i) => `dl-${i}`),
+      }),
+    ).toThrow();
+    expect(() =>
+      requestValidators["quick:send"]({
+        text: "hi",
+        openApp: false,
+        downloadIds: ["x".repeat(61)],
+      }),
+    ).toThrow();
     expect(() =>
       requestValidators["quick:send"]({ text: "", openApp: false }),
     ).not.toThrow();
@@ -358,8 +373,11 @@ describe("P2-42 Quick chat: picks a preset or a plain model", () => {
       requestValidators["quick:picker"]({ open: true }),
     ).not.toThrow();
     expect(() =>
-      requestValidators["quick:expand"]({ text: "hi", model: "gpt-plain", pairId: null }),
+      requestValidators["quick:expand"]({ text: "hi", model: "gpt-plain", pairId: null, downloadIds: ["1:0:abc"] }),
     ).not.toThrow();
+    expect(() =>
+      requestValidators["quick:expand"]({ text: "hi", downloadIds: [""] }),
+    ).toThrow();
     expect(() =>
       requestValidators["settings:set"]({ newThreadDefaultPairId: null }),
     ).not.toThrow();
@@ -597,6 +615,228 @@ describe("P2-42 quick:send and Codex availability", () => {
       expect(user?.attachments).toEqual([
         { id: "00000000-0000-4000-8000-000000000001", name: "quick-note.txt", size: 2 },
       ]);
+    } finally {
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
+  it("resolves quick download ids in main only after the thread exists", async () => {
+    const { engine, store } = make();
+    const pathCalls: { threadId: string; paths: string[] }[] = [];
+    const resolveCalls: string[] = [];
+    const downloadPath = join(tmpdir(), "synthetic-quick-download.txt");
+    let expandedAttachments: { id: string; name: string; size: number }[] | undefined;
+    let expandKeepPanelOpen: boolean | undefined;
+    let quickHideCount = 0;
+    const focusCalls: ({ preserveQuickPanel?: boolean } | undefined)[] = [];
+    const unreg = registerIpc({
+      engine,
+      allowedUrl: "file:///app/index.html",
+      broadcast: () => {},
+      quick: {
+        show: () => {},
+        hide: () => {
+          quickHideCount += 1;
+        },
+        expand: (_text, attachments, _threadId, _command, opts) => {
+          expandedAttachments = attachments;
+          expandKeepPanelOpen = opts?.keepPanelOpen === true;
+        },
+        isVisible: () => true,
+      },
+      focusWindow: (opts) => {
+        focusCalls.push(opts);
+      },
+      attachments: {
+        pick: async () => ({ attached: [], dropped: 0, canceled: true }),
+        addBlobs: async () => ({ attached: [], dropped: 0 }),
+        addPaths: async (threadId, paths) => {
+          pathCalls.push({ threadId, paths: [...paths] });
+          return engine.addAttachments(
+            threadId,
+            paths.map((path, i) => ({
+              id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+              name: "quick-download.txt",
+              size: 7,
+              path,
+            })),
+          );
+        },
+        read: () => undefined,
+        remove: () => {},
+      },
+      downloads: {
+        list: async () => [],
+        resolve: (id) => {
+          resolveCalls.push(id);
+          return id === "dl-good" ? downloadPath : null;
+        },
+        reveal: async () => {},
+      },
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: "file:///app/index.html" },
+    };
+    try {
+      const sendResult = await ipcHandlers.get("quick:send")!(event, {
+        text: "with download",
+        openApp: true,
+        downloadIds: ["dl-good", "dl-missing"],
+      });
+      expect(sendResult).toMatchObject({
+        sent: true,
+        failedDownloadIds: ["dl-missing"],
+        leftOutDownloads: 1,
+      });
+      expect(quickHideCount).toBe(0);
+      expect(focusCalls).toEqual([{ preserveQuickPanel: true }]);
+      const sentThread = engine.snapshot().threads[0];
+      expect(sentThread).toBeDefined();
+      expect(resolveCalls).toEqual(["dl-good", "dl-missing"]);
+      expect(pathCalls).toEqual([
+        { threadId: sentThread!.id, paths: [downloadPath] },
+      ]);
+      expect(sentThread?.messages.find((m) => m.role === "user")?.attachments).toEqual([
+        { id: "00000000-0000-4000-8000-000000000001", name: "quick-download.txt", size: 7 },
+      ]);
+
+      const expandResult = await ipcHandlers.get("quick:expand")!(event, {
+        text: "expand with download",
+        downloadIds: ["dl-good"],
+      });
+      expect(expandResult).toMatchObject({ failedDownloadIds: [], leftOutDownloads: 0 });
+      expect(expandKeepPanelOpen).toBe(false);
+      const expandThread = engine.snapshot().threads.find((t) => t.id !== sentThread!.id);
+      expect(pathCalls[1]).toEqual({
+        threadId: expandThread!.id,
+        paths: [downloadPath],
+      });
+      expect(expandedAttachments).toEqual([
+        { id: "00000000-0000-4000-8000-000000000001", name: "quick-download.txt", size: 7 },
+      ]);
+
+      const failedExpand = await ipcHandlers.get("quick:expand")!(event, {
+        text: "expand missing download",
+        downloadIds: ["dl-missing"],
+      });
+      expect(failedExpand).toMatchObject({
+        failedDownloadIds: ["dl-missing"],
+        leftOutDownloads: 1,
+      });
+      expect(expandKeepPanelOpen).toBe(true);
+    } finally {
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
+  it("removes the unused thread when every quick download is left out", async () => {
+    const { engine, store } = make();
+    const prior = engine.createThread(null);
+    let quickHideCount = 0;
+    let expandCalls = 0;
+    const expandedTexts: string[] = [];
+    const pathCalls: string[][] = [];
+    const unreg = registerIpc({
+      engine,
+      allowedUrl: "file:///app/index.html",
+      broadcast: () => {},
+      quick: {
+        show: () => {},
+        hide: () => {
+          quickHideCount += 1;
+        },
+        expand: (text) => {
+          expandCalls += 1;
+          expandedTexts.push(text);
+        },
+        isVisible: () => true,
+      },
+      attachments: {
+        pick: async () => ({ attached: [], dropped: 0, canceled: true }),
+        addBlobs: async () => ({ attached: [], dropped: 0 }),
+        addPaths: async (_threadId, paths) => {
+          pathCalls.push([...paths]);
+          return { attached: [], dropped: 0 };
+        },
+        read: () => undefined,
+        remove: () => {},
+      },
+      downloads: {
+        list: async () => [],
+        resolve: () => null,
+        reveal: async () => {},
+      },
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: "file:///app/index.html" },
+    };
+    try {
+      const result = await ipcHandlers.get("quick:send")!(event, {
+        text: "",
+        openApp: false,
+        downloadIds: ["dl-stale"],
+      });
+      expect(result).toMatchObject({
+        threadId: null,
+        sent: false,
+        failedDownloadIds: ["dl-stale"],
+        leftOutDownloads: 1,
+      });
+      expect(engine.snapshot().threads.map((t) => t.id)).toEqual([prior.id]);
+      expect(engine.snapshot().selectedThreadId).toBe(prior.id);
+      expect(pathCalls).toEqual([]);
+      expect(quickHideCount).toBe(0);
+
+      const expandResult = await ipcHandlers.get("quick:expand")!(event, {
+        text: "",
+        downloadIds: ["dl-stale"],
+      });
+      expect(expandResult).toMatchObject({
+        threadId: null,
+        sent: false,
+        failedDownloadIds: ["dl-stale"],
+        leftOutDownloads: 1,
+      });
+      expect(engine.snapshot().threads.map((t) => t.id)).toEqual([prior.id]);
+      expect(engine.snapshot().selectedThreadId).toBe(prior.id);
+      expect(expandCalls).toBe(0);
+      expect(quickHideCount).toBe(0);
+
+      const emptyExpand = (await ipcHandlers.get("quick:expand")!(event, {
+        text: "",
+      })) as { threadId: string | null };
+      expect(emptyExpand).toMatchObject({
+        sent: true,
+        failedDownloadIds: [],
+        leftOutDownloads: 0,
+      });
+      expect(emptyExpand.threadId).toBeTruthy();
+      expect(expandCalls).toBe(1);
+      expect(engine.snapshot().threads.some((t) => t.id === emptyExpand.threadId)).toBe(true);
+      expect(engine.snapshot().selectedThreadId).toBe(emptyExpand.threadId);
+
+      const planExpand = (await ipcHandlers.get("quick:expand")!(event, {
+        text: "",
+        plan: true,
+      })) as { threadId: string | null };
+      expect(planExpand).toMatchObject({
+        sent: true,
+        failedDownloadIds: [],
+        leftOutDownloads: 0,
+      });
+      expect(planExpand.threadId).toBeTruthy();
+      expect(expandCalls).toBe(2);
+      expect(expandedTexts).toEqual(["", ""]);
+      expect(engine.snapshot().threads.some((t) => t.id === planExpand.threadId)).toBe(true);
+      expect(
+        engine.snapshot().threads.find((t) => t.id === planExpand.threadId)?.interactionMode,
+      ).toBe("plan");
     } finally {
       unreg();
       engine.shutdown();
