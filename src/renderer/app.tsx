@@ -284,6 +284,9 @@ export function App(): React.JSX.Element {
         case "showMainWindow":
           tryCall("window:focus", {});
           return;
+        case "quickChat":
+          if (snap?.settings.quickChatEnabled === true) tryCall("quick:toggle", {});
+          return;
         case "newThread": {
           // Frozen newThreadLocation: "standalone" detaches the ordinary
           // new thread from the current project; "recent" (default)

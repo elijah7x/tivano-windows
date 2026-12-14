@@ -1184,6 +1184,7 @@ bootstrap = app.whenReady().then(async () => {
     quick: {
       show: showQuick,
       hide: hideQuick,
+      toggle: toggleQuick,
       isVisible: () => quickWin?.isVisible() ?? false,
       shortcutFailed: () => quickShortcutFailed,
       setFilePickerOpen: (open) => {
