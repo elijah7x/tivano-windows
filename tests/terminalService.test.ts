@@ -591,6 +591,15 @@ describe("TerminalService — close, restart, read-only, dispose", () => {
     );
   });
 
+  it("does not treat a live terminal session as active task work", () => {
+    const r = rig();
+    r.engine.attachTerminals(r.service);
+    const id = r.service.create(r.threadId, 80, 24).terminal!.id;
+    boot(r, id);
+    expect(r.service.activeThreadIds()).toEqual([r.threadId]);
+    expect(r.engine.snapshot().activeTaskThreadIds).not.toContain(r.threadId);
+  });
+
   it("read-only blocks create and restart but never blocks close", () => {
     const r = rig();
     const id = r.service.create(r.threadId, 80, 24).terminal!.id;

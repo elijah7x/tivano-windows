@@ -308,14 +308,14 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
     { awaitingWeather, portholeScene });
 
   // SKY-05: Weather window Off / Full window / Porthole modes via Settings > Appearance.
-  await page2.locator(".sidebar-foot button.row").click();
+  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".weather-picker", { timeout: 8000 });
-  await page2.locator('.weather-choice[data-weather-mode="off"]').click();
+  await page2.locator('.weather-picker .chrome-visual-tile[data-weather-mode="off"]').click();
   await waitSnap(page2, (s) => s.settings.weatherWindowMode === "off");
   await page2.waitForSelector(".skylight", { state: "detached", timeout: 8000 });
   verify("SKY-05 Settings > Appearance Weather window Off hides porthole", true);
 
-  await page2.locator('.weather-choice[data-weather-mode="full"]').click();
+  await page2.locator('.weather-picker .chrome-visual-tile[data-weather-mode="full"]').click();
   await waitSnap(page2, (s) => s.settings.weatherWindowMode === "full");
   await page2.waitForSelector(".skylight", { state: "detached", timeout: 8000 });
   // Close Settings so the app is unpaused and the Full window overlay renders.
@@ -340,9 +340,9 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
   await page2.waitForSelector(".weather-window-layer", { state: "detached", timeout: 9000 });
   verify("SKY-05c the pulse ends by itself", true);
 
-  await page2.locator(".sidebar-foot button.row").click();
+  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".weather-picker", { timeout: 8000 });
-  await page2.locator('.weather-choice[data-weather-mode="porthole"]').click();
+  await page2.locator('.weather-picker .chrome-visual-tile[data-weather-mode="porthole"]').click();
   await waitSnap(page2, (s) => s.settings.weatherWindowMode === "porthole");
   await page2.locator(".modal-actions .primary").click();
   await page2.waitForSelector(".modal", { state: "detached", timeout: 5000 });

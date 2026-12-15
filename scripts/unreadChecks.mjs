@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F28 unread-mark e2e — an unseen finished turn marks its row + head
-// count; selecting spends the mark; a user-cancelled turn never marks.
+// F28 unread-mark e2e — an unseen finished turn marks its row;
+// selecting spends the mark; a user-cancelled turn never marks.
 
 import { join } from "node:path";
 
@@ -28,9 +28,7 @@ export async function runUnreadChecks({ launch: launchApp, instances, snap, outD
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
-  await page.locator('button[title="New project"]').click();
-  await page.getByLabel("Project name").fill("Unread Proj");
-  await page.keyboard.press("Enter");
+  await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Unread Proj");
   await page.waitForSelector('button[title="New thread in Unread Proj"]');
   await page.locator('button[title="New thread in Unread Proj"]').click();
   const watching = (await snap(page)).selectedThreadId;
@@ -69,20 +67,20 @@ export async function runUnreadChecks({ launch: launchApp, instances, snap, outD
   );
   await page.waitForSelector('.row:has-text("UNREAD-WORKER") .unread-mark', { timeout: 10000 });
   verify("UNREAD-03 row shows the unread mark", true);
-  // The badge reflects the WHOLE unread set — earlier sessions in this
-  // shared store may hold their own marks. Assert parity with the
-  // snapshot-derived count, and that ours is among them.
+  // The floating tray has no aggregate head badge: unread state is carried
+  // by the row mark and the platform badge. Keep the snapshot-derived count
+  // for the exact decrement assertion below.
   s = await snap(page);
   const expected = s.threads.filter((y) => y.hasUnread && !y.isArchived).length;
-  const count = await page.locator(".unread-count").innerText().catch(() => "");
+  const count = await page.locator(".unread-count").count();
   verify(
-    "UNREAD-04 head badge counts all unread marks",
-    count.trim() === String(expected) && expected >= 1,
-    `${count} vs ${expected}`,
+    "UNREAD-04 tray has no aggregate unread badge",
+    count === 0 && expected >= 1,
+    `${count} badges vs ${expected} unread`,
   );
   await page.screenshot({ path: join(outDir, "85-unread-row.png") });
 
-  // Selecting spends the mark exactly once — row and badge clear.
+  // Selecting spends the mark exactly once — the row mark clears.
   await page.locator('.row:has-text("UNREAD-WORKER")').click();
   s = await waitSnap(
     page,
@@ -92,7 +90,7 @@ export async function runUnreadChecks({ launch: launchApp, instances, snap, outD
   s = await snap(page);
   const remaining = s.threads.filter((y) => y.hasUnread && !y.isArchived).length;
   verify(
-    "UNREAD-06 badge dropped by exactly the spent mark",
+    "UNREAD-06 unread count dropped by exactly the spent mark",
     remaining === expected - 1,
     `${remaining} vs ${expected - 1}`,
   );

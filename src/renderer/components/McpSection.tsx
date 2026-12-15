@@ -21,6 +21,13 @@ import {
 import type { Settings } from "../../shared/types";
 import { WorkingSpinner } from "./SpinnerCells";
 import { playSettleChime } from "../settleChime";
+import {
+  ChromeButton,
+  ChromeCard,
+  ChromeSection,
+  ChromeSegmentedPicker,
+  ChromeTextInput,
+} from "./ChromeControls";
 
 /** Shell-ish split: honors 'single' and "double" quotes, no expansion. */
 export function splitArgs(text: string): string[] {
@@ -241,14 +248,14 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
   };
 
   return (
-    <div className="mcp-section">
-      <h3>MCP</h3>
+    <ChromeSection className="mcp-section" title="MCP">
       <p className="codex-note">
         {t(
           "Servers of your own: a command that runs on this computer, or a streamable-HTTP endpoint. Check runs a real JSON-RPC handshake and lists the tools the server actually reported; saved servers ride into Codex sessions when a thread starts — other providers never see them.",
         )}
       </p>
 
+      <ChromeCard>
       {servers.length === 0 && !adding && (
         <div className="kv">
           <span>{t("No tools listed yet.")}</span>
@@ -304,19 +311,20 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
               )}
             </div>
             <div className="mcp-row-ops">
-              <button
-                className="choice mcp-check"
+              <ChromeButton
+                className="mcp-check"
                 disabled={rows[s.id]?.result === "checking"}
                 onClick={() => void probe(s)}
               >
                 {res === "checking" ? t("Checking…") : t("Check now")}
-              </button>
-              <button
-                className="choice mcp-remove"
+              </ChromeButton>
+              <ChromeButton
+                destructive
+                className="mcp-remove"
                 onClick={() => save(servers.filter((x) => x.id !== s.id))}
               >
                 {t("Remove")}
-              </button>
+              </ChromeButton>
             </div>
           </div>
         );
@@ -449,7 +457,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
                 {f.isRequired === false && <em className="mcp-cat-opt">{t("optional")}</em>}
               </span>
               <span className="mcp-cat-fieldrow">
-                <input
+                <ChromeTextInput
                   className="wt-input mono"
                   data-field={f.key}
                   type={f.kind === "secret" ? "password" : "text"}
@@ -461,8 +469,9 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
                   }
                 />
                 {f.kind === "path" && (
-                  <button
-                    className="choice mcp-cat-browse"
+                  <ChromeButton
+                    iconOnly
+                    className="mcp-cat-browse"
                     title={t("Choose a file or folder")}
                     aria-label={t("Choose a file or folder")}
                     onClick={(e) => {
@@ -471,7 +480,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
                     }}
                   >
                     📁
-                  </button>
+                  </ChromeButton>
                 )}
               </span>
               {f.help && <span className="mcp-cat-help">{t(f.help)}</span>}
@@ -482,8 +491,9 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           </p>
           {formErr && <p className="mcp-err">{formErr}</p>}
           <div className="mcp-form-ops">
-            <button
-              className="choice active mcp-cat-save"
+            <ChromeButton
+              prominent
+              className="mcp-cat-save"
               disabled={
                 (picked.fields ?? []).some(
                   (f) =>
@@ -494,10 +504,10 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
               onClick={saveCatalog}
             >
               {t("Save and connect")}
-            </button>
-            <button className="choice" onClick={() => setPicked(null)}>
+            </ChromeButton>
+            <ChromeButton onClick={() => setPicked(null)}>
               {t("Cancel")}
-            </button>
+            </ChromeButton>
           </div>
         </div>
       )}
@@ -506,7 +516,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
         <div className="mcp-form">
           <label className="wt-field">
             <span>{t("Name")}</span>
-            <input
+            <ChromeTextInput
               className="wt-input mcp-f-name"
               value={name}
               placeholder={t("My server")}
@@ -515,25 +525,21 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           </label>
           <div className="wt-field mcp-f-transport">
             <span>{t("Transport")}</span>
-            <div className="mcp-transport">
-              <button
-                className={`choice${transport === "stdio" ? " active" : ""}`}
-                onClick={() => setTransport("stdio")}
-              >
-                {t("Stdio command")}
-              </button>
-              <button
-                className={`choice${transport === "http" ? " active" : ""}`}
-                onClick={() => setTransport("http")}
-              >
-                {t("Streamable HTTP")}
-              </button>
-            </div>
+            <ChromeSegmentedPicker
+              className="mcp-transport"
+              ariaLabel={t("Transport")}
+              value={transport}
+              options={[
+                { value: "stdio" as const, label: t("Stdio command") },
+                { value: "http" as const, label: t("Streamable HTTP") },
+              ]}
+              onChange={setTransport}
+            />
           </div>
           {transport === "http" ? (
             <label className="wt-field">
               <span>{t("URL")}</span>
-              <input
+              <ChromeTextInput
                 className="wt-input mcp-f-url mono"
                 value={url}
                 placeholder="https://localhost:3000/mcp"
@@ -544,7 +550,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           ) : (
             <label className="wt-field">
               <span>{t("Command")}</span>
-              <input
+              <ChromeTextInput
                 className="wt-input mcp-f-command mono"
                 value={command}
                 placeholder="npx"
@@ -556,7 +562,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           {transport === "stdio" && (
           <label className="wt-field">
             <span>{t("Arguments")}</span>
-            <input
+            <ChromeTextInput
               className="wt-input mcp-f-args mono"
               value={args}
               placeholder="-y @modelcontextprotocol/server-everything"
@@ -585,24 +591,23 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           )}
           {formErr && <p className="mcp-err">{formErr}</p>}
           <div className="mcp-form-ops">
-            <button className="choice active mcp-f-save" onClick={add}>
+            <ChromeButton prominent className="mcp-f-save" onClick={add}>
               {t("Add server")}
-            </button>
-            <button
-              className="choice"
+            </ChromeButton>
+            <ChromeButton
               onClick={() => {
                 setAdding(false);
                 setFormErr(null);
               }}
             >
               {t("Cancel")}
-            </button>
+            </ChromeButton>
           </div>
         </div>
       ) : (
         <div className="mcp-addrow">
-          <button
-            className="choice mcp-add"
+          <ChromeButton
+            className="mcp-add"
             onClick={() => {
               setAdding(true);
               setCatalogOpen(false);
@@ -610,9 +615,9 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
             }}
           >
             {t("Add server")}
-          </button>
-          <button
-            className={`choice mcp-browse${catalogOpen ? " active" : ""}`}
+          </ChromeButton>
+          <ChromeButton
+            className={`mcp-browse${catalogOpen ? " active" : ""}`}
             onClick={() => {
               setCatalogOpen((o) => !o);
               setPicked(null);
@@ -620,9 +625,10 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
             }}
           >
             {t("Browse catalog")}
-          </button>
+          </ChromeButton>
         </div>
       )}
-    </div>
+      </ChromeCard>
+    </ChromeSection>
   );
 }

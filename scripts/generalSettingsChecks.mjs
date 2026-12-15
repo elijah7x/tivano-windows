@@ -91,7 +91,7 @@ export async function runGeneralSettingsChecks({
 
   const openSettings = async () => {
     if ((await page.locator(".modal").count()) === 0) {
-      await page.locator(".sidebar-foot button.row").click();
+      await page.locator(".settings-corner-btn, .chat-settings-btn").click();
       await page.waitForSelector(".modal", { timeout: 8000 });
     }
     await page.locator('[data-settings-page="conversation"]').click();
@@ -115,18 +115,18 @@ export async function runGeneralSettingsChecks({
       (await page.locator('div[aria-label="Working line"]').count()) === 1,
   );
   const permActive = await page
-    .locator('div[aria-label="Permissions"] .choice.active')
+    .locator('div[aria-label="Permissions"] .chrome-segment.selected')
     .innerText();
   verify(
     "GEN-01c Permissions defaults to Full access (frozen)",
     permActive.trim() === "Full access" &&
       (await page
-        .locator('div[aria-label="Permissions"] .choice.active [data-icon="exclamationmark.shield"]')
+        .locator('div[aria-label="Permissions"] .chrome-segment.selected [data-icon="exclamationmark.shield"]')
         .count()) === 1,
     permActive,
   );
   const wlActive = await page
-    .locator('div[aria-label="Working line"] .choice.active')
+    .locator('div[aria-label="Working line"] .chrome-segment.selected')
     .innerText();
   verify("GEN-01d Working line defaults to Card", wlActive.trim() === "Card", wlActive);
   await page.keyboard.press("Escape");

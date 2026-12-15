@@ -302,11 +302,15 @@ describe("P2-53 window chrome simplification", () => {
         snapshot,
         onOpenSettings: () => {},
         onOpenPalette: () => {},
+        onToggleSidebar: () => {},
       }),
     );
     expect(html).toContain('class="sidebar sidebar-tray"');
     expect(html).toContain('aria-label="Thread list"');
-    expect(html).toContain('class="sidebar-foot"');
+    expect(html).toContain('data-section="projects"');
+    expect(html).toContain('data-section="tasks"');
+    expect(html).toContain('aria-label="Toggle sidebar"');
+    expect(html).not.toContain('class="sidebar-foot"');
   });
 
   it("keeps only daily controls in the top bar and places secondary actions in the overflow button", () => {
@@ -327,7 +331,7 @@ describe("P2-53 window chrome simplification", () => {
         settings,
       }),
     );
-    expect(html).toContain("sidebar-reopen");
+    expect(html).not.toContain("sidebar-reopen");
     expect(html).toContain("chat-top-controls");
     expect(html).toContain("chrome-capsule");
     expect(html).toContain("more-controls-btn");
@@ -402,7 +406,7 @@ describe("P2-53 window chrome simplification", () => {
         onClose: () => {},
       }),
     );
-    expect(connectionsEnabledHtml).toContain('aria-checked="true" data-testid="local-control-toggle"');
+    expect(connectionsEnabledHtml).toMatch(/aria-checked="true"[^>]*data-testid="local-control-toggle"/);
 
     const storageHtml = renderInLang(
       "en",
@@ -776,7 +780,7 @@ describe("P2-53 window chrome simplification", () => {
     expect(modelIconRule).toContain("min-height: 24px");
     expect(modelIconRule).toContain("padding: 0");
 
-    const hydraRemoveRule = ruleBlock(".settings-modal .choice.hydra-remove");
+    const hydraRemoveRule = ruleBlock(".hydra-remove");
     expect(hydraRemoveRule).toContain("width: 24px");
     expect(hydraRemoveRule).toContain("min-height: 24px");
     expect(hydraRemoveRule).toContain("height: 24px");
@@ -786,7 +790,7 @@ describe("P2-53 window chrome simplification", () => {
     expect(compactRule).toContain("min-height: 24px");
     expect(compactRule).toContain("height: 24px");
 
-    const destructiveRule = ruleBlock(".settings-modal .wp-btn.danger:hover:not(:disabled)");
+    const destructiveRule = ruleBlock(".settings-modal .mcp-remove:hover:not(:disabled)");
     expect(destructiveRule).toContain(".settings-modal .ml-remove:hover:not(:disabled)");
     expect(destructiveRule).toContain("color: var(--danger)");
   });

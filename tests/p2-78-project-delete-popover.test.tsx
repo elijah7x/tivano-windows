@@ -174,7 +174,7 @@ describe("P2-78 RemoveProjectPopover & Sidebar", () => {
     expect(html).toContain("取消");
   });
 
-  it("renders Sidebar project delete triggers with dialog aria attributes and no inline Delete? arm", () => {
+  it("renders Sidebar project action triggers without permanent delete controls or an inline Delete? arm", () => {
     (globalThis as { window?: unknown }).window = {
       tivano: {
         platform: "win32",
@@ -233,7 +233,8 @@ describe("P2-78 RemoveProjectPopover & Sidebar", () => {
     );
     expect(html).toContain('data-project-id="p1"');
     expect(html).toContain('data-project-id="p2"');
-    expect(html).toContain('aria-label="Delete project: First" aria-haspopup="dialog" aria-expanded="false"');
+    expect(html).toContain('aria-label="Project actions: First" aria-haspopup="menu" aria-expanded="false"');
+    expect(html).not.toContain('aria-label="Delete project: First"');
     expect(html).not.toContain("danger-arm");
   });
 });

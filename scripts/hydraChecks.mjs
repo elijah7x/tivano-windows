@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
 
 const GIT = "/usr/bin/git";
 function git(cwd, args) {
@@ -69,7 +70,7 @@ export async function runHydraChecks({
   };
   const openSettings = async (page) => {
     await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-    await page.locator(".sidebar-foot button.row").click();
+    await page.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page.waitForSelector(".modal", { timeout: 10000 });
     await page.locator('[data-settings-page="hydra"]').click();
     await page.waitForSelector(".hydra-section", { timeout: 10000 });
@@ -132,8 +133,8 @@ export async function runHydraChecks({
   // HY-04: add a pair through the editor; it lands in the store verbatim.
   await page.locator('.hydra-pairs .kv button[title="One per provider is enough."]').click();
   await page.waitForSelector(".hydra-editor", { timeout: 5000 });
-  await page.locator('select[aria-label="Heads at once"]').selectOption("8");
-  await page.locator(".hydra-editor-actions .choice").first().click(); // Save pair
+  await chooseChromeSelect(page, '[aria-label="Heads at once"]', "8");
+  await page.locator(".hydra-editor-actions .chrome-btn").first().click(); // Save pair
   const pairStored = (await waitStore((s) => (s.hydraPairs?.length ?? 0) >= 1)).hydraPairs?.[0];
   verify(
     "HY-04 pair saved with bound provider and cap",
@@ -285,7 +286,7 @@ export async function runHydraChecks({
 
   // HY-09: zh rendering — the frozen copy is translated, not left English.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 10000 });
   await page.locator('[data-settings-page="hydra"]').click();
   await page.waitForSelector(".hydra-section", { timeout: 10000 });

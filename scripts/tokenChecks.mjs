@@ -36,7 +36,7 @@ export async function runTokenChecks({
     throw new Error("turn did not finish");
   };
   const openSettings = async (page) => {
-    await page.locator(".sidebar-foot button.row").click();
+    await page.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page.waitForSelector(".modal", { timeout: 8000 });
     await page.locator('[data-settings-page="conversation"]').click();
   };
@@ -52,11 +52,11 @@ export async function runTokenChecks({
   // TA-01: the section leads Settings with the three frozen mode chips.
   await openSettings(page);
   verify("TA-01",
-    (await page.locator(".ta-title").innerText()).toLowerCase() ===
+    (await page.locator(".ta .chrome-section-title").innerText()).toLowerCase() ===
         "token activity" &&
-      (await page.locator(".ta-chip").allInnerTexts()).join("|") ===
+      (await page.locator(".ta .chrome-segment").allInnerTexts()).join("|") ===
         "Daily|Weekly|Cumulative",
-    await page.locator(".ta-head").innerText());
+    await page.locator(".ta .chrome-section-head").innerText());
 
   // TA-02: the year grid is ~53 Sunday-first week columns with month
   // labels, and the legend carries a total + the Less→More ladder.
@@ -112,7 +112,7 @@ export async function runTokenChecks({
 
   // TA-05: Weekly unifies each column's shade; Cumulative never
   // decreases — read straight off the rendered cells' backgrounds.
-  await page.locator(".ta-chip", { hasText: "Weekly" }).click();
+  await page.locator(".ta .chrome-segment", { hasText: "Weekly" }).click();
   const weeklyUniform = await page.evaluate(() => {
     const cols = new Map();
     for (const c of document.querySelectorAll(
@@ -126,7 +126,7 @@ export async function runTokenChecks({
     // In-year non-future cells of a week share the week's one shade.
     return [...cols.values()].every((s) => s.size === 1);
   });
-  await page.locator(".ta-chip", { hasText: "Cumulative" }).click();
+  await page.locator(".ta .chrome-segment", { hasText: "Cumulative" }).click();
   const cumulative = await page.evaluate(() => {
     const rows = [...document.querySelectorAll(".ta-grid .ta-cell")]
       .map((c) => getComputedStyle(c).backgroundColor);
@@ -136,12 +136,12 @@ export async function runTokenChecks({
     { weeklyUniform, cells: cumulative.length });
 
   // TA-06: back to Daily; zh-Hans localizes the section chrome.
-  await page.locator(".ta-chip", { hasText: "Daily" }).click();
+  await page.locator(".ta .chrome-segment", { hasText: "Daily" }).click();
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   const zh = {
-    title: await page.locator(".ta-title").innerText(),
-    chips: await page.locator(".ta-chip").allInnerTexts(),
+    title: await page.locator(".ta .chrome-section-title").innerText(),
+    chips: await page.locator(".ta .chrome-segment").allInnerTexts(),
     legend: await page.locator(".ta-legend").innerText(),
   };
   verify("TA-06",
