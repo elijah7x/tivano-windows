@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-12.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-16.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P0-21 quick chat, translated from Tivano macOS v3.2.2
 // Tivano/App/QuickChat/QuickChatView.swift, QuickChatPanel.swift,
@@ -1120,6 +1120,7 @@ function QuickChatInner() {
           String(TURN_TEXT_LIMIT),
         ),
       );
+      areaRef.current?.focus?.();
       return;
     }
     setBusy(true);
@@ -1147,13 +1148,16 @@ function QuickChatInner() {
               prev.map((row) => (failedIds.has(row.downloadId) ? { ...row, failed: true } : row)),
             );
           }
+          areaRef.current?.focus?.();
           return;
         }
         clearAfterQuickHandoff(failedIds, true);
+        if (failedIds.size > 0) areaRef.current?.focus?.();
       })
       .catch(() => {
         /* keep the draft and chips on failure */
         setAttachmentNotice(t("Quick chat could not send. Your draft is still here."));
+        areaRef.current?.focus?.();
       })
       .finally(() => setBusy(false));
   };
@@ -1182,12 +1186,15 @@ function QuickChatInner() {
               prev.map((row) => (failedIds.has(row.downloadId) ? { ...row, failed: true } : row)),
             );
           }
+          areaRef.current?.focus?.();
           return;
         }
         clearAfterQuickHandoff(failedIds, false);
+        if (failedIds.size > 0) areaRef.current?.focus?.();
       })
       .catch(() => {
         setAttachmentNotice(t("Quick chat could not open in Tivano. Your draft is still here."));
+        areaRef.current?.focus?.();
       });
   };
 
