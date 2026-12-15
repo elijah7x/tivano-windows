@@ -240,6 +240,7 @@ export const REQUEST_CHANNELS = [
   "attachments:read",
   "attachments:remove",
   "mention:search",
+  "commands:list",
   "downloads:list",
   "downloads:attach",
   "downloads:reveal",
@@ -519,6 +520,10 @@ export const requestValidators = {
   }),
   // F05 downloads popover: listing, id-scoped attach, folder reveal.
   // The renderer never sees or supplies a path.
+  "commands:list": vObject({
+    projectId: vNullable(vId),
+    force: vOptional(vBoolean),
+  }),
   "downloads:list": vObject({}),
   "downloads:attach": vObject({
     threadId: vId,

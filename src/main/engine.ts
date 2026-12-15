@@ -108,6 +108,7 @@ import {
 } from "../shared/hydraReview";
 import type {
   ProviderAdapter,
+  ProviderSlashCommand,
   ProviderTurnHandle,
   ReasoningActivity,
   TextGenerationOptions,
@@ -275,6 +276,13 @@ export class Engine {
   private readonly quietLabelMs = Number(process.env.TIVANO_QUIET_LABEL_MS) || 5 * 60_000;
   private readonly quietStopMs = Number(process.env.TIVANO_QUIET_STOP_MS) || 10 * 60_000;
   private readonly quietToolStopMs = Number(process.env.TIVANO_QUIET_TOOL_STOP_MS) || 30 * 60_000;
+  /** Frozen ProviderRegistry command cache: one skills/list probe per
+   *  provider+directory, fresh for ten minutes, failures retryable. The
+   *  cache retains skillPath main-side; IPC responses strip it. */
+  private static readonly COMMAND_FRESHNESS_MS = 600_000;
+  private readonly providerCommandCache = new Map<string, { commands: ProviderSlashCommand[]; fetchedAt: number }>();
+  private readonly providerCommandErrors = new Map<string, string>();
+  private readonly providerCommandLoads = new Map<string, Promise<void>>();
   /** Frozen HydraWatchdog.toolCounts — a head's tool-call count at the
    *  last look; unchanged across two looks is part of the stall check. */
   private readonly hydraQuietTools = new Map<string, number>();
@@ -2726,6 +2734,7 @@ export class Engine {
       this.provider.descriptor.mode === "codex"
         ? this.codexHydraPolicy(live)
         : undefined;
+    const skill = this.skillForWireText(wireText, workspace);
     try {
       const handle = this.provider.start(
         {
@@ -2733,6 +2742,7 @@ export class Engine {
           threadId,
           turnId: turn.id,
           ...(workspace ? { workspace } : {}),
+          ...(skill ? { skill } : {}),
           // F17: user-chosen per-thread overrides — Codex only, sent
           // verbatim; other adapters ignore them.
           // F06: the thread's runtime mode travels on every turn —
@@ -4361,6 +4371,108 @@ export class Engine {
     return out;
   }
 
+  private providerCommandKey(directory: string): string {
+    let canonical = directory;
+    try {
+      canonical = realpathSync(directory);
+    } catch {
+      /* the probe itself reports an unresolvable directory honestly */
+    }
+    return this.provider.descriptor.mode + "\n" + canonical;
+  }
+
+  private commandDirectoryFromKey(key: string): string {
+    return key.slice(key.indexOf("\n") + 1);
+  }
+
+  private publicProviderCommands(commands: readonly ProviderSlashCommand[]): ProviderSlashCommand[] {
+    return commands.map(({ name, detail, isBuiltIn }) => ({
+      name,
+      detail,
+      isBuiltIn,
+    }));
+  }
+
+  private providerCommandSnapshot(key: string): {
+    commands: ProviderSlashCommand[];
+    error?: string;
+  } {
+    const out: { commands: ProviderSlashCommand[]; error?: string } = {
+      commands: this.publicProviderCommands(this.providerCommandCache.get(key)?.commands ?? []),
+    };
+    const error = this.providerCommandErrors.get(key);
+    if (error) out.error = error;
+    return out;
+  }
+
+  /** Frozen ProviderRegistry.loadCommands: shared per-directory catalog,
+   *  coalesced in-flight loads, ten-minute freshness and force retry. A
+   *  project without an authorized directory or a provider without a
+   *  catalog honestly has no provider rows. */
+  async loadProviderCommands(projectId: string | null, force = false): Promise<{
+    commands: ProviderSlashCommand[];
+    error?: string;
+  }> {
+    if (!projectId) return { commands: [] };
+    if (!this.provider.commandCatalog) return { commands: [] };
+    const workspace = this.paths?.lookup(projectId);
+    if (!workspace) return { commands: [] };
+    const key = this.providerCommandKey(workspace.directory);
+    const cached = this.providerCommandCache.get(key);
+    if (!force && cached && Date.now() - cached.fetchedAt < Engine.COMMAND_FRESHNESS_MS)
+      return this.providerCommandSnapshot(key);
+    const existing = this.providerCommandLoads.get(key);
+    if (existing) {
+      await existing;
+      return this.providerCommandSnapshot(key);
+    }
+    const directory = this.commandDirectoryFromKey(key);
+    const load = (async () => {
+      try {
+        const commands = await this.provider.commandCatalog!(directory, force);
+        if (!this.providerCommandCache.has(key) && this.providerCommandCache.size >= 32) {
+          const oldest = [...this.providerCommandCache.entries()].sort((a, b) => a[1].fetchedAt - b[1].fetchedAt)[0]?.[0];
+          if (oldest) {
+            this.providerCommandCache.delete(oldest);
+            this.providerCommandErrors.delete(oldest);
+          }
+        }
+        this.providerCommandCache.set(key, { commands, fetchedAt: Date.now() });
+        this.providerCommandErrors.delete(key);
+      } catch (err) {
+        if (this.providerCommandErrors.size >= 32) this.providerCommandErrors.clear();
+        this.providerCommandErrors.set(
+          key,
+          ((err as Error)?.message ?? String(err)).slice(0, 300),
+        );
+      }
+    })();
+    this.providerCommandLoads.set(key, load);
+    try {
+      await load;
+    } finally {
+      if (this.providerCommandLoads.get(key) === load) this.providerCommandLoads.delete(key);
+    }
+    return this.providerCommandSnapshot(key);
+  }
+
+  /** Frozen SlashCommand.codexInput lookup: only a catalogued skill whose
+   *  name leads the final wire text becomes structured input. The renderer
+   *  never supplies the path; it is resolved against this main-side cache. */
+  private skillForWireText(
+    text: string,
+    workspace: WorkspaceGrant | undefined,
+  ): { name: string; path: string } | undefined {
+    if (!workspace) return undefined;
+    const match = /^\/([^\s]+)/.exec(text);
+    if (!match) return undefined;
+    const key = this.providerCommandKey(workspace.directory);
+    const command = this.providerCommandCache
+      .get(key)
+      ?.commands.find((row) => row.name === match[1] && row.skillPath);
+    return command?.skillPath ? { name: command.name, path: command.skillPath } : undefined;
+  }
+
   /**
    * F05 frozen `recordCommand`: a slash command was actually used —
    * prepend it to this provider's recency list (dedupe, cap 100) and
@@ -4369,7 +4481,10 @@ export class Engine {
    */
   recordCommand(name: string): void {
     this.assertMutable();
-    if (!/^[a-z0-9-]{1,64}$/.test(name)) throw new EngineError("invalid command name");
+    // Provider-owned skill names are not limited to the lowercase built-in
+    // shape, but they remain one whitespace-free token and can never be a
+    // path fragment.
+    if (!/^[^\s/\\]{1,128}$/.test(name)) throw new EngineError("invalid command name");
     const key = this.provider.descriptor.mode;
     this.store.update((d) => {
       const recent = (d.recentCommands?.[key] ?? []).filter((n) => n !== name);

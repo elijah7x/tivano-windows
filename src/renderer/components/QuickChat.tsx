@@ -311,6 +311,7 @@ function QuickChatInner() {
   const mentionSeq = useRef(0);
   const contextSeq = useRef(0);
   const contextDownloadSeq = useRef(0);
+  const commandSeq = useRef(0);
   const resizeSeq = useRef(0);
   const [choices, setChoices] = useState<QuickChoice[]>([AUTO_CHOICE]);
   const [choice, setChoice] = useState<QuickChoice>(AUTO_CHOICE);
@@ -337,6 +338,8 @@ function QuickChatInner() {
   const [contextDownloads, setContextDownloads] = useState<DownloadItem[]>([]);
   const [contextDownloadsLoading, setContextDownloadsLoading] = useState(false);
   const [contextDownloadsLoaded, setContextDownloadsLoaded] = useState(false);
+  const [providerCommands, setProviderCommands] = useState<SlashCommand[]>([]);
+  const [providerCommandError, setProviderCommandError] = useState<string | null>(null);
   const contextNeedle = contextQuery.trim();
   const [dismissedMentionText, setDismissedMentionText] = useState<string | null>(null);
   const [selIdx, setSelIdx] = useState(0);
@@ -547,6 +550,36 @@ function QuickChatInner() {
     return recent?.projectId ?? null;
   }, [snapshot]);
 
+  // Frozen QuickChatView.loadCommands: the provider's own skill rows are
+  // scoped to the preview working directory and refreshed when that key
+  // changes; standalone previews have no working directory and therefore
+  // no provider command catalog.
+  const loadProviderCommands = useCallback(async (force = false) => {
+    if (!previewProjectId) {
+      commandSeq.current += 1;
+      setProviderCommands([]);
+      setProviderCommandError(null);
+      return;
+    }
+    const seq = ++commandSeq.current;
+    try {
+      const result = await api().invoke("commands:list", {
+        projectId: previewProjectId,
+        force,
+      }) as { commands?: SlashCommand[]; error?: string };
+      if (seq !== commandSeq.current) return;
+      setProviderCommands(Array.isArray(result.commands) ? result.commands : []);
+      setProviderCommandError(typeof result.error === "string" ? result.error : null);
+    } catch (err) {
+      if (seq !== commandSeq.current) return;
+      setProviderCommandError((err as Error)?.message ?? String(err));
+    }
+  }, [previewProjectId]);
+
+  useEffect(() => {
+    void loadProviderCommands(false);
+  }, [loadProviderCommands]);
+
   const noteAttachments = useCallback((dropped: number) => {
     if (dropped <= 0) return;
     setAttachmentNotice(
@@ -624,11 +657,14 @@ function QuickChatInner() {
     if (!slashActive) return [];
     const mode = snapshot?.info.mode ?? "mock";
     return slashSuggestions(
-      builtinSlashCommands(snapshot?.info.supportsCompact === true),
+      [
+        ...builtinSlashCommands(snapshot?.info.supportsCompact === true),
+        ...providerCommands,
+      ],
       slashQuery,
       snapshot?.recentCommands?.[mode] ?? [],
     );
-  }, [slashActive, slashQuery, snapshot]);
+  }, [slashActive, slashQuery, snapshot, providerCommands]);
 
   useEffect(() => {
     if (!mentionActive || !mention || mentionFilter === "chats" || !previewProjectId) {
@@ -847,20 +883,18 @@ function QuickChatInner() {
 
   const contextSkills = useMemo(() => {
     if (!contextOpen || contextTab === "files" || contextTab === "chats") return [] as SlashCommand[];
-    const commands = builtinSlashCommands(snapshot?.info.supportsCompact === true);
     const needle = contextNeedle.toLowerCase();
     const rows: SlashCommand[] = [];
-    const planCommand = commands.find((row) => row.name === "plan");
+    const planCommand = builtinSlashCommands(false).find((row) => row.name === "plan");
     if (
       planCommand &&
       (!needle || "plan".includes(needle) || t(planCommand.detail).toLowerCase().includes(needle))
     )
       rows.push(planCommand);
-    const rest = commands.filter((row) => row.name !== "plan" && row.name !== "compact");
     const mode = snapshot?.info.mode ?? "mock";
-    rows.push(...slashSuggestions(rest, contextNeedle, snapshot?.recentCommands?.[mode] ?? []));
+    rows.push(...slashSuggestions(providerCommands, contextNeedle, snapshot?.recentCommands?.[mode] ?? []));
     return contextOverview ? rows.slice(0, 2) : rows;
-  }, [contextOpen, contextTab, contextNeedle, contextOverview, snapshot, t]);
+  }, [contextOpen, contextTab, contextNeedle, contextOverview, snapshot, providerCommands, t]);
 
   const mentionedThreadIds = useMemo(
     () => new Set(threadMentionTokens(text).map((token) => token.threadId)),
@@ -1509,6 +1543,22 @@ function QuickChatInner() {
               ) : (
                 <>
                   <div className="quick-suggest-head">{t("Commands · Recently used first")}</div>
+                  {providerCommandError && (
+                    <>
+                      <div className="quick-command-error">{providerCommandError}</div>
+                      <button
+                        type="button"
+                        className="quick-command-retry"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          void loadProviderCommands(true);
+                        }}
+                      >
+                        <span className="quick-suggest-icon" aria-hidden="true">↻</span>
+                        <QuickSuggestionRowText title={t("Retry loading commands")} detail="" detailMode="tail" />
+                      </button>
+                    </>
+                  )}
                   {slashRows.map((row, i) => (
                     <button
                       key={row.name}

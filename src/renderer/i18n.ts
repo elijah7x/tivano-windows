@@ -324,6 +324,7 @@ const zhHans: Record<string, string> = {
   "Plan": "计划",
   "Describe what you want to plan": "描述你想规划的内容",
   "Commands · Recently used first": "命令 · 最近使用的在前",
+  "Retry loading commands": "重试加载命令",
   "Remove command": "移除命令",
   // F04 / P2-51 message popover + reply quotes (v3.0.0 Localizable.xcstrings)
   "Add to reply": "添加到回复",

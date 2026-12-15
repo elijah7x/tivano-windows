@@ -6655,6 +6655,25 @@ html[data-appearance="dark"] .quick-stage {
   font-size: calc(12px + var(--fs-ui-off));
 }
 .quick-suggest-empty { padding: 5px 8px; color: var(--text-2); font-size: calc(12px + var(--fs-ui-off)); }
+.quick-command-error {
+  padding: 5px 8px;
+  color: var(--text-2);
+  font-size: calc(11px + var(--fs-ui-off));
+  line-height: 1.35;
+}
+.quick-command-retry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+}
+.quick-command-retry:hover { background: var(--hover); }
 .quick-actions {
   position: relative;
   display: flex;

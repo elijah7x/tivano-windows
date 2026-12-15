@@ -78,6 +78,7 @@ import type {
   ProviderAdapter,
   ProviderCallbacks,
   ProviderDescriptor,
+  ProviderSlashCommand,
   ProviderTurnHandle,
   TextGenerationOptions,
   ToolActivity,
@@ -571,6 +572,52 @@ async function fetchModelList(
   return models;
 }
 
+/** Frozen SlashCommand.codexSkills: flatten skills/list's per-cwd groups,
+ *  keep enabled rows with a name and path, and prefer the interface short
+ *  description over the longer skill description. All strings are bounded
+ *  before they enter UI or the wire. */
+export function parseCodexSkillList(result: unknown): ProviderSlashCommand[] {
+  if (!isObj(result) || !Array.isArray(result.data)) return [];
+  const out: ProviderSlashCommand[] = [];
+  for (const entry of result.data.slice(0, 64)) {
+    if (!isObj(entry) || !Array.isArray(entry.skills)) continue;
+    for (const skill of entry.skills.slice(0, 256)) {
+      if (!isObj(skill) || skill.enabled === false) continue;
+      const name = s(skill.name);
+      const path = s(skill.path);
+      if (!name || name.length > 128 || !path || path.length > 4096 || path.includes("\0")) continue;
+      const iface = isObj(skill.interface) ? skill.interface : undefined;
+      const short = iface ? s(iface.shortDescription) : null;
+      const long = s(skill.description);
+      const detail = (short || long || "").slice(0, 500);
+      out.push({ name, detail, isBuiltIn: false, skillPath: path });
+    }
+  }
+  return out;
+}
+
+function slashNameIn(text: string): string | null {
+  if (!text.startsWith("/") && !text.startsWith("$")) return null;
+  const match = /^[^\s]+/.exec(text.slice(1));
+  return match?.[0] || null;
+}
+
+/** Frozen SlashCommand.codexInput(for:): a matching skill command turns
+ *  the leading slash into Codex's `$skill` text plus a structured skill
+ *  item; every other prompt remains one ordinary text item. */
+export function codexTurnInput(
+  prompt: string,
+  skill?: { name: string; path: string },
+): Record<string, unknown>[] {
+  if (skill && slashNameIn(prompt) === skill.name) {
+    return [
+      { type: "text", text: "$" + prompt.slice(1), text_elements: [] },
+      { type: "skill", name: skill.name, path: skill.path },
+    ];
+  }
+  return [{ type: "text", text: prompt, text_elements: [] }];
+}
+
 class CodexSession {
   phase: Phase = "idle";
   private gen = 0;
@@ -856,7 +903,7 @@ class CodexSession {
         "turn/start",
         {
           threadId: this.codexThreadId,
-          input: [{ type: "text", text: ctx.prompt, text_elements: [] }],
+          input: codexTurnInput(ctx.prompt, ctx.skill),
           // Frozen CodexSession.swift @ d31e093b: summary always "auto";
           // model/effort are per-turn overrides sent verbatim — the
           // server also applies them to subsequent turns on this thread.
@@ -3563,6 +3610,22 @@ export class CodexAppServerProvider implements ProviderAdapter {
     );
     this.cacheCatalog(models);
     return models;
+  }
+
+  /** Provider-owned command catalog (frozen CodexSession.listCommands):
+   *  one lightweight app-server probe scoped to this working directory. */
+  async commandCatalog(workspaceDir: string, force = false): Promise<ProviderSlashCommand[]> {
+    const cwd = realpathSync(workspaceDir);
+    return this.runOneShot(cwd, async (rpc) => {
+      const result = await rpc.request(
+        "skills/list",
+        // Frozen CodexSession.listCommands: the registry cache decides
+        // freshness; every probe asks the CLI itself to reload skills.
+        { cwds: [cwd], forceReload: true },
+        { timeoutMs: 20_000 },
+      );
+      return parseCodexSkillList(result);
+    });
   }
 
   /** Temporary local cwd for provider-global one-shot probes, matching upstream's temporary-directory model. */
