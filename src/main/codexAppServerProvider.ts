@@ -78,6 +78,7 @@ import type {
   ProviderAdapter,
   ProviderCallbacks,
   ProviderDescriptor,
+  ProviderSlashCommand,
   ProviderTurnHandle,
   TextGenerationOptions,
   ToolActivity,
@@ -571,6 +572,74 @@ async function fetchModelList(
   return models;
 }
 
+/** Frozen SlashCommand.codexSkills: flatten skills/list's per-cwd groups,
+ *  keep enabled rows with a name and path, and prefer the interface short
+ *  description over the longer skill description. All strings are bounded
+ *  before they enter UI or the wire. */
+export function parseCodexSkillList(result: unknown): ProviderSlashCommand[] {
+  if (!isObj(result) || !Array.isArray(result.data)) return [];
+  const out: ProviderSlashCommand[] = [];
+  for (const entry of result.data.slice(0, 64)) {
+    if (!isObj(entry) || !Array.isArray(entry.skills)) continue;
+    for (const skill of entry.skills.slice(0, 256)) {
+      if (!isObj(skill) || skill.enabled === false) continue;
+      const name = s(skill.name);
+      const path = s(skill.path);
+      if (
+        !name ||
+        name.length > 128 ||
+        !/^[^\s/\\]{1,128}$/.test(name) ||
+        !path ||
+        path.length > 4096 ||
+        path.includes("\0")
+      )
+        continue;
+      const iface = isObj(skill.interface) ? skill.interface : undefined;
+      const short = iface ? s(iface.shortDescription) : null;
+      const long = s(skill.description);
+      const detail = (short ?? long ?? "").slice(0, 500);
+      out.push({ name, detail, isBuiltIn: false, skillPath: path });
+    }
+  }
+  return out;
+}
+
+function slashNameIn(text: string): string | null {
+  if (!text.startsWith("/") && !text.startsWith("$")) return null;
+  const match = /^[^\s]+/.exec(text.slice(1));
+  return match?.[0] || null;
+}
+
+/** Windows path guard for process launches: an NT-namespace path that
+ *  still names a local drive (`\\?\C:\…`) is a drive path, not UNC. Every
+ *  other namespace, device, UNC or `//host` form is rejected before any
+ *  synchronous filesystem probe or child launch. */
+function isNtNamespaceLocalDrivePath(value: string): boolean {
+  return /^\\\\\?\\[A-Za-z]:(?:[\\/]|$)/.test(value);
+}
+
+function isRemoteOrDevicePath(value: string): boolean {
+  if (/^\\\\\?\\UNC\\/i.test(value)) return true;
+  if (/^\\\\[?.]\\/i.test(value)) return !isNtNamespaceLocalDrivePath(value);
+  return value.startsWith("\\\\") || value.startsWith("//");
+}
+
+/** Frozen SlashCommand.codexInput(for:): a matching skill command turns
+ *  the leading slash into Codex's `$skill` text plus a structured skill
+ *  item; every other prompt remains one ordinary text item. */
+export function codexTurnInput(
+  prompt: string,
+  skill?: { name: string; path: string },
+): Record<string, unknown>[] {
+  if (skill && slashNameIn(prompt) === skill.name) {
+    return [
+      { type: "text", text: "$" + prompt.slice(1), text_elements: [] },
+      { type: "skill", name: skill.name, path: skill.path },
+    ];
+  }
+  return [{ type: "text", text: prompt, text_elements: [] }];
+}
+
 class CodexSession {
   phase: Phase = "idle";
   private gen = 0;
@@ -852,11 +921,21 @@ class CodexSession {
         this.terminate("interrupted");
         return;
       }
+      const skill = ctx.resolveSkill ? await ctx.resolveSkill(ctx.prompt) : ctx.skill;
+      // Skill discovery is asynchronous: revalidate both the session
+      // generation/rpc identity and this turn before admitting turn/start.
+      if (gen !== this.gen || this.rpc !== rpc || this.turn !== turn || turn.terminal) return;
+      if (turn.cancelIntent) {
+        // Cancellation can arrive while the catalog lookup is in flight —
+        // never admit provider work after it.
+        this.terminate("interrupted");
+        return;
+      }
       const result = await rpc!.request(
         "turn/start",
         {
           threadId: this.codexThreadId,
-          input: [{ type: "text", text: ctx.prompt, text_elements: [] }],
+          input: codexTurnInput(ctx.prompt, skill),
           // Frozen CodexSession.swift @ d31e093b: summary always "auto";
           // model/effort are per-turn overrides sent verbatim — the
           // server also applies them to subsequent turns on this thread.
@@ -926,6 +1005,7 @@ class CodexSession {
         );
         return;
       }
+      if (skill) ctx.skillAccepted?.(skill);
       if (turn.cancelIntent) void this.interrupt();
     } catch (err) {
       if (gen !== this.gen || this.rpc !== rpc || this.turn !== turn || turn.terminal) return;
@@ -3389,13 +3469,19 @@ export class CodexAppServerProvider implements ProviderAdapter {
     }
   }
 
-  /** Run a lightweight one-shot after waiting for the shared child budget. */
+  /** Run a one-shot after waiting for the shared child budget; background
+   *  probes are lightweight unless the caller explicitly needs the regular
+   *  full configuration. */
   async runOneShot<T>(
     workspaceDir: string,
     fn: (rpc: CodexRpc, initResult: Record<string, unknown>) => Promise<T>,
     opts?: {
       onNotification?: (method: string, params: unknown) => void;
       onClose?: (err: Error) => void;
+      /** Frozen CodexSession.listCommands parity: command discovery uses
+       *  the regular plugin-enabled configuration; ordinary one-shot probes
+       *  stay lightweight. */
+      lightweight?: boolean;
     },
   ): Promise<T> {
     this.assertCanLaunch();
@@ -3408,9 +3494,11 @@ export class CodexAppServerProvider implements ProviderAdapter {
   }
 
   /**
-   * Run a lightweight one-shot `app-server` background session (no plugins,
-   * apps, or telemetry via `CODEX_ONE_SHOT_CONFIG_ARGS`), handshake
+   * Run a one-shot `app-server` background session, handshake
    * `initialize`/`initialized`, execute `fn`, and dispose its transport.
+   * Ordinary background probes default to `CODEX_ONE_SHOT_CONFIG_ARGS` (no
+   * plugins, apps, or telemetry); command discovery can request the regular
+   * full configuration because frozen listCommands does exactly that.
    * Regular chat sessions keep `lightweight` unset and retain plugins.
    */
   private async runOneShotUnchecked<T>(
@@ -3419,14 +3507,14 @@ export class CodexAppServerProvider implements ProviderAdapter {
     opts?: {
       onNotification?: (method: string, params: unknown) => void;
       onClose?: (err: Error) => void;
+      lightweight?: boolean;
     },
   ): Promise<T> {
     this.assertCanLaunch();
     if (
       !workspaceDir ||
       workspaceDir.includes("\0") ||
-      workspaceDir.startsWith("\\\\") ||
-      workspaceDir.startsWith("//") ||
+      isRemoteOrDevicePath(workspaceDir) ||
       /^file:/i.test(workspaceDir) ||
       !isAbsolute(workspaceDir)
     ) {
@@ -3444,7 +3532,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
         "CODEX_WORKSPACE_REQUIRED",
       );
     }
-    const spec = this.buildSpec(cwd, { lightweight: true });
+    const spec = this.buildSpec(cwd, { lightweight: opts?.lightweight !== false });
     let rpc: CodexRpc | null = null;
     let alive = true;
     const transport = new StdioTransport<CodexMessage>(
@@ -3565,13 +3653,36 @@ export class CodexAppServerProvider implements ProviderAdapter {
     return models;
   }
 
+  /** Provider-owned command catalog (frozen CodexSession.listCommands):
+   *  one app-server probe scoped to this working directory. Frozen
+   *  listCommands connects without the one-shot plugin override because
+   *  plugin skills must appear beside ordinary skill files. */
+  async commandCatalog(workspaceDir: string, force = false): Promise<ProviderSlashCommand[]> {
+    return this.runOneShot(
+      workspaceDir,
+      async (rpc) => {
+        const result = await rpc.request(
+          "skills/list",
+          // Frozen CodexSession.listCommands: the registry cache decides
+          // freshness; every probe asks the CLI itself to reload skills. The
+          // one-shot launcher rejects remote/device workspaces and
+          // canonicalizes the process cwd; the payload names the authorized
+          // directory it was given, as the frozen directoryURL does.
+          { cwds: [workspaceDir], forceReload: true },
+          { timeoutMs: 20_000 },
+        );
+        return parseCodexSkillList(result);
+      },
+      { lightweight: false },
+    );
+  }
+
   /** Temporary local cwd for provider-global one-shot probes, matching upstream's temporary-directory model. */
   private oneShotWorkspaceDir(preferred?: string): string {
     if (
       preferred &&
       !preferred.includes("\0") &&
-      !preferred.startsWith("\\\\") &&
-      !preferred.startsWith("//") &&
+      !isRemoteOrDevicePath(preferred) &&
       !/^file:/i.test(preferred) &&
       isAbsolute(preferred)
     ) {

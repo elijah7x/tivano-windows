@@ -288,6 +288,97 @@ describe("P2-42 preset picker UI", () => {
     }
   });
 
+  it("P0-21 resizes Quick chat when provider slash rows arrive after the menu opens", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const info = { ...syntheticInfo("codex", "fixture"), supportsCompact: true as const };
+    const project = {
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Synthetic project",
+      createdAt: 1,
+      expanded: true,
+      directory: "C:\\synthetic\\project",
+    };
+    const thread = {
+      id: "22222222-2222-4222-8222-222222222222",
+      projectId: project.id,
+      title: "Synthetic chat",
+      createdAt: 1,
+      updatedAt: 2,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+    };
+    const snapshot = {
+      projects: [project],
+      threads: [thread],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+      info,
+      rev: 0,
+      tokenActivity: {},
+    } as unknown as Snapshot;
+    let slashCalls = 0;
+    let resizeCalls = 0;
+    let resolveSlash: ((value: { commands: Array<{ name: string; detail: string; isBuiltIn: boolean }> }) => void) | undefined;
+    const slashResult = new Promise<{ commands: Array<{ name: string; detail: string; isBuiltIn: boolean }> }>((resolve) => {
+      resolveSlash = resolve;
+    });
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return info;
+      if (channel === "quick:resize") {
+        resizeCalls += 1;
+        return undefined;
+      }
+      if (channel === "slash:list") {
+        slashCalls += 1;
+        return slashResult;
+      }
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(slashCalls).toBeGreaterThan(0);
+
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      await act(async () => {
+        setTextareaValue(textarea, "/");
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(container.textContent ?? "").toContain("Commands · Recently used first");
+      const beforeProviderRows = resizeCalls;
+
+      await act(async () => {
+        resolveSlash?.({
+          commands: [{ name: "review-pr", detail: "Review a pull request", isBuiltIn: false }],
+        });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(container.textContent ?? "").toContain("/review-pr");
+      expect(resizeCalls).toBeGreaterThan(beforeProviderRows);
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
   it("shows a visible limit notice and keeps an over-limit Quick chat draft", async () => {
     const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
     const snapshot = {

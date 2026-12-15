@@ -287,6 +287,7 @@ export const fr: Record<string, string> = {
   "Plan": "Plan",
   "Describe what you want to plan": "Décrivez ce que vous souhaitez planifier",
   "Commands · Recently used first": "Commandes · Récentes d’abord",
+  "Retry loading commands": "Recharger les commandes",
   "Remove command": "Supprimer la commande",
   "Add to reply": "Ajouter à la réponse",
   "Added": "Ajouté",
