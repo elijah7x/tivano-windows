@@ -287,6 +287,7 @@ export const zhHant: Record<string, string> = {
   "Plan": "計畫",
   "Describe what you want to plan": "描述你想要規劃的內容",
   "Commands · Recently used first": "命令 · 最近使用優先",
+  "Retry loading commands": "重試載入指令",
   "Remove command": "移除指令",
   "Add to reply": "加入回覆",
   "Added": "已新增",

@@ -585,11 +585,19 @@ export function parseCodexSkillList(result: unknown): ProviderSlashCommand[] {
       if (!isObj(skill) || skill.enabled === false) continue;
       const name = s(skill.name);
       const path = s(skill.path);
-      if (!name || name.length > 128 || !path || path.length > 4096 || path.includes("\0")) continue;
+      if (
+        !name ||
+        name.length > 128 ||
+        !/^[^\s/\\]{1,128}$/.test(name) ||
+        !path ||
+        path.length > 4096 ||
+        path.includes("\0")
+      )
+        continue;
       const iface = isObj(skill.interface) ? skill.interface : undefined;
       const short = iface ? s(iface.shortDescription) : null;
       const long = s(skill.description);
-      const detail = (short || long || "").slice(0, 500);
+      const detail = (short ?? long ?? "").slice(0, 500);
       out.push({ name, detail, isBuiltIn: false, skillPath: path });
     }
   }
@@ -899,11 +907,15 @@ class CodexSession {
         this.terminate("interrupted");
         return;
       }
+      const skill = ctx.resolveSkill ? await ctx.resolveSkill(ctx.prompt) : ctx.skill;
+      // Skill discovery is asynchronous: revalidate both the session
+      // generation/rpc identity and this turn before admitting turn/start.
+      if (gen !== this.gen || this.rpc !== rpc || this.turn !== turn || turn.terminal) return;
       const result = await rpc!.request(
         "turn/start",
         {
           threadId: this.codexThreadId,
-          input: codexTurnInput(ctx.prompt, ctx.skill),
+          input: codexTurnInput(ctx.prompt, skill),
           // Frozen CodexSession.swift @ d31e093b: summary always "auto";
           // model/effort are per-turn overrides sent verbatim — the
           // server also applies them to subsequent turns on this thread.
@@ -973,6 +985,7 @@ class CodexSession {
         );
         return;
       }
+      if (skill) ctx.skillAccepted?.(skill);
       if (turn.cancelIntent) void this.interrupt();
     } catch (err) {
       if (gen !== this.gen || this.rpc !== rpc || this.turn !== turn || turn.terminal) return;

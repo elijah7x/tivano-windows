@@ -3,13 +3,15 @@
 // F05 slash suggestions — frozen SlashCommand.suggestions ordering and
 // the start==0 activation rule, plus engine recordCommand recency.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Store } from "../src/main/store";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
+import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
+import type { ProviderAdapter, ProviderSlashCommand, TurnContext } from "../src/main/provider";
 import {
   builtinSlashCommands,
   quickSlashQueryAt,
@@ -102,24 +104,227 @@ describe("frozen slashQueryAt activation (start == 0, word under caret)", () => 
   });
 });
 
-describe("P0-21 quick slash activation (whitespace-bounded word)", () => {
+describe("P0-21 quick slash activation (whitespace-bounded prefix before the caret)", () => {
   it("activates at the start like the full composer", () => {
-    expect(quickSlashQueryAt("/pl", 2)).toEqual({ query: "pl", start: 0, end: 3 });
+    expect(quickSlashQueryAt("/pl", 3)).toEqual({ query: "pl", start: 0, end: 3 });
   });
 
-  it("activates for an inline slash word, which the full composer rejects", () => {
+  it("uses only the word prefix before the caret, never the suffix after it", () => {
+    expect(quickSlashQueryAt("/plan more", 2)).toEqual({ query: "p", start: 0, end: 2 });
     expect(quickSlashQueryAt("hello /comp world", 9)).toEqual({
+      query: "co",
+      start: 6,
+      end: 9,
+    });
+    expect(quickSlashQueryAt("hello /comp world", 11)).toEqual({
       query: "comp",
       start: 6,
       end: 11,
     });
-    expect(slashQueryAt("hello /comp world", 9)).toBeNull();
+    expect(slashQueryAt("hello /comp world", 11)).toBeNull();
   });
 
-  it("closes outside the word and for a nested slash", () => {
+  it("closes outside the word and once a second slash is before the caret", () => {
     expect(quickSlashQueryAt("hello /comp world", 2)).toBeNull();
+    // Frozen caret-prefix behavior: a slash still only in the suffix does
+    // not close the row; once typed before the caret, it does.
+    expect(quickSlashQueryAt("/a/b", 2)).toEqual({ query: "a", start: 0, end: 2 });
     expect(quickSlashQueryAt("/a/b", 3)).toBeNull();
     expect(quickSlashQueryAt("hello world", 8)).toBeNull();
+    expect(quickSlashQueryAt("/plan", 0)).toBeNull();
+    // QuickChatView.isWhitespace is only space, LF or tab: Unicode
+    // whitespace such as NBSP remains part of the scanned word.
+    expect(quickSlashQueryAt("hello\u00a0/plan", 11)).toBeNull();
+    expect(quickSlashQueryAt("hello\t/plan", 11)).toEqual({ query: "plan", start: 6, end: 11 });
+  });
+});
+
+describe("frozen provider command loading before a Codex turn", () => {
+  const skillRow: ProviderSlashCommand = {
+    name: "review-pr",
+    detail: "Review a pull request",
+    isBuiltIn: false,
+    skillPath: "C:\\skills\\review-pr\\SKILL.md",
+  };
+
+  function rig(commands: ProviderSlashCommand[] = [skillRow]) {
+    const root = tmp();
+    const projectDir = tmp();
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    const catalogCalls: string[] = [];
+    const contexts: TurnContext[] = [];
+    const resolved: ({ name: string; path: string } | undefined)[] = [];
+    const provider: ProviderAdapter = {
+      descriptor: { id: "command-stub", label: "Command Stub", mode: "codex", synthetic: true },
+      async commandCatalog(workspaceDir) {
+        catalogCalls.push(workspaceDir);
+        return commands;
+      },
+      start(ctx, cb) {
+        contexts.push(ctx);
+        void ctx.resolveSkill?.(ctx.prompt).then((skill) => {
+          resolved.push(skill);
+          // The adapter-side frozen ordering test double reports acceptance
+          // only here, immediately before its successful provider completion.
+          if (skill) ctx.skillAccepted?.(skill);
+          setTimeout(() => cb.onDone(), 1);
+        }, (err) => cb.onError((err as Error).message));
+        return { cancel() {}, resume() {} };
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    const engine = new Engine(store, provider, root, "0.0.0-test", paths);
+    const { project } = engine.openUserDirectory(projectDir);
+    return { root, store, engine, project, projectDir, catalogCalls, contexts, resolved };
+  }
+
+  async function waitFor(cond: () => boolean, ms = 3_000): Promise<void> {
+    const start = Date.now();
+    while (!cond()) {
+      if (Date.now() - start > ms) throw new Error("waitFor timed out");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  it("loads the workspace catalog on demand, resolves the trusted path and records accepted use once", async () => {
+    const r = rig();
+    try {
+      const th = r.engine.createThread(r.project.id);
+      r.engine.sendTurn(th.id, "ordinary first");
+      await waitFor(() => r.resolved.length === 1);
+      expect(r.catalogCalls).toEqual([]);
+      expect(r.resolved[0]).toBeUndefined();
+
+      r.engine.sendTurn(th.id, "/review-pr please look");
+      await waitFor(() => r.resolved.length === 2);
+      expect(r.catalogCalls).toEqual([realpathSync(r.projectDir)]);
+      expect(r.resolved[1]).toEqual({ name: "review-pr", path: skillRow.skillPath });
+      const wire = r.contexts[1]?.prompt ?? "";
+      // Frozen splitLeadingCommandToken ordering: provider policy context
+      // is added behind the command token, never before it.
+      expect(wire.startsWith("/review-pr\n\n[Hydra setting:")).toBe(true);
+      expect(wire.endsWith("please look")).toBe(true);
+      expect(wire.indexOf("please look")).toBeGreaterThan(wire.indexOf("[Hydra setting:"));
+      expect(r.engine.snapshot().recentCommands?.codex).toEqual(["review-pr"]);
+
+      await waitFor(() => r.engine.snapshot().threads.find((t) => t.id === th.id)?.turn?.status === "done");
+      r.engine.sendTurn(th.id, "/review-pr again");
+      await waitFor(() => r.resolved.length === 3);
+      // ProviderRegistry freshness: the second turn inside ten minutes
+      // reuses the shared main-side catalog instead of launching another probe.
+      expect(r.catalogCalls).toHaveLength(1);
+      expect(r.engine.snapshot().recentCommands?.codex).toEqual(["review-pr"]);
+
+      const direct = await r.engine.loadProviderCommands(r.project.id, true);
+      expect(r.catalogCalls).toHaveLength(2);
+      // Renderer-visible rows are deliberately pathless; trusted paths stay
+      // in main's private cache for codexInput resolution.
+      expect(direct.commands).toEqual([{ name: "review-pr", detail: "Review a pull request", isBuiltIn: false }]);
+    } finally {
+      r.store.close();
+    }
+  });
+
+  it("coalesces in-flight loads before freshness and clears a prior error on success", async () => {
+    const root = tmp();
+    const projectDir = tmp();
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    const catalogCalls: string[] = [];
+    let failNext = false;
+    const probeReleaser: { current: ((rows: ProviderSlashCommand[]) => void) | null } = { current: null };
+    const provider: ProviderAdapter = {
+      descriptor: { id: "command-cache-stub", label: "Command Cache Stub", mode: "codex", synthetic: true },
+      commandCatalog(workspaceDir) {
+        catalogCalls.push(workspaceDir);
+        if (failNext) {
+          failNext = false;
+          return Promise.reject(new Error("probe failed"));
+        }
+        return new Promise<ProviderSlashCommand[]>((resolve) => {
+          probeReleaser.current = resolve;
+        });
+      },
+      start(_ctx, cb) {
+        setTimeout(() => cb.onDone(), 1);
+        return { cancel() {}, resume() {} };
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    const flushProbe = (rows: ProviderSlashCommand[]) => {
+      const release = probeReleaser.current;
+      probeReleaser.current = null;
+      if (!release) throw new Error("missing in-flight probe");
+      release(rows);
+    };
+    try {
+      const engine = new Engine(store, provider, root, "0.0.0-test", paths);
+      const { project } = engine.openUserDirectory(projectDir);
+      const firstA = engine.loadProviderCommands(project.id, false);
+      const firstB = engine.loadProviderCommands(project.id, false);
+      expect(catalogCalls).toHaveLength(1);
+      flushProbe([skillRow]);
+      expect((await firstA).commands[0]?.name).toBe("review-pr");
+      expect((await firstB).commands[0]?.name).toBe("review-pr");
+
+      failNext = true;
+      // A forced retry is the row every caller waits for, even when the
+      // previous successful cache entry is still inside ten minutes.
+      const failingForce = engine.loadProviderCommands(project.id, true);
+      const coalesced = engine.loadProviderCommands(project.id, false);
+      expect(catalogCalls).toHaveLength(2);
+      await failingForce;
+      await coalesced;
+      expect((await engine.loadProviderCommands(project.id, false)).error).toContain("probe failed");
+
+      const retry = engine.loadProviderCommands(project.id, true);
+      expect(catalogCalls).toHaveLength(3);
+      flushProbe([{ ...skillRow, name: "fixed-skill" }]);
+      const retried = await retry;
+      expect(retried.error).toBeUndefined();
+      expect(retried.commands[0]?.name).toBe("fixed-skill");
+    } finally {
+      probeReleaser.current?.([]);
+      store.close();
+    }
+  });
+
+  it("keeps the turn ordinary when the catalog probe fails", async () => {
+    const root = tmp();
+    const projectDir = tmp();
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], join(root, "grants.json"), root);
+    const resolved: ({ name: string; path: string } | undefined)[] = [];
+    const provider: ProviderAdapter = {
+      descriptor: { id: "command-error-stub", label: "Command Error Stub", mode: "codex", synthetic: true },
+      commandCatalog: () => Promise.reject(new Error("probe failed")),
+      start(ctx, cb) {
+        void ctx.resolveSkill?.(ctx.prompt).then((skill) => {
+          resolved.push(skill);
+          setTimeout(() => cb.onDone(), 1);
+        });
+        return { cancel() {}, resume() {} };
+      },
+      dispose: () => Promise.resolve({ children: [], orphanedPending: 0 }),
+    };
+    try {
+      const engine = new Engine(store, provider, root, "0.0.0-test", paths);
+      const { project } = engine.openUserDirectory(projectDir);
+      const th = engine.createThread(project.id);
+      engine.sendTurn(th.id, "/review-pr please look");
+      await waitFor(() => resolved.length === 1);
+      expect(resolved[0]).toBeUndefined();
+      expect(engine.snapshot().recentCommands?.codex).toBeUndefined();
+      const catalog = await engine.loadProviderCommands(project.id, false);
+      expect(catalog.error).toContain("probe failed");
+      expect(catalog.commands).toEqual([]);
+    } finally {
+      store.close();
+    }
   });
 });
 

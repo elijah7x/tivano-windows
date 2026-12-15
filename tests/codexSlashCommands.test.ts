@@ -43,12 +43,22 @@ describe("frozen Codex skills/list command catalog", () => {
         { skills: [
           { name: "off", path: "C:\\skills\\off", enabled: false },
           { name: "", path: "C:\\skills\\empty" },
+          { name: "implicitly-enabled", path: "C:\\skills\\implicit" },
+          { name: "white space", path: "C:\\skills\\whitespace" },
+          { name: "path/name", path: "C:\\skills\\slash" },
           { name: "no-path" },
           { name: "nul-path", path: "C:\\bad\0skill" },
           "not-an-object",
         ] },
       ],
-    })).toEqual([]);
+    })).toEqual([
+      {
+        name: "implicitly-enabled",
+        detail: "",
+        isBuiltIn: false,
+        skillPath: "C:\\skills\\implicit",
+      },
+    ]);
     expect(parseCodexSkillList(null)).toEqual([]);
     expect(parseCodexSkillList({ data: "not-an-array" })).toEqual([]);
   });

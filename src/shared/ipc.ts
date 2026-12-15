@@ -241,7 +241,7 @@ export const REQUEST_CHANNELS = [
   "attachments:read",
   "attachments:remove",
   "mention:search",
-  "commands:list",
+  "slash:list",
   "downloads:list",
   "downloads:attach",
   "downloads:reveal",
@@ -520,9 +520,9 @@ export const requestValidators = {
     // the ordinary composer keeps the service default when no limit is sent.
     limit: vOptional(vInt(1, 50)),
   }),
-  // F05 downloads popover: listing, id-scoped attach, folder reveal.
-  // The renderer never sees or supplies a path.
-  "commands:list": vObject({
+  // Provider slash-command catalog: the renderer may ask by project and
+  // force a retry, but main strips every trusted skill path from rows.
+  "slash:list": vObject({
     projectId: vNullable(vId),
     force: vOptional(vBoolean),
   }),

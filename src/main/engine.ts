@@ -2143,21 +2143,35 @@ export class Engine {
     const attached = this.pendingAttachments.get(threadId) ?? [];
     if (!text.trim() && attached.length === 0)
       throw new EngineError("an empty turn has nothing to send");
-    const mentionExtract = extractThreadMentions(text);
+    const { leadingCommandToken, bodyText } = this.splitLeadingCommandToken(text);
+    const mentionExtract = extractThreadMentions(bodyText);
+    // Frozen buildReferencedThreadsContext(from: text): reference discovery
+    // reads the untouched outgoing text, while only the command body is
+    // rewritten for the prompt.
     const referencedThreadsBlock = this.buildReferencedThreadsContext(
-      mentionExtract.mentions,
+      extractThreadMentions(text).mentions,
       threadId,
     );
-    const mentionRewritten = mentionExtract.rewrittenText;
-    const promptBody =
-      attached.length === 0
-        ? mentionRewritten
-        : mentionRewritten +
-          "\n\nAttached files:\n" +
-          attached.map((a) => `- ${a.path}`).join("\n");
-    const prompt = referencedThreadsBlock
-      ? referencedThreadsBlock + (promptBody ? "\n\n" + promptBody : "")
-      : promptBody;
+    let promptBody = mentionExtract.rewrittenText;
+    let addedContextOrPrefix = false;
+    if (attached.length > 0) {
+      const filesBlock =
+        "Attached files:\n" + attached.map((a) => `- ${a.path}`).join("\n");
+      promptBody = promptBody ? promptBody + "\n\n" + filesBlock : filesBlock;
+      addedContextOrPrefix = true;
+    }
+    if (referencedThreadsBlock) {
+      promptBody = promptBody
+        ? referencedThreadsBlock + "\n\n" + promptBody
+        : referencedThreadsBlock;
+      addedContextOrPrefix = true;
+    }
+    const prompt = this.assembleTurnPrompt(
+      text,
+      leadingCommandToken,
+      promptBody,
+      addedContextOrPrefix,
+    );
     this.pendingAttachments.delete(threadId);
 
     const now = Date.now();
@@ -2725,16 +2739,23 @@ export class Engine {
       opts?.hydraReport !== undefined,
       opts?.authored !== false,
     );
-    if (hydraPrefix) wireText = hydraPrefix + wireText;
+    if (hydraPrefix) wireText = this.prependTurnPrefix(wireText, hydraPrefix);
     const pendingContinuation =
-      live.continuation && !live.continuation.sent ? live.continuation : null;
+      live.continuation && !live.continuation.sent && this.slashCommandName(wireText) === null
+        ? live.continuation
+        : null;
     if (pendingContinuation)
-      wireText = continuationPrompt(pendingContinuation) + "\n\n" + wireText;
+      wireText = this.prependTurnPrefix(wireText, continuationPrompt(pendingContinuation) + "\n\n");
     const hydraPolicy =
       this.provider.descriptor.mode === "codex"
         ? this.codexHydraPolicy(live)
         : undefined;
-    const skill = this.skillForWireText(wireText, workspace);
+    const resolveSkill = async (prompt: string) => this.skillForWireText(prompt, workspace);
+    const skillAccepted = (skill: { name: string; path: string }) => {
+      // Frozen ThreadRuntime.startTurn records the catalogued command only
+      // after the provider accepted the turn that used it.
+      this.recordCommand(skill.name);
+    };
     try {
       const handle = this.provider.start(
         {
@@ -2742,7 +2763,8 @@ export class Engine {
           threadId,
           turnId: turn.id,
           ...(workspace ? { workspace } : {}),
-          ...(skill ? { skill } : {}),
+          resolveSkill,
+          skillAccepted,
           // F17: user-chosen per-thread overrides — Codex only, sent
           // verbatim; other adapters ignore them.
           // F06: the thread's runtime mode travels on every turn —
@@ -4406,30 +4428,28 @@ export class Engine {
   }
 
   /** Frozen ProviderRegistry.loadCommands: shared per-directory catalog,
-   *  coalesced in-flight loads, ten-minute freshness and force retry. A
-   *  project without an authorized directory or a provider without a
-   *  catalog honestly has no provider rows. */
-  async loadProviderCommands(projectId: string | null, force = false): Promise<{
+   *  coalesced in-flight loads, ten-minute freshness and force retry. */
+  private async loadProviderCommandsForDirectory(directory: string, force = false): Promise<{
     commands: ProviderSlashCommand[];
     error?: string;
   }> {
-    if (!projectId) return { commands: [] };
     if (!this.provider.commandCatalog) return { commands: [] };
-    const workspace = this.paths?.lookup(projectId);
-    if (!workspace) return { commands: [] };
-    const key = this.providerCommandKey(workspace.directory);
-    const cached = this.providerCommandCache.get(key);
-    if (!force && cached && Date.now() - cached.fetchedAt < Engine.COMMAND_FRESHNESS_MS)
-      return this.providerCommandSnapshot(key);
+    const key = this.providerCommandKey(directory);
+    // Frozen ProviderRegistry.loadCommands: an in-flight probe wins even
+    // over a fresh cached row, because it may be the forced retry that row
+    // is waiting on; only then does ten-minute freshness suppress a probe.
     const existing = this.providerCommandLoads.get(key);
     if (existing) {
       await existing;
       return this.providerCommandSnapshot(key);
     }
-    const directory = this.commandDirectoryFromKey(key);
+    const cached = this.providerCommandCache.get(key);
+    if (!force && cached && Date.now() - cached.fetchedAt < Engine.COMMAND_FRESHNESS_MS)
+      return this.providerCommandSnapshot(key);
+    const probeDirectory = this.commandDirectoryFromKey(key);
     const load = (async () => {
       try {
-        const commands = await this.provider.commandCatalog!(directory, force);
+        const commands = await this.provider.commandCatalog!(probeDirectory, force);
         if (!this.providerCommandCache.has(key) && this.providerCommandCache.size >= 32) {
           const oldest = [...this.providerCommandCache.entries()].sort((a, b) => a[1].fetchedAt - b[1].fetchedAt)[0]?.[0];
           if (oldest) {
@@ -4456,20 +4476,84 @@ export class Engine {
     return this.providerCommandSnapshot(key);
   }
 
-  /** Frozen SlashCommand.codexInput lookup: only a catalogued skill whose
-   *  name leads the final wire text becomes structured input. The renderer
-   *  never supplies the path; it is resolved against this main-side cache. */
-  private skillForWireText(
+  /** A project without an authorized directory or a provider without a
+   *  catalog honestly has no provider rows. */
+  async loadProviderCommands(projectId: string | null, force = false): Promise<{
+    commands: ProviderSlashCommand[];
+    error?: string;
+  }> {
+    if (!projectId) return { commands: [] };
+    const workspace = this.paths?.lookup(projectId);
+    if (!workspace) return { commands: [] };
+    return this.loadProviderCommandsForDirectory(workspace.directory, force);
+  }
+
+  /** Frozen SlashCommand.name(in:): a command token is the first
+   *  whitespace-delimited word when the text opens with / or $. */
+  private slashCommandName(text: string): string | null {
+    if (!text.startsWith("/") && !text.startsWith("$")) return null;
+    return /^[^\s]+/.exec(text.slice(1))?.[0] || null;
+  }
+
+  /** Frozen ThreadRuntime.splitLeadingCommandToken. */
+  private splitLeadingCommandToken(text: string): {
+    leadingCommandToken: string | null;
+    bodyText: string;
+  } {
+    if (this.slashCommandName(text) === null) return { leadingCommandToken: null, bodyText: text };
+    const match = /\s/.exec(text);
+    if (!match) return { leadingCommandToken: text, bodyText: "" };
+    return {
+      leadingCommandToken: text.slice(0, match.index),
+      bodyText: text.slice(match.index).trim(),
+    };
+  }
+
+  /** Frozen ThreadRuntime.assembleTurnPrompt: context may be added behind
+   *  the command, never in front of it; untouched commands keep their
+   *  original spacing. */
+  private assembleTurnPrompt(
+    originalText: string,
+    leadingCommandToken: string | null,
+    promptBody: string,
+    addedContextOrPrefix: boolean,
+  ): string {
+    if (!leadingCommandToken) return promptBody;
+    if (!addedContextOrPrefix) return originalText;
+    const body = promptBody.trim();
+    return body ? leadingCommandToken + "\n\n" + body : leadingCommandToken;
+  }
+
+  /** Prefixes join the command's body. The command token itself remains
+   *  the first word so Codex can still recognize structured skill input. */
+  private prependTurnPrefix(text: string, prefix: string): string {
+    if (!prefix) return text;
+    const { leadingCommandToken, bodyText } = this.splitLeadingCommandToken(text);
+    if (!leadingCommandToken) return prefix + text;
+    // This is the same final shape as assembleTurnPrompt after the frozen
+    // prefix has joined promptBody: the command token stays first and the
+    // assembled body is trimmed, so a bare command never gains a trailing
+    // blank line from the prefix's own separator.
+    const body = (prefix + bodyText).trim();
+    return body ? leadingCommandToken + "\n\n" + body : leadingCommandToken;
+  }
+
+  /** Frozen ThreadRuntime.startTurn + SlashCommand.codexInput lookup: a
+   *  leading token loads the execution directory's catalog immediately
+   *  before the provider turn. The renderer never supplies the path; it is
+   *  resolved against this main-side, trusted catalog. */
+  private async skillForWireText(
     text: string,
     workspace: WorkspaceGrant | undefined,
-  ): { name: string; path: string } | undefined {
+  ): Promise<{ name: string; path: string } | undefined> {
     if (!workspace) return undefined;
-    const match = /^\/([^\s]+)/.exec(text);
-    if (!match) return undefined;
+    const name = this.slashCommandName(text);
+    if (!name) return undefined;
+    await this.loadProviderCommandsForDirectory(workspace.directory, false);
     const key = this.providerCommandKey(workspace.directory);
     const command = this.providerCommandCache
       .get(key)
-      ?.commands.find((row) => row.name === match[1] && row.skillPath);
+      ?.commands.find((row) => row.name === name && row.skillPath);
     return command?.skillPath ? { name: command.name, path: command.skillPath } : undefined;
   }
 

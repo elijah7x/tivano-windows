@@ -274,6 +274,13 @@ export interface TurnContext {
   /** Codex skill selected for this turn, resolved main-side from the
    *  provider catalog cache (frozen SlashCommand.codexInput). */
   skill?: { name: string; path: string };
+  /** Frozen ThreadRuntime.startTurn ordering: a leading slash token asks
+   *  the shared command catalog to load after session preparation and
+   *  before turn/start. Only the engine may resolve the trusted path. */
+  resolveSkill?: (prompt: string) => Promise<{ name: string; path: string } | undefined>;
+  /** Frozen recordCommand ordering: the adapter reports the structured
+   *  skill only after turn/start has been accepted by the provider. */
+  skillAccepted?: (skill: { name: string; path: string }) => void;
 }
 
 /** Outcome of one child teardown, for evidence and the close gate. */

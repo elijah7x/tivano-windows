@@ -563,7 +563,7 @@ function QuickChatInner() {
     }
     const seq = ++commandSeq.current;
     try {
-      const result = await api().invoke("commands:list", {
+      const result = await api().invoke("slash:list", {
         projectId: previewProjectId,
         force,
       }) as { commands?: SlashCommand[]; error?: string };
@@ -731,6 +731,7 @@ function QuickChatInner() {
     }
     if (contextTab === "chats" || contextTab === "skills") return;
     const seq = ++contextSeq.current;
+    setContextFilesLoading(true);
     void api()
       .invoke("mention:search", {
         projectId: previewProjectId,
@@ -892,7 +893,18 @@ function QuickChatInner() {
     )
       rows.push(planCommand);
     const mode = snapshot?.info.mode ?? "mock";
-    rows.push(...slashSuggestions(providerCommands, contextNeedle, snapshot?.recentCommands?.[mode] ?? []));
+    // ComposerContextPopover.resolvedSkills: the chest owns the single
+    // built-in plan row, compact is not a chest row at all, and provider
+    // detail text is searchable in addition to the frozen name ordering.
+    const chestProviderCommands = providerCommands.filter((row) => row.name !== "compact" && row.name !== "plan");
+    const matched = slashSuggestions(chestProviderCommands, contextNeedle, snapshot?.recentCommands?.[mode] ?? []);
+    if (needle) {
+      const already = new Set(matched.map((row) => row.name));
+      matched.push(...chestProviderCommands.filter((row) =>
+        !already.has(row.name) && row.detail.toLowerCase().includes(needle),
+      ));
+    }
+    rows.push(...matched);
     return contextOverview ? rows.slice(0, 2) : rows;
   }, [contextOpen, contextTab, contextNeedle, contextOverview, snapshot, providerCommands, t]);
 
@@ -906,6 +918,13 @@ function QuickChatInner() {
   const mentionUiOpen = mentionActive && (mentionRows.length > 0 || mentionFilter !== "all");
   const slashUiOpen = slashActive && slashRows.length > 0;
   const suggestionsOpen = mentionUiOpen || slashUiOpen;
+
+  // Frozen QuickChatView.onChange(suggestions.isVisible): opening the
+  // command menu is itself a refresh opportunity, so a stale catalog is
+  // reloaded instead of waiting for the next panel/project change.
+  useEffect(() => {
+    if (slashUiOpen) void loadProviderCommands(false);
+  }, [slashUiOpen, loadProviderCommands]);
   const suggestionRowCount = mentionUiOpen ? mentionRows.length : slashRows.length;
   const sel = Math.min(selIdx, Math.max(0, suggestionRowCount - 1));
 

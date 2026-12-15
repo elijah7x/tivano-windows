@@ -105,15 +105,18 @@ export function slashQueryAt(text: string, caret: number): SlashQuery | null {
 }
 
 /** P0-21 quick chat's frozen activation rule is wider than the full
- *  composer's: any whitespace-bounded slash word under the caret opens
- *  command suggestions, while a second slash inside the word closes them.
- *  Picking a row removes that word rather than leaving command text. */
+ *  composer's: a whitespace-bounded slash word may open anywhere in the
+ *  draft, while a second slash inside the word closes suggestions. The
+ *  query is only the text BEFORE the caret (frozen refreshSuggestions),
+ *  so a suffix after the caret neither filters nor is removed by a pick. */
 export function quickSlashQueryAt(text: string, caret: number): SlashQuery | null {
   const at = Math.max(0, Math.min(caret, text.length));
+  if (at <= 0) return null;
   let start = at;
-  while (start > 0 && !/[\s]/.test(text.charAt(start - 1))) start -= 1;
-  let end = at;
-  while (end < text.length && !/[\s]/.test(text.charAt(end))) end += 1;
+  // QuickChatView.isWhitespace is exactly space, LF or tab — not the
+  // broader Unicode whitespace class SlashCommand.name(in:) uses.
+  while (start > 0 && !/[ \n\t]/.test(text.charAt(start - 1))) start -= 1;
+  const end = at;
   const word = text.slice(start, end);
   if (!word.startsWith("/") || word.slice(1).includes("/")) return null;
   return { query: word.slice(1), start, end };

@@ -297,7 +297,7 @@ export function registerIpc(opts: IpcOptions): () => void {
       return opts.files.searchProject(p.projectId, p.query, p.limit);
     return { paths: [] };
   });
-  handle("commands:list", async (p) =>
+  handle("slash:list", async (p) =>
     engine.loadProviderCommands(p.projectId, p.force === true),
   );
   handle("downloads:list", async () => {
@@ -473,10 +473,6 @@ export function registerIpc(opts: IpcOptions): () => void {
       void engine.compactThread(threadId).catch(() => undefined);
       return "local";
     }
-    // Frozen QuickChatView.send: a non-built-in command chip is actual
-    // command use, so it enters this provider's recent-order list before
-    // the turn is handed to the adapter.
-    if (command && command.isBuiltIn !== true) engine.recordCommand(command.name);
     const turn = engine.sendTurn(threadId, outgoing);
     const current = engine.snapshot().threads.find((t) => t.id === threadId);
     return current?.messages.some((m) => m.turnId === turn.id && m.role === "user") === true

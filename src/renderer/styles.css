@@ -6669,7 +6669,7 @@ html[data-appearance="dark"] .quick-stage {
   padding: 6px 8px;
   border: 0;
   background: transparent;
-  color: var(--text-1);
+  color: var(--text);
   font: inherit;
   text-align: left;
 }
