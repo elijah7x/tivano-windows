@@ -610,6 +610,20 @@ function slashNameIn(text: string): string | null {
   return match?.[0] || null;
 }
 
+/** Windows path guard for process launches: an NT-namespace path that
+ *  still names a local drive (`\\?\C:\…`) is a drive path, not UNC. Every
+ *  other namespace, device, UNC or `//host` form is rejected before any
+ *  synchronous filesystem probe or child launch. */
+function isNtNamespaceLocalDrivePath(value: string): boolean {
+  return /^\\\\\?\\[A-Za-z]:(?:[\\/]|$)/.test(value);
+}
+
+function isRemoteOrDevicePath(value: string): boolean {
+  if (/^\\\\\?\\UNC\\/i.test(value)) return true;
+  if (/^\\\\[?.]\\/i.test(value)) return !isNtNamespaceLocalDrivePath(value);
+  return value.startsWith("\\\\") || value.startsWith("//");
+}
+
 /** Frozen SlashCommand.codexInput(for:): a matching skill command turns
  *  the leading slash into Codex's `$skill` text plus a structured skill
  *  item; every other prompt remains one ordinary text item. */
@@ -3455,13 +3469,19 @@ export class CodexAppServerProvider implements ProviderAdapter {
     }
   }
 
-  /** Run a lightweight one-shot after waiting for the shared child budget. */
+  /** Run a one-shot after waiting for the shared child budget; background
+   *  probes are lightweight unless the caller explicitly needs the regular
+   *  full configuration. */
   async runOneShot<T>(
     workspaceDir: string,
     fn: (rpc: CodexRpc, initResult: Record<string, unknown>) => Promise<T>,
     opts?: {
       onNotification?: (method: string, params: unknown) => void;
       onClose?: (err: Error) => void;
+      /** Frozen CodexSession.listCommands parity: command discovery uses
+       *  the regular plugin-enabled configuration; ordinary one-shot probes
+       *  stay lightweight. */
+      lightweight?: boolean;
     },
   ): Promise<T> {
     this.assertCanLaunch();
@@ -3474,9 +3494,11 @@ export class CodexAppServerProvider implements ProviderAdapter {
   }
 
   /**
-   * Run a lightweight one-shot `app-server` background session (no plugins,
-   * apps, or telemetry via `CODEX_ONE_SHOT_CONFIG_ARGS`), handshake
+   * Run a one-shot `app-server` background session, handshake
    * `initialize`/`initialized`, execute `fn`, and dispose its transport.
+   * Ordinary background probes default to `CODEX_ONE_SHOT_CONFIG_ARGS` (no
+   * plugins, apps, or telemetry); command discovery can request the regular
+   * full configuration because frozen listCommands does exactly that.
    * Regular chat sessions keep `lightweight` unset and retain plugins.
    */
   private async runOneShotUnchecked<T>(
@@ -3485,14 +3507,14 @@ export class CodexAppServerProvider implements ProviderAdapter {
     opts?: {
       onNotification?: (method: string, params: unknown) => void;
       onClose?: (err: Error) => void;
+      lightweight?: boolean;
     },
   ): Promise<T> {
     this.assertCanLaunch();
     if (
       !workspaceDir ||
       workspaceDir.includes("\0") ||
-      workspaceDir.startsWith("\\\\") ||
-      workspaceDir.startsWith("//") ||
+      isRemoteOrDevicePath(workspaceDir) ||
       /^file:/i.test(workspaceDir) ||
       !isAbsolute(workspaceDir)
     ) {
@@ -3510,7 +3532,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
         "CODEX_WORKSPACE_REQUIRED",
       );
     }
-    const spec = this.buildSpec(cwd, { lightweight: true });
+    const spec = this.buildSpec(cwd, { lightweight: opts?.lightweight !== false });
     let rpc: CodexRpc | null = null;
     let alive = true;
     const transport = new StdioTransport<CodexMessage>(
@@ -3632,21 +3654,27 @@ export class CodexAppServerProvider implements ProviderAdapter {
   }
 
   /** Provider-owned command catalog (frozen CodexSession.listCommands):
-   *  one lightweight app-server probe scoped to this working directory. */
+   *  one app-server probe scoped to this working directory. Frozen
+   *  listCommands connects without the one-shot plugin override because
+   *  plugin skills must appear beside ordinary skill files. */
   async commandCatalog(workspaceDir: string, force = false): Promise<ProviderSlashCommand[]> {
-    return this.runOneShot(workspaceDir, async (rpc) => {
-      const result = await rpc.request(
-        "skills/list",
-        // Frozen CodexSession.listCommands: the registry cache decides
-        // freshness; every probe asks the CLI itself to reload skills. The
-        // one-shot launcher rejects remote/UNC workspaces and canonicalizes
-        // the process cwd; the payload names the authorized directory it was
-        // given, as the frozen directoryURL does.
-        { cwds: [workspaceDir], forceReload: true },
-        { timeoutMs: 20_000 },
-      );
-      return parseCodexSkillList(result);
-    });
+    return this.runOneShot(
+      workspaceDir,
+      async (rpc) => {
+        const result = await rpc.request(
+          "skills/list",
+          // Frozen CodexSession.listCommands: the registry cache decides
+          // freshness; every probe asks the CLI itself to reload skills. The
+          // one-shot launcher rejects remote/device workspaces and
+          // canonicalizes the process cwd; the payload names the authorized
+          // directory it was given, as the frozen directoryURL does.
+          { cwds: [workspaceDir], forceReload: true },
+          { timeoutMs: 20_000 },
+        );
+        return parseCodexSkillList(result);
+      },
+      { lightweight: false },
+    );
   }
 
   /** Temporary local cwd for provider-global one-shot probes, matching upstream's temporary-directory model. */
@@ -3654,8 +3682,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
     if (
       preferred &&
       !preferred.includes("\0") &&
-      !preferred.startsWith("\\\\") &&
-      !preferred.startsWith("//") &&
+      !isRemoteOrDevicePath(preferred) &&
       !/^file:/i.test(preferred) &&
       isAbsolute(preferred)
     ) {

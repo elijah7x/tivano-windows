@@ -364,6 +364,48 @@ describe("fixture end-to-end (real child)", () => {
     await p.dispose();
   }, 15000);
 
+  it("commandCatalog uses the full plugin configuration while ordinary one-shots stay lightweight", async () => {
+    const { p } = realFixtureProvider();
+    const workspace = tmpWorkspace();
+    const commands = await p.commandCatalog(workspace);
+    expect(commands.map((command) => command.name)).toEqual([
+      "review-pr",
+      "release-checks",
+      "pr-verify",
+    ]);
+
+    const lightweight = await p.runOneShot(workspace, (rpc) =>
+      rpc.request(
+        "skills/list",
+        { cwds: [workspace], forceReload: true },
+        { timeoutMs: 20_000 },
+      ),
+    ) as { data?: Array<{ skills?: Array<{ name?: string }> }> };
+    expect(lightweight.data?.[0]?.skills?.map((skill) => skill.name)).toEqual(["review-pr"]);
+    await p.dispose();
+  }, 15000);
+
+  it("accepts an NT-namespace local drive workspace without treating it as UNC", async () => {
+    if (process.platform !== "win32") return;
+    const { p } = realFixtureProvider();
+    const workspace = realpathSync(tmpWorkspace());
+    const ntWorkspace = workspace.startsWith("\\\\?\\") ? workspace : `\\\\?\\${workspace}`;
+    const commands = await p.commandCatalog(ntWorkspace);
+    expect(commands.map((command) => command.name)).toContain("review-pr");
+
+    for (const remote of [
+      "\\\\server\\share",
+      "//server/share",
+      "\\\\?\\UNC\\server\\share",
+      "\\\\.\\C:\\Windows",
+    ]) {
+      await expect(p.commandCatalog(remote)).rejects.toMatchObject({
+        code: "CODEX_WORKSPACE_REQUIRED",
+      });
+    }
+    await p.dispose();
+  }, 15000);
+
   it("second turn on the same thread reuses the session and resumes via binding", async () => {
     const { p } = realFixtureProvider();
     const c1 = cbCollect();

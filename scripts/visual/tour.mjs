@@ -397,7 +397,7 @@ const SCENES = [
     name: "quick-chat",
     about: "the floating quick chat card and its context menu",
     refs: ["QuickChatView.swift (no macOS quick-chat capture is present in the v3.2.2 reference set)"],
-    seed: { settings: { quickChatEnabled: true } },
+    seed: { settings: { quickChatEnabled: true }, skillsFailFirst: true },
     run: async (t) => {
       // Quick Chat lists the same synthetic downloads the frozen context
       // chest offers; writing them before the panel opens keeps the tour
@@ -413,9 +413,44 @@ const SCENES = [
       await quick.waitForSelector(".quick-input", { timeout: 8000 });
       await t.settle(900);
       await t.shot(null, null, quick);
+      await quick.locator(".quick-input").fill("/");
+      await quick.waitForSelector(".quick-command-retry", { timeout: 9000 });
+      await t.settle(700);
+      await t.shot("command-error", "command catalog error and retry row", quick);
+      await quick.locator(".quick-command-retry").click();
+      // P0-21: after the frozen force retry, the synthetic fixture must
+      // expose both an ordinary skill and plugin-provided skills through the
+      // full-configuration command probe. The scene fails rather than
+      // capturing a menu in which only built-ins survived.
+      await quick.waitForFunction(() => {
+        const rows = [...document.querySelectorAll(".quick-suggest [role=option]")];
+        const text = rows.map((row) => row.textContent ?? "").join("\n");
+        const providerGlyphs = rows.filter((row) =>
+          row.querySelector(".quick-suggest-icon")?.textContent === "✦"
+        ).length;
+        return text.includes("/review-pr")
+          && text.includes("/release-checks")
+          && text.includes("/pr-verify")
+          && providerGlyphs >= 3;
+      }, undefined, { timeout: 9000 });
+      await t.settle(900);
+      await t.shot("slash", "/ command menu with provider and plugin skills", quick);
+      await quick.locator(".quick-input").fill("");
+      await t.settle(300);
       await quick.locator(".quick-context-anchor > button").click();
       await t.settle(900);
       await t.shot("context", "context menu", quick);
+      await quick.locator(".quick-context-tabs [role=tab]").nth(3).click();
+      await quick.waitForFunction(() => {
+        const rows = [...document.querySelectorAll(".quick-context-row.skill")];
+        const text = rows.map((row) => row.textContent ?? "").join("\n");
+        return text.includes("/review-pr")
+          && text.includes("/release-checks")
+          && text.includes("/pr-verify");
+      }, undefined, { timeout: 9000 });
+      await t.settle(700);
+      await t.shot("skills", "context Skills tab with provider and plugin skills", quick);
+      await quick.locator(".quick-context-tabs [role=tab]").first().click();
       await quick.locator(".quick-context-row", { hasText: "/plan" }).click();
       await t.settle(700);
       await t.shot("plan", "plan chip and placeholder", quick);
@@ -648,6 +683,10 @@ async function open(seed, mode) {
   const chats = seed.chats !== false;
   mkdirSync(ws, { recursive: true });
   if (chats) seedWorkspace(ws);
+  if (seed.skillsFailFirst) {
+    mkdirSync(join(dataRoot, "codex-home"), { recursive: true });
+    writeFileSync(join(dataRoot, "codex-home", ".tivano-fixture-skills-fail-first"), "synthetic visual failure\n");
+  }
   const seeded = seedStore(dataRoot, ws, { mode, chats, unread: seed.unread, settings: seed.settings });
   mkdirSync(join(base, "downloads"), { recursive: true });
   mkdirSync(join(base, "bin"), { recursive: true });
