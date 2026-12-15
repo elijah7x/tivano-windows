@@ -311,6 +311,7 @@ function QuickChatInner() {
   const mentionSeq = useRef(0);
   const contextSeq = useRef(0);
   const contextDownloadSeq = useRef(0);
+  const commandSeq = useRef(0);
   const resizeSeq = useRef(0);
   const [choices, setChoices] = useState<QuickChoice[]>([AUTO_CHOICE]);
   const [choice, setChoice] = useState<QuickChoice>(AUTO_CHOICE);
@@ -337,6 +338,8 @@ function QuickChatInner() {
   const [contextDownloads, setContextDownloads] = useState<DownloadItem[]>([]);
   const [contextDownloadsLoading, setContextDownloadsLoading] = useState(false);
   const [contextDownloadsLoaded, setContextDownloadsLoaded] = useState(false);
+  const [providerCommands, setProviderCommands] = useState<SlashCommand[]>([]);
+  const [providerCommandError, setProviderCommandError] = useState<string | null>(null);
   const contextNeedle = contextQuery.trim();
   const [dismissedMentionText, setDismissedMentionText] = useState<string | null>(null);
   const [selIdx, setSelIdx] = useState(0);
@@ -441,53 +444,6 @@ function QuickChatInner() {
     };
   }, [load]);
 
-  // Frozen onGeometryChange: the window tracks the card's fitted height
-  // while the width remains fixed at the 688px panel size (640 + 2×24).
-  useEffect(() => {
-    const seq = ++resizeSeq.current;
-    nextFrame(() => {
-      if (seq !== resizeSeq.current) return;
-      const card = cardRef.current;
-      if (!card) return;
-      const rect = typeof card.getBoundingClientRect === "function"
-        ? card.getBoundingClientRect()
-        : { height: 160 };
-      const previewRect = card.querySelector?.(".quick-image-preview")?.getBoundingClientRect?.();
-      const contextRect = contextOpen
-        ? card.querySelector?.(".quick-context-menu")?.getBoundingClientRect?.()
-        : null;
-      const modelRect = modelOpen
-        ? card.querySelector?.(".quick-model-menu")?.getBoundingClientRect?.()
-        : null;
-      const baseHeight = Math.max(
-        Math.ceil(rect.height + 48),
-        previewRect ? Math.ceil(previewRect.bottom + 24) : 0,
-        contextRect ? Math.ceil(contextRect.bottom + 24) : 0,
-        modelRect ? Math.ceil(modelRect.bottom + 24) : 0,
-      );
-      const suggestEl = suggestRef.current;
-      let suggestRect = typeof suggestEl?.getBoundingClientRect === "function"
-        ? suggestEl.getBoundingClientRect()
-        : null;
-      if (suggestEl && suggestRect) {
-        const fitting = Math.min(
-          440,
-          Math.max(70, Math.floor(760 - suggestRect.top - 24)),
-        );
-        if (suggestEl.style) suggestEl.style.maxHeight = `${fitting}px`;
-        suggestRect = suggestEl.getBoundingClientRect();
-      }
-      const height = Math.min(
-        760,
-        Math.max(
-          baseHeight,
-          suggestRect ? Math.ceil(suggestRect.bottom + 24) : 0,
-        ),
-      );
-      void api().invoke("quick:resize", { height }).catch(() => undefined);
-    });
-  }, [text, plan, command, attachments.length, downloadAttachments.length, previewAttachmentId, contextOpen, modelOpen, mentionFiles.length, mentionFilter, attachmentNotice, contextFiles.length, contextDownloads.length, contextTab, contextNeedle, contextScope]);
-
   // ComposerTextView's fitted text height, capped at the frozen 26-170px
   // editor range. The textarea itself scrolls beyond the cap.
   useEffect(() => {
@@ -546,6 +502,36 @@ function QuickChatInner() {
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     return recent?.projectId ?? null;
   }, [snapshot]);
+
+  // Frozen QuickChatView.loadCommands: the provider's own skill rows are
+  // scoped to the preview working directory and refreshed when that key
+  // changes; standalone previews have no working directory and therefore
+  // no provider command catalog.
+  const loadProviderCommands = useCallback(async (force = false) => {
+    if (!previewProjectId) {
+      commandSeq.current += 1;
+      setProviderCommands([]);
+      setProviderCommandError(null);
+      return;
+    }
+    const seq = ++commandSeq.current;
+    try {
+      const result = await api().invoke("slash:list", {
+        projectId: previewProjectId,
+        force,
+      }) as { commands?: SlashCommand[]; error?: string };
+      if (seq !== commandSeq.current) return;
+      setProviderCommands(Array.isArray(result.commands) ? result.commands : []);
+      setProviderCommandError(typeof result.error === "string" ? result.error : null);
+    } catch (err) {
+      if (seq !== commandSeq.current) return;
+      setProviderCommandError((err as Error)?.message ?? String(err));
+    }
+  }, [previewProjectId]);
+
+  useEffect(() => {
+    void loadProviderCommands(false);
+  }, [loadProviderCommands]);
 
   const noteAttachments = useCallback((dropped: number) => {
     if (dropped <= 0) return;
@@ -624,11 +610,14 @@ function QuickChatInner() {
     if (!slashActive) return [];
     const mode = snapshot?.info.mode ?? "mock";
     return slashSuggestions(
-      builtinSlashCommands(snapshot?.info.supportsCompact === true),
+      [
+        ...builtinSlashCommands(snapshot?.info.supportsCompact === true),
+        ...providerCommands,
+      ],
       slashQuery,
       snapshot?.recentCommands?.[mode] ?? [],
     );
-  }, [slashActive, slashQuery, snapshot]);
+  }, [slashActive, slashQuery, snapshot, providerCommands]);
 
   useEffect(() => {
     if (!mentionActive || !mention || mentionFilter === "chats" || !previewProjectId) {
@@ -695,6 +684,7 @@ function QuickChatInner() {
     }
     if (contextTab === "chats" || contextTab === "skills") return;
     const seq = ++contextSeq.current;
+    setContextFilesLoading(true);
     void api()
       .invoke("mention:search", {
         projectId: previewProjectId,
@@ -847,20 +837,29 @@ function QuickChatInner() {
 
   const contextSkills = useMemo(() => {
     if (!contextOpen || contextTab === "files" || contextTab === "chats") return [] as SlashCommand[];
-    const commands = builtinSlashCommands(snapshot?.info.supportsCompact === true);
     const needle = contextNeedle.toLowerCase();
     const rows: SlashCommand[] = [];
-    const planCommand = commands.find((row) => row.name === "plan");
+    const planCommand = builtinSlashCommands(false).find((row) => row.name === "plan");
     if (
       planCommand &&
       (!needle || "plan".includes(needle) || t(planCommand.detail).toLowerCase().includes(needle))
     )
       rows.push(planCommand);
-    const rest = commands.filter((row) => row.name !== "plan" && row.name !== "compact");
     const mode = snapshot?.info.mode ?? "mock";
-    rows.push(...slashSuggestions(rest, contextNeedle, snapshot?.recentCommands?.[mode] ?? []));
+    // ComposerContextPopover.resolvedSkills: the chest owns the single
+    // built-in plan row, compact is not a chest row at all, and provider
+    // detail text is searchable in addition to the frozen name ordering.
+    const chestProviderCommands = providerCommands.filter((row) => row.name !== "compact" && row.name !== "plan");
+    const matched = slashSuggestions(chestProviderCommands, contextNeedle, snapshot?.recentCommands?.[mode] ?? []);
+    if (needle) {
+      const already = new Set(matched.map((row) => row.name));
+      matched.push(...chestProviderCommands.filter((row) =>
+        !already.has(row.name) && row.detail.toLowerCase().includes(needle),
+      ));
+    }
+    rows.push(...matched);
     return contextOverview ? rows.slice(0, 2) : rows;
-  }, [contextOpen, contextTab, contextNeedle, contextOverview, snapshot, t]);
+  }, [contextOpen, contextTab, contextNeedle, contextOverview, snapshot, providerCommands, t]);
 
   const mentionedThreadIds = useMemo(
     () => new Set(threadMentionTokens(text).map((token) => token.threadId)),
@@ -872,6 +871,13 @@ function QuickChatInner() {
   const mentionUiOpen = mentionActive && (mentionRows.length > 0 || mentionFilter !== "all");
   const slashUiOpen = slashActive && slashRows.length > 0;
   const suggestionsOpen = mentionUiOpen || slashUiOpen;
+
+  // Frozen QuickChatView.onChange(suggestions.isVisible): opening the
+  // command menu is itself a refresh opportunity, so a stale catalog is
+  // reloaded instead of waiting for the next panel/project change.
+  useEffect(() => {
+    if (slashUiOpen) void loadProviderCommands(false);
+  }, [slashUiOpen, loadProviderCommands]);
   const suggestionRowCount = mentionUiOpen ? mentionRows.length : slashRows.length;
   const sel = Math.min(selIdx, Math.max(0, suggestionRowCount - 1));
 
@@ -880,6 +886,53 @@ function QuickChatInner() {
     const row = suggestRef.current?.querySelector?.('[aria-selected="true"]');
     row?.scrollIntoView?.({ block: "nearest" });
   }, [sel, suggestionsOpen, suggestionRowCount]);
+
+  // Frozen onGeometryChange: the window tracks the card's fitted height
+  // while the width remains fixed at the 688px panel size (640 + 2×24).
+  useEffect(() => {
+    const seq = ++resizeSeq.current;
+    nextFrame(() => {
+      if (seq !== resizeSeq.current) return;
+      const card = cardRef.current;
+      if (!card) return;
+      const rect = typeof card.getBoundingClientRect === "function"
+        ? card.getBoundingClientRect()
+        : { height: 160 };
+      const previewRect = card.querySelector?.(".quick-image-preview")?.getBoundingClientRect?.();
+      const contextRect = contextOpen
+        ? card.querySelector?.(".quick-context-menu")?.getBoundingClientRect?.()
+        : null;
+      const modelRect = modelOpen
+        ? card.querySelector?.(".quick-model-menu")?.getBoundingClientRect?.()
+        : null;
+      const baseHeight = Math.max(
+        Math.ceil(rect.height + 48),
+        previewRect ? Math.ceil(previewRect.bottom + 24) : 0,
+        contextRect ? Math.ceil(contextRect.bottom + 24) : 0,
+        modelRect ? Math.ceil(modelRect.bottom + 24) : 0,
+      );
+      const suggestEl = suggestRef.current;
+      let suggestRect = typeof suggestEl?.getBoundingClientRect === "function"
+        ? suggestEl.getBoundingClientRect()
+        : null;
+      if (suggestEl && suggestRect) {
+        const fitting = Math.min(
+          440,
+          Math.max(70, Math.floor(760 - suggestRect.top - 24)),
+        );
+        if (suggestEl.style) suggestEl.style.maxHeight = `${fitting}px`;
+        suggestRect = suggestEl.getBoundingClientRect();
+      }
+      const height = Math.min(
+        760,
+        Math.max(
+          baseHeight,
+          suggestRect ? Math.ceil(suggestRect.bottom + 24) : 0,
+        ),
+      );
+      void api().invoke("quick:resize", { height }).catch(() => undefined);
+    });
+  }, [text, plan, command, attachments.length, downloadAttachments.length, previewAttachmentId, contextOpen, modelOpen, mentionFiles.length, mentionFilter, attachmentNotice, contextFiles.length, contextDownloads.length, contextTab, contextNeedle, contextScope, providerCommands, providerCommandError, slashRows, mentionRows, suggestionsOpen]);
 
   const replaceMention = (value: string) => {
     if (!mention) return;
@@ -1510,6 +1563,7 @@ function QuickChatInner() {
                         role="option"
                         aria-selected={i === sel}
                         className={i === sel ? "on" : ""}
+                        onMouseEnter={() => setSelIdx(i)}
                         onMouseDown={(e) => {
                           e.preventDefault();
                           pickMention(row);
@@ -1528,6 +1582,22 @@ function QuickChatInner() {
               ) : (
                 <>
                   <div className="quick-suggest-head">{t("Commands · Recently used first")}</div>
+                  {providerCommandError && (
+                    <>
+                      <div className="quick-command-error">{providerCommandError}</div>
+                      <button
+                        type="button"
+                        className="quick-command-retry"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          void loadProviderCommands(true);
+                        }}
+                      >
+                        <span className="quick-suggest-icon" aria-hidden="true">↻</span>
+                        <QuickSuggestionRowText title={t("Retry loading commands")} detail="" detailMode="tail" />
+                      </button>
+                    </>
+                  )}
                   {slashRows.map((row, i) => (
                     <button
                       key={row.name}
@@ -1535,6 +1605,7 @@ function QuickChatInner() {
                       role="option"
                       aria-selected={i === sel}
                       className={i === sel ? "on" : ""}
+                      onMouseEnter={() => setSelIdx(i)}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         pickCommand(row);

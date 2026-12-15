@@ -364,6 +364,48 @@ describe("fixture end-to-end (real child)", () => {
     await p.dispose();
   }, 15000);
 
+  it("commandCatalog uses the full plugin configuration while ordinary one-shots stay lightweight", async () => {
+    const { p } = realFixtureProvider();
+    const workspace = tmpWorkspace();
+    const commands = await p.commandCatalog(workspace);
+    expect(commands.map((command) => command.name)).toEqual([
+      "review-pr",
+      "release-checks",
+      "pr-verify",
+    ]);
+
+    const lightweight = await p.runOneShot(workspace, (rpc) =>
+      rpc.request(
+        "skills/list",
+        { cwds: [workspace], forceReload: true },
+        { timeoutMs: 20_000 },
+      ),
+    ) as { data?: Array<{ skills?: Array<{ name?: string }> }> };
+    expect(lightweight.data?.[0]?.skills?.map((skill) => skill.name)).toEqual(["review-pr"]);
+    await p.dispose();
+  }, 15000);
+
+  it("accepts an NT-namespace local drive workspace without treating it as UNC", async () => {
+    if (process.platform !== "win32") return;
+    const { p } = realFixtureProvider();
+    const workspace = realpathSync(tmpWorkspace());
+    const ntWorkspace = workspace.startsWith("\\\\?\\") ? workspace : `\\\\?\\${workspace}`;
+    const commands = await p.commandCatalog(ntWorkspace);
+    expect(commands.map((command) => command.name)).toContain("review-pr");
+
+    for (const remote of [
+      "\\\\server\\share",
+      "//server/share",
+      "\\\\?\\UNC\\server\\share",
+      "\\\\.\\C:\\Windows",
+    ]) {
+      await expect(p.commandCatalog(remote)).rejects.toMatchObject({
+        code: "CODEX_WORKSPACE_REQUIRED",
+      });
+    }
+    await p.dispose();
+  }, 15000);
+
   it("second turn on the same thread reuses the session and resumes via binding", async () => {
     const { p } = realFixtureProvider();
     const c1 = cbCollect();
@@ -1038,6 +1080,47 @@ describe("scripted wire — protocol precision", () => {
     handle.cancel();
     const release = await child.next();
     expect(release).toEqual({ id: 82, result: { answers: {} } });
+    await p.dispose();
+  });
+
+  it("cancellation during asynchronous skill lookup never sends turn/start", async () => {
+    const child = new ScriptedChild();
+    const { p } = provider({ spawnImpl: scripted([child]).spawnImpl, limits: { disposeInterruptMs: 80 } });
+    const { cb, c } = cbCollect();
+    let releaseSkill!: (skill: { name: string; path: string } | undefined) => void;
+    const skillGate = new Promise<{ name: string; path: string } | undefined>((resolve) => {
+      releaseSkill = resolve;
+    });
+    const accepted: string[] = [];
+    const handle = p.start(ctx("/review-pr", {
+      resolveSkill: () => skillGate,
+      skillAccepted: (skill) => accepted.push(skill.name),
+    }), cb);
+
+    const init = await child.next();
+    expect(init.method).toBe("initialize");
+    child.write({
+      id: init.id as number,
+      result: {
+        userAgent: "fixture",
+        codexHome: "/test-codex-home",
+        platformFamily: "unix",
+        platformOs: "macos",
+      },
+    });
+    expect((await child.next()).method).toBe("initialized");
+    const threadStart = await child.next();
+    expect(threadStart.method).toBe("thread/start");
+    child.write({ id: threadStart.id as number, result: { thread: { id: BIND_ID } } });
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(child.queuedCount()).toBe(0);
+    handle.cancel();
+    releaseSkill({ name: "review-pr", path: "C:\\skills\\review-pr\\SKILL.md" });
+    await waitFor(() => c.interrupted);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(child.queuedCount()).toBe(0);
+    expect(accepted).toEqual([]);
     await p.dispose();
   });
 

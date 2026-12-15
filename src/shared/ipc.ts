@@ -241,6 +241,7 @@ export const REQUEST_CHANNELS = [
   "attachments:read",
   "attachments:remove",
   "mention:search",
+  "slash:list",
   "downloads:list",
   "downloads:attach",
   "downloads:reveal",
@@ -365,7 +366,9 @@ const vAnswers: Validator<Record<string, string[]>> = (v) => {
 };
 
 const vQuickCommand = vObject({
-  name: vNonEmptyString(64),
+  // Frozen provider/catalog command bound — main re-validates the same
+  // 128-character limit before recency persistence or trusted skill use.
+  name: vNonEmptyString(128),
   detail: vMaxString(500),
   isBuiltIn: vBoolean,
 });
@@ -518,6 +521,12 @@ export const requestValidators = {
     // Quick Chat's frozen file budgets are 12 rows on All and 20 on Files;
     // the ordinary composer keeps the service default when no limit is sent.
     limit: vOptional(vInt(1, 50)),
+  }),
+  // Provider slash-command catalog: the renderer may ask by project and
+  // force a retry, but main strips every trusted skill path from rows.
+  "slash:list": vObject({
+    projectId: vNullable(vId),
+    force: vOptional(vBoolean),
   }),
   // F05 downloads popover: listing, id-scoped attach, folder reveal.
   // The renderer never sees or supplies a path.

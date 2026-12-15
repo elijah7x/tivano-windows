@@ -1,18 +1,21 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F05 slash-command suggestions — bounded port of the frozen
-// SlashCommand/ComposerView suggestion semantics: built-in commands only
-// (provider CLI commands/skills need a signed-in provider this build does
-// not have), the same match+rank ordering, and the same "the slash word
-// must open the draft" activation rule.
+// F05/P0-21 slash-command suggestions — bounded port of the frozen
+// SlashCommand/ComposerView suggestion semantics: the same built-in plus
+// provider-command shape, match+rank ordering, and "the slash word must
+// open the draft" activation rule.
 
-/** A slash command row (frozen SlashCommand). `skillPath` exists in the
- *  frozen model for provider-loaded skills; this build never loads
- *  provider commands, so the field is intentionally absent. */
+/** A slash command row (frozen SlashCommand). Provider-loaded skills
+ *  carry `skillPath` so the Codex adapter can send the structured skill
+ *  input the frozen `codexInput(for:)` emits. */
 export interface SlashCommand {
   name: string;
   detail: string;
   isBuiltIn: boolean;
+  /** Provider-owned skill file for structured Codex input (frozen
+   *  SlashCommand.skillPath). Main resolves it from its own catalog cache;
+   *  the path is never trusted back from the renderer. */
+  skillPath?: string;
 }
 
 /** The chip a picked suggestion drops into the draft (frozen
@@ -102,15 +105,18 @@ export function slashQueryAt(text: string, caret: number): SlashQuery | null {
 }
 
 /** P0-21 quick chat's frozen activation rule is wider than the full
- *  composer's: any whitespace-bounded slash word under the caret opens
- *  command suggestions, while a second slash inside the word closes them.
- *  Picking a row removes that word rather than leaving command text. */
+ *  composer's: a whitespace-bounded slash word may open anywhere in the
+ *  draft, while a second slash inside the word closes suggestions. The
+ *  query is only the text BEFORE the caret (frozen refreshSuggestions),
+ *  so a suffix after the caret neither filters nor is removed by a pick. */
 export function quickSlashQueryAt(text: string, caret: number): SlashQuery | null {
   const at = Math.max(0, Math.min(caret, text.length));
+  if (at <= 0) return null;
   let start = at;
-  while (start > 0 && !/[\s]/.test(text.charAt(start - 1))) start -= 1;
-  let end = at;
-  while (end < text.length && !/[\s]/.test(text.charAt(end))) end += 1;
+  // QuickChatView.isWhitespace is exactly space, LF or tab — not the
+  // broader Unicode whitespace class SlashCommand.name(in:) uses.
+  while (start > 0 && !/[ \n\t]/.test(text.charAt(start - 1))) start -= 1;
+  const end = at;
   const word = text.slice(start, end);
   if (!word.startsWith("/") || word.slice(1).includes("/")) return null;
   return { query: word.slice(1), start, end };
