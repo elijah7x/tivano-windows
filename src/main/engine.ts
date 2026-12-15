@@ -201,6 +201,12 @@ function capHydraPaths(paths: string[]): string[] {
     .map((p) => (p.length > 2000 ? p.slice(0, 2000) : p));
 }
 
+type SidebarFocusActivity = {
+  activeTaskThreadIds: string[];
+  attentionThreadIds: string[];
+  parentsWithRunningHeads: string[];
+};
+
 export class EngineError extends Error {
   constructor(message: string) {
     super(message);
@@ -476,6 +482,7 @@ export class Engine {
           : readBundledChangelog();
     this.initWhatsNewLaunch();
     this.armShelveSweep();
+    this.focusActivityKey = JSON.stringify(this.focusActivityState());
   }
 
   /** P2-74: load CHANGELOG.md and token ledger off the critical pre-window path. */
@@ -711,7 +718,7 @@ export class Engine {
     import("./terminalService").TerminalService,
     "create"
   > &
-    Partial<Pick<import("./terminalService").TerminalService, "list">>;
+    Partial<Pick<import("./terminalService").TerminalService, "list" | "activeThreadIds">>;
   attachTerminals(t: NonNullable<Engine["terminals"]>): void {
     this.terminals = t;
   }
@@ -829,6 +836,7 @@ export class Engine {
     // central resync can never miss a site (selectThread, endTurn,
     // archive, delete, move — all covered); turn-chunk never alters unread.
     if (e.type !== "turn-chunk") this.syncBadge();
+    if (e.type !== "turn-chunk" && e.type !== "focus-activity") this.publishFocusActivity();
   }
 
   /** Record recovered-from-corruption backup paths so they surface in info. */
@@ -1206,6 +1214,55 @@ export class Engine {
     return this.workGate !== "open";
   }
 
+  private focusActivityState(): SidebarFocusActivity {
+    const threads = this.store.state.threads;
+    const attention = new Set<string>();
+    const parentsWithRunningHeads = new Set<string>();
+    const busyHydraLeadIds = new Set<string>();
+
+    for (const t of threads) {
+      if (!t.isArchived && threadNeedsAttention(t)) attention.add(t.id);
+      const head = t.hydraHead;
+      if (!head || t.isArchived) continue;
+      if (head.status === "running") parentsWithRunningHeads.add(head.leadId);
+      if (head.status === "running" || head.landingPending === true)
+        busyHydraLeadIds.add(head.leadId);
+    }
+    const active = new Set<string>();
+    for (const t of threads) {
+      if (
+        this.threadBusy(t) ||
+        t.hydraHead?.status === "running" ||
+        t.hydraHead?.landingPending === true ||
+        this.limitWaits.has(t.id) ||
+        this.limitResumes.has(t.id) ||
+        this.hydraReviewPending.has(t.id) ||
+        this.hydraReviewRunning.has(t.id) ||
+        busyHydraLeadIds.has(t.id)
+      ) active.add(t.id);
+    }
+    for (const t of threads) {
+      if (t.parentThreadId && active.has(t.id)) active.add(t.parentThreadId);
+    }
+
+    const ids = (set: ReadonlySet<string>): string[] => [...set].sort();
+    return {
+      activeTaskThreadIds: ids(active),
+      attentionThreadIds: ids(attention),
+      parentsWithRunningHeads: ids(parentsWithRunningHeads),
+    };
+  }
+
+  private focusActivityKey = "";
+
+  publishFocusActivity(): void {
+    const state = this.focusActivityState();
+    const key = JSON.stringify(state);
+    if (key === this.focusActivityKey) return;
+    this.focusActivityKey = key;
+    this.emit({ type: "focus-activity", ...state });
+  }
+
   snapshot(): Snapshot {
     const d = this.store.state;
     return {
@@ -1223,6 +1280,7 @@ export class Engine {
       selectedThreadId: d.ui.selectedThreadId,
       info: this.info,
       rev: this.rev,
+      ...this.focusActivityState(),
       ...(this.readOnly ? { readOnly: true } : {}),
       ...(this.limitResumes.size > 0
         ? { limitResumesAt: Object.fromEntries(this.limitResumes) }
@@ -3606,6 +3664,9 @@ export class Engine {
     backdropOpacity?: number | undefined;
     helperPanelSize?: { width: number; height: number } | undefined;
     sidebarWidth?: number | undefined;
+    sidebarActivityView?: boolean | undefined;
+    sidebarProjectsCollapsed?: boolean | undefined;
+    sidebarTasksCollapsed?: boolean | undefined;
     terminalHeight?: number | undefined;
     whatsNewSeenVersion?: string | undefined;
   }): void {
@@ -3877,6 +3938,9 @@ export class Engine {
           Math.max(210, Math.round(patch.sidebarWidth)),
         );
       }
+      if (patch.sidebarActivityView !== undefined) d.settings.sidebarActivityView = patch.sidebarActivityView;
+      if (patch.sidebarProjectsCollapsed !== undefined) d.settings.sidebarProjectsCollapsed = patch.sidebarProjectsCollapsed;
+      if (patch.sidebarTasksCollapsed !== undefined) d.settings.sidebarTasksCollapsed = patch.sidebarTasksCollapsed;
       if (patch.terminalHeight !== undefined) {
         d.settings.terminalHeight = Math.min(
           760,
@@ -9396,10 +9460,12 @@ export class Engine {
       return;
     }
     this.hydraReviewRunning.add(lead.id);
+    this.publishFocusActivity();
     void this.runHydraReview(lead.id, pending)
       .catch(() => {})
       .finally(() => {
         this.hydraReviewRunning.delete(lead.id);
+        this.publishFocusActivity();
         this.clearHydraTouched(lead.id, pending);
       });
   }
@@ -9879,6 +9945,7 @@ export class Engine {
   ): Promise<void> {
     const threadId = thread.id;
     this.revertingThreads.add(threadId);
+    this.publishFocusActivity();
     try {
       let targetProviderTurnId: string | undefined;
       let firstRemovedProviderTurnId: string | undefined;
@@ -9986,6 +10053,7 @@ export class Engine {
       }
     } finally {
       this.revertingThreads.delete(threadId);
+      this.publishFocusActivity();
     }
   }
 

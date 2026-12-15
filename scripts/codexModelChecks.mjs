@@ -44,9 +44,7 @@ export async function runCodexModelChecks({
     throw new Error("Timed out waiting for the expected application state");
   };
   const newCodexThread = async (page, name) => {
-    await page.locator('button[title="New project"]').click();
-    await page.getByLabel("Project name").fill(name);
-    await page.keyboard.press("Enter");
+    await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(".group-name");
     await page.locator(`button[title="New thread in ${name}"]`).click();
     await page.waitForSelector(".chat-head h1");
@@ -251,7 +249,7 @@ export async function runCodexModelChecks({
   await page.screenshot({ path: join(outDir, "62-modelpicker-restart.png") });
 
   // P2-18: Settings › Text generation single Model picker against the live Codex catalog.
-  await page.locator(".sidebar-foot button.row").last().click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").last().click();
   await page.waitForSelector(".modal", { timeout: 10000 });
   await page.locator('[data-settings-page="conversation"]').click();
   await page.locator('[data-testid="text-generation-model-button"]').click();

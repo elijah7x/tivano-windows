@@ -180,9 +180,7 @@ export async function runP269ReplyHealChecks({
   await page2.waitForSelector(".sidebar-head", { timeout: 60000 });
   await page2.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   await page2.setViewportSize({ width: 960, height: 380 });
-  await page2.locator('button[title="New project"]').click();
-  await page2.getByLabel("Project name").fill("P269 Proj");
-  await page2.keyboard.press("Enter");
+  await page2.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "P269 Proj");
   await page2.waitForSelector('button[title="New thread in P269 Proj"]');
   await page2.locator('button[title="New thread in P269 Proj"]').click();
   const tid = (await snap(page2)).selectedThreadId;

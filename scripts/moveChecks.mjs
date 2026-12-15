@@ -77,9 +77,7 @@ export async function runMoveChecks({
   const projectRowSel = (name) =>
     `.thread-list .group-row:has(.group-name .title:text-is("${name}"))`;
   const mkProject = async (page, name) => {
-    await page.locator('button[title="New project"]').click();
-    await page.getByLabel("Project name").fill(name);
-    await page.keyboard.press("Enter");
+    await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(`button[title="New thread in ${name}"]`);
   };
   const mkThread = async (page, projectName, title) => {
