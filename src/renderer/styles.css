@@ -6612,7 +6612,6 @@ html[data-appearance="dark"] .quick-stage {
   background: transparent;
   text-align: left;
 }
-.quick-suggest > button:hover,
 .quick-suggest > button.on,
 .quick-suggest > button[aria-selected="true"] { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .quick-suggest-icon {
@@ -6658,7 +6657,7 @@ html[data-appearance="dark"] .quick-stage {
 .quick-command-error {
   padding: 5px 8px;
   color: var(--text-2);
-  font-size: calc(11px + var(--fs-ui-off));
+  font-size: calc(12px + var(--fs-ui-off));
   line-height: 1.35;
 }
 .quick-command-retry {
@@ -6673,7 +6672,7 @@ html[data-appearance="dark"] .quick-stage {
   font: inherit;
   text-align: left;
 }
-.quick-command-retry:hover { background: var(--hover); }
+.quick-command-retry:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .quick-actions {
   position: relative;
   display: flex;

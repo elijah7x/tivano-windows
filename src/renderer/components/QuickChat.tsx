@@ -1563,6 +1563,7 @@ function QuickChatInner() {
                         role="option"
                         aria-selected={i === sel}
                         className={i === sel ? "on" : ""}
+                        onMouseEnter={() => setSelIdx(i)}
                         onMouseDown={(e) => {
                           e.preventDefault();
                           pickMention(row);
@@ -1604,6 +1605,7 @@ function QuickChatInner() {
                       role="option"
                       aria-selected={i === sel}
                       className={i === sel ? "on" : ""}
+                      onMouseEnter={() => setSelIdx(i)}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         pickCommand(row);

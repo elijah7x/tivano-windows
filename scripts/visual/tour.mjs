@@ -446,10 +446,15 @@ const SCENES = [
           lastRowBottom: last?.bottom ?? 0,
           innerHeight: window.innerHeight,
           rowCount: rows.length,
+          highlightedRows: rows.filter((row) => {
+            const background = window.getComputedStyle(row).backgroundColor;
+            return background && background !== "transparent" && background !== "rgba(0, 0, 0, 0)";
+          }).length,
         };
       });
       if (
         slashGeometry.rowCount < 5 ||
+        slashGeometry.highlightedRows !== 1 ||
         slashGeometry.menuBottom > slashGeometry.innerHeight - 8 ||
         slashGeometry.lastRowBottom > slashGeometry.innerHeight - 8
       ) {
