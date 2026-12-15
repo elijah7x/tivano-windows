@@ -1636,7 +1636,7 @@ function QuickChatInner() {
                       }}
                     >
                       <span className="quick-suggest-icon" aria-hidden="true">{row.isBuiltIn ? "⌘" : "✦"}</span>
-                      <QuickSuggestionRowText title={`/${row.name}`} detail={slashDetailText(row, t)} detailMode="tail" />
+                      <QuickSuggestionRowText title={`/${row.name}`} detail={row.detail} detailMode="tail" />
                     </button>
                   ))}
                 </>

@@ -621,7 +621,7 @@ describe("P2-42 preset picker UI", () => {
     }
   });
 
-  it("P0-21 renders provider command detail verbatim while built-in details localize", async () => {
+  it("P0-21 renders provider command detail verbatim and matches Swift built-in detail surfaces", async () => {
     const settings: Settings = { ...defaultSettings(), hydraEnabled: true, language: "zh-Hans" };
     const info = syntheticInfo("codex", "fixture");
     const snapshot = quickCatalogSnapshot(settings, info);
@@ -658,7 +658,8 @@ describe("P2-42 preset picker UI", () => {
       await flush();
       expect(container.textContent ?? "").toContain("/send-pr");
       expect(container.textContent ?? "").toContain("Send");
-      expect(container.textContent ?? "").toContain("开启或关闭计划模式");
+      expect(container.textContent ?? "").toContain("Turn plan mode on or off");
+      expect(container.textContent ?? "").not.toContain("开启或关闭计划模式");
 
       const providerOption = Array.from(container.getElementsByTagName("button")).find(
         (el) => el.getAttribute("role") === "option" && (el.textContent ?? "").includes("/send-pr"),
