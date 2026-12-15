@@ -60,7 +60,7 @@ export async function runInteractionModeChecks({
     const th = s.threads.find((x) => x.id === threadId);
     return th?.messages.at(-1)?.content ?? "";
   };
-  const imode = (page, m) => page.locator(`.imode-toggle .imode:has-text("${m}")`);
+  const imode = (page, m) => page.locator(`.imode-toggle .chrome-segment:has-text("${m}")`);
 
   // --- session I1: default build, plan on the wire, toggle back ---------
   let s = await launch({}, "s-imode-a");
@@ -150,7 +150,7 @@ export async function runInteractionModeChecks({
 
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.waitForSelector(".imode-toggle", { timeout: 10000 });
-  const zhPlan = await page.locator('.imode-toggle .imode.on').innerText();
+  const zhPlan = await page.locator('.imode-toggle .chrome-segment.selected').innerText();
   verify("zh-Hans interaction label renders", zhPlan.trim() === "计划", zhPlan);
   await page.screenshot({ path: join(outDir, "84-interaction-mode-zh.png") });
   c = await boundedClose(app, proc);

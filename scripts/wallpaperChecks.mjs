@@ -79,17 +79,17 @@ export async function runWallpaperChecks({
   await openSettings();
 
   // ---- WP-01..03: section, honest transparency row -------------------
-  verify("WP-01 wallpaper section + Choose", (await page.locator(".wp-card .wp-btn").count()) >= 1);
+  verify("WP-01 wallpaper section + Choose", (await page.locator(".wp-card .chrome-btn").count()) >= 1);
   const heads = await page.locator(".modal h3").allTextContents();
   verify("WP-02 Wallpaper + Transparency headings",
     heads.includes("Wallpaper") && heads.includes("Transparency"), heads);
   verify(
     "WP-03 honest opaque-window note",
-    (await page.locator(".wp-note").last().textContent()).includes("stays opaque"),
+    (await page.locator(".chrome-row-detail", { hasText: "stays opaque" }).last().textContent()).includes("stays opaque"),
   );
 
   // ---- WP-04..07: choose → library install → layer --------------------
-  await page.locator(".wp-card .wp-btn").first().click(); // Choose…
+  await page.locator(".wp-card .chrome-btn").first().click(); // Choose…
   await waitSnap(page, (s) => !!s.settings.wallpaper?.file);
   const st = await snap(page);
   const file = st.settings.wallpaper.file;
@@ -109,8 +109,9 @@ export async function runWallpaperChecks({
   );
   verify(
     "WP-07 Change + Remove + Softness controls appear",
-    (await page.locator(".wp-card .wp-btn").count()) === 2 &&
-      (await page.locator(".wp-slider").count()) >= 2,
+    (await page.locator(".wp-card .chrome-btn").count()) === 2 &&
+      (await page.locator('input[aria-label="Softness"]').count()) === 1 &&
+      (await page.locator('input[aria-label="Backdrop opacity"]').count()) === 1,
   );
 
   // ---- WP-08: settings:set cannot plant a wallpaper path -------------
@@ -129,7 +130,7 @@ export async function runWallpaperChecks({
   );
 
   // ---- WP-09/10: opacity + softness sliders reach the layer ----------
-  const opacitySlider = page.locator(".wp-slider").nth(1).locator("input[type=range]");
+  const opacitySlider = page.locator('input[aria-label="Backdrop opacity"]');
   await setRange(opacitySlider, 0.9);
   await waitSnap(page, (s) => s.settings.backdropOpacity === 0.9);
   verify(
@@ -137,7 +138,7 @@ export async function runWallpaperChecks({
     (await page.locator(".wp-backdrop").evaluate((el) => getComputedStyle(el).opacity)) ===
       "0.9",
   );
-  const softness = page.locator(".wp-slider").first().locator("input[type=range]");
+  const softness = page.locator('input[aria-label="Softness"]');
   await setRange(softness, 1);
   await waitSnap(page, (s) => s.settings.wallpaper?.softness === 1);
   verify(
@@ -148,23 +149,23 @@ export async function runWallpaperChecks({
   await page.screenshot({ path: join(outDir, "70-wallpaper-en.png") });
 
   // ---- WP-11/12: Reset + a rejected pick keeps the wallpaper ---------
-  await page.locator(".wp-slider").nth(1).locator(".wp-btn").click(); // Reset
+  await page.locator('.chrome-row:has(input[aria-label="Backdrop opacity"]) .chrome-btn').click(); // Reset
   await waitSnap(page, (s) => s.settings.backdropOpacity === 0.5);
   verify("WP-11 Reset restores the frozen 0.5",
     (await snap(page)).settings.backdropOpacity === 0.5);
   await app.evaluate((_electron, v) => {
     process.env.TIVANO_TEST_WALLPAPER = v;
   }, notPic);
-  await page.locator(".wp-card .wp-btn").first().click(); // Change… → txt
-  await page.waitForSelector(".wp-status", { timeout: 8000 });
+  await page.locator(".wp-card .chrome-btn", { hasText: "Change…" }).click(); // Change… → txt
+  await page.waitForSelector(".wp-card .chrome-row-detail", { timeout: 8000 });
   verify(
     "WP-12 a non-image pick reports and keeps the current wallpaper",
-    (await page.locator(".wp-status").textContent()).includes("isn't a supported image") &&
+    (await page.locator(".wp-card .chrome-row-detail").textContent()).includes("isn't a supported image") &&
       (await snap(page)).settings.wallpaper?.file === file,
   );
 
   // ---- WP-14: remove deletes the copy + clears the slot ---------------
-  await page.locator(".wp-card .wp-btn.danger").click();
+  await page.locator(".wp-card .chrome-btn.destructive").click();
   await waitSnap(page, (s) => s.settings.wallpaper === undefined);
   verify(
     "WP-14 remove clears slot + layer",
@@ -184,7 +185,7 @@ export async function runWallpaperChecks({
   await app.evaluate((_electron, v) => {
     process.env.TIVANO_TEST_WALLPAPER = v;
   }, pic); // restore a real pick — WP-12 left the txt file behind
-  await page.locator(".wp-card .wp-btn").first().click(); // Choose… again
+  await page.locator(".wp-card .chrome-btn", { hasText: "Choose…" }).click(); // Choose… again
   await waitSnap(page, (s) => !!s.settings.wallpaper?.file);
   await app.evaluate((_electron, v) => {
     process.env.TIVANO_TEST_WALLPAPER = "";
@@ -219,7 +220,7 @@ export async function runWallpaperChecks({
     "WP-16 zh-Hans wallpaper + transparency + buttons",
     zhHeads.includes("壁纸") &&
       zhHeads.includes("透明度") &&
-      (await page2.locator(".wp-card .wp-btn").first().textContent()) === "更换…",
+      (await page2.locator(".wp-card .chrome-btn", { hasText: "更换…" }).count()) === 1,
     zhHeads,
   );
   await page2.screenshot({ path: join(outDir, "71-wallpaper-zh.png") });

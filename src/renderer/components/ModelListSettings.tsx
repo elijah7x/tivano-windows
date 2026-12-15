@@ -40,6 +40,14 @@ import {
 import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { api, tryCall, clientStore } from "../client";
+import {
+  ChromeCheckbox,
+  ChromeSwitch,
+  ChromeTextInput,
+  PopoverItem,
+  PopoverMenu,
+  PopoverSectionHeader,
+} from "./ChromeControls";
 
 export type SettingsGroupSelection =
   | { kind: "all" }
@@ -445,11 +453,17 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
         setEffortPop(null);
       }
     };
+    const onBlur = () => {
+      setMenu(null);
+      setEffortPop(null);
+    };
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [menu !== null || effortPop !== null]);
 
@@ -756,7 +770,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
 
   return (
     <div className="ml-settings">
-      <input
+      <ChromeTextInput
         className="ml-search"
         type="search"
         placeholder={t("Search models")}
@@ -913,7 +927,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
             <div className="ml-detail-head-text">
               <div className="ml-detail-title-row">
                 {activeSection && editingId === activeSection.id ? (
-                  <input
+                  <ChromeTextInput
                     className="ml-rename"
                     value={draft}
                     maxLength={200}
@@ -1122,15 +1136,13 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
 
       {!isSearching && (
         <>
-          <div className="choice-row">
-            <button
-              role="switch"
-              aria-checked={hideOutdated}
-              className={`choice${hideOutdated ? " active" : ""}`}
-              onClick={() => write({ hideOutdatedModels: !hideOutdated })}
-            >
-              {t("Hide outdated models")}
-            </button>
+          <div className="choice-row chrome-inline-switch-row">
+            <span>{t("Hide outdated models")}</span>
+            <ChromeSwitch
+              aria-label={t("Hide outdated models")}
+              checked={hideOutdated}
+              onChange={() => write({ hideOutdatedModels: !hideOutdated })}
+            />
           </div>
           <p className="codex-note">
             {t(
@@ -1238,7 +1250,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
       </div>
 
       {menu !== null && (
-        <div
+        <PopoverMenu
           className="link-pop msg-menu"
           role="menu"
           style={{
@@ -1249,53 +1261,51 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
         >
           {menu.kind === "pin" && menu.pin ? (
             <>
-              <div className="menu-caption">{t("Move to Group")}</div>
+              <PopoverSectionHeader className="menu-caption" title={t("Move to Group")} />
               {menu.pinSection != null && (
-                <button
+                <PopoverItem
                   role="menuitem"
                   className="suggest-row msg-row"
+                  title={<span className="suggest-name">{t("No Group")}</span>}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     ctrl.movePinToSection(menu.pin!, null);
                     setMenu(null);
                   }}
-                >
-                  <span className="suggest-name">{t("No Group")}</span>
-                </button>
+                />
               )}
               {sections
                 .filter((s) => s.id !== menu.pinSection)
                 .map((s) => (
-                  <button
+                  <PopoverItem
                     key={s.id}
                     role="menuitem"
                     className="suggest-row msg-row"
+                    title={<span className="suggest-name">{s.name}</span>}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
                       ctrl.movePinToSection(menu.pin!, s.id);
                       setMenu(null);
                     }}
-                  >
-                    <span className="suggest-name">{s.name}</span>
-                  </button>
+                  />
                 ))}
-              <button
+              <PopoverItem
                 role="menuitem"
                 className="suggest-row msg-row group-start"
+                title={<span className="suggest-name">{t("Remove from the picker")}</span>}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   ctrl.removePin(menu.pin!);
                   setMenu(null);
                 }}
-              >
-                <span className="suggest-name">{t("Remove from the picker")}</span>
-              </button>
+              />
             </>
           ) : menu.sectionId ? (
             <>
-              <button
+              <PopoverItem
                 role="menuitem"
                 className="suggest-row msg-row"
+                title={<span className="suggest-name">{t("Rename")}</span>}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   const s = sections.find((x) => x.id === menu.sectionId);
@@ -1305,50 +1315,45 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
                   }
                   setMenu(null);
                 }}
-              >
-                <span className="suggest-name">{t("Rename")}</span>
-              </button>
-              <button
+              />
+              <PopoverItem
                 role="menuitem"
                 className="suggest-row msg-row"
                 disabled={allBlocks.groups.findIndex((g) => g.section.id === menu.sectionId) <= 0}
+                title={<span className="suggest-name">{t("Move Up")}</span>}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   ctrl.moveSection(menu.sectionId!, -1);
                   setMenu(null);
                 }}
-              >
-                <span className="suggest-name">{t("Move Up")}</span>
-              </button>
-              <button
+              />
+              <PopoverItem
                 role="menuitem"
                 className="suggest-row msg-row"
                 disabled={
                   allBlocks.groups.findIndex((g) => g.section.id === menu.sectionId) ===
                   allBlocks.groups.length - 1
                 }
+                title={<span className="suggest-name">{t("Move Down")}</span>}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   ctrl.moveSection(menu.sectionId!, 1);
                   setMenu(null);
                 }}
-              >
-                <span className="suggest-name">{t("Move Down")}</span>
-              </button>
-              <button
+              />
+              <PopoverItem
                 role="menuitem"
                 className="suggest-row msg-row group-start"
+                title={<span className="suggest-name">{t("Ungroup")}</span>}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   ctrl.removeSection(menu.sectionId!);
                   setMenu(null);
                 }}
-              >
-                <span className="suggest-name">{t("Ungroup")}</span>
-              </button>
+              />
             </>
           ) : null}
-        </div>
+        </PopoverMenu>
       )}
 
       {effortPop !== null && (
@@ -1453,7 +1458,7 @@ function EffortCard(props: {
       ))}
       {opt?.fastTier && (
         <label className="effort-fast">
-          <input
+          <ChromeCheckbox
             type="checkbox"
             checked={fast}
             onChange={(e) => props.onPref({ effort, fastMode: e.target.checked })}

@@ -33,6 +33,7 @@ import { INITIAL_PLACEMENT, placementReducer } from "./terminalPlacement";
 import { GlobalWeatherLayer } from "./components/GlobalWeatherLayer";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import { isStreamingMessageCopyControl } from "./textSelection";
+import { ChromeButton } from "./components/ChromeControls";
 
 const store = clientStore;
 
@@ -66,13 +67,13 @@ function ArchivePrompt(props: {
           {t("Archiving keeps the thread and its history. Deleting removes it entirely.")}
         </p>
         <div className="modal-actions">
-          <button className="primary" autoFocus onClick={props.onArchive}>
+          <ChromeButton prominent autoFocus onClick={props.onArchive}>
             {t("Archive")}
-          </button>
-          <button className="danger" onClick={props.onDelete}>
+          </ChromeButton>
+          <ChromeButton destructive onClick={props.onDelete}>
             {t("Delete thread")}
-          </button>
-          <button onClick={props.onClose}>{t("Cancel")}</button>
+          </ChromeButton>
+          <ChromeButton onClick={props.onClose}>{t("Cancel")}</ChromeButton>
         </div>
       </div>
     </div>

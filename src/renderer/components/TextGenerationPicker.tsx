@@ -20,6 +20,15 @@ import {
 import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { api, tryCall } from "../client";
+import {
+  ChromeButton,
+  ChromeRow,
+  ChromeSelect,
+  PopoverDivider,
+  PopoverItem,
+  PopoverMenu,
+  PopoverSectionHeader,
+} from "./ChromeControls";
 
 export interface TextGenerationPickerProps {
   settings: Settings;
@@ -79,11 +88,14 @@ export function TextGenerationPicker(
         setOpen(false);
       }
     };
+    const onBlur = (): void => setOpen(false);
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [open, catalog?.state, refresh]);
 
@@ -175,14 +187,16 @@ export function TextGenerationPicker(
     (catalog == null || catalog.state === "pending") && providerMode === "codex";
 
   return (
-    <div className="tg-picker-block">
-      <div className="tg-picker-row">
-        <span className="tg-picker-label">{t("Model")}</span>
+    <ChromeRow
+      className="tg-picker-block"
+      title={t("Model")}
+      detail={detail}
+      control={
         <div className="tg-picker-wrap" ref={wrapRef}>
-          <button
+          <ChromeButton
             ref={triggerRef}
             type="button"
-            className="choice tg-model-btn"
+            className="tg-model-btn"
             data-testid="text-generation-model-button"
             aria-label={t("Model")}
             aria-haspopup="dialog"
@@ -194,57 +208,55 @@ export function TextGenerationPicker(
             <span className="tg-model-btn-chev" aria-hidden="true">
               ▾
             </span>
-          </button>
+          </ChromeButton>
 
           {open && (
-            <div
+            <PopoverMenu
               className="tg-picker-pop"
               role="dialog"
               aria-label={t("Model")}
               data-testid="text-generation-model-popover"
+              data-chrome-select-boundary="true"
             >
-              <button
-                type="button"
+              <PopoverItem
                 role="menuitemradio"
                 aria-checked={choice === "automatic"}
                 data-testid="tg-choice-automatic"
                 className={`tg-pop-item${choice === "automatic" ? " selected" : ""}`}
+                checked={choice === "automatic"}
+                title={t("Automatic")}
                 onClick={() => {
                   tryCall("settings:set", { textGeneration: "automatic" });
                   setOpen(false);
                 }}
-              >
-                <span className="tg-pop-check" aria-hidden="true">
-                  {choice === "automatic" ? "✓" : ""}
-                </span>
-                <span>{t("Automatic")}</span>
-              </button>
+              />
 
-              <button
-                type="button"
+              <PopoverItem
                 role="menuitemradio"
                 aria-checked={choice === "off"}
                 data-testid="tg-choice-off"
                 className={`tg-pop-item${choice === "off" ? " selected" : ""}`}
+                checked={choice === "off"}
+                title={t("Off")}
                 onClick={() => {
                   tryCall("settings:set", { textGeneration: "off" });
                   setOpen(false);
                 }}
-              >
-                <span className="tg-pop-check" aria-hidden="true">
-                  {choice === "off" ? "✓" : ""}
-                </span>
-                <span>{t("Off")}</span>
-              </button>
+              />
 
-              <div className="tg-pop-divider" />
+              <PopoverDivider />
 
-              <div className="tg-pop-section-head">
-                <span className="tg-pop-check" aria-hidden="true">
-                  {choice === "codex" ? "✓" : ""}
-                </span>
-                <span>{t("Specific model")}</span>
-              </div>
+              <PopoverSectionHeader
+                className="tg-pop-section-head"
+                title={
+                  <>
+                    <span className="chrome-popover-section-check" aria-hidden="true">
+                      {choice === "codex" ? "✓" : ""}
+                    </span>
+                    <span>{t("Specific model")}</span>
+                  </>
+                }
+              />
 
               <div className="tg-editor-row">
                 <span>{t("Provider")}</span>
@@ -253,7 +265,7 @@ export function TextGenerationPicker(
 
               <label className="tg-editor-row">
                 <span>{t("Model")}</span>
-                <select
+                <ChromeSelect
                   className="model-select tg-editor-select"
                   data-testid="tg-model-select"
                   aria-label={t("Model")}
@@ -273,13 +285,13 @@ export function TextGenerationPicker(
                       {m.name}
                     </option>
                   ))}
-                </select>
+                </ChromeSelect>
               </label>
 
               {choice === "codex" && efforts.length > 0 && (
                 <label className="tg-editor-row">
                   <span>{t("Reasoning effort")}</span>
-                  <select
+                  <ChromeSelect
                     className="model-select tg-editor-select"
                     data-testid="tg-effort-select"
                     aria-label={t("Reasoning effort")}
@@ -292,7 +304,7 @@ export function TextGenerationPicker(
                         {t(textGenEffortTitle(ef))}
                       </option>
                     ))}
-                  </select>
+                  </ChromeSelect>
                 </label>
               )}
 
@@ -306,23 +318,21 @@ export function TextGenerationPicker(
                     <span>{t("No models loaded for %@ yet.", t("Codex"))}</span>
                   )}
                   {props.initialCatalog === undefined && (
-                    <button
+                    <ChromeButton
                       type="button"
-                      className="choice settings-btn-compact"
+                      size="compact"
+                      className="settings-btn-compact"
                       onClick={refresh}
                     >
                       {t("Refresh")}
-                    </button>
+                    </ChromeButton>
                   )}
                 </div>
               )}
-            </div>
+            </PopoverMenu>
           )}
         </div>
-      </div>
-      <p className="codex-note" data-testid="text-generation-detail">
-        {detail}
-      </p>
-    </div>
+      }
+    />
   );
 }

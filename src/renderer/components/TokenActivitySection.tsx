@@ -13,6 +13,7 @@ import {
   type TokenActivityMode,
 } from "../../shared/activityGrid";
 import { useT } from "../locale";
+import { ChromeCard, ChromeSection, ChromeSegmentedPicker } from "./ChromeControls";
 
 /** Frozen TokenActivityStyle ladder — accent opacity steps by fraction
  *  of the max cell, with quiet and future overlays. */
@@ -89,25 +90,25 @@ export function TokenActivitySection(props: {
   const summary = t("%@ tokens", fmtTokens(total));
 
   return (
-    <section className="ta" aria-label={t("Token activity")}>
-      <div className="ta-head">
-        <h3 className="ta-title">{t("Token activity")}</h3>
-        <div className="ta-modes" role="radiogroup" aria-label={t("Token activity")}>
-          {ACTIVITY_MODES.map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={mode === m}
-              className={`ta-chip${mode === m ? " active" : ""}`}
-              title={t(MODE_HELP[m])}
-              onClick={() => setMode(m)}
-            >
-              {t(MODE_TITLE[m])}
-            </button>
-          ))}
-        </div>
-      </div>
+    <ChromeSection
+      className="ta"
+      title={t("Token activity")}
+      aria-label={t("Token activity")}
+      accessory={
+        <ChromeSegmentedPicker
+          className="ta-modes"
+          ariaLabel={t("Token activity")}
+          value={mode}
+          options={ACTIVITY_MODES.map((m) => ({
+            value: m,
+            label: t(MODE_TITLE[m]),
+            title: t(MODE_HELP[m]),
+          }))}
+          onChange={setMode}
+        />
+      }
+    >
+      <ChromeCard className="ta-card">
       <div
         className="ta-grid"
         role="img"
@@ -161,6 +162,7 @@ export function TokenActivitySection(props: {
         ))}
         <span className="ta-dim">{t("More")}</span>
       </div>
-    </section>
+      </ChromeCard>
+    </ChromeSection>
   );
 }

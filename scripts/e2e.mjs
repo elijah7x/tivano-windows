@@ -27,6 +27,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
+import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
 import { awaitExit, boundedClose } from "./closeBound.mjs";
 import { runGitPanelChecks } from "./gitPanelChecks.mjs";
 import { runCheckpointChecks } from "./checkpointPreviewChecks.mjs";
@@ -383,7 +384,7 @@ try {
 
   // switch to zh-Hans and confirm localization lands
   await page.locator('[data-settings-page="appearance"]').click();
-  await page.getByRole("radio", { name: "简体中文" }).click();
+  await chooseChromeSelect(page, 'button[aria-label="App language"]', "zh-Hans");
   await page.waitForFunction(() => document.body.innerText.includes("对话列表"), null, {
     timeout: 5000,
   });

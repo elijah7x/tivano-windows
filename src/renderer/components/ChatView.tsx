@@ -41,6 +41,7 @@ import { HydraMark } from "./HydraMark";
 import { HydraPanel } from "./HydraPanel";
 import { HelperPanel } from "./HelperPanel";
 import { OpenInItems } from "./OpenInMenu";
+import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
 import { ScriptsDialog } from "./ScriptsDialog";
 import { Composer } from "./Composer";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -1744,46 +1745,40 @@ export function ChatView(props: {
               ⋯
             </button>
             {moreOpen && (
-              <div
+              <PopoverMenu
                 ref={moreMenuRef}
                 className="openin-menu more-controls-menu"
                 role="menu"
                 aria-label={t("More controls")}
                 style={anchoredPopoverStyle(moreMenuPos)}
               >
-                <button
-                  type="button"
+                <PopoverItem
                   role="menuitem"
+                  title={t("Forward to new thread")}
                   onClick={() => {
                     setMoreOpen(false);
                     void callApi("threads:forward", { threadId: thread.id }).catch(() => {});
                   }}
-                >
-                  {t("Forward to new thread")}
-                </button>
-                <button
-                  type="button"
+                />
+                <PopoverItem
                   role="menuitem"
+                  title={thread.worktreeDir ? "⎇ " + t("Thread worktree") : t("Thread worktree")}
                   onClick={() => {
                     setMoreOpen(false);
                     setWorktreeOpen(true);
                   }}
-                >
-                  {thread.worktreeDir ? `⎇ ${t("Thread worktree")}` : t("Thread worktree")}
-                </button>
+                />
                 {props.project && (
-                  <button
-                    type="button"
+                  <PopoverItem
                     role="menuitem"
+                    title={"▶ " + t("Scripts")}
                     onClick={() => {
                       setMoreOpen(false);
                       setScriptsOpen(true);
                     }}
-                  >
-                    ▶ {t("Scripts")}
-                  </button>
+                  />
                 )}
-                <div className="openin-divider" aria-hidden="true" />
+                <PopoverDivider />
                 <OpenInItems
                   threadId={thread.id}
                   hasDirectory={hasDirectory}
@@ -1791,7 +1786,7 @@ export function ChatView(props: {
                   onClose={() => setMoreOpen(false)}
                   itemProps={{ "data-openin-item": "true" }}
                 />
-              </div>
+              </PopoverMenu>
             )}
           </div>
           <ToolboxPanel

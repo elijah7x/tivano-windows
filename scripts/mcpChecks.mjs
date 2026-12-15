@@ -180,7 +180,7 @@ export async function runMcpChecks({
     "MC-12 duplicate name rejected",
     (await page.locator(".mcp-err").textContent()).includes("already exists"),
   );
-  await page.locator(".mcp-form-ops .choice:not(.active)").click();
+  await page.locator(".mcp-form-ops .chrome-btn:not(.primary)").click();
 
   // ---- MC-13: removal -------------------------------------------------
   await rSilent.locator(".mcp-remove").click();
@@ -310,13 +310,13 @@ export async function runMcpChecks({
       "MC-18 transport picker offered",
       (await page3.locator(".mcp-transport").count()) === 1,
     );
-    await page3.locator(".mcp-transport .choice", { hasText: "Streamable HTTP" }).click();
+    await page3.locator(".mcp-transport .chrome-segment", { hasText: "Streamable HTTP" }).click();
     verify(
       "MC-18b http mode shows the URL field",
       (await page3.locator(".mcp-f-url").count()) === 1 &&
         (await page3.locator(".mcp-f-command").count()) === 0,
     );
-    await page3.locator(".mcp-form-ops .choice:not(.active)").click();
+    await page3.locator(".mcp-form-ops .chrome-btn:not(.primary)").click();
 
     // ---- MC-19..23: A73 catalog picker -------------------------------
     // Frozen MCPCatalog ported: grouped registry, OAuth rows honestly
@@ -411,7 +411,7 @@ export async function runMcpChecks({
       (await page3.locator(".mcp-cat-save").isDisabled()) &&
         (await page3.locator(".mcp-cat-doc").count()) >= 1,
     );
-    await page3.locator(".mcp-form-ops .choice:not(.active)").click();
+    await page3.locator(".mcp-form-ops .chrome-btn:not(.primary)").click();
 
     // ---- MC-24..26: A74 frozen MCPKeyPanel parity --------------------
     // The key page opens in the browser as the form appears (recorded
@@ -438,7 +438,7 @@ export async function runMcpChecks({
       await page3.locator(".mcp-cat-form").innerText(),
     );
     await page3.screenshot({ path: join(outDir, "74-mcp-key-form.png") });
-    await page3.locator(".mcp-form-ops .choice:not(.active)").click();
+    await page3.locator(".mcp-form-ops .chrome-btn:not(.primary)").click();
 
     // MC-25: filesystem's root is a path field → folder browse, test
     // pick returns /tmp/e2e-mcp-root, save resolves args with it.
@@ -511,7 +511,7 @@ export async function runMcpChecks({
       }
       await page3.locator(".mcp-add").click();
       await waitFor(page3.locator(".mcp-form"));
-      await page3.locator(".mcp-transport .choice", { hasText: "Stdio command" }).click();
+      await page3.locator(".mcp-transport .chrome-segment", { hasText: "Stdio command" }).click();
       await page3.locator(".mcp-f-name").fill("shim-e2e");
       await page3.locator(".mcp-f-command").fill(shimBase);
       await page3.locator(".mcp-f-env").fill(

@@ -115,18 +115,18 @@ export async function runGeneralSettingsChecks({
       (await page.locator('div[aria-label="Working line"]').count()) === 1,
   );
   const permActive = await page
-    .locator('div[aria-label="Permissions"] .choice.active')
+    .locator('div[aria-label="Permissions"] .chrome-segment.selected')
     .innerText();
   verify(
     "GEN-01c Permissions defaults to Full access (frozen)",
     permActive.trim() === "Full access" &&
       (await page
-        .locator('div[aria-label="Permissions"] .choice.active [data-icon="exclamationmark.shield"]')
+        .locator('div[aria-label="Permissions"] .chrome-segment.selected [data-icon="exclamationmark.shield"]')
         .count()) === 1,
     permActive,
   );
   const wlActive = await page
-    .locator('div[aria-label="Working line"] .choice.active')
+    .locator('div[aria-label="Working line"] .chrome-segment.selected')
     .innerText();
   verify("GEN-01d Working line defaults to Card", wlActive.trim() === "Card", wlActive);
   await page.keyboard.press("Escape");
