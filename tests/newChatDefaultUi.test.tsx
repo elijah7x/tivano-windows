@@ -35,6 +35,7 @@ function patchEventTarget(target: object): void {
 
 function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<unknown>): {
   document: Document;
+  activeElement: () => Element | null;
   fireFocus: () => void;
   fireEvent: (event: unknown) => void;
   cleanup: () => void;
@@ -44,6 +45,7 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   const previousDocument = globals.document;
   const previousActEnvironment = globals.IS_REACT_ACT_ENVIRONMENT;
   const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+  let activeElement: Element | null = null;
   const originalCreateTextNode = doc.createTextNode.bind(doc);
   setRuntimeProp(doc, "createTextNode", (data: string) => {
     const node = originalCreateTextNode(data);
@@ -60,8 +62,16 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   setRuntimeProp(doc, "createElement", (tag: string) => {
     const el = originalCreateElement(tag);
     patchEventTarget(el);
-    setRuntimeProp(el, "focus", () => {});
-    setRuntimeProp(el, "blur", () => {});
+    setRuntimeProp(el, "focus", () => {
+      activeElement = el;
+    });
+    setRuntimeProp(el, "blur", () => {
+      if (activeElement === el) activeElement = null;
+    });
+    setRuntimeProp(el, "setSelectionRange", (start: number, end: number) => {
+      setRuntimeProp(el, "selectionStart", start);
+      setRuntimeProp(el, "selectionEnd", end);
+    });
     return el;
   });
   const head = doc.createElement("head");
@@ -105,6 +115,7 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   globals.IS_REACT_ACT_ENVIRONMENT = true;
   return {
     document: doc,
+    activeElement: () => activeElement,
     fireFocus: () => {
       for (const fn of listeners.get("focus") ?? []) fn();
     },
@@ -145,6 +156,33 @@ function buttonByAria(container: Element, label: string): Element {
   );
   if (!button) throw new Error(`missing button ${label}`);
   return button;
+}
+
+function focusElement(el: Element): void {
+  const focus = Reflect.get(el, "focus") as (() => void) | undefined;
+  focus?.();
+}
+
+function clickElement(el: Element): void {
+  const onClick = reactProps(el).onClick as ((event: object) => void) | undefined;
+  onClick?.({});
+}
+
+function keydownElement(el: Element, key: string): void {
+  const onKeyDown = reactProps(el).onKeyDown as ((event: object) => void) | undefined;
+  onKeyDown?.({
+    key,
+    target: el,
+    currentTarget: el,
+    nativeEvent: { isComposing: false },
+    preventDefault: () => {},
+  });
+}
+
+function setInputValue(el: Element, value: string): void {
+  setRuntimeProp(el, "value", value);
+  const onChange = reactProps(el).onChange as ((event: object) => void) | undefined;
+  onChange?.({ target: el, currentTarget: el });
 }
 
 function syntheticInfo(mode: "mock" | "codex", codexState?: "fixture" | "unconfigured" | "unsupported"): AppInfo {
@@ -360,6 +398,154 @@ describe("P2-42 preset picker UI", () => {
       });
     } finally {
       dom.cleanup();
+    }
+  });
+
+  it("restores Quick chat editor focus after panel actions so Escape and typing still work", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+      info: syntheticInfo("mock"),
+      rev: 0,
+    } as unknown as Snapshot;
+    const globalSlots = globalThis as typeof globalThis & { FileReader?: unknown };
+    const previousFileReader = globalSlots.FileReader;
+    class SyntheticFileReader {
+      result: string | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL(): void {
+        this.result = "data:image/png;base64,AAAA";
+        setTimeout(() => this.onload?.(), 0);
+      }
+    }
+    setRuntimeProp(globalThis, "FileReader", SyntheticFileReader);
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      if (channel === "quick:picker") return undefined;
+      if (channel === "downloads:list") return [];
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      expect(dom.activeElement()).toBe(textarea);
+
+      await act(async () => {
+        setTextareaValue(textarea, "/plan");
+      });
+      await act(async () => {
+        keydownElement(textarea, "Enter");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const planChip = Array.from(container.getElementsByTagName("button")).find(
+        (el) => (el.getAttribute("class") ?? "").includes("quick-chip"),
+      );
+      if (!planChip) throw new Error("missing plan chip");
+      focusElement(planChip);
+      expect(dom.activeElement()).toBe(planChip);
+      await act(async () => {
+        clickElement(planChip);
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        setTextareaValue(textarea, "after plan");
+      });
+      expect(reactProps(textarea).value).toBe("after plan");
+
+      const fileInput = Array.from(container.getElementsByTagName("input")).find(
+        (el) => (el.getAttribute("class") ?? "").includes("quick-file-input"),
+      );
+      if (!fileInput) throw new Error("missing quick file input");
+      const image = new File(["synthetic pixel"], "pixel.png", { type: "image/png" });
+      await act(async () => {
+        const onChange = reactProps(fileInput).onChange as ((event: object) => void) | undefined;
+        onChange?.({ target: { files: [image], value: "" } });
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      const thumbnail = buttonByAria(container, "pixel.png");
+      focusElement(thumbnail);
+      expect(dom.activeElement()).toBe(thumbnail);
+      await act(async () => {
+        clickElement(thumbnail);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        setTextareaValue(textarea, "after thumbnail");
+      });
+      expect(reactProps(textarea).value).toBe("after thumbnail");
+      const closePreview = buttonByAria(container, "Close");
+      focusElement(closePreview);
+      expect(dom.activeElement()).toBe(closePreview);
+      await act(async () => {
+        clickElement(closePreview);
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        setTextareaValue(textarea, "after preview");
+      });
+      expect(reactProps(textarea).value).toBe("after preview");
+
+      const addContext = buttonByAria(container, "Add files, chats, or skills");
+      focusElement(addContext);
+      await act(async () => {
+        clickElement(addContext);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      const search = Array.from(container.getElementsByTagName("input")).find(
+        (el) => el.getAttribute("aria-label") === "Search files, chats, or skills…",
+      );
+      if (!search) throw new Error("missing context search");
+      focusElement(search);
+      expect(dom.activeElement()).toBe(search);
+      await act(async () => {
+        setInputValue(search, "alpha");
+      });
+      await act(async () => {
+        keydownElement(search, "Escape");
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      const stillOpenSearch = Array.from(container.getElementsByTagName("input")).find(
+        (el) => el.getAttribute("aria-label") === "Search files, chats, or skills…",
+      );
+      if (!stillOpenSearch) throw new Error("context search closed before its query was cleared");
+      await act(async () => {
+        keydownElement(textarea, "Escape");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      expect(
+        Array.from(container.getElementsByTagName("input")).some(
+          (el) => el.getAttribute("aria-label") === "Search files, chats, or skills…",
+        ),
+      ).toBe(false);
+      await act(async () => {
+        setTextareaValue(textarea, "after context");
+      });
+      expect(reactProps(textarea).value).toBe("after context");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+      if (previousFileReader === undefined) delete globalSlots.FileReader;
+      else globalSlots.FileReader = previousFileReader;
     }
   });
 
