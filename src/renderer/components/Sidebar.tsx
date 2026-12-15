@@ -34,6 +34,7 @@ import {
   threadNeedsAttention,
 } from "../../shared/skylight";
 import { worktreeCreateExceptionMessage, worktreeCreateFailureMessage } from "../worktreeError";
+import { PopoverItem, PopoverMenu, ChromeTextInput } from "./ChromeControls";
 
 /** P2-34 (frozen SidebarView RowActionsButton): a thread row's hover strip
  *  keeps the immediate affordances but never a bare archive button — archive
@@ -360,9 +361,15 @@ export function Sidebar(props: {
       if (!projectMenuRef.current?.contains(e.target as Node)) setProjectMenu(null);
     };
     const key = (e: KeyboardEvent): void => { if (e.key === "Escape") setProjectMenu(null); };
+    const blur = (): void => setProjectMenu(null);
     window.addEventListener("mousedown", down);
     window.addEventListener("keydown", key);
-    return () => { window.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("mousedown", down);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", blur);
+    };
   }, [projectMenu, projectMenuRef]);
   const openProjectIconPicker = (projectId: string): void => {
     const r = projectRowRefs.current.get(projectId)?.getBoundingClientRect();
@@ -962,7 +969,7 @@ export function Sidebar(props: {
       >
         <span className="row-leading" aria-hidden={leadingMark ? undefined : true}>{leadingMark}</span>
         {renamingId === th.id ? (
-          <input
+          <ChromeTextInput
             className="inline-edit"
             aria-label={t("Rename thread")}
             autoFocus
@@ -1023,7 +1030,7 @@ export function Sidebar(props: {
       )}
       {props.inPopover ? (
         <div className="search popover-search">
-          <input
+          <ChromeTextInput
             type="search"
             placeholder={t("Search threads")}
             aria-label={t("Search threads")}
@@ -1233,7 +1240,7 @@ export function Sidebar(props: {
             </div>
             {shelfRename !== null && (
               <div className="shelf-rename">
-                <input
+                <ChromeTextInput
                   autoFocus
                   aria-label={t("Rename shelf")}
                   value={shelfRename}
@@ -1404,7 +1411,7 @@ export function Sidebar(props: {
         // nav paints under the chat pane on right-click; portal it to the
         // app root like the frozen native context menu (always on top).
         createPortal(
-        <div
+        <PopoverMenu
           ref={threadMenuRef}
           className="row-menu"
           role="menu"
@@ -1414,21 +1421,20 @@ export function Sidebar(props: {
             isHelper: !!threadMenu.th.parentThreadId,
             hasWorktree: !!threadMenu.th.worktreeDir,
           }).map((a) => (
-            <button
+            <PopoverItem
               key={a}
-              type="button"
+              destructive={a === "delete"}
               role="menuitem"
               className={a === "delete" ? "danger" : ""}
+              title={rowMenuLabel(a, threadMenu.th)}
               onClick={() => {
                 const th = threadMenu.th;
                 setThreadMenu(null);
                 runRowMenuAction(a, th);
               }}
-            >
-              {rowMenuLabel(a, threadMenu.th)}
-            </button>
+            />
           ))}
-        </div>,
+        </PopoverMenu>,
         document.body,
       )}
       {projectMenu &&
@@ -1436,7 +1442,7 @@ export function Sidebar(props: {
           const project = snapshot.projects.find((p) => p.id === projectMenu.projectId);
           if (!project) return null;
           return createPortal(
-            <div
+            <PopoverMenu
               ref={projectMenuRef}
               className="row-menu project-menu"
               role="menu"
@@ -1444,21 +1450,20 @@ export function Sidebar(props: {
               onMouseDown={(e) => e.stopPropagation()}
             >
               {projectMenuItems.map((a) => (
-                <button
+                <PopoverItem
                   key={a}
-                  type="button"
+                  destructive={a === "remove"}
                   role="menuitem"
                   className={a === "remove" ? "danger" : ""}
+                  title={projectMenuLabel(a, project.isShelved === true)}
                   onClick={() => {
                     const id = project.id;
                     setProjectMenu(null);
                     runProjectMenuAction(a, id);
                   }}
-                >
-                  {projectMenuLabel(a, project.isShelved === true)}
-                </button>
+                />
               ))}
-            </div>,
+            </PopoverMenu>,
             document.body,
           );
         })()}

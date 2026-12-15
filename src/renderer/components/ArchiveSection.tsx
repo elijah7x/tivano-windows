@@ -8,10 +8,18 @@
 // the confirmation itself is the sidebar's two-tap armed pattern, the
 // honest Electron equivalent of the frozen confirmationDialog.
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type { ChatThread, Project, Settings } from "../../shared/types";
 import { useT } from "../locale";
 import { tryCall } from "../client";
+import {
+  ChromeButton,
+  ChromeCard,
+  ChromeRow,
+  ChromeRowDivider,
+  ChromeSelect,
+  ChromeTextInput,
+} from "./ChromeControls";
 
 type ChatType = "all" | "heads" | "chats";
 /** Frozen ArchiveFilter.ProjectScope: all | a known project | none. */
@@ -94,7 +102,7 @@ export function ArchiveSection(props: {
   return (
     <div className="archive-section" data-testid="archive-section">
       <div className="archive-chrome">
-        <input
+        <ChromeTextInput
           type="search"
           className="archive-search"
           placeholder={t("Search archived chats")}
@@ -102,8 +110,9 @@ export function ArchiveSection(props: {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button
-          className="choice archive-delete-all"
+        <ChromeButton
+          destructive
+          className="archive-delete-all"
           disabled={visible.length === 0}
           data-armed={armedAll ? "true" : "false"}
           onClick={() => {
@@ -121,10 +130,10 @@ export function ArchiveSection(props: {
               ? t("Delete matching archived chats?")
               : t("Delete all archived threads?")
             : deleteAllLabel}
-        </button>
+        </ChromeButton>
       </div>
       <div className="archive-filters" role="group">
-        <select
+        <ChromeSelect
           className="archive-picker"
           aria-label={t("Chat type")}
           value={chatType}
@@ -133,8 +142,8 @@ export function ArchiveSection(props: {
           <option value="all">{t("All chats")}</option>
           <option value="heads">{t("Heads")}</option>
           <option value="chats">{t("Chats")}</option>
-        </select>
-        <select
+        </ChromeSelect>
+        <ChromeSelect
           className="archive-picker"
           aria-label={t("Project")}
           value={project}
@@ -147,24 +156,26 @@ export function ArchiveSection(props: {
             </option>
           ))}
           <option value="none">{t("No project")}</option>
-        </select>
+        </ChromeSelect>
       </div>
       {groups.length === 0 && <p className="archive-empty">{t("No matching chats")}</p>}
       {groups.map((g) => (
-        <div className="archive-group" key={g.scope} data-scope={g.scope === "none" ? "none" : "project"}>
+        <ChromeCard className="archive-group" key={g.scope} data-scope={g.scope === "none" ? "none" : "project"}>
           <div className="archive-group-head">
             <span className="archive-group-title">{g.title}</span>
             <span className="archive-group-count">
               {t("%lld chats").replace("%lld", String(g.rows.length))}
             </span>
           </div>
-          {g.rows.map((th) => (
-            <div className="archive-row" key={th.id}>
-              <span className="archive-row-title" title={th.title}>
-                {th.title}
-              </span>
+          {g.rows.map((th, rowIndex) => (
+            <Fragment key={th.id}>
+            {rowIndex > 0 && <ChromeRowDivider />}
+            <ChromeRow
+              className="archive-row"
+              title={<span className="archive-row-title" title={th.title}>{th.title}</span>}
+              control={<>
               {armedId === th.id ? (
-                <button
+                <ChromeButton destructive
                   className="icon-btn danger-arm"
                   autoFocus
                   onBlur={() => setArmedId(null)}
@@ -174,18 +185,18 @@ export function ArchiveSection(props: {
                   }}
                 >
                   {t("Delete")}?
-                </button>
+                </ChromeButton>
               ) : (
                 <span className="row-actions">
-                  <button
+                  <ChromeButton iconOnly
                     className="icon-btn"
                     title={t("Restore thread")}
                     aria-label={`${t("Restore thread")}: ${th.title}`}
                     onClick={() => tryCall("threads:unarchive", { id: th.id })}
                   >
                     ↺
-                  </button>
-                  <button
+                  </ChromeButton>
+                  <ChromeButton iconOnly
                     className="icon-btn"
                     title={t("Delete thread")}
                     aria-label={`${t("Delete thread")}: ${th.title}`}
@@ -194,12 +205,14 @@ export function ArchiveSection(props: {
                     }
                   >
                     ×
-                  </button>
+                  </ChromeButton>
                 </span>
               )}
-            </div>
+              </>}
+            />
+            </Fragment>
           ))}
-        </div>
+        </ChromeCard>
       ))}
     </div>
   );

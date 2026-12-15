@@ -15,6 +15,14 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatThread, Project } from "../../shared/types";
 import { useT } from "../locale";
 import { callApi, clientStore } from "../client";
+import {
+  ChromeButton,
+  ChromeTextInput,
+  PopoverDivider,
+  PopoverItem,
+  PopoverMenu,
+  PopoverSectionHeader,
+} from "./ChromeControls";
 
 export function NewThreadPrompt(props: {
   thread: ChatThread;
@@ -42,11 +50,17 @@ export function NewThreadPrompt(props: {
         setAdding(false);
       }
     };
+    const onBlur = () => {
+      setChoosing(false);
+      setAdding(false);
+    };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", onBlur);
     };
   }, [choosing]);
 
@@ -78,37 +92,33 @@ export function NewThreadPrompt(props: {
     : null;
 
   const menu = (
-    <div className="ntp-menu" role="menu" aria-label={t("Choose thread location")}>
-      <button
-        type="button"
+    <PopoverMenu className="ntp-menu" role="menu" aria-label={t("Choose thread location")}>
+      <PopoverItem
         role="menuitemradio"
         aria-checked={!thread.projectId}
         className="ntp-item"
+        checked={!thread.projectId}
+        title={t("Work without a project")}
         onClick={() => move(null)}
-      >
-        <span className="ntp-check" aria-hidden="true">{!thread.projectId ? "✓" : ""}</span>
-        <span>{t("Work without a project")}</span>
-      </button>
-      <div className="ntp-sep" />
-      <div className="ntp-head">{t("Projects")}</div>
+      />
+      <PopoverDivider />
+      <PopoverSectionHeader className="ntp-head" title={t("Projects")} />
       {projects.map((p) => (
-        <button
-          type="button"
+        <PopoverItem
           role="menuitemradio"
           aria-checked={thread.projectId === p.id}
           key={p.id}
           className="ntp-item"
+          checked={thread.projectId === p.id}
+          leading={<span className="ntp-icon" aria-hidden="true">{p.icon ?? "📁"}</span>}
+          title={<span className="ntp-name">{p.name}</span>}
           onClick={() => move(p.id)}
-        >
-          <span className="ntp-check" aria-hidden="true">{thread.projectId === p.id ? "✓" : ""}</span>
-          <span className="ntp-icon" aria-hidden="true">{p.icon ?? "📁"}</span>
-          <span className="ntp-name">{p.name}</span>
-        </button>
+        />
       ))}
-      <div className="ntp-sep" />
+      <PopoverDivider />
       {adding ? (
         <div className="ntp-add">
-          <input
+          <ChromeTextInput
             className="ntp-input"
             autoFocus
             value={newName}
@@ -120,17 +130,14 @@ export function NewThreadPrompt(props: {
               if (e.key === "Escape") setAdding(false);
             }}
           />
-          <button type="button" className="btn" onClick={submitNew} disabled={!newName.trim()}>
+          <ChromeButton type="button" className="btn" onClick={submitNew} disabled={!newName.trim()}>
             {t("Add")}
-          </button>
+          </ChromeButton>
         </div>
       ) : (
-        <button type="button" className="ntp-item" onClick={() => setAdding(true)}>
-          <span className="ntp-check" aria-hidden="true" />
-          <span>{t("Add project…")}</span>
-        </button>
+        <PopoverItem className="ntp-item" checked={false} title={t("Add project…")} onClick={() => setAdding(true)} />
       )}
-    </div>
+    </PopoverMenu>
   );
 
   const affilBtn = (title: string) => (

@@ -232,8 +232,9 @@ function seedStore(dataRoot, wsDir, { mode, chats, unread, settings }) {
       schemaVersion: 1,
       projects,
       threads,
-      // breeze is the macOS first-run theme (AppSettings.swift, v3.2.2).
-      settings: { theme: "breeze", appearanceMode: mode, language: "zh-Hans", alwaysAllow: [], controlLeftAlpha: true, ...settings },
+      // P0-04 Windows adaptation: first run follows the Windows accent;
+      // appearance and language stay explicit so captures are deterministic.
+      settings: { theme: "system", appearanceMode: mode, language: "zh-Hans", alwaysAllow: [], controlLeftAlpha: true, ...settings },
       ui: { selectedThreadId: chats ? IDS.chat : null },
     }),
   );

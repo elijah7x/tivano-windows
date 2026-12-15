@@ -19,6 +19,7 @@ import { useT } from "../locale";
 import { HydraStaveBar } from "./HydraStaveBar";
 import { MiniSpinner } from "./SpinnerCells";
 import { CheckmarkSealIcon } from "./StatusIcons";
+import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
 
 const hex = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -272,13 +273,16 @@ export function HydraPanel(props: {
     const onScroll = () => setMenu(null);
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown, true);
+    const onBlur = () => setMenu(null);
     document.addEventListener("wheel", onScroll, true);
     document.addEventListener("touchmove", onScroll, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
       document.removeEventListener("wheel", onScroll, true);
       document.removeEventListener("touchmove", onScroll, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [menu]);
 
@@ -612,8 +616,9 @@ export function HydraPanel(props: {
         />
       )}
       {menu && menuRows.length > 0 && (
-        <div
+        <PopoverMenu
           ref={menuRef}
+          scrolls={false}
           className="link-pop hydra-menu"
           role="menu"
           aria-label={t("Heads")}
@@ -648,20 +653,19 @@ export function HydraPanel(props: {
         >
           {menuRows.map((item) =>
             item === "sep" ? (
-              <div key="sep" className="hydra-menu-sep" role="separator" />
+              <PopoverDivider key="sep" />
             ) : (
-              <button
+              <PopoverItem
                 key={item}
                 role="menuitem"
                 className="suggest-row msg-row"
                 data-selects-thread={item === "open" ? "true" : undefined}
+                title={<span className="suggest-name">{menuLabel(item)}</span>}
                 onClick={() => runMenu(item)}
-              >
-                <span className="suggest-name">{menuLabel(item)}</span>
-              </button>
+              />
             ),
           )}
-        </div>
+        </PopoverMenu>
       )}
       </div>
     </>

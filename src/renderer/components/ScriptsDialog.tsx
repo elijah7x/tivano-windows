@@ -20,6 +20,10 @@ import {
   toScriptDraft,
   type ScriptDraft as Draft,
 } from "../scriptDrafts";
+import {
+  ChromeCheckbox,
+  ChromeTextInput,
+} from "./ChromeControls";
 
 const incomplete = (s: Draft): boolean => s.command.trim().length === 0;
 
@@ -37,7 +41,7 @@ export function ScriptDraftList(props: {
       {drafts.map((d) => (
         <div key={d.key} data-script-key={d.key} className="script-card">
           <div className="script-card-head">
-            <input
+            <ChromeTextInput
               className="wt-input"
               value={d.name}
               placeholder={t("Name")}
@@ -55,7 +59,7 @@ export function ScriptDraftList(props: {
               ×
             </button>
           </div>
-          <input
+          <ChromeTextInput
             className={`wt-input mono ${incomplete(d) ? "invalid" : ""}`}
             value={d.command}
             placeholder={t("Command")}
@@ -64,7 +68,7 @@ export function ScriptDraftList(props: {
             spellCheck={false}
           />
           <label className="script-check">
-            <input
+            <ChromeCheckbox
               type="checkbox"
               checked={d.runOnWorktreeCreate}
               disabled={busy}

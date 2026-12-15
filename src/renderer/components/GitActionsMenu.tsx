@@ -12,6 +12,7 @@ import { useT } from "../locale";
 import { CommitDialog } from "./CommitDialog";
 import { toolboxGitGate } from "./ToolboxGit";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { PopoverItem, PopoverMenu, PopoverNote } from "./ChromeControls";
 
 export function GitActionsMenu(props: {
   projectId: string;
@@ -37,11 +38,14 @@ export function GitActionsMenu(props: {
     const key = (e: KeyboardEvent): void => {
       if (e.key === "Escape") setOpen(false);
     };
+    const blur = (): void => setOpen(false);
     window.addEventListener("mousedown", down);
     window.addEventListener("keydown", key);
+    window.addEventListener("blur", blur);
     return () => {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", blur);
     };
   }, [open]);
 
@@ -146,53 +150,45 @@ export function GitActionsMenu(props: {
         ⎇ ▾
       </button>
       {open && (
-        <div
+        <PopoverMenu
           ref={menuRef}
           className="git-menu"
           role="menu"
           style={anchoredPopoverStyle(menuPos)}
         >
-          <button
-            type="button"
+          <PopoverItem
             role="menuitem"
             disabled={changed === 0}
+            title={t("Commit…")}
             onClick={() => {
               setOpen(false);
               setSheet(true);
             }}
-          >
-            {t("Commit…")}
-          </button>
-          <button type="button" role="menuitem" disabled={!branch || busy} onClick={push}>
-            {busy ? `${t("Pushing")}…` : t("Push")}
-          </button>
-          <button
-            type="button"
+          />
+          <PopoverItem role="menuitem" disabled={!branch || busy} title={busy ? `${t("Pushing")}…` : t("Push")} onClick={push} />
+          <PopoverItem
             role="menuitem"
             disabled={!pullRequestGate.enabled || busy}
-            title={pullRequestGate.enabled ? undefined : t(pullRequestGate.reason)}
+            title={busy ? `${t("Create pull request")}…` : t("Create pull request")}
+            tooltip={pullRequestGate.enabled ? undefined : t(pullRequestGate.reason)}
             onClick={createPullRequest}
-          >
-            {busy ? `${t("Create pull request")}…` : t("Create pull request")}
-          </button>
+          />
           {remoteHttp && (
-            <button
-              type="button"
+            <PopoverItem
               role="menuitem"
+              title={t("Open repository")}
               onClick={() => {
                 setOpen(false);
                 void callApi("links:open-external", { url: remoteHttp }).catch(() => {});
               }}
-            >
-              {t("Open repository")}
-            </button>
+            />
           )}
           {note && (
             <p className={`git-menu-note ${note.kind}`} role={note.kind === "err" ? "alert" : "status"}>
               {note.text}
             </p>
           )}
-        </div>
+        </PopoverMenu>
       )}
       {sheet && (
         <CommitDialog
