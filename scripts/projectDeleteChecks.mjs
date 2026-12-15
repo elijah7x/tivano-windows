@@ -25,6 +25,21 @@ export async function runProjectDeleteChecks({
     }
     throw new Error("Timed out waiting for project deletion state");
   };
+  const openProjectDelete = async (page, projectId, projectName, labels = {
+    actions: "Project actions",
+    remove: "Remove project",
+  }) => {
+    const row = page.locator(`.group-row[data-project-id="${projectId}"]`);
+    await row.scrollIntoViewIfNeeded();
+    await row.hover();
+    const trigger = page.getByRole("button", { name: `${labels.actions}: ${projectName}`, exact: true });
+    await trigger.click();
+    const menu = page.locator(".project-menu");
+    await menu.waitFor({ timeout: 8000 });
+    await menu.getByRole("menuitem", { name: labels.remove, exact: true }).click();
+    await page.waitForSelector(`#project-delete-popover[data-project-id="${projectId}"]`, { timeout: 8000 });
+    return trigger;
+  };
 
   const s = await launch({}, "proj-delete-main");
   instances.push(s);
@@ -55,9 +70,7 @@ export async function runProjectDeleteChecks({
   // PD-01: Collapsed project opens the confirmation popover adjacent to its row with accurate hidden chat count.
   const collapsedRow = page.locator(`.group-row[data-project-id="${projectIds[1]}"]`);
   await collapsedRow.scrollIntoViewIfNeeded();
-  const collapsedTrigger = page.getByRole("button", { name: "Delete project: P278 Proj 02", exact: true });
-  await collapsedTrigger.click();
-  await page.waitForSelector("#project-delete-popover", { timeout: 8000 });
+  await openProjectDelete(page, projectIds[1], "P278 Proj 02");
   const collapsedGeo = await page.evaluate((pid) => {
     const row = document.querySelector(`.group-row[data-project-id="${pid}"]`).getBoundingClientRect();
     const pop = document.querySelector("#project-delete-popover").getBoundingClientRect();
@@ -86,24 +99,21 @@ export async function runProjectDeleteChecks({
   const restoredFocus = await page.evaluate(
     () => document.activeElement?.getAttribute("aria-label") ?? "",
   );
-  await collapsedTrigger.click();
-  await page.waitForSelector("#project-delete-popover", { timeout: 8000 });
+  await openProjectDelete(page, projectIds[1], "P278 Proj 02");
   await page.mouse.click(700, 300);
   await page.waitForSelector("#project-delete-popover", { state: "detached", timeout: 8000 });
   verify(
     "PD-02 Tab/Shift+Tab cycle inside dialog, Escape restores trigger focus, and outside click dismisses",
     focusedRemove === "Remove project" &&
       focusedCancelBack === "Cancel" &&
-      restoredFocus === "Delete project: P278 Proj 02" &&
+      restoredFocus === "Project actions: P278 Proj 02" &&
       (await snap(page)).projects.some((p) => p.id === projectIds[1]),
     { focusedRemove, focusedCancelBack, restoredFocus },
   );
 
   // PD-03: Multi-project switching moves the popover to the newly selected project row.
-  await page.getByRole("button", { name: "Delete project: P278 Proj 01", exact: true }).click();
-  await page.waitForSelector(`#project-delete-popover[data-project-id="${projectIds[0]}"]`, { timeout: 8000 });
-  await page.getByRole("button", { name: "Delete project: P278 Proj 03", exact: true }).click();
-  await page.waitForSelector(`#project-delete-popover[data-project-id="${projectIds[2]}"]`, { timeout: 8000 });
+  await openProjectDelete(page, projectIds[0], "P278 Proj 01");
+  await openProjectDelete(page, projectIds[2], "P278 Proj 03");
   const switchedGeo = await page.evaluate((pid) => {
     const row = document.querySelector(`.group-row[data-project-id="${pid}"]`).getBoundingClientRect();
     const pop = document.querySelector("#project-delete-popover").getBoundingClientRect();
@@ -126,7 +136,7 @@ export async function runProjectDeleteChecks({
     "PD-04 confirming Remove project deletes only the targeted project and focuses adjacent row",
     afterDelete.projects.some((p) => p.id === projectIds[0]) &&
       afterDelete.projects.some((p) => p.id === projectIds[1]) &&
-      adjacentFocus === "Delete project: P278 Proj 04",
+      adjacentFocus === "Project actions: P278 Proj 04",
     { adjacentFocus },
   );
 
@@ -134,8 +144,7 @@ export async function runProjectDeleteChecks({
   const lastId = projectIds[projectIds.length - 1];
   const lastRow = page.locator(`.group-row[data-project-id="${lastId}"]`);
   await lastRow.scrollIntoViewIfNeeded();
-  await page.getByRole("button", { name: "Delete project: P278 Proj 20", exact: true }).click();
-  await page.waitForSelector(`#project-delete-popover[data-project-id="${lastId}"]`, { timeout: 8000 });
+  await openProjectDelete(page, lastId, "P278 Proj 20");
   const bottomGeo = await page.evaluate((pid) => {
     const row = document.querySelector(`.group-row[data-project-id="${pid}"]`).getBoundingClientRect();
     const pop = document.querySelector("#project-delete-popover").getBoundingClientRect();
@@ -161,8 +170,10 @@ export async function runProjectDeleteChecks({
   // PD-07: Top-edge row + zh-Hans localization renders translated title and action labels inside viewport.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.locator(`.group-row[data-project-id="${projectIds[0]}"]`).scrollIntoViewIfNeeded();
-  await page.getByRole("button", { name: "删除项目: P278 Proj 01", exact: true }).click();
-  await page.waitForSelector("#project-delete-popover", { timeout: 8000 });
+  await openProjectDelete(page, projectIds[0], "P278 Proj 01", {
+    actions: "项目操作",
+    remove: "移除项目",
+  });
   const zh = await page.evaluate(() => {
     const pop = document.querySelector("#project-delete-popover");
     const r = pop.getBoundingClientRect();

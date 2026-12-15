@@ -1013,9 +1013,15 @@ try {
   );
   await page.screenshot({ path: join(outDir, "23-opendir-available-unavailable.png") });
 
-  // Deleting the bound project revokes the grant but keeps user files.
-  const deleteProject = page.getByRole("button", { name: `Delete project: ${pOpened.name}`, exact: true });
-  await deleteProject.click();
+  // Deleting the bound project revokes the grant but keeps user files. The
+  // v3.2.2 row exposes deletion through its hover-only project-actions menu.
+  const openedProjectRow = page.locator(`.group-row[data-project-id="${pidOpened}"]`);
+  await openedProjectRow.scrollIntoViewIfNeeded();
+  await openedProjectRow.hover();
+  await page.getByRole("button", { name: `Project actions: ${pOpened.name}`, exact: true }).click();
+  const openedProjectMenu = page.locator(".project-menu");
+  await openedProjectMenu.waitFor({ timeout: 8000 });
+  await openedProjectMenu.getByRole("menuitem", { name: "Remove project", exact: true }).click();
   await page.waitForSelector("#project-delete-popover", { timeout: 8000 });
   check("project delete requires confirmation", (await snap(page)).projects.some((p) => p.id === pidOpened));
   await page.locator("#project-delete-popover").getByRole("button", { name: "Remove project", exact: true }).click();
