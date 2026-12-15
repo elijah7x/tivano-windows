@@ -526,6 +526,8 @@ export const requestValidators = {
     projectId: vNullable(vId),
     force: vOptional(vBoolean),
   }),
+  // F05 downloads popover: listing, id-scoped attach, folder reveal.
+  // The renderer never sees or supplies a path.
   "downloads:list": vObject({}),
   "downloads:attach": vObject({
     threadId: vId,
