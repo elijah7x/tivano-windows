@@ -44,11 +44,11 @@ function Get-AuditProp {
   )
   if ($null -eq $Object) { return $null }
   if ($Object -is [Collections.IDictionary]) {
-    if ($Object.Contains($Name)) { return $Object[$Name] }
+    if ($Object.Contains($Name)) { return ,$Object[$Name] }
     return $null
   }
   $prop = $Object.PSObject.Properties[$Name]
-  if ($null -ne $prop) { return $prop.Value }
+  if ($null -ne $prop) { return ,$prop.Value }
   return $null
 }
 
@@ -1666,6 +1666,9 @@ function Test-ArbiterRulingEntries {
     [string]$SectionName
   )
   if ($null -eq $Items) { return ($SectionName + ' must be an array, got null.') }
+  if ($Items -isnot [Array] -and $Items -isnot [Collections.IList]) {
+    return ($SectionName + ' must be an array, got ' + $Items.GetType().Name + '.')
+  }
   foreach ($entry in @($Items)) {
     if ($null -eq $entry -or $entry -isnot [pscustomobject]) {
       return ($SectionName + ' contains a non-object entry.')

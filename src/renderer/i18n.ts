@@ -86,7 +86,7 @@ const zhHans: Record<string, string> = {
   "Archive": "归档",
   "Search archived chats": "搜索已归档的聊天",
   "All chats": "全部聊天",
-  "Chats": "聊天",
+  "Chats": "对话",
   "All projects": "所有项目",
   "No project": "无项目",
   "No matching chats": "没有匹配的聊天",
@@ -190,7 +190,7 @@ const zhHans: Record<string, string> = {
   "Forward to new thread": "转发到新对话",
   "Reasoning": "推理",
   "Steps": "步骤",
-  "Running": "运行中",
+  "Running": "正在运行",
   "Completed": "已完成",
   "Declined": "已拒绝",
   "Failed": "失败",
@@ -322,7 +322,7 @@ const zhHans: Record<string, string> = {
   "Interaction mode": "交互模式",
   "Build": "构建",
   "Plan": "计划",
-  "Describe what you want to plan": "描述你想要计划的内容",
+  "Describe what you want to plan": "描述你想规划的内容",
   "Commands · Recently used first": "命令 · 最近使用的在前",
   "Remove command": "移除命令",
   // F04 / P2-51 message popover + reply quotes (v3.0.0 Localizable.xcstrings)
@@ -356,7 +356,12 @@ const zhHans: Record<string, string> = {
     "有 1 个文件未添加：每条消息最多 %d 个附件",
   "%d files were left out: a message holds %d attachments":
     "有 %d 个文件未添加：每条消息最多 %d 个附件",
+  "One download was left out because it could not be attached.":
+    "有 1 个下载未添加：无法附加该文件",
+  "%d downloads were left out because they could not be attached.":
+    "有 %d 个下载未添加：无法附加这些文件",
   // F05 downloads popover + @-mention (frozen Localizable.xcstrings)
+  "Recent download": "最近下载",
   "Recent downloads": "最近下载",
   "The attach button offers recent downloads first":
     "点击附件按钮时优先显示最近下载的文件",
@@ -365,6 +370,7 @@ const zhHans: Record<string, string> = {
   "Show in Finder": "在 Finder 中显示",
   "Show in File Explorer": "在文件资源管理器中显示",
   "Choose Files…": "选择文件…",
+  "Choose files…": "选择文件…",
   "Turn plan mode on or off": "开启或关闭计划模式",
   "Summarize the conversation to free up context": "总结对话以释放上下文",
   "Finished": "已完成",
@@ -938,13 +944,29 @@ const zhHans: Record<string, string> = {
   "Could not change the CLI command": "无法更改命令行命令",
   // v2.2.34 quick chat (frozen QuickChatView / shortcut detail).
   "Quick chat": "快速对话",
+  "Quick chat could not send. Your draft is still here.": "快速对话发送失败。草稿仍保留在这里。",
+  "Quick chat could not open in Tivano. Your draft is still here.": "快速对话无法打开 Tivano。草稿仍保留在这里。",
+  "Messages are limited to %d characters. Shorten the draft and try again.": "消息最多 %d 个字符。请缩短草稿后重试。",
   "On": "开启",
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.":
     "在任意应用上方呼出快速对话框。按 ↩ 发送为新对话，位置和模型与普通新对话一致。",
+  "Another app or Windows is using this shortcut. Choose another.":
+    "另一个应用或 Windows 正在使用这个快捷键。请选择其他快捷键。",
   "Opens or hides the quick chat box.": "呼出或收起快速对话框。",
   "Model for this message": "本条消息使用的模型",
   "Carry draft into Tivano": "将草稿带入 Tivano",
   "Hide quick chat": "收起快速对话",
+  "Ask anything, or hand the agent a task…": "问点什么，或交给智能体一项任务…",
+  "Add context": "添加上下文",
+  "Add files, chats, or skills": "添加文件、对话或技能",
+  "1 turn": "1 轮",
+  "%d turns": "%d 轮",
+  "Mention files or chats": "提及文件或对话",
+  "Mention": "提及",
+  "No results": "没有结果",
+  "Open in Tivano": "在 Tivano 中打开",
+  "Standalone": "独立会话",
+  "Untitled": "未命名",
   "Message Tivano": "向 Tivano 发送消息",
   "↩ send · ⌘↩ open Tivano · Esc hide": "↩ 发送 · ⌘↩ 打开 Tivano · Esc 收起",
   "Adjust Tivano's base font size": "调整 Tivano 的基础字号",
@@ -2444,6 +2466,18 @@ const zhHans: Record<string, string> = {
   "Status": "状态",
   "Executable path": "可执行文件路径",
   "Not set": "未设置",
+  "Skills": "技能",
+  "Search files, chats, or skills…": "搜索文件、对话或技能…",
+  "No matching items": "没有匹配的内容",
+  "No workspace files or recent downloads": "暂无工作区文件或最近下载",
+  "No other chats yet": "暂无其他对话",
+  "No skills available": "暂无可用技能",
+  "No files, chats, or skills available": "暂无可用的文件、对话或技能",
+  "Current project": "当前项目",
+  "Other projects": "其他项目",
+  "Standalone chats": "项目外独立对话",
+  "Files & attachments": "文件与附件",
+  "Recent chats": "最近对话",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {

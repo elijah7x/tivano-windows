@@ -14,6 +14,7 @@ import { QuickChat } from "../src/renderer/components/QuickChat";
 import { SettingsModal } from "../src/renderer/components/SettingsModal";
 import { LanguageContext } from "../src/renderer/locale";
 import { newHydraPair } from "../src/shared/hydra";
+import { TURN_TEXT_LIMIT } from "../src/shared/types";
 import type { AppInfo, Settings, Snapshot } from "../src/shared/types";
 
 type GlobalDomSlots = {
@@ -34,7 +35,9 @@ function patchEventTarget(target: object): void {
 
 function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<unknown>): {
   document: Document;
+  activeElement: () => Element | null;
   fireFocus: () => void;
+  fireEvent: (event: unknown) => void;
   cleanup: () => void;
 } {
   const globals = globalThis as GlobalDomSlots;
@@ -42,6 +45,7 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   const previousDocument = globals.document;
   const previousActEnvironment = globals.IS_REACT_ACT_ENVIRONMENT;
   const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+  let activeElement: Element | null = null;
   const originalCreateTextNode = doc.createTextNode.bind(doc);
   setRuntimeProp(doc, "createTextNode", (data: string) => {
     const node = originalCreateTextNode(data);
@@ -58,18 +62,29 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   setRuntimeProp(doc, "createElement", (tag: string) => {
     const el = originalCreateElement(tag);
     patchEventTarget(el);
-    setRuntimeProp(el, "focus", () => {});
-    setRuntimeProp(el, "blur", () => {});
+    setRuntimeProp(el, "focus", () => {
+      activeElement = el;
+    });
+    setRuntimeProp(el, "blur", () => {
+      if (activeElement === el) activeElement = null;
+    });
+    setRuntimeProp(el, "setSelectionRange", (start: number, end: number) => {
+      setRuntimeProp(el, "selectionStart", start);
+      setRuntimeProp(el, "selectionEnd", end);
+    });
     return el;
   });
   const head = doc.createElement("head");
   const body = doc.createElement("body");
+  setRuntimeProp(doc.documentElement, "dataset", {});
+  setRuntimeProp(doc.documentElement, "style", { setProperty: () => {} });
   doc.documentElement.appendChild(head);
   doc.documentElement.appendChild(body);
   setRuntimeProp(doc, "head", head);
   setRuntimeProp(doc, "body", body);
   patchEventTarget(doc);
   const listeners = new Map<string, Array<() => void>>();
+  const eventListeners: Array<(event: unknown) => void> = [];
   const testWindow = {
     document: doc,
     HTMLIFrameElement: function HTMLIFrameElement(): void {},
@@ -82,7 +97,17 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
     dispatchEvent: () => true,
     setTimeout,
     clearTimeout,
-    tivano: { platform: "win32", invoke, onEvent: () => () => {} },
+    tivano: {
+      platform: "win32",
+      invoke,
+      onEvent: (fn: (event: unknown) => void) => {
+        eventListeners.push(fn);
+        return () => {
+          const idx = eventListeners.indexOf(fn);
+          if (idx >= 0) eventListeners.splice(idx, 1);
+        };
+      },
+    },
   };
   setRuntimeProp(doc, "defaultView", testWindow);
   globals.document = doc;
@@ -90,8 +115,12 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   globals.IS_REACT_ACT_ENVIRONMENT = true;
   return {
     document: doc,
+    activeElement: () => activeElement,
     fireFocus: () => {
       for (const fn of listeners.get("focus") ?? []) fn();
+    },
+    fireEvent: (event: unknown) => {
+      for (const fn of [...eventListeners]) fn(event);
     },
     cleanup: () => {
       if (previousWindow === undefined) delete globals.window;
@@ -107,6 +136,53 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
 function patchMountContainer(container: Element): Element {
   patchEventTarget(container);
   return container;
+}
+
+function reactProps(el: Element): Record<string, unknown> {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  return key ? (Reflect.get(el, key) as Record<string, unknown>) : {};
+}
+
+function setTextareaValue(el: Element, value: string): void {
+  setRuntimeProp(el, "value", value);
+  setRuntimeProp(el, "selectionStart", value.length);
+  const onChange = reactProps(el).onChange as ((event: object) => void) | undefined;
+  onChange?.({ target: el, currentTarget: el });
+}
+
+function buttonByAria(container: Element, label: string): Element {
+  const button = Array.from(container.getElementsByTagName("button")).find(
+    (el) => el.getAttribute("aria-label") === label,
+  );
+  if (!button) throw new Error(`missing button ${label}`);
+  return button;
+}
+
+function focusElement(el: Element): void {
+  const focus = Reflect.get(el, "focus") as (() => void) | undefined;
+  focus?.();
+}
+
+function clickElement(el: Element): void {
+  const onClick = reactProps(el).onClick as ((event: object) => void) | undefined;
+  onClick?.({});
+}
+
+function keydownElement(el: Element, key: string): void {
+  const onKeyDown = reactProps(el).onKeyDown as ((event: object) => void) | undefined;
+  onKeyDown?.({
+    key,
+    target: el,
+    currentTarget: el,
+    nativeEvent: { isComposing: false },
+    preventDefault: () => {},
+  });
+}
+
+function setInputValue(el: Element, value: string): void {
+  setRuntimeProp(el, "value", value);
+  const onChange = reactProps(el).onChange as ((event: object) => void) | undefined;
+  onChange?.({ target: el, currentTarget: el });
 }
 
 function syntheticInfo(mode: "mock" | "codex", codexState?: "fixture" | "unconfigured" | "unsupported"): AppInfo {
@@ -163,6 +239,346 @@ describe("P2-42 preset picker UI", () => {
       expect(container.toString()).toContain('data-quick-choice-count="2"');
       expect(container.toString()).toContain('data-quick-preset-count="0"');
       expect(container.toString()).not.toContain("Synthetic team");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("P0-21 renders the frozen quick-chat card composition", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const html = container.toString();
+      expect(html).toContain('class="quick-stage"');
+      expect(html).toContain('class="quick-root"');
+      expect(html).toContain('class="quick-input"');
+      expect(html).toContain("Ask anything, or hand the agent a task…");
+      expect(html).toContain('class="quick-actions"');
+      expect(html).toContain('aria-label="Add files, chats, or skills"');
+      expect(html).toContain('aria-label="Open in Tivano"');
+      expect(html).toContain('class="quick-send"');
+      expect(html).toContain('class="quick-file-input"');
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("shows a visible limit notice and keeps an over-limit Quick chat draft", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    let sendCalls = 0;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      if (channel === "quick:send") {
+        sendCalls += 1;
+        return { threadId: "00000000-0000-4000-8000-000000000099" };
+      }
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      const overLimit = "x".repeat(TURN_TEXT_LIMIT + 1);
+      await act(async () => {
+        setTextareaValue(textarea, overLimit);
+      });
+      await act(async () => {
+        const onClick = reactProps(buttonByAria(container, "Send")).onClick as ((event: object) => void) | undefined;
+        onClick?.({});
+        await Promise.resolve();
+      });
+      expect(sendCalls).toBe(0);
+      expect(container.textContent ?? "").toContain(
+        `Messages are limited to ${TURN_TEXT_LIMIT} characters. Shorten the draft and try again.`,
+      );
+      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe(overLimit);
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("shows localized failure notices and keeps Quick chat drafts when send or expand fails", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    let sendCalls = 0;
+    let expandCalls = 0;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      if (channel === "quick:send") {
+        sendCalls += 1;
+        throw new Error("synthetic send failure");
+      }
+      if (channel === "quick:expand") {
+        expandCalls += 1;
+        throw new Error("synthetic expand failure");
+      }
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      await act(async () => {
+        setTextareaValue(textarea, "keep this draft");
+      });
+      await act(async () => {
+        const onClick = reactProps(buttonByAria(container, "Send")).onClick as ((event: object) => void) | undefined;
+        onClick?.({});
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(sendCalls).toBe(1);
+      expect(container.textContent ?? "").toContain("Quick chat could not send. Your draft is still here.");
+      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe("keep this draft");
+
+      await act(async () => {
+        const onClick = reactProps(buttonByAria(container, "Open in Tivano")).onClick as ((event: object) => void) | undefined;
+        onClick?.({ detail: 0 });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(expandCalls).toBe(1);
+      expect(container.textContent ?? "").toContain("Quick chat could not open in Tivano. Your draft is still here.");
+      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe("keep this draft");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("restores Quick chat editor focus after panel actions so Escape and typing still work", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+      info: syntheticInfo("mock"),
+      rev: 0,
+    } as unknown as Snapshot;
+    const globalSlots = globalThis as typeof globalThis & { FileReader?: unknown };
+    const previousFileReader = globalSlots.FileReader;
+    class SyntheticFileReader {
+      result: string | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL(): void {
+        this.result = "data:image/png;base64,AAAA";
+        setTimeout(() => this.onload?.(), 0);
+      }
+    }
+    setRuntimeProp(globalThis, "FileReader", SyntheticFileReader);
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      if (channel === "quick:picker") return undefined;
+      if (channel === "downloads:list") return [];
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      expect(dom.activeElement()).toBe(textarea);
+
+      await act(async () => {
+        setTextareaValue(textarea, "/plan");
+      });
+      await act(async () => {
+        keydownElement(textarea, "Enter");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const planChip = Array.from(container.getElementsByTagName("button")).find(
+        (el) => (el.getAttribute("class") ?? "").includes("quick-chip"),
+      );
+      if (!planChip) throw new Error("missing plan chip");
+      focusElement(planChip);
+      expect(dom.activeElement()).toBe(planChip);
+      await act(async () => {
+        clickElement(planChip);
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        setTextareaValue(textarea, "after plan");
+      });
+      expect(reactProps(textarea).value).toBe("after plan");
+
+      const fileInput = Array.from(container.getElementsByTagName("input")).find(
+        (el) => (el.getAttribute("class") ?? "").includes("quick-file-input"),
+      );
+      if (!fileInput) throw new Error("missing quick file input");
+      const image = new File(["synthetic pixel"], "pixel.png", { type: "image/png" });
+      await act(async () => {
+        const onChange = reactProps(fileInput).onChange as ((event: object) => void) | undefined;
+        onChange?.({ target: { files: [image], value: "" } });
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      const thumbnail = buttonByAria(container, "pixel.png");
+      focusElement(thumbnail);
+      expect(dom.activeElement()).toBe(thumbnail);
+      await act(async () => {
+        clickElement(thumbnail);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        setTextareaValue(textarea, "after thumbnail");
+      });
+      expect(reactProps(textarea).value).toBe("after thumbnail");
+      const closePreview = buttonByAria(container, "Close");
+      focusElement(closePreview);
+      expect(dom.activeElement()).toBe(closePreview);
+      await act(async () => {
+        clickElement(closePreview);
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        setTextareaValue(textarea, "after preview");
+      });
+      expect(reactProps(textarea).value).toBe("after preview");
+
+      const addContext = buttonByAria(container, "Add files, chats, or skills");
+      focusElement(addContext);
+      await act(async () => {
+        clickElement(addContext);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      const search = Array.from(container.getElementsByTagName("input")).find(
+        (el) => el.getAttribute("aria-label") === "Search files, chats, or skills…",
+      );
+      if (!search) throw new Error("missing context search");
+      focusElement(search);
+      expect(dom.activeElement()).toBe(search);
+      await act(async () => {
+        setInputValue(search, "alpha");
+      });
+      await act(async () => {
+        keydownElement(search, "Escape");
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      const stillOpenSearch = Array.from(container.getElementsByTagName("input")).find(
+        (el) => el.getAttribute("aria-label") === "Search files, chats, or skills…",
+      );
+      if (!stillOpenSearch) throw new Error("context search closed before its query was cleared");
+      await act(async () => {
+        keydownElement(textarea, "Escape");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(dom.activeElement()).toBe(textarea);
+      expect(
+        Array.from(container.getElementsByTagName("input")).some(
+          (el) => el.getAttribute("aria-label") === "Search files, chats, or skills…",
+        ),
+      ).toBe(false);
+      await act(async () => {
+        setTextareaValue(textarea, "after context");
+      });
+      expect(reactProps(textarea).value).toBe("after context");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+      if (previousFileReader === undefined) delete globalSlots.FileReader;
+      else globalSlots.FileReader = previousFileReader;
+    }
+  });
+
+  it("P0-21 Quick chat follows a settings-language change", async () => {
+    const settings: Settings = { ...defaultSettings(), language: "zh-Hans" };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+    } as unknown as Snapshot;
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      expect(container.toString()).toContain("问点什么，或交给智能体一项任务…");
+      settings.language = "en";
+      await act(async () => {
+        dom.fireEvent({ type: "settings-changed", settings });
+        await Promise.resolve();
+      });
+      expect(container.toString()).toContain("Ask anything, or hand the agent a task…");
       await act(async () => {
         root.unmount();
       });

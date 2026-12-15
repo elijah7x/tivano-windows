@@ -21,6 +21,8 @@ import { isHttpUrl, isTrustedSender } from "./security";
 import { resolveMarkdownLinkTarget } from "./markdownLinkTarget";
 import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings";
 import { probeMcpServer } from "./mcpService";
+import { serializeOutgoing } from "../shared/replyQuote";
+import type { DraftCommand } from "../shared/slashCommands";
 
 export interface IpcOptions {
   engine: Engine;
@@ -37,8 +39,10 @@ export interface IpcOptions {
    */
   openDirectory?: () => Promise<OpenDirectoryResult>;
   /** F27 "Show Tivano": bring the main window to the front — a window
-   *  management action only, absent only in builds without a window. */
-  focusWindow?: () => void;
+   *  management action only, absent only in builds without a window. A
+   *  failed Quick Chat download handoff asks for the inactive presentation
+   *  so the panel's failure notice is not hidden by its blur handler. */
+  focusWindow?: (opts?: { preserveQuickPanel?: boolean }) => void;
   /** P0-03: match the caption buttons and window background to the
    *  renderer's resolved scheme. Only the main window's contents count. */
   setWindowChrome?: (
@@ -51,8 +55,18 @@ export interface IpcOptions {
   quick?: {
     show: () => void;
     hide: () => void;
-    expand: (text: string) => void;
+    toggle?: () => void;
+    expand: (
+      text: string,
+      attachments?: { id: string; name: string; size: number }[],
+      threadId?: string,
+      command?: DraftCommand,
+      opts?: { keepPanelOpen?: boolean },
+    ) => void;
     isVisible: () => boolean;
+    shortcutFailed?: () => boolean;
+    setFilePickerOpen?: (open: boolean) => void;
+    resize?: (height: number) => void;
   };
   /** Optional hook to kick deferred post-window startup services early if IPC arrives first. */
   ensurePostWindowServices?: () => void;
@@ -115,7 +129,10 @@ export interface IpcOptions {
   /** F05 @-mention index + downloads popover — absent only in builds
    *  without the slices. The renderer never sees a path. */
   files?: {
-    search(threadId: string, query: string): Promise<{ paths: string[] }>;
+    search(threadId: string, query: string, limit?: number): Promise<{ paths: string[] }>;
+    /** Quick chat's not-yet-created thread searches the project its
+     *  preview belongs to; resolution and availability stay main-owned. */
+    searchProject?(projectId: string, query: string, limit?: number): Promise<{ paths: string[] }>;
   };
   downloads?: {
     list(): Promise<import("../shared/types").DownloadItem[]>;
@@ -275,7 +292,10 @@ export function registerIpc(opts: IpcOptions): () => void {
   });
   handle("mention:search", async (p) => {
     if (!opts.files) return { paths: [] };
-    return opts.files.search(p.threadId, p.query);
+    if (p.threadId) return opts.files.search(p.threadId, p.query, p.limit);
+    if (p.projectId && opts.files.searchProject)
+      return opts.files.searchProject(p.projectId, p.query, p.limit);
+    return { paths: [] };
   });
   handle("downloads:list", async () => {
     if (!opts.downloads) return [];
@@ -335,34 +355,285 @@ export function registerIpc(opts: IpcOptions): () => void {
   // openApp additionally raises the main window (frozen ⌘↩).
   handle("quick:show", () => opts.quick?.show());
   handle("quick:hide", () => opts.quick?.hide());
+  handle("quick:toggle", () => opts.quick?.toggle?.());
   handle("quick:state", () => ({
     visible: opts.quick?.isVisible() ?? false,
+    shortcutFailed: opts.quick?.shortcutFailed?.() ?? false,
   }));
-  handle("quick:send", (p) => {
+  handle("quick:resize", (p) => opts.quick?.resize?.(p.height));
+  handle("quick:picker", (p) => opts.quick?.setFilePickerOpen?.(p.open));
+  const quickAffiliationProjectId = (): string | null => {
+    // Frozen newThreadPreview/currentAffiliation: standalone mode always
+    // detaches; otherwise the selected chat wins. Windows has no persisted
+    // lastThreadAffiliation yet, so the newest ordinary unarchived chat is
+    // the next fallback before standalone.
+    const snap = engine.snapshot();
+    if ((snap.settings.newThreadLocation ?? "recent") === "standalone") return null;
+    const selected = snap.threads.find((t) => t.id === snap.selectedThreadId);
+    if (selected) return selected.projectId ?? null;
+    const recent = snap.threads
+      .filter((t) => !t.isArchived && !t.parentThreadId && !t.hydraHead)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    return recent?.projectId ?? null;
+  };
+  const quickWorkspacePending = (threadId: string): boolean => {
+    const snap = engine.snapshot();
+    const thread = snap.threads.find((t) => t.id === threadId);
+    return !!(
+      thread?.projectId &&
+      snap.settings.defaultWorkspaceMode === "worktree" &&
+      !thread.worktreeDir
+    );
+  };
+  /** Frozen QuickChatPanel.send workspace handoff: a project chat made
+   *  under the worktree default must not run in the main checkout while
+   *  its worktree is still being created. The Windows store has no
+   *  controlWorkspace phase object, so main observes the real binding and
+   *  the creation failure event until the same 120-second deadline. */
+  const waitForQuickWorkspace = async (threadId: string): Promise<boolean> => {
+    if (!quickWorkspacePending(threadId)) return true;
+    return new Promise<boolean>((resolve) => {
+      const deadline = Date.now() + 120_000;
+      let settled = false;
+      let off = () => {};
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        off();
+        if (timer) clearInterval(timer);
+        resolve(ok);
+      };
+      const check = () => {
+        const cur = engine.snapshot().threads.find((t) => t.id === threadId);
+        if (!cur) return finish(false);
+        if (cur.worktreeDir) return finish(true);
+        if (Date.now() >= deadline) return finish(false);
+      };
+      off = engine.onEvent((e) => {
+        if (e.type === "worktree-failed" && e.threadId === threadId) finish(false);
+        else if (e.type === "thread-removed" && e.threadId === threadId) finish(false);
+        else if (e.type === "thread-updated" && e.thread.id === threadId) check();
+      });
+      timer = setInterval(check, 100);
+      timer.unref?.();
+      check();
+    });
+  };
+  const stageQuickDownloads = async (
+    threadId: string,
+    ids: string[] | undefined,
+  ): Promise<{ attached: { id: string; name: string; size: number }[]; failedIds: string[] }> => {
+    if (!ids?.length) return { attached: [], failedIds: [] };
+    if (!opts.downloads || !opts.attachments)
+      throw new Error("downloads are not available in this build");
+    const attached: { id: string; name: string; size: number }[] = [];
+    const failedIds: string[] = [];
+    for (const id of ids) {
+      const path = opts.downloads.resolve(id);
+      if (path === null) {
+        failedIds.push(id);
+        continue;
+      }
+      try {
+        const r = await opts.attachments.addPaths(threadId, [path]);
+        if (r.attached.length > 0) attached.push(...r.attached);
+        else failedIds.push(id);
+      } catch {
+        failedIds.push(id);
+      }
+    }
+    return { attached, failedIds };
+  };
+
+  const quickOutgoingLocal = (text: string, command?: DraftCommand): boolean => {
+    const outgoing = serializeOutgoing([], text, command);
+    return (
+      outgoing === "/plan" ||
+      (outgoing === "/compact" && engine.snapshot().info.supportsCompact === true)
+    );
+  };
+
+  const sendQuickOutgoing = (
+    threadId: string,
+    text: string,
+    command?: DraftCommand,
+  ): "local" | "sent" | "unsent" => {
+    const outgoing = serializeOutgoing([], text, command);
+    if (outgoing === "/plan") {
+      engine.recordCommand("plan");
+      const cur = engine.snapshot().threads.find((t) => t.id === threadId)?.interactionMode;
+      engine.setInteractionMode(threadId, cur === "plan" ? "build" : "plan");
+      return "local";
+    }
+    if (outgoing === "/compact" && engine.snapshot().info.supportsCompact === true) {
+      void engine.compactThread(threadId).catch(() => undefined);
+      return "local";
+    }
+    const turn = engine.sendTurn(threadId, outgoing);
+    const current = engine.snapshot().threads.find((t) => t.id === threadId);
+    return current?.messages.some((m) => m.turnId === turn.id && m.role === "user") === true
+      ? "sent"
+      : "unsent";
+  };
+
+  const removeUnstartedQuickThread = (
+    threadId: string,
+    staged: { id: string; name: string; size: number }[],
+    previousThreadId: string | null,
+  ): void => {
+    const current = engine.snapshot().threads.find((t) => t.id === threadId);
+    if (!current || current.turn || current.messages.some((m) => m.role === "user")) return;
+    for (const attachment of staged) {
+      try {
+        opts.attachments?.remove(threadId, attachment.id);
+      } catch {}
+    }
+    try {
+      engine.deleteThread(threadId);
+      if (previousThreadId && engine.snapshot().threads.some((t) => t.id === previousThreadId))
+        engine.selectThread(previousThreadId);
+    } catch {}
+  };
+
+  const focusQuickUnsentRollback = (threadId: string, preserveQuickPanel: boolean): void => {
+    let off: () => void = () => {};
+    const timer = setTimeout(() => off(), 130_000);
+    timer.unref?.();
+    off = engine.onEvent((event) => {
+      if (event.type === "thread-removed" && event.threadId === threadId) {
+        clearTimeout(timer);
+        off();
+        return;
+      }
+      if (event.type !== "turn-unsent" || event.threadId !== threadId) return;
+      clearTimeout(timer);
+      off();
+      if (engine.snapshot().threads.some((t) => t.id === threadId))
+        opts.focusWindow?.({ preserveQuickPanel });
+    });
+  };
+  handle("quick:send", async (p) => {
+    if (!p.text.trim() && !p.command && !p.attachments?.length && !p.downloadIds?.length)
+      throw new EngineError("quick chat is empty");
     // P2-42/P2-43: a preset or plain model picked in Quick chat is part
     // of the new thread's first state, never a later correction racing
     // the automatic default or Last-selection pair.
     const explicitLastSelection = p.model === null && p.pairId === null;
-    const thread = engine.createThread(null, undefined, {
-      newChatDefault: true,
-      ...(p.pairId
-        ? { presetPairId: p.pairId }
-        : p.model || explicitLastSelection
-          ? { presetPairId: null }
-          : {}),
-      ...(p.model ? { quickModelId: p.model } : {}),
+    // Worktree validation can fail synchronously inside createThread before
+    // the renderer has been handed the draft. Watch from before creation so
+    // that failure is not mistaken for a still-pending preparation.
+    let handoffThreadId = "";
+    let workspaceFailedBeforeHandoff = false;
+    const offEarlyWorkspaceFailure = engine.onEvent((e) => {
+      if (
+        e.type === "worktree-failed" &&
+        (!handoffThreadId || e.threadId === handoffThreadId)
+      )
+        workspaceFailedBeforeHandoff = true;
     });
-    engine.sendTurn(thread.id, p.text);
-    opts.quick?.hide();
-    if (p.openApp) opts.focusWindow?.();
-    return { threadId: thread.id };
+    try {
+      const previousSelectedThreadId = engine.snapshot().selectedThreadId;
+      const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
+        workspaceDefault: true,
+        newChatDefault: true,
+        ...(p.pairId
+          ? { presetPairId: p.pairId }
+          : p.model || explicitLastSelection
+            ? { presetPairId: null }
+            : {}),
+        ...(p.model ? { quickModelId: p.model } : {}),
+      });
+      handoffThreadId = thread.id;
+      if (p.plan === true) engine.setInteractionMode(thread.id, "plan");
+      const workspacePending = quickWorkspacePending(thread.id);
+      const workspaceWait = workspacePending
+        ? workspaceFailedBeforeHandoff
+          ? Promise.resolve(false)
+          : waitForQuickWorkspace(thread.id)
+        : Promise.resolve(true);
+      // Quick chat has no thread while the chips are composed, so the
+      // renderer holds only the bytes it picked; once the destination thread
+      // exists they enter the same bounded attachment library as paste/drop.
+      let staged: { id: string; name: string; size: number }[] = [];
+      let downloadStage: Awaited<ReturnType<typeof stageQuickDownloads>>;
+      try {
+        if (p.attachments?.length) {
+          if (!opts.attachments)
+            throw new Error("attachments are not available in this build");
+          staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+        }
+        downloadStage = await stageQuickDownloads(thread.id, p.downloadIds);
+      } catch (err) {
+        removeUnstartedQuickThread(thread.id, staged, previousSelectedThreadId);
+        throw err;
+      }
+      staged = [...staged, ...downloadStage.attached];
+      const downloadOutcome = {
+        failedDownloadIds: downloadStage.failedIds,
+        leftOutDownloads: downloadStage.failedIds.length,
+      };
+      if (
+        (p.downloadIds?.length ?? 0) > 0 &&
+        !p.text.trim() &&
+        !p.command &&
+        staged.length === 0
+      ) {
+        engine.deleteThread(thread.id);
+        if (
+          previousSelectedThreadId &&
+          engine.snapshot().threads.some((t) => t.id === previousSelectedThreadId)
+        )
+          engine.selectThread(previousSelectedThreadId);
+        return { threadId: null, sent: false, ...downloadOutcome };
+      }
+      if (!workspacePending) {
+        let outcome: "local" | "sent" | "unsent";
+        try {
+          outcome = sendQuickOutgoing(thread.id, p.text, p.command);
+        } catch (err) {
+          removeUnstartedQuickThread(thread.id, staged, previousSelectedThreadId);
+          throw err;
+        }
+        if (outcome === "sent")
+          focusQuickUnsentRollback(thread.id, downloadStage.failedIds.length > 0);
+        if (downloadStage.failedIds.length === 0) opts.quick?.hide();
+        if (p.openApp || outcome === "unsent")
+          opts.focusWindow?.({ preserveQuickPanel: downloadStage.failedIds.length > 0 });
+        return { threadId: thread.id, sent: true, ...downloadOutcome };
+      }
+      // Frozen send hands the draft to the new chat and hides the panel at
+      // once. While the worktree is preparing, the full composer owns the
+      // untouched-draft check; main only watches for failure so the user is
+      // taken to the chat where the draft and error remain visible.
+      engine.announceQuickDraft(p.text, staged, {
+        threadId: thread.id,
+        ...(p.command ? { command: p.command } : {}),
+        sendWhenWorktreeReady: !workspaceFailedBeforeHandoff,
+      });
+      if (!quickOutgoingLocal(p.text, p.command))
+        focusQuickUnsentRollback(thread.id, downloadStage.failedIds.length > 0);
+      if (downloadStage.failedIds.length === 0) opts.quick?.hide();
+      if (p.openApp)
+        opts.focusWindow?.({ preserveQuickPanel: downloadStage.failedIds.length > 0 });
+      void workspaceWait.then((ready) => {
+        if (ready) return;
+        if (engine.snapshot().threads.some((t) => t.id === thread.id))
+          opts.focusWindow?.({ preserveQuickPanel: downloadStage.failedIds.length > 0 });
+      });
+      return { threadId: thread.id, sent: true, ...downloadOutcome };
+    } finally {
+      offEarlyWorkspaceFailure();
+    }
   });
-  handle("quick:expand", (p) => {
+  handle("quick:expand", async (p) => {
     // Frozen expand starts the full chat the draft belongs to, with the
     // same one-off Quick-chat model choice as a send; the draft event
     // follows the selection event it creates here.
     const explicitLastSelection = p.model === null && p.pairId === null;
-    const thread = engine.createThread(null, undefined, {
+    const previousSelectedThreadId = engine.snapshot().selectedThreadId;
+    const thread = engine.createThread(quickAffiliationProjectId(), undefined, {
+      workspaceDefault: true,
       newChatDefault: true,
       ...(p.pairId
         ? { presetPairId: p.pairId }
@@ -371,8 +642,55 @@ export function registerIpc(opts: IpcOptions): () => void {
           : {}),
       ...(p.model ? { quickModelId: p.model } : {}),
     });
-    opts.quick?.expand(p.text);
-    return { threadId: thread.id };
+    if (p.plan === true) engine.setInteractionMode(thread.id, "plan");
+    let staged: { id: string; name: string; size: number }[] = [];
+    let downloadStage: Awaited<ReturnType<typeof stageQuickDownloads>>;
+    try {
+      if (p.attachments?.length) {
+        if (!opts.attachments)
+          throw new Error("attachments are not available in this build");
+        staged = (await opts.attachments.addBlobs(thread.id, p.attachments)).attached;
+      }
+      downloadStage = await stageQuickDownloads(thread.id, p.downloadIds);
+    } catch (err) {
+      removeUnstartedQuickThread(thread.id, staged, previousSelectedThreadId);
+      throw err;
+    }
+    staged = [...staged, ...downloadStage.attached];
+    const downloadOutcome = {
+      failedDownloadIds: downloadStage.failedIds,
+      leftOutDownloads: downloadStage.failedIds.length,
+    };
+    if (
+      (p.downloadIds?.length ?? 0) > 0 &&
+      !p.text.trim() &&
+      !p.command &&
+      staged.length === 0
+    ) {
+      engine.deleteThread(thread.id);
+      if (
+        previousSelectedThreadId &&
+        engine.snapshot().threads.some((t) => t.id === previousSelectedThreadId)
+      )
+        engine.selectThread(previousSelectedThreadId);
+      return { threadId: null, sent: false, ...downloadOutcome };
+    }
+    // Frozen expand never waits for the default worktree: the new full
+    // chat comes forward immediately with its draft while preparation
+    // continues in the background.
+    try {
+      opts.quick?.expand(p.text, staged, thread.id, p.command, {
+        keepPanelOpen: downloadStage.failedIds.length > 0,
+      });
+    } catch (err) {
+      removeUnstartedQuickThread(thread.id, staged, previousSelectedThreadId);
+      throw err;
+    }
+    return {
+      threadId: thread.id,
+      sent: true,
+      ...downloadOutcome,
+    };
   });
   handle("projects:set-shelved", (p) => {
     engine.setProjectShelved(p.id, p.shelved);

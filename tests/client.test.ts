@@ -59,6 +59,21 @@ function streamingThread(id: string, turnId: string, msgId: string) {
   };
 }
 
+function idleThread(id: string, worktreeDir?: string): Snapshot["threads"][number] {
+  return {
+    id,
+    projectId: null,
+    title: id,
+    createdAt: 1,
+    updatedAt: 1,
+    sessionGrants: [],
+    messages: [],
+    turn: null,
+    hasStartedTurn: false,
+    ...(worktreeDir ? { worktreeDir } : {}),
+  };
+}
+
 describe("hydration and revision boundaries", () => {
   it("buffers events until the snapshot lands, then applies only newer ones", () => {
     const store = new ClientStore(async () => ({}));
@@ -248,6 +263,89 @@ describe("per-thread drafts", () => {
     store.apply({ type: "turn-unsent", threadId: "t1", text: "back" });
     expect(store.draft("t1")).toBe("back");
     expect(invoke.mock.calls.some(([c]) => c === "followUps:enqueue")).toBe(false);
+  });
+
+  it("sends an untouched quick draft when its worktree binding lands", async () => {
+    const invoke = vi.fn(async (_c: string) => ({}));
+    const store = new ClientStore(invoke);
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.apply({
+      type: "quick-draft",
+      threadId: "t1",
+      text: "quick body",
+      sendWhenWorktreeReady: true,
+    });
+    expect(store.draft("t1")).toBe("quick body");
+    expect(invoke).not.toHaveBeenCalledWith("turns:send", {
+      threadId: "t1",
+      text: "quick body",
+    });
+    store.apply({ type: "thread-updated", thread: idleThread("t1", "/tmp/wt") });
+    expect(invoke).toHaveBeenCalledWith("turns:send", {
+      threadId: "t1",
+      text: "quick body",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.draft("t1")).toBe("");
+  });
+
+  it("keeps a quick command chip in the untouched delayed-send fingerprint", async () => {
+    const invoke = vi.fn(async (_c: string) => ({}));
+    const store = new ClientStore(invoke);
+    const command = {
+      name: "compact",
+      detail: "Summarize the conversation to free up context",
+      isBuiltIn: true,
+    };
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.apply({
+      type: "quick-draft",
+      threadId: "t1",
+      text: "quick body",
+      command,
+      sendWhenWorktreeReady: true,
+    });
+    store.apply({ type: "thread-updated", thread: idleThread("t1", "/tmp/wt") });
+    expect(invoke).toHaveBeenCalledWith("turns:send", {
+      threadId: "t1",
+      text: "/compact quick body",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.draft("t1")).toBe("");
+  });
+
+  it("does not let a delayed quick send take a composer the user edited", () => {
+    const invoke = vi.fn(async (_c: string) => ({}));
+    const store = new ClientStore(invoke);
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.apply({
+      type: "quick-draft",
+      threadId: "t1",
+      text: "quick body",
+      sendWhenWorktreeReady: true,
+    });
+    store.setDraft("t1", "quick body edited");
+    store.apply({ type: "thread-updated", thread: idleThread("t1", "/tmp/wt") });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(store.draft("t1")).toBe("quick body edited");
+  });
+
+  it("leaves a quick draft unsent after worktree creation fails", () => {
+    const invoke = vi.fn(async (_c: string) => ({}));
+    const store = new ClientStore(invoke);
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.apply({
+      type: "quick-draft",
+      threadId: "t1",
+      text: "quick body",
+      sendWhenWorktreeReady: true,
+    });
+    store.apply({ type: "worktree-failed", threadId: "t1", reason: "synthetic" });
+    store.apply({ type: "thread-updated", thread: idleThread("t1", "/tmp/wt") });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(store.draft("t1")).toBe("quick body");
   });
 });
 

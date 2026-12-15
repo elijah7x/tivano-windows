@@ -45,6 +45,7 @@ export function ShortcutsSection(props: {
   const overrides = props.shortcuts ?? {};
   const [recording, setRecording] = useState<ShortcutCommandId | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [quickRegistrationFailed, setQuickRegistrationFailed] = useState(false);
 
   const save = (next: Overrides) => tryCall("settings:set", { shortcuts: next });
 
@@ -99,6 +100,21 @@ export function ShortcutsSection(props: {
     // because a committed recording closes the listener immediately.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recording, isDarwin]);
+
+  useEffect(() => {
+    let live = true;
+    void api()
+      .invoke("quick:state", {})
+      .then((r) => {
+        if (live) setQuickRegistrationFailed((r as { shortcutFailed?: boolean }).shortcutFailed === true);
+      })
+      .catch(() => {
+        if (live) setQuickRegistrationFailed(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [props.quickChatEnabled, props.shortcuts]);
 
   const refusalText = (raw: string): string => {
     // The conflict refusal carries its owner id after the pipe.
@@ -159,7 +175,14 @@ export function ShortcutsSection(props: {
                     <ChromeRow
                       className="shortcut-row"
                       title={<span className="shortcut-title">{t(SHORTCUT_TITLES[id])}</span>}
-                      detail={<span className="shortcut-detail">{t(SHORTCUT_DETAILS[id])}</span>}
+                      detail={
+                        <span className="shortcut-detail">
+                          {t(SHORTCUT_DETAILS[id])}
+                          {id === "quickChat" && props.quickChatEnabled && quickRegistrationFailed
+                            ? ` ${t("Another app or Windows is using this shortcut. Choose another.")}`
+                            : ""}
+                        </span>
+                      }
                       control={isRecording ? (
                         <span className="shortcut-recorder">
                           <span className="shortcut-recording" role="status">
