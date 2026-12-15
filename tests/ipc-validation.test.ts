@@ -336,6 +336,22 @@ describe("IPC request validators", () => {
     ).toThrow(ValidationError);
   });
 
+  it("accepts quick command names through the frozen 128-character catalog bound", () => {
+    const command = { name: "x".repeat(128), detail: "", isBuiltIn: false };
+    expect(
+      requestValidators["quick:send"]({ text: "", openApp: false, command }).command?.name,
+    ).toHaveLength(128);
+    expect(
+      requestValidators["quick:expand"]({ text: "", command }).command?.name,
+    ).toHaveLength(128);
+    for (const channel of ["quick:send", "quick:expand"] as const) {
+      const payload = channel === "quick:send"
+        ? { text: "", openApp: false, command: { ...command, name: "x".repeat(129) } }
+        : { text: "", command: { ...command, name: "x".repeat(129) } };
+      expect(() => requestValidators[channel](payload)).toThrow(ValidationError);
+    }
+  });
+
   it("accepts a links:open-external url with optional UUID threadId only", () => {
     // The schema checks shape only; scheme/path enforcement happens in
     // the handler. P2-31 adds the owning chat id as an optional UUID.

@@ -366,7 +366,9 @@ const vAnswers: Validator<Record<string, string[]>> = (v) => {
 };
 
 const vQuickCommand = vObject({
-  name: vNonEmptyString(64),
+  // Frozen provider/catalog command bound — main re-validates the same
+  // 128-character limit before recency persistence or trusted skill use.
+  name: vNonEmptyString(128),
   detail: vMaxString(500),
   isBuiltIn: vBoolean,
 });
