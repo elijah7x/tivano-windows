@@ -450,6 +450,7 @@ const zhHans: Record<string, string> = {
   "Auto-approved by an earlier grant": "由之前的授权自动批准",
   "Theme": "主题",
   "Language": "语言",
+  "App language": "应用语言",
   "Wallpaper": "壁纸",
   "Wallpaper preview": "壁纸预览",
   "Choose…": "选择…",
@@ -927,6 +928,7 @@ const zhHans: Record<string, string> = {
   "Commit failed": "提交失败",
   "Font sizes": "字号",
   "Reset font sizes": "重置字号",
+  "Restore the stock 14 / 15 / 13 pt sizes.": "恢复默认的 14 / 15 / 13 pt 字号。",
   "Interface font size": "界面字号",
   "Content font size": "内容字号",
   "Code font size": "代码字号",
@@ -944,6 +946,7 @@ const zhHans: Record<string, string> = {
     "本地控制无法启动。解决套接字或权限冲突后重试。",
   // F33 CLI command (frozen CLIInstallationSettings).
   "CLI command": "命令行命令",
+  "Install the command": "安装命令",
   "Install the command in a user-owned bin directory on your request only. Installation never enables local control. Add that directory to PATH yourself if needed; Tivano does not edit shell configuration.":
     "仅在你要求时把命令安装到用户拥有的 bin 目录。安装不会启用本地控制。如需使用请自行把该目录加入 PATH；Tivano 不会修改 shell 配置。",
   "Not installed": "未安装",
@@ -2322,6 +2325,7 @@ const zhHans: Record<string, string> = {
     "远程 MCP 无法启动。请释放端口后重试。",
   "Retry remote MCP": "重试远程 MCP",
   "Revoke access": "撤销授权",
+  "Approved agents": "已批准的智能体",
   "Revoke all": "全部撤销",
   "Full control": "完全控制",
   "Read only": "只读",

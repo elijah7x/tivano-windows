@@ -6,9 +6,16 @@
 // ever run; merge/PR flows that need a real forge CLI or OAuth stay
 // honestly reported as unavailable.
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useT } from "../locale";
 import { api } from "../client";
+import {
+  ChromeButton,
+  ChromeCard,
+  ChromeRow,
+  ChromeRowDivider,
+  ChromeSection,
+} from "./ChromeControls";
 
 interface ForgeCliStatus {
   id: "gh" | "glab" | "origin" | "tea";
@@ -36,66 +43,74 @@ export function ForgeSection(props: {
   useEffect(probe, []);
 
   return (
-    <div className="forge-section" data-testid="forge-section">
-      <div className="forge-head">
-        <h3>{t("Forge CLIs")}</h3>
-        <button
-          type="button"
-          className="choice forge-refresh"
+    <ChromeSection
+      className="forge-section"
+      data-testid="forge-section"
+      title={t("Forge CLIs")}
+      trailing={
+        <ChromeButton
+          size="compact"
+          className="forge-refresh"
           onClick={probe}
           disabled={rows === null && err === null}
         >
           {t("Re-check")}
-        </button>
-      </div>
-      {rows === null && err === null && (
-        <p className="codex-note" role="status">
-          {t("Checking PATH for forge CLIs…")}
-        </p>
-      )}
-      {err !== null && (
-        <p className="codex-note forge-error" role="alert">
-          {t("Probe failed")}: {err}
-        </p>
-      )}
-      {rows?.map((r) => (
-        <div className="forge-row" key={r.id} data-cli={r.id}>
-          <span className="forge-name">{r.label}</span>
-          <span className="forge-state">
-            {r.found
-              ? (r.version ?? t("found"))
-              : t("not found on PATH")}
-          </span>
-        </div>
-      ))}
-      {props.worktreesDir !== "" && (
-        <div className="forge-row forge-wt" data-cli="worktrees">
-          <span className="forge-name">{t("Worktrees")}</span>
-          <span
-            className="forge-state forge-wt-dir"
-            title={props.worktreesDir}
-          >
-            {props.worktreesDir}
-          </span>
-          <button
-            type="button"
-            className="choice forge-wt-reveal"
-            onClick={() => void api().invoke("worktrees:reveal", {})}
-          >
-            {t("Reveal")}
-          </button>
-        </div>
-      )}
-      <p className="codex-note">
-        {t(
-          "Pull requests open with the GitHub CLI (gh), GitLab CLI (glab), Cursor Origin CLI (origin) or Gitea CLI (tea) from your PATH.",
+        </ChromeButton>
+      }
+    >
+      <ChromeCard>
+        {rows === null && err === null && (
+          <p className="codex-note" role="status">
+            {t("Checking PATH for forge CLIs…")}
+          </p>
         )}
-      </p>
-      <p className="codex-note">
-        {t(
-          "Merge/PR handoffs need the matching CLI on PATH. Sign-in is never probed — Tivano does not touch forge credentials, and browser sign-in needs a real authorization server this build does not have.",
+        {err !== null && (
+          <p className="codex-note forge-error" role="alert">
+            {t("Probe failed")}: {err}
+          </p>
         )}
-      </p>
-    </div>
+        {rows?.map((r, index) => (
+          <Fragment key={r.id}>
+            {index > 0 && <ChromeRowDivider />}
+            <ChromeRow
+              className="forge-row"
+              data-cli={r.id}
+              title={r.label}
+              detail={r.found ? (r.version ?? t("found")) : t("not found on PATH")}
+            />
+          </Fragment>
+        ))}
+        {props.worktreesDir !== "" && (
+          <>
+            {(rows?.length ?? 0) > 0 && <ChromeRowDivider />}
+            <ChromeRow
+              className="forge-row forge-wt"
+              data-cli="worktrees"
+              title={t("Worktrees")}
+              detail={<span className="forge-wt-dir" title={props.worktreesDir}>{props.worktreesDir}</span>}
+              control={
+                <ChromeButton
+                  size="compact"
+                  className="forge-wt-reveal"
+                  onClick={() => void api().invoke("worktrees:reveal", {})}
+                >
+                  {t("Reveal")}
+                </ChromeButton>
+              }
+            />
+          </>
+        )}
+        <p className="codex-note">
+          {t(
+            "Pull requests open with the GitHub CLI (gh), GitLab CLI (glab), Cursor Origin CLI (origin) or Gitea CLI (tea) from your PATH.",
+          )}
+        </p>
+        <p className="codex-note">
+          {t(
+            "Merge/PR handoffs need the matching CLI on PATH. Sign-in is never probed — Tivano does not touch forge credentials, and browser sign-in needs a real authorization server this build does not have.",
+          )}
+        </p>
+      </ChromeCard>
+    </ChromeSection>
   );
 }

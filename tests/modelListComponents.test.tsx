@@ -190,7 +190,7 @@ describe("ModelListSettings (P2-56 / P2-20)", () => {
 });
 
 describe("ModelPicker (P2-56 group-aware picker)", () => {
-  it("renders grouped optgroups in select and the group-aware two-column popover", () => {
+  it("renders themed group chrome and the group-aware two-column popover", () => {
     setMockSettings({});
     const closedHtml = renderLang(
       "en",
@@ -199,10 +199,10 @@ describe("ModelPicker (P2-56 group-aware picker)", () => {
         initialCatalog: SAMPLE_CATALOG,
       }),
     );
-    expect(closedHtml).toContain('<optgroup label="Reasoning">');
-    expect(closedHtml).toContain('<optgroup label="Coding">');
-    // Empty group is omitted from native optgroups, while button labels active group.
-    expect(closedHtml).not.toContain('<optgroup label="Empty Lane">');
+    // P0-04: the browser-native select is gone; the closed chrome is the
+    // group-aware themed button, with groups inside the opened popover.
+    expect(closedHtml).not.toContain("<select");
+    expect(closedHtml).not.toContain("<optgroup");
     expect(closedHtml).toContain("model-groups-btn");
     expect(closedHtml).toContain("Reasoning");
 
@@ -547,7 +547,7 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     expect(emptySearchHtml).toContain("没有匹配的模型");
     expect(emptySearchHtml).toContain('aria-label="清除搜索"');
 
-    // Choosing an outdated model keeps it visible in both select and popover when search is cleared.
+    // Choosing an outdated model keeps it visible in the themed popover when search is cleared.
     const chosenHtml = renderLang(
       "en",
       createElement(ModelPicker, {
@@ -557,9 +557,8 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
         initialQuery: "",
       }),
     );
-    const chosenSelect = chosenHtml.split("</select>")[0]!;
     const chosenList = chosenHtml.split('class="model-pop-list"')[1]!;
-    expect(chosenSelect).toContain("Fixture 1.0");
+    expect(chosenHtml).not.toContain("<select");
     expect(chosenList).toContain("Fixture 1.0");
     expect(chosenList).not.toContain("Fixture 2.0");
   });
@@ -594,7 +593,7 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
     );
     expect(groupedSearchZh.split('class="model-pop-list"')[1]!).toContain("其他模型");
 
-    // Unpinned chosen model remains visible in both select and popover All/Ungrouped views.
+    // Unpinned chosen model remains visible in the themed popover All/Ungrouped views.
     const groupedClosedOrAll = renderLang(
       "en",
       createElement(ModelPicker, {
@@ -604,7 +603,7 @@ describe("ModelPicker (P1-24 trimmed-list cache & full-catalog search)", () => {
         initialQuery: "",
       }),
     );
-    expect(groupedClosedOrAll.split("</select>")[0]!).toContain("Fixture 1.0");
+    expect(groupedClosedOrAll).not.toContain("<select");
     expect(groupedClosedOrAll.split('class="model-pop-list"')[1]!).toContain("Fixture 1.0");
   });
 });
@@ -1249,7 +1248,7 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     expect(readyDefaultModelHtml).not.toContain("This model has one reasoning level.");
 
     // Case/underscore effort variants ("extra_high", "HIGH", reverse "xhigh"->"extra-high")
-    // resolve inside .effort-picker-btn, .effort-card, and .effort-select without false-positive
+    // resolve inside .effort-picker-btn and .effort-card without false-positive
     // fallback to defaultEffort or duplicate "(saved)" options.
     const extractSubtree = (html: string, startMarker: string, endMarker: string) => {
       const start = html.indexOf(startMarker);
@@ -1275,12 +1274,7 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     const extraHighCard = extractSubtree(
       extraHighVariantHtml,
       'class="effort-card"',
-      'class="effort-select"',
-    );
-    const extraHighSelect = extractSubtree(
-      extraHighVariantHtml,
-      'class="effort-select"',
-      "</select>",
+      'class="chrome-select"',
     );
     expect(extraHighTrigger).toContain(">Extra High<");
     expect(extraHighCard).toContain('data-effort-level="xhigh"');
@@ -1289,8 +1283,6 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     expect(extraHighCard).toContain('value="3"');
     expect(extraHighCard).toContain('aria-valuetext="Extra High"');
     expect(extraHighCard).not.toContain(">Medium<");
-    expect(extraHighSelect).toContain('value="xhigh" selected=""');
-    expect(extraHighSelect).not.toContain("(saved)");
 
     const upperHighVariantHtml = renderLang(
       "en",
@@ -1309,19 +1301,12 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     const upperHighCard = extractSubtree(
       upperHighVariantHtml,
       'class="effort-card"',
-      'class="effort-select"',
-    );
-    const upperHighSelect = extractSubtree(
-      upperHighVariantHtml,
-      'class="effort-select"',
-      "</select>",
+      'class="chrome-select"',
     );
     expect(upperHighTrigger).toContain(">High<");
     expect(upperHighCard).toContain('data-effort-level="high"');
     expect(upperHighCard).toContain(">High<");
     expect(upperHighCard).toContain('value="2"');
-    expect(upperHighSelect).toContain('value="high" selected=""');
-    expect(upperHighSelect).not.toContain("(saved)");
 
     const reverseAliasHtml = renderLang(
       "en",
@@ -1346,21 +1331,14 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     const reverseCard = extractSubtree(
       reverseAliasHtml,
       'class="effort-card"',
-      'class="effort-select"',
-    );
-    const reverseSelect = extractSubtree(
-      reverseAliasHtml,
-      'class="effort-select"',
-      "</select>",
+      'class="chrome-select"',
     );
     expect(reverseCard).toContain('data-effort-level="extra-high"');
     expect(reverseCard).toContain('data-max="true"');
     expect(reverseCard).toContain(">Extra High<");
     expect(reverseCard).toContain('value="2"');
-    expect(reverseSelect).toContain('value="extra-high" selected=""');
-    expect(reverseSelect).not.toContain("(saved)");
 
-    // Genuinely unsupported saved effort falls back to defaultEffort in the slider card while preserving "(saved)" in .effort-select.
+    // Genuinely unsupported saved effort falls back to defaultEffort in the slider card while preserving "(saved)" in the themed effort chrome.
     const unsupportedSavedHtml = renderLang(
       "en",
       createElement(ModelPicker, {
@@ -1373,16 +1351,11 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     const unsupportedCard = extractSubtree(
       unsupportedSavedHtml,
       'class="effort-card"',
-      'class="effort-select"',
-    );
-    const unsupportedSelect = extractSubtree(
-      unsupportedSavedHtml,
-      'class="effort-select"',
-      "</select>",
+      'class="chrome-select"',
     );
     expect(unsupportedCard).toContain('data-effort-level="medium"');
     expect(unsupportedCard).toContain('value="1"');
-    expect(unsupportedSelect).toContain("Minimal (saved)");
+    expect(unsupportedCard).toContain("Minimal (saved)");
 
     // Prototype keys ("constructor") are ignored by effortRank, and pairDetail deduplicates equivalent effort aliases.
     setMockSettings({
@@ -1429,7 +1402,7 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     const protoCard = extractSubtree(
       aliasPairHtml,
       'class="effort-card"',
-      'class="effort-select"',
+      'class="chrome-select"',
     );
     expect(protoCard).toContain('data-effort-level="constructor"');
     // Unranked "constructor" preserves its relative order instead of sorting as an Object.prototype function.

@@ -9,6 +9,7 @@ import { useState } from "react";
 import type { ChatThread, WorktreeResult } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
+import { ChromeButton, ChromeTextInput } from "./ChromeControls";
 
 export function WorktreeDialog(props: {
   thread: ChatThread;
@@ -69,7 +70,7 @@ export function WorktreeDialog(props: {
             </p>
             <label className="wt-field">
               <span>{t("New branch name")}</span>
-              <input
+              <ChromeTextInput
                 className="wt-input"
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
@@ -87,16 +88,16 @@ export function WorktreeDialog(props: {
         )}
         <div className="modal-actions">
           {bound ? (
-            <button
-              className="danger"
+            <ChromeButton
+              destructive
               disabled={busy}
               onClick={() => run("threads:remove-worktree", { threadId: thread.id })}
             >
               {busy ? t("Removing worktree…") : t("Remove worktree")}
-            </button>
+            </ChromeButton>
           ) : (
-            <button
-              className="primary"
+            <ChromeButton
+              prominent
               disabled={busy}
               onClick={() =>
                 run("threads:create-worktree", {
@@ -106,9 +107,9 @@ export function WorktreeDialog(props: {
               }
             >
               {busy ? t("Creating worktree…") : t("Create worktree")}
-            </button>
+            </ChromeButton>
           )}
-          <button onClick={props.onClose}>{t("Close")}</button>
+          <ChromeButton onClick={props.onClose}>{t("Close")}</ChromeButton>
         </div>
       </div>
     </div>

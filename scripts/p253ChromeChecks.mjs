@@ -456,7 +456,7 @@ export async function runP253ChromeChecks({
     };
     return {
       modelsBtnHeight:
-        heightOf(".settings-modal .ml-newgroup") ?? heightOf(".settings-modal .choice"),
+        heightOf(".settings-modal .ml-newgroup") ?? heightOf(".settings-modal .chrome-btn"),
       tune: boxOf(".settings-modal .ml-pin:not(.static) .ml-tune"),
       remove: boxOf(".settings-modal .ml-pin:not(.static) .ml-remove"),
       add: boxOf(".settings-modal .ml-pin.static .ml-add"),
@@ -475,7 +475,7 @@ export async function runP253ChromeChecks({
   await page.waitForSelector('.settings-pane[data-page="appearance"]', { timeout: 5000 });
   const regularHeights = await page.evaluate(() => {
     const closeBtn = document.querySelector(".settings-modal .modal-actions button");
-    const choiceBtn = document.querySelector(".settings-modal .choice:not(.fs-step):not(.hydra-remove):not(.settings-btn-compact)");
+    const choiceBtn = document.querySelector('.settings-pane[data-page="appearance"] .chrome-btn:not(.chrome-btn-compact):not(.hydra-remove):not(.settings-btn-compact)');
     return {
       close: closeBtn ? getComputedStyle(closeBtn).height : null,
       choice: choiceBtn ? getComputedStyle(choiceBtn).height : null,
@@ -484,7 +484,7 @@ export async function runP253ChromeChecks({
   await page.locator('[data-settings-page="hydra"]').click();
   await page.waitForSelector('.settings-pane[data-page="hydra"]', { timeout: 5000 });
   const hydraRemoveBox = await page.evaluate(() => {
-    const btn = document.querySelector(".settings-modal .choice.hydra-remove");
+    const btn = document.querySelector(".settings-modal .chrome-btn.hydra-remove");
     if (!btn) return null;
     const cs = getComputedStyle(btn);
     return { width: cs.width, height: cs.height, paddingLeft: cs.paddingLeft };
@@ -492,7 +492,7 @@ export async function runP253ChromeChecks({
   await page.locator('[data-settings-page="connections"]').click();
   await page.waitForSelector('.settings-pane[data-page="connections"]', { timeout: 5000 });
   const compactHeight = await page.evaluate(() => {
-    const btn = document.querySelector(".settings-modal .settings-btn-compact");
+    const btn = document.querySelector(".settings-modal .chrome-btn-compact");
     return btn ? getComputedStyle(btn).height : null;
   });
   verify(

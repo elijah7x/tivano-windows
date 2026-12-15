@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AttachmentRef } from "../../shared/types";
 import { useT } from "../locale";
 import { api, callApi, clientStore, tryCall } from "../client";
+import { PopoverItem, PopoverMenu } from "./ChromeControls";
 
 /** Port of v3.0.0 `MessageText.markdown`: returns the markdown source
  *  without Hydra delegation fences (which render as cards), trimmed. */
@@ -116,11 +117,13 @@ export function MessagePopover(props: {
     document.addEventListener("mousedown", onDown, true);
     document.addEventListener("wheel", onScroll, true);
     document.addEventListener("touchmove", onScroll, true);
+    window.addEventListener("blur", onClose);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown, true);
       document.removeEventListener("wheel", onScroll, true);
       document.removeEventListener("touchmove", onScroll, true);
+      window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
 
@@ -142,26 +145,24 @@ export function MessagePopover(props: {
     startsGroup: boolean,
     run: () => void,
   ) => (
-    <button
+    <PopoverItem
       key={key}
       role="menuitem"
       className={`suggest-row msg-row${startsGroup ? " group-start" : ""}`}
+      leading={<span className="dl-icon" aria-hidden="true">{icon}</span>}
+      title={<span className="suggest-name">{confirmed === key ? confirmLabel : t(label)}</span>}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => act(key, done, run)}
       disabled={confirmed !== null}
-    >
-      <span className="dl-icon" aria-hidden="true">{icon}</span>
-      <span className="suggest-name">
-        {confirmed === key ? confirmLabel : t(label)}
-      </span>
-    </button>
+    />
   );
 
   // Keep the menu inside the window (same honest clamp as LinkPopover).
   const x = Math.min(state.x, Math.max(8, window.innerWidth - 240));
   const y = Math.min(state.y, Math.max(8, window.innerHeight - 160));
   return (
-    <div
+    <PopoverMenu
+      scrolls={false}
       className="link-pop msg-menu"
       role="menu"
       aria-label={t("Message")}
@@ -184,9 +185,11 @@ export function MessagePopover(props: {
           clientStore.beginEdit(state.threadId, state.turnId!, state.messageId, state.text);
         })}
       {state.role === "user" && state.turnId !== undefined && (
-        <button
+        <PopoverItem
           role="menuitem"
           className="suggest-row msg-row"
+          leading={<span className="dl-icon" aria-hidden="true">⤺</span>}
+          title={<span className="suggest-name">{confirmed === "rewind" ? confirmLabel : t("Rewind to this turn")}</span>}
           onMouseDown={(e) => e.preventDefault()}
           disabled={confirmed !== null && confirmed !== "rewind"}
           onClick={() => {
@@ -210,17 +213,14 @@ export function MessagePopover(props: {
             setConfirmLabel(t("Rewound"));
             window.setTimeout(onClose, 650);
           }}
-        >
-          <span className="dl-icon" aria-hidden="true">⤺</span>
-          <span className="suggest-name">
-            {confirmed === "rewind" ? confirmLabel : t("Rewind to this turn")}
-          </span>
-        </button>
+        />
       )}
       {state.turnId !== undefined && state.canBranch !== false && (
-        <button
+        <PopoverItem
           role="menuitem"
           className="suggest-row msg-row"
+          leading={<span className="dl-icon" aria-hidden="true">⑂</span>}
+          title={<span className="suggest-name">{t("Branch from here")}</span>}
           onMouseDown={(e) => e.preventDefault()}
           disabled={confirmed !== null}
           onClick={() => {
@@ -252,11 +252,8 @@ export function MessagePopover(props: {
               })
               .catch(() => {});
           }}
-        >
-          <span className="dl-icon" aria-hidden="true">⑂</span>
-          <span className="suggest-name">{t("Branch from here")}</span>
-        </button>
+        />
       )}
-    </div>
+    </PopoverMenu>
   );
 }

@@ -376,7 +376,7 @@ describe("injected failures", () => {
     const stored = JSON.parse(readFileSync(join(root, "store.json"), "utf8")) as {
       settings: { theme: string };
     };
-    expect(stored.settings.theme).toBe("breeze");
+    expect(stored.settings.theme).toBe("system");
 
     // Once the fault clears the pending state flushes cleanly.
     s.flushNow();
