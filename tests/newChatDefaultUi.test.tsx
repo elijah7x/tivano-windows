@@ -802,9 +802,10 @@ describe("P2-42 preset picker UI", () => {
       });
       expect(dom.activeElement()).toBe(textarea);
       await act(async () => {
+        setTextareaValue(textarea, "");
         typeIntoFocusedElement(dom, "after plan");
       });
-      expect(reactProps(textarea).value).toContain("after plan");
+      expect(reactProps(textarea).value).toBe("after plan");
 
       const fileInput = Array.from(container.getElementsByTagName("input")).find(
         (el) => (el.getAttribute("class") ?? "").includes("quick-file-input"),
@@ -827,9 +828,10 @@ describe("P2-42 preset picker UI", () => {
       });
       expect(dom.activeElement()).toBe(textarea);
       await act(async () => {
+        setTextareaValue(textarea, "");
         typeIntoFocusedElement(dom, "after thumbnail");
       });
-      expect(reactProps(textarea).value).toContain("after thumbnail");
+      expect(reactProps(textarea).value).toBe("after thumbnail");
       const closePreview = buttonByAria(container, "Close");
       focusElement(closePreview);
       expect(dom.activeElement()).toBe(closePreview);
@@ -838,9 +840,10 @@ describe("P2-42 preset picker UI", () => {
       });
       expect(dom.activeElement()).toBe(textarea);
       await act(async () => {
+        setTextareaValue(textarea, "");
         typeIntoFocusedElement(dom, "after preview");
       });
-      expect(reactProps(textarea).value).toContain("after preview");
+      expect(reactProps(textarea).value).toBe("after preview");
 
       const addContext = buttonByAria(container, "Add files, chats, or skills");
       focusElement(addContext);
@@ -877,9 +880,10 @@ describe("P2-42 preset picker UI", () => {
         ),
       ).toBe(false);
       await act(async () => {
+        setTextareaValue(textarea, "");
         typeIntoFocusedElement(dom, "after context");
       });
-      expect(reactProps(textarea).value).toContain("after context");
+      expect(reactProps(textarea).value).toBe("after context");
       await act(async () => {
         root.unmount();
       });
