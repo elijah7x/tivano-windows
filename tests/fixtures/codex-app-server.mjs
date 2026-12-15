@@ -41,7 +41,7 @@
 //   "stringid"       → server uses STRING request ids for its approvals
 
 import { createInterface } from "node:readline";
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const PLATFORM_FAMILY = process.platform === "win32" ? "windows" : "unix";
@@ -955,6 +955,66 @@ rl.on("line", (line) => {
       }
       respond(id, {});
       setTimeout(() => notify("thread/compacted", { threadId: tid }), 15);
+      break;
+    }
+    case "skills/list": {
+      // P0-21 provider-command fixture: ordinary file-backed skills are
+      // always present. Plugin skills follow the real CLI shape: a launch
+      // with `features.plugins=false` (the lightweight one-shot override)
+      // cannot enumerate them, while the regular full configuration used
+      // by frozen listCommands can. The visual tour can request isolated
+      // CODEX_HOME-scoped failures so the frozen error/retry row
+      // stays visible through the menu's automatic refresh, then the explicit
+      // retry succeeds.
+      const cwds = Array.isArray(params?.cwds)
+        ? params.cwds.filter((cwd) => typeof cwd === "string" && cwd.length > 0).slice(0, 4)
+        : [];
+      const failFirst = !!process.env.CODEX_HOME
+        && existsSync(join(process.env.CODEX_HOME, ".tivano-fixture-skills-fail-first"));
+      if (failFirst) {
+        mkdirSync(STATE_DIR, { recursive: true });
+        const marker = join(STATE_DIR, "skills-list-failure-count");
+        let failures = 0;
+        try {
+          failures = Number(readFileSync(marker, "utf8").trim()) || 0;
+        } catch {
+          failures = 0;
+        }
+        if (failures < 2) {
+          writeFileSync(marker, `${failures + 1}\n`);
+          respondError(id, -32000, "synthetic skills/list failure");
+          break;
+        }
+      }
+      const pluginsEnabled = !process.argv.slice(2).includes("features.plugins=false");
+      const skillRows = (cwd) => [
+        {
+          name: "review-pr",
+          path: `${cwd}\\skills\\review-pr\\SKILL.md`,
+          enabled: true,
+          description: "Review a pull request",
+          interface: { shortDescription: "Review a pull request" },
+        },
+        ...(pluginsEnabled
+          ? [
+              {
+                name: "release-checks",
+                path: `${cwd}\\plugins\\release-checks\\SKILL.md`,
+                enabled: true,
+                description: "Run the release checklist",
+                interface: { shortDescription: "Run the release checklist" },
+              },
+              {
+                name: "pr-verify",
+                path: `${cwd}\\plugins\\pr-verify\\SKILL.md`,
+                enabled: true,
+                description: "Verify this pull request",
+                interface: { shortDescription: "Verify this pull request" },
+              },
+            ]
+          : []),
+      ];
+      respond(id, { data: cwds.map((cwd) => ({ cwd, skills: skillRows(cwd) })) });
       break;
     }
     case "model/list": {

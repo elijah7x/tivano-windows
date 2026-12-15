@@ -287,6 +287,7 @@ export const ko: Record<string, string> = {
   "Plan": "계획",
   "Describe what you want to plan": "계획하려는 내용을 설명하세요",
   "Commands · Recently used first": "명령 · 최근 사용 순",
+  "Retry loading commands": "명령어 불러오기 다시 시도",
   "Remove command": "명령어 제거",
   "Add to reply": "답변에 추가",
   "Added": "추가됨",

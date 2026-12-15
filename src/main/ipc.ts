@@ -297,6 +297,9 @@ export function registerIpc(opts: IpcOptions): () => void {
       return opts.files.searchProject(p.projectId, p.query, p.limit);
     return { paths: [] };
   });
+  handle("slash:list", async (p) =>
+    engine.loadProviderCommands(p.projectId, p.force === true),
+  );
   handle("downloads:list", async () => {
     if (!opts.downloads) return [];
     return opts.downloads.list();

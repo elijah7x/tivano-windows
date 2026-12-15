@@ -224,6 +224,13 @@ export interface WorkspaceGrant {
   readonly directory: string;
 }
 
+export interface ProviderSlashCommand {
+  name: string;
+  detail: string;
+  isBuiltIn: boolean;
+  skillPath?: string;
+}
+
 export interface TurnContext {
   prompt: string;
   threadId: string;
@@ -264,6 +271,16 @@ export interface TurnContext {
    * ephemeral provider thread and skips ChatThread store binding.
    */
   ephemeral?: boolean;
+  /** Codex skill selected for this turn, resolved main-side from the
+   *  provider catalog cache (frozen SlashCommand.codexInput). */
+  skill?: { name: string; path: string };
+  /** Frozen ThreadRuntime.startTurn ordering: a leading slash token asks
+   *  the shared command catalog to load after session preparation and
+   *  before turn/start. Only the engine may resolve the trusted path. */
+  resolveSkill?: (prompt: string) => Promise<{ name: string; path: string } | undefined>;
+  /** Frozen recordCommand ordering: the adapter reports the structured
+   *  skill only after turn/start has been accepted by the provider. */
+  skillAccepted?: (skill: { name: string; path: string }) => void;
 }
 
 /** Outcome of one child teardown, for evidence and the close gate. */
@@ -340,6 +357,12 @@ export interface ProviderAdapter {
    * Optional — adapters without catalogs omit it.
    */
   modelCatalog?(force?: boolean): Promise<CodexModelOption[] | null>;
+  /**
+   * Provider-owned slash-command catalog for one authorized working
+   * directory (frozen ProviderRegistry.loadCommands / Codex skills/list).
+   * Optional — adapters without command catalogs omit it.
+   */
+  commandCatalog?(workspaceDir: string, force?: boolean): Promise<ProviderSlashCommand[]>;
   /**
    * F31: one-shot title generation for a thread's first message, run with
    * no tools (frozen TextGeneration.threadTitle). Optional — adapters
