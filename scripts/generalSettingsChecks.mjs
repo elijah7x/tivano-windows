@@ -91,7 +91,7 @@ export async function runGeneralSettingsChecks({
 
   const openSettings = async () => {
     if ((await page.locator(".modal").count()) === 0) {
-      await page.locator(".sidebar-foot button.row").click();
+      await page.locator(".settings-corner-btn, .chat-settings-btn").click();
       await page.waitForSelector(".modal", { timeout: 8000 });
     }
     await page.locator('[data-settings-page="conversation"]').click();

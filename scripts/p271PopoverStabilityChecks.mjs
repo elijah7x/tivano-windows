@@ -897,7 +897,7 @@ export async function runP271PopoverStabilityChecks({
       await new Promise((r) => setTimeout(r, 60));
     }
 
-    await page.locator(".sidebar-foot button.row").click();
+    await page.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page.waitForSelector(".modal", { timeout: 10000 });
     await page.locator('[data-settings-page="hydra"]').click();
     await page.waitForSelector(".hydra-section", { timeout: 10000 });

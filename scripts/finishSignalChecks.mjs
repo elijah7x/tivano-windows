@@ -232,7 +232,7 @@ export async function runFinishSignalChecks({
   );
 
   // CH-08: the settings switch renders ON by default, preview plays on ON.
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 10000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const sw = page.getByRole("switch", { name: "Chime when a turn finishes" });
@@ -271,7 +271,7 @@ export async function runFinishSignalChecks({
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 10000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const zhSw = page.getByRole("switch", { name: "本轮完成时播放提示音" });

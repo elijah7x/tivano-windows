@@ -363,7 +363,7 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { externalControlEnabled: true }));
   await wait(200);
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 10000 });
   await page.locator('[data-settings-page="connections"]').click();
   await page.waitForSelector(".control-status", { timeout: 10000 });
@@ -445,7 +445,7 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
     `#!/bin/sh\n# tivano-cli-shim: ${staleClient}\nexec node "${staleClient}" "$@"\n`);
   await page.locator(".modal-actions .primary").click();
   await page.waitForSelector(".modal", { state: "detached", timeout: 10000 });
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 10000 });
   await page.locator('[data-settings-page="connections"]').click();
   await page.waitForSelector('[data-testid="cli-status"]', { timeout: 10000 });

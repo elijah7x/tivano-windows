@@ -105,7 +105,7 @@ export async function runNotifyChecks({
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "en" }),
   );
-  await page.locator(".sidebar-foot button.row").click();
+  await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector(".modal", { timeout: 10000 });
   await page.locator('[data-settings-page="conversation"]').click();
   verify(

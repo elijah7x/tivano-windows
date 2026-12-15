@@ -42,9 +42,7 @@ export async function runInteractionModeChecks({
     throw new Error("Timed out waiting for the expected application state");
   };
   const newCodexThread = async (page, name) => {
-    await page.locator('button[title="New project"]').click();
-    await page.getByLabel("Project name").fill(name);
-    await page.keyboard.press("Enter");
+    await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(`button[title="New thread in ${name}"]`);
     await page.locator(`button[title="New thread in ${name}"]`).click();
     await page.waitForSelector(".chat-head h1");

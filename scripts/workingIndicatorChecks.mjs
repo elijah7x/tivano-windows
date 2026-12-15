@@ -53,9 +53,7 @@ export async function runWorkingIndicatorChecks({
     throw new Error("Timed out waiting for the expected element");
   };
   const newThread = async (page, name) => {
-    await page.locator('button[title="New project"]').click();
-    await page.getByLabel("Project name").fill(name);
-    await page.keyboard.press("Enter");
+    await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(`button[title="New thread in ${name}"]`);
     await page.locator(`button[title="New thread in ${name}"]`).click();
     await page.waitForSelector(".chat-head h1");
@@ -261,7 +259,7 @@ export async function runWorkingIndicatorChecks({
   const p3 = await s3.app.firstWindow();
   await p3.waitForSelector(".sidebar-head", { timeout: 15000 });
   await p3.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await p3.locator(".sidebar-foot button.row").click();
+  await p3.locator(".settings-corner-btn, .chat-settings-btn").click();
   await p3.waitForSelector(".modal", { timeout: 8000 });
   await p3.locator('[data-settings-page="connections"]').click();
   await p3.locator(".mcp-section").scrollIntoViewIfNeeded();
