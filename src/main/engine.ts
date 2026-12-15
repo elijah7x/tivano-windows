@@ -4394,13 +4394,11 @@ export class Engine {
   }
 
   private providerCommandKey(directory: string): string {
-    let canonical = directory;
-    try {
-      canonical = realpathSync(directory);
-    } catch {
-      /* the probe itself reports an unresolvable directory honestly */
-    }
-    return this.provider.descriptor.mode + "\n" + canonical;
+    // Frozen ProviderRegistry.commandKey: provider mode plus the execution
+    // directory string. Authorized grants/worktrees are already canonicalized
+    // by the workspace service; do not touch UNC-or-user paths synchronously
+    // here merely to deduplicate cache keys.
+    return this.provider.descriptor.mode + "\n" + directory;
   }
 
   private commandDirectoryFromKey(key: string): string {

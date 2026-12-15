@@ -287,7 +287,7 @@ export const ja: Record<string, string> = {
   "Plan": "計画",
   "Describe what you want to plan": "計画したい内容を入力",
   "Commands · Recently used first": "コマンド · 最近使った順",
-  "Retry loading commands": "コマンドを再読み込み",
+  "Retry loading commands": "コマンドの読み込みを再試行",
   "Remove command": "コマンドを削除",
   "Add to reply": "返信に追加",
   "Added": "追加済み",

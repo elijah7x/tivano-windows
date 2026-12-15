@@ -3628,13 +3628,15 @@ export class CodexAppServerProvider implements ProviderAdapter {
   /** Provider-owned command catalog (frozen CodexSession.listCommands):
    *  one lightweight app-server probe scoped to this working directory. */
   async commandCatalog(workspaceDir: string, force = false): Promise<ProviderSlashCommand[]> {
-    const cwd = realpathSync(workspaceDir);
-    return this.runOneShot(cwd, async (rpc) => {
+    return this.runOneShot(workspaceDir, async (rpc) => {
       const result = await rpc.request(
         "skills/list",
         // Frozen CodexSession.listCommands: the registry cache decides
-        // freshness; every probe asks the CLI itself to reload skills.
-        { cwds: [cwd], forceReload: true },
+        // freshness; every probe asks the CLI itself to reload skills. The
+        // one-shot launcher rejects remote/UNC workspaces and canonicalizes
+        // the process cwd; the payload names the authorized directory it was
+        // given, as the frozen directoryURL does.
+        { cwds: [workspaceDir], forceReload: true },
         { timeoutMs: 20_000 },
       );
       return parseCodexSkillList(result);

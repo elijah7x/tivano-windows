@@ -217,6 +217,17 @@ describe("frozen provider command loading before a Codex turn", () => {
       expect(r.catalogCalls).toHaveLength(1);
       expect(r.engine.snapshot().recentCommands?.codex).toEqual(["review-pr"]);
 
+      await waitFor(() => r.engine.snapshot().threads.find((t) => t.id === th.id)?.turn?.status === "done");
+      r.engine.sendTurn(th.id, "/review-pr");
+      await waitFor(() => r.resolved.length === 4);
+      const bareWire = r.contexts[3]?.prompt ?? "";
+      // Frozen assembleTurnPrompt trims the assembled body: even though the
+      // provider-policy prefix ends in its own separator, a bare command
+      // never gains trailing whitespace on the wire.
+      expect(bareWire.startsWith("/review-pr\n\n[Hydra setting:")).toBe(true);
+      expect(/\s$/.test(bareWire)).toBe(false);
+      await waitFor(() => r.engine.snapshot().threads.find((t) => t.id === th.id)?.turn?.status === "done");
+
       const direct = await r.engine.loadProviderCommands(r.project.id, true);
       expect(r.catalogCalls).toHaveLength(2);
       // Renderer-visible rows are deliberately pathless; trusted paths stay

@@ -72,6 +72,15 @@ describe("frozen SlashCommand.codexInput(for:)", () => {
       { type: "text", text: "$review-pr please look at this", text_elements: [] },
       { type: "skill", name: "review-pr", path: "C:\\skills\\review-pr\\SKILL.md" },
     ]);
+    expect(codexTurnInput("$review-pr already dollar-prefixed", skill)).toEqual([
+      { type: "text", text: "$review-pr already dollar-prefixed", text_elements: [] },
+      { type: "skill", name: "review-pr", path: "C:\\skills\\review-pr\\SKILL.md" },
+    ]);
+    expect(codexTurnInput("/review-pr", skill)[0]).toEqual({
+      type: "text",
+      text: "$review-pr",
+      text_elements: [],
+    });
   });
 
   it("leaves ordinary text and non-leading command mentions untouched", () => {
