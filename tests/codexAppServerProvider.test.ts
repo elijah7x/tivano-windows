@@ -1041,6 +1041,47 @@ describe("scripted wire — protocol precision", () => {
     await p.dispose();
   });
 
+  it("cancellation during asynchronous skill lookup never sends turn/start", async () => {
+    const child = new ScriptedChild();
+    const { p } = provider({ spawnImpl: scripted([child]).spawnImpl, limits: { disposeInterruptMs: 80 } });
+    const { cb, c } = cbCollect();
+    let releaseSkill!: (skill: { name: string; path: string } | undefined) => void;
+    const skillGate = new Promise<{ name: string; path: string } | undefined>((resolve) => {
+      releaseSkill = resolve;
+    });
+    const accepted: string[] = [];
+    const handle = p.start(ctx("/review-pr", {
+      resolveSkill: () => skillGate,
+      skillAccepted: (skill) => accepted.push(skill.name),
+    }), cb);
+
+    const init = await child.next();
+    expect(init.method).toBe("initialize");
+    child.write({
+      id: init.id as number,
+      result: {
+        userAgent: "fixture",
+        codexHome: "/test-codex-home",
+        platformFamily: "unix",
+        platformOs: "macos",
+      },
+    });
+    expect((await child.next()).method).toBe("initialized");
+    const threadStart = await child.next();
+    expect(threadStart.method).toBe("thread/start");
+    child.write({ id: threadStart.id as number, result: { thread: { id: BIND_ID } } });
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(child.queuedCount()).toBe(0);
+    handle.cancel();
+    releaseSkill({ name: "review-pr", path: "C:\\skills\\review-pr\\SKILL.md" });
+    await waitFor(() => c.interrupted);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(child.queuedCount()).toBe(0);
+    expect(accepted).toEqual([]);
+    await p.dispose();
+  });
+
   it("dead session + binding → next turn respawns and resumes", async () => {
     const c1 = new ScriptedChild();
     const c2 = new ScriptedChild();

@@ -911,6 +911,12 @@ class CodexSession {
       // Skill discovery is asynchronous: revalidate both the session
       // generation/rpc identity and this turn before admitting turn/start.
       if (gen !== this.gen || this.rpc !== rpc || this.turn !== turn || turn.terminal) return;
+      if (turn.cancelIntent) {
+        // Cancellation can arrive while the catalog lookup is in flight —
+        // never admit provider work after it.
+        this.terminate("interrupted");
+        return;
+      }
       const result = await rpc!.request(
         "turn/start",
         {
