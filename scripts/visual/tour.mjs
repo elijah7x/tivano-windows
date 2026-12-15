@@ -499,8 +499,9 @@ const SCENES = [
       await t.settle(1000);
       await t.shot("mention", "@ picker", quick);
       await quick.locator(".quick-input").fill("x".repeat(16001));
-      await quick.locator(".quick-input").press("Enter");
+      await quick.locator(".quick-send").click();
       await quick.waitForSelector(".quick-attachment-notice", { timeout: 5000 });
+      await quick.waitForFunction(() => document.activeElement?.classList.contains("quick-input"), undefined, { timeout: 5000 });
       await t.settle(700);
       await t.shot("over-limit", "over-limit draft notice", quick);
     },

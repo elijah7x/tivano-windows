@@ -1,4 +1,4 @@
-// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-01.
+// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-16.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-42 UI coverage: Quick chat's automatic chip honestly previews the
 // usable saved preset, refreshes when the persistent window is refocused,
@@ -148,6 +148,27 @@ function setTextareaValue(el: Element, value: string): void {
   setRuntimeProp(el, "selectionStart", value.length);
   const onChange = reactProps(el).onChange as ((event: object) => void) | undefined;
   onChange?.({ target: el, currentTarget: el });
+}
+
+function typeIntoFocusedElement(dom: { activeElement: () => Element | null }, text: string): void {
+  const el = dom.activeElement();
+  if (!el) throw new Error("no focused element for typing");
+  for (const key of text) {
+    keydownElement(el, key);
+    const currentValue = Reflect.get(el, "value");
+    const current = typeof currentValue === "string" ? currentValue : "";
+    const rawStart = Reflect.get(el, "selectionStart");
+    const rawEnd = Reflect.get(el, "selectionEnd");
+    const start = typeof rawStart === "number" ? rawStart : current.length;
+    const end = typeof rawEnd === "number" ? rawEnd : start;
+    const next = current.slice(0, start) + key + current.slice(end);
+    const caret = start + key.length;
+    setRuntimeProp(el, "value", next);
+    setRuntimeProp(el, "selectionStart", caret);
+    setRuntimeProp(el, "selectionEnd", caret);
+    const onChange = reactProps(el).onChange as ((event: object) => void) | undefined;
+    onChange?.({ target: el, currentTarget: el });
+  }
 }
 
 function buttonByAria(container: Element, label: string): Element {
@@ -501,8 +522,11 @@ describe("P2-42 preset picker UI", () => {
       await act(async () => {
         setTextareaValue(textarea, overLimit);
       });
+      const sendButton = buttonByAria(container, "Send");
+      focusElement(sendButton);
+      expect(dom.activeElement()).toBe(sendButton);
       await act(async () => {
-        const onClick = reactProps(buttonByAria(container, "Send")).onClick as ((event: object) => void) | undefined;
+        const onClick = reactProps(sendButton).onClick as ((event: object) => void) | undefined;
         onClick?.({});
         await Promise.resolve();
       });
@@ -510,6 +534,7 @@ describe("P2-42 preset picker UI", () => {
       expect(container.textContent ?? "").toContain(
         `Messages are limited to ${TURN_TEXT_LIMIT} characters. Shorten the draft and try again.`,
       );
+      expect(dom.activeElement()).toBe(textarea);
       expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe(overLimit);
       await act(async () => {
         root.unmount();
@@ -530,11 +555,16 @@ describe("P2-42 preset picker UI", () => {
     } as unknown as Snapshot;
     let sendCalls = 0;
     let expandCalls = 0;
+    let hideCalls = 0;
     const dom = installQuickDom(async (channel) => {
       if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
       if (channel === "state:get") return snapshot;
       if (channel === "app:info") return syntheticInfo("mock");
       if (channel === "quick:resize") return undefined;
+      if (channel === "quick:hide") {
+        hideCalls += 1;
+        return undefined;
+      }
       if (channel === "quick:send") {
         sendCalls += 1;
         throw new Error("synthetic send failure");
@@ -556,23 +586,154 @@ describe("P2-42 preset picker UI", () => {
       await act(async () => {
         setTextareaValue(textarea, "keep this draft");
       });
+      const sendButton = buttonByAria(container, "Send");
+      focusElement(sendButton);
+      expect(dom.activeElement()).toBe(sendButton);
       await act(async () => {
-        const onClick = reactProps(buttonByAria(container, "Send")).onClick as ((event: object) => void) | undefined;
+        const onClick = reactProps(sendButton).onClick as ((event: object) => void) | undefined;
         onClick?.({});
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
       expect(sendCalls).toBe(1);
       expect(container.textContent ?? "").toContain("Quick chat could not send. Your draft is still here.");
-      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe("keep this draft");
-
+      expect(dom.activeElement()).toBe(textarea);
       await act(async () => {
-        const onClick = reactProps(buttonByAria(container, "Open in Tivano")).onClick as ((event: object) => void) | undefined;
+        typeIntoFocusedElement(dom, "!");
+      });
+      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe("keep this draft!");
+
+      const openButton = buttonByAria(container, "Open in Tivano");
+      focusElement(openButton);
+      expect(dom.activeElement()).toBe(openButton);
+      await act(async () => {
+        const onClick = reactProps(openButton).onClick as ((event: object) => void) | undefined;
         onClick?.({ detail: 0 });
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
       expect(expandCalls).toBe(1);
       expect(container.textContent ?? "").toContain("Quick chat could not open in Tivano. Your draft is still here.");
-      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe("keep this draft");
+      expect(dom.activeElement()).toBe(textarea);
+      expect(reactProps(container.getElementsByTagName("textarea")[0]!).value).toBe("keep this draft!");
+      await act(async () => {
+        keydownElement(textarea, "Escape");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(hideCalls).toBe(1);
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("restores Quick chat editor focus when failed download sends keep the panel open", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const snapshot = {
+      projects: [],
+      threads: [],
+      selectedThreadId: null,
+      activeTurns: {},
+      settings,
+      info: syntheticInfo("mock"),
+      rev: 0,
+    } as unknown as Snapshot;
+    const download = { id: "dl-synthetic", name: "report.pdf", size: 42, isImage: false, mtime: 1 };
+    const sendPayloads: { downloadIds?: string[]; text?: string }[] = [];
+    const dom = installQuickDom(async (channel, payload) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return syntheticInfo("mock");
+      if (channel === "quick:resize") return undefined;
+      if (channel === "quick:picker") return undefined;
+      if (channel === "downloads:list") return [download];
+      if (channel === "quick:send") {
+        sendPayloads.push(payload as { downloadIds?: string[]; text?: string });
+        const handedOff = sendPayloads.length > 1;
+        return {
+          threadId: handedOff ? "thread-synthetic" : null,
+          sent: handedOff,
+          failedDownloadIds: [download.id],
+          leftOutDownloads: 1,
+        };
+      }
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      expect(dom.activeElement()).toBe(textarea);
+
+      await act(async () => {
+        clickElement(buttonByAria(container, "Add files, chats, or skills"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const downloadRow = Array.from(container.getElementsByTagName("button")).find(
+        (el) => el.getAttribute("title") === download.name,
+      );
+      if (!downloadRow) throw new Error("missing synthetic download row");
+      await act(async () => {
+        const onMouseDown = reactProps(downloadRow).onMouseDown as ((event: object) => void) | undefined;
+        onMouseDown?.({ preventDefault: () => {} });
+        await Promise.resolve();
+      });
+
+      const sendButton = buttonByAria(container, "Send");
+      focusElement(sendButton);
+      expect(dom.activeElement()).toBe(sendButton);
+      await act(async () => {
+        clickElement(sendButton);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(sendPayloads[0]?.downloadIds).toEqual([download.id]);
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        typeIntoFocusedElement(dom, "x");
+      });
+      expect(reactProps(textarea).value).toBe("x");
+      expect(
+        Array.from(container.getElementsByTagName("span")).some(
+          (el) => el.getAttribute("title") === download.name && (el.getAttribute("class") ?? "").includes("failed"),
+        ),
+      ).toBe(true);
+
+      focusElement(sendButton);
+      expect(dom.activeElement()).toBe(sendButton);
+      await act(async () => {
+        clickElement(sendButton);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(sendPayloads).toHaveLength(2);
+      expect(sendPayloads[1]?.downloadIds).toEqual([download.id]);
+      expect(sendPayloads[1]?.text).toBe("x");
+      expect(dom.activeElement()).toBe(textarea);
+      expect(
+        Array.from(container.getElementsByTagName("span")).some(
+          (el) => el.getAttribute("title") === download.name && (el.getAttribute("class") ?? "").includes("failed"),
+        ),
+      ).toBe(true);
+
+      await act(async () => {
+        typeIntoFocusedElement(dom, "y");
+      });
+      expect(reactProps(textarea).value).toBe("y");
+      await act(async () => {
+        keydownElement(textarea, "Enter");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(sendPayloads).toHaveLength(3);
+      expect(sendPayloads[2]?.downloadIds).toEqual([download.id]);
+      expect(sendPayloads[2]?.text).toBe("y");
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        typeIntoFocusedElement(dom, "z");
+      });
+      expect(reactProps(textarea).value).toBe("z");
       await act(async () => {
         root.unmount();
       });
@@ -641,7 +802,8 @@ describe("P2-42 preset picker UI", () => {
       });
       expect(dom.activeElement()).toBe(textarea);
       await act(async () => {
-        setTextareaValue(textarea, "after plan");
+        setTextareaValue(textarea, "");
+        typeIntoFocusedElement(dom, "after plan");
       });
       expect(reactProps(textarea).value).toBe("after plan");
 
@@ -666,7 +828,8 @@ describe("P2-42 preset picker UI", () => {
       });
       expect(dom.activeElement()).toBe(textarea);
       await act(async () => {
-        setTextareaValue(textarea, "after thumbnail");
+        setTextareaValue(textarea, "");
+        typeIntoFocusedElement(dom, "after thumbnail");
       });
       expect(reactProps(textarea).value).toBe("after thumbnail");
       const closePreview = buttonByAria(container, "Close");
@@ -677,7 +840,8 @@ describe("P2-42 preset picker UI", () => {
       });
       expect(dom.activeElement()).toBe(textarea);
       await act(async () => {
-        setTextareaValue(textarea, "after preview");
+        setTextareaValue(textarea, "");
+        typeIntoFocusedElement(dom, "after preview");
       });
       expect(reactProps(textarea).value).toBe("after preview");
 
@@ -716,7 +880,8 @@ describe("P2-42 preset picker UI", () => {
         ),
       ).toBe(false);
       await act(async () => {
-        setTextareaValue(textarea, "after context");
+        setTextareaValue(textarea, "");
+        typeIntoFocusedElement(dom, "after context");
       });
       expect(reactProps(textarea).value).toBe("after context");
       await act(async () => {
