@@ -55,6 +55,7 @@ export interface IpcOptions {
   quick?: {
     show: () => void;
     hide: () => void;
+    toggle?: () => void;
     expand: (
       text: string,
       attachments?: { id: string; name: string; size: number }[],
@@ -357,6 +358,7 @@ export function registerIpc(opts: IpcOptions): () => void {
   // openApp additionally raises the main window (frozen ⌘↩).
   handle("quick:show", () => opts.quick?.show());
   handle("quick:hide", () => opts.quick?.hide());
+  handle("quick:toggle", () => opts.quick?.toggle?.());
   handle("quick:state", () => ({
     visible: opts.quick?.isVisible() ?? false,
     shortcutFailed: opts.quick?.shortcutFailed?.() ?? false,

@@ -995,6 +995,13 @@ function QuickChatInner() {
     const pos = Math.max(0, from);
     setText(next);
     setCaret(pos);
+    nextFrame(() => {
+      const el = areaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
   };
 
   const toggleContextFile = (rawPath: string) => {
@@ -1211,6 +1218,7 @@ function QuickChatInner() {
       if (contextOpen || modelOpen) {
         setContextOpen(false);
         setModelOpen(false);
+        areaRef.current?.focus?.();
         return;
       }
       void api().invoke("quick:hide", {});
@@ -1375,7 +1383,14 @@ function QuickChatInner() {
         {(plan || command) && (
           <div className="quick-chips">
             {plan && (
-              <button type="button" className="quick-chip" onClick={() => setPlan(false)}>
+              <button
+                type="button"
+                className="quick-chip"
+                onClick={() => {
+                  setPlan(false);
+                  areaRef.current?.focus?.();
+                }}
+              >
                 <span aria-hidden="true">☰</span> {t("Plan")}
                 <span className="quick-chip-x" aria-hidden="true">×</span>
               </button>
@@ -1424,6 +1439,7 @@ function QuickChatInner() {
                     if (a.image && a.previewUrl) {
                       setPreviewAttachmentId((cur) => (cur === a.id ? null : a.id));
                     }
+                    areaRef.current?.focus?.();
                   }}
                 >
                   {a.previewUrl ? (
@@ -1451,7 +1467,10 @@ function QuickChatInner() {
               type="button"
               className="quick-preview-close"
               aria-label={t("Close")}
-              onClick={() => setPreviewAttachmentId(null)}
+              onClick={() => {
+                setPreviewAttachmentId(null);
+                areaRef.current?.focus?.();
+              }}
             >
               ×
             </button>
@@ -1589,7 +1608,10 @@ function QuickChatInner() {
               data-quick-choice-count={choices.length}
               data-quick-preset-count={choices.filter((c) => c.kind === "pair").length}
               aria-expanded={modelOpen}
-              onClick={() => setModelOpen((v) => !v)}
+              onClick={() => {
+                setModelOpen((v) => !v);
+                areaRef.current?.focus?.();
+              }}
             >
               <span className="quick-provider-dot" aria-hidden="true" />
               <span className="quick-model-label">{chipLabel}</span>
@@ -1640,6 +1662,7 @@ function QuickChatInner() {
                   }
                   if (previewProjectId) setContextFilesLoading(true);
                 }
+                areaRef.current?.focus?.();
               }}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -1694,6 +1717,7 @@ function QuickChatInner() {
                         e.preventDefault();
                         if (contextQuery) setContextQuery("");
                         else setContextOpen(false);
+                        areaRef.current?.focus?.();
                       }
                     }}
                   />
