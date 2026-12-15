@@ -920,6 +920,7 @@ export function PairEditor(props: {
             )}
             <ChromeButton
               iconOnly
+              size="compact"
               className="hydra-remove"
               title={t("Remove this profile")}
               aria-label={t("Remove this profile")}
@@ -1314,6 +1315,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
             </button>
             <ChromeButton
               iconOnly
+              size="compact"
               className="hydra-remove"
               title={t("Remove this pair")}
               aria-label={t("Remove this pair")}

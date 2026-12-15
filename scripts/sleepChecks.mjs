@@ -34,7 +34,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
   await page.waitForSelector('.modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const modes = await page
-    .locator('.modal [role="radiogroup"][aria-label="Prevent sleep while tasks are running"] .choice')
+    .locator('.modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment')
     .allInnerTexts();
   verify(
     "SLP-01 sleep picker renders off/system/display",
@@ -44,7 +44,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
 
   // SLP-02: choosing system holds no token while nothing runs.
   await page
-    .locator('.modal [role="radiogroup"][aria-label="Prevent sleep while tasks are running"] .choice', { hasText: "Keep computer awake" })
+    .locator('.modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment', { hasText: "Keep computer awake" })
     .click();
   await page.locator(".modal-actions .primary").click();
   await page.waitForSelector(".modal", { state: "detached", timeout: 8000 });
@@ -110,7 +110,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
   await page.waitForSelector('.modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const zhModes = await page
-    .locator('.modal [role="radiogroup"][aria-label="任务运行时阻止睡眠"] .choice')
+    .locator('.modal [role="group"][aria-label="任务运行时阻止睡眠"] .chrome-segment')
     .allInnerTexts();
   await page.screenshot({ path: join(outDir, "92-sleep-setting-zh.png") });
   verify(
