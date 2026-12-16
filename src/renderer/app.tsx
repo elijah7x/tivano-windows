@@ -174,6 +174,7 @@ export function App(): React.JSX.Element {
   const [fatal, setFatal] = useState<string | null>(null);
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | null>(null);
   const settingsOpen = settingsPage !== null;
+  const settingsOpenRef = useRef(settingsOpen);
   /** Frozen WindowManager responder/thread capture while Settings covers the chat. */
   const settingsResponderRef = useRef<HTMLElement | null>(null);
   const settingsThreadRef = useRef<string | null>(null);
@@ -220,15 +221,20 @@ export function App(): React.JSX.Element {
   const t = (key: string, ...vars: string[]) => translate(snapshot?.settings.language ?? "en", key, vars);
 
   const openSettings = (page: SettingsPageId = "appearance") => {
-    if (!settingsOpen) {
+    if (!settingsOpenRef.current) {
       const active = document.activeElement;
       settingsResponderRef.current =
         active instanceof HTMLElement && active !== document.body ? active : null;
-      settingsThreadRef.current = snapshot?.selectedThreadId ?? null;
+      settingsThreadRef.current = store.view.snapshot?.selectedThreadId ?? null;
       if (active instanceof HTMLElement) active.blur();
     }
+    setPaletteOpen(false);
     setSettingsPage(page);
   };
+  useEffect(() => {
+    settingsOpenRef.current = settingsOpen;
+  }, [settingsOpen]);
+
   const closeSettings = () => {
     const responder = settingsResponderRef.current;
     const threadBeforeSettings = settingsThreadRef.current;

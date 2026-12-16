@@ -8309,7 +8309,7 @@ button.chrome-btn.chrome-btn-prominent:hover:not(:disabled){filter:none;backgrou
 button.danger,.chrome-btn.destructive{color:inherit;border-color:var(--border);background:var(--surface-2)}
 button.danger:hover:not(:disabled),.chrome-btn.destructive:hover:not(:disabled),button.danger:focus-visible,.chrome-btn.destructive:focus-visible{color:var(--danger);border-color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--surface-2))}
 
-/* P0-06 — macOS v3.2.2 SettingsView/RootView: Settings replaces the detail
+/* P0-06 — macOS v3.4.0 SettingsView/RootView: Settings replaces the detail
    pane in the same window while one floating tray swaps its thread rows for
    the settings back row and page list. The conversation underneath stays
    mounted (draft, runtime and scroll position) but is hidden and inert. */
