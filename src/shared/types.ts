@@ -769,6 +769,14 @@ export interface ChatThread {
   title: string;
   createdAt: number;
   updatedAt: number;
+  /**
+   * v3.2.2 activity timestamp used by the Tasks activity layout. Windows
+   * keeps `updatedAt` as a broader metadata mutation stamp, so this field
+   * preserves the baseline's conversation-activity day across rename, pin
+   * and other metadata-only edits. Absent only in pre-field stores, which
+   * the store backfills from their last known `updatedAt` at load.
+   */
+  activityAt?: number;
   messages: Message[];
   turn: Turn | null;
   /** Session-scoped synthetic grants ("allow for session"). */
@@ -983,6 +991,18 @@ export interface ChatThread {
    * frozen sort keeps such threads on TOP of their section.
    */
   sortOrder?: number;
+  /**
+   * v3.2.2 activity layout: manual position inside this thread's Tasks
+   * group (frozen ChatThread.activityOrder, ascending). It is independent
+   * from the project-layout sortOrder above.
+   */
+  activityOrder?: number;
+  /**
+   * v3.2.2 activity layout: the local day for which activityOrder applies
+   * (frozen ChatThread.activityOrderDay). Once the thread is active on a
+   * later day it returns to newest-first ordering inside that day.
+   */
+  activityOrderDay?: number;
   /**
    * F28: an unseen finished/errored/interrupted result. Set on turn end
    * unless the user stopped the turn themselves (cancelled) or answered

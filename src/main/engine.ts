@@ -51,6 +51,8 @@ import {
 } from "../shared/newChatDefault";
 import { extractThreadMentions } from "../shared/fileMention";
 import { visibleThreads } from "../shared/threadOrder";
+import { ThreadSearchService } from "./threadSearchService";
+import type { ThreadSearchResult } from "../shared/threadSearchIndex";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import {
   HydraDelegationStreamParser,
@@ -129,7 +131,15 @@ import { AttachmentService } from "./attachmentService";
 import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
-import { threadsInAffiliation } from "../shared/threadOrder";
+import {
+  activityTimestamp,
+  compareThreadsByActivity,
+  isActivityListCandidate,
+  sameActivityGroup,
+  sameLocalDay,
+  startOfLocalDay,
+  threadsInAffiliation,
+} from "../shared/threadOrder";
 import { buildPredictionContext, extractNextPrompt, extractTitle } from "../shared/textGen";
 import type {
   AppInfo,
@@ -448,6 +458,7 @@ export class Engine {
   >();
   private readonly threadAccessOrder = new Map<string, number>();
   private accessTick = 0;
+  private readonly threadSearch: ThreadSearchService;
 
   private changelogText: string | undefined;
   private changelogPromise: Promise<void> | null = null;
@@ -471,6 +482,7 @@ export class Engine {
     opts?: { deferStartupReads?: boolean },
   ) {
     this.deferStartupReads = opts?.deferStartupReads === true;
+    this.threadSearch = new ThreadSearchService(store);
     this.tokenLedger = new TokenLedger(this.dataRoot, {
       deferLoad: this.deferStartupReads,
     });
@@ -541,6 +553,12 @@ export class Engine {
    *  thread into RAM (used by read-only local-control projections). */
   readThreadMessages(id: string): Message[] {
     return this.store.readThreadMessages(id);
+  }
+
+  /** P0-05 body-aware sidebar search over the persisted library, including
+   *  histories memory pressure has released from the live snapshot. */
+  searchThreads(query: string, limit = 50): ThreadSearchResult {
+    return this.threadSearch.search(query, limit);
   }
 
   private ensureThreadLoaded(threadId: string): void {
@@ -830,6 +848,7 @@ export class Engine {
   }
 
   private emit(e: AppEvent): void {
+    this.threadSearch.noteEvent(e);
     const stamped = { ...e, rev: ++this.rev };
     for (const fn of this.listeners) fn(stamped);
     // Unread state only ever changes through an emitted mutation, so one
@@ -925,6 +944,7 @@ export class Engine {
       clearInterval(this.shelveTimer);
       this.shelveTimer = null;
     }
+    this.threadSearch.shutdown();
     this.turnLastEvent.clear();
     this.limitResumes.clear();
     for (const tid of [...this.pendingChunks.keys()]) this.flushPendingChunk(tid);
@@ -1576,6 +1596,7 @@ export class Engine {
       title: title?.trim() || "New thread",
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      activityAt: Date.now(),
       messages: [],
       turn: null,
       sessionGrants: [],
@@ -1798,7 +1819,7 @@ export class Engine {
         if (!excludingIds.has(order[i]!.id)) return order[i]!.id;
       }
     }
-    return order.find((t) => !excludingIds.has(t.id))?.id ?? null;
+    return null;
   }
 
   archiveThread(id: string): void {
@@ -1921,10 +1942,35 @@ export class Engine {
     // Upstream `AppModel.delete` / `Storage.deleteDocuments` removes only the
     // thread records and leaves `<dataRoot>/task-workspaces/<id>` intact so
     // files created during Just chat are never silently lost on deletion.
+    // Frozen completeThreadDeletion selects the visible neighbor before the
+    // row leaves the list (next row first, then previous).
+    const deletedSet = new Set([id]);
+    const nextId =
+      this.store.state.ui.selectedThreadId === id
+        ? this.pickNeighborThreadId(deletedSet, id)
+        : null;
+    let selectionChanged = false;
+    let nextThread: ChatThread | undefined;
+    let clearedUnread = false;
     this.store.update((d) => {
       d.threads = d.threads.filter((t) => t.id !== id);
-      if (d.ui.selectedThreadId === id) d.ui.selectedThreadId = null;
+      if (d.ui.selectedThreadId === id) {
+        d.ui.selectedThreadId = nextId;
+        selectionChanged = true;
+        if (nextId) {
+          nextThread = d.threads.find((t) => t.id === nextId);
+          if (nextThread?.hasUnread) {
+            nextThread.hasUnread = false;
+            delete nextThread.unreadStatus;
+            clearedUnread = true;
+          }
+        }
+      }
     });
+    if (nextId) {
+      this.ensureThreadLoaded(nextId);
+      this.flushPendingChunk(nextId);
+    }
     try {
       const backupsRoot = resolve(this.dataRoot, "hydra-backups");
       const backupDir = resolve(backupsRoot, id);
@@ -1935,6 +1981,12 @@ export class Engine {
     }
     this.syncAttentionHook();
     this.emit({ type: "thread-removed", threadId: id });
+    if (clearedUnread && nextThread) this.emit({ type: "thread-updated", thread: nextThread });
+    if (selectionChanged) {
+      this.emit({ type: "thread-selected", threadId: nextId });
+      if (nextThread?.projectId === null)
+        this.announceThreadDirectory(nextThread.id, this.directoryForThread(nextThread));
+    }
   }
 
   private cleanupRemovedLeadHydraState(id: string): void {
@@ -2279,6 +2331,7 @@ export class Engine {
       thread.messages.push(userMsg, assistantMsg);
       thread.turn = turn;
       thread.updatedAt = now;
+      thread.activityAt = now;
       if (needsTitle) thread.title = text.slice(0, 60) || attached[0]?.name || "New thread";
     });
     // Frozen AutoContinue.turnOpened: whatever opened this turn, the
@@ -4678,6 +4731,7 @@ export class Engine {
       title: `Continued: ${source.title}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      activityAt: Date.now(),
       messages: [],
       turn: null,
       sessionGrants: [],
@@ -4771,6 +4825,7 @@ export class Engine {
       titleUserSet: true,
       createdAt: now,
       updatedAt: now,
+      activityAt: now,
       messages: slice.messages,
       turn: null,
       sessionGrants: [],
@@ -4874,10 +4929,35 @@ export class Engine {
     };
   }
 
+  /** Frozen isStandaloneListCandidate plus the activity layout's top-level
+   *  helper exclusion. Project threads use sortOrder instead. */
+  private activityListCandidate(thread: ChatThread): boolean {
+    return isActivityListCandidate(thread);
+  }
+
+  /** Frozen SidebarView.sameTaskGroup: attention rows form one group; outside
+   *  it, pinned rows form another and unpinned rows reorder only inside their
+   *  own activity day. */
+  private activityGroupPeers(moving: ChatThread, target: ChatThread): ChatThread[] | null {
+    if (!sameActivityGroup(moving, target)) return null;
+    const movingAttention = threadNeedsAttention(moving);
+    return this.store.state.threads
+      .filter((thread) => {
+        if (!this.activityListCandidate(thread)) return false;
+        if (movingAttention) return threadNeedsAttention(thread);
+        if (threadNeedsAttention(thread)) return false;
+        if (!!thread.isPinned !== !!moving.isPinned) return false;
+        return moving.isPinned || sameLocalDay(activityTimestamp(thread), activityTimestamp(moving));
+      })
+      .sort(compareThreadsByActivity);
+  }
+
   /**
-   * F01/F02: reorder a thread inside its own affiliation (frozen
-   * `moveThread(id,to:placeAfter:)`). The dragged thread takes the
-   * target's pin state; the whole section is renumbered 0..n-1.
+   * F01/F02: reorder a project thread inside its affiliation (frozen
+   * `moveThread(id,to:placeAfter:)`), or a standalone task inside its
+   * v3.2.2 activity group (frozen `moveInActivity`). Project drags take the
+   * target's pin state and renumber sortOrder; activity drags renumber the
+   * independent per-day activityOrder and never change the pin state.
    * Returns whether the order changed.
    */
   moveThread(id: string, targetId: string, placeAfter: boolean): boolean {
@@ -4887,6 +4967,32 @@ export class Engine {
     const target = this.mustThread(targetId);
     if (moving.projectId !== target.projectId) return false;
     if (moving.isArchived || target.isArchived) return false;
+
+    if (moving.projectId === null) {
+      const peers = this.activityGroupPeers(moving, target);
+      if (!peers) return false;
+      const before = peers.map((t) => t.id);
+      const order = before.filter((x) => x !== id);
+      const index = order.indexOf(targetId);
+      if (index < 0) return false;
+      order.splice(placeAfter ? index + 1 : index, 0, id);
+      if (order.join() === before.join()) return false;
+      const byId = new Map(peers.map((t) => [t.id, t]));
+      this.store.update(() => {
+        order.forEach((tid, position) => {
+          const t = byId.get(tid);
+          if (!t) return;
+          t.activityOrder = position;
+          t.activityOrderDay = startOfLocalDay(activityTimestamp(t));
+        });
+      });
+      for (const tid of order) {
+        const t = byId.get(tid);
+        if (t) this.emit({ type: "thread-updated", thread: t });
+      }
+      return true;
+    }
+
     const shown = threadsInAffiliation(this.store.state.threads, moving.projectId);
     const before = shown.map((t) => t.id);
     const order = before.filter((x) => x !== id);
@@ -4903,7 +5009,10 @@ export class Engine {
         t.sortOrder = position;
       });
     });
-    this.emit({ type: "thread-updated", thread: moving });
+    for (const tid of order) {
+      const t = byId.get(tid);
+      if (t) this.emit({ type: "thread-updated", thread: t });
+    }
     return true;
   }
 
@@ -5199,7 +5308,9 @@ export class Engine {
     const prev = msg?.content ?? "";
     const next = boundedText(prev + delta);
     if (msg) msg.content = next;
-    thread.updatedAt = Date.now();
+    const activityNow = Date.now();
+    thread.updatedAt = activityNow;
+    thread.activityAt = activityNow;
     this.store.update(() => {});
     const appended = next.startsWith(prev) ? next.slice(prev.length) : next;
     if (appended) {
@@ -5228,7 +5339,9 @@ export class Engine {
     const content = boundedText(text);
     const msg = thread.messages.find((m) => m.id === turn.assistantMessageId);
     if (msg) msg.content = content;
-    thread.updatedAt = Date.now();
+    const activityNow = Date.now();
+    thread.updatedAt = activityNow;
+    thread.activityAt = activityNow;
     this.store.update(() => {});
     this.queueOrEmitChunk(thread, turnId, seq, { content });
     this.feedHydraWhole(thread, turn, content);
@@ -6143,7 +6256,9 @@ export class Engine {
     }
     if (turn.approval) this.inflightDecisions.delete(turn.approval.id);
     if (status !== "done") this.clearPendingChimeraCasting(thread);
-    thread.updatedAt = Date.now();
+    const activityNow = Date.now();
+    thread.updatedAt = activityNow;
+    thread.activityAt = activityNow;
     this.handles.delete(thread.id);
     this.toolItemsSeen.delete(turn.id);
     this.checkpoints?.turnEnded(thread.id, turn.id, status);
@@ -7474,6 +7589,7 @@ export class Engine {
       title: d.task.slice(0, 60) || `Hydra head ${persona.name}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      activityAt: Date.now(),
       messages: [],
       turn: null,
       // F06/F21: a head runs on the lead's own provider, model and
@@ -9786,6 +9902,7 @@ export class Engine {
       title: title.trim() || "Helper",
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      activityAt: Date.now(),
       messages: [],
       turn: null,
       sessionGrants: [],

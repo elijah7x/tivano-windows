@@ -182,7 +182,7 @@ export async function copyExportAsset(sourcePath: string, assetsDir: string) {
   );
 }
 
-function seedStore(dataRoot, wsDir, { mode, chats, unread, settings }) {
+function seedStore(dataRoot, wsDir, { mode, chats, unread, settings, sidebarTasks }) {
   mkdirSync(dataRoot, { recursive: true });
   const now = Date.now();
   const min = 60_000;
@@ -225,6 +225,22 @@ function seedStore(dataRoot, wsDir, { mode, chats, unread, settings }) {
           msg("66666666-6666-4666-8666-666666666610", "assistant", "已整理成三部分：结论、待办、风险。", now - 180 * min, { turnId: "55555555-5555-4555-8555-555555555554" }),
         ], turn("55555555-5555-4555-8555-555555555554", IDS.notes, "66666666-6666-4666-8666-666666666610", now - 181 * min, now - 180 * min)),
       ];
+  if (chats && sidebarTasks) {
+    threads.push(
+      thread("77777777-7777-4777-8777-777777777771", "置顶排查清单", null, now - 26 * 60 * min, [
+        msg("77777777-7777-4777-8777-777777777781", "user", "检查托盘分组显示", now - 26 * 60 * min),
+      ], null, { isPinned: true }),
+      thread("77777777-7777-4777-8777-777777777772", "昨日整理任务", null, now - 27 * 60 * min, [
+        msg("77777777-7777-4777-8777-777777777782", "user", "整理昨天的截图", now - 27 * 60 * min),
+      ], null),
+      thread("77777777-7777-4777-8777-777777777773", "纪要助手", null, now - 30 * min, [
+        msg("77777777-7777-4777-8777-777777777783", "user", "核对纪要待办", now - 30 * min),
+      ], null, { parentThreadId: IDS.notes, isInPanel: false }),
+      thread("77777777-7777-4777-8777-777777777774", "搜索索引验证", null, now - 28 * 60 * min, [
+        msg("77777777-7777-4777-8777-777777777784", "assistant", "正文里的 nebula 索引词只出现在消息内容中。", now - 28 * 60 * min),
+      ], null),
+    );
+  }
   const projects = chats ? [{ id: IDS.project, name: PROJECT_NAME, createdAt: now - 900 * min, expanded: true, directory: wsDir }] : [];
   writeFileSync(
     join(dataRoot, "store.json"),
@@ -244,7 +260,7 @@ function seedStore(dataRoot, wsDir, { mode, chats, unread, settings }) {
       JSON.stringify({ version: 1, grants: {}, userGrants: { [IDS.project]: wsDir } }),
     );
   }
-  return chats ? SEEDED_CHATS : 0;
+  return chats ? SEEDED_CHATS + (sidebarTasks ? 4 : 0) : 0;
 }
 
 // File names stay ASCII so they survive archives, shells and other tools;
@@ -351,6 +367,29 @@ const SCENES = [
     run: async (t) => {
       await t.page.getByText("独立审查中断示例", { exact: true }).first().hover();
       await t.settle(700);
+      await t.shot();
+    },
+  },
+  {
+    name: "sidebar-tasks",
+    about: "Tasks pinned and day grouping with a nested helper row",
+    refs: ["13-sidebar-projects.png"],
+    seed: { sidebarTasks: true },
+    run: async (t) => t.shot(),
+  },
+  {
+    name: "sidebar-search",
+    about: "thread-list popover search matching message body text",
+    refs: ["SidebarView.swift (no macOS popover-search capture is present in the v3.2.2 reference set)"],
+    seed: { sidebarTasks: true },
+    run: async (t) => {
+      await t.page.keyboard.press(KEYS.sidebar);
+      await t.settle(900);
+      await t.page.locator('button[aria-label="对话"]').first().click();
+      await t.settle(500);
+      await t.page.locator('input[placeholder="搜索对话"]').fill("nebula");
+      await t.page.getByText("搜索索引验证", { exact: true }).first().waitFor({ timeout: 5_000 });
+      await t.settle(500);
       await t.shot();
     },
   },
@@ -715,7 +754,7 @@ async function open(seed, mode) {
     mkdirSync(join(dataRoot, "codex-home"), { recursive: true });
     writeFileSync(join(dataRoot, "codex-home", ".tivano-fixture-skills-fail-first"), "synthetic visual failure\n");
   }
-  const seeded = seedStore(dataRoot, ws, { mode, chats, unread: seed.unread, settings: seed.settings });
+  const seeded = seedStore(dataRoot, ws, { mode, chats, unread: seed.unread, settings: seed.settings, sidebarTasks: seed.sidebarTasks });
   mkdirSync(join(base, "downloads"), { recursive: true });
   mkdirSync(join(base, "bin"), { recursive: true });
   // Nothing from the calling shell may steer the app: drop every TIVANO_*

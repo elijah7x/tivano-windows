@@ -20,8 +20,9 @@ import {
 } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { useMinuteNow } from "../minuteClock";
-import { compareThreads } from "../../shared/threadOrder";
+import { compareThreads, compareThreadsByActivity, sameActivityGroup } from "../../shared/threadOrder";
 import { useT } from "../locale";
+import { sidebarTaskGroups } from "../sidebarTaskGroups";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
 import { ProjectIconPicker } from "./ProjectIconPicker";
 import { RemoveProjectPopover } from "./RemoveProjectPopover";
@@ -226,7 +227,8 @@ export function Sidebar(props: {
   // v2.2.x: the shelf popover + inline shelf rename (v2.2.22).
   const [shelfOpen, setShelfOpen] = useState(false);
   const [shelfRename, setShelfRename] = useState<string | null>(null);
-  const q = search.trim().toLowerCase();
+  const qRaw = search.trim();
+  const q = qRaw.toLowerCase();
   const [, setFocusRefreshTick] = useState(0);
   // P2-34 / P2-71: the thread-row ⋯/context menu (frozen RowActionsButton +
   // contextMenu). Captures anchor + optional trigger element so React
@@ -596,6 +598,48 @@ export function Sidebar(props: {
     };
   }, [focusOnly, focusSelection.nextExpiry]);
 
+  // Frozen SidebarView popover search: fast title/project matching stays
+  // synchronous, while the body index answer arrives after a 100 ms debounce.
+  // Main owns the index because memory pressure can release snapshot histories.
+  const searchScopeIDs = useMemo(() => {
+    const ids = new Set<string>();
+    for (const th of snapshot.threads) {
+      if (th.isArchived || th.hydraHead) continue;
+      if (th.isInPanel && th.parentThreadId) continue;
+      ids.add(th.id);
+    }
+    return ids;
+  }, [snapshot.threads]);
+  const [bodyMatchedIDs, setBodyMatchedIDs] = useState<ReadonlySet<string>>(() => new Set());
+  const searchRequestRef = useRef(0);
+  useEffect(() => {
+    if (!props.inPopover || q === "") {
+      searchRequestRef.current += 1;
+      setBodyMatchedIDs((old) => (old.size === 0 ? old : new Set()));
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.setTimeout !== "function") return;
+    const request = ++searchRequestRef.current;
+    const timer = window.setTimeout(() => {
+      void api()
+        .invoke("threads:search", { query: qRaw, limit: Math.max(searchScopeIDs.size, 1) })
+        .then((result) => {
+          if (searchRequestRef.current !== request) return;
+          const ids = (result as { orderedIDs?: unknown }).orderedIDs;
+          setBodyMatchedIDs(
+            new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
+          );
+        })
+        .catch(() => {
+          if (searchRequestRef.current === request) setBodyMatchedIDs(new Set());
+        });
+    }, 100);
+    return () => {
+      window.clearTimeout(timer);
+      if (searchRequestRef.current === request) searchRequestRef.current += 1;
+    };
+  }, [props.inPopover, q, qRaw, searchScopeIDs]);
+
   const groups = useMemo(() => {
     const byProject = new Map<string, ChatThread[]>();
     for (const p of snapshot.projects) byProject.set(p.id, []);
@@ -618,7 +662,8 @@ export function Sidebar(props: {
       else if (!th.projectId) ungrouped.push(th);
     }
     archived.sort((a, b) => b.updatedAt - a.updatedAt);
-    const matchThread = (th: ChatThread) => !q || th.title.toLowerCase().includes(q);
+    const matchThread = (th: ChatThread) =>
+      !q || th.title.toLowerCase().includes(q) || bodyMatchedIDs.has(th.id);
     // F01/F02 frozen order: pinned first, then manual sortOrder, threads
     // never reordered stay on top, newest createdAt last.
     const frozenOrder = (xs: ChatThread[]) => xs.slice().sort(compareThreads);
@@ -635,6 +680,9 @@ export function Sidebar(props: {
           byParent.set(th.parentThreadId, [...(byParent.get(th.parentThreadId) ?? []), th]);
         else mains.push(th);
       }
+      // Frozen AppModel.helpers(of:): helper rows are newest-first and do
+      // not participate in the parent's manual activity ordering.
+      for (const children of byParent.values()) children.sort((a, b) => b.createdAt - a.createdAt);
       return mains.flatMap((th) => [th, ...(byParent.get(th.id) ?? [])]);
     };
     // v2.2.x frozen shelving: shelved projects leave the list for the
@@ -654,7 +702,12 @@ export function Sidebar(props: {
     // project rows; their leading status mark carries the same state.
     const activeNonShelved = ungrouped;
     const attentionMainIds = new Set(
-      activeNonShelved.filter((th) => threadNeedsAttention(th)).map((th) => th.id),
+      activeNonShelved
+        // Frozen SidebarView.activityItems reads attention only from the
+        // top-level standaloneTasks list; a needy helper stays nested under
+        // its parent instead of becoming a standalone attention row.
+        .filter((th) => !th.parentThreadId && threadNeedsAttention(th))
+        .map((th) => th.id),
     );
     const movedHelperIds = new Set(
       q === ""
@@ -673,13 +726,14 @@ export function Sidebar(props: {
         : [],
     );
     const attention = nestHelpers(
-      frozenOrder(
-        activeNonShelved.filter(
+      activeNonShelved
+        .filter(
           (th) =>
             inAttentionSection(th) &&
             (matchThread(th) || (th.projectId !== null && matchingProjectIds.has(th.projectId))),
-        ),
-      ),
+        )
+        .slice()
+        .sort(compareThreadsByActivity),
     );
     return {
       // A group stays visible while searching when the project name matches
@@ -703,12 +757,56 @@ export function Sidebar(props: {
       })),
       shelfHasUnread,
       attention,
-      ungrouped: nestHelpers(
-        frozenOrder(ungrouped.filter((th) => !inAttentionSection(th) && matchThread(th))),
-      ),
+      ungrouped: (() => {
+        const candidates = frozenOrder(ungrouped.filter((th) => !inAttentionSection(th)));
+        const ids = new Set(candidates.map((th) => th.id));
+        const byParent = new Map<string, ChatThread[]>();
+        const mains: ChatThread[] = [];
+        for (const th of candidates) {
+          if (th.parentThreadId && ids.has(th.parentThreadId)) {
+            byParent.set(th.parentThreadId, [...(byParent.get(th.parentThreadId) ?? []), th]);
+          } else {
+            mains.push(th);
+          }
+        }
+        for (const children of byParent.values()) children.sort((a, b) => b.createdAt - a.createdAt);
+        return mains.flatMap((th) => {
+          const children = byParent.get(th.id) ?? [];
+          if (matchThread(th)) return [th, ...children];
+          const matchingChildren = children.filter(matchThread);
+          return matchingChildren.length > 0 ? [th, ...matchingChildren] : [];
+        });
+      })(),
       archived,
     };
-  }, [snapshot.projects, snapshot.threads, visibleThreads, q]);
+  }, [snapshot.projects, snapshot.threads, visibleThreads, q, bodyMatchedIDs]);
+
+  // Frozen activity-layout Tasks sections: attention first, then Pinned,
+  // then Today/Yesterday/weekday/date groups. Helpers remain attached to the
+  // parent row inside whichever group the parent occupies.
+  const taskSections = useMemo(() => {
+    if (q !== "") return { pinned: [] as ChatThread[], dayGroups: [] as { key: string; dayStart: number; threads: ChatThread[] }[] };
+    const ids = new Set(groups.ungrouped.map((th) => th.id));
+    const byParent = new Map<string, ChatThread[]>();
+    const mains: ChatThread[] = [];
+    for (const th of groups.ungrouped) {
+      if (th.parentThreadId && ids.has(th.parentThreadId)) {
+        byParent.set(th.parentThreadId, [...(byParent.get(th.parentThreadId) ?? []), th]);
+      } else {
+        mains.push(th);
+      }
+    }
+    const expand = (rows: ChatThread[]) =>
+      rows.flatMap((th) => [th, ...(byParent.get(th.id) ?? [])]);
+    const grouped = sidebarTaskGroups(mains);
+    return {
+      pinned: expand(grouped.pinned),
+      dayGroups: grouped.dayGroups.map((group) => ({
+        ...group,
+        threads: expand(group.threads),
+      })),
+    };
+  }, [groups.ungrouped, q]);
 
   const searchResultCount =
     groups.attention.length +
@@ -954,6 +1052,20 @@ export function Sidebar(props: {
         onDragEnd={clearDrag}
         onDragOver={(e) => {
           if (!drag || focusOnly) return;
+          const moving = drag.kind === "thread" ? snapshot.threads.find((x) => x.id === drag.id) : undefined;
+          // Frozen sameTaskGroup refuses the swap before the neighbour moves:
+          // attention/pinned/local-day boundaries never show a drop hint.
+          if (
+            moving &&
+            moving.projectId === null &&
+            th.projectId === null &&
+            moving.id !== th.id &&
+            !sameActivityGroup(moving, th)
+          ) {
+            setDropHint(null);
+            setProjectHint(null);
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           const rect = e.currentTarget.getBoundingClientRect();
@@ -1330,7 +1442,23 @@ export function Sidebar(props: {
           onDragLeave={() => setProjectHint((h) => (h?.id === "__ungrouped__" ? null : h))}
           onDrop={dropOnUngrouped}
         >
-          {groups.ungrouped.map(threadRow)}
+          {q !== ""
+            ? groups.ungrouped.map(threadRow)
+            : (
+              <>
+                {taskSections.pinned.length > 0 && (
+                  <div className="task-activity-group" data-task-group="pinned" role="group" aria-label={t("Pinned")}>
+                    <div className="sidebar-section-header">{t("Pinned")}</div>
+                    {taskSections.pinned.map(threadRow)}
+                  </div>
+                )}
+                {taskSections.dayGroups.map((group) => (
+                  <div className="task-activity-group" data-task-group={group.key} key={group.key}>
+                    {group.threads.map(threadRow)}
+                  </div>
+                ))}
+              </>
+            )}
         </div>
         </>
         )}

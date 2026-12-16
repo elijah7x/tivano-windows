@@ -38,6 +38,33 @@ describe("Store", () => {
     expect(readdirSync(root).filter((f) => f.endsWith(".tmp"))).toHaveLength(0);
   });
 
+  it("backfills the activity timestamp once when loading a pre-field thread", () => {
+    const root = fresh();
+    const doc = emptyStore();
+    doc.threads.push({
+      id: "3f6b7c90-1a2b-4c3d-8e9f-a1b2c3d4e5f6",
+      projectId: null,
+      title: "x",
+      createdAt: 1,
+      updatedAt: 2,
+      messages: [],
+      turn: null,
+      sessionGrants: [],
+    });
+    writeFileSync(join(root, "store.json"), JSON.stringify(doc));
+    const s = new Store(root);
+    s.open();
+    expect(s.state.threads[0]?.activityAt).toBe(2);
+    s.close();
+
+    const again = new Store(root);
+    again.open();
+    const th = again.state.threads[0]!;
+    th.updatedAt = 3;
+    expect(th.activityAt).toBe(2);
+    again.close();
+  });
+
   it("refuses a second writer on the same root", () => {
     const root = fresh();
     const a = new Store(root);
