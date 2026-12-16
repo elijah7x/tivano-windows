@@ -175,6 +175,8 @@ export function App(): React.JSX.Element {
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | null>(null);
   const settingsOpen = settingsPage !== null;
   const settingsOpenRef = useRef(settingsOpen);
+  const settingsLastPageRef = useRef<SettingsPageId>("appearance");
+  const settingsRestoreTokenRef = useRef(0);
   /** Frozen WindowManager responder/thread capture while Settings covers the chat. */
   const settingsResponderRef = useRef<HTMLElement | null>(null);
   const settingsThreadRef = useRef<string | null>(null);
@@ -220,7 +222,13 @@ export function App(): React.JSX.Element {
   );
   const t = (key: string, ...vars: string[]) => translate(snapshot?.settings.language ?? "en", key, vars);
 
-  const openSettings = (page: SettingsPageId = "appearance") => {
+  const selectSettingsPage = (page: SettingsPageId) => {
+    settingsLastPageRef.current = page;
+    setSettingsPage(page);
+  };
+
+  const openSettings = (page?: SettingsPageId) => {
+    settingsRestoreTokenRef.current += 1;
     if (!settingsOpenRef.current) {
       const active = document.activeElement;
       settingsResponderRef.current =
@@ -228,8 +236,9 @@ export function App(): React.JSX.Element {
       settingsThreadRef.current = store.view.snapshot?.selectedThreadId ?? null;
       if (active instanceof HTMLElement) active.blur();
     }
+    settingsOpenRef.current = true;
     setPaletteOpen(false);
-    setSettingsPage(page);
+    selectSettingsPage(page ?? settingsLastPageRef.current);
   };
   useEffect(() => {
     settingsOpenRef.current = settingsOpen;
@@ -238,9 +247,13 @@ export function App(): React.JSX.Element {
   const closeSettings = () => {
     const responder = settingsResponderRef.current;
     const threadBeforeSettings = settingsThreadRef.current;
+    const restoreToken = ++settingsRestoreTokenRef.current;
     settingsResponderRef.current = null;
+    settingsThreadRef.current = null;
+    settingsOpenRef.current = false;
     setSettingsPage(null);
     requestAnimationFrame(() => {
+      if (restoreToken !== settingsRestoreTokenRef.current) return;
       const currentThread = store.view.snapshot?.selectedThreadId ?? null;
       if (currentThread !== threadBeforeSettings) return;
       if (responder?.isConnected) responder.focus({ preventScroll: true });
@@ -257,11 +270,11 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     if (!settingsOpen) return;
     const onEscape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== "Escape" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
       if (
         target?.closest(
-          'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="menu"], [role="listbox"], [role="dialog"], .chrome-popover-menu, .thread-list-popover, .modal',
+          'input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="email"], input[type="url"], input[type="tel"], input[type="number"], input[type="date"], input[type="datetime-local"], input[type="month"], input[type="time"], input[type="week"], textarea, select, [contenteditable="true"], [role="textbox"], [role="menu"], [role="listbox"], [role="dialog"], .chrome-popover-menu, .thread-list-popover, .modal',
         )
       ) {
         return;
@@ -273,14 +286,12 @@ export function App(): React.JSX.Element {
     return () => window.removeEventListener("keydown", onEscape);
   }, [settingsOpen]);
 
-  // Frozen RootView: choosing another conversation dismisses Settings; the
-  // first restoration after launch does not close an About deep link.
-  const selectedThreadRef = useRef<string | null>(null);
+  // Frozen RootView: choosing another conversation dismisses Settings. The
+  // comparison is against the thread captured when Settings opened, so going
+  // from no selection to the first conversation counts as a selection too.
   useEffect(() => {
-    const next = snapshot?.selectedThreadId ?? null;
-    const previous = selectedThreadRef.current;
-    selectedThreadRef.current = next;
-    if (settingsOpen && previous !== null && previous !== next) closeSettings();
+    if (!settingsOpen) return;
+    if ((snapshot?.selectedThreadId ?? null) !== settingsThreadRef.current) closeSettings();
   }, [snapshot?.selectedThreadId, settingsOpen]);
 
   useEffect(() => {
@@ -337,7 +348,8 @@ export function App(): React.JSX.Element {
           setPaletteOpen((v) => !v);
           return;
         case "openSettings":
-          openSettings();
+          if (settingsOpenRef.current) closeSettings();
+          else openSettings();
           return;
         case "toggleSidebar":
           setSidebarCollapsed((v) => !v);
@@ -759,7 +771,7 @@ export function App(): React.JSX.Element {
                 page={settingsPage}
                 className="settings-sidebar-overlay"
                 onBack={closeSettings}
-                onSelectPage={(page) => setSettingsPage(page)}
+                onSelectPage={selectSettingsPage}
               />
             )}
           </>

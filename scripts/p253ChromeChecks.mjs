@@ -528,6 +528,32 @@ export async function runP253ChromeChecks({
     null,
     { timeout: 8000 },
   );
+  await page.keyboard.press(`${mod}+Comma`);
+  const closedByChord = await page
+    .waitForSelector(".settings-modal", { state: "detached", timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  await page.keyboard.press(`${mod}+Comma`);
+  const reopenedOnLastPage = await page
+    .waitForSelector('.settings-pane[data-page="connections"]', { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  verify(
+    "P253-E2E-04d Ctrl/Cmd+, toggles Settings and reopens the last page",
+    closedByChord && reopenedOnLastPage,
+    { closedByChord, reopenedOnLastPage },
+  );
+
+  await page.keyboard.press("Escape");
+  const closedByEscape = await page
+    .waitForSelector(".settings-modal", { state: "detached", timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  verify("P253-E2E-04e Escape closes Settings from the page shell", closedByEscape, {
+    closedByEscape,
+  });
+  await page.keyboard.press(`${mod}+Comma`);
+  await page.waitForSelector('.settings-pane[data-page="connections"]', { timeout: 5000 });
   await page.locator(".settings-back-row").click();
   await page.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
   await page.keyboard.press(`${mod}+d`);
