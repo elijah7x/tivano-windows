@@ -30,6 +30,7 @@ import {
 import { createPortal } from "react-dom";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { TruncatedText } from "../textTruncation";
 
 function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -130,7 +131,9 @@ export function ChromeRowDivider(): React.JSX.Element {
 /* --------------------------------------------------------------------------
  * Tooltip. SwiftUI's `.help` is a native tooltip; Electron cannot reproduce
  * that platform control inside page content, so the Windows counterpart is
- * one shared delayed, keyboard-visible tooltip bubble owned by the chrome kit.
+ * one shared tooltip bubble owned by the chrome kit. Its 1.5s hover pause
+ * matches the delayed reveal of the native help tags `.help` produces,
+ * while keyboard focus remains immediate.
  * ------------------------------------------------------------------------ */
 
 export interface ChromeTooltipProps extends HTMLAttributes<HTMLSpanElement> {
@@ -210,6 +213,48 @@ export interface PopoverItemProps
   leading?: ReactNode;
 }
 
+/** Plain text of a node that contains no nested elements, or null when the
+ *  node carries markup whose styling flattening would lose. */
+function plainTextChildren(node: ReactNode): string | null {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) {
+    let out = "";
+    for (const part of node) {
+      const text = plainTextChildren(part);
+      if (text === null) return null;
+      out += text;
+    }
+    return out;
+  }
+  return null;
+}
+
+interface PlainPopoverTitle {
+  text: string;
+  className?: string | undefined;
+}
+
+/** Popovers.swift truncates the row title in the middle whether it is the
+ *  plain title or a rich titleText. The Windows counterpart measures plain
+ *  text, so a title that is one element around pure text (the file, branch,
+ *  project and group name rows) is flattened for measurement, keeping the
+ *  wrapper's className on the measured span so font and measurement match.
+ *  Titles with nested markup keep their structure and the CSS fallback. */
+function plainPopoverTitle(title: ReactNode): PlainPopoverTitle | null {
+  if (typeof title === "string" || typeof title === "number") {
+    return { text: String(title) };
+  }
+  if (!isValidElement(title)) return null;
+  const titleProps = title.props as { children?: ReactNode; className?: unknown };
+  const text = plainTextChildren(titleProps.children);
+  if (!text) return null;
+  return {
+    text,
+    className: typeof titleProps.className === "string" ? titleProps.className : undefined,
+  };
+}
+
 /** One 26px popover row. Choice rows keep the 14px check column whether or
  *  not they are the current value, as PopoverItem(isChecked:) does. */
 export const PopoverItem = forwardRef<HTMLButtonElement, PopoverItemProps>(
@@ -225,6 +270,7 @@ export const PopoverItem = forwardRef<HTMLButtonElement, PopoverItemProps>(
       type = "button",
       ...rest
     } = props;
+    const plainTitle = plainPopoverTitle(title);
     return (
       <button
         {...rest}
@@ -239,7 +285,9 @@ export const PopoverItem = forwardRef<HTMLButtonElement, PopoverItemProps>(
           </span>
         )}
         {leading && <span className="chrome-popover-leading">{leading}</span>}
-        <span className="chrome-popover-text">{title}</span>
+        {plainTitle
+          ? <TruncatedText text={plainTitle.text} mode="middle" stableWidth className={cx("chrome-popover-text chrome-popover-text-measured", plainTitle.className)} />
+          : <span className="chrome-popover-text">{title}</span>}
         {detail && <span className="chrome-popover-detail">{detail}</span>}
       </button>
     );
@@ -423,7 +471,11 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
         ? items[0]
         : delta === "last"
           ? items[items.length - 1]
-          : items[(Math.max(0, current) + delta + items.length) % items.length];
+          : current < 0
+            ? delta > 0
+              ? items[0]
+              : items[items.length - 1]
+            : items[(current + delta + items.length) % items.length];
     next?.focus();
   };
 
@@ -519,7 +571,7 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
                   <span className="chrome-select-check" aria-hidden="true">
                     {option.value === stringValue ? "✓" : ""}
                   </span>
-                  <span className="chrome-select-option-label">{option.label}</span>
+                  <TruncatedText text={option.label} mode="middle" stableWidth className="chrome-select-option-label" />
                 </button>
               </Fragment>
             );
@@ -551,7 +603,11 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
         onKeyDown={(event) => {
           onKeyDown?.(event);
           if (event.defaultPrevented) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            if (open) focusItem(event.key === "ArrowDown" ? 1 : -1);
+            else openMenu();
+          } else if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             openMenu();
           } else if (event.key === "Escape" && open) {
