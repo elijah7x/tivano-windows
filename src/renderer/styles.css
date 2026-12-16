@@ -8189,6 +8189,7 @@ html[data-paused="1"] .welcome-strip-chev {
    elbow from the macOS row, not a text arrow inside the title. */
 .row.helper-row {
   position: relative;
+  width: calc(100% - 24px);
   height: 24px;
   min-height: 24px;
   margin-left: 24px;

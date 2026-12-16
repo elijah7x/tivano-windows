@@ -95,7 +95,7 @@ const zhHans: Record<string, string> = {
   "Continue": "继续",
   "Continue this head in its own session": "在该子智能体自己的会话中继续",
   "Error": "错误",
-  "Today": "今日聚焦",
+  "Today": "今日",
   "Yesterday": "昨天",
   "Archive": "归档",
   "Search archived chats": "搜索已归档的聊天",
