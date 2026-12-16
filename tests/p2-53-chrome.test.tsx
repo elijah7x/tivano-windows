@@ -20,7 +20,7 @@ import { HydraMark } from "../src/renderer/components/HydraMark";
 import { NewThreadPrompt } from "../src/renderer/components/NewThreadPrompt";
 import { OpenInItems } from "../src/renderer/components/OpenInMenu";
 import { SETTINGS_PAGES, SettingsModal } from "../src/renderer/components/SettingsModal";
-import { Sidebar } from "../src/renderer/components/Sidebar";
+import { Sidebar, SettingsTray } from "../src/renderer/components/Sidebar";
 import { ThreadChangesTab } from "../src/renderer/components/ThreadChangesTab";
 import { translate } from "../src/renderer/i18n";
 import { LanguageContext } from "../src/renderer/locale";
@@ -345,18 +345,37 @@ describe("P2-53 window chrome simplification", () => {
     expect(html).not.toContain("composer-changes-anchor");
   });
 
-  it("renders all 8 consolidated Settings pages with no page-search field outside list filters", () => {
+  it("renders the frozen Settings page list in the shared tray with no page-search field outside list filters", () => {
     const { settings, snapshot, thread, info } = mockEnv("en");
     expect(SETTINGS_PAGES.map((p) => p.id)).toEqual([
       "appearance",
       "conversation",
+      "providers",
       "models",
       "hydra",
       "connections",
-      "shortcuts",
       "storage",
       "about",
     ]);
+
+    const navHtml = renderInLang(
+      "en",
+      createElement(SettingsTray, {
+        page: "appearance",
+        onBack: () => {},
+        onSelectPage: () => {},
+      }),
+    );
+    expect(navHtml).toContain('class="sidebar sidebar-tray settings-mode"');
+    expect(navHtml).toContain("settings-back-row");
+    expect(navHtml).toContain(">Home</span>");
+    for (const p of SETTINGS_PAGES) {
+      expect(navHtml).toContain(`data-settings-page="${p.id}"`);
+      expect(navHtml).toContain(p.label.replaceAll("&", "&amp;"));
+    }
+    expect(navHtml).not.toContain("Token usage");
+    expect(navHtml).not.toContain("Credits");
+    expect(navHtml).not.toContain('type="search"');
 
     const html = renderInLang(
       "en",
@@ -366,13 +385,13 @@ describe("P2-53 window chrome simplification", () => {
         threads: [thread],
         projects: snapshot.projects,
         tokenActivity: {},
+        page: "appearance",
         onClose: () => {},
       }),
     );
-    for (const p of SETTINGS_PAGES) {
-      expect(html).toContain(`data-settings-page="${p.id}"`);
-      expect(html).toContain(p.label.replaceAll("&", "&amp;"));
-    }
+    expect(html).toContain('class="settings-detail settings-modal"');
+    expect(html).toContain('data-page="appearance"');
+    expect(html).not.toContain("settings-nav");
     expect(html).not.toContain('type="search"');
     expect(html.toLowerCase()).not.toContain("search settings");
 
@@ -440,7 +459,7 @@ describe("P2-53 window chrome simplification", () => {
       }),
     );
     expect(aboutHtml).toContain("Droppy Code by Jordy Spruit");
-    expect(aboutHtml).toContain('aria-controls="settings-panel-about"');
+    expect(navHtml).toContain('aria-controls="settings-panel-about"');
     expect(aboutHtml).toContain('id="settings-panel-about"');
     expect(aboutHtml).toContain('aria-labelledby="settings-tab-about"');
 
@@ -459,10 +478,9 @@ describe("P2-53 window chrome simplification", () => {
     expect(openInHtml).toContain("Copy path");
 
     for (const [pageId, expectedText] of [
-      ["conversation", "New threads"],
-      ["models", "Codex CLI"],
+      ["conversation", "Keyboard shortcuts"],
+      ["models", "Models"],
       ["hydra", "Sub-agent"],
-      ["shortcuts", "Shortcuts"],
     ] as const) {
       const pageHtml = renderInLang(
         "en",
@@ -1139,13 +1157,34 @@ describe("P2-53 window chrome simplification", () => {
 
   it("localizes Settings pages and top-bar strings in zh-Hans", () => {
     expect(translate("zh-Hans", "More controls")).toBe("更多控件");
-    expect(translate("zh-Hans", "Models & Providers")).toBe("模型与服务商");
+    expect(translate("zh-Hans", "Home")).toBe("主界面");
+    expect(translate("zh-Hans", "Conversation")).toBe("对话");
+    expect(translate("zh-Hans", "Provider management")).toBe("服务商配置");
+    expect(translate("zh-Hans", "Model selection")).toBe("模型选择");
+    expect(translate("zh-Hans", "Sub-agents & Combos")).toBe("子代理与组合");
     expect(translate("zh-Hans", "Connections")).toBe("连接");
     expect(translate("zh-Hans", "Storage")).toBe("存储空间");
-    expect(translate("zh-Hans", "Version & About")).toBe("版本与关于");
+    expect(translate("zh-Hans", "Version")).toBe("版本");
     expect(translate("zh-Hans", "No changes yet")).toBe("暂无改动");
 
     const { settings, snapshot, thread, info } = mockEnv("zh-Hans");
+    const zhNav = renderInLang(
+      "zh-Hans",
+      createElement(SettingsTray, {
+        page: "appearance",
+        onBack: () => {},
+        onSelectPage: () => {},
+      }),
+    );
+    expect(zhNav).toContain("主界面");
+    expect(zhNav).toContain("外观");
+    expect(zhNav).toContain("对话");
+    expect(zhNav).toContain("服务商配置");
+    expect(zhNav).toContain("模型选择");
+    expect(zhNav).toContain("子代理模式");
+    expect(zhNav).toContain("连接");
+    expect(zhNav).toContain("版本");
+
     const zhModal = renderInLang(
       "zh-Hans",
       createElement(SettingsModal, {
@@ -1154,12 +1193,11 @@ describe("P2-53 window chrome simplification", () => {
         threads: [thread],
         projects: snapshot.projects,
         tokenActivity: {},
+        page: "appearance",
         onClose: () => {},
       }),
     );
-    expect(zhModal).toContain("模型与服务商");
-    expect(zhModal).toContain("连接");
-    expect(zhModal).toContain("版本与关于");
+    expect(zhModal).toContain('aria-label="设置"');
 
     const zhConnections = renderInLang(
       "zh-Hans",
@@ -1169,7 +1207,7 @@ describe("P2-53 window chrome simplification", () => {
         threads: [thread],
         projects: snapshot.projects,
         tokenActivity: {},
-        initialPage: "connections",
+        page: "connections",
         onClose: () => {},
       }),
     );
@@ -1194,11 +1232,18 @@ describe("P2-53 window chrome simplification", () => {
     expect(css).toContain("border-radius: 16px");
     expect(css).toContain('.thread-changes-pop[data-anchor="topbar"]');
     expect(css).toContain(".chrome-capsule");
-    expect(css).toContain(".settings-nav");
+    expect(css).toContain(".settings-page-list");
+    expect(css).toContain(".settings-back-row");
+    expect(css).toContain("max-width: 680px");
+    expect(css).toContain("mask-image: linear-gradient");
+    expect(css).toContain(".settings-page-column .chrome-section");
+    expect(css).toContain("margin-bottom: 44px");
+    expect(css).toContain(".settings-page-column .chrome-section-head");
+    expect(css).toContain("margin-bottom: 14px");
 
-    const regularRule = ruleBlock(".settings-modal .modal-actions button");
+    const regularRule = ruleBlock(".settings-modal .ml-newgroup");
     expect(regularRule).toContain(".settings-modal .choice,");
-    expect(regularRule).toContain(".settings-modal .ml-newgroup,");
+    expect(regularRule).toContain(".settings-modal .ml-newgroup {");
     expect(regularRule).toContain("min-height: 28px");
     expect(regularRule).toContain("height: 28px");
 

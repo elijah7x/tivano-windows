@@ -364,7 +364,7 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
     window.tivano.invoke("settings:set", { externalControlEnabled: true }));
   await wait(200);
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 10000 });
+  await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="connections"]').click();
   await page.waitForSelector(".control-status", { timeout: 10000 });
   const alphaSwitch = page.locator('.choice-row button[role="switch"]', { hasText: "Alpha" });
@@ -443,10 +443,10 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
   const staleClient = join(cliDir, "older-tivano.mjs");
   overwriteCli(
     `#!/bin/sh\n# tivano-cli-shim: ${staleClient}\nexec node "${staleClient}" "$@"\n`);
-  await page.locator(".modal-actions .primary").click();
-  await page.waitForSelector(".modal", { state: "detached", timeout: 10000 });
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 10000 });
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 10000 });
+  await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="connections"]').click();
   await page.waitForSelector('[data-testid="cli-status"]', { timeout: 10000 });
   await waitCliText("older copy");
@@ -490,7 +490,7 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
     .catch((e) => ({ err: String(e) }));
   verify("LC-31 tivano.mjs info round trip",
     cliRun?.info?.edition === "dev" && cliRun?.info?.version === 1, cliRun);
-  await page.locator(".modal-actions .primary").click();
+  await page.locator(".settings-back-row").click();
 
   // restore the persisted gates so later suites inherit a clean default
   await page.evaluate(() =>

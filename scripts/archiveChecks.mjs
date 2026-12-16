@@ -44,7 +44,7 @@ export async function runArchiveChecks({
   };
   const openSettings = async (page) => {
     await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-    await page.waitForSelector(".modal", { timeout: 10000 });
+    await page.waitForSelector(".settings-modal", { timeout: 10000 });
     await page.locator('[data-settings-page="storage"]').click();
     await page.waitForSelector(".archive-section", { timeout: 10000 });
     await page.waitForSelector(".archive-picker", { timeout: 10000 });
@@ -236,8 +236,8 @@ export async function runArchiveChecks({
 
   // ---- sidebar-level archive/pin (restores the previous module's
   // ARCHIVE-*/PIN-* coverage on top of the new settings page) ----------
-  await page.locator(".modal-actions .primary").click();
-  await page.waitForSelector(".modal", { state: "detached", timeout: 10000 });
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 10000 });
   const liveRow = page.locator(".row", { hasText: "live thread" }).first();
 
   // ARCH-14: pin persists and the pinned row leads its project group.

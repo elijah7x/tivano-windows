@@ -2,8 +2,10 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Sidebar: project groups and thread rows in the macOS v3.2.2 floating tray.
 // Ported from Tivano for macOS v3.2.2: Tivano/App/Views/Sidebar/SidebarView.swift,
-// SidebarPorthole.swift, ShelfPopover.swift, FocusExpiryScheduler.swift, and
-// SidebarTrayModifier in Tivano/UI/Chrome/Chrome.swift.
+// SidebarPorthole.swift, ShelfPopover.swift, FocusExpiryScheduler.swift,
+// SidebarTrayModifier in Tivano/UI/Chrome/Chrome.swift. The Settings tray
+// navigation is ported from Tivano for macOS v3.4.0: SettingsSidebar,
+// SettingsBackRow and SettingsPageList in Tivano/App/Views/Settings/SettingsView.swift.
 // Electron has no window.prompt/confirm, so rename/create use inline fields,
 // thread delete uses a two-tap armed confirmation on the row itself, and
 // project removal opens an anchored confirmation popover beside the project row.
@@ -37,6 +39,7 @@ import {
 } from "../../shared/skylight";
 import { worktreeCreateExceptionMessage, worktreeCreateFailureMessage } from "../worktreeError";
 import { PopoverItem, PopoverMenu, ChromeTextInput } from "./ChromeControls";
+import { SETTINGS_PAGES, type SettingsPageId } from "./SettingsModal";
 
 /** P2-34 (frozen SidebarView RowActionsButton): a thread row's hover strip
  *  keeps the immediate affordances but never a bare archive button — archive
@@ -191,12 +194,115 @@ export function SidebarGlyph(props: { name: "new-thread" | "focus" | "search" | 
   return <svg {...common}><circle cx="3.7" cy="4.6" r=".8" fill="currentColor" stroke="none" /><circle cx="3.7" cy="8.5" r=".8" fill="currentColor" stroke="none" /><circle cx="3.7" cy="12.4" r=".8" fill="currentColor" stroke="none" /><path d="M6.5 4.6h7" /><path d="M6.5 8.5h7" /><path d="M6.5 12.4h7" /></svg>;
 }
 
+/** Sculpted swallowtail wedge from SettingsBackMark: no horizontal shaft. */
+function SettingsBackMark(): React.JSX.Element {
+  return (
+    <svg className="settings-back-mark" viewBox="0 0 7.8 9" aria-hidden="true" focusable="false">
+      <path
+        d="M0.25 4.5 L7.55 0.25 L4.85 4.5 L7.55 8.75 Z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="0.7"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** Frozen SettingsSidebar content: traffic-light spacer, the 主界面 back row,
+ *  then an icon-less page list with the leading tick scale. */
+export function SettingsSidebarContent(props: {
+  page: SettingsPageId;
+  onBack: () => void;
+  onSelectPage: (page: SettingsPageId) => void;
+}): React.JSX.Element {
+  const t = useT();
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  return (
+    <div className="settings-sidebar-content">
+      <div className="settings-traffic-spacer" aria-hidden="true" />
+      <button
+        type="button"
+        className="settings-back-row"
+        title={t("Back to your threads")}
+        aria-label={t("Back to your threads")}
+        onClick={props.onBack}
+      >
+        <span className="settings-back-mark-box"><SettingsBackMark /></span>
+        <span className="settings-back-title">{t("Home")}</span>
+      </button>
+      <div className="settings-page-list" role="tablist" aria-orientation="vertical" aria-label={t("Settings pages")}>
+        {SETTINGS_PAGES.map((item, idx) => {
+          const distance = hoveredIndex === null ? null : Math.abs(hoveredIndex - idx);
+          const selected = props.page === item.id;
+          return (
+            <button
+              key={item.id}
+              id={`settings-tab-${item.id}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`settings-panel-${item.id}`}
+              tabIndex={selected ? 0 : -1}
+              data-settings-page={item.id}
+              data-hover-distance={distance ?? ""}
+              className={`settings-page-row${selected ? " selected" : ""}${distance === 0 ? " hovered" : ""}${distance === 1 ? " neighbor" : ""}`}
+              onClick={() => props.onSelectPage(item.id)}
+              onMouseEnter={() => setHoveredIndex(idx)}
+              onMouseLeave={() => setHoveredIndex((cur) => (cur === idx ? null : cur))}
+              onFocus={() => setHoveredIndex(idx)}
+              onBlur={() => setHoveredIndex((cur) => (cur === idx ? null : cur))}
+              onKeyDown={(e) => {
+                let nextIdx: number | null = null;
+                if (e.key === "ArrowDown") nextIdx = (idx + 1) % SETTINGS_PAGES.length;
+                else if (e.key === "ArrowUp") nextIdx = (idx - 1 + SETTINGS_PAGES.length) % SETTINGS_PAGES.length;
+                else if (e.key === "Home") nextIdx = 0;
+                else if (e.key === "End") nextIdx = SETTINGS_PAGES.length - 1;
+                if (nextIdx === null) return;
+                e.preventDefault();
+                const nextPage = SETTINGS_PAGES[nextIdx]!;
+                props.onSelectPage(nextPage.id);
+                e.currentTarget.parentElement
+                  ?.querySelector<HTMLButtonElement>(`#settings-tab-${nextPage.id}`)
+                  ?.focus();
+              }}
+            >
+              <span className="settings-row-tick" aria-hidden="true" />
+              <span className="settings-page-title">{t(item.label)}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function SettingsTray(props: {
+  page: SettingsPageId;
+  className?: string | undefined;
+  onBack: () => void;
+  onSelectPage: (page: SettingsPageId) => void;
+}): React.JSX.Element {
+  const t = useT();
+  return (
+    <nav className={`sidebar sidebar-tray settings-mode${props.className ? ` ${props.className}` : ""}`} aria-label={t("Settings")}>
+      <SettingsSidebarContent
+        page={props.page}
+        onBack={props.onBack}
+        onSelectPage={props.onSelectPage}
+      />
+    </nav>
+  );
+}
+
 export function Sidebar(props: {
   snapshot: Snapshot;
   finishFlashes?: Readonly<Record<string, WeatherFlashStatus>> | undefined;
   settingsOpen?: boolean | undefined;
   /** The sidebar's edge is being dragged. */
   isDragging?: boolean | undefined;
+  /** Kept mounted but visually covered while Settings uses the same tray slot. */
+  hiddenForSettings?: boolean | undefined;
   inPopover?: boolean | undefined;
   onOpenSettings: () => void;
   onOpenPalette: () => void;
@@ -1130,7 +1236,7 @@ export function Sidebar(props: {
   };
 
   return (
-    <nav className="sidebar sidebar-tray" aria-label={t("Thread list")}>
+    <nav className={`sidebar sidebar-tray${props.hiddenForSettings ? " settings-hidden" : ""}`} aria-label={t("Thread list")}>
       {!props.inPopover && props.onToggleSidebar && (
         <div className="sidebar-window-controls">
           <span className="grow" />

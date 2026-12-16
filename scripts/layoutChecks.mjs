@@ -319,8 +319,8 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
   await waitSnap(page2, (s) => s.settings.weatherWindowMode === "full");
   await page2.waitForSelector(".skylight", { state: "detached", timeout: 8000 });
   // Close Settings so the app is unpaused and the Full window overlay renders.
-  await page2.locator(".modal-actions .primary").click();
-  await page2.waitForSelector(".modal", { state: "detached", timeout: 5000 });
+  await page2.locator(".settings-back-row").click();
+  await page2.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
   await page2.waitForSelector('.weather-window-layer[data-weather="awaiting"]', { timeout: 8000 });
   // The pulse fades in over 1.05 s and plays behind the sidebar and the chat.
   await new Promise((r) => setTimeout(r, 1500));
@@ -344,8 +344,8 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
   await page2.waitForSelector(".weather-picker", { timeout: 8000 });
   await page2.locator('.weather-picker .chrome-visual-tile[data-weather-mode="porthole"]').click();
   await waitSnap(page2, (s) => s.settings.weatherWindowMode === "porthole");
-  await page2.locator(".modal-actions .primary").click();
-  await page2.waitForSelector(".modal", { state: "detached", timeout: 5000 });
+  await page2.locator(".settings-back-row").click();
+  await page2.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
   await page2.waitForSelector(".weather-window-layer", { state: "detached", timeout: 8000 });
   await page2.waitForSelector('.skylight[data-weather="awaiting"]', { timeout: 8000 });
   verify("SKY-05b Settings > Appearance Weather window Porthole restores porthole", true);

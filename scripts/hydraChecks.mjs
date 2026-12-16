@@ -71,14 +71,14 @@ export async function runHydraChecks({
   const openSettings = async (page) => {
     await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
     await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-    await page.waitForSelector(".modal", { timeout: 10000 });
+    await page.waitForSelector(".settings-modal", { timeout: 10000 });
     await page.locator('[data-settings-page="hydra"]').click();
     await page.waitForSelector(".hydra-section", { timeout: 10000 });
     await waitIdle(page);
   };
   const closeSettings = async (page) => {
-    await page.locator(".modal-actions .primary").click();
-    await page.waitForSelector(".modal", { state: "detached", timeout: 10000 });
+    await page.locator(".settings-back-row").click();
+    await page.waitForSelector(".settings-modal", { state: "detached", timeout: 10000 });
   };
   const newThread = async (page) => {
     await page.locator('button[title="New thread"]').click();
@@ -287,7 +287,7 @@ export async function runHydraChecks({
   // HY-09: zh rendering — the frozen copy is translated, not left English.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 10000 });
+  await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="hydra"]').click();
   await page.waitForSelector(".hydra-section", { timeout: 10000 });
   const zhTitle = await page.locator(".hydra-section h3").first().textContent();
@@ -298,7 +298,7 @@ export async function runHydraChecks({
     { zhTitle, zhNote },
   );
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await page.locator(".modal-actions .primary").click();
+  await page.locator(".settings-back-row").click();
 
   await boundedClose(app, proc);
 

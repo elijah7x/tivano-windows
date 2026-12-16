@@ -48,9 +48,9 @@ export async function runMcpChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
   const openSettings = async () => {
-    if ((await page.locator(".modal").count()) === 0) {
+    if ((await page.locator(".settings-modal").count()) === 0) {
       await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-      await page.waitForSelector(".modal", { timeout: 8000 });
+      await page.waitForSelector(".settings-modal", { timeout: 8000 });
     }
     await page.locator('[data-settings-page="connections"]').click();
     await page.locator(".mcp-section").scrollIntoViewIfNeeded();
@@ -203,7 +203,7 @@ export async function runMcpChecks({
   const page2 = await s2.app.firstWindow();
   await page2.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page2.waitForSelector(".modal", { timeout: 8000 });
+  await page2.waitForSelector(".settings-modal", { timeout: 8000 });
   await page2.locator('[data-settings-page="connections"]').click();
   await page2.locator(".mcp-section").scrollIntoViewIfNeeded();
   verify(
@@ -287,7 +287,7 @@ export async function runMcpChecks({
     );
 
     await page3.locator(".settings-corner-btn, .chat-settings-btn").click();
-    await page3.waitForSelector(".modal", { timeout: 8000 });
+    await page3.waitForSelector(".settings-modal", { timeout: 8000 });
     await page3.locator('[data-settings-page="connections"]').click();
     await page3.locator(".mcp-section").scrollIntoViewIfNeeded();
     const rHttp = page3.locator(".mcp-row", { hasText: "httpx" }).first();

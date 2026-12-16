@@ -54,10 +54,10 @@ export async function runShortcutChecks({
 
   // --- settings section renders all 17 rows with chord labels ----------
   await press("Meta+,");
-  await page.locator(".modal").waitFor({ timeout: 8000 });
-  await page.locator('[data-settings-page="shortcuts"]').click();
+  await page.locator(".settings-modal").waitFor({ timeout: 8000 });
+  await page.locator('[data-settings-page="conversation"]').click();
   await page.evaluate(() => {
-    const h = [...document.querySelectorAll(".modal h3")].find((x) => x.textContent === "Keyboard shortcuts");
+    const h = [...document.querySelectorAll(".settings-modal h3")].find((x) => x.textContent === "Keyboard shortcuts");
     h?.scrollIntoView();
   });
   // v2.2.34: 18 chorded commands (incl. quickChat) + 1 master toggle row.
@@ -116,10 +116,10 @@ export async function runShortcutChecks({
 
   // --- record again then verify it actually DISPATCHES ------------------
   await press("Meta+,");
-  await page.locator(".modal").waitFor({ timeout: 8000 });
-  await page.locator('[data-settings-page="shortcuts"]').click();
+  await page.locator(".settings-modal").waitFor({ timeout: 8000 });
+  await page.locator('[data-settings-page="conversation"]').click();
   await page.evaluate(() => {
-    const h = [...document.querySelectorAll(".modal h3")].find((x) => x.textContent === "Keyboard shortcuts");
+    const h = [...document.querySelectorAll(".settings-modal h3")].find((x) => x.textContent === "Keyboard shortcuts");
     h?.scrollIntoView();
   });
   const termRow2 = page.locator(".shortcut-row", { hasText: "Toggle terminal" });
@@ -247,14 +247,14 @@ export async function runShortcutChecks({
   );
   await pageB.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await pageB.keyboard.press("Meta+,");
-  await pageB.locator(".modal").waitFor({ timeout: 8000 });
-  await pageB.locator('[data-settings-page="shortcuts"]').click();
+  await pageB.locator(".settings-modal").waitFor({ timeout: 8000 });
+  await pageB.locator('[data-settings-page="conversation"]').click();
   await pageB.evaluate(() => {
-    const h = [...document.querySelectorAll(".modal h3")].find((x) => x.textContent?.includes("快捷键"));
+    const h = [...document.querySelectorAll(".settings-modal h3")].find((x) => x.textContent?.includes("快捷键"));
     h?.scrollIntoView();
   });
   const zhSection = await pageB.evaluate(() =>
-    [...document.querySelectorAll(".modal h3")].map((x) => x.textContent),
+    [...document.querySelectorAll(".settings-modal h3")].map((x) => x.textContent),
   );
   verify("SC-19 zh section renders localized", zhSection.includes("键盘快捷键"), zhSection);
   await pageB.screenshot({ path: `${outDir}/98-shortcuts-zh.png` });

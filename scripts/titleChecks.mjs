@@ -79,11 +79,11 @@ export async function runTitleChecks({
   // zh settings section screenshot.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.locator(".settings-corner-btn, .chat-settings-btn").last().click();
-  await page.waitForSelector(".modal", { timeout: 10000 });
+  await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const modelBtn = page.locator('[data-testid="text-generation-model-button"]');
   await modelBtn.waitFor({ timeout: 10000 });
-  const heads = await page.locator(".modal h3").allInnerTexts();
+  const heads = await page.locator(".settings-modal h3").allInnerTexts();
   const btnText = await modelBtn.innerText();
   await modelBtn.click();
   const pop = page.locator('[data-testid="text-generation-model-popover"]');
@@ -100,7 +100,7 @@ export async function runTitleChecks({
   );
   await page.screenshot({ path: join(outDir, "91-title-gen-zh.png") });
   await page.locator('[data-testid="tg-choice-automatic"]').click();
-  await page.locator(".modal-actions .primary").click();
+  await page.locator(".settings-back-row").click();
   let c = await boundedClose(app, proc);
   ledger.exited = c.exited;
   ledger.outcome = c.outcome;

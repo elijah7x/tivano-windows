@@ -363,9 +363,9 @@ try {
 
   // settings: theme + About attribution
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.waitForSelector(".modal");
+  await page.waitForSelector(".settings-modal");
   await page.locator('[data-settings-page="about"]').click();
-  const about = await page.locator(".modal .about").last().innerText();
+  const about = await page.locator(".settings-modal .about").last().innerText();
   check(
     "About carries upstream attribution",
     about.includes("Droppy Code by Jordy Spruit") &&
@@ -376,7 +376,7 @@ try {
     "About is honest about the mock provider",
     /Mock Provider|模拟提供方/.test(about) && /synthetic|合成/.test(about),
   );
-  const creditsSection = page.locator(".modal .credits-section");
+  const creditsSection = page.locator(".settings-modal .credits-section");
   const creditsText = await creditsSection.innerText();
   check(
     "About Credits shows attribution and compact project list including Synara",
@@ -402,12 +402,13 @@ try {
   // switch to zh-Hans and confirm localization lands
   await page.locator('[data-settings-page="appearance"]').click();
   await chooseChromeSelect(page, 'button[aria-label="App language"]', "zh-Hans");
-  await page.waitForFunction(() => document.body.innerText.includes("对话列表"), null, {
+  await page.waitForFunction(() => document.body.innerText.includes("外观"), null, {
     timeout: 5000,
   });
   check("zh-Hans applies to the chrome", true);
   await page.screenshot({ path: join(outDir, "05-zh-hans.png") });
-  await page.getByRole("button", { name: "关闭" }).click();
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
 
   // park a SECOND turn at a pending approval — then require the pending
   // state to be durable on disk before killing, not merely "300ms later"

@@ -44,7 +44,7 @@ export async function runThemeChecks({
 
   // TH-01: the picker button carries the current accent swatch + name.
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 8000 });
+  await page.waitForSelector(".settings-modal", { timeout: 8000 });
   const btnText = await page.locator(".theme-btn").innerText();
   verify("TH-01", btnText.includes("Avocado"), btnText);
 
@@ -126,8 +126,8 @@ export async function runThemeChecks({
     { zhFirst, zhBtnText });
   await page.locator(".theme-btn").click();
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await page.locator(".modal-actions .primary").click();
-  await page.waitForSelector(".modal", { state: "detached", timeout: 5000 });
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
 
   // TH-07: restart keeps the picked accent and appearanceMode.
   await boundedClose(app, proc);
@@ -170,7 +170,7 @@ export async function runThemeChecks({
   );
   const osAccentHex = normalizeOsAccent(rawOsAccent);
   await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page2.waitForSelector(".modal", { timeout: 8000 });
+  await page2.waitForSelector(".settings-modal", { timeout: 8000 });
   await page2.locator(".theme-btn").click();
   await page2.waitForSelector(".theme-menu", { timeout: 5000 });
   await page2.locator('.theme-menu [role="menuitemradio"]', { hasText: "System Accent" }).click();
@@ -190,8 +190,8 @@ export async function runThemeChecks({
       && sysState.accent.toLowerCase() === `#${expectedSysHex.toLowerCase()}`
       && sysState.swatchBg === hexToRgbCss(expectedSysHex),
     { rawOsAccent, osAccentHex, snapSystemAccent: snapSys.info.systemAccentColor, sysState });
-  await page2.locator(".modal-actions .primary").click();
-  await page2.waitForSelector(".modal", { state: "detached", timeout: 5000 });
+  await page2.locator(".settings-back-row").click();
+  await page2.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
 
   await boundedClose(s2.app, s2.proc);
   check("TH-10", true, "clean shutdown");
