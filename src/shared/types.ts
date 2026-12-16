@@ -984,6 +984,18 @@ export interface ChatThread {
    */
   sortOrder?: number;
   /**
+   * v3.2.2 activity layout: manual position inside this thread's Tasks
+   * group (frozen ChatThread.activityOrder, ascending). It is independent
+   * from the project-layout sortOrder above.
+   */
+  activityOrder?: number;
+  /**
+   * v3.2.2 activity layout: the local day for which activityOrder applies
+   * (frozen ChatThread.activityOrderDay). Once the thread is active on a
+   * later day it returns to newest-first ordering inside that day.
+   */
+  activityOrderDay?: number;
+  /**
    * F28: an unseen finished/errored/interrupted result. Set on turn end
    * unless the user stopped the turn themselves (cancelled) or answered
    * its card (denied), or the thread was on screen; cleared on select.

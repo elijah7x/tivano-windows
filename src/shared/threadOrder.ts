@@ -2,9 +2,42 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F01/F02 affiliation ordering — frozen AppModel.threads(in:) sort:
 // pinned first, then sortOrder ascending, threads never reordered (nil
-// sortOrder) stay on top, newest createdAt last.
+// sortOrder) stay on top, newest createdAt last. The v3.2.2 activity
+// ordering below translates ChatThread.orderedByActivity from Library.swift.
 
 import type { ChatThread, Project } from "./types";
+
+export function startOfLocalDay(time: number): number {
+  const d = new Date(time);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+export function sameLocalDay(a: number, b: number): boolean {
+  const left = new Date(a);
+  const right = new Date(b);
+  return (
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate()
+  );
+}
+
+function validActivityOrder(thread: ChatThread): number | undefined {
+  if (thread.activityOrder === undefined || thread.activityOrderDay === undefined) return undefined;
+  return sameLocalDay(thread.activityOrderDay, thread.updatedAt) ? thread.activityOrder : undefined;
+}
+
+/** Frozen ChatThread.orderedByActivity: a manual place counts only on the
+ *  day it was taken; unplaced threads lead, then activity recency breaks ties. */
+export function compareThreadsByActivity(a: ChatThread, b: ChatThread): number {
+  const left = validActivityOrder(a);
+  const right = validActivityOrder(b);
+  if (left !== undefined && right !== undefined && left !== right) return left - right;
+  if (left === undefined && right !== undefined) return -1;
+  if (left !== undefined && right === undefined) return 1;
+  return b.updatedAt - a.updatedAt;
+}
 
 export function compareThreads(a: ChatThread, b: ChatThread): number {
   if (!!a.isPinned !== !!b.isPinned) return a.isPinned ? -1 : 1;

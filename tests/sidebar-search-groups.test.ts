@@ -72,6 +72,36 @@ describe("sidebar Tasks activity grouping", () => {
   });
 
 
+  it("uses a same-day manual activity order and ignores it after the activity day changes", () => {
+    const now = new Date();
+    now.setHours(15, 0, 0, 0);
+    const today = now.getTime();
+    const todayStart = at(today, 0);
+    const yesterdayStart = at(today - DAY, 0);
+    const second = thread("manual-second", at(today, 9), {
+      activityOrder: 1,
+      activityOrderDay: todayStart,
+    });
+    const first = thread("manual-first", at(today, 8), {
+      activityOrder: 0,
+      activityOrderDay: todayStart,
+    });
+    const unplaced = thread("unplaced", at(today, 7));
+    const stale = thread("stale-order", at(today, 10), {
+      activityOrder: 0,
+      activityOrderDay: yesterdayStart,
+    });
+    const groups = sidebarTaskGroups([second, first, unplaced, stale]);
+    // Nil placement leads, newest-first; valid manual places then keep their
+    // order. The stale stamp counts as nil because its day no longer matches.
+    expect(groups.dayGroups[0]?.threads.map((th) => th.id)).toEqual([
+      "stale-order",
+      "unplaced",
+      "manual-first",
+      "manual-second",
+    ]);
+  });
+
   it("renders the grouped Tasks sections and keeps helpers under their parent", () => {
     const now = new Date();
     now.setHours(15, 0, 0, 0);

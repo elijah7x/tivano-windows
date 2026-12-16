@@ -59,21 +59,26 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     store.close();
   });
 
-  it("a dragged thread inherits the target's pin state", async () => {
+  it("standalone activity moves preserve pin state and stay inside the pinned group", async () => {
     const { engine, store } = make();
     const a = engine.createThread(null, "a");
     engine.setThreadPinned(a.id, true);
     await tick();
     const c = engine.createThread(null, "c");
-    // Unpinned c drops ABOVE pinned a → c takes the pin.
-    expect(engine.moveThread(c.id, a.id, false)).toBe(true);
+    engine.setThreadPinned(c.id, true);
+    // Both rows are pinned, so c may settle below a; unlike a project move,
+    // the v3.2.2 activity move never uses the target's pin state.
+    expect(engine.moveThread(c.id, a.id, true)).toBe(true);
     expect(threadOf(engine, c.id).isPinned).toBe(true);
+    expect(threadOf(engine, a.id).activityOrder).toBe(0);
+    expect(threadOf(engine, c.id).activityOrder).toBe(1);
     await tick();
-    // Pinned c drops onto unpinned b → c loses the pin.
+    // A pinned row and an unpinned row belong to different activity groups.
     const b = engine.createThread(null, "b");
     await tick();
-    expect(engine.moveThread(c.id, b.id, true)).toBe(true);
-    expect(threadOf(engine, c.id).isPinned).toBe(false);
+    expect(engine.moveThread(c.id, b.id, true)).toBe(false);
+    expect(threadOf(engine, c.id).isPinned).toBe(true);
+    expect(threadOf(engine, b.id).isPinned ?? false).toBe(false);
     store.close();
   });
 
@@ -97,6 +102,25 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     expect(engine.moveThread(b.id, a.id, false)).toBe(false);
     expect(threadOf(engine, a.id).sortOrder).toBeUndefined();
     expect(threadOf(engine, b.id).sortOrder).toBeUndefined();
+    store.close();
+  });
+
+  it("refuses unpinned activity moves across different updatedAt days", async () => {
+    const { engine, store } = make();
+    const a = engine.createThread(null, "older");
+    await tick();
+    const b = engine.createThread(null, "newer");
+    const now = new Date();
+    now.setHours(12, 0, 0, 0);
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    store.update(() => {
+      threadOf(engine, a.id).updatedAt = yesterday.getTime();
+      threadOf(engine, b.id).updatedAt = now.getTime();
+    });
+    expect(engine.moveThread(b.id, a.id, true)).toBe(false);
+    expect(threadOf(engine, a.id).activityOrder).toBeUndefined();
+    expect(threadOf(engine, b.id).activityOrder).toBeUndefined();
     store.close();
   });
 
@@ -167,7 +191,7 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     store.close();
   });
 
-  it("ordering and affiliation changes survive a store reopen", () => {
+  it("ordering and affiliation changes survive a store reopen", async () => {
     const root = tmp();
     const { engine, store } = make(root);
     const p = engine.createProject("proj");
@@ -178,12 +202,19 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     engine.moveThreadToProject(solo.id, p.id);
     const q = engine.createProject("q");
     engine.moveProject(q.id, p.id, false);
+    const activityA = engine.createThread(null, "activity-a");
+    await tick();
+    const activityB = engine.createThread(null, "activity-b");
+    expect(engine.moveThread(activityB.id, activityA.id, true)).toBe(true);
     store.close();
     const store2 = new Store(root);
     store2.open();
     const engine2 = new Engine(store2, new MockProvider({ tickMs: 1 }), root, "0.0.0-test");
     expect(order(engine2, p.id)).toEqual([solo.id, b.id, a.id]);
     expect(engine2.snapshot().projects.map((x) => x.id)).toEqual([q.id, p.id]);
+    expect(threadOf(engine2, activityA.id).activityOrder).toBe(0);
+    expect(threadOf(engine2, activityB.id).activityOrder).toBe(1);
+    expect(threadOf(engine2, activityB.id).activityOrderDay).toBeTypeOf("number");
     store2.close();
   });
 });

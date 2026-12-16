@@ -1,12 +1,10 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-16.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Ported from Tivano v3.2.2 (tag v3.2.2):
-//   Tivano/App/Views/Sidebar/SidebarView.swift (tasksActivityGroups)
-//   Tivano/Core/Models/Library.swift (orderedByActivity)
-// The Windows thread record does not yet persist the frozen per-day
-// activityOrder stamp; the existing manual sortOrder is its local counterpart,
-// with the same updatedAt-descending fallback inside each group.
+//   Tivano/App/Views/Sidebar/SidebarView.swift (activityGroups, dayTitle)
+//   Tivano/Core/Models/Library.swift (ChatThread.orderedByActivity)
 
+import { compareThreadsByActivity, startOfLocalDay } from "../shared/threadOrder";
 import type { ChatThread } from "../shared/types";
 
 export interface SidebarTaskDayGroup {
@@ -20,38 +18,32 @@ export interface SidebarTaskGroups {
   dayGroups: SidebarTaskDayGroup[];
 }
 
-const startOfDay = (time: number): number => {
-  const d = new Date(time);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-const byActivity = (a: ChatThread, b: ChatThread): number => {
-  // orderedByActivity's Windows counterpart: the existing manual sortOrder
-  // is the activity-order stamp this build has; unplaced threads lead, then
-  // activity recency breaks ties exactly like the frozen fallback.
-  const left = a.sortOrder;
-  const right = b.sortOrder;
-  if (left !== undefined && right !== undefined && left !== right) return left - right;
-  if (left === undefined && right !== undefined) return -1;
-  if (left !== undefined && right === undefined) return 1;
-  return b.updatedAt - a.updatedAt;
-};
+/** Calendar-day difference without DST-shaped 23/25 hour days. */
+function calendarDayDiff(fromDayStart: number, toDayStart: number): number {
+  const from = new Date(fromDayStart);
+  const to = new Date(toDayStart);
+  const fromUtc = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  const toUtc = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
+  return Math.round((toUtc - fromUtc) / DAY_MS);
+}
 
-/** Frozen SidebarView.tasksActivityGroups: pinned tasks lead in their own
- *  section, then unpinned tasks are split into consecutive local-day groups
- *  after sorting by activity. */
+/** Frozen SidebarView.activityGroups: pinned tasks lead in their own section;
+ *  unpinned tasks are first grouped by updatedAt-descending day, and only the
+ *  rows inside each resulting group use the frozen per-day activity order. */
 export function sidebarTaskGroups(tasks: readonly ChatThread[]): SidebarTaskGroups {
-  const pinned = tasks.filter((thread) => thread.isPinned).slice().sort(byActivity);
-  const unpinned = tasks.filter((thread) => !thread.isPinned).slice().sort(byActivity);
+  const pinned = tasks.filter((thread) => thread.isPinned).slice().sort(compareThreadsByActivity);
+  const unpinned = tasks.filter((thread) => !thread.isPinned).slice().sort((a, b) => b.updatedAt - a.updatedAt);
   const dayGroups: SidebarTaskDayGroup[] = [];
   for (const thread of unpinned) {
-    const dayStart = startOfDay(thread.updatedAt);
+    const dayStart = startOfLocalDay(thread.updatedAt);
     const key = String(dayStart);
     const last = dayGroups[dayGroups.length - 1];
     if (last && last.key === key) last.threads.push(thread);
     else dayGroups.push({ key, dayStart, threads: [thread] });
   }
+  for (const group of dayGroups) group.threads.sort(compareThreadsByActivity);
   return { pinned, dayGroups };
 }
 
@@ -59,21 +51,17 @@ export type SidebarTaskDayTitle =
   | { kind: "today" }
   | { kind: "yesterday" }
   | { kind: "weekday"; dayStart: number }
-  | { kind: "date"; dayStart: number };
+  | { kind: "date"; dayStart: number; includeYear: boolean };
 
 /** Frozen activityGroupTitle classification: Today, Yesterday, the weekday
- *  inside the current week, otherwise the date. */
+ *  for any row less than seven calendar days old, month+day in the current
+ *  year, otherwise month+day+year. */
 export function sidebarTaskDayTitle(dayStart: number, now = Date.now()): SidebarTaskDayTitle {
-  const today = startOfDay(now);
-  const yesterday = today - 24 * 60 * 60 * 1000;
-  if (dayStart === today) return { kind: "today" };
-  if (dayStart === yesterday) return { kind: "yesterday" };
-  const day = new Date(dayStart);
-  const current = new Date(today);
-  const startOfWeek = new Date(current);
-  const weekday = (startOfWeek.getDay() + 6) % 7;
-  startOfWeek.setDate(startOfWeek.getDate() - weekday);
-  startOfWeek.setHours(0, 0, 0, 0);
-  if (day >= startOfWeek && day < current) return { kind: "weekday", dayStart };
-  return { kind: "date", dayStart };
+  const today = startOfLocalDay(now);
+  const days = calendarDayDiff(dayStart, today);
+  if (days === 0) return { kind: "today" };
+  if (days === 1) return { kind: "yesterday" };
+  if (days < 7) return { kind: "weekday", dayStart };
+  const includeYear = new Date(dayStart).getFullYear() !== new Date(now).getFullYear();
+  return { kind: "date", dayStart, includeYear };
 }

@@ -129,7 +129,12 @@ import { AttachmentService } from "./attachmentService";
 import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
-import { threadsInAffiliation } from "../shared/threadOrder";
+import {
+  compareThreadsByActivity,
+  sameLocalDay,
+  startOfLocalDay,
+  threadsInAffiliation,
+} from "../shared/threadOrder";
 import { buildPredictionContext, extractNextPrompt, extractTitle } from "../shared/textGen";
 import type {
   AppInfo,
@@ -4874,10 +4879,46 @@ export class Engine {
     };
   }
 
+  /** Frozen isStandaloneListCandidate plus the activity layout's top-level
+   *  helper exclusion. Project threads use sortOrder instead. */
+  private activityListCandidate(thread: ChatThread): boolean {
+    return (
+      thread.projectId === null &&
+      !thread.isArchived &&
+      !thread.isInPanel &&
+      !thread.hydraHead &&
+      !thread.parentThreadId
+    );
+  }
+
+  /** Frozen SidebarView.sameTaskGroup: attention rows form one group; outside
+   *  it, pinned rows form another and unpinned rows reorder only inside their
+   *  own updatedAt day. */
+  private activityGroupPeers(moving: ChatThread, target: ChatThread): ChatThread[] | null {
+    if (!this.activityListCandidate(moving) || !this.activityListCandidate(target)) return null;
+    const movingAttention = threadNeedsAttention(moving);
+    if (movingAttention !== threadNeedsAttention(target)) return null;
+    if (!movingAttention) {
+      if (!!moving.isPinned !== !!target.isPinned) return null;
+      if (!moving.isPinned && !sameLocalDay(moving.updatedAt, target.updatedAt)) return null;
+    }
+    return this.store.state.threads
+      .filter((thread) => {
+        if (!this.activityListCandidate(thread)) return false;
+        if (movingAttention) return threadNeedsAttention(thread);
+        if (threadNeedsAttention(thread)) return false;
+        if (!!thread.isPinned !== !!moving.isPinned) return false;
+        return moving.isPinned || sameLocalDay(thread.updatedAt, moving.updatedAt);
+      })
+      .sort(compareThreadsByActivity);
+  }
+
   /**
-   * F01/F02: reorder a thread inside its own affiliation (frozen
-   * `moveThread(id,to:placeAfter:)`). The dragged thread takes the
-   * target's pin state; the whole section is renumbered 0..n-1.
+   * F01/F02: reorder a project thread inside its affiliation (frozen
+   * `moveThread(id,to:placeAfter:)`), or a standalone task inside its
+   * v3.2.2 activity group (frozen `moveInActivity`). Project drags take the
+   * target's pin state and renumber sortOrder; activity drags renumber the
+   * independent per-day activityOrder and never change the pin state.
    * Returns whether the order changed.
    */
   moveThread(id: string, targetId: string, placeAfter: boolean): boolean {
@@ -4887,6 +4928,29 @@ export class Engine {
     const target = this.mustThread(targetId);
     if (moving.projectId !== target.projectId) return false;
     if (moving.isArchived || target.isArchived) return false;
+
+    if (moving.projectId === null) {
+      const peers = this.activityGroupPeers(moving, target);
+      if (!peers) return false;
+      const before = peers.map((t) => t.id);
+      const order = before.filter((x) => x !== id);
+      const index = order.indexOf(targetId);
+      if (index < 0) return false;
+      order.splice(placeAfter ? index + 1 : index, 0, id);
+      if (order.join() === before.join()) return false;
+      const byId = new Map(peers.map((t) => [t.id, t]));
+      this.store.update(() => {
+        order.forEach((tid, position) => {
+          const t = byId.get(tid);
+          if (!t) return;
+          t.activityOrder = position;
+          t.activityOrderDay = startOfLocalDay(t.updatedAt);
+        });
+      });
+      this.emit({ type: "thread-updated", thread: moving });
+      return true;
+    }
+
     const shown = threadsInAffiliation(this.store.state.threads, moving.projectId);
     const before = shown.map((t) => t.id);
     const order = before.filter((x) => x !== id);

@@ -15,16 +15,16 @@ const MAX_NON_CJK_INDEX_RUN_BYTES = 96;
 const MAX_NON_CJK_INDEX_TOKEN_BYTES = 64;
 const MAX_QUERY_UTF8_BYTES = 512;
 const MAX_QUERY_CLAUSES = 24;
-const USER_COLUMN_LIMIT_BYTES = 65_536;
-const ASSISTANT_COLUMN_LIMIT_BYTES = 131_072;
-const TOOL_COLUMN_LIMIT_BYTES = 65_536;
-const USER_ITEM_LIMIT_BYTES = 16_384;
-const ASSISTANT_ITEM_LIMIT_BYTES = 32_768;
-const HYDRA_USER_ITEM_LIMIT_BYTES = 8_192;
-const PLAN_ITEM_LIMIT_BYTES = 16_384;
-const TOOL_DETAIL_LIMIT_BYTES = 8_192;
-const ASSISTANT_CODE_FENCE_THRESHOLD_BYTES = 8_192;
-const ASSISTANT_CODE_FENCE_KEEP_BYTES = 2_048;
+const USER_COLUMN_LIMIT_BYTES = 256 * 1024;
+const ASSISTANT_COLUMN_LIMIT_BYTES = 256 * 1024;
+const TOOL_COLUMN_LIMIT_BYTES = 128 * 1024;
+const USER_ITEM_LIMIT_BYTES = 64 * 1024;
+const ASSISTANT_ITEM_LIMIT_BYTES = 64 * 1024;
+const HYDRA_USER_ITEM_LIMIT_BYTES = 8 * 1024;
+const PLAN_ITEM_LIMIT_BYTES = 32 * 1024;
+const TOOL_DETAIL_LIMIT_BYTES = 512;
+const ASSISTANT_CODE_FENCE_THRESHOLD_BYTES = 4_096;
+const ASSISTANT_CODE_FENCE_KEEP_BYTES = 512;
 
 // bm25(12.0, 6.0, 3.0, 1.0) in the frozen FTS table: metadata, user text,
 // assistant text, then tool metadata/detail.
@@ -87,7 +87,7 @@ function isCJK(ch: string): boolean {
   );
 }
 
-const isMark = (ch: string): boolean => /^\p{M}$/u.test(ch);
+const isMark = (ch: string): boolean => /^\p{Mn}$/u.test(ch);
 const isAlphanumeric = (ch: string): boolean => {
   if (isCJK(ch)) return false;
   return /^[\p{L}\p{N}]$/u.test(ch);
@@ -97,7 +97,7 @@ function foldNonCJK(text: string): string {
   return text
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
-    .toLocaleLowerCase();
+    .toLowerCase();
 }
 
 function scalarClass(ch: string, fallback: ScalarClass): ScalarClass {
@@ -312,7 +312,7 @@ function trimLargeFencedCodeBlocks(text: string): string {
   let fenceLength = 0;
   let fenceBody = "";
   const opener = (line: string): { char: string; length: number } | null => {
-    const match = /^ {0,2}(`{3,}|~{3,})/.exec(line);
+    const match = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (!match) return null;
     const run = match[1]!;
     if (run.charAt(0) === "`" && line.slice(match[0].length).includes("`")) return null;
@@ -321,14 +321,15 @@ function trimLargeFencedCodeBlocks(text: string): string {
   const closer = (line: string): boolean => {
     if (!fenceChar) return false;
     const escaped = fenceChar === "`" ? "`" : "~";
-    return new RegExp(`^ {0,2}${escaped}{${fenceLength},}[ \t\r\n]*$`).test(line);
+    return new RegExp(`^ {0,3}${escaped}{${fenceLength},}[ \t\r\n]*$`).test(line);
   };
   const flush = () => {
     if (utf8Bytes(fenceBody) > ASSISTANT_CODE_FENCE_THRESHOLD_BYTES) {
+      const tail = utf8Suffix(fenceBody, ASSISTANT_CODE_FENCE_KEEP_BYTES);
       output += utf8Prefix(fenceBody, ASSISTANT_CODE_FENCE_KEEP_BYTES);
       output += "\n";
-      output += utf8Suffix(fenceBody, ASSISTANT_CODE_FENCE_KEEP_BYTES);
-      if (!output.endsWith("\n")) output += "\n";
+      output += tail;
+      if (!tail.endsWith("\n")) output += "\n";
     } else {
       output += fenceBody;
     }
@@ -398,13 +399,30 @@ interface IndexEntry {
   updatedAt: number;
 }
 
+interface IndexDocument {
+  totalLength: number;
+  updatedAt: number;
+}
+
+const emptyFrequencies = (): Record<ColumnName, number> => ({
+  meta: 0,
+  user: 0,
+  assistant: 0,
+  tool: 0,
+});
+
 /** Memory-resident Windows counterpart of the frozen shared ThreadSearchIndex. */
 export class ThreadSearchIndex {
   private readonly inverted = new Map<string, Map<string, IndexEntry>>();
+  private readonly documents = new Map<string, IndexDocument>();
+  private averageDocumentLength = 0;
 
   constructor(threads: readonly ChatThread[], projects: readonly Project[]) {
     const projectNames = new Map(projects.map((p) => [p.id, p.name]));
     for (const thread of threads) this.addThread(thread, projectNames);
+    let totalLength = 0;
+    for (const document of this.documents.values()) totalLength += document.totalLength;
+    this.averageDocumentLength = totalLength / Math.max(1, this.documents.size);
   }
 
   private addThread(thread: ChatThread, projectNames: Map<string, string>) {
@@ -432,18 +450,22 @@ export class ThreadSearchIndex {
       assistant: indexTokens(assistant.text, ASSISTANT_COLUMN_LIMIT_BYTES),
       tool: indexTokens(tool.text, TOOL_COLUMN_LIMIT_BYTES),
     };
+    const lengths: Record<ColumnName, number> = { meta: 0, user: 0, assistant: 0, tool: 0 };
     const byToken = new Map<string, IndexEntry>();
     for (const column of Object.keys(columns) as ColumnName[]) {
       for (const token of columns[column].split(" ")) {
         if (!token) continue;
+        lengths[column] += 1;
         const entry = byToken.get(token) ?? {
-          frequencies: { meta: 0, user: 0, assistant: 0, tool: 0 },
+          frequencies: emptyFrequencies(),
           updatedAt: thread.updatedAt,
         };
         entry.frequencies[column] += 1;
         byToken.set(token, entry);
       }
     }
+    const totalLength = lengths.meta + lengths.user + lengths.assistant + lengths.tool;
+    this.documents.set(thread.id, { totalLength, updatedAt: thread.updatedAt });
     for (const [token, entry] of byToken) {
       let postings = this.inverted.get(token);
       if (!postings) {
@@ -452,6 +474,35 @@ export class ThreadSearchIndex {
       }
       postings.set(thread.id, entry);
     }
+  }
+
+  /** bm25(12,6,3,1)-shaped positive score for one FTS query phrase. FTS5
+   *  multiplies this by -1 so ascending rank order is best-first; sorting this
+   *  positive value descending preserves the same order. Prefix phrases use
+   *  one idf for the union of their expanded tokens, while weighted phrase
+   *  frequency is the sum of each occurrence's column weight. */
+  private clauseScore(
+    idf: number,
+    threadID: string,
+    tokenEntries: Array<[string, IndexEntry]>,
+  ): number {
+    const document = this.documents.get(threadID);
+    if (!document) return 0;
+    let phraseFrequency = 0;
+    for (const [, entry] of tokenEntries) {
+      for (const column of Object.keys(COLUMN_WEIGHTS) as ColumnName[]) {
+        phraseFrequency += entry.frequencies[column] * COLUMN_WEIGHTS[column];
+      }
+    }
+    if (phraseFrequency === 0) return 0;
+    const k1 = 1.2;
+    const b = 0.75;
+    const average = this.averageDocumentLength || 1;
+    return (
+      idf *
+      ((phraseFrequency * (k1 + 1)) /
+        (phraseFrequency + k1 * (1 - b + (b * document.totalLength) / average)))
+    );
   }
 
   /** Returns ranked matching ids. Multiple query clauses combine with FTS-like
@@ -465,19 +516,33 @@ export class ThreadSearchIndex {
 
     for (const clause of clauses) {
       const hits = new Map<string, { score: number; updatedAt: number }>();
+      const matchingPostings: Array<[string, Map<string, IndexEntry>]> = [];
+      const hitDocumentIDs = new Set<string>();
       for (const [token, postings] of this.inverted) {
         if (clause.prefix ? !token.startsWith(clause.term) : token !== clause.term) continue;
-        for (const [threadID, entry] of postings) {
-          if (scopeIDs && !scopeIDs.has(threadID)) continue;
-          const score =
-            entry.frequencies.meta * COLUMN_WEIGHTS.meta +
-            entry.frequencies.user * COLUMN_WEIGHTS.user +
-            entry.frequencies.assistant * COLUMN_WEIGHTS.assistant +
-            entry.frequencies.tool * COLUMN_WEIGHTS.tool;
-          const old = hits.get(threadID);
+        matchingPostings.push([token, postings]);
+        for (const threadID of postings.keys()) hitDocumentIDs.add(threadID);
+      }
+      const documentCount = this.documents.size;
+      const hitCount = hitDocumentIDs.size;
+      if (documentCount > 0 && hitCount > 0) {
+        let idf = Math.log((documentCount - hitCount + 0.5) / (hitCount + 0.5));
+        if (idf <= 0) idf = 1e-6;
+        const entriesByThread = new Map<string, Array<[string, IndexEntry]>>();
+        for (const [token, postings] of matchingPostings) {
+          for (const [threadID, entry] of postings) {
+            if (scopeIDs && !scopeIDs.has(threadID)) continue;
+            const entries = entriesByThread.get(threadID) ?? [];
+            entries.push([token, entry]);
+            entriesByThread.set(threadID, entries);
+          }
+        }
+        for (const [threadID, entries] of entriesByThread) {
+          const document = this.documents.get(threadID);
+          if (!document) continue;
           hits.set(threadID, {
-            score: (old?.score ?? 0) + score,
-            updatedAt: entry.updatedAt,
+            score: this.clauseScore(idf, threadID, entries),
+            updatedAt: document.updatedAt,
           });
         }
       }

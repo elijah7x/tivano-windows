@@ -8,7 +8,7 @@
 // thread delete uses a two-tap armed confirmation on the row itself, and
 // project removal opens an anchored confirmation popover beside the project row.
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChatThread, OpenDirectoryResult, Snapshot, WorktreeResult } from "../../shared/types";
 import {
@@ -20,8 +20,8 @@ import {
 } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { useMinuteNow } from "../minuteClock";
-import { compareThreads } from "../../shared/threadOrder";
-import { LanguageContext, useT } from "../locale";
+import { compareThreads, compareThreadsByActivity } from "../../shared/threadOrder";
+import { useT } from "../locale";
 import { sidebarTaskDayTitle, sidebarTaskGroups } from "../sidebarTaskGroups";
 import { ThreadSearchIndex } from "../threadSearchIndex";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
@@ -197,7 +197,6 @@ export function Sidebar(props: {
   onDismiss?: (() => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
-  const language = useContext(LanguageContext);
   const [search, setSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -670,6 +669,9 @@ export function Sidebar(props: {
           byParent.set(th.parentThreadId, [...(byParent.get(th.parentThreadId) ?? []), th]);
         else mains.push(th);
       }
+      // Frozen AppModel.helpers(of:): helper rows are newest-first and do
+      // not participate in the parent's manual activity ordering.
+      for (const children of byParent.values()) children.sort((a, b) => b.createdAt - a.createdAt);
       return mains.flatMap((th) => [th, ...(byParent.get(th.id) ?? [])]);
     };
     // v2.2.x frozen shelving: shelved projects leave the list for the
@@ -689,7 +691,12 @@ export function Sidebar(props: {
     // project rows; their leading status mark carries the same state.
     const activeNonShelved = ungrouped;
     const attentionMainIds = new Set(
-      activeNonShelved.filter((th) => threadNeedsAttention(th)).map((th) => th.id),
+      activeNonShelved
+        // Frozen SidebarView.activityItems reads attention only from the
+        // top-level standaloneTasks list; a needy helper stays nested under
+        // its parent instead of becoming a standalone attention row.
+        .filter((th) => !th.parentThreadId && threadNeedsAttention(th))
+        .map((th) => th.id),
     );
     const movedHelperIds = new Set(
       q === ""
@@ -708,13 +715,14 @@ export function Sidebar(props: {
         : [],
     );
     const attention = nestHelpers(
-      frozenOrder(
-        activeNonShelved.filter(
+      activeNonShelved
+        .filter(
           (th) =>
             inAttentionSection(th) &&
             (matchThread(th) || (th.projectId !== null && matchingProjectIds.has(th.projectId))),
-        ),
-      ),
+        )
+        .slice()
+        .sort(compareThreadsByActivity),
     );
     return {
       // A group stays visible while searching when the project name matches
@@ -750,6 +758,7 @@ export function Sidebar(props: {
             mains.push(th);
           }
         }
+        for (const children of byParent.values()) children.sort((a, b) => b.createdAt - a.createdAt);
         return mains.flatMap((th) => {
           const children = byParent.get(th.id) ?? [];
           if (matchThread(th)) return [th, ...children];
@@ -792,10 +801,16 @@ export function Sidebar(props: {
     const title = sidebarTaskDayTitle(dayStart);
     if (title.kind === "today") return t("Today");
     if (title.kind === "yesterday") return t("Yesterday");
+    // Swift date.formatted uses the host locale rather than the in-app
+    // translation language; undefined gives Intl the same host behavior.
     if (title.kind === "weekday") {
-      return new Intl.DateTimeFormat(language, { weekday: "long" }).format(title.dayStart);
+      return new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(title.dayStart);
     }
-    return new Intl.DateTimeFormat(language, { month: "short", day: "numeric", year: "numeric" }).format(title.dayStart);
+    return new Intl.DateTimeFormat(undefined, {
+      month: "long",
+      day: "numeric",
+      ...(title.includeYear ? { year: "numeric" } : {}),
+    }).format(title.dayStart);
   };
 
   const searchResultCount =
