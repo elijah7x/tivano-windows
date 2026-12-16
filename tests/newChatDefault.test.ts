@@ -427,6 +427,38 @@ describe("P0-21 quick chat thread references", () => {
 });
 
 describe("P2-42 quick:send and Codex availability", () => {
+  it("routes quick:toggle to the main-owned panel toggle", async () => {
+    const { engine, store } = make();
+    let toggles = 0;
+    const unreg = registerIpc({
+      engine,
+      allowedUrl: "file:///app/index.html",
+      broadcast: () => {},
+      quick: {
+        show: () => {},
+        hide: () => {},
+        toggle: () => {
+          toggles += 1;
+        },
+        expand: () => {},
+        isVisible: () => false,
+      },
+      focusWindow: () => {},
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: "file:///app/index.html" },
+    };
+    try {
+      await ipcHandlers.get("quick:toggle")!(event, {});
+      expect(toggles).toBe(1);
+    } finally {
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+
   it("keeps Quick chat no-preset/plain sends non-preset while automatic follows the saved default", async () => {
     const { engine, store } = make();
     const pair = preset();

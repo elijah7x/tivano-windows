@@ -962,8 +962,9 @@ function QuickChatInner() {
 
   const removeRangeCollapsingSpace = (start: number, end: number) => {
     let from = start;
-    const to = end;
-    if (text.charAt(from - 1) === " " && (text.charAt(to) === " " || to >= text.length)) from -= 1;
+    let to = end;
+    if (text.charAt(to) === " ") to += 1;
+    else if (text.charAt(from - 1) === " ") from -= 1;
     const next = text.slice(0, from) + text.slice(to);
     const pos = Math.max(0, from);
     setText(next);

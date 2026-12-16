@@ -862,6 +862,123 @@ describe("P2-42 preset picker UI", () => {
     }
   });
 
+  it("restores the caret after removing a context-row token through requestAnimationFrame", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const info = syntheticInfo("mock");
+    const snapshot = quickCatalogSnapshot(settings, info);
+    const filePath = "src/alpha.ts";
+    const frames: FrameRequestCallback[] = [];
+    const globals = globalThis as typeof globalThis & {
+      requestAnimationFrame?: unknown;
+      cancelAnimationFrame?: unknown;
+    };
+    const previousRaf = globals.requestAnimationFrame;
+    const previousCancelRaf = globals.cancelAnimationFrame;
+    setRuntimeProp(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    setRuntimeProp(globalThis, "cancelAnimationFrame", () => {});
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return info;
+      if (channel === "quick:resize") return undefined;
+      if (channel === "mention:search") return { paths: [filePath] };
+      if (channel === "downloads:list") return [];
+      if (channel === "slash:list") return { commands: [] };
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    const flushFrames = async () => {
+      for (let round = 0; round < 12 && frames.length > 0; round += 1) {
+        const batch = frames.splice(0);
+        await act(async () => {
+          for (const callback of batch) callback(0);
+          await Promise.resolve();
+        });
+      }
+    };
+    const settle = async () => {
+      for (let round = 0; round < 3; round += 1) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        await flushFrames();
+      }
+    };
+    let container!: Element;
+    let root: ReturnType<typeof createRoot> | undefined;
+    const fileRow = () =>
+      Array.from(container.getElementsByTagName("button")).find((el) => el.getAttribute("title") === filePath);
+    try {
+      container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(createElement(QuickChat));
+      });
+      await settle();
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      expect(textarea).toBeTruthy();
+      expect(dom.activeElement()).toBe(textarea);
+
+      await act(async () => {
+        typeIntoFocusedElement(dom, "before ");
+      });
+      expect(reactProps(textarea).value).toBe("before ");
+
+      await act(async () => {
+        clickElement(buttonByAria(container, "Add files, chats, or skills"));
+        await Promise.resolve();
+      });
+      let insertRow: Element | undefined;
+      for (let attempt = 0; attempt < 8 && !insertRow; attempt += 1) {
+        await settle();
+        insertRow = fileRow();
+      }
+      expect(insertRow).toBeTruthy();
+      await act(async () => {
+        mouseDownElement(insertRow!);
+        await Promise.resolve();
+      });
+      await settle();
+      expect(reactProps(textarea).value).toBe("before @src/alpha.ts ");
+
+      const removeRow = fileRow();
+      expect(removeRow).toBeTruthy();
+      await act(async () => {
+        mouseDownElement(removeRow!);
+        await Promise.resolve();
+      });
+      await settle();
+      expect(reactProps(textarea).value).toBe("before ");
+      expect(Reflect.get(textarea, "selectionStart")).toBe("before ".length);
+      expect(Reflect.get(textarea, "selectionEnd")).toBe("before ".length);
+      expect(dom.activeElement()).toBe(textarea);
+      await act(async () => {
+        root?.unmount();
+      });
+      root = undefined;
+    } finally {
+      if (root) {
+        await act(async () => {
+          root?.unmount();
+        });
+      }
+      if (previousRaf === undefined) {
+        delete globals.requestAnimationFrame;
+      } else {
+        setRuntimeProp(globalThis, "requestAnimationFrame", previousRaf);
+      }
+      if (previousCancelRaf === undefined) {
+        delete globals.cancelAnimationFrame;
+      } else {
+        setRuntimeProp(globalThis, "cancelAnimationFrame", previousCancelRaf);
+      }
+      dom.cleanup();
+    }
+  });
+
   it("restores Quick chat editor focus when failed download sends keep the panel open", async () => {
     const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
     const snapshot = {
