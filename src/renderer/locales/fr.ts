@@ -228,6 +228,7 @@ export const fr: Record<string, string> = {
   "Unpin thread": "Désépingler la conversation",
   "Pin": "Épingler",
   "Unpin": "Désépingler",
+  "Pinned": "Épinglé",
   "Thread actions": "Actions de la conversation",
   "Reveal folder": "Afficher le dossier",
   "Reveal": "Afficher dans le Finder",

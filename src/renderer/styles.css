@@ -8188,6 +8188,9 @@ html[data-paused="1"] .welcome-strip-chev {
 /* SidebarHero helper rows: the parent-child connector is the quiet dotted
    elbow from the macOS row, not a text arrow inside the title. */
 .row.helper-row {
+  position: relative;
+  height: 24px;
+  min-height: 24px;
   margin-left: 24px;
 }
 .row.helper-row::before {

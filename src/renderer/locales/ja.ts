@@ -228,6 +228,7 @@ export const ja: Record<string, string> = {
   "Unpin thread": "固定を解除",
   "Pin": "固定",
   "Unpin": "固定解除",
+  "Pinned": "ピン留め済み",
   "Thread actions": "スレッド操作",
   "Reveal folder": "フォルダーを表示",
   "Reveal": "Finder で表示",

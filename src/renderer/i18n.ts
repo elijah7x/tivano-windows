@@ -251,6 +251,7 @@ const zhHans: Record<string, string> = {
   "Unpin thread": "取消置顶",
   "Pin": "置顶",
   "Unpin": "取消置顶",
+  "Pinned": "已置顶",
   "Thread actions": "对话操作",
   "Reveal folder": "在文件管理器中显示",
   "Reveal": "显示位置",

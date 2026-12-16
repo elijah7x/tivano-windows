@@ -8,7 +8,7 @@
 // thread delete uses a two-tap armed confirmation on the row itself, and
 // project removal opens an anchored confirmation popover beside the project row.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChatThread, OpenDirectoryResult, Snapshot, WorktreeResult } from "../../shared/types";
 import {
@@ -21,7 +21,9 @@ import {
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { useMinuteNow } from "../minuteClock";
 import { compareThreads } from "../../shared/threadOrder";
-import { useT } from "../locale";
+import { LanguageContext, useT } from "../locale";
+import { sidebarTaskDayTitle, sidebarTaskGroups } from "../sidebarTaskGroups";
+import { ThreadSearchIndex } from "../threadSearchIndex";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
 import { ProjectIconPicker } from "./ProjectIconPicker";
 import { RemoveProjectPopover } from "./RemoveProjectPopover";
@@ -195,6 +197,7 @@ export function Sidebar(props: {
   onDismiss?: (() => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
+  const language = useContext(LanguageContext);
   const [search, setSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -596,6 +599,37 @@ export function Sidebar(props: {
     };
   }, [focusOnly, focusSelection.nextExpiry]);
 
+  // Frozen SidebarView popover search: fast title/project matching stays
+  // synchronous, while the body index answer arrives after a 100 ms debounce.
+  // ThreadSearchIndex.swift keeps the weighted body columns; here the same
+  // index is memory-resident because the renderer already owns the timeline.
+  const searchIndex = useMemo(
+    () => new ThreadSearchIndex(snapshot.threads, snapshot.projects),
+    [snapshot.threads, snapshot.projects],
+  );
+  const searchScopeIDs = useMemo(() => {
+    const ids = new Set<string>();
+    for (const th of snapshot.threads) {
+      if (th.isArchived || th.hydraHead) continue;
+      if (th.isInPanel && th.parentThreadId) continue;
+      ids.add(th.id);
+    }
+    return ids;
+  }, [snapshot.threads]);
+  const [bodyMatchedIDs, setBodyMatchedIDs] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (!props.inPopover || q === "") {
+      setBodyMatchedIDs((old) => (old.size === 0 ? old : new Set()));
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.setTimeout !== "function") return;
+    const timer = window.setTimeout(() => {
+      const result = searchIndex.search(q, searchScopeIDs, Math.max(searchScopeIDs.size, 1));
+      setBodyMatchedIDs(new Set(result.orderedIDs));
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [props.inPopover, q, searchIndex, searchScopeIDs]);
+
   const groups = useMemo(() => {
     const byProject = new Map<string, ChatThread[]>();
     for (const p of snapshot.projects) byProject.set(p.id, []);
@@ -618,7 +652,8 @@ export function Sidebar(props: {
       else if (!th.projectId) ungrouped.push(th);
     }
     archived.sort((a, b) => b.updatedAt - a.updatedAt);
-    const matchThread = (th: ChatThread) => !q || th.title.toLowerCase().includes(q);
+    const matchThread = (th: ChatThread) =>
+      !q || th.title.toLowerCase().includes(q) || bodyMatchedIDs.has(th.id);
     // F01/F02 frozen order: pinned first, then manual sortOrder, threads
     // never reordered stay on top, newest createdAt last.
     const frozenOrder = (xs: ChatThread[]) => xs.slice().sort(compareThreads);
@@ -703,12 +738,65 @@ export function Sidebar(props: {
       })),
       shelfHasUnread,
       attention,
-      ungrouped: nestHelpers(
-        frozenOrder(ungrouped.filter((th) => !inAttentionSection(th) && matchThread(th))),
-      ),
+      ungrouped: (() => {
+        const candidates = frozenOrder(ungrouped.filter((th) => !inAttentionSection(th)));
+        const ids = new Set(candidates.map((th) => th.id));
+        const byParent = new Map<string, ChatThread[]>();
+        const mains: ChatThread[] = [];
+        for (const th of candidates) {
+          if (th.parentThreadId && ids.has(th.parentThreadId)) {
+            byParent.set(th.parentThreadId, [...(byParent.get(th.parentThreadId) ?? []), th]);
+          } else {
+            mains.push(th);
+          }
+        }
+        return mains.flatMap((th) => {
+          const children = byParent.get(th.id) ?? [];
+          if (matchThread(th)) return [th, ...children];
+          const matchingChildren = children.filter(matchThread);
+          return matchingChildren.length > 0 ? [th, ...matchingChildren] : [];
+        });
+      })(),
       archived,
     };
-  }, [snapshot.projects, snapshot.threads, visibleThreads, q]);
+  }, [snapshot.projects, snapshot.threads, visibleThreads, q, bodyMatchedIDs]);
+
+  // Frozen activity-layout Tasks sections: attention first, then Pinned,
+  // then Today/Yesterday/weekday/date groups. Helpers remain attached to the
+  // parent row inside whichever group the parent occupies.
+  const taskSections = useMemo(() => {
+    if (q !== "") return { pinned: [] as ChatThread[], dayGroups: [] as { key: string; dayStart: number; threads: ChatThread[] }[] };
+    const ids = new Set(groups.ungrouped.map((th) => th.id));
+    const byParent = new Map<string, ChatThread[]>();
+    const mains: ChatThread[] = [];
+    for (const th of groups.ungrouped) {
+      if (th.parentThreadId && ids.has(th.parentThreadId)) {
+        byParent.set(th.parentThreadId, [...(byParent.get(th.parentThreadId) ?? []), th]);
+      } else {
+        mains.push(th);
+      }
+    }
+    const expand = (rows: ChatThread[]) =>
+      rows.flatMap((th) => [th, ...(byParent.get(th.id) ?? [])]);
+    const grouped = sidebarTaskGroups(mains);
+    return {
+      pinned: expand(grouped.pinned),
+      dayGroups: grouped.dayGroups.map((group) => ({
+        ...group,
+        threads: expand(group.threads),
+      })),
+    };
+  }, [groups.ungrouped, q]);
+
+  const taskDayTitle = (dayStart: number): string => {
+    const title = sidebarTaskDayTitle(dayStart);
+    if (title.kind === "today") return t("Today");
+    if (title.kind === "yesterday") return t("Yesterday");
+    if (title.kind === "weekday") {
+      return new Intl.DateTimeFormat(language, { weekday: "long" }).format(title.dayStart);
+    }
+    return new Intl.DateTimeFormat(language, { month: "short", day: "numeric", year: "numeric" }).format(title.dayStart);
+  };
 
   const searchResultCount =
     groups.attention.length +
@@ -1330,7 +1418,24 @@ export function Sidebar(props: {
           onDragLeave={() => setProjectHint((h) => (h?.id === "__ungrouped__" ? null : h))}
           onDrop={dropOnUngrouped}
         >
-          {groups.ungrouped.map(threadRow)}
+          {q !== ""
+            ? groups.ungrouped.map(threadRow)
+            : (
+              <>
+                {taskSections.pinned.length > 0 && (
+                  <div className="task-activity-group" data-task-group="pinned" role="group" aria-label={t("Pinned")}>
+                    <div className="sidebar-section-header">{t("Pinned")}</div>
+                    {taskSections.pinned.map(threadRow)}
+                  </div>
+                )}
+                {taskSections.dayGroups.map((group) => (
+                  <div className="task-activity-group" data-task-group={group.key} role="group" aria-label={taskDayTitle(group.dayStart)} key={group.key}>
+                    <div className="sidebar-section-header">{taskDayTitle(group.dayStart)}</div>
+                    {group.threads.map(threadRow)}
+                  </div>
+                ))}
+              </>
+            )}
         </div>
         </>
         )}

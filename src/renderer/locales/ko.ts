@@ -228,6 +228,7 @@ export const ko: Record<string, string> = {
   "Unpin thread": "고정 해제",
   "Pin": "고정",
   "Unpin": "고정 해제",
+  "Pinned": "고정됨",
   "Thread actions": "스레드 작업",
   "Reveal folder": "폴더 보기",
   "Reveal": "Finder에서 보기",
