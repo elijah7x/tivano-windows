@@ -4947,7 +4947,10 @@ export class Engine {
           t.activityOrderDay = startOfLocalDay(t.updatedAt);
         });
       });
-      this.emit({ type: "thread-updated", thread: moving });
+      for (const tid of order) {
+        const t = byId.get(tid);
+        if (t) this.emit({ type: "thread-updated", thread: t });
+      }
       return true;
     }
 
@@ -4967,7 +4970,10 @@ export class Engine {
         t.sortOrder = position;
       });
     });
-    this.emit({ type: "thread-updated", thread: moving });
+    for (const tid of order) {
+      const t = byId.get(tid);
+      if (t) this.emit({ type: "thread-updated", thread: t });
+    }
     return true;
   }
 

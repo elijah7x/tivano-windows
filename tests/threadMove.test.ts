@@ -82,6 +82,44 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     store.close();
   });
 
+  it("emits every reordered activity peer so renderers do not keep stale order", async () => {
+    const { engine, store } = make();
+    const a = engine.createThread(null, "a");
+    await tick();
+    const b = engine.createThread(null, "b");
+    await tick();
+    const c = engine.createThread(null, "c");
+    const seen: string[] = [];
+    const off = engine.onEvent((event) => {
+      if (event.type === "thread-updated") seen.push(event.thread.id);
+    });
+    expect(engine.moveThread(c.id, a.id, true)).toBe(true);
+    off();
+    expect(seen).toEqual([b.id, a.id, c.id]);
+    expect(threadOf(engine, b.id).activityOrder).toBe(0);
+    expect(threadOf(engine, a.id).activityOrder).toBe(1);
+    expect(threadOf(engine, c.id).activityOrder).toBe(2);
+    store.close();
+  });
+
+  it("emits every reordered project peer so renderers do not keep stale order", async () => {
+    const { engine, store } = make();
+    const p = engine.createProject("proj");
+    const a = engine.createThread(p.id, "a");
+    await tick();
+    const b = engine.createThread(p.id, "b");
+    await tick();
+    const c = engine.createThread(p.id, "c");
+    const seen: string[] = [];
+    const off = engine.onEvent((event) => {
+      if (event.type === "thread-updated") seen.push(event.thread.id);
+    });
+    expect(engine.moveThread(c.id, b.id, true)).toBe(true);
+    off();
+    expect(seen).toEqual([b.id, c.id, a.id]);
+    store.close();
+  });
+
   it("refuses reorder across affiliations, unknown targets, and self", () => {
     const { engine, store } = make();
     const p = engine.createProject("proj");
