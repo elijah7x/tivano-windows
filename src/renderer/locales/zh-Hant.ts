@@ -228,6 +228,7 @@ export const zhHant: Record<string, string> = {
   "Unpin thread": "取消置頂",
   "Pin": "置頂",
   "Unpin": "取消置頂",
+  "Pinned": "已釘選",
   "Thread actions": "對話操作",
   "Reveal folder": "在檔案管理員中顯示",
   "Reveal": "在 Finder 中顯示",

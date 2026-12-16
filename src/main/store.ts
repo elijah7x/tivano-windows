@@ -452,6 +452,7 @@ export class Store {
           (t.turn != null || (t.messages?.some((m) => m.role === "user") ?? false))
         )
           t.hasStartedTurn = true;
+        if (t.activityAt === undefined) t.activityAt = t.updatedAt;
       }
       this.data = head as StoreFile;
       this.segmentReport = segments;
