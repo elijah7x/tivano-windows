@@ -29,6 +29,8 @@ describe("IPC request validators", () => {
     expect(() => requestValidators["projects:open-directory"]({})).not.toThrow();
     expect(requestValidators["projects:create"]({ name: "demo" }).name).toBe("demo");
     expect(requestValidators["threads:create"]({ projectId: null }).projectId).toBeNull();
+    expect(requestValidators["threads:search"]({ query: "body" }).query).toBe("body");
+    expect(requestValidators["threads:search"]({ query: "body", limit: 3 }).limit).toBe(3);
     expect(requestValidators["turns:send"]({ threadId: uuid, text: "hi" }).text).toBe("hi");
     expect(
       requestValidators["approvals:resolve"]({ threadId: uuid, approvalId: uuid, optionId: "once" }),
@@ -131,6 +133,8 @@ describe("IPC request validators", () => {
 
   it("rejects wrong primitive types and missing fields", () => {
     expect(() => requestValidators["projects:create"]({ name: 5 })).toThrow(ValidationError);
+    expect(() => requestValidators["threads:search"]({})).toThrow(ValidationError);
+    expect(() => requestValidators["threads:search"]({ query: "body", limit: 0 })).toThrow(ValidationError);
     expect(() => requestValidators["projects:create"]({})).toThrow(ValidationError);
     expect(() => requestValidators["turns:send"]({ threadId: uuid })).toThrow(ValidationError);
     expect(() => requestValidators["turns:send"]("text")).toThrow(ValidationError);

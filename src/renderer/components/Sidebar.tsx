@@ -20,10 +20,9 @@ import {
 } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { useMinuteNow } from "../minuteClock";
-import { compareThreads, compareThreadsByActivity } from "../../shared/threadOrder";
+import { compareThreads, compareThreadsByActivity, sameActivityGroup } from "../../shared/threadOrder";
 import { useT } from "../locale";
-import { sidebarTaskDayTitle, sidebarTaskGroups } from "../sidebarTaskGroups";
-import { ThreadSearchIndex } from "../threadSearchIndex";
+import { sidebarTaskGroups } from "../sidebarTaskGroups";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
 import { ProjectIconPicker } from "./ProjectIconPicker";
 import { RemoveProjectPopover } from "./RemoveProjectPopover";
@@ -228,7 +227,8 @@ export function Sidebar(props: {
   // v2.2.x: the shelf popover + inline shelf rename (v2.2.22).
   const [shelfOpen, setShelfOpen] = useState(false);
   const [shelfRename, setShelfRename] = useState<string | null>(null);
-  const q = search.trim().toLowerCase();
+  const qRaw = search.trim();
+  const q = qRaw.toLowerCase();
   const [, setFocusRefreshTick] = useState(0);
   // P2-34 / P2-71: the thread-row ⋯/context menu (frozen RowActionsButton +
   // contextMenu). Captures anchor + optional trigger element so React
@@ -600,12 +600,7 @@ export function Sidebar(props: {
 
   // Frozen SidebarView popover search: fast title/project matching stays
   // synchronous, while the body index answer arrives after a 100 ms debounce.
-  // ThreadSearchIndex.swift keeps the weighted body columns; here the same
-  // index is memory-resident because the renderer already owns the timeline.
-  const searchIndex = useMemo(
-    () => new ThreadSearchIndex(snapshot.threads, snapshot.projects),
-    [snapshot.threads, snapshot.projects],
-  );
+  // Main owns the index because memory pressure can release snapshot histories.
   const searchScopeIDs = useMemo(() => {
     const ids = new Set<string>();
     for (const th of snapshot.threads) {
@@ -616,18 +611,34 @@ export function Sidebar(props: {
     return ids;
   }, [snapshot.threads]);
   const [bodyMatchedIDs, setBodyMatchedIDs] = useState<ReadonlySet<string>>(() => new Set());
+  const searchRequestRef = useRef(0);
   useEffect(() => {
     if (!props.inPopover || q === "") {
+      searchRequestRef.current += 1;
       setBodyMatchedIDs((old) => (old.size === 0 ? old : new Set()));
       return;
     }
     if (typeof window === "undefined" || typeof window.setTimeout !== "function") return;
+    const request = ++searchRequestRef.current;
     const timer = window.setTimeout(() => {
-      const result = searchIndex.search(q, searchScopeIDs, Math.max(searchScopeIDs.size, 1));
-      setBodyMatchedIDs(new Set(result.orderedIDs));
+      void api()
+        .invoke("threads:search", { query: qRaw, limit: Math.max(searchScopeIDs.size, 1) })
+        .then((result) => {
+          if (searchRequestRef.current !== request) return;
+          const ids = (result as { orderedIDs?: unknown }).orderedIDs;
+          setBodyMatchedIDs(
+            new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
+          );
+        })
+        .catch(() => {
+          if (searchRequestRef.current === request) setBodyMatchedIDs(new Set());
+        });
     }, 100);
-    return () => window.clearTimeout(timer);
-  }, [props.inPopover, q, searchIndex, searchScopeIDs]);
+    return () => {
+      window.clearTimeout(timer);
+      if (searchRequestRef.current === request) searchRequestRef.current += 1;
+    };
+  }, [props.inPopover, q, qRaw, searchScopeIDs]);
 
   const groups = useMemo(() => {
     const byProject = new Map<string, ChatThread[]>();
@@ -796,22 +807,6 @@ export function Sidebar(props: {
       })),
     };
   }, [groups.ungrouped, q]);
-
-  const taskDayTitle = (dayStart: number): string => {
-    const title = sidebarTaskDayTitle(dayStart);
-    if (title.kind === "today") return t("Today");
-    if (title.kind === "yesterday") return t("Yesterday");
-    // Swift date.formatted uses the host locale rather than the in-app
-    // translation language; undefined gives Intl the same host behavior.
-    if (title.kind === "weekday") {
-      return new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(title.dayStart);
-    }
-    return new Intl.DateTimeFormat(undefined, {
-      month: "long",
-      day: "numeric",
-      ...(title.includeYear ? { year: "numeric" } : {}),
-    }).format(title.dayStart);
-  };
 
   const searchResultCount =
     groups.attention.length +
@@ -1057,6 +1052,20 @@ export function Sidebar(props: {
         onDragEnd={clearDrag}
         onDragOver={(e) => {
           if (!drag || focusOnly) return;
+          const moving = drag.kind === "thread" ? snapshot.threads.find((x) => x.id === drag.id) : undefined;
+          // Frozen sameTaskGroup refuses the swap before the neighbour moves:
+          // attention/pinned/local-day boundaries never show a drop hint.
+          if (
+            moving &&
+            moving.projectId === null &&
+            th.projectId === null &&
+            moving.id !== th.id &&
+            !sameActivityGroup(moving, th)
+          ) {
+            setDropHint(null);
+            setProjectHint(null);
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           const rect = e.currentTarget.getBoundingClientRect();
@@ -1444,8 +1453,7 @@ export function Sidebar(props: {
                   </div>
                 )}
                 {taskSections.dayGroups.map((group) => (
-                  <div className="task-activity-group" data-task-group={group.key} role="group" aria-label={taskDayTitle(group.dayStart)} key={group.key}>
-                    <div className="sidebar-section-header">{taskDayTitle(group.dayStart)}</div>
+                  <div className="task-activity-group" data-task-group={group.key} key={group.key}>
                     {group.threads.map(threadRow)}
                   </div>
                 ))}

@@ -4,12 +4,12 @@
 //   Tivano/Core/Support/SearchTokenizer.swift
 //   Tivano/Services/Store/ThreadSearchIndex.swift
 // The frozen implementation stores the same four weighted columns in SQLite
-// FTS5. The renderer already holds the searchable timeline in memory, so the
-// Windows counterpart keeps the memory-resident inverted index here while
-// preserving the tokenizer, column boundaries, weighted ranking, prefix
-// query semantics, and result ordering contract.
+// FTS5. Windows keeps the same searchable columns in a memory-resident
+// inverted index owned by the main process, while preserving the tokenizer,
+// column boundaries, weighted ranking, prefix query semantics, and result
+// ordering contract.
 
-import type { ChatThread, Message, Project } from "../shared/types";
+import type { ChatThread, Message, Project } from "./types";
 
 const MAX_NON_CJK_INDEX_RUN_BYTES = 96;
 const MAX_NON_CJK_INDEX_TOKEN_BYTES = 64;
@@ -95,7 +95,7 @@ const isAlphanumeric = (ch: string): boolean => {
 
 function foldNonCJK(text: string): string {
   return text
-    .normalize("NFKD")
+    .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toLowerCase();
 }
@@ -415,14 +415,41 @@ const emptyFrequencies = (): Record<ColumnName, number> => ({
 export class ThreadSearchIndex {
   private readonly inverted = new Map<string, Map<string, IndexEntry>>();
   private readonly documents = new Map<string, IndexDocument>();
+  private readonly documentTokens = new Map<string, Set<string>>();
+  private readonly projectNames: Map<string, string>;
+  private totalDocumentLength = 0;
   private averageDocumentLength = 0;
 
   constructor(threads: readonly ChatThread[], projects: readonly Project[]) {
-    const projectNames = new Map(projects.map((p) => [p.id, p.name]));
-    for (const thread of threads) this.addThread(thread, projectNames);
-    let totalLength = 0;
-    for (const document of this.documents.values()) totalLength += document.totalLength;
-    this.averageDocumentLength = totalLength / Math.max(1, this.documents.size);
+    this.projectNames = new Map(projects.map((p) => [p.id, p.name]));
+    for (const thread of threads) this.upsertThread(thread);
+  }
+
+  /** Replace one thread's indexed document, the incremental counterpart of
+   *  the frozen write queue's dirty-thread reindex. */
+  upsertThread(thread: ChatThread): void {
+    this.removeThread(thread.id);
+    this.addThread(thread, this.projectNames);
+  }
+
+  /** Remove a thread document without touching any other posting. */
+  removeThread(threadID: string): void {
+    const document = this.documents.get(threadID);
+    if (!document) return;
+    this.totalDocumentLength -= document.totalLength;
+    this.documents.delete(threadID);
+    for (const token of this.documentTokens.get(threadID) ?? []) {
+      const postings = this.inverted.get(token);
+      if (!postings) continue;
+      postings.delete(threadID);
+      if (postings.size === 0) this.inverted.delete(token);
+    }
+    this.documentTokens.delete(threadID);
+    this.refreshAverageDocumentLength();
+  }
+
+  private refreshAverageDocumentLength(): void {
+    this.averageDocumentLength = this.totalDocumentLength / Math.max(1, this.documents.size);
   }
 
   private addThread(thread: ChatThread, projectNames: Map<string, string>) {
@@ -466,6 +493,9 @@ export class ThreadSearchIndex {
     }
     const totalLength = lengths.meta + lengths.user + lengths.assistant + lengths.tool;
     this.documents.set(thread.id, { totalLength, updatedAt: thread.updatedAt });
+    this.documentTokens.set(thread.id, new Set(byToken.keys()));
+    this.totalDocumentLength += totalLength;
+    this.refreshAverageDocumentLength();
     for (const [token, entry] of byToken) {
       let postings = this.inverted.get(token);
       if (!postings) {
@@ -559,7 +589,7 @@ export class ThreadSearchIndex {
     }
 
     const ordered = [...(candidates ?? [])]
-      .sort((a, b) => b[1].score - a[1].score || b[1].updatedAt - a[1].updatedAt)
+      .sort((a, b) => b[1].score - a[1].score)
       .map(([id]) => id);
     const effectiveLimit = Math.max(0, limit);
     return {

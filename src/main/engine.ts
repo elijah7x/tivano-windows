@@ -51,6 +51,8 @@ import {
 } from "../shared/newChatDefault";
 import { extractThreadMentions } from "../shared/fileMention";
 import { visibleThreads } from "../shared/threadOrder";
+import { ThreadSearchService } from "./threadSearchService";
+import type { ThreadSearchResult } from "../shared/threadSearchIndex";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import {
   HydraDelegationStreamParser,
@@ -131,6 +133,8 @@ import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
 import {
   compareThreadsByActivity,
+  isActivityListCandidate,
+  sameActivityGroup,
   sameLocalDay,
   startOfLocalDay,
   threadsInAffiliation,
@@ -453,6 +457,7 @@ export class Engine {
   >();
   private readonly threadAccessOrder = new Map<string, number>();
   private accessTick = 0;
+  private readonly threadSearch: ThreadSearchService;
 
   private changelogText: string | undefined;
   private changelogPromise: Promise<void> | null = null;
@@ -476,6 +481,7 @@ export class Engine {
     opts?: { deferStartupReads?: boolean },
   ) {
     this.deferStartupReads = opts?.deferStartupReads === true;
+    this.threadSearch = new ThreadSearchService(store);
     this.tokenLedger = new TokenLedger(this.dataRoot, {
       deferLoad: this.deferStartupReads,
     });
@@ -546,6 +552,12 @@ export class Engine {
    *  thread into RAM (used by read-only local-control projections). */
   readThreadMessages(id: string): Message[] {
     return this.store.readThreadMessages(id);
+  }
+
+  /** P0-05 body-aware sidebar search over the persisted library, including
+   *  histories memory pressure has released from the live snapshot. */
+  searchThreads(query: string, limit = 50): ThreadSearchResult {
+    return this.threadSearch.search(query, limit);
   }
 
   private ensureThreadLoaded(threadId: string): void {
@@ -835,6 +847,7 @@ export class Engine {
   }
 
   private emit(e: AppEvent): void {
+    this.threadSearch.noteEvent(e);
     const stamped = { ...e, rev: ++this.rev };
     for (const fn of this.listeners) fn(stamped);
     // Unread state only ever changes through an emitted mutation, so one
@@ -930,6 +943,7 @@ export class Engine {
       clearInterval(this.shelveTimer);
       this.shelveTimer = null;
     }
+    this.threadSearch.shutdown();
     this.turnLastEvent.clear();
     this.limitResumes.clear();
     for (const tid of [...this.pendingChunks.keys()]) this.flushPendingChunk(tid);
@@ -4882,26 +4896,15 @@ export class Engine {
   /** Frozen isStandaloneListCandidate plus the activity layout's top-level
    *  helper exclusion. Project threads use sortOrder instead. */
   private activityListCandidate(thread: ChatThread): boolean {
-    return (
-      thread.projectId === null &&
-      !thread.isArchived &&
-      !thread.isInPanel &&
-      !thread.hydraHead &&
-      !thread.parentThreadId
-    );
+    return isActivityListCandidate(thread);
   }
 
   /** Frozen SidebarView.sameTaskGroup: attention rows form one group; outside
    *  it, pinned rows form another and unpinned rows reorder only inside their
    *  own updatedAt day. */
   private activityGroupPeers(moving: ChatThread, target: ChatThread): ChatThread[] | null {
-    if (!this.activityListCandidate(moving) || !this.activityListCandidate(target)) return null;
+    if (!sameActivityGroup(moving, target)) return null;
     const movingAttention = threadNeedsAttention(moving);
-    if (movingAttention !== threadNeedsAttention(target)) return null;
-    if (!movingAttention) {
-      if (!!moving.isPinned !== !!target.isPinned) return null;
-      if (!moving.isPinned && !sameLocalDay(moving.updatedAt, target.updatedAt)) return null;
-    }
     return this.store.state.threads
       .filter((thread) => {
         if (!this.activityListCandidate(thread)) return false;

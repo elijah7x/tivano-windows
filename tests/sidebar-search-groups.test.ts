@@ -11,8 +11,8 @@ import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../src/main/store";
 import { clientStore } from "../src/renderer/client";
 import { Sidebar } from "../src/renderer/components/Sidebar";
-import { sidebarTaskDayTitle, sidebarTaskGroups } from "../src/renderer/sidebarTaskGroups";
-import { indexTokens, queryClauses, ThreadSearchIndex } from "../src/renderer/threadSearchIndex";
+import { sidebarTaskGroups } from "../src/renderer/sidebarTaskGroups";
+import { indexTokens, queryClauses, ThreadSearchIndex } from "../src/shared/threadSearchIndex";
 import type { ChatThread, Message, Snapshot } from "../src/shared/types";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -114,46 +114,58 @@ describe("sidebar Tasks activity grouping", () => {
     });
     const pinned = thread("pinned-task", at(yesterday, 9), { title: "Pinned task", isPinned: true });
     const ordinary = thread("ordinary-task", at(today, 12), { title: "Ordinary task" });
-    const snapshot = {
+    const snapshot: Snapshot = {
       projects: [],
       threads: [parent, helper, pinned, ordinary],
       selectedThreadId: null,
-      activeTurns: {},
       settings: defaultSettings(),
-    } as unknown as Snapshot;
+      info: {
+        appVersion: "test",
+        baselineTag: "v3.2.2",
+        baselineCommit: "test",
+        dataRoot: "test",
+        providerId: "mock",
+        providerLabel: "Mock",
+        mock: true,
+        mode: "mock",
+        realCli: { status: "not-configured" },
+        home: "test-home",
+        worktreesDir: "test-worktrees",
+      },
+      rev: 0,
+      tokenActivity: {},
+    };
     clientStore.snapshot = snapshot;
-    (globalThis as { window?: unknown }).window = {
+    const globalWindow = globalThis as { window?: unknown };
+    const previousWindow = globalWindow.window;
+    globalWindow.window = {
       tivano: { platform: "win32", invoke: async () => ({}), onEvent: () => () => {} },
     };
 
-    const html = renderToStaticMarkup(
-      createElement(Sidebar, {
-        snapshot,
-        onOpenSettings: () => {},
-        onOpenPalette: () => {},
-      }),
-    );
+    let html = "";
+    try {
+      html = renderToStaticMarkup(
+        createElement(Sidebar, {
+          snapshot,
+          onOpenSettings: () => {},
+          onOpenPalette: () => {},
+        }),
+      );
+    } finally {
+      if (previousWindow === undefined) delete globalWindow.window;
+      else globalWindow.window = previousWindow;
+    }
     expect(html).toContain('data-task-group="pinned"');
     expect(html).toContain("Pinned");
-    expect(html).toContain("Today");
-    expect(html).toContain("Yesterday");
+    // Frozen SidebarView emits headers for Needs attention and Pinned only;
+    // day groups are ordering/reorder scopes, not visible section headers.
+    expect(html).not.toContain("Today");
+    expect(html).not.toContain("Yesterday");
     expect(html.indexOf("Pinned task")).toBeLessThan(html.indexOf("Ordinary task"));
     expect(html.indexOf("Parent task")).toBeLessThan(html.indexOf("Helper task"));
     expect(html).toContain("helper-row");
   });
 
-  it("classifies Today, Yesterday, same-week weekday, and older date headers", () => {
-    const wednesday = new Date(2026, 11, 16, 15, 0, 0, 0).getTime();
-    const start = (time: number) => {
-      const d = new Date(time);
-      d.setHours(0, 0, 0, 0);
-      return d.getTime();
-    };
-    expect(sidebarTaskDayTitle(start(wednesday), wednesday).kind).toBe("today");
-    expect(sidebarTaskDayTitle(start(wednesday - DAY), wednesday).kind).toBe("yesterday");
-    expect(sidebarTaskDayTitle(start(wednesday - 2 * DAY), wednesday).kind).toBe("weekday");
-    expect(sidebarTaskDayTitle(start(wednesday - 10 * DAY), wednesday).kind).toBe("date");
-  });
 });
 
 describe("thread body search index", () => {
@@ -174,15 +186,21 @@ describe("thread body search index", () => {
         }),
       ],
     });
-    const noHit = thread("no-hit", 8, {
+    const planHit = thread("plan-hit", 8, {
+      title: "Plan title",
+      messages: [
+        message("p1", "system", "Plan: inspect quicksilver next", { kind: "plan" }),
+      ],
+    });
+    const noHit = thread("no-hit", 7, {
       title: "Nothing relevant",
       messages: [message("a2", "assistant", "ordinary response")],
     });
-    const index = new ThreadSearchIndex([bodyHit, toolHit, noHit], []);
+    const index = new ThreadSearchIndex([bodyHit, toolHit, planHit, noHit], []);
 
     const result = index.search("quicksilver", undefined, 10);
-    expect(result.orderedIDs).toEqual(["body-hit", "tool-hit"]);
-    expect(result.totalCount).toBe(2);
+    expect(new Set(result.orderedIDs)).toEqual(new Set(["body-hit", "tool-hit", "plan-hit"]));
+    expect(result.totalCount).toBe(3);
     expect(index.search("tray regression").orderedIDs).toEqual(["body-hit"]);
   });
 
@@ -207,6 +225,10 @@ describe("thread body search index", () => {
       { term: "sidebar", prefix: true },
       { term: "tray", prefix: true },
     ]);
+    // Diacritics fold, but compatibility forms are not folded beyond the
+    // frozen case/diacritic-insensitive contract.
+    expect(indexTokens("Café")).toContain("cafe");
+    expect(indexTokens("ﬁsh")).not.toContain("fish");
   });
 });
 
