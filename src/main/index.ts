@@ -63,7 +63,7 @@ import {
   type CodexSetupState,
 } from "../shared/types";
 import { ProjectRuntimePaths } from "./projectRuntimePaths";
-import { DirectoryOpener } from "./openProjectDirectory";
+import { DirectoryOpener, DroppedDirectoriesOpener } from "./openProjectDirectory";
 import { AttachmentService } from "./attachmentService";
 import { lockdownWebContents } from "./security";
 import { forwardEvents, registerIpc } from "./ipc";
@@ -655,6 +655,10 @@ bootstrap = app.whenReady().then(async () => {
   // usability is checked before the dialog opens AND after it resolves —
   // a destroyed window or an engine in closing/read-only can never
   // materialize a late project.
+  const droppedDirOpener = new DroppedDirectoriesOpener({
+    usable: () => !!win && !win.isDestroyed() && !eng.readOnly,
+    attach: (raw) => eng.openUserDirectory(raw),
+  });
   const dirOpener = new DirectoryOpener({
     showOpenDialog: () => {
       if (!win || win.isDestroyed())
@@ -1161,6 +1165,7 @@ bootstrap = app.whenReady().then(async () => {
     cli: cliSurface,
     externalLog: externalLog ?? undefined,
     openDirectory: () => dirOpener.open(),
+    openDroppedDirectories: (items) => droppedDirOpener.open(items),
     // A74 frozen MCPKeyPanel pickPath: native file/folder chooser for a
     // path-kind catalog field — main-owned like dirOpener;
     // TIVANO_TEST_MCP_PICK bypasses the dialog for deterministic E2E

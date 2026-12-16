@@ -6,7 +6,12 @@
 import { useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import { api, clientStore, tryCall } from "./client";
 import { setModalCovered } from "./appActivity";
-import type { RemoteMcpApprovalRequest, RemoteMcpStatus, Snapshot } from "../shared/types";
+import type {
+  OpenDirectoryResult,
+  RemoteMcpApprovalRequest,
+  RemoteMcpStatus,
+  Snapshot,
+} from "../shared/types";
 import {
   SHORTCUT_COMMANDS,
   chordFromEvent,
@@ -259,6 +264,67 @@ export function App(): React.JSX.Element {
       detach();
     };
   }, []);
+
+  // macOS v3.4.0 RootView.handleDrop: a folder dropped anywhere in the
+  // window joins the project list and opens a thread in it. Electron exposes
+  // the OS drop path only through webUtils in preload; main revalidates and
+  // binds it through the same grant pipeline as the chooser. Plain files fall
+  // through to the composer's byte-based attachment handler.
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => {
+      if (settingsOpen) return;
+      if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+    };
+    const onDrop = (e: DragEvent) => {
+      if (settingsOpen) return;
+      const transferItems = Array.from(e.dataTransfer?.items ?? []);
+      const entryFor = (item: DataTransferItem) =>
+        (item as DataTransferItem & {
+          webkitGetAsEntry?: () => { isDirectory?: boolean } | null;
+        }).webkitGetAsEntry?.();
+      const folderFiles = transferItems
+        .filter((item) => item.kind === "file" && entryFor(item)?.isDirectory === true)
+        .map((item) => item.getAsFile())
+        .filter((file): file is File => file !== null);
+      // Synthetic drop events may expose files without items; keep those on
+      // the validation path rather than silently losing the user gesture.
+      const candidates =
+        folderFiles.length > 0
+          ? folderFiles
+          : transferItems.length === 0
+            ? Array.from(e.dataTransfer?.files ?? [])
+            : [];
+      if (candidates.length === 0) return;
+      const bridge = api();
+      if (typeof bridge.pathForFile !== "function") return;
+      const items = candidates
+        .map((file) => {
+          try {
+            return bridge.pathForFile!(file);
+          } catch {
+            return "";
+          }
+        })
+        .filter((path) => path.length > 0);
+      if (items.length === 0) return;
+      e.preventDefault();
+      void bridge
+        .invoke("projects:open-dropped-directories", { items })
+        .then(async (r) => {
+          const res = r as OpenDirectoryResult;
+          if (res.errors?.length) store.reportError(res.errors.join("\n"));
+          const project = res.opened.at(-1);
+          if (project) await bridge.invoke("threads:create", { projectId: project.id });
+        })
+        .catch((err) => store.reportError(String(err instanceof Error ? err.message : err)));
+    };
+    document.addEventListener("dragover", onDragOver);
+    document.addEventListener("drop", onDrop);
+    return () => {
+      document.removeEventListener("dragover", onDragOver);
+      document.removeEventListener("drop", onDrop);
+    };
+  }, [settingsOpen]);
 
   // F27 configurable shortcuts (frozen ShortcutStore dispatch): every
   // command's effective chord is the stored override or the frozen

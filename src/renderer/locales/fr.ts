@@ -2300,4 +2300,8 @@ export const fr: Record<string, string> = {
   "Standalone chats": "Discussions autonomes",
   "Files & attachments": "Fichiers et pièces jointes",
   "Recent chats": "Discussions récentes",
+  "network folders are not supported as project folders: %@": "Un dossier réseau ne peut pas être un dossier de projet : %@",
+  "Or drop a folder anywhere in this window.": "Ou déposez un dossier n’importe où dans cette fenêtre.",
+  "Add key": "Ajouter une clé",
+  "Open Settings › Provider management": "Ouvrir Réglages › Gestion des fournisseurs",
 };

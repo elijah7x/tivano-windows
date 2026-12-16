@@ -87,6 +87,20 @@ export function sameDirectoryPath(
   return norm(pa) === norm(pb);
 }
 
+/** Network-shaped Windows spellings (UNC, //host, device redirector forms).
+ *  Project grants are local-only: probing one can block main on SMB or leak
+ *  NTLM, so callers classify before the first filesystem touch. Drive-form
+ *  device spellings such as \\?\C:\work remain local namespace paths. */
+export function isNetworkShapedPath(path: string): boolean {
+  const p = path.replace(/\//g, "\\");
+  if (/^\\\\[.?]\\UNC\\/i.test(p)) return true;
+  if (/^\\\?\?\\UNC\\/i.test(p)) return true;
+  if (/^(?:\\\\[.?]\\|\\\?\?\\)?GLOBALROOT\\Device\\(?:Mup|LanmanRedirector)\\/i.test(p)) return true;
+  if (/^\\Device\\(?:Mup|LanmanRedirector)\\/i.test(p)) return true;
+  if (!p.startsWith("\\\\")) return false;
+  return !/^\\\\[.?]\\[a-zA-Z]:[\\/]/.test(p);
+}
+
 function markerPath(dir: string): string {
   return join(dir, PROJECT_MARKER_FILE);
 }
@@ -255,6 +269,11 @@ export class ProjectRuntimePaths {
   canonicalizeUserDir(dir: string): string {
     if (!isAbsolute(dir) || dir.includes("\0"))
       throw new WorkspaceError("WORKSPACE_INVALID", `directory path is not a clean absolute path`);
+    if (isNetworkShapedPath(dir))
+      throw new WorkspaceError(
+        "WORKSPACE_INVALID",
+        `network folders are not supported as project folders: ${dir}`,
+      );
     let st;
     try {
       st = lstatSync(dir);

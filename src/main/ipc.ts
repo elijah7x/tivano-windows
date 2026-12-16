@@ -38,6 +38,9 @@ export interface IpcOptions {
    * the dialog but can never name a path (payload is an empty object).
    */
   openDirectory?: () => Promise<OpenDirectoryResult>;
+  /** macOS v3.4.0 window drop: main-owned validation/binding for folder
+   *  paths produced by Electron's OS-drop File objects. */
+  openDroppedDirectories?: (items: string[]) => Promise<OpenDirectoryResult>;
   /** F27 "Show Tivano": bring the main window to the front — a window
    *  management action only, absent only in builds without a window. A
    *  failed Quick Chat download handoff asks for the inactive presentation
@@ -209,6 +212,11 @@ export function registerIpc(opts: IpcOptions): () => void {
     if (!opts.openDirectory)
       throw new Error("directory chooser is not available in this build");
     return opts.openDirectory();
+  });
+  handle("projects:open-dropped-directories", (p) => {
+    if (!opts.openDroppedDirectories)
+      throw new Error("dropped-directory opening is not available in this build");
+    return opts.openDroppedDirectories(p.items);
   });
   handle("window:focus", () => opts.focusWindow?.());
   handle("window:chrome", (p, event) => opts.setWindowChrome?.(p.scheme, event.sender, p.mode));

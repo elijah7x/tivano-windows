@@ -2300,4 +2300,8 @@ export const ja: Record<string, string> = {
   "Standalone chats": "スタンドアロンチャット",
   "Files & attachments": "ファイルと添付",
   "Recent chats": "最近のチャット",
+  "network folders are not supported as project folders: %@": "ネットワークフォルダーはプロジェクトフォルダーとして使用できません：%@",
+  "Or drop a folder anywhere in this window.": "またはこのウィンドウの任意の場所にフォルダーをドロップしてください。",
+  "Add key": "キーを追加",
+  "Open Settings › Provider management": "「設定」›「プロバイダー管理」を開く",
 };

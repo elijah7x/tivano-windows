@@ -15,10 +15,13 @@ describe("IPC request validators", () => {
     for (const c of REQUEST_CHANNELS) expect(requestValidators[c]).toBeTypeOf("function");
   });
 
-  it("exposes no raw-command or raw-path channel", () => {
+  it("exposes no raw-command or arbitrary-file channel", () => {
     for (const c of REQUEST_CHANNELS) {
-      expect(c).not.toMatch(/exec|command|shell|path|file|fs|eval/i);
+      expect(c).not.toMatch(/exec|command|shell|file|fs|eval/i);
     }
+    // The one path-bearing surface is the bounded OS-drop project-folder
+    // operation; it grants no file read/write, stat, list, or exec primitive.
+    expect(REQUEST_CHANNELS).toContain("projects:open-dropped-directories");
     expect(REQUEST_CHANNELS).not.toContain("links:open-external-file");
   });
 
@@ -27,6 +30,10 @@ describe("IPC request validators", () => {
     // The directory chooser is deliberately empty — the renderer may
     // request it but can never supply a path for it to authorize.
     expect(() => requestValidators["projects:open-directory"]({})).not.toThrow();
+    expect(
+      requestValidators["projects:open-dropped-directories"]({ items: ["C:/synthetic/drop"] })
+        .items,
+    ).toEqual(["C:/synthetic/drop"]);
     expect(requestValidators["projects:create"]({ name: "demo" }).name).toBe("demo");
     expect(requestValidators["threads:create"]({ projectId: null }).projectId).toBeNull();
     expect(requestValidators["threads:search"]({ query: "body" }).query).toBe("body");
@@ -139,6 +146,21 @@ describe("IPC request validators", () => {
     expect(() => requestValidators["turns:send"]({ threadId: uuid })).toThrow(ValidationError);
     expect(() => requestValidators["turns:send"]("text")).toThrow(ValidationError);
     expect(() => requestValidators["turns:send"](null)).toThrow(ValidationError);
+  });
+
+  it("bounds and validates dropped-directory item payloads", () => {
+    for (const bad of [
+      {},
+      { items: "C:/drop" },
+      { items: [""] },
+      { items: ["x".repeat(4001)] },
+      { items: Array.from({ length: 17 }, (_, i) => "C/" + i) },
+      { items: ["C:/drop"], extra: true },
+    ]) {
+      expect(() => requestValidators["projects:open-dropped-directories"](bad), JSON.stringify(bad)).toThrow(
+        ValidationError,
+      );
+    }
   });
 
   it("rejects any path-bearing payload on the directory chooser", () => {

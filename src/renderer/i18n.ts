@@ -2497,6 +2497,10 @@ const zhHans: Record<string, string> = {
   "Standalone chats": "项目外独立对话",
   "Files & attachments": "文件与附件",
   "Recent chats": "最近对话",
+  "Or drop a folder anywhere in this window.": "或将文件夹拖到此窗口的任意位置。",
+  "network folders are not supported as project folders: %@": "网络文件夹不能用作项目文件夹：%@",
+  "Add key": "添加密钥",
+  "Open Settings › Provider management": "打开“设置 › 服务商配置”",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -2550,6 +2554,7 @@ const ERROR_TEMPLATE_KEYS = [
   "tmp cannot be resolved: %@",
   "editor is not available: %@",
   "could not open %@: %@",
+  "network folders are not supported as project folders: %@",
 ] as const;
 
 let errorTemplates: { key: string; re: RegExp }[] | undefined;

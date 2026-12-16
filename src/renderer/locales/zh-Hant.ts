@@ -2300,4 +2300,8 @@ export const zhHant: Record<string, string> = {
   "Standalone chats": "獨立對話",
   "Files & attachments": "檔案與附件",
   "Recent chats": "最近對話",
+  "network folders are not supported as project folders: %@": "網路資料夾不能用作專案資料夾：%@",
+  "Or drop a folder anywhere in this window.": "或將資料夾拖放到此視窗的任意位置。",
+  "Add key": "新增金鑰",
+  "Open Settings › Provider management": "開啟「設定 › 供應商管理」",
 };

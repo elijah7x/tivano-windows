@@ -2300,4 +2300,8 @@ export const ko: Record<string, string> = {
   "Standalone chats": "독립 대화",
   "Files & attachments": "파일 및 첨부",
   "Recent chats": "최근 대화",
+  "network folders are not supported as project folders: %@": "네트워크 폴더는 프로젝트 폴더로 사용할 수 없습니다: %@",
+  "Or drop a folder anywhere in this window.": "또는 이 창의 아무 곳에나 폴더를 끌어다 놓으세요.",
+  "Add key": "키 추가",
+  "Open Settings › Provider management": "설정 › 제공자 관리 열기",
 };

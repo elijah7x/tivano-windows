@@ -198,6 +198,7 @@ export const REQUEST_CHANNELS = [
   "window:chrome",
   "projects:create",
   "projects:open-directory",
+  "projects:open-dropped-directories",
   "projects:toggle",
   "projects:set-icon",
   "projects:delete",
@@ -389,6 +390,11 @@ export const requestValidators = {
   // Deliberately EMPTY: the renderer can ask for the chooser but can never
   // name a path — the selected directory arrives only from main's dialog.
   "projects:open-directory": vObject({}),
+  // macOS v3.4.0 WelcomeView drop input: OS drop paths projected by
+  // preload's webUtils. Main still canonicalizes and ignores non-folders.
+  "projects:open-dropped-directories": vObject({
+    items: vArray(vNonEmptyString(4000), 16),
+  }),
   "projects:toggle": vObject({ id: vId, expanded: vBoolean }),
   // F01: emoji mark verbatim (sanitizeIcon shape) or null to clear back
   // to the folder mark — the frozen Folder tile sends the clear.
