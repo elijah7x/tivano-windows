@@ -262,6 +262,35 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     store.close();
   });
 
+  it("emits project-updated when the destination expands for a move", () => {
+    const { engine, store } = make();
+    const p = engine.createProject("proj");
+    engine.toggleProject(p.id, false);
+    const th = engine.createThread(null, "clean");
+    const events: string[] = [];
+    const off = engine.onEvent((e) => {
+      if (e.type === "project-updated" && e.project.id === p.id) events.push(e.type);
+    });
+    expect(engine.moveThreadToProject(th.id, p.id)).toBe(true);
+    off();
+    expect(events).toContain("project-updated");
+    store.close();
+  });
+
+  it("does not emit project-updated when the destination was already expanded", () => {
+    const { engine, store } = make();
+    const p = engine.createProject("proj");
+    const th = engine.createThread(null, "clean");
+    const events: string[] = [];
+    const off = engine.onEvent((e) => {
+      if (e.type === "project-updated" && e.project.id === p.id) events.push(e.type);
+    });
+    expect(engine.moveThreadToProject(th.id, p.id)).toBe(true);
+    off();
+    expect(events).toEqual([]);
+    store.close();
+  });
+
   it("moves a never-started thread to standalone", () => {
     const { engine, store } = make();
     const p = engine.createProject("proj");

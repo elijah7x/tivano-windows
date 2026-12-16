@@ -89,7 +89,7 @@ export const SETTINGS_PAGES: readonly { id: SettingsPageId; label: string }[] = 
   { id: "appearance", label: "Appearance" },
   { id: "conversation", label: "Conversation" },
   { id: "models", label: "Models & Providers" },
-  { id: "hydra", label: "Hydra" },
+  { id: "hydra", label: "Sub-agent Modes" },
   { id: "connections", label: "Connections" },
   { id: "shortcuts", label: "Shortcuts" },
   { id: "storage", label: "Storage" },

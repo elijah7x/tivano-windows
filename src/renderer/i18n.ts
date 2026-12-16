@@ -244,7 +244,8 @@ const zhHans: Record<string, string> = {
   "The running total, so the year fills as it goes":
     "累计总量，随时间推移逐渐填满全年",
   "Archive thread": "归档对话",
-  "Could not change thread location": "无法更改对话位置",
+  "Could not change thread location": "无法更改对话归属",
+  "Thread location can only be changed before the first message.": "只能在发送第一条消息前更改对话归属。",
   "Restore thread": "恢复对话",
   "Archived": "已归档",
   "Pin thread": "置顶对话",
@@ -289,7 +290,10 @@ const zhHans: Record<string, string> = {
   "Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.":
     "不自动打开悬浮面板。对话中仍会显示子代理的运行状态，需要时可手动打开面板。",
   "When multiple sub-agents run, later running sub-agents automatically open their own floating panels in the chat area.": "多个子代理并行时，后续正在运行的子代理会在对话区域中自动打开各自的悬浮面板。",
+  "When multiple sub-agents run, each sub-agent after the first automatically opens its own floating panel: on both sides of the chat when wide enough, or stacked on one side when narrow.": "多个子代理并行时，第一个之后的每个子代理都会自动打开自己的悬浮面板：窗口足够宽时位于对话两侧，较窄时堆叠在一侧。",
   "Opens one team panel; use its rows to open a sub-agent's chat.": "打开一个团队面板；通过其中的行打开子代理的对话。",
+  "Keeps all running sub-agents in one floating panel; switch between them from its top-left menu, or pop individual sub-agents out manually.": "所有运行中的子代理都集中在一个悬浮面板中；可通过面板左上角菜单切换，或手动将单个子代理弹出。",
+  "When sub-agents finish": "子代理完成后",
   "Text generation": "文本生成",
   "Name once": "首次命名",
   "Keep updated": "持续更新",
@@ -507,10 +511,10 @@ const zhHans: Record<string, string> = {
   "not resumed": "未继续",
   "Nothing here yet — send a message below": "还没有内容 —— 在下方发送一条消息",
   "What should we build?": "我们要构建什么？",
-  "What should we build in %@?": "要在 %@ 里构建什么？",
-  "Work without a project": "不关联项目",
-  "Choose another project": "选择另一个项目",
-  "Choose thread location": "选择对话位置",
+  "What should we build in %@?": "我们要在 %@ 里构建什么？",
+  "Work without a project": "不在项目里工作",
+  "Choose another project": "选择其他项目",
+  "Choose thread location": "选择对话归属",
   "Add project…": "添加项目…",
   "Add": "添加",
   "Replied": "已回复",
@@ -1147,6 +1151,8 @@ const zhHans: Record<string, string> = {
   "1 head working": "1 个子智能体正在工作",
   "%d heads working": "%d 个子智能体正在工作",
   "Sub-agents are on": "子代理已开启",
+  "Sub-agents run on this chat's model": "子代理使用本对话的模型",
+  "Sub-agents run on this chat's model and effort.": "子代理使用本对话的模型和强度。",
   "1 sub-agent working": "1 个子代理工作中",
   "No sub-agents out yet": "尚未派出子代理",
   "Sub-agents are off for this chat": "本对话已关闭子代理",
@@ -1163,6 +1169,14 @@ const zhHans: Record<string, string> = {
   "Turn sub-agents on for this chat": "为本对话开启子代理",
   "Turn sub-agents off for this chat": "为本对话关闭子代理",
   "Sub-agents are on for this chat": "本对话已开启子代理",
+  "Meet sub-agents": "认识子代理",
+  "Sub-agents are on. This chat leads the work, delegating independent pieces to parallel sub-agents instead of doing everything itself.": "子代理已开启。当前对话负责统筹，将独立部分交给多个子代理并行完成，而不是全部自己处理。",
+  "One chat leads a team of sub-agents, keeping judgement and delegating independent work.": "一个对话由主代理带领一组子代理，负责核心判断并委派独立工作。",
+  "Sub-agents go out in parallel": "子代理并行工作",
+  "A sub-agent gets a self-contained brief and its own panel beside the chat, on the model its combo names or the chat's own.": "子代理会收到一份独立的简报，并在对话旁拥有自己的面板，使用模型搭配中指定的模型或对话自己的模型。",
+  "Combos": "模型搭配",
+
+
   "Meet Hydra": "认识 Hydra",
   "How Hydra works": "Hydra 的工作方式",
   "How heads work": "子智能体的工作方式",
@@ -1175,7 +1189,7 @@ const zhHans: Record<string, string> = {
   "Its own copy of the checkout": "独立的检出目录副本",
   "With the switch on, each head works in a copy of the project so heads never trip over each other; its changes land in the chat's checkout when it reports.":
     "开启后，每个子智能体会在项目副本中工作，互不干扰；它汇报时，改动会合入对话的检出目录。",
-  "Reports back to the lead": "向主导模型汇报",
+  "Reports back to the lead": "向主代理汇报",
   "A finished head hands its report to the lead, which checks the work and answers you. Completed heads collapse automatically; their reports stay in completion cards in the chat.":
     "子智能体完成后将报告交给主导模型，由它检查工作并回复你。完成的子智能体会自动收起，工作报告保留在聊天里的完成卡片中。",
   // P1-36: sub-agent modes — frozen verbatim zh-Hans.
@@ -1193,10 +1207,10 @@ const zhHans: Record<string, string> = {
     "主代理把工作拆成不同角色，并为每个角色匹配合适服务商的模型。",
   "New chats start on this mode; each chat switches it in the model picker. With no saved pair, Preset falls back to Same-model.":
     "新对话使用该模式；每个对话可在模型选择器中切换。没有保存的组合时，“模型搭配”回退为“同模型”。",
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.":
-    "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理（设置 › Hydra）。正在运行的子代理完成后会自动派出。",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.":
-    "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理（设置 › Hydra）。正在运行的子代理完成后会自动派出。",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.":
+    "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理（设置 › 子代理与组合）。正在运行的子代理完成后会自动派出。",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.":
+    "已达子代理并发上限（%d）\n%d 个任务在排队：同时最多运行 %d 个子代理（设置 › 子代理与组合）。正在运行的子代理完成后会自动派出。",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.":
     "已达子代理并发上限（%d）\n1 个任务在排队：同时最多运行 %d 个子代理。正在运行的子代理完成后会自动派出。",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.":
@@ -1262,31 +1276,28 @@ const zhHans: Record<string, string> = {
   "Only newly dispatched Codex heads managed by Tivano can be archived after successful completion. Lead chats, older sessions, heads with user follow-ups or descendant sessions, and heads not confirmed idle stay visible.":
     "仅新派发且由 Tivano 管理的 Codex 子智能体会在成功完成后归档。主会话、较早会话，以及收到用户后续消息、有后代会话或尚未确认空闲的子智能体会话，均保持可见。",
   "Continue when needed": "需要时继续",
-  "Archived sessions keep their IDs and can be resumed. Archiving does not affect Tivano's sidebar or history on provider websites.":
-    "归档后的会话保留原 ID，可恢复并继续。归档不影响 Tivano 侧边栏或服务商网站上的历史记录。",
+  "Archived sessions keep their IDs and can be resumed. Archiving does not affect Tivano's sidebar or history on provider websites.": "归档后的会话保留原 ID，可恢复并继续。归档不影响 Tivano 侧边栏或服务商网站上的历史记录。",
   "Codex only, no permanent deletion": "仅支持 Codex，不提供永久删除",
-  "Other providers do not currently offer this archive option. Permanent deletion is unavailable to avoid also deleting child sessions.":
-    "其他服务商目前不提供此归档选项。为避免连带删除子会话，不提供永久删除。",
+  "Other providers do not currently offer this archive option. Permanent deletion is unavailable to avoid also deleting child sessions.": "其他服务商目前不提供此归档选项。为避免连带删除子会话，不提供永久删除。",
   "Right-click the Hydra mark in a chat to switch it off or on for that chat.":
     "在对话中右键点击 Hydra 标记，可为该对话关闭或开启 Hydra。",
   "Hydra is on. Big jobs go out to a team of heads, so this chat leads instead of doing everything itself.":
     "Hydra 已开启。较大的任务会分派给一组子智能体，此对话负责统筹，而不是独自完成所有工作。",
-  "You ask, the chat leads": "你提需求，对话来统筹",
+  "You ask, the chat leads": "你提需求，主对话统筹",
   "Ask as you always do. Small things it does itself; anything bigger it splits into briefs.":
     "像平常一样提问。小事它自己完成，较大的任务会拆分成简报。",
   "Heads go out in parallel": "子智能体并行出发",
   "Each head gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.":
     "每个子智能体领取一份简报，并在对话旁拥有自己的面板。Hank、Walter、Ada 等会同时工作。",
-  "Reports come back, the lead finishes": "汇报返回，主对话收尾",
-  "The lead checks their work, fixes what needs fixing and answers you. Their changes land as one merge.":
-    "主对话检查它们的工作、修复需要修复的部分并回答你。它们的改动作为一次合并落回。",
+  "Reports come back, the lead finishes": "汇报回来，由主代理收尾",
+  "The lead checks their work, fixes what needs fixing and answers you. Their changes land back in this chat's working folder for the lead to review and verify.": "主代理会核查结果、修补需要完善之处并回复你。子代理的改动会合并回当前对话的工作目录，由主代理统筹校验。",
   "A pair says which model leads and which model, or which provider, runs the heads. Without one, the heads run on this chat's model at a working effort. Pairs live in the model picker and in Settings › Hydra.":
     "组合指定哪个模型统筹、哪个模型或服务商运行子智能体。没有组合时，子智能体以工作强度使用此对话的模型。组合在模型选择器和「设置 › Hydra」中配置。",
   "Right-click the mark to switch Hydra off or on per chat.": "右键点击标记可按对话开关 Hydra。",
   "Right-click the mark to switch Hydra off for this chat.": "右键点击标记可为此对话关闭 Hydra。",
   "No heads are out yet. Ask for something big enough to split up and this chat sends them out, each with a panel of its own.":
     "尚未派出子智能体。提出大到值得拆分的任务，此对话就会把它们派出去，各自拥有面板。",
-  "Set up in Settings": "前往设置配置",
+  "Set up in Settings": "前往设置",
   "Got it": "知道了",
   "Summoning heads": "正在召唤子智能体",
   "Summoning %@": "正在召唤 %@",
@@ -1382,29 +1393,29 @@ const zhHans: Record<string, string> = {
   "Astra 6 high, Astra 6 medium": "Astra 6 高强度，Astra 6 中强度",
   "Opus 5.5 max, Opus 5.5 medium": "Opus 5.5 最高强度，Opus 5.5 中强度",
   "Fable 5.1 high, Fable 5.1 medium": "Fable 5.1 高强度，Fable 5.1 中强度",
-  "The deepest lead over the strongest builders: Fable plans and checks, Opus heads build. Set the thinking effort of each side yourself.":
+  "The deepest lead over the strongest builders: Fable plans and checks, Opus sub-agents build. Set the thinking effort of each side yourself.":
     "最深入的主导搭配最强的执行者：Fable 负责规划与检查，Opus 子智能体负责构建。两侧的推理强度由你自行设定。",
-  "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash heads sprint through them.":
+  "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash sub-agents sprint through them.":
     "谨慎的主导加上阵容庞大、行动迅速的团队：Opus 撰写任务简报，六个 Gemini Flash 子智能体飞速完成。",
-  "Opus keeps the plan tight; DeepSeek V4.1 Flash heads keep the bill small on the routine parts.":
+  "Opus keeps the plan tight; DeepSeek V4.1 Flash sub-agents keep the bill small on the routine parts.":
     "Opus 把控计划；DeepSeek V4.1 Flash 子智能体负责常规部分，让成本保持低位。",
-  "Opus keeps the plan tight; GLM-5.3 Flash heads on a Z.ai Coding Plan keep the bill flat.":
+  "Opus keeps the plan tight; GLM-5.3 Flash sub-agents on a Z.ai Coding Plan keep the bill flat.":
     "Opus 把控计划；使用 Z.ai Coding Plan 的 GLM-5.3 Flash 子智能体让费用保持固定。",
-  "Fable thinks; Cursor's Composer heads type at the speed Composer is known for.":
+  "Fable thinks; Cursor's Composer sub-agents type at the speed Composer is known for.":
     "Fable 负责思考；Cursor 的 Composer 子智能体以 Composer 闻名的速度敲出代码。",
-  "GPT-6 Astra orchestrates at high; Muse Spark Contributor heads build at medium.":
+  "GPT-6 Astra orchestrates at high; Muse Spark Contributor sub-agents build at medium.":
     "GPT-6 Astra 以“高”强度统筹；Muse Spark Contributor 子智能体以“中”强度构建。",
   "OpenAI top to bottom: Astra plans and reviews, Terra does the work at medium.":
     "全程使用 OpenAI：Astra 负责规划与审查，Terra 以“中”强度完成具体工作。",
-  "Astra plans and reviews; Sol heads take the complex building at medium.":
+  "Astra plans and reviews; Sol sub-agents take the complex building at medium.":
     "Astra 负责规划与审查；Sol 子智能体以“中”强度承担复杂的构建工作。",
-  "Sol keeps the plan; quick Luna heads get through the routine parts.":
+  "Sol keeps the plan; quick Luna sub-agents get through the routine parts.":
     "Sol 把控计划；动作迅速的 Luna 子智能体负责处理常规部分。",
-  "One model, two efforts: Astra thinks hard about the plan and the review, and Astra heads build at a working effort.":
+  "One model, two efforts: Astra thinks hard about the plan and the review, and Astra sub-agents build at a working effort.":
     "同一个模型，两种强度：Astra 深入思考计划与审查，Astra 子智能体以常规强度构建。",
-  "Opus thinks as hard as it can where it counts; Opus heads at medium do the building.":
+  "Opus thinks as hard as it can where it counts; Opus sub-agents at medium do the building.":
     "Opus 在关键环节全力思考；中强度的 Opus 子智能体负责构建。",
-  "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the heads at medium.":
+  "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the sub-agents at medium.":
     "面向最困难、最耗时的任务：每个席位都用最强的模型，主导用“高”强度，子智能体用“中”强度。",
 
   // F18 — MCP settings (frozen Localizable.xcstrings)
@@ -2485,22 +2496,69 @@ const zhHans: Record<string, string> = {
   "Status": "状态",
   "Executable path": "可执行文件路径",
   "Not set": "未设置",
-  "Skills": "技能",
-  "Search files, chats, or skills…": "搜索文件、对话或技能…",
-  "No matching items": "没有匹配的内容",
-  "No workspace files or recent downloads": "暂无工作区文件或最近下载",
-  "No other chats yet": "暂无其他对话",
-  "No skills available": "暂无可用技能",
-  "No files, chats, or skills available": "暂无可用的文件、对话或技能",
-  "Current project": "当前项目",
-  "Other projects": "其他项目",
-  "Standalone chats": "项目外独立对话",
-  "Files & attachments": "文件与附件",
-  "Recent chats": "最近对话",
-  "Or drop a folder anywhere in this window.": "或将文件夹拖到此窗口的任意位置。",
-  "network folders are not supported as project folders: %@": "网络文件夹不能用作项目文件夹：%@",
-  "Add key": "添加密钥",
-  "Open Settings › Provider management": "打开“设置 › 服务商配置”",
+  "Ask as you always do. The lead keeps tightly coupled work and decides which independent pieces to brief to sub-agents.": "像平常一样提出需求。主代理自己处理紧密关联的工作，并决定将哪些独立部分写成简报交给子代理。",
+  "Each sub-agent gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.": "每个子代理各领一份简报，在对话旁拥有自己的面板。Hank、Walter、Ada 等同时工作。",
+
+  "Each sub-agent gets one brief and a panel of its own beside the chat, all working at the same time. Sub-agents use the selected models to do their tasks, then return their reports to the lead chat.": "每个子代理各领一份简报，在对话旁拥有自己的面板并同时工作，使用所选模型完成任务后将报告返回主对话。",
+  "With the switch on, each sub-agent works in a copy of the project so sub-agents never trip over each other; its changes land in the chat's checkout when it reports.": "开启后，每个子代理在独立的项目副本中工作，互不干扰；汇报时其改动会合并回该对话的检出目录。",
+  "A finished sub-agent hands its report to the lead, which checks the work and answers you. Completed sub-agents collapse automatically; their reports stay in completion cards in the chat.": "完成工作的子代理会将报告交回主代理，由主代理检查结果并回复你。已完成的子代理会自动收起，报告保留在对话的完成卡片中。",
+  "Codex sub-agent history": "Codex 子代理历史",
+  "Archive completed sub-agents and keep the option to continue.": "归档已完成的子代理，并保留继续对话的可能。",
+  "Only newly dispatched sub-agents": "仅新派发的子代理",
+  "Only newly dispatched Codex sub-agents managed by Tivano can be archived after successful completion. Lead chats, older sessions, sub-agents with user follow-ups or descendant sessions, and sub-agents not confirmed idle stay visible.": "仅由 Tivano 管理、新派发且成功完成的 Codex 子代理会在完成后自动归档。主对话、旧会话、有用户追问或派生子会话的子代理，以及尚未确认空闲的子代理仍保持可见。",
+  "How sub-agent teams work": "子代理团队的工作方式",
+  "How sub-agents work": "子代理的工作方式",
+  "About Codex sub-agent history": "关于 Codex 子代理历史",
+  "A combo says which model leads and which model, or which provider, runs the sub-agents: Opus leading Sonnet, or Claude leading Gemini sub-agents. Without one, the sub-agents run on this chat's model at a working effort. Combos live in the model picker and in Settings › Sub-agent Modes.": "模型搭配指定由哪个主模型统筹、哪个模型或服务商运行子代理，例如 Opus 带领 Sonnet，或 Claude 带领 Gemini 子代理。不选搭配时，子代理沿用当前对话模型并以常规推理强度运行。模型搭配可在模型选择器以及「设置 › 子代理模式」中管理。",
+  "Open the model picker in a chat to switch sub-agents off or on per chat.": "打开对话中的模型选择器，可按对话关闭或开启子代理。",
+  "Open the model picker in a chat to switch sub-agents off or on for that chat.": "打开对话中的模型选择器，即可为该对话关闭或开启子代理。",
+  "Sub-agents on %@": "子代理使用 %@",
+  "Sub-agents on %@ (%@)": "子代理使用 %@（%@）",
+  "Sub-agents on the chat's model": "子代理使用本对话的模型",
+  "Suggested combos": "推荐模型搭配",
+  "Add a suggested combo to your model picker.": "添加推荐模型搭配，即可在模型选择器中使用。",
+  "Set up a provider in Settings › Provider management, and its models bring their combos here.": "在“设置 › 服务商配置”中配置服务商后，其模型对应的推荐模型搭配会显示在这里。",
+  "%@ lead, %@ sub-agents": "主代理 %@，子代理 %@",
+  "Set up %@ to add this combo.": "请先配置 %@，再添加此模型搭配。",
+  "No combos yet": "还没有模型搭配",
+  "Sub-agents run on the chat's own model until a chat joins a combo.": "在对话选用某个模型搭配之前，子代理使用该对话自己的模型运行。",
+  "Edit this combo": "编辑此模型搭配",
+  "Remove this combo": "移除此模型搭配",
+  "Another combo": "再添加一个模型搭配",
+  "Save combo": "保存模型搭配",
+  "Combo's model": "模型搭配的模型",
+  "Sub-agents provider": "子代理服务商",
+  "Sub-agents model": "子代理模型",
+  "Sub-agents effort": "子代理推理强度",
+  "Sub-agent profiles": "子代理配置",
+  "Add a sub-agent profile": "添加子代理配置",
+  "Working directory": "工作目录",
+  "Each sub-agent works in a copy of its own; its changes land in the chat's checkout when it reports.": "每个子代理在独立的副本中工作，汇报时其改动会合并回该对话的工作目录。",
+  "Sub-agents work in the chat's checkout itself.": "子代理直接在该对话的工作目录中工作。",
+  "Sub-agents at once per chat": "每个对话的并发子代理数",
+  "The lower of this limit and the combo's limit applies. No cap adds no limit here.": "此处与模型搭配中较小的上限生效。“不限”表示此处不额外限制。",
+  "Floating panel content": "悬浮面板内容",
+  "Shows a compact floating card over the chat with the task title, step bar, and edit/command/read counts. Chat messages and the sidebar are unchanged.": "在对话区角落悬浮紧凑小卡，仅显示任务标题、进度竖条与编辑/命令/读取统计，少遮挡对话；主消息流与侧边栏不受影响。",
+  "Expands the floating panel over the chat into a scrollable live timeline of tool calls, file edits, and output. Chat messages and the sidebar are unchanged.": "将对话区上方的悬浮面板拉高，实时滚动显示子代理的工具调用、文件修改与输出；主消息流与侧边栏不受影响。",
+  "Lower the default reasoning effort for sub-agents": "降低子代理的默认推理强度",
+  "Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it.": "模型搭配中指定的推理强度不受影响。未指定推理强度、且子代理与主代理使用同一服务商时，子代理保持常规推理强度（通常为“中”）；若主代理使用更低的推理强度，子代理则沿用。",
+  "Automatically archive sub-agent sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.": "自动归档成功完成的子代理会话，需要继续时可恢复。仅影响 Codex 本地历史，不清理已有记录，也不删除会话。",
+  "Lead: %@ - %@ | Sub-agent: %@ - %@ - %@": "主代理：%@ - %@ ｜ 子代理：%@ - %@ - %@",
+  "%@ is not set up, sub-agents stay on %@": "%@ 尚未配置，子代理仍使用 %@",
+  "Lead %@, sub-agents %@ effort": "主代理 %@，子代理 %@ 强度",
+  "Sub-agents %@ effort": "子代理 %@ 强度",
+  "Adaptive sub-agents pick from these identities; a sub-agent runs on the identity's model or follows the lead.": "自适应子代理从这些身份中挑选；子代理使用身份的模型，或跟随主代理。",
+  "Adaptive sub-agents go out at once; off, each role's model is confirmed first.": "开启后自适应子代理立即派发；关闭则先确认每个角色的模型。",
+  "With “Own copy” each sub-agent works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.": "选择“独立副本”后，每个子代理都会在检出目录的一次性 worktree 中工作，Tivano 会在它汇报时把改动合并回来；无法复制的检出目录仍保持共享。此版本尚未接入合并请求和审查门禁。",
+  "New chats start on this mode; each chat switches it in the model picker. With no saved combo, Preset falls back to Same-model.": "新对话会使用此模式开始；每个对话可在模型选择器中切换。没有已保存的模型搭配时，“模型搭配”会回退为“同模型”。",
+  "Send queued follow-ups to sub-agents": "用子代理处理排队的追加消息",
+  "Each one goes to a sub-agent as soon as there is room, instead of waiting for the lead.": "每条都会在有名额时立即交给子代理，不必等待主代理。",
+  "Sub-agents are already preferred for messages.": "已优先让子代理处理消息。",
+  "Prefer sub-agents for messages": "优先让子代理处理消息",
+  "Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead.": "有可用名额时使用子代理；命令及无法派发的消息仍由主代理处理。",
+  "Sub-agents & Combos": "子代理与组合",
+  "Sub-agent Modes": "子代理模式",
+  "Execution & panels": "执行与面板",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -2616,8 +2674,8 @@ const EXTRA_NOTICE_KEYS = [
   "Why it did not land: %@.\n\n",
   "%@ is waiting for your answer. Open it from the Hydra panel to reply.",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.",
-  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Hydra). It goes out on its own as a running sub-agent finishes.",
-  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Hydra). They go out on their own as running sub-agents finish.",
+  "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.",
+  "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once. It goes out on its own as a running sub-agent finishes.",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once. They go out on their own as running sub-agents finish.",
   "The head could not start: %@",

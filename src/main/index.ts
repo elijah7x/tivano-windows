@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Entry: resolves an isolated data root, opens the store under its lock,
 // recovers in-flight turns honestly, and creates one hardened window.
@@ -661,10 +661,24 @@ bootstrap = app.whenReady().then(async () => {
   });
   const dirOpener = new DirectoryOpener({
     showOpenDialog: () => {
+      // TIVANO_TEST_OPEN_DIRECTORY bypasses the native chooser for
+      // deterministic E2E exactly like TIVANO_TEST_ATTACH: the value is
+      // fixed in main at launch, path-delimited for multi-selection, and
+      // the renderer can never name or alter it.
+      const test = process.env.TIVANO_TEST_OPEN_DIRECTORY;
+      if (!app.isPackaged && test !== undefined) {
+        return Promise.resolve({
+          canceled: test === "",
+          filePaths: test === "" ? [] : test.split(delimiter).filter(Boolean),
+        });
+      }
       if (!win || win.isDestroyed())
         return Promise.resolve({ canceled: true, filePaths: [] });
+      const lang = eng.snapshot().settings.language;
       return dialog.showOpenDialog(win, {
-        title: mainT(eng.snapshot().settings.language, "Open folder"),
+        title: mainT(lang, "Choose a folder for your agents to work in."),
+        buttonLabel: mainT(lang, "Add project"),
+        message: mainT(lang, "Choose a folder for your agents to work in."),
         properties: ["openDirectory", "multiSelections"],
       });
     },

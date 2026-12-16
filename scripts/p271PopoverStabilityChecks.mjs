@@ -620,7 +620,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Sub-agents are on"),
+      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Adaptive sub-agents"),
       null,
       { timeout: 10000 },
     );
@@ -631,7 +631,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Hydra is on"),
+      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Sub-agents run on this chat's model"),
       null,
       { timeout: 10000 },
     );
