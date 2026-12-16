@@ -37,6 +37,19 @@ const order = (engine: Engine, projectId: string | null): string[] =>
 const threadOf = (engine: Engine, id: string): ChatThread =>
   engine.snapshot().threads.find((t) => t.id === id)!;
 const tick = () => new Promise((r) => setTimeout(r, 2));
+const staggerThreadTimes = (engine: Engine, store: Store, ids: string[]): void => {
+  const noon = new Date();
+  noon.setHours(12, 0, 0, 0);
+  const base = noon.getTime() - ids.length * 1000;
+  store.update(() => {
+    ids.forEach((id, index) => {
+      const th = threadOf(engine, id);
+      const stamp = base + index * 1000;
+      th.createdAt = stamp;
+      th.updatedAt = stamp;
+    });
+  });
+};
 
 describe("F01/F02 thread ordering + affiliation moves", () => {
   it("reorders inside an affiliation and renumbers the whole section", async () => {
@@ -63,9 +76,9 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     const { engine, store } = make();
     const a = engine.createThread(null, "a");
     engine.setThreadPinned(a.id, true);
-    await tick();
     const c = engine.createThread(null, "c");
     engine.setThreadPinned(c.id, true);
+    staggerThreadTimes(engine, store, [a.id, c.id]);
     // Both rows are pinned, so c may settle below a; unlike a project move,
     // the v3.2.2 activity move never uses the target's pin state.
     expect(engine.moveThread(c.id, a.id, true)).toBe(true);
@@ -85,10 +98,9 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
   it("emits every reordered activity peer so renderers do not keep stale order", async () => {
     const { engine, store } = make();
     const a = engine.createThread(null, "a");
-    await tick();
     const b = engine.createThread(null, "b");
-    await tick();
     const c = engine.createThread(null, "c");
+    staggerThreadTimes(engine, store, [a.id, b.id, c.id]);
     const seen: string[] = [];
     const off = engine.onEvent((event) => {
       if (event.type === "thread-updated") seen.push(event.thread.id);
@@ -106,10 +118,9 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     const { engine, store } = make();
     const p = engine.createProject("proj");
     const a = engine.createThread(p.id, "a");
-    await tick();
     const b = engine.createThread(p.id, "b");
-    await tick();
     const c = engine.createThread(p.id, "c");
+    staggerThreadTimes(engine, store, [a.id, b.id, c.id]);
     const seen: string[] = [];
     const off = engine.onEvent((event) => {
       if (event.type === "thread-updated") seen.push(event.thread.id);
@@ -241,8 +252,8 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     const q = engine.createProject("q");
     engine.moveProject(q.id, p.id, false);
     const activityA = engine.createThread(null, "activity-a");
-    await tick();
     const activityB = engine.createThread(null, "activity-b");
+    staggerThreadTimes(engine, store, [activityA.id, activityB.id]);
     expect(engine.moveThread(activityB.id, activityA.id, true)).toBe(true);
     store.close();
     const store2 = new Store(root);
