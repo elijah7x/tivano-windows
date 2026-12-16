@@ -391,12 +391,13 @@ try {
   // switch to zh-Hans and confirm localization lands
   await page.locator('[data-settings-page="appearance"]').click();
   await chooseChromeSelect(page, 'button[aria-label="App language"]', "zh-Hans");
-  await page.waitForFunction(() => document.body.innerText.includes("对话列表"), null, {
+  await page.waitForFunction(() => document.body.innerText.includes("外观"), null, {
     timeout: 5000,
   });
   check("zh-Hans applies to the chrome", true);
   await page.screenshot({ path: join(outDir, "05-zh-hans.png") });
-  await page.getByRole("button", { name: "关闭" }).click();
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
 
   // park a SECOND turn at a pending approval — then require the pending
   // state to be durable on disk before killing, not merely "300ms later"

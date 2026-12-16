@@ -31,7 +31,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
 
   // SLP-01: the settings picker renders the three frozen modes.
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector('.modal', { timeout: 8000 });
+  await page.waitForSelector('.settings-modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const modes = await page
     .locator('.settings-modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment')
@@ -107,7 +107,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
   // SLP-07: zh-Hans labels render on the picker.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector('.modal', { timeout: 8000 });
+  await page.waitForSelector('.settings-modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const zhModes = await page
     .locator('.settings-modal [role="group"][aria-label="任务运行时阻止睡眠"] .chrome-segment')
