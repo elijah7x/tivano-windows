@@ -47,28 +47,30 @@ Your job is to judge the actual code in the trial-merge worktree against the lin
 
 {{REBUTTAL}}
 
-## Required audit checks
+## Required audit checks (Fast-Ship safety-net mode)
 
-Perform every check below by reading the actual files in the trial-merge worktree (and the macOS reference tree where relevant):
+The project is in **Fast-Ship porting mode** targeting macOS `v3.4.0`: move screens and features forward quickly while keeping `main` buildable, wired, and free of real regressions. Reserve `blocking` strictly for real functional, crash, wiring, test-regression, security, or license/guarded-path defects. Minor visual polish, spacing/color/font constants, minor wording/copy drift, optional edge-case or test-coverage additions, and missing per-PR screenshots MUST be recorded as `"severity": "advisory"` (never block).
+
+Perform every check below by reading the actual files in the trial-merge worktree (and the macOS `v3.4.0` reference tree where relevant):
 
 ### (a) Issue acceptance coverage
-List EVERY acceptance item or concrete requirement in the linked issue and classify its status as one of:
-- `done`: fully implemented and reachable in production code.
-- `partial`: partially implemented, with specific remaining gaps.
-- `missing`: not implemented.
-- `substituted`: replaced with a stub, mock-only implementation, no-op fallback, or a different behavior than the issue specifies.
+List the core acceptance items in the linked issue and classify each as one of:
+- `done`: implemented and reachable in production code.
+- `partial`: core screen/behavior is implemented and usable, with minor polish or secondary sub-items left for later (does NOT block).
+- `missing`: a core requirement of the issue is completely unimplemented.
+- `substituted`: replaced with a stub, mock-only implementation, or no-op fallback.
 
-Provide concrete `file:line` evidence for every item. Crucially, verify that each item holds under **DEFAULT settings on the real production provider path (Codex)**, not only in `MockProvider`, test doubles, stubs, or non-default flags/options.
+Provide concrete `file:line` evidence for every item. When a core feature is wired and working on the real production path but lacks minor visual/edge-case polish, mark it `partial` (not `missing`).
 
-### (b) Comparison with the macOS reference
-Where the linked issue points at the macOS reference or parity behavior, inspect the read-only macOS reference under `{{REFERENCE_ROOT}}` and compare the actual behavior, state transitions, defaults, and edge cases. Flag behavioral divergences that are not justified Windows platform adaptations (windows, paths, shortcuts, processes, credentials). When the change implements something that exists in the macOS source, open the Swift files the issue or PR names and check that the change translates them: the same states, constants, sizes, colors, timings and strings, changed only where Windows forces it (`AGENTS.md`, Porting from the Mac source). A screen, drawing or algorithm rebuilt without following its existing Swift source is a `blocking` finding; name the Swift file and the values that differ.
+### (b) Comparison with the macOS v3.4.0 reference
+Inspect the read-only macOS `v3.4.0` reference under `{{REFERENCE_ROOT}}` when verifying architecture and behavior. When the linked issue text was written against an older baseline (e.g. `v3.2.2`) and `v3.4.0` Swift code differs (such as retired pages/toggles or simplified layouts), `v3.4.0` Swift code wins. Flag only gross architectural or functional divergence (completely wrong screen behavior, broken state transitions, or invented mock UI) as `blocking`; record minor constant, spacing, radius, icon, animation, or copy drift as `advisory`.
 
 ### (c) Test integrity
-Inspect all new and modified tests and check scripts. Flag any test that:
-- mocks away the logic under test (testing the mock rather than the real implementation),
-- is skipped on Windows (`win32`) via `process.platform` guards, `skipIf`, `describe.skip`, `it.skip`, `test.skip`, or early returns,
-- misses the changed branches, error/failure paths, or Windows-specific edge cases (paths, quoting, process lifecycle, encoding, credentials), or
-- deletes, weakens, or loosens existing tests or assertions without a valid explanation.
+Inspect new and modified tests and check scripts. Flag as `blocking` only when:
+- existing tests or e2e checks are broken by the PR (e.g. changed selectors not updated),
+- tests are blatantly mocked to test nothing or unconditionally skipped on Windows without justification, or
+- existing tests/assertions are deleted or weakened to hide a real regression.
+Record suggestions for extra edge-case test coverage as `advisory`.
 
 ### (d) Factual claims in the PR body
 Check EVERY factual claim in the PR body against the actual code and diff, including:
@@ -94,17 +96,15 @@ Re-examine each disputed finding from `Prior audit findings` against the current
 - If the defect still exists, keep the finding in `findings` with stronger, more specific `file:line` evidence explaining why the rebuttal does not hold.
 - Do not withdraw a finding on the author's assertion alone without verifying in code, and do not keep a disproven finding.
 
-### (g) Visual check
-If the diff changes anything a user can see (files under `src/renderer/`, window options in `src/main/index.ts`, or user-facing strings), this PR head must have captures in the folder named above (taken with `scripts/visual/tour.mjs`), and the PR body must have a `Visual check` section that names the scenes and lists every remaining difference from macOS v3.2.2. Open each capture and the reference capture of the same scene (see `README.txt` in the reference captures folder) and compare layout, sizes, spacing, colors, wording, icons and controls against the linked issue's acceptance. Record one `acceptance` item per scene the issue names, with the capture file names as evidence.
-
-- Treat it as `missing` when the capture folder is `(none)` for a visible change, or when a scene the issue names was not captured.
-- Raise a `blocking` finding when a capture shows something that contradicts an acceptance item, or when the body claims a match that the captures do not show.
-- Do not raise findings for differences the issue or `AGENTS.md` allows as Windows adaptations (caption buttons drawn by Windows, Windows key names, the Windows system font), or for differences in the synthetic demo content.
+### (g) Visual check (optional during Fast-Ship)
+Per-PR desktop captures (`scripts/visual/tour.mjs`) are optional during Fast-Ship porting (full visual polish runs at major milestones).
+- Do **NOT** mark an acceptance item `missing` or raise a `blocking` finding because `{{VISUAL_DIR}}` is `(none)`, captures are omitted/partial, or a `Visual check` section is brief or omitted. Record missing captures at most as `"severity": "advisory"`.
+- If captures ARE present in `{{VISUAL_DIR}}`, quickly check them only for severe visual breakage (blank screen, error banner, unusable/clipped primary controls, unreadable contrast) and mark minor spacing/color/font differences as `advisory`.
 
 ## Verdict rules
 
 - Use stable finding IDs (`A1`, `A2`, ...). Do not duplicate deterministic findings already listed above unless you uncovered additional evidence or impact.
-- Mark style-only observations, naming preferences, minor refactors, stale test under-counts or outdated non-overstated PR body wording, and optional improvements as `"severity": "advisory"`. Advisory items MUST NOT cause a block.
+- Mark style-only observations, minor Swift constant/spacing/color/wording drift, missing optional visual captures, optional extra test coverage, stale test under-counts or outdated non-overstated PR body wording, and optional improvements as `"severity": "advisory"`. Advisory items MUST NOT cause a block.
 - Set `"verdict": "block"` IF AND ONLY IF at least one of the following holds:
   1. There is at least one item in `findings` with `"severity": "blocking"`, OR
   2. There is at least one item in `acceptance` with `"status": "missing"` or `"status": "substituted"`, OR

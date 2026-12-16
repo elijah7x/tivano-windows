@@ -1,6 +1,6 @@
 # Parity checklist
 
-Alignment target: **Tivano for macOS v3.2.2**, commit `7e5e17bdc440ac8c472460ab5e3b37bdb37d4660` (released 2026-12-07). The tag, commit and policy are recorded in [source-baseline.json](source-baseline.json); [AGENTS.md](../AGENTS.md) holds the rules for using the reference source and for the visual check. Until 2026-12-07 the target was v3.0.26; that day it moved to v3.2.1 and then to v3.2.2.
+Alignment target: **Tivano for macOS v3.4.0**, commit `13d5b6355dba04b3bdf15579fd2918e0666885bb` (released 2026-12-16). The tag, commit and policy are recorded in [source-baseline.json](source-baseline.json); [AGENTS.md](../AGENTS.md) holds the rules for using the reference source and for the visual check. Until 2026-12-07 the target was v3.0.26, then v3.2.2 until 2026-12-16, when it moved to v3.4.0 in Fast-Ship porting mode.
 
 This file lists what separates this project from that baseline, so a contributor can pick a row and work on it.
 
@@ -19,7 +19,7 @@ This file lists what separates this project from that baseline, so a contributor
 
 `done` means implemented, nothing more. A behavior row's status says nothing about how its screen looks: screens are tracked only in section 0, and a section 0 row is `done` only after a Windows maintainer has compared captures of both apps in light and dark. Verification is recorded separately in the five categories from [AGENTS.md](../AGENTS.md): synthetic replay, real Windows, real provider, desktop interaction, install/update. A Notes entry marked agent self-tested means a Windows maintainer has not reviewed that row yet; the README Status section lists the earlier review records.
 
-- **Product owner decisions.** 2026-11-24: keepsakes (信物) and token usage statistics are not built on Windows for now. P2-52 is `deferred`; keepsakes have no row of their own because the Windows version never had them, and no other row may add them. 2026-12-07: the target moves to v3.2.1 and then v3.2.2, parity is judged screen by screen on captures of the real window (section 0), and anything that exists in the Mac source is ported by translating its Swift code ([AGENTS.md](../AGENTS.md#porting-from-the-mac-source)). Settings › Token usage and the Credits page are not built on Windows; the attribution the license requires stays visible on the Version page (P1-11 is `deferred`).
+- **Product owner decisions.** 2026-11-24: keepsakes (信物) and token usage statistics are not built on Windows for now. P2-52 is `deferred`; keepsakes have no row of their own because the Windows version never had them, and no other row may add them. 2026-12-07: the target moves to v3.2.1 and then v3.2.2, parity is judged screen by screen on captures of the real window (section 0), and anything that exists in the Mac source is ported by translating its Swift code ([AGENTS.md](../AGENTS.md#porting-from-the-mac-source)). Settings › Token usage and the Credits page are not built on Windows; the attribution the license requires stays visible on the Version page (P1-11 is `deferred`). 2026-12-16: the target moves to **v3.4.0** in **Fast-Ship porting mode**—prioritize rapid Swift→React/TS porting of core screens with deterministic build/typecheck/unit/e2e verification, deferring per-PR visual captures and minor polish to major milestones (and keeping `v3.4.0` Swift code authoritative when older issue descriptions mention retired `v3.2.2` screens such as the separate Shortcuts page).
 
 The "Notes" column cites upstream release numbers (for example `2.4.2`) and, where a status rests on a search of the code, the file it rests on.
 
@@ -364,8 +364,20 @@ Extracted from the upstream changelog for 3.2.2 and the source files named in th
 | --- | --- | --- | --- |
 | P2-97 | Reply tables size columns by how much text they hold, align cells to the top, keep compact tables at their natural width, and render `<br>` and escaped pipes inside cells | `not started` | 3.2.2 (`MarkdownTableLayout.swift`, `MarkdownParser.swift`, `MarkdownView.swift`; cases in `scripts/markdown_table_checks.py`). Extends P2-46. Unchecked against `src/renderer/markdown.ts`. Issue #471. |
 
+## 9. v3.2.2 → v3.4.0
+
+Extracted from the upstream changelog for 3.3.0 and 3.4.0 (commit `13d5b6355dba04b3bdf15579fd2918e0666885bb`). Screen rows in section 0 now translate directly from the `v3.4.0` Swift source (which wins whenever an older `v3.2.2` issue disagrees).
+
+| ID | Feature | Status | Notes |
+| --- | --- | --- | --- |
+| P1-56 | Settings › Extensions page (toggle optional pages like Connections; no extra Open buttons) and Settings › Sub-agent Modes redesign (3-mode comparison, compact routing table with single-dot hover, 3 concurrency tiers) | `not started` | 3.3.0–3.4.0. Replaces legacy Sub-agents & Combos layout in P0-06/P0-27; separate Shortcuts page (`P0-29`) and app-level chat/window shortcuts retired in 3.3.0 (Quick chat shortcut moved to Settings › Conversation). |
+| P1-57 | Compact replies toggle in Settings › Conversation, Adaptive sub-agents in new-thread/Quick-chat defaults, and default folding of progress narration before tool calls | `not started` | 3.4.0. Applies directly when porting P0-10/P0-12/P0-24. |
+| P1-58 | Floating chat orb (always-on-top compact orb with theme-matched pop-out chat window) and single right-hand column floating sub-agent panels | `not started` | 3.4.0. Simplifies P0-20 floating sub-agent layout; retired old floating-panel layout switch. |
+| P2-98 | Tivano Code grouped endpoint presets (Model providers vs Third-party & plans with region switchers), endpoint-grouped model menus, unlocked reasoning levels, and remaining-quota plan limit bars | `not started` | 3.4.0. Extends P2-89/P0-25/P0-26. |
+| P2-99 | Experimental decision-model page in Settings › Extensions (opt-in) and Windows-applicable 3.3.0 responsiveness/report-store refinements | `not started` | 3.3.0–3.4.0. MacBook lid-close sleep toggle (`pmset`) and macOS companion app media bridge are macOS-only. |
+
 ## Updating this file
 
 A pull request that moves a row changes that row's Status and Notes in the same pull request. The contributor proposes the status; a Windows maintainer decides whether a row is `done`. Cite the file that implements the behavior, and name the verification category that was actually run (synthetic replay, real Windows, real provider, desktop interaction, install/update). Anything not run stays `NOT RUN`; one category never stands in for another.
 
-Do not mark a row `done` from a changelog line alone; compare against the v3.2.2 source. A pull request that changes what a user sees also runs the visual check in [AGENTS.md](../AGENTS.md) and names the section 0 rows it affects. New rows (a newer upstream release, or a behavior this file missed) take the next free ID in their section and are never renumbered. When the alignment target changes, add a new section for the range and leave the old sections as history.
+Do not mark a row `done` from a changelog line alone; compare against the v3.4.0 source. New rows (a newer upstream release, or a behavior this file missed) take the next free ID in their section and are never renumbered. When the alignment target changes, add a new section for the range and leave the old sections as history.

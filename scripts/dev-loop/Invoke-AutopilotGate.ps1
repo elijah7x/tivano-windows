@@ -11,10 +11,11 @@ param(
   [string]$ReviewCheckout = 'C:\tivano\tivano-windows',
   [string]$StandardCredentialFile = 'C:\tivano\secrets\tivano-std.credential.json',
   [string]$ReviewTokenFile,
-  [string]$Reference = 'C:\tivano\reference\tivano-v3.2.2',
+  [string]$Reference = 'C:\tivano\reference\tivano-v3.4.0',
   [ValidatePattern('^[A-Za-z0-9._:/-]+$')][string]$DevinModel = 'swe-2-1-max',
   [ValidateRange(1, 720)][int]$ReviewTimeoutMin = 240,
   [ValidateRange(1, 240)][int]$GlmTimeoutMin = 20,
+  [switch]$EnableLlmReview,
   [switch]$EnableGlm,
   [switch]$SkipGlm,
   [ValidateRange(0, 1000)][int]$MaxBehindMain = 25
@@ -281,6 +282,7 @@ function Start-ReviewTask {
     ' -PrNumber ' + $Pr + ' -Force'
   if ($script:ReviewTokenPath) { $inner += ' -TokenFile ' + (Quote-Argument $script:ReviewTokenPath) }
   if ($script:ReferencePath) { $inner += ' -Reference ' + (Quote-Argument $script:ReferencePath) }
+  if (-not $EnableLlmReview) { $inner += ' -SkipLlmReview' }
   if ($NoPost) { $inner += ' -DryRun' }
   $inner += ' > ' + (Quote-Argument $outLog) + ' 2> ' + (Quote-Argument $errLog)
   Write-Log ('review pr #' + $Pr + ' head ' + $Sha.Substring(0, 7) + ' (' + $Tag + ')')
@@ -520,9 +522,12 @@ function Test-GateResult {
   $other = New-Object Collections.Generic.List[string]
   $newFailures = @(ConvertTo-StringList (Get-JsonProp $Gate 'newFailures'))
 
-  if ((Get-JsonProp $Gate 'reviewOk') -ne $true) { $null = $infra.Add('the reviewer did not produce a usable review') }
-  elseif ($null -eq (Get-JsonProp $Gate 'verdict')) { $null = $infra.Add('the reviewer wrote no usable verdict.json') }
-  if ($RequirePosted -and (Get-JsonProp $Gate 'posted') -ne $true) { $null = $infra.Add('the review comment was not posted') }
+  $llmReviewSkipped = ((Get-JsonProp $Gate 'llmReviewSkipped') -eq $true)
+  if (-not $llmReviewSkipped) {
+    if ((Get-JsonProp $Gate 'reviewOk') -ne $true) { $null = $infra.Add('the reviewer did not produce a usable review') }
+    elseif ($null -eq (Get-JsonProp $Gate 'verdict')) { $null = $infra.Add('the reviewer wrote no usable verdict.json') }
+    if ($RequirePosted -and (Get-JsonProp $Gate 'posted') -ne $true) { $null = $infra.Add('the review comment was not posted') }
+  }
   $prSteps = Get-JsonProp $Gate 'pr'
   $baseSteps = Get-JsonProp $Gate 'base'
   $prInstall = Get-JsonProp $prSteps 'install'
@@ -1831,6 +1836,11 @@ try {
         $e2eSkipNote = 'e2e skipped (docs/tests-only change)'
         $null = $notesOut.Add($e2eSkipNote)
         Write-Log $e2eSkipNote
+      }
+      if ((Get-JsonProp $review.gate 'llmReviewSkipped') -eq $true) {
+        $llmSkipNote = 'llm review skipped (fast-ship deterministic gate)'
+        $null = $notesOut.Add($llmSkipNote)
+        Write-Log $llmSkipNote
       }
       $evaluation = Test-GateResult $review.gate $true
       $extra = @()

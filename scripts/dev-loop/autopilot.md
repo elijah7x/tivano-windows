@@ -395,7 +395,7 @@ Run this milestone whenever no open `nyx-auto` issue remains outside permanently
   - `<ISO time> #<n> <title>: parked (attempt <attempt>): <reason>`
   - `<ISO time> #<n> <title>: permanently parked: <reason>`
   - `<ISO time> Milestone <tag>: published installer and updated hands-on issue #<handsOnNo>`
-- Only open new issues for: (1) `build-break` failures discovered during the milestone (§12), (2) the single `hands-on` milestone issue when none is open (§12), (3) parity planning issues when running `solo-v3.md` Phase 2, and (4) at most one `nyx-auto` follow-up issue when non-blocking review/audit notes on a passing PR describe a real defect (§7–§8).
+- Only open new issues for: (1) `build-break` failures discovered during the milestone (§12), (2) the single `hands-on` milestone issue when none is open (§12 — major milestones only, never ping the owner after small batches), and (3) parity planning issues when running `solo-v3.md` Phase 2. During Fast-Ship mode, do **not** open `audit-followup` issues from non-blocking/advisory review or audit notes.
 - **30-minute polling loop:** once the milestone is up to date for current `origin/main` and no unparked open `nyx-auto` issue remains:
   - Set `progress.json` `state` to `"polling"`, `issue: 0`, `step: "polling for new nyx-auto issues"`.
   - Loop continuously: sleep 30 minutes in six 5-minute intervals (`Start-Sleep -Seconds 300`), checking `C:\tivano\dev-loop\state\STOP` before each sleep.

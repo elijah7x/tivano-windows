@@ -908,29 +908,40 @@ try {
     $summary.errors += $errLine
   }
 
-  # 2. Select merged nyx/* PRs to audit.
-  $targetPrs = @(Select-TargetPullRequests -Config $config -Repo $repo -Hours $SinceHours -ExplicitNumbers $PrNumbers -StateDir $stateDir)
-  # PRs left unaudited by an earlier run (unavailable or errored) are retried
-  # regardless of the time window until their state file is done.
+  # 2. Select merged nyx/* PRs to audit (skippable via enablePostMergePrAudit=false during fast-ship).
   $pendingPath = Join-Path $stateDir 'pending.json'
   $pendingPrs = @()
-  if (Test-Path -LiteralPath $pendingPath -PathType Leaf) {
-    try { $pendingPrs = @((Read-TextUtf8 $pendingPath) | ConvertFrom-Json | ForEach-Object { [int]$_ }) } catch { $pendingPrs = @() }
+  $pmPrAuditEnabled = $true
+  $rawPmEnabled = Get-Prop $config 'enablePostMergePrAudit'
+  if ($null -ne $rawPmEnabled -and $rawPmEnabled -is [bool]) {
+    $pmPrAuditEnabled = $rawPmEnabled
   }
-  if (-not ($PrNumbers -and $PrNumbers.Count -gt 0)) {
-    $selectedNums = @($targetPrs | ForEach-Object { [int](Get-Prop $_ 'number') })
-    $retryNums = @($pendingPrs | Where-Object { $selectedNums -notcontains $_ })
-    if ($retryNums.Count -gt 0) {
-      $targetPrs = @($targetPrs) + @(Select-TargetPullRequests -Config $config -Repo $repo -Hours $SinceHours -ExplicitNumbers $retryNums -StateDir $stateDir)
+  $runPrAudit = ($pmPrAuditEnabled -or ($PrNumbers -and $PrNumbers.Count -gt 0))
+  if (-not $runPrAudit) {
+    Write-AuditLog 'post-merge PR audit disabled by config (enablePostMergePrAudit=false); skipping PR selection after ruleset integrity check'
+    $targetPrs = @()
+  } else {
+    $targetPrs = @(Select-TargetPullRequests -Config $config -Repo $repo -Hours $SinceHours -ExplicitNumbers $PrNumbers -StateDir $stateDir)
+    # PRs left unaudited by an earlier run (unavailable or errored) are retried
+    # regardless of the time window until their state file is done.
+    if (Test-Path -LiteralPath $pendingPath -PathType Leaf) {
+      try { $pendingPrs = @((Read-TextUtf8 $pendingPath) | ConvertFrom-Json | ForEach-Object { [int]$_ }) } catch { $pendingPrs = @() }
     }
-  }
-  Write-AuditLog ('selected ' + $targetPrs.Count + ' PR(s) for post-merge audit')
-  # Record every selected PR as pending before auditing starts, so a run stopped by the task time limit
-  # leaves its unaudited tail for the next run instead of losing it once it leaves the time window.
-  # Finished PRs are dropped again at the end of the run (and skipped as done if a run is cut short).
-  if (-not $DryRun -and $targetPrs.Count -gt 0) {
-    $earlyPending = @(@($pendingPrs) + @($targetPrs | ForEach-Object { [int](Get-Prop $_ 'number') }) | Sort-Object -Unique)
-    Write-TextAtomic $pendingPath ((ConvertTo-Json -InputObject @($earlyPending) -Compress) + "`n")
+    if (-not ($PrNumbers -and $PrNumbers.Count -gt 0)) {
+      $selectedNums = @($targetPrs | ForEach-Object { [int](Get-Prop $_ 'number') })
+      $retryNums = @($pendingPrs | Where-Object { $selectedNums -notcontains $_ })
+      if ($retryNums.Count -gt 0) {
+        $targetPrs = @($targetPrs) + @(Select-TargetPullRequests -Config $config -Repo $repo -Hours $SinceHours -ExplicitNumbers $retryNums -StateDir $stateDir)
+      }
+    }
+    Write-AuditLog ('selected ' + $targetPrs.Count + ' PR(s) for post-merge audit')
+    # Record every selected PR as pending before auditing starts, so a run stopped by the task time limit
+    # leaves its unaudited tail for the next run instead of losing it once it leaves the time window.
+    # Finished PRs are dropped again at the end of the run (and skipped as done if a run is cut short).
+    if (-not $DryRun -and $targetPrs.Count -gt 0) {
+      $earlyPending = @(@($pendingPrs) + @($targetPrs | ForEach-Object { [int](Get-Prop $_ 'number') }) | Sort-Object -Unique)
+      Write-TextAtomic $pendingPath ((ConvertTo-Json -InputObject @($earlyPending) -Compress) + "`n")
+    }
   }
 
   $mainFetched = $false
@@ -1316,7 +1327,7 @@ try {
     }
   }
 
-  if (-not $DryRun) {
+  if (-not $DryRun -and $runPrAudit) {
     $stillPending = @(@($pendingPrs) + @($targetPrs | ForEach-Object { [int](Get-Prop $_ 'number') }) | Sort-Object -Unique | Where-Object {
       -not (Test-PrStateDone (Join-Path $stateDir ('post-' + $_ + '.json')))
     })

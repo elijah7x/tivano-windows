@@ -1,15 +1,15 @@
 {
   "repository_url": "https://github.com/elijah7x/tivano.git",
-  "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.2.2",
-  "release_date": "2026-12-07",
-  "tag": "v3.2.2",
-  "tag_object": "d1fd23d9a719d49c12f93fdd5f3006bae49e4764",
-  "commit": "7e5e17bdc440ac8c472460ab5e3b37bdb37d4660",
-  "acquired_at": "2026-12-07T14:30:00Z",
-  "acquisition_method": "Read-only git clone of the v3.2.2 tag, in detached HEAD; verified tag object d1fd23d9a719d49c12f93fdd5f3006bae49e4764 peels to commit 7e5e17bdc440ac8c472460ab5e3b37bdb37d4660, matching git ls-remote of the upstream repository. No upstream scripts executed, no dependencies installed.",
-  "fetch_refspec": "refs/tags/v3.2.2",
-  "object_match": "Tag v3.2.2 resolves to tag object d1fd23d9a719d49c12f93fdd5f3006bae49e4764, which peels to commit 7e5e17bdc440ac8c472460ab5e3b37bdb37d4660; both were compared against the local read-only clone and the upstream remote and match.",
-  "reference_policy": "Read-only reference, not a development checkout. Do not replace with current main/dev or execute upstream scripts. Obtain the reference source from the GitHub tag v3.2.2 (https://github.com/elijah7x/tivano/releases/tag/v3.2.2). Code that exists there is ported by translating its Swift files (AGENTS.md, Porting from the Mac source). Screens are compared against captures of the macOS app, taken with synthetic data and kept outside the repository.",
+  "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.4.0",
+  "release_date": "2026-12-16",
+  "tag": "v3.4.0",
+  "tag_object": "fb0aee7f84a8a4677203de377d3b5ca321f01c44",
+  "commit": "13d5b6355dba04b3bdf15579fd2918e0666885bb",
+  "acquired_at": "2026-12-16T15:31:50Z",
+  "acquisition_method": "Read-only git clone of the v3.4.0 tag, in detached HEAD; verified tag object fb0aee7f84a8a4677203de377d3b5ca321f01c44 peels to commit 13d5b6355dba04b3bdf15579fd2918e0666885bb, matching git ls-remote of the upstream repository. No upstream scripts executed, no dependencies installed.",
+  "fetch_refspec": "refs/tags/v3.4.0",
+  "object_match": "Tag v3.4.0 resolves to tag object fb0aee7f84a8a4677203de377d3b5ca321f01c44, which peels to commit 13d5b6355dba04b3bdf15579fd2918e0666885bb; both were compared against the local read-only clone and the upstream remote and match.",
+  "reference_policy": "Read-only reference, not a development checkout. Do not replace with current main/dev or execute upstream scripts. Obtain the reference source from the GitHub tag v3.4.0 (https://github.com/elijah7x/tivano/releases/tag/v3.4.0). Code that exists there is ported by translating its Swift files (AGENTS.md, Porting from the Mac source). During Fast-Ship porting mode, per-PR desktop captures are optional; full visual verification runs at major milestones.",
   "relationship": "Tivano Windows is an independent Electron/React/TypeScript derivative rewrite targeting full parity with this frozen Tivano Mac baseline. It is not the original Droppy Code and does not claim endorsement or affiliation.",
   "preserved_upstream_files": [
     "LICENSE",
@@ -20,6 +20,14 @@
   "import_scope": "Only the three upstream legal/attribution files were copied into the Windows project during source preparation. Swift code is translated into TypeScript rather than copied; the Mac source tree and its images/fonts remain outside the project as reference; no production data or credentials were imported.",
   "validation_scope": "Source identity comparison only; no product build, test, launch or platform acceptance performed during preparation.",
   "previous_baselines": [
+    {
+      "tag": "v3.2.2",
+      "tag_object": "d1fd23d9a719d49c12f93fdd5f3006bae49e4764",
+      "commit": "7e5e17bdc440ac8c472460ab5e3b37bdb37d4660",
+      "release_url": "https://github.com/elijah7x/tivano/releases/tag/v3.2.2",
+      "release_date": "2026-12-07",
+      "status": "historical - superseded as parity target on 2026-12-16 by v3.4.0"
+    },
     {
       "tag": "v3.2.1",
       "tag_object": "06254b8d66389d1a0bd2d218c188c484b21fae64",

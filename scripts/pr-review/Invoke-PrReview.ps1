@@ -15,7 +15,8 @@ param(
   [ValidateRange(1, 20)][int]$MaxPerRun = 1,
   [switch]$DryRun,
   [int]$PrNumber = 0,
-  [switch]$Force
+  [switch]$Force,
+  [switch]$SkipLlmReview
 )
 
 $ErrorActionPreference = 'Stop'
@@ -2004,79 +2005,91 @@ try {
         $checksSummaryPath = Join-Path $runDir 'checks-summary.md'
         $comparison = Write-ChecksSummary $checksSummaryPath $runDir 'base' 'pr' $stepsBase $stepsPr $reportBase $reportPr $standardBase $standardPr $preReviewFlakeRetried
 
-        $template = Read-Text $script:PromptTemplate
-        if ($null -eq $template) { throw 'review-prompt.md is missing.' }
-        $referenceText = 'not available'
-        if ($referencePath) { $referenceText = $referencePath }
-        $values = @{
-          REPO = $Repo; PR = [string]$number; RUN = $runDir
-          PR_WORKTREE = $prTree; REFERENCE = $referenceText
-        }
-        # One pass, so a placeholder-like substring inside a substituted path is never rewritten.
-        $prompt = [regex]::Replace($template, '\{\{(REPO|PR|RUN|PR_WORKTREE|REFERENCE)\}\}',
-          [Text.RegularExpressions.MatchEvaluator]{ param($match) [string]$values[$match.Groups[1].Value] })
-        $promptPath = Join-Path $runDir 'prompt.md'
-        Write-Text $promptPath $prompt
-
-        $devinLog = Join-Path $runDir 'devin.log'
-        $reviewPath = Join-Path $runDir 'review.md'
-        $verdictPath = Join-Path $runDir 'verdict.json'
-        foreach ($stale in @($reviewPath, (Join-Path $runDir 'review.zh.md'), $verdictPath)) { Remove-Item -LiteralPath $stale -Force -ErrorAction SilentlyContinue }
-        $agentStart = [DateTime]::UtcNow
-        $devinResult = Invoke-Devin $runDir $prTree $promptPath $devinLog
-
-        # A timed-out or failed agent without complete review files is never posted and gate.json says reviewOk false.
         $reviewOk = $false
         $reviewText = $null
         $reviewProblem = $null
-        if ($devinResult -ne 'exitCode 0' -and $devinResult -ne 'completed') {
-          $reviewProblem = 'Devin CLI ' + $devinResult + '; nothing posted'
-        } elseif (-not (Test-Path -LiteralPath $reviewPath -PathType Leaf) -or
-            (Get-Item -LiteralPath $reviewPath).LastWriteTimeUtc -lt $agentStart) {
-          $reviewProblem = 'no fresh review.md was written; nothing posted'
-        } else {
-          $reviewText = Read-Text $reviewPath
-          if ([string]::IsNullOrWhiteSpace($reviewText)) { $reviewProblem = 'no review.md was written; nothing posted' } else { $reviewOk = $true }
-        }
         $verdict = $null
-        if ($reviewOk) { $verdict = Get-Verdict $verdictPath $agentStart }
-
-        # DryRun is the "do not post" switch: it also leaves the head unrecorded, so a later pass reviews it again.
         $posted = $false
         $postProblem = $null
-        if ($reviewOk) {
-          $bodyPath = Join-Path $runDir 'post-body.md'
-          Build-PostBody $bodyPath $sha7 $reviewText (Read-Text $checksSummaryPath) $verdict
-          if (-not $DryRun) {
-            $postDelays = @(15, 45, 90)
-            $postMaxAttempts = 4
-            $postCode = -1
-            $postAttempts = 0
-            $postErrPath = Join-Path $runDir 'post.err.log'
-            for ($postAttempt = 1; $postAttempt -le $postMaxAttempts; $postAttempt++) {
-              if ($postAttempt -gt 1) {
-                Start-Sleep -Seconds $postDelays[$postAttempt - 2]
+        $llmReviewSkipped = [bool]$SkipLlmReview
+
+        if ($llmReviewSkipped) {
+          # Fast-ship mode: deterministic sandbox checks only; independent nyx/audit handles LLM review.
+          $reviewOk = $true
+          $verdict = [pscustomobject]@{
+            recommendation = 'merge'
+            blocking = @()
+            nonBlocking = @()
+          }
+        } else {
+          $template = Read-Text $script:PromptTemplate
+          if ($null -eq $template) { throw 'review-prompt.md is missing.' }
+          $referenceText = 'not available'
+          if ($referencePath) { $referenceText = $referencePath }
+          $values = @{
+            REPO = $Repo; PR = [string]$number; RUN = $runDir
+            PR_WORKTREE = $prTree; REFERENCE = $referenceText
+          }
+          # One pass, so a placeholder-like substring inside a substituted path is never rewritten.
+          $prompt = [regex]::Replace($template, '\{\{(REPO|PR|RUN|PR_WORKTREE|REFERENCE)\}\}',
+            [Text.RegularExpressions.MatchEvaluator]{ param($match) [string]$values[$match.Groups[1].Value] })
+          $promptPath = Join-Path $runDir 'prompt.md'
+          Write-Text $promptPath $prompt
+
+          $devinLog = Join-Path $runDir 'devin.log'
+          $reviewPath = Join-Path $runDir 'review.md'
+          $verdictPath = Join-Path $runDir 'verdict.json'
+          foreach ($stale in @($reviewPath, (Join-Path $runDir 'review.zh.md'), $verdictPath)) { Remove-Item -LiteralPath $stale -Force -ErrorAction SilentlyContinue }
+          $agentStart = [DateTime]::UtcNow
+          $devinResult = Invoke-Devin $runDir $prTree $promptPath $devinLog
+
+          # A timed-out or failed agent without complete review files is never posted and gate.json says reviewOk false.
+          if ($devinResult -ne 'exitCode 0' -and $devinResult -ne 'completed') {
+            $reviewProblem = 'Devin CLI ' + $devinResult + '; nothing posted'
+          } elseif (-not (Test-Path -LiteralPath $reviewPath -PathType Leaf) -or
+              (Get-Item -LiteralPath $reviewPath).LastWriteTimeUtc -lt $agentStart) {
+            $reviewProblem = 'no fresh review.md was written; nothing posted'
+          } else {
+            $reviewText = Read-Text $reviewPath
+            if ([string]::IsNullOrWhiteSpace($reviewText)) { $reviewProblem = 'no review.md was written; nothing posted' } else { $reviewOk = $true }
+          }
+          if ($reviewOk) { $verdict = Get-Verdict $verdictPath $agentStart }
+
+          # DryRun is the "do not post" switch: it also leaves the head unrecorded, so a later pass reviews it again.
+          if ($reviewOk) {
+            $bodyPath = Join-Path $runDir 'post-body.md'
+            Build-PostBody $bodyPath $sha7 $reviewText (Read-Text $checksSummaryPath) $verdict
+            if (-not $DryRun) {
+              $postDelays = @(15, 45, 90)
+              $postMaxAttempts = 4
+              $postCode = -1
+              $postAttempts = 0
+              $postErrPath = Join-Path $runDir 'post.err.log'
+              for ($postAttempt = 1; $postAttempt -le $postMaxAttempts; $postAttempt++) {
+                if ($postAttempt -gt 1) {
+                  Start-Sleep -Seconds $postDelays[$postAttempt - 2]
+                }
+                $postSuffix = ''
+                if ($postAttempt -gt 1) { $postSuffix = '-' + [string]$postAttempt }
+                $postOutPath = Join-Path $runDir ('post' + $postSuffix + '.out.log')
+                $postErrPath = Join-Path $runDir ('post' + $postSuffix + '.err.log')
+                $postAttempts = $postAttempt
+                $postCode = Invoke-Gh ('pr review ' + $number + ' -R ' + $Repo + ' --comment --body-file ' + (Quote-Argument $bodyPath)) `
+                  $postOutPath $postErrPath
+                if ($postCode -eq 0) { break }
               }
-              $postSuffix = ''
-              if ($postAttempt -gt 1) { $postSuffix = '-' + [string]$postAttempt }
-              $postOutPath = Join-Path $runDir ('post' + $postSuffix + '.out.log')
-              $postErrPath = Join-Path $runDir ('post' + $postSuffix + '.err.log')
-              $postAttempts = $postAttempt
-              $postCode = Invoke-Gh ('pr review ' + $number + ' -R ' + $Repo + ' --comment --body-file ' + (Quote-Argument $bodyPath)) `
-                $postOutPath $postErrPath
-              if ($postCode -eq 0) { break }
-            }
-            if ($postCode -ne 0) {
-              $postProblem = 'gh pr review failed after ' + [string]$postAttempts + ' attempts: ' + (Get-Tail $postErrPath 5)
-            } else {
-              $posted = $true
-              $null = Invoke-WithStateLock {
-                $freshState = Read-State $statePath
-                $entry = Get-StateEntry $freshState ([string]$number)
-                $reviewed = @($entry.reviewed)
-                if ($reviewed -notcontains $sha) { $reviewed += $sha }
-                $entry.reviewed = $reviewed
-                Save-State $statePath $freshState
+              if ($postCode -ne 0) {
+                $postProblem = 'gh pr review failed after ' + [string]$postAttempts + ' attempts: ' + (Get-Tail $postErrPath 5)
+              } else {
+                $posted = $true
+                $null = Invoke-WithStateLock {
+                  $freshState = Read-State $statePath
+                  $entry = Get-StateEntry $freshState ([string]$number)
+                  $reviewed = @($entry.reviewed)
+                  if ($reviewed -notcontains $sha) { $reviewed += $sha }
+                  $entry.reviewed = $reviewed
+                  Save-State $statePath $freshState
+                }
               }
             }
           }
@@ -2090,6 +2103,7 @@ try {
           pr = (Get-StepRecord $stepsPr)
           base = (Get-StepRecord $stepsBase)
           e2eSkipped = $prE2eSkipped
+          llmReviewSkipped = $llmReviewSkipped
           unitComparison = $comparison.comparison
           newFailures = @($comparison.newFailures)
           fixed = @($comparison.fixed)

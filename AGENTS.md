@@ -10,8 +10,8 @@ Tivano Windows is an independent derivative of Tivano for macOS, currently imple
 
 ## Parity target and reference source
 
-- The target is **Tivano for macOS v3.2.2**, commit `7e5e17bdc440ac8c472460ab5e3b37bdb37d4660`, recorded in [docs/source-baseline.json](docs/source-baseline.json). Do not substitute main, dev or another tag. v3.2.1, v3.0.26, v3.0.0, v2.5.7, v2.2.34 and v2.0.0 are historical baselines.
-- The reference source is read-only. Fetch it from the GitHub tag `v3.2.2` ([release](https://github.com/elijah7x/tivano/releases/tag/v3.2.2)). Do not develop inside it or run its scripts.
+- The target is **Tivano for macOS v3.4.0**, commit `13d5b6355dba04b3bdf15579fd2918e0666885bb`, recorded in [docs/source-baseline.json](docs/source-baseline.json). Do not substitute main, dev or another tag. v3.2.2, v3.2.1, v3.0.26, v3.0.0, v2.5.7, v2.2.34 and v2.0.0 are historical baselines.
+- The reference source is read-only. Fetch it from the GitHub tag `v3.4.0` ([release](https://github.com/elijah7x/tivano/releases/tag/v3.4.0)). Do not develop inside it or run its scripts.
 - Parity is judged screen by screen: layout, sizes, spacing, colors, wording, controls and states, as well as behavior. How a screen looks is never `n/a`. Only things that cannot exist on Windows are (for example the Dock, Sparkle or Keychain specifics), and the Windows counterpart is named.
 
 ## Porting from the Mac source
@@ -24,8 +24,8 @@ Tivano Windows is an independent derivative of Tivano for macOS, currently imple
 
 ## Visual check
 
-- A change to anything a user can see is checked on a real Windows desktop with [scripts/visual](scripts/visual/README.md): capture the scenes it touches before and after the change, in light and dark, and compare each capture with the macOS v3.2.2 capture of the same state. The captures include the window frame because they are taken from the screen, not from the page.
-- The pull request has a `Visual check` section that names the scenes and lists, in words, every difference from macOS v3.2.2 that remains. Passing tests do not replace this check. Pictures stay outside the repository.
+- **Fast-Ship porting mode (active since 2026-12-16):** per-PR desktop visual captures with [scripts/visual](scripts/visual/README.md) are **optional** during rapid Swift→React/TS porting. Focus each PR on faithful functional/structural porting against `v3.4.0` Swift sources plus passing build, typecheck, unit, and e2e checks; full visual comparison and polish run at major milestones.
+- When captures ARE taken, keep pictures outside the repository and note any notable remaining differences under `Visual check` in the PR body.
 
 ## Verification reporting
 

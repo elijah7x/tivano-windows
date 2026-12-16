@@ -477,6 +477,20 @@ function Get-AuditConfig {
     }
   }
 
+  $enablePostMergePrAudit = $true
+  if (Test-AuditHasProp $raw 'enablePostMergePrAudit') {
+    $rawPm = Get-AuditProp $raw 'enablePostMergePrAudit'
+    if ($null -ne $rawPm) {
+      if ($rawPm -is [bool]) {
+        $enablePostMergePrAudit = $rawPm
+      } else {
+        $pmStr = ([string]$rawPm).Trim().ToLowerInvariant()
+        if ($pmStr -in @('false', '0', 'no', 'off')) { $enablePostMergePrAudit = $false }
+        elseif ($pmStr -in @('true', '1', 'yes', 'on')) { $enablePostMergePrAudit = $true }
+      }
+    }
+  }
+
   $out = [ordered]@{}
   foreach ($prop in $raw.PSObject.Properties) {
     $out[$prop.Name] = $prop.Value
@@ -497,6 +511,7 @@ function Get-AuditConfig {
   $out['workRoot'] = ([string](Get-AuditProp $raw 'workRoot')).Trim()
   $out['statusContext'] = $statusContext
   $out['timeoutMinutes'] = $timeoutMinutes
+  $out['enablePostMergePrAudit'] = $enablePostMergePrAudit
 
   return [pscustomobject]$out
 }
