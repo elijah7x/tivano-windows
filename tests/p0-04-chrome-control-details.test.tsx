@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DOMImplementation } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
 import { ChromeSelect, PopoverItem } from "../src/renderer/components/ChromeControls";
-import { truncateTextToWidth } from "../src/renderer/textTruncation";
+import { TruncatedText, truncateTextToWidth } from "../src/renderer/textTruncation";
 
 type GlobalDomSlots = {
   window?: unknown;
@@ -188,6 +188,16 @@ function installSelectDom(): {
     setRuntimeProp(el, "blur", () => {
       if (activeElement === el) activeElement = null;
     });
+    // Layout and canvas measurement stand-ins, so width-aware truncation can
+    // be exercised in this DOM: every element is 100px wide and every
+    // measured character is 8px wide.
+    setRuntimeProp(el, "clientWidth", 100);
+    if (tag === "canvas") {
+      setRuntimeProp(el, "getContext", () => ({
+        font: "",
+        measureText: (value: string) => ({ width: Array.from(value).length * 8 }),
+      }));
+    }
     return el;
   });
   const head = doc.createElement("head");
@@ -227,6 +237,12 @@ function installSelectDom(): {
     clearInterval,
     requestAnimationFrame: raf,
     cancelAnimationFrame: cancelRaf,
+    getComputedStyle: () => ({
+      fontStyle: "normal",
+      fontWeight: "400",
+      fontSize: "13px",
+      fontFamily: "sans-serif",
+    }),
   };
   setRuntimeProp(doc, "defaultView", testWindow);
   globals.document = doc;
@@ -306,6 +322,82 @@ describe("P0-04 chrome control audit details", () => {
     const css = readFileSync(join(process.cwd(), "src", "renderer", "styles.css"), "utf8");
     expect(css).toMatch(/\.chrome-popover-text-measured\{[^}]*text-overflow:\s*clip/s);
     expect(css).not.toMatch(/\.chrome-select-option-label\{[^}]*text-overflow:\s*ellipsis/s);
+  });
+
+  it("keeps the full label accessible only while truncation is active", async () => {
+    const dom = installSelectDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      const longLabel = "a quite long label that cannot fit";
+      await act(async () => {
+        root.render(createElement(TruncatedText, { text: longLabel, mode: "middle", className: "test-truncated" }));
+      });
+      const outer = elementByClass(container, "test-truncated");
+      const hidden = elementsByClass(outer, "text-truncation-a11y");
+      expect(hidden).toHaveLength(1);
+      expect(hidden[0]?.textContent).toBe(longLabel);
+      const visible = descendants(outer).find((el) => el.getAttribute("aria-hidden") === "true");
+      expect(visible).toBeTruthy();
+      expect(visible?.textContent ?? "").toContain("…");
+      expect(visible?.textContent ?? "").not.toBe(longLabel);
+
+      await act(async () => {
+        root.render(createElement(TruncatedText, { text: "short", mode: "middle", className: "test-truncated" }));
+      });
+      const plain = elementByClass(container, "test-truncated");
+      expect(plain.textContent).toBe("short");
+      expect(descendants(plain)).toHaveLength(0);
+
+      const css = readFileSync(join(process.cwd(), "src", "renderer", "styles.css"), "utf8");
+      expect(css).toMatch(/\.text-truncation-a11y\{[^}]*position:\s*absolute[^}]*clip-path:\s*inset\(50%\)/s);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.cleanup();
+    }
+  });
+
+  it("middle-truncates popover rows whose title is one element around plain text", async () => {
+    const dom = installSelectDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      const branchName = "feature/a-very-long-branch-name-that-overflows";
+      await act(async () => {
+        root.render(createElement(PopoverItem, {
+          title: createElement("span", { className: "branch-name" }, branchName),
+        }));
+      });
+      const measured = elementByClass(container, "chrome-popover-text-measured");
+      expect((measured.getAttribute("class") ?? "").split(/\s+/)).toContain("branch-name");
+      const hidden = elementsByClass(measured, "text-truncation-a11y");
+      expect(hidden).toHaveLength(1);
+      expect(hidden[0]?.textContent).toBe(branchName);
+      const visible = descendants(measured).find((el) => el.getAttribute("aria-hidden") === "true");
+      expect(visible?.textContent ?? "").toContain("…");
+      expect(visible?.textContent ?? "").not.toBe(branchName);
+      const visibleText = visible?.textContent ?? "";
+      expect(visibleText.startsWith(branchName.slice(0, 4))).toBe(true);
+      expect(visibleText.endsWith(branchName.slice(-4))).toBe(true);
+      expect(visibleText.length).toBeLessThan(branchName.length);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.cleanup();
+    }
+  });
+
+  it("keeps nested-markup popover titles on the unmeasured fallback", async () => {
+    const html = renderToStaticMarkup(createElement(PopoverItem, {
+      title: createElement("span", null, "plain ", createElement("b", null, "bold")),
+    }));
+    expect(html).not.toContain("chrome-popover-text-measured");
+    expect(html).toContain("<b>bold</b>");
   });
 
   it("starts arrows at the first or last enabled option and wraps past disabled rows", async () => {

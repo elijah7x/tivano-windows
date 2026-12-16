@@ -1,5 +1,11 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-16.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Width-aware text truncation. Ported from Tivano for macOS v3.2.2
+// (7e5e17bdc440ac8c472460ab5e3b37bdb37d4660):
+//   Tivano/UI/Chrome/Popovers.swift (.truncationMode(.middle) row titles)
+// SwiftUI truncates text layout by measured width; the Windows counterpart
+// measures with a canvas context so the middle-removed copy fits the same
+// one-line box instead of relying on the tail-only CSS text-overflow.
 
 import { useLayoutEffect, useRef, useState } from "react";
 
@@ -97,5 +103,18 @@ export function TruncatedText(props: {
     if (observer) observer.observe(element);
     return () => observer?.disconnect();
   }, [props.text, props.mode, props.stableWidth]);
-  return <span ref={ref} className={props.className}>{rendered}</span>;
+  // SwiftUI truncation is purely visual: the full string stays in the
+  // accessibility tree. Whenever the visible copy is truncated, the Windows
+  // counterpart hides it from assistive technology and adds one visually
+  // hidden copy of the complete text, so the announced label never loses its
+  // middle. Untruncated text renders plainly, with no duplicate content.
+  if (rendered === props.text) {
+    return <span ref={ref} className={props.className}>{rendered}</span>;
+  }
+  return (
+    <span ref={ref} className={props.className}>
+      <span aria-hidden="true">{rendered}</span>
+      <span className="text-truncation-a11y">{props.text}</span>
+    </span>
+  );
 }
