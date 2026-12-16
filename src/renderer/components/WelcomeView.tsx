@@ -1,15 +1,16 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-50: First-launch page (frozen WelcomeView + ProviderChecklist +
-// NoThreadView in RootView.swift). Offers two ways to start — Work in a
-// project or Just chat — with ready providers folded into one expandable
-// line; with no ready provider it lists what to install and Start a chat
-// waits until one is ready. Bounded: folder drag-and-drop onto the window
-// is not ported because directory grants are strictly main-dialog-owned.
+// P0-07: First-launch page translated from macOS v3.4.0
+// Tivano/App/Views/RootView.swift (WelcomeView + ProviderChecklist +
+// NoThreadView). Offers two ways to start — Work in a project or Just
+// chat — with ready providers folded into one expandable line; with no
+// ready provider it lists what to install and Start a chat waits until
+// one is ready. Window folder drops are handled at the app shell through
+// Electron's OS-drop path projection and the same main-owned directory grant
+// pipeline as the chooser.
 
 import { useEffect, useState } from "react";
-import { effectiveChord } from "../../shared/shortcuts";
-import type { AppInfo, CodexSetupState, Settings } from "../../shared/types";
+import type { AppInfo, CodexSetupState } from "../../shared/types";
 import { api, callApi, clientStore, tryCall } from "../client";
 import { translateError } from "../i18n";
 import { useT } from "../locale";
@@ -48,7 +49,12 @@ export function resolveWelcomeProviders(
   const codexPendingRestart = codexSetup?.savedEffect === "pending-restart";
   if (info.mode === "codex") {
     const state = info.codex?.state ?? "unconfigured";
-    const ready = state === "fixture" || state === "configured-unverified";
+    // P0-07 readiness is the upstream installed-and-signed-in rule. A
+    // configured real CLI whose sign-in/launch has not been verified is
+    // installed but NOT ready; only the explicit synthetic fixture is a
+    // ready offline provider in this build.
+    const installed = state === "fixture" || state === "configured-unverified" || state === "unsupported";
+    const signedIn = state === "fixture";
     const statusSummary =
       state === "fixture"
         ? "offline fixture (synthetic)"
@@ -67,8 +73,8 @@ export function resolveWelcomeProviders(
         routeKey: "ChatGPT plan or API key",
         statusSummary,
         isChecking: false,
-        isInstalled: ready,
-        auth: ready ? "signedIn" : "signedOut",
+        isInstalled: installed,
+        auth: signedIn ? "signedIn" : "signedOut",
         installURL: CODEX_INSTALL_URL,
         settingsPage: "providers",
       },
@@ -98,6 +104,16 @@ export function resolveWelcomeProviders(
     settingsPage: "providers",
   };
   return [activeEntry, codexEntry];
+}
+
+/** ProviderKind.alphabetical: every checklist and strip uses display-name
+ * order rather than insertion order. */
+export function alphabeticalWelcomeProviders(
+  providers: readonly WelcomeProviderStatus[],
+): WelcomeProviderStatus[] {
+  return [...providers].sort((a, b) =>
+    a.name.localeCompare(b.name, "en", { sensitivity: "base" }),
+  );
 }
 
 function FolderSvg({ size = 18 }: { size?: number }): React.JSX.Element {
@@ -181,6 +197,59 @@ function ProviderGlyph({ id, size = 16 }: { id: string; size?: number }): React.
   );
 }
 
+function ReadyCircleSvg({ size = 16 }: { size?: number }): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <circle cx="8" cy="8" r="7" fill="currentColor" />
+      <path
+        d="M4.8 8.2 7 10.3 11.3 5.9"
+        fill="none"
+        stroke="var(--surface-2)"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function TwoBubbleSvg({ size = 46 }: { size?: number }): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 46 46" aria-hidden="true" focusable="false">
+      <path
+        d="M8 12.5A5.5 5.5 0 0 1 13.5 7h14A5.5 5.5 0 0 1 33 12.5v8A5.5 5.5 0 0 1 27.5 26H18l-7 7v-7h2.5A5.5 5.5 0 0 1 8 20.5v-8Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M31 31.5a4.5 4.5 0 0 1 4.5 4.5v1l3 3v-3.5A4.5 4.5 0 0 1 34 32h-3Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path d="M15 16h11M15 20h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function PlusBubbleSvg({ size = 15 }: { size?: number }): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path
+        d="M2.8 4.3A2.3 2.3 0 0 1 5.1 2h5.8a2.3 2.3 0 0 1 2.3 2.3v4.4a2.3 2.3 0 0 1-2.3 2.3H7l-3.2 3v-3H5.1a2.3 2.3 0 0 1-2.3-2.3V4.3Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+      <path d="M8 4.7v4M6 6.7h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function ProviderChecklist(props: {
   providers: WelcomeProviderStatus[];
   onOpenSettings?: ((page?: SettingsPageId) => void) | undefined;
@@ -188,7 +257,7 @@ export function ProviderChecklist(props: {
   const t = useT();
   return (
     <div className="welcome-checklist" role="list" aria-label={t("Provider checklist")}>
-      {props.providers.map((p) => {
+      {alphabeticalWelcomeProviders(props.providers).map((p) => {
         const routeSummary = p.routePrefix
           ? `${p.routePrefix} · ${t(p.routeKey)}`
           : t(p.routeKey);
@@ -216,27 +285,25 @@ export function ProviderChecklist(props: {
               {p.isChecking ? (
                 <span className="welcome-provider-checking dots">{t("Checking…")}</span>
               ) : !p.isInstalled ? (
-                <>
-                  {p.installURL && (
-                    <button
-                      type="button"
-                      className="choice settings-btn-compact"
-                      data-testid={`welcome-install-${p.id}`}
-                      onClick={() => tryCall("links:open-external", { url: p.installURL! })}
-                    >
-                      {t("Install")}
-                    </button>
-                  )}
-                  {p.settingsPage && props.onOpenSettings && (
-                    <button
-                      type="button"
-                      className="choice settings-btn-compact"
-                      onClick={() => props.onOpenSettings!(p.settingsPage)}
-                    >
-                      {t("Manage")}
-                    </button>
-                  )}
-                </>
+                p.installURL ? (
+                  <button
+                    type="button"
+                    className="choice settings-btn-compact"
+                    data-testid={`welcome-install-${p.id}`}
+                    onClick={() => tryCall("links:open-external", { url: p.installURL! })}
+                  >
+                    {t("Install")}
+                  </button>
+                ) : p.settingsPage && props.onOpenSettings ? (
+                  <button
+                    type="button"
+                    className="choice settings-btn-compact"
+                    title={t("Open Settings › Provider management")}
+                    onClick={() => props.onOpenSettings!(p.settingsPage)}
+                  >
+                    {t("Add key")}
+                  </button>
+                ) : null
               ) : p.auth === "signedOut" ? (
                 p.settingsPage && props.onOpenSettings ? (
                   <button
@@ -253,7 +320,7 @@ export function ProviderChecklist(props: {
                   role="img"
                   aria-label={t("Ready")}
                 >
-                  ✓
+                  <ReadyCircleSvg size={16} />
                 </span>
               )}
             </div>
@@ -282,7 +349,6 @@ export function WelcomeView(props: {
 }): React.JSX.Element {
   const t = useT();
   const [expanded, setExpanded] = useState(props.defaultExpanded === true);
-  const [openingFolder, setOpeningFolder] = useState(false);
   const [codexSetup, setCodexSetup] = useState<CodexSetupState | null>(null);
 
   // The setup-state lookup is not a provider probe: it only lets a saved
@@ -303,21 +369,19 @@ export function WelcomeView(props: {
     };
   }, [props.providers, props.settingsOpen, props.info.mode, props.info.codex?.state]);
 
-  const providers =
-    props.providers ?? resolveWelcomeProviders(props.info, codexSetup);
+  const providers = alphabeticalWelcomeProviders(
+    props.providers ?? resolveWelcomeProviders(props.info, codexSetup),
+  );
   const readyProviders = providers.filter(isProviderReady);
   const isCheckingAny = providers.some((p) => p.isChecking);
   const noProviders = readyProviders.length === 0 && !isCheckingAny;
 
   const readyLabel =
-    readyProviders.length === 0 && isCheckingAny
-      ? t("Checking…")
-      : readyProviders.length === 1
-        ? t("1 provider ready")
-        : t("%lld providers ready").replace("%lld", String(readyProviders.length));
+    readyProviders.length === 1
+      ? t("1 provider ready")
+      : t("%lld providers ready").replace("%lld", String(readyProviders.length));
 
   const openProjectFolder = () => {
-    setOpeningFolder(true);
     callApi("projects:open-directory", {})
       .then((r) => {
         const res = r as { errors?: string[] } | undefined;
@@ -325,8 +389,7 @@ export function WelcomeView(props: {
       })
       .catch(() => {
         /* callApi already surfaced the banner */
-      })
-      .finally(() => setOpeningFolder(false));
+      });
   };
 
   return (
@@ -348,13 +411,15 @@ export function WelcomeView(props: {
                 type="button"
                 className="welcome-card-btn"
                 data-testid="welcome-add-project"
-                disabled={openingFolder || props.readOnly === true}
-                aria-busy={openingFolder || undefined}
+                disabled={props.readOnly === true}
                 onClick={openProjectFolder}
               >
                 <FolderPlusSvg size={15} />
-                <span>{openingFolder ? t("Opening…") : t("Add a project folder")}</span>
+                <span>{t("Add a project folder")}</span>
               </button>
+              <span className="welcome-drop-hint">
+                {t("Or drop a folder anywhere in this window.")}
+              </span>
             </div>
           </section>
 
@@ -377,6 +442,9 @@ export function WelcomeView(props: {
                 <ChatBubbleSvg size={15} />
                 <span>{t("Start a chat")}</span>
               </button>
+              <span className="welcome-drop-hint welcome-drop-hint-spacer" aria-hidden="true">
+                {t("Or drop a folder anywhere in this window.")}
+              </span>
             </div>
           </section>
         </div>
@@ -449,33 +517,13 @@ export function WelcomeView(props: {
  */
 export function NoThreadView(props: {
   readOnly?: boolean | undefined;
-  settings?: Settings | undefined;
 }): React.JSX.Element {
   const t = useT();
-  const isDarwin =
-    typeof window !== "undefined" &&
-    (window as { tivano?: { platform?: string } }).tivano?.platform === "darwin";
-  const chord = effectiveChord(
-    "newThread",
-    props.settings?.shortcuts,
-    isDarwin,
-  );
-  const chordLabel = chord
-    ? [
-        chord.ctrl ? "Ctrl" : null,
-        chord.alt ? "Alt" : null,
-        chord.shift ? "Shift" : null,
-        chord.mod ? (isDarwin ? "Cmd" : "Ctrl") : null,
-        chord.key.replace(/^Key/, "").replace(/^Digit/, ""),
-      ]
-        .filter(Boolean)
-        .join("+")
-    : null;
 
   return (
     <div className="center-state no-thread-state" data-testid="no-thread-view">
       <span className="no-thread-icon" aria-hidden="true">
-        <ChatBubbleSvg size={40} />
+        <TwoBubbleSvg size={46} />
       </span>
       <p className="no-thread-title">{t("Pick a thread or start a new one")}</p>
       <button
@@ -483,11 +531,11 @@ export function NoThreadView(props: {
         className="primary no-thread-btn"
         data-testid="no-thread-new-btn"
         disabled={props.readOnly === true}
-        onClick={() => tryCall("threads:create", { projectId: null })}
+        onClick={() => tryCall("threads:create", { projectId: null, locationDefault: true })}
       >
-        {t("New thread")}
+        <PlusBubbleSvg size={15} />
+        <span>{t("New thread")}</span>
       </button>
-      {chordLabel && <span className="no-thread-shortcut">{chordLabel}</span>}
     </div>
   );
 }

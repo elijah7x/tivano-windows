@@ -19,17 +19,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientStore } from "../src/renderer/client";
 import { Store } from "../src/main/store";
 import { Engine, EngineError } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
 import {
+  isNetworkShapedPath,
   ProjectRuntimePaths,
   type GrantRestoreResult,
 } from "../src/main/projectRuntimePaths";
-import { DirectoryOpener } from "../src/main/openProjectDirectory";
+import {
+  DirectoryOpener,
+  DroppedDirectoriesOpener,
+} from "../src/main/openProjectDirectory";
 import type { OpenDirectoryResult } from "../src/shared/types";
 
 const dirs: string[] = [];
@@ -84,6 +88,76 @@ function openerFor(
 const choose = (...filePaths: string[]) =>
   () => Promise.resolve({ canceled: false, filePaths });
 
+describe("macOS v3.4.0 dropped project folders", () => {
+  it("opens dropped folders through the same grant pipeline and ignores plain files", async () => {
+    const r = rig();
+    const dir = tmp("tivano-p2d-drop-");
+    const file = join(dir, "note.txt");
+    writeFileSync(file, "synthetic");
+    const opener = new DroppedDirectoriesOpener({
+      usable: () => !r.engine.readOnly,
+      attach: (p) => r.engine.openUserDirectory(p),
+    });
+    const out = await opener.open([file, dir]);
+    expect(out.cancelled).toBe(false);
+    expect(out.errors).toBeUndefined();
+    expect(out.opened).toHaveLength(1);
+    const project = out.opened[0]!;
+    expect(project.directory).toBe(realpathSync(dir));
+    expect(r.paths.lookup(project.id)?.directory).toBe(realpathSync(dir));
+    r.store.close();
+  });
+
+  it("classifies network-shaped Windows paths before filesystem access", () => {
+    expect(isNetworkShapedPath("\\\\server\\share")).toBe(true);
+    expect(isNetworkShapedPath("//server/share")).toBe(true);
+    expect(isNetworkShapedPath("\\\\?\\UNC\\server\\share")).toBe(true);
+    expect(isNetworkShapedPath("\\\\?\\C:\\work")).toBe(false);
+    expect(isNetworkShapedPath("C:\\work")).toBe(false);
+  });
+
+  it("reports a dropped network folder without touching it, while opening a local folder", async () => {
+    const r = rig();
+    const dir = tmp("tivano-p2d-drop-local-");
+    const opener = new DroppedDirectoriesOpener({
+      usable: () => !r.engine.readOnly,
+      attach: (p) => r.engine.openUserDirectory(p),
+    });
+    const out = await opener.open(["\\\\server\\share", dir]);
+    expect(out.opened).toHaveLength(1);
+    expect(out.errors).toHaveLength(1);
+    expect(out.errors![0]).toContain("network folders are not supported as project folders");
+    r.store.close();
+  });
+
+  it.skipIf(process.platform !== "win32")("the chooser grant pipeline also refuses UNC before probing it", () => {
+    const r = rig();
+    expect(() => r.engine.openUserDirectory("\\\\server\\share")).toThrow(
+      /network folders are not supported as project folders/,
+    );
+    expect(r.engine.snapshot().projects).toEqual([]);
+    r.store.close();
+  });
+
+  it("dedupes an already-open dropped folder and is mutability-gated", async () => {
+    const r = rig();
+    const dir = tmp("tivano-p2d-drop-");
+    const make = () => new DroppedDirectoriesOpener({
+      usable: () => !r.engine.readOnly,
+      attach: (p) => r.engine.openUserDirectory(p),
+    });
+    const first = await make().open([dir]);
+    const second = await make().open([dir]);
+    expect(second.opened[0]?.id).toBe(first.opened[0]?.id);
+    expect(r.engine.snapshot().projects).toHaveLength(1);
+    r.engine.enterReadOnly();
+    const refused = await make().open([tmp("tivano-p2d-drop-later-")]);
+    expect(refused.cancelled).toBe(true);
+    expect(refused.opened).toEqual([]);
+    r.store.close();
+  });
+});
+
 describe("main-owned directory chooser", () => {
   it("a cancelled or empty chooser creates no project and no grant", async () => {
     const r = rig();
@@ -110,7 +184,7 @@ describe("main-owned directory chooser", () => {
     const project = out.opened[0]!;
     const canonical = realpathSync(dir);
     expect(project.directory).toBe(canonical);
-    expect(project.name).toBe(canonical.split("/").pop());
+    expect(project.name).toBe(basename(canonical));
     expect(project.directoryStatus).toBe("available");
     // Grant authority: the app-private file records a USER-section entry.
     const doc = JSON.parse(readFileSync(r.grantFile, "utf8"));

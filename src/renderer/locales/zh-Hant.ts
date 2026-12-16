@@ -2306,4 +2306,8 @@ export const zhHant: Record<string, string> = {
   "Model selection": "模型選擇",
   "Sub-agents & Combos": "子代理與組合",
   "Sub-agent Modes": "子代理模式",
+  "network folders are not supported as project folders: %@": "網路資料夾不能用作專案資料夾：%@",
+  "Or drop a folder anywhere in this window.": "或將資料夾拖放到此視窗的任意位置。",
+  "Add key": "新增金鑰",
+  "Open Settings › Provider management": "開啟「設定 › 供應商管理」",
 };

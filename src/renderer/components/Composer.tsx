@@ -253,7 +253,7 @@ export function Composer(props: {
 
   // F05 paste/drop — frozen ComposerTextView.paste: file URLs and
   // textless image data attach instead of inserting text. The renderer
-  // ships the bytes it already holds; a path never crosses the bridge.
+  // ships the bytes it already holds; attachment payloads never carry paths.
   const attachFileList = async (list: FileList | File[]) => {
     const files: { name: string; data: Uint8Array }[] = [];
     for (const f of Array.from(list).slice(0, 32)) {
@@ -405,7 +405,23 @@ export function Composer(props: {
         const fl = e.dataTransfer?.files;
         if (fl && fl.length > 0) {
           e.preventDefault();
-          void attachFileList(fl);
+          // Folders are the app shell's project-drop lane, not zero-byte
+          // attachments. Chromium exposes that distinction on the drop items.
+          const items = Array.from(e.dataTransfer?.items ?? []);
+          const folders = new Set(
+            items
+              .filter((item) => {
+                if (item.kind !== "file") return false;
+                const entry = (item as DataTransferItem & {
+                  webkitGetAsEntry?: () => { isDirectory?: boolean } | null;
+                }).webkitGetAsEntry?.();
+                return entry?.isDirectory === true;
+              })
+              .map((item) => item.getAsFile())
+              .filter((file): file is File => file !== null),
+          );
+          const filesOnly = Array.from(fl).filter((file) => !folders.has(file));
+          if (filesOnly.length > 0) void attachFileList(filesOnly);
         }
       }}
     >

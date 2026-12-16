@@ -1,6 +1,6 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-50 E2E checks: first-launch WelcomeView (Work in a project / Just chat,
+// P0-07 E2E checks: first-launch WelcomeView (Work in a project / Just chat,
 // expandable ready-provider strip, Manage -> Settings Models & Providers,
 // Start a chat creating a standalone thread, unconfigured Codex gating Start
 // a chat + showing Install a coding agent first, project creation -> NoThreadView,
@@ -58,6 +58,34 @@ export async function runWelcomeChecks({
       text1.includes("1 provider ready") &&
       !text1.includes("Install a coding agent first"),
     text1,
+  );
+
+  const cardGeometry = await page1.locator(".welcome-card").evaluateAll((cards) =>
+    cards.map((card) => {
+      const rect = card.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    }),
+  );
+  const welcomeLayout = await page1.locator(".welcome-wrap").evaluate((wrap) => {
+    const cards = wrap.querySelector(".welcome-cards");
+    const hints = [...wrap.querySelectorAll(".welcome-drop-hint")];
+    return {
+      wrapWidth: wrap.getBoundingClientRect().width,
+      gridGap: cards ? getComputedStyle(cards).columnGap : "",
+      hintCount: hints.length,
+      hintVisibilities: hints.map((hint) => getComputedStyle(hint).visibility),
+    };
+  });
+  verify(
+    "WEL-01b welcome cards are equal-height inside the 640px source frame with the source drop hint and spacer",
+    cardGeometry.length === 2 &&
+      Math.abs(cardGeometry[0].height - cardGeometry[1].height) < 1 &&
+      welcomeLayout.wrapWidth <= 640 &&
+      welcomeLayout.gridGap === "14px" &&
+      welcomeLayout.hintCount === 2 &&
+      welcomeLayout.hintVisibilities[0] === "visible" &&
+      welcomeLayout.hintVisibilities[1] === "hidden",
+    { cardGeometry, welcomeLayout },
   );
 
   const startEnabled = await page1.locator('[data-testid="welcome-start-chat"]').isEnabled();

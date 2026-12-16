@@ -2306,4 +2306,8 @@ export const ja: Record<string, string> = {
   "Model selection": "モデル選択",
   "Sub-agents & Combos": "サブエージェントとコンボ",
   "Sub-agent Modes": "サブエージェントモード",
+  "network folders are not supported as project folders: %@": "ネットワークフォルダーはプロジェクトフォルダーとして使用できません：%@",
+  "Or drop a folder anywhere in this window.": "またはこのウィンドウの任意の場所にフォルダーをドロップしてください。",
+  "Add key": "キーを追加",
+  "Open Settings › Provider management": "「設定」›「プロバイダー管理」を開く",
 };

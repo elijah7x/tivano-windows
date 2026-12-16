@@ -2306,4 +2306,8 @@ export const fr: Record<string, string> = {
   "Model selection": "Sélection du modèle",
   "Sub-agents & Combos": "Sous-agents et combos",
   "Sub-agent Modes": "Modes de sous-agent",
+  "network folders are not supported as project folders: %@": "Un dossier réseau ne peut pas être un dossier de projet : %@",
+  "Or drop a folder anywhere in this window.": "Ou déposez un dossier n’importe où dans cette fenêtre.",
+  "Add key": "Ajouter une clé",
+  "Open Settings › Provider management": "Ouvrir Réglages › Gestion des fournisseurs",
 };
