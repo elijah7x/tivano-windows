@@ -48,6 +48,13 @@ import {
 import { matchingQuickChatDownloads, quickChatFilesEmptyLabel } from "../../shared/quickChatDownloads";
 import { fontSizeOffsets } from "../../shared/typeScale";
 import { applyTheme } from "../theme";
+import {
+  fontForText,
+  measureTextWidth,
+  TruncatedText,
+  truncateTextToWidth,
+  type TextTruncationMode,
+} from "../textTruncation";
 
 /** One chip choice: automatic Last selection, a plain model, or (P2-42)
  *  a sub-agent preset. Automatic follows the saved default (or true
@@ -137,83 +144,6 @@ function readFileDataUrl(file: File): Promise<string | undefined> {
     reader.onerror = () => resolve(undefined);
     reader.readAsDataURL(file);
   });
-}
-
-type TextTruncationMode = "middle" | "tail";
-
-let measureCanvas: HTMLCanvasElement | null = null;
-
-function textMeasureContext(): CanvasRenderingContext2D | null {
-  if (typeof document === "undefined") return null;
-  if (!measureCanvas) measureCanvas = document.createElement("canvas") as HTMLCanvasElement;
-  if (typeof measureCanvas.getContext !== "function") return null;
-  return measureCanvas.getContext("2d");
-}
-
-function fontForText(element: HTMLElement): string {
-  const view = element.ownerDocument.defaultView;
-  if (!view || typeof view.getComputedStyle !== "function") return "";
-  const style = view.getComputedStyle(element);
-  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-}
-
-function measureTextWidth(text: string, font: string): number {
-  if (!text || !font) return 0;
-  const context = textMeasureContext();
-  if (!context) return 0;
-  context.font = font;
-  return context.measureText(text).width;
-}
-
-function truncateTextToWidth(text: string, width: number, font: string, mode: TextTruncationMode): string {
-  if (!text) return "";
-  if (width <= 0) return "";
-  const measure = (value: string) => measureTextWidth(value, font);
-  if (measure(text) <= width) return text;
-  const ellipsis = "…";
-  if (measure(ellipsis) > width) return "";
-  const chars = Array.from(text);
-  let low = 1;
-  let high = Math.max(0, chars.length - 1);
-  let best = "";
-  while (low <= high) {
-    const count = Math.floor((low + high + 1) / 2);
-    const headCount = mode === "middle" ? Math.ceil(count / 2) : count;
-    const tailCount = mode === "middle" ? Math.floor(count / 2) : 0;
-    const candidate =
-      chars.slice(0, headCount).join("") +
-      ellipsis +
-      (tailCount > 0 ? chars.slice(chars.length - tailCount).join("") : "");
-    if (measure(candidate) <= width) {
-      best = candidate;
-      low = count + 1;
-    } else {
-      high = count - 1;
-    }
-  }
-  return best || ellipsis;
-}
-
-function TruncatedText(props: { text: string; mode: TextTruncationMode; className?: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [rendered, setRendered] = useState(props.text);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const update = () => {
-      const width = element.clientWidth;
-      const font = width > 0 ? fontForText(element) : "";
-      const next = width > 0 && font && measureTextWidth(props.text, font) > 0
-        ? truncateTextToWidth(props.text, width, font, props.mode)
-        : props.text;
-      setRendered((current) => (current === next ? current : next));
-    };
-    update();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
-    if (observer) observer.observe(element);
-    return () => observer?.disconnect();
-  }, [props.text, props.mode]);
-  return <span ref={ref} className={props.className}>{rendered}</span>;
 }
 
 function QuickSuggestionRowText(props: { title: string; detail: string; detailMode: TextTruncationMode }) {

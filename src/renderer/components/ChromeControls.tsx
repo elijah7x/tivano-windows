@@ -30,6 +30,7 @@ import {
 import { createPortal } from "react-dom";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { TruncatedText } from "../textTruncation";
 
 function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -130,7 +131,9 @@ export function ChromeRowDivider(): React.JSX.Element {
 /* --------------------------------------------------------------------------
  * Tooltip. SwiftUI's `.help` is a native tooltip; Electron cannot reproduce
  * that platform control inside page content, so the Windows counterpart is
- * one shared delayed, keyboard-visible tooltip bubble owned by the chrome kit.
+ * one shared tooltip bubble owned by the chrome kit. Its 1.5s hover pause
+ * follows the default NSInitialToolTipDelay used by `.help`, while keyboard
+ * focus remains immediate.
  * ------------------------------------------------------------------------ */
 
 export interface ChromeTooltipProps extends HTMLAttributes<HTMLSpanElement> {
@@ -239,7 +242,9 @@ export const PopoverItem = forwardRef<HTMLButtonElement, PopoverItemProps>(
           </span>
         )}
         {leading && <span className="chrome-popover-leading">{leading}</span>}
-        <span className="chrome-popover-text">{title}</span>
+        {typeof title === "string"
+          ? <TruncatedText text={title} mode="middle" stableWidth className="chrome-popover-text chrome-popover-text-measured" />
+          : <span className="chrome-popover-text">{title}</span>}
         {detail && <span className="chrome-popover-detail">{detail}</span>}
       </button>
     );
@@ -423,7 +428,11 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
         ? items[0]
         : delta === "last"
           ? items[items.length - 1]
-          : items[(Math.max(0, current) + delta + items.length) % items.length];
+          : current < 0
+            ? delta > 0
+              ? items[0]
+              : items[items.length - 1]
+            : items[(current + delta + items.length) % items.length];
     next?.focus();
   };
 
@@ -519,7 +528,7 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
                   <span className="chrome-select-check" aria-hidden="true">
                     {option.value === stringValue ? "✓" : ""}
                   </span>
-                  <span className="chrome-select-option-label">{option.label}</span>
+                  <TruncatedText text={option.label} mode="middle" stableWidth className="chrome-select-option-label" />
                 </button>
               </Fragment>
             );
