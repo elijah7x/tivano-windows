@@ -441,7 +441,7 @@ async function geometry(app, page) {
       viewport: { width: window.innerWidth, height: window.innerHeight },
       caption: { x: captionX, width: captionWidth, height: r.height },
       sidebarVisible: !!document.querySelector(".sidebar"),
-      settingsOpen: !!document.querySelector(".modal.settings-modal"),
+      settingsOpen: !!document.querySelector(".settings-modal"),
       composerCount: document.querySelectorAll(".composer textarea, .composer [contenteditable='true']").length,
     };
   });
@@ -1104,10 +1104,10 @@ async function run() {
       await primeFocus(t);
       input("keys", { Keys: "17+188" }); // Ctrl+Comma
       await sleep(650);
-      assert(await t.page.locator(".modal.settings-modal").count() > 0, "Ctrl+Comma did not open Settings");
-      await t.page.locator(".modal-veil").click({ position: { x: 12, y: 12 } });
+      assert(await t.page.locator(".settings-modal").count() > 0, "Ctrl+Comma did not open Settings");
+      await t.page.locator(".settings-back-row").click();
       await sleep(450);
-      assert((await t.page.locator(".modal.settings-modal").count()) === 0, "clicking the modal veil did not close Settings");
+      assert((await t.page.locator(".settings-modal").count()) === 0, "clicking the Settings back row did not close Settings");
       const hadSidebar = (await geometry(t.app, t.page)).sidebarVisible;
       input("keys", { Keys: "17+66" }); // Ctrl+B
       await sleep(650);

@@ -260,7 +260,7 @@ export async function runWorkingIndicatorChecks({
   await p3.waitForSelector(".sidebar-head", { timeout: 15000 });
   await p3.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   await p3.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await p3.waitForSelector(".modal", { timeout: 8000 });
+  await p3.waitForSelector(".settings-modal", { timeout: 8000 });
   await p3.locator('[data-settings-page="connections"]').click();
   await p3.locator(".mcp-section").scrollIntoViewIfNeeded();
   await p3.locator(".mcp-add").click();

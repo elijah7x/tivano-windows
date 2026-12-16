@@ -43,19 +43,18 @@ export async function runModelListChecks({
   };
   const settingsOf = async (page) => (await snap(page)).settings;
   const openSettings = async (page) => {
-    if ((await page.locator(".modal").count()) === 0) {
+    if ((await page.locator(".settings-modal").count()) === 0) {
       await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-      await page.waitForSelector(".modal", { timeout: 8000 });
+      await page.waitForSelector(".settings-modal", { timeout: 8000 });
     }
     await page.locator('[data-settings-page="models"]').click();
     await page.locator(".ml-settings").scrollIntoViewIfNeeded();
     await page.waitForSelector(".ml-head-title", { timeout: 8000 });
   };
-  // The veil closes on a direct veil click — Escape only works with
-  // focus inside the modal, which clicks outside it never give.
+  // The tray back row is the deterministic close affordance.
   const closeSettings = async (page) => {
-    await page.locator(".modal-veil").click({ position: { x: 8, y: 8 } });
-    await page.waitForSelector(".modal", { state: "detached", timeout: 8000 });
+    await page.locator(".settings-back-row").click();
+    await page.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
   };
   const optionValues = async (page) => {
     const alreadyOpen = await page.locator(".model-picker-pop").last().isVisible().catch(() => false);

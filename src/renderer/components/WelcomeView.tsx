@@ -76,7 +76,7 @@ export function resolveWelcomeProviders(
         isInstalled: installed,
         auth: signedIn ? "signedIn" : "signedOut",
         installURL: CODEX_INSTALL_URL,
-        settingsPage: "models",
+        settingsPage: "providers",
       },
     ];
   }
@@ -89,7 +89,7 @@ export function resolveWelcomeProviders(
     isChecking: false,
     isInstalled: true,
     auth: "signedIn",
-    settingsPage: "models",
+    settingsPage: "providers",
   };
   const codexEntry: WelcomeProviderStatus = {
     id: "codex",
@@ -101,7 +101,7 @@ export function resolveWelcomeProviders(
     isInstalled: false,
     auth: "signedOut",
     installURL: CODEX_INSTALL_URL,
-    settingsPage: "models",
+    settingsPage: "providers",
   };
   return [activeEntry, codexEntry];
 }
@@ -490,7 +490,7 @@ export function WelcomeView(props: {
                 type="button"
                 className="welcome-strip-manage"
                 data-testid="welcome-manage-providers"
-                onClick={() => props.onOpenSettings?.("models")}
+                onClick={() => props.onOpenSettings?.("providers")}
               >
                 {t("Manage")}
               </button>

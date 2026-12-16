@@ -898,7 +898,7 @@ export async function runP271PopoverStabilityChecks({
     }
 
     await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-    await page.waitForSelector(".modal", { timeout: 10000 });
+    await page.waitForSelector(".settings-modal", { timeout: 10000 });
     await page.locator('[data-settings-page="hydra"]').click();
     await page.waitForSelector(".hydra-section", { timeout: 10000 });
     await page.locator(".cook-open").click();
@@ -948,8 +948,8 @@ export async function runP271PopoverStabilityChecks({
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".cook-pop", { state: "detached", timeout: 5000 });
-    await page.locator(".modal-actions .primary").click();
-    await page.waitForSelector(".modal", { state: "detached", timeout: 10000 });
+    await page.locator(".settings-back-row").click();
+    await page.waitForSelector(".settings-modal", { state: "detached", timeout: 10000 });
 
     if (priorBounds) {
       await app.evaluate(({ BrowserWindow }, bounds) => {

@@ -90,9 +90,9 @@ export async function runGeneralSettingsChecks({
   );
 
   const openSettings = async () => {
-    if ((await page.locator(".modal").count()) === 0) {
+    if ((await page.locator(".settings-modal").count()) === 0) {
       await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-      await page.waitForSelector(".modal", { timeout: 8000 });
+      await page.waitForSelector(".settings-modal", { timeout: 8000 });
     }
     await page.locator('[data-settings-page="conversation"]').click();
   };
@@ -101,7 +101,7 @@ export async function runGeneralSettingsChecks({
   await openSettings();
   // .modal h3 is text-transform:uppercase — innerText reports the
   // transformed text; compare on the source casing via textContent.
-  const h3s = await page.locator(".modal h3").allTextContents();
+  const h3s = await page.locator(".settings-modal h3").allTextContents();
   verify(
     "GEN-01 New threads + Conversation sections render",
     h3s.includes("New threads") && h3s.includes("Conversation"),

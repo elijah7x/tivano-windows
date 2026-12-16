@@ -69,9 +69,9 @@ export async function runWallpaperChecks({
   );
 
   const openSettings = async () => {
-    if ((await page.locator(".modal").count()) === 0) {
+    if ((await page.locator(".settings-modal").count()) === 0) {
       await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-      await page.waitForSelector(".modal", { timeout: 8000 });
+      await page.waitForSelector(".settings-modal", { timeout: 8000 });
     }
     await page.locator(".wp-card").scrollIntoViewIfNeeded();
     await page.waitForSelector(".wp-card", { timeout: 8000 });
@@ -80,7 +80,7 @@ export async function runWallpaperChecks({
 
   // ---- WP-01..03: section, honest transparency row -------------------
   verify("WP-01 wallpaper section + Choose", (await page.locator(".wp-card .chrome-btn").count()) >= 1);
-  const heads = await page.locator(".modal h3").allTextContents();
+  const heads = await page.locator(".settings-modal h3").allTextContents();
   verify("WP-02 Wallpaper + Transparency headings",
     heads.includes("Wallpaper") && heads.includes("Transparency"), heads);
   verify(
@@ -213,9 +213,9 @@ export async function runWallpaperChecks({
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
   await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page2.waitForSelector(".modal", { timeout: 8000 });
+  await page2.waitForSelector(".settings-modal", { timeout: 8000 });
   await page2.locator(".wp-card").scrollIntoViewIfNeeded();
-  const zhHeads = await page2.locator(".modal h3").allTextContents();
+  const zhHeads = await page2.locator(".settings-modal h3").allTextContents();
   verify(
     "WP-16 zh-Hans wallpaper + transparency + buttons",
     zhHeads.includes("壁纸") &&

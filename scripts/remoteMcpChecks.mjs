@@ -32,7 +32,7 @@ export async function runRemoteMcpChecks({ launch: launchApp, instances, snap, c
 
   // Open Settings -> Connections -> Remote MCP (outside Alpha).
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 10000 });
+  await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="connections"]').click();
   await page.locator('[data-testid="remote-mcp-section"]').scrollIntoViewIfNeeded();
 
@@ -74,8 +74,8 @@ export async function runRemoteMcpChecks({ launch: launchApp, instances, snap, c
   await wait(150);
 
   // Close settings so approval dialog is cleanly visible.
-  await page.locator(".modal-actions .primary").click();
-  await page.waitForSelector(".modal", { state: "detached", timeout: 10000 });
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 10000 });
 
   // Perform OAuth DCR + authorize -> triggers in-app approval dialog.
   const base = `http://127.0.0.1:${rmStatus.port}`;
@@ -164,7 +164,7 @@ export async function runRemoteMcpChecks({ launch: launchApp, instances, snap, c
 
   // Enable Run remote chats without approval in Settings UI and retry send.
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 10000 });
+  await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="connections"]').click();
   await page.locator('[data-testid="remote-mcp-full-access-toggle"]').click();
   await wait(200);
@@ -197,7 +197,7 @@ export async function runRemoteMcpChecks({ launch: launchApp, instances, snap, c
       remoteMCPFullAccess: false,
     }),
   );
-  await page.locator(".modal-actions .primary").click();
+  await page.locator(".settings-back-row").click();
   const c = await boundedClose(inst.app, inst.proc);
   verify("RM-12 clean shutdown", c.exited === true, c);
 }

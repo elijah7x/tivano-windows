@@ -42,7 +42,7 @@ export async function runFontSizeChecks({ launch: launchApp, instances, snap, ch
 
   // FS-01: frozen defaults on screen — 14/15/13 pt, reset disabled.
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 8000 });
+  await page.waitForSelector(".settings-modal", { timeout: 8000 });
   const rows = page.locator(".fs-row");
   verify("FS-01 three frozen rows render", (await rows.count()) === 3);
   const labels = await page.locator(".fs-value").allInnerTexts();
@@ -129,8 +129,8 @@ export async function runFontSizeChecks({ launch: launchApp, instances, snap, ch
   );
   verify("FS-06c out-of-range font size refused by IPC validation", rejected !== "accepted", rejected);
   await page.evaluate(() => window.tivano.invoke("settings:set", { fontSizes: { ui: 14 } }));
-  await page.locator(".modal-actions .primary").click();
-  await page.waitForSelector(".modal", { state: "detached", timeout: 8000 });
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
 
   // FS-07: persisted across a real relaunch.
   const c = await boundedClose(app, proc);
@@ -149,15 +149,15 @@ export async function runFontSizeChecks({ launch: launchApp, instances, snap, ch
   // FS-08: zh labels render the frozen translations.
   await page2.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page2.waitForSelector(".modal", { timeout: 8000 });
+  await page2.waitForSelector(".settings-modal", { timeout: 8000 });
   const heads = await page2.locator(".fs-title").allInnerTexts();
   verify(
     "FS-08 zh row titles localized",
     heads.join("|") === "界面字号|内容字号|代码字号",
     heads,
   );
-  await page2.locator(".modal-actions .primary").click();
-  await page2.waitForSelector(".modal", { state: "detached", timeout: 8000 });
+  await page2.locator(".settings-back-row").click();
+  await page2.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
   await page2.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   const c2 = await boundedClose(s2.app, s2.proc);
   verify("FS-09 relaunch instance closed cleanly", c2.outcome === "resolved", c2);

@@ -106,21 +106,21 @@ export async function runNotifyChecks({
     window.tivano.invoke("settings:set", { language: "en" }),
   );
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 10000 });
+  await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="conversation"]').click();
   verify(
     "NOTIFY-04 retired switches absent in Settings",
     (await page.getByRole("switch", { name: "Chime when a turn finishes" }).count()) === 1 &&
       (await page.getByRole("switch", { name: "Notify when a turn finishes" }).count()) === 0 &&
       (await page.getByRole("switch", { name: "Concise AI replies" }).count()) === 0 &&
-      (await page.locator(".modal", { hasText: "Commit message instructions" }).count()) === 0,
+      (await page.locator(".settings-modal", { hasText: "Commit message instructions" }).count()) === 0,
   );
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
   await page.screenshot({ path: join(outDir, "63-notify-setting-zh.png") });
-  await page.locator(".modal-actions .primary").click();
-  await page.waitForSelector(".modal", { state: "detached", timeout: 10000 });
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 10000 });
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "en" }),
   );
