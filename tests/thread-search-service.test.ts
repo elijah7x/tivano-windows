@@ -1,4 +1,5 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-16.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Main-process thread search: released persisted histories remain searchable,
 // thread events refresh the index, and archived/deleted threads leave scope.
 
