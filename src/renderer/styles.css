@@ -2848,75 +2848,8 @@ ol.md-list[data-digits] > li.md-task {
   margin-top: 18px;
 }
 
-/* P2-53: Reorganized two-pane Settings modal (consolidated pages, no page-level
-   search field, unified 28px button size with 24px compact secondary actions). */
-.modal.settings-modal {
-  width: 820px;
-  max-width: 94vw;
-  height: 82vh;
-  max-height: 82vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 18px 20px;
-}
-
-.settings-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.settings-head h2 {
-  margin: 0;
-}
-
-.settings-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: 18px;
-  padding-top: 14px;
-}
-
-.settings-nav {
-  width: 176px;
-  flex: 0 0 176px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow-y: auto;
-  padding-right: 6px;
-  border-right: 1px solid var(--border);
-}
-
-.settings-nav-item {
-  width: 100%;
-  text-align: left;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: calc(13px + var(--fs-ui-off));
-  font-weight: 400;
-  cursor: pointer;
-}
-
-.settings-nav-item:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.settings-nav-item.active {
-  background: var(--surface-3);
-  color: var(--text);
-  font-weight: 600;
-}
-
+/* Settings control sizing: unified 28px regular buttons with 24px compact
+   secondary actions inside the whole-window Settings detail. */
 .settings-pane {
   flex: 1;
   min-width: 0;
@@ -2926,13 +2859,6 @@ ol.md-list[data-digits] > li.md-task {
 
 .settings-pane > h3:first-child {
   margin-top: 0;
-}
-
-.settings-modal .modal-actions {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-  flex-shrink: 0;
 }
 
 /* Unified regular button size inside Settings (28px, matching pickers) */
@@ -2945,8 +2871,7 @@ ol.md-list[data-digits] > li.md-task {
 .settings-modal .mcp-transport .choice,
 .settings-modal .fs-reset,
 .settings-modal .shortcut-reset,
-.settings-modal .ml-newgroup,
-.settings-modal .modal-actions button {
+.settings-modal .ml-newgroup {
   display: inline-flex;
   align-items: center;
   justify-content: center;

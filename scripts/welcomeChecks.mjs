@@ -77,18 +77,18 @@ export async function runWelcomeChecks({
     checklistText,
   );
 
-  // Manage opens Settings directly on Models & Providers.
+  // Manage opens Settings directly on Provider management.
   await page1.locator('[data-testid="welcome-manage-providers"]').click();
   await page1.waitForSelector(".settings-modal", { timeout: 8000 });
   const activeSettingsTab = await page1
-    .locator('.settings-nav [aria-selected="true"]')
+    .locator('[data-settings-page][aria-selected="true"]')
     .getAttribute("data-settings-page");
   verify(
-    "WEL-05 Manage opens Settings on the Models & Providers page",
-    activeSettingsTab === "models",
+    "WEL-05 Manage opens Settings on Provider management",
+    activeSettingsTab === "providers",
     activeSettingsTab,
   );
-  await page1.locator(".modal-actions .primary").click();
+  await page1.locator(".settings-back-row").click();
   await page1.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
 
   // zh-Hans check on WelcomeView before starting a chat.

@@ -34,6 +34,7 @@ import { translateError } from "../i18n";
 import { api, tryCall } from "../client";
 import { playFinishChime } from "../finishChime";
 import { AppearanceSplitCircleButton, ThemePicker } from "./ThemePicker";
+import { TokenActivitySection } from "./TokenActivitySection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import { HydraSection } from "./HydraSection";
 import {
@@ -462,6 +463,8 @@ export function SettingsModal(props: {
       case "conversation":
         return (
           <>
+            <TokenActivitySection daily={props.tokenActivity} />
+
             <ChromeSection title={t("New threads")}>
               <ChromeCard>
 

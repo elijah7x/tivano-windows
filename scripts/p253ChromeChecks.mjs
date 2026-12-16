@@ -161,7 +161,7 @@ export async function runP253ChromeChecks({
         trayGeom.marginLeft === "8px" &&
         trayGeom.marginBottom === "8px" &&
         trayGeom.borderRadius === "16px" &&
-        trayGeom.borderTopWidth === "1px" &&
+        trayGeom.borderTopWidth === "0.5px" &&
         trayGeom.boxShadow !== "none" &&
         Math.abs(trayGeom.edgeLeft - (trayGeom.sidebarWidth + 5)) <= 2,
     ),
@@ -329,10 +329,10 @@ export async function runP253ChromeChecks({
   const expectedSettingsPages = [
     "appearance",
     "conversation",
+    "providers",
     "models",
     "hydra",
     "connections",
-    "shortcuts",
     "storage",
     "about",
   ];
@@ -456,7 +456,7 @@ export async function runP253ChromeChecks({
     };
     return {
       modelsBtnHeight:
-        heightOf(".settings-modal .ml-newgroup") ?? heightOf(".settings-modal .chrome-btn"),
+        heightOf(".settings-modal .ml-newgroup-rail") ?? heightOf(".settings-modal .chrome-btn"),
       tune: boxOf(".settings-modal .ml-pin:not(.static) .ml-tune"),
       remove: boxOf(".settings-modal .ml-pin:not(.static) .ml-remove"),
       add: boxOf(".settings-modal .ml-pin.static .ml-add"),
@@ -474,10 +474,8 @@ export async function runP253ChromeChecks({
   await page.locator('[data-settings-page="appearance"]').click();
   await page.waitForSelector('.settings-pane[data-page="appearance"]', { timeout: 5000 });
   const regularHeights = await page.evaluate(() => {
-    const closeBtn = document.querySelector(".settings-modal .modal-actions button");
     const choiceBtn = document.querySelector('.settings-pane[data-page="appearance"] .chrome-btn:not(.chrome-btn-compact):not(.hydra-remove):not(.settings-btn-compact)');
     return {
-      close: closeBtn ? getComputedStyle(closeBtn).height : null,
       choice: choiceBtn ? getComputedStyle(choiceBtn).height : null,
     };
   });
@@ -497,8 +495,7 @@ export async function runP253ChromeChecks({
   });
   verify(
     "P253-E2E-05a Settings buttons use 28px regular and 24px compact/hydra-remove sizing",
-    regularHeights.close === "28px" &&
-      regularHeights.choice === "28px" &&
+    regularHeights.choice === "28px" &&
       modelsBtnHeight === "28px" &&
       compactHeight === "24px" &&
       modelRowActionsUseSettingsSizes &&
@@ -527,11 +524,11 @@ export async function runP253ChromeChecks({
     () =>
       document.querySelector('[data-settings-page="appearance"]')?.textContent?.includes("外观") &&
       document.querySelector('[data-settings-page="connections"]')?.textContent?.includes("连接") &&
-      document.querySelector('[data-settings-page="about"]')?.textContent?.includes("版本与关于"),
+      document.querySelector('[data-settings-page="about"]')?.textContent?.includes("版本"),
     null,
     { timeout: 8000 },
   );
-  await page.locator(".settings-modal .modal-actions button").click();
+  await page.locator(".settings-back-row").click();
   await page.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
   await page.keyboard.press(`${mod}+d`);
   await page.waitForSelector(".thread-changes-pop .tc-empty-title", { timeout: 5000 });

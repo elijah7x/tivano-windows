@@ -248,7 +248,7 @@ export async function runCodexModelChecks({
 
   // P2-18: Settings › Text generation single Model picker against the live Codex catalog.
   await page.locator(".settings-corner-btn, .chat-settings-btn").last().click();
-  await page.waitForSelector(".modal", { timeout: 10000 });
+  await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="conversation"]').click();
   await page.locator('[data-testid="text-generation-model-button"]').click();
   await page.waitForSelector('[data-testid="text-generation-model-popover"]', { timeout: 10000 });
@@ -272,7 +272,7 @@ export async function runCodexModelChecks({
     "P2-18 Automatic choice closes the Model picker popover",
     (await page.locator('[data-testid="text-generation-model-popover"]').count()) === 0,
   );
-  await page.locator(".modal-actions .primary").click();
+  await page.locator(".settings-back-row").click();
 
   // Clear the model back to default — the picker returns to "" and the
   // next turn carries no override tag.

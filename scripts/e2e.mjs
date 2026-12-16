@@ -352,9 +352,9 @@ try {
 
   // settings: theme + About attribution
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.waitForSelector(".modal");
+  await page.waitForSelector(".settings-modal");
   await page.locator('[data-settings-page="about"]').click();
-  const about = await page.locator(".modal .about").last().innerText();
+  const about = await page.locator(".settings-modal .about").last().innerText();
   check(
     "About carries upstream attribution",
     about.includes("Droppy Code by Jordy Spruit") &&
@@ -365,7 +365,7 @@ try {
     "About is honest about the mock provider",
     /Mock Provider|模拟提供方/.test(about) && /synthetic|合成/.test(about),
   );
-  const creditsSection = page.locator(".modal .credits-section");
+  const creditsSection = page.locator(".settings-modal .credits-section");
   const creditsText = await creditsSection.innerText();
   check(
     "About Credits shows attribution and compact project list including Synara",

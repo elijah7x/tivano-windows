@@ -37,7 +37,7 @@ export async function runTokenChecks({
   };
   const openSettings = async (page) => {
     await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-    await page.waitForSelector(".modal", { timeout: 8000 });
+    await page.waitForSelector(".settings-modal", { timeout: 8000 });
     await page.locator('[data-settings-page="conversation"]').click();
   };
 
@@ -151,8 +151,8 @@ export async function runTokenChecks({
     zh);
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "en" }));
-  await page.locator(".modal-actions .primary").click();
-  await page.waitForSelector(".modal", { state: "detached", timeout: 5000 });
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
 
   // TA-07: the ledger survives a restart — same totals, same lit cell.
   await boundedClose(app, proc);

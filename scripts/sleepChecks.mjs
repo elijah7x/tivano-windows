@@ -34,7 +34,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
   await page.waitForSelector('.modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const modes = await page
-    .locator('.modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment')
+    .locator('.settings-modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment')
     .allInnerTexts();
   verify(
     "SLP-01 sleep picker renders off/system/display",
@@ -44,10 +44,10 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
 
   // SLP-02: choosing system holds no token while nothing runs.
   await page
-    .locator('.modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment', { hasText: "Keep computer awake" })
+    .locator('.settings-modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment', { hasText: "Keep computer awake" })
     .click();
-  await page.locator(".modal-actions .primary").click();
-  await page.waitForSelector(".modal", { state: "detached", timeout: 8000 });
+  await page.locator(".settings-back-row").click();
+  await page.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
   let s = await waitSnap(page, (x) => x.settings.taskSleepMode === "system");
   verify(
     "SLP-02 system mode persists; idle holds no token",
@@ -110,7 +110,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
   await page.waitForSelector('.modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
   const zhModes = await page
-    .locator('.modal [role="group"][aria-label="任务运行时阻止睡眠"] .chrome-segment')
+    .locator('.settings-modal [role="group"][aria-label="任务运行时阻止睡眠"] .chrome-segment')
     .allInnerTexts();
   await page.screenshot({ path: join(outDir, "92-sleep-setting-zh.png") });
   verify(
@@ -118,7 +118,7 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
     zhModes.join("|") === "关闭|保持电脑唤醒|保持电脑与屏幕唤醒",
     zhModes,
   );
-  await page.locator(".modal-actions .primary").click();
+  await page.locator(".settings-back-row").click();
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
   const c = await boundedClose(app, proc);

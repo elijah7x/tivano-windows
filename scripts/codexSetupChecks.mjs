@@ -60,14 +60,14 @@ export async function runCodexSetupChecks({
     // carry a zh language left by an earlier check module.
     if (pinEn) await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
     await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-    await page.waitForSelector(".modal", { timeout: 10000 });
-    await page.locator('[data-settings-page="models"]').click();
+    await page.waitForSelector(".settings-modal", { timeout: 10000 });
+    await page.locator('[data-settings-page="providers"]').click();
     await page.waitForSelector(".codex-setup", { timeout: 10000 });
     await waitIdle(page);
   };
   const closeSettings = async (page) => {
-    await page.locator(".modal-actions .primary").click();
-    await page.waitForSelector(".modal", { state: "detached", timeout: 10000 });
+    await page.locator(".settings-back-row").click();
+    await page.waitForSelector(".settings-modal", { state: "detached", timeout: 10000 });
   };
   const setupState = (page) => page.evaluate(() => window.tivano.invoke("codex:setup-state", {}));
   const storedSettings = () =>
@@ -462,8 +462,8 @@ export async function runCodexSetupChecks({
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const openPending = async () => {
     await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-    await page.waitForSelector(".modal", { timeout: 10000 });
-    await page.locator('[data-settings-page="models"]').click();
+    await page.waitForSelector(".settings-modal", { timeout: 10000 });
+    await page.locator('[data-settings-page="providers"]').click();
     await page.waitForSelector(".codex-setup");
     await settle();
   };

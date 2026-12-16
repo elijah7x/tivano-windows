@@ -797,9 +797,9 @@ describe("P2-53 window chrome simplification", () => {
     expect(css).toContain("max-width: 680px");
     expect(css).toContain("mask-image: linear-gradient");
 
-    const regularRule = ruleBlock(".settings-modal .modal-actions button");
+    const regularRule = ruleBlock(".settings-modal .ml-newgroup");
     expect(regularRule).toContain(".settings-modal .choice,");
-    expect(regularRule).toContain(".settings-modal .ml-newgroup,");
+    expect(regularRule).toContain(".settings-modal .ml-newgroup {");
     expect(regularRule).toContain("min-height: 28px");
     expect(regularRule).toContain("height: 28px");
 

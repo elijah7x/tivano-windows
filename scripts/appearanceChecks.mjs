@@ -109,7 +109,7 @@ export async function runAppearanceChecks({
 
   // ---- P2-62: Performance Mode switch is retired -----------------------
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page.waitForSelector(".modal", { timeout: 8000 });
+  await page.waitForSelector(".settings-modal", { timeout: 8000 });
   const pmBtn = page.locator('button[role="switch"]', { hasText: "Performance Mode" });
   verify("PM-01 retired Performance Mode switch absent", (await pmBtn.count()) === 0);
   await page.keyboard.press("Escape");
