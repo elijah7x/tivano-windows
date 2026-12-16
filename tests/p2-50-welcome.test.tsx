@@ -6,7 +6,7 @@
 // NoThreadView fallback once a project/thread exists, ChatView routing, and
 // en / zh-Hans / zh-Hant / ja / ko / fr localization.
 
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -126,7 +126,11 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
         },
       }),
     );
-    expect(codexConfigured.filter(isProviderReady)).toHaveLength(1);
+    // P0-07: configured-unverified is installed but explicitly NOT signed-in
+    // verified, so it cannot count as a ready provider.
+    expect(codexConfigured.filter(isProviderReady)).toHaveLength(0);
+    expect(codexConfigured[0]?.isInstalled).toBe(true);
+    expect(codexConfigured[0]?.auth).toBe("signedOut");
 
     const codexUnconfigured = resolveWelcomeProviders(
       baseInfo({
@@ -201,9 +205,9 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     }
   });
 
-  it("renders Just chat as ready for Codex fixture and configured-unverified launches", () => {
+  it("renders Just chat as ready for the Codex offline fixture launch", () => {
     stubWindow();
-    for (const state of ["fixture", "configured-unverified"] as const) {
+    for (const state of ["fixture"] as const) {
       const html = renderInLang(
         "en",
         createElement(WelcomeView, {
@@ -268,6 +272,15 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     expect(expandedHtml).toContain("Mock Provider");
     expect(expandedHtml).toContain("Codex");
     expect(expandedHtml).toContain("Install");
+    // ProviderKind.alphabetical: Codex precedes Mock Provider regardless of
+    // the runtime entry's insertion order.
+    expect(expandedHtml.indexOf('data-provider-id="codex"')).toBeLessThan(
+      expandedHtml.indexOf('data-provider-id="mock"'),
+    );
+    // The upstream hint is visible under the project card and repeated as a
+    // hidden spacer in the chat card so both buttons keep the same rhythm.
+    expect(expandedHtml.match(/class="welcome-drop-hint"/g)).toHaveLength(1);
+    expect(expandedHtml.match(/welcome-drop-hint-spacer/g)).toHaveLength(1);
   });
 
   it("lists what to install and disables Start a chat when no provider is ready", () => {
@@ -291,6 +304,9 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     expect(html).toContain("Install a coding agent first");
     expect(html).toContain("Codex");
     expect(html).toContain("Install");
+    // The upstream not-installed row offers Install alone; Manage is not a
+    // substitute for a missing CLI.
+    expect(html).not.toContain(">Manage</button>");
     expect(html).not.toContain("1 provider ready");
     // Start a chat is disabled while no provider is ready; Add a project folder stays enabled.
     expect(html).toMatch(/data-testid="welcome-start-chat"[^>]*disabled=""/);
@@ -343,7 +359,7 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     );
     expect(checkingHtml).toMatch(/data-testid="welcome-start-chat"[^>]*disabled=""/);
     expect(checkingHtml).not.toContain("Install a coding agent first");
-    expect(checkingHtml).toContain("Checking…");
+    expect(checkingHtml).toContain("0 providers ready");
 
     const twoReady: WelcomeProviderStatus[] = [
       {
@@ -446,7 +462,7 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
 
     const noThreadDarwin = renderInLang(
       "en",
-      createElement(NoThreadView, { settings }),
+      createElement(NoThreadView, {}),
     );
     expect(noThreadDarwin).toContain("Pick a thread or start a new one");
   });
@@ -493,6 +509,16 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
       }),
     );
     expect(projectHtml).toContain("branch-menu");
+  });
+
+  it("pins the v3.4.0 welcome layout constants translated into CSS", () => {
+    const css = readFileSync("src/renderer/styles.css", "utf8");
+    expect(css).toContain("max-width: 640px");
+    expect(css).toContain("padding: 40px 20px calc(40px + min(12vh, 80px));");
+    expect(css).toContain("gap: 14px;");
+    expect(css).toContain("border-radius: 16px;");
+    expect(css).toContain("height: 40px;");
+    expect(css).toContain(".welcome-drop-hint-spacer");
   });
 
   it("localizes WelcomeView strings in zh-Hans and all P2-49 languages", () => {

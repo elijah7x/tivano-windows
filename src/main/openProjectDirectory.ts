@@ -1,13 +1,15 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Main-owned directory chooser. The renderer can only ASK for the
-// chooser — every path arrives exclusively through the injected
+// chooser — every chooser path arrives exclusively through the injected
 // showOpenDialog implementation (the real Electron dialog in production,
-// a scripted resolver in tests). No renderer payload, no environment
-// variable, no preload surface can name a directory: authorization is
-// created only here, in main, from what the dialog actually returned.
+// a scripted resolver in tests). The separate window drop lane does carry
+// OS-drop File paths from preload, but every one is canonicalized,
+// deduped, validated and granted here by the same main-owned pipeline.
 
+import { lstat } from "node:fs/promises";
 import type { OpenDirectoryResult, Project } from "../shared/types";
+import { isNetworkShapedPath } from "./projectRuntimePaths";
 
 export type { OpenDirectoryResult };
 
@@ -27,6 +29,37 @@ export interface OpenDirectoryDeps {
    * persisted project (engine.openUserDirectory). Throws on failure.
    */
   attach(rawPath: string): { project: Project; reused: boolean };
+}
+
+export class DroppedDirectoriesOpener {
+  constructor(private readonly deps: Pick<OpenDirectoryDeps, "usable" | "attach">) {}
+
+  /** Open every real folder in an OS drop. Files are ignored here (the
+   *  composer's byte-based attachment path owns them); folders still pass
+   *  through the same canonicalize/dedupe/grant pipeline as chooser picks. */
+  async open(items: readonly string[]): Promise<OpenDirectoryResult> {
+    if (!this.deps.usable()) return { opened: [], cancelled: true };
+    const opened: Project[] = [];
+    const errors: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of items) {
+      if (typeof raw !== "string" || seen.has(raw)) continue;
+      seen.add(raw);
+      try {
+        if (isNetworkShapedPath(raw)) {
+          errors.push(`network folders are not supported as project folders: ${raw}`);
+          continue;
+        }
+        if ((await lstat(raw)).isFile()) continue;
+        const { project, reused } = this.deps.attach(raw);
+        if (!reused || !opened.some((p) => p.id === project.id)) opened.push(project);
+      } catch (err) {
+        errors.push(raw + ": " + (err instanceof Error ? err.message : String(err)));
+      }
+    }
+    if (opened.length === 0 && errors.length > 0) throw new Error(errors[0]);
+    return { opened, cancelled: false, ...(errors.length ? { errors } : {}) };
+  }
 }
 
 export class DirectoryOpener {

@@ -104,6 +104,9 @@ function maybeNotifyAttention(store: ClientStore, thread: ChatThread): void {
 export interface TivanoApi {
   invoke(channel: RequestChannel, payload: unknown): Promise<unknown>;
   onEvent(listener: (event: AppEvent) => void): () => void;
+  /** Electron's drop-only File path projection. Empty when the object did
+   *  not come from the OS file drop path store. */
+  pathForFile?(file: File): string;
   /** Host platform — literal Node platform string, for F27 chord mapping. */
   platform: string;
   initialScheme?: "light" | "dark" | null;

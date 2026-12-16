@@ -1566,10 +1566,7 @@ export function ChatView(props: {
             onOpenSettings={props.onOpenSettings}
           />
         ) : (
-          <NoThreadView
-            readOnly={props.readOnly === true}
-            settings={props.settings}
-          />
+          <NoThreadView readOnly={props.readOnly === true} />
         )}
       </main>
     );
