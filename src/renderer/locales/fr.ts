@@ -2300,4 +2300,10 @@ export const fr: Record<string, string> = {
   "Standalone chats": "Discussions autonomes",
   "Files & attachments": "Fichiers et pièces jointes",
   "Recent chats": "Discussions récentes",
+  "Home": "Accueil",
+  "Back to your threads": "Retour aux conversations",
+  "Provider management": "Gestion des fournisseurs",
+  "Model selection": "Sélection du modèle",
+  "Sub-agents & Combos": "Sous-agents et combos",
+  "Sub-agent Modes": "Modes de sous-agent",
 };

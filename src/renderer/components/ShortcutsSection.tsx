@@ -41,7 +41,13 @@ export function ShortcutsSection(props: {
   quickChatEnabled: boolean;
 }): React.JSX.Element {
   const t = useT();
-  const isDarwin = api().platform === "darwin";
+  const isDarwin = (() => {
+    try {
+      return api().platform === "darwin";
+    } catch {
+      return false;
+    }
+  })();
   const overrides = props.shortcuts ?? {};
   const [recording, setRecording] = useState<ShortcutCommandId | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);

@@ -2337,6 +2337,12 @@ const zhHans: Record<string, string> = {
   "Code: %@ · Redirects to %@": "验证码：%@ · 重定向至 %@",
   // P2-53: floating sidebar tray, lean top bar, anchored changes popover, consolidated Settings pages.
   "Appearance": "外观",
+  "Home": "主界面",
+  "Back to your threads": "返回对话",
+  "Provider management": "服务商配置",
+  "Model selection": "模型选择",
+  "Sub-agents & Combos": "子代理与组合",
+  "Sub-agent Modes": "子代理模式",
   "Models & Providers": "模型与服务商",
   "Shortcuts": "快捷键",
   "Storage": "存储空间",

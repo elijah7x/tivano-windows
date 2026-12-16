@@ -2300,4 +2300,10 @@ export const ja: Record<string, string> = {
   "Standalone chats": "スタンドアロンチャット",
   "Files & attachments": "ファイルと添付",
   "Recent chats": "最近のチャット",
+  "Home": "ホーム",
+  "Back to your threads": "スレッドに戻る",
+  "Provider management": "プロバイダー管理",
+  "Model selection": "モデル選択",
+  "Sub-agents & Combos": "サブエージェントとコンボ",
+  "Sub-agent Modes": "サブエージェントモード",
 };

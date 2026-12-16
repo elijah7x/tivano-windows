@@ -1,9 +1,12 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Settings surface (P2-53): consolidated into fewer, clearer pages with a
-// left navigation rail, no page-level search field, unified regular button sizing (and
-// smaller secondary-line actions), plus the Codex CLI setup block and the
-// About block carrying the AGPL attribution this derivative owes upstream.
+// Settings surface: the detail column of the whole-window Settings view.
+// Ported from Tivano for macOS v3.4.0: SettingsDetail, SettingsPageScroll,
+// SettingsPageChrome, and the page switch in
+// Tivano/App/Views/Settings/SettingsView.swift.
+// The window owns navigation; this file keeps the settings controls already
+// ported for Windows, including the Codex CLI setup block and the About block
+// carrying the AGPL attribution this derivative owes upstream.
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -31,7 +34,6 @@ import { translateError } from "../i18n";
 import { api, tryCall } from "../client";
 import { playFinishChime } from "../finishChime";
 import { AppearanceSplitCircleButton, ThemePicker } from "./ThemePicker";
-import { TokenActivitySection } from "./TokenActivitySection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import { HydraSection } from "./HydraSection";
 import {
@@ -78,22 +80,26 @@ import {
 export type SettingsPageId =
   | "appearance"
   | "conversation"
+  | "providers"
   | "models"
   | "hydra"
   | "connections"
-  | "shortcuts"
   | "storage"
   | "about";
 
+/** SettingsPage order at the current v3.4.0 reference, minus pages whose
+ *  feature areas do not exist on Windows yet (Token usage, Experimental,
+ *  Extensions and Credits). The retired Shortcuts page is folded into
+ *  Conversation, as v3.4.0 does for Quick Chat. */
 export const SETTINGS_PAGES: readonly { id: SettingsPageId; label: string }[] = [
   { id: "appearance", label: "Appearance" },
   { id: "conversation", label: "Conversation" },
-  { id: "models", label: "Models & Providers" },
-  { id: "hydra", label: "Hydra" },
+  { id: "providers", label: "Provider management" },
+  { id: "models", label: "Model selection" },
+  { id: "hydra", label: "Sub-agent Modes" },
   { id: "connections", label: "Connections" },
-  { id: "shortcuts", label: "Shortcuts" },
   { id: "storage", label: "Storage" },
-  { id: "about", label: "Version & About" },
+  { id: "about", label: "Version" },
 ];
 
 /** P1-39: frozen per-mode Workspace summaries (upstream verbatim). */
@@ -165,12 +171,15 @@ export function SettingsModal(props: {
   projects: Project[];
   tokenActivity: Record<string, number>;
   initialPage?: SettingsPageId;
+  /** The window owns the selected page while Settings is open. */
+  page?: SettingsPageId;
   onClose: () => void;
 }): React.JSX.Element {
   const t = useT();
   const { settings, info } = props;
-  const [page, setPage] = useState<SettingsPageId>(props.initialPage ?? "appearance");
+  const page = props.page ?? props.initialPage ?? "appearance";
   const paneRef = useRef<HTMLDivElement>(null);
+  const [scrolled, setScrolled] = useState(false);
   const [codex, setCodex] = useState<CodexSetupState | null>(null);
   const [codexErr, setCodexErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<"load" | "choose" | "save" | "clear" | null>(null);
@@ -272,13 +281,8 @@ export function SettingsModal(props: {
 
   useEffect(() => {
     if (paneRef.current) paneRef.current.scrollTop = 0;
+    setScrolled(false);
   }, [page]);
-
-  const close = () => {
-    mounted.current = false;
-    ++requestId.current;
-    props.onClose();
-  };
 
   const setTheme = (theme: Settings["theme"]) => tryCall("settings:set", { theme });
   const setAppearanceMode = (appearanceMode: NonNullable<Settings["appearanceMode"]>) =>
@@ -458,8 +462,6 @@ export function SettingsModal(props: {
       case "conversation":
         return (
           <>
-            <TokenActivitySection daily={props.tokenActivity} />
-
             <ChromeSection title={t("New threads")}>
               <ChromeCard>
 
@@ -643,10 +645,15 @@ export function SettingsModal(props: {
               </ChromeCard>
             </ChromeSection>
 
+            <ShortcutsSection
+              shortcuts={settings.shortcuts}
+              quickChatEnabled={settings.quickChatEnabled === true}
+            />
+
           </>
         );
 
-      case "models":
+      case "providers":
         return (
           <>
             <ProvidersSection settings={settings} info={info} codex={codex} />
@@ -763,6 +770,12 @@ export function SettingsModal(props: {
             </ChromeCard>
             </ChromeSection>
 
+          </>
+        );
+
+      case "models":
+        return (
+          <>
             <h3>{t("Models")}</h3>
             <ModelListSettings />
           </>
@@ -915,14 +928,6 @@ export function SettingsModal(props: {
           </div>
         );
 
-      case "shortcuts":
-        return (
-          <ShortcutsSection
-            shortcuts={settings.shortcuts}
-            quickChatEnabled={settings.quickChatEnabled === true}
-          />
-        );
-
       case "storage":
         return (
           <>
@@ -1029,77 +1034,18 @@ export function SettingsModal(props: {
   };
 
   return (
-    <div
-      className="modal-veil"
-      role="presentation"
-      onClick={(e) => e.target === e.currentTarget && close()}
-      onKeyDown={(e) => e.key === "Escape" && close()}
-    >
+    <div className="settings-detail settings-modal" aria-label={t("Settings")}>
       <div
-        className="modal settings-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("Settings")}
+        ref={paneRef}
+        id={`settings-panel-${page}`}
+        className={`settings-pane${scrolled ? " scrolled" : ""}`}
+        role="tabpanel"
+        aria-labelledby={`settings-tab-${page}`}
+        data-page={page}
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
       >
-        <div className="settings-head">
-          <h2>{t("Settings")}</h2>
-        </div>
-
-        <div className="settings-body">
-          <nav
-            className="settings-nav"
-            role="tablist"
-            aria-orientation="vertical"
-            aria-label={t("Settings pages")}
-          >
-            {SETTINGS_PAGES.map((item, idx) => (
-              <button
-                key={item.id}
-                id={`settings-tab-${item.id}`}
-                type="button"
-                role="tab"
-                aria-selected={page === item.id}
-                aria-controls={`settings-panel-${item.id}`}
-                tabIndex={page === item.id ? 0 : -1}
-                data-settings-page={item.id}
-                className={`settings-nav-item${page === item.id ? " active" : ""}`}
-                onClick={() => setPage(item.id)}
-                onKeyDown={(e) => {
-                  let nextIdx: number | null = null;
-                  if (e.key === "ArrowDown") nextIdx = (idx + 1) % SETTINGS_PAGES.length;
-                  else if (e.key === "ArrowUp")
-                    nextIdx = (idx - 1 + SETTINGS_PAGES.length) % SETTINGS_PAGES.length;
-                  else if (e.key === "Home") nextIdx = 0;
-                  else if (e.key === "End") nextIdx = SETTINGS_PAGES.length - 1;
-                  if (nextIdx === null) return;
-                  e.preventDefault();
-                  const nextPage = SETTINGS_PAGES[nextIdx]!;
-                  setPage(nextPage.id);
-                  const nav = e.currentTarget.parentElement;
-                  nav?.querySelector<HTMLButtonElement>(`#settings-tab-${nextPage.id}`)?.focus();
-                }}
-              >
-                {t(item.label)}
-              </button>
-            ))}
-          </nav>
-
-          <div
-            ref={paneRef}
-            id={`settings-panel-${page}`}
-            className="settings-pane"
-            role="tabpanel"
-            aria-labelledby={`settings-tab-${page}`}
-            data-page={page}
-          >
-            {renderPage()}
-          </div>
-        </div>
-
-        <div className="modal-actions">
-          <ChromeButton prominent onClick={close}>
-            {t("Close")}
-          </ChromeButton>
+        <div className="settings-page-gutter">
+          <div className="settings-page-column">{renderPage()}</div>
         </div>
       </div>
     </div>

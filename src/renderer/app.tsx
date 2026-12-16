@@ -3,7 +3,7 @@
 // Shell: hydrates the snapshot, subscribes to the event channel, applies
 // theme + language, and delegates link clicks to the http/https gate.
 
-import { useEffect, useReducer, useState, useSyncExternalStore } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { api, clientStore, tryCall } from "./client";
 import { setModalCovered } from "./appActivity";
 import type { RemoteMcpApprovalRequest, RemoteMcpStatus, Snapshot } from "../shared/types";
@@ -18,7 +18,7 @@ import { visibleThreads } from "../shared/threadOrder";
 import { LanguageContext, useT } from "./locale";
 import { translate, translateError } from "./i18n";
 import { applyTheme } from "./theme";
-import { Sidebar, SidebarGlyph } from "./components/Sidebar";
+import { Sidebar, SidebarGlyph, SettingsTray } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsModal, type SettingsPageId } from "./components/SettingsModal";
@@ -174,7 +174,9 @@ export function App(): React.JSX.Element {
   const [fatal, setFatal] = useState<string | null>(null);
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | null>(null);
   const settingsOpen = settingsPage !== null;
-  const openSettings = (page: SettingsPageId = "appearance") => setSettingsPage(page);
+  /** Frozen WindowManager responder/thread capture while Settings covers the chat. */
+  const settingsResponderRef = useRef<HTMLElement | null>(null);
+  const settingsThreadRef = useRef<string | null>(null);
   /** One dock slot shared by the terminal and Git panels — hiding the
    *  terminal never stops its sessions (they live in the registry pool). */
   const [placement, place] = useReducer(placementReducer, INITIAL_PLACEMENT);
@@ -217,10 +219,63 @@ export function App(): React.JSX.Element {
   );
   const t = (key: string, ...vars: string[]) => translate(snapshot?.settings.language ?? "en", key, vars);
 
+  const openSettings = (page: SettingsPageId = "appearance") => {
+    if (!settingsOpen) {
+      const active = document.activeElement;
+      settingsResponderRef.current =
+        active instanceof HTMLElement && active !== document.body ? active : null;
+      settingsThreadRef.current = snapshot?.selectedThreadId ?? null;
+      if (active instanceof HTMLElement) active.blur();
+    }
+    setSettingsPage(page);
+  };
+  const closeSettings = () => {
+    const responder = settingsResponderRef.current;
+    const threadBeforeSettings = settingsThreadRef.current;
+    settingsResponderRef.current = null;
+    setSettingsPage(null);
+    requestAnimationFrame(() => {
+      const currentThread = store.view.snapshot?.selectedThreadId ?? null;
+      if (currentThread !== threadBeforeSettings) return;
+      if (responder?.isConnected) responder.focus({ preventScroll: true });
+    });
+  };
+
   useEffect(() => {
-    setModalCovered(settingsOpen || paletteOpen);
+    setModalCovered(paletteOpen);
     return () => setModalCovered(false);
-  }, [settingsOpen, paletteOpen]);
+  }, [paletteOpen]);
+
+  // Frozen SettingsView dismissal: Escape returns to the conversation unless
+  // the key belongs to a text control, popover, menu, or true modal layer.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="menu"], [role="listbox"], [role="dialog"], .chrome-popover-menu, .thread-list-popover, .modal',
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      closeSettings();
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [settingsOpen]);
+
+  // Frozen RootView: choosing another conversation dismisses Settings; the
+  // first restoration after launch does not close an About deep link.
+  const selectedThreadRef = useRef<string | null>(null);
+  useEffect(() => {
+    const next = snapshot?.selectedThreadId ?? null;
+    const previous = selectedThreadRef.current;
+    selectedThreadRef.current = next;
+    if (settingsOpen && previous !== null && previous !== next) closeSettings();
+  }, [snapshot?.selectedThreadId, settingsOpen]);
 
   useEffect(() => {
     // Subscribe FIRST (events buffer), then fetch the snapshot: its rev
@@ -625,6 +680,9 @@ export function App(): React.JSX.Element {
   // open from 0. The persisted setting only changes on release.
   const sidebarResting = snapshot.settings.sidebarWidth ?? 268;
   const sidebarLive = edgeDrag ?? (sidebarCollapsed ? 0 : sidebarResting);
+  // Frozen RootSidebarContainer: Settings keeps the same single tray, at the
+  // sidebar's resting width even when the thread list itself was collapsed.
+  const sidebarLayoutWidth = settingsOpen ? Math.max(sidebarResting, 212) : sidebarLive;
   const beginEdgeDrag = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -656,7 +714,7 @@ export function App(): React.JSX.Element {
       <div
         className={`app${wpOn ? " has-wp" : ""}${weatherFull ? " has-weather" : ""}`}
         style={{
-          "--sidebar-w": `${sidebarLive}px`,
+          "--sidebar-w": `${sidebarLayoutWidth}px`,
           "--sidebar-resting-w": `${sidebarResting}px`,
         } as React.CSSProperties}
       >
@@ -678,20 +736,31 @@ export function App(): React.JSX.Element {
             backdropOpacity={snapshot.settings.backdropOpacity ?? DEFAULT_BACKDROP_OPACITY}
           />
         )}
-        {sidebarLive > 0 && (
-          <Sidebar
-            snapshot={snapshot}
-            finishFlashes={weatherFlashes}
-            settingsOpen={settingsOpen}
-            isDragging={edgeDrag !== null}
-            onOpenSettings={() => openSettings()}
-            onOpenPalette={() => setPaletteOpen(true)}
-            onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
-          />
+        {sidebarLayoutWidth > 0 && (
+          <>
+            <Sidebar
+              snapshot={snapshot}
+              finishFlashes={weatherFlashes}
+              settingsOpen={settingsOpen}
+              hiddenForSettings={settingsOpen}
+              isDragging={edgeDrag !== null}
+              onOpenSettings={() => openSettings()}
+              onOpenPalette={() => setPaletteOpen(true)}
+              onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+            />
+            {settingsPage && (
+              <SettingsTray
+                page={settingsPage}
+                className="settings-sidebar-overlay"
+                onBack={closeSettings}
+                onSelectPage={(page) => setSettingsPage(page)}
+              />
+            )}
+          </>
         )}
-        <SidebarEdge live={sidebarLive} onBegin={beginEdgeDrag} />
-        <div className={`chat-stack${sidebarLive === 0 ? " sidebar-hidden" : ""}`}>
-          {sidebarLive === 0 && (
+        {!settingsOpen && <SidebarEdge live={sidebarLayoutWidth} onBegin={beginEdgeDrag} />}
+        <div className={`chat-stack${sidebarLayoutWidth === 0 ? " sidebar-hidden" : ""}${settingsOpen ? " settings-open" : ""}`}>
+          {sidebarLayoutWidth === 0 && (
             <div className="collapsed-sidebar-controls">
               <button
                 type="button"
@@ -823,18 +892,20 @@ export function App(): React.JSX.Element {
           {dock === "git" && selected && (
             <GitPanel key={selected.id} thread={selected} readOnly={!!snapshot.readOnly} />
           )}
+          {settingsPage && (
+            <div className="settings-detail-host">
+              <SettingsModal
+                settings={snapshot.settings}
+                info={snapshot.info}
+                threads={snapshot.threads}
+                projects={snapshot.projects}
+                tokenActivity={snapshot.tokenActivity}
+                page={settingsPage}
+                onClose={closeSettings}
+              />
+            </div>
+          )}
         </div>
-        {settingsPage && (
-          <SettingsModal
-            settings={snapshot.settings}
-            info={snapshot.info}
-            threads={snapshot.threads}
-            projects={snapshot.projects}
-            tokenActivity={snapshot.tokenActivity}
-            initialPage={settingsPage}
-            onClose={() => setSettingsPage(null)}
-          />
-        )}
         {paletteOpen && (
           <CommandPalette
             snapshot={snapshot}

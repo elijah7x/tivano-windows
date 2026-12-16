@@ -2300,4 +2300,10 @@ export const ko: Record<string, string> = {
   "Standalone chats": "독립 대화",
   "Files & attachments": "파일 및 첨부",
   "Recent chats": "최근 대화",
+  "Home": "홈",
+  "Back to your threads": "스레드로 돌아가기",
+  "Provider management": "제공자 관리",
+  "Model selection": "모델 선택",
+  "Sub-agents & Combos": "하위 에이전트 및 콤보",
+  "Sub-agent Modes": "하위 에이전트 모드",
 };

@@ -2300,4 +2300,10 @@ export const zhHant: Record<string, string> = {
   "Standalone chats": "獨立對話",
   "Files & attachments": "檔案與附件",
   "Recent chats": "最近對話",
+  "Home": "主畫面",
+  "Back to your threads": "返回對話",
+  "Provider management": "供應商管理",
+  "Model selection": "模型選擇",
+  "Sub-agents & Combos": "子代理與組合",
+  "Sub-agent Modes": "子代理模式",
 };
