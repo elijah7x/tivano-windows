@@ -603,7 +603,11 @@ export function ChromeSelect(props: ChromeSelectProps): React.JSX.Element {
         onKeyDown={(event) => {
           onKeyDown?.(event);
           if (event.defaultPrevented) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            if (open) focusItem(event.key === "ArrowDown" ? 1 : -1);
+            else openMenu();
+          } else if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             openMenu();
           } else if (event.key === "Escape" && open) {

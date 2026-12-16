@@ -272,6 +272,7 @@ async function mountSelect(): Promise<{
   dom: ReturnType<typeof installSelectDom>;
   root: Root;
   menu: Element;
+  trigger: Element;
 }> {
   const dom = installSelectDom();
   const container = dom.document.createElement("div");
@@ -297,6 +298,7 @@ async function mountSelect(): Promise<{
     dom,
     root,
     menu: elementByClass(dom.document.body, "chrome-select-popover"),
+    trigger,
   };
 }
 
@@ -401,18 +403,18 @@ describe("P0-04 chrome control audit details", () => {
   });
 
   it("starts arrows at the first or last enabled option and wraps past disabled rows", async () => {
-    const { dom, root, menu } = await mountSelect();
+    const { dom, root, menu, trigger } = await mountSelect();
     try {
       expect(activeValue(dom.activeElement)).toBeNull();
 
-      await keydown(menu, "ArrowDown");
+      await keydown(trigger, "ArrowDown");
       expect(activeValue(dom.activeElement)).toBe("alpha");
 
       await keydown(menu, "ArrowDown");
       expect(activeValue(dom.activeElement)).toBe("beta");
 
       (dom.activeElement() as HTMLElement | null)?.blur();
-      await keydown(menu, "ArrowUp");
+      await keydown(trigger, "ArrowUp");
       expect(activeValue(dom.activeElement)).toBe("omega");
 
       await keydown(menu, "ArrowDown");
