@@ -15,7 +15,7 @@ import { SettingsModal } from "../src/renderer/components/SettingsModal";
 import { LanguageContext } from "../src/renderer/locale";
 import { newHydraPair } from "../src/shared/hydra";
 import { TURN_TEXT_LIMIT } from "../src/shared/types";
-import type { AppInfo, Settings, Snapshot } from "../src/shared/types";
+import type { AppInfo, ChatThread, Project, Settings, Snapshot } from "../src/shared/types";
 
 type GlobalDomSlots = {
   window?: unknown;
@@ -189,6 +189,11 @@ function clickElement(el: Element): void {
   onClick?.({});
 }
 
+function mouseDownElement(el: Element): void {
+  const onMouseDown = reactProps(el).onMouseDown as ((event: object) => void) | undefined;
+  onMouseDown?.({ button: 0, preventDefault: () => {} });
+}
+
 function keydownElement(el: Element, key: string): void {
   const onKeyDown = reactProps(el).onKeyDown as ((event: object) => void) | undefined;
   onKeyDown?.({
@@ -221,6 +226,35 @@ function syntheticInfo(mode: "mock" | "codex", codexState?: "fixture" | "unconfi
     worktreesDir: "C:\\synthetic\\data\\worktrees",
     ...(codexState ? { codex: { state: codexState, protocolPin: "test", cliVersion: "unknown" } } : {}),
   } as AppInfo;
+}
+
+function quickCatalogSnapshot(settings: Settings, info: AppInfo): Snapshot {
+  const project: Project = {
+    id: "11111111-1111-4111-8111-111111111111",
+    name: "Synthetic project",
+    createdAt: 1,
+    expanded: true,
+    directory: "C:\\synthetic\\project",
+  };
+  const thread: ChatThread = {
+    id: "22222222-2222-4222-8222-222222222222",
+    projectId: project.id,
+    title: "Synthetic chat",
+    createdAt: 1,
+    updatedAt: 2,
+    messages: [],
+    turn: null,
+    sessionGrants: [],
+  };
+  return {
+    projects: [project],
+    threads: [thread],
+    selectedThreadId: null,
+    settings,
+    info,
+    rev: 0,
+    tokenActivity: {},
+  };
 }
 
 describe("P2-42 preset picker UI", () => {
@@ -481,6 +515,207 @@ describe("P2-42 preset picker UI", () => {
       expect(after[1]?.getAttribute("aria-selected")).toBe("true");
       expect(after[0]?.getAttribute("aria-selected")).toBe("false");
       expect(after.filter((el) => el.getAttribute("aria-selected") === "true")).toHaveLength(1);
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("P0-21 refreshes, coalesces, and retries provider commands in the Quick chat skills chest", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const info = { ...syntheticInfo("codex", "fixture"), supportsCompact: true as const };
+    const snapshot = quickCatalogSnapshot(settings, info);
+    type SlashListResult = {
+      commands?: Array<{ name: string; detail: string; isBuiltIn: boolean }>;
+      error?: string;
+    };
+    const slashPayloads: Array<{ projectId?: string; force?: boolean }> = [];
+    const pendingSlash: Array<(value: SlashListResult) => void> = [];
+    const dom = installQuickDom(async (channel, payload) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return info;
+      if (channel === "quick:resize") return undefined;
+      if (channel === "mention:search") return { paths: [] };
+      if (channel === "downloads:list") return [];
+      if (channel === "slash:list") {
+        slashPayloads.push(payload as { projectId?: string; force?: boolean });
+        return new Promise<SlashListResult>((resolve) => {
+          pendingSlash.push(resolve);
+        });
+      }
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    const flush = async (ms = 10) => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+      });
+    };
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      await flush();
+      expect(slashPayloads).toHaveLength(1);
+      expect(slashPayloads[0]).toMatchObject({
+        projectId: snapshot.projects[0]?.id,
+        force: false,
+      });
+
+      await act(async () => {
+        pendingSlash[0]!({ commands: [], error: "catalog offline" });
+        await Promise.resolve();
+      });
+      await flush();
+
+      const addContext = buttonByAria(container, "Add files, chats, or skills");
+      await act(async () => {
+        clickElement(addContext);
+        await Promise.resolve();
+      });
+      await flush();
+      expect(slashPayloads).toHaveLength(2);
+      expect(slashPayloads[1]).toMatchObject({ force: false });
+
+      const skillsTab = Array.from(container.getElementsByTagName("button")).find(
+        (el) => el.getAttribute("role") === "tab" && el.textContent === "Skills",
+      );
+      expect(skillsTab).toBeTruthy();
+      await act(async () => {
+        mouseDownElement(skillsTab!);
+        await Promise.resolve();
+      });
+      await flush();
+      expect(slashPayloads).toHaveLength(2);
+
+      await act(async () => {
+        clickElement(addContext);
+        await Promise.resolve();
+      });
+      await flush();
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      await act(async () => {
+        setTextareaValue(textarea, "/");
+      });
+      await flush();
+      expect(slashPayloads).toHaveLength(2);
+
+      await act(async () => {
+        pendingSlash[1]!({ commands: [], error: "catalog offline" });
+        await Promise.resolve();
+      });
+      await flush();
+      expect(container.textContent ?? "").toContain("catalog offline");
+      expect(container.textContent ?? "").toContain("Retry loading commands");
+
+      const retry = Array.from(container.getElementsByTagName("button")).find(
+        (el) => (el.getAttribute("class") ?? "").includes("quick-command-retry"),
+      );
+      expect(retry).toBeTruthy();
+      await act(async () => {
+        mouseDownElement(retry!);
+        await Promise.resolve();
+      });
+      await flush();
+      expect(slashPayloads).toHaveLength(3);
+      expect(slashPayloads[2]).toMatchObject({ force: true });
+
+      await act(async () => {
+        pendingSlash[2]!({
+          commands: [{ name: "review-pr", detail: "Review a pull request", isBuiltIn: false }],
+        });
+        await Promise.resolve();
+      });
+      await flush();
+      expect(container.textContent ?? "").toContain("/review-pr");
+      expect(container.textContent ?? "").not.toContain("catalog offline");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("P0-21 renders provider command detail verbatim and matches Swift built-in detail surfaces", async () => {
+    const settings: Settings = { ...defaultSettings(), hydraEnabled: true, language: "zh-Hans" };
+    const info = syntheticInfo("codex", "fixture");
+    const snapshot = quickCatalogSnapshot(settings, info);
+    const dom = installQuickDom(async (channel) => {
+      if (channel === "models:list") return { state: "pending", reason: "synthetic pending" };
+      if (channel === "state:get") return snapshot;
+      if (channel === "app:info") return info;
+      if (channel === "quick:resize") return undefined;
+      if (channel === "mention:search") return { paths: [] };
+      if (channel === "downloads:list") return [];
+      if (channel === "slash:list") {
+        return { commands: [{ name: "send-pr", detail: "Send", isBuiltIn: false }] };
+      }
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    const flush = async (ms = 10) => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+      });
+    };
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(QuickChat));
+      });
+      await flush();
+
+      const textarea = container.getElementsByTagName("textarea")[0]!;
+      await act(async () => {
+        setTextareaValue(textarea, "/");
+      });
+      await flush();
+      expect(container.textContent ?? "").toContain("/send-pr");
+      expect(container.textContent ?? "").toContain("Send");
+      expect(container.textContent ?? "").toContain("Turn plan mode on or off");
+      expect(container.textContent ?? "").not.toContain("开启或关闭计划模式");
+
+      const providerOption = Array.from(container.getElementsByTagName("button")).find(
+        (el) => el.getAttribute("role") === "option" && (el.textContent ?? "").includes("/send-pr"),
+      );
+      expect(providerOption).toBeTruthy();
+      await act(async () => {
+        mouseDownElement(providerOption!);
+        await Promise.resolve();
+      });
+      await flush();
+      const chip = Array.from(container.getElementsByTagName("button")).find(
+        (el) => (el.getAttribute("class") ?? "").includes("quick-chip") && (el.textContent ?? "").includes("/send-pr"),
+      );
+      expect(chip).toBeTruthy();
+      expect(chip!.getAttribute("title")).toBe("Send");
+
+      const addContext = buttonByAria(container, "添加文件、对话或技能");
+      await act(async () => {
+        clickElement(addContext);
+        await Promise.resolve();
+      });
+      await flush();
+      const tabs = Array.from(container.getElementsByTagName("button")).filter(
+        (el) => el.getAttribute("role") === "tab",
+      );
+      expect(tabs).toHaveLength(4);
+      await act(async () => {
+        mouseDownElement(tabs[3]!);
+        await Promise.resolve();
+      });
+      await flush();
+      expect(container.textContent ?? "").toContain("/send-pr");
+      expect(container.textContent ?? "").toContain("Send");
+      expect(container.textContent ?? "").toContain("开启或关闭计划模式");
+      expect(container.textContent ?? "").not.toContain("发送");
       await act(async () => {
         root.unmount();
       });

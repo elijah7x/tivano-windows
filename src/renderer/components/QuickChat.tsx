@@ -301,6 +301,13 @@ function QuickSuggestionRowText(props: { title: string; detail: string; detailMo
   );
 }
 
+function slashDetailText(
+  row: { detail: string; isBuiltIn: boolean },
+  t: (key: string, ...vars: string[]) => string,
+): string {
+  return row.isBuiltIn ? t(row.detail) : row.detail;
+}
+
 function QuickChatInner() {
   const t = useT();
   const areaRef = useRef<HTMLTextAreaElement>(null);
@@ -312,6 +319,7 @@ function QuickChatInner() {
   const contextSeq = useRef(0);
   const contextDownloadSeq = useRef(0);
   const commandSeq = useRef(0);
+  const commandLoadRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
   const resizeSeq = useRef(0);
   const [choices, setChoices] = useState<QuickChoice[]>([AUTO_CHOICE]);
   const [choice, setChoice] = useState<QuickChoice>(AUTO_CHOICE);
@@ -507,31 +515,47 @@ function QuickChatInner() {
   // scoped to the preview working directory and refreshed when that key
   // changes; standalone previews have no working directory and therefore
   // no provider command catalog.
-  const loadProviderCommands = useCallback(async (force = false) => {
+  const loadProviderCommands = useCallback((force = false): Promise<void> => {
     if (!previewProjectId) {
       commandSeq.current += 1;
+      commandLoadRef.current = null;
       setProviderCommands([]);
       setProviderCommandError(null);
-      return;
+      return Promise.resolve();
     }
+    const key = previewProjectId;
+    const pending = commandLoadRef.current;
+    if (pending?.key === key) return pending.promise;
     const seq = ++commandSeq.current;
-    try {
-      const result = await api().invoke("slash:list", {
-        projectId: previewProjectId,
-        force,
-      }) as { commands?: SlashCommand[]; error?: string };
-      if (seq !== commandSeq.current) return;
-      setProviderCommands(Array.isArray(result.commands) ? result.commands : []);
-      setProviderCommandError(typeof result.error === "string" ? result.error : null);
-    } catch (err) {
-      if (seq !== commandSeq.current) return;
-      setProviderCommandError((err as Error)?.message ?? String(err));
-    }
+    const promise = (async () => {
+      try {
+        const result = await api().invoke("slash:list", {
+          projectId: previewProjectId,
+          force,
+        }) as { commands?: SlashCommand[]; error?: string };
+        if (seq !== commandSeq.current) return;
+        setProviderCommands(Array.isArray(result.commands) ? result.commands : []);
+        setProviderCommandError(typeof result.error === "string" ? result.error : null);
+      } catch (err) {
+        if (seq !== commandSeq.current) return;
+        setProviderCommandError((err as Error)?.message ?? String(err));
+      }
+    })();
+    commandLoadRef.current = { key, promise };
+    void promise.then(() => {
+      if (commandLoadRef.current?.promise === promise) commandLoadRef.current = null;
+    });
+    return promise;
   }, [previewProjectId]);
 
   useEffect(() => {
     void loadProviderCommands(false);
   }, [loadProviderCommands]);
+
+  useEffect(() => {
+    if (!contextOpen) return;
+    if (contextTab === "all" || contextTab === "skills") void loadProviderCommands(false);
+  }, [contextOpen, contextTab, loadProviderCommands]);
 
   const noteAttachments = useCallback((dropped: number) => {
     if (dropped <= 0) return;
@@ -1376,7 +1400,7 @@ function QuickChatInner() {
         <span className="quick-context-row-icon" aria-hidden="true">{row.isBuiltIn ? "⌘" : "✦"}</span>
         <span className="quick-context-row-main">
           <span className="quick-context-row-title">/{row.name}</span>
-          <span className="quick-context-row-detail">{t(row.detail)}</span>
+          <span className="quick-context-row-detail">{slashDetailText(row, t)}</span>
         </span>
         {selected && <span className="quick-check">✓</span>}
       </button>
@@ -1425,7 +1449,7 @@ function QuickChatInner() {
               <button
                 type="button"
                 className="quick-chip"
-                title={t(command.detail)}
+                title={slashDetailText(command, t)}
                 aria-label={t("Remove command")}
                 onClick={() => {
                   setCommand(null);
@@ -1619,7 +1643,7 @@ function QuickChatInner() {
                       }}
                     >
                       <span className="quick-suggest-icon" aria-hidden="true">{row.isBuiltIn ? "⌘" : "✦"}</span>
-                      <QuickSuggestionRowText title={`/${row.name}`} detail={t(row.detail)} detailMode="tail" />
+                      <QuickSuggestionRowText title={`/${row.name}`} detail={row.detail} detailMode="tail" />
                     </button>
                   ))}
                 </>
