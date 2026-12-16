@@ -47,6 +47,7 @@ const staggerThreadTimes = (engine: Engine, store: Store, ids: string[]): void =
       const stamp = base + index * 1000;
       th.createdAt = stamp;
       th.updatedAt = stamp;
+      th.activityAt = stamp;
     });
   });
 };
@@ -92,6 +93,38 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     expect(engine.moveThread(c.id, b.id, true)).toBe(false);
     expect(threadOf(engine, c.id).isPinned).toBe(true);
     expect(threadOf(engine, b.id).isPinned ?? false).toBe(false);
+    store.close();
+  });
+
+  it("pin and rename metadata edits preserve the thread activity timestamp", async () => {
+    const { engine, store } = make();
+    const a = engine.createThread(null, "before");
+    const staleActivity = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    store.update(() => {
+      const th = threadOf(engine, a.id);
+      th.activityAt = staleActivity;
+      th.updatedAt = staleActivity;
+    });
+    engine.setThreadPinned(a.id, true);
+    engine.renameThread(a.id, "after");
+    const changed = threadOf(engine, a.id);
+    expect(changed.activityAt).toBe(staleActivity);
+    expect(changed.updatedAt).toBeGreaterThan(staleActivity);
+    store.close();
+  });
+
+  it("starting a turn advances the thread activity timestamp", async () => {
+    const { engine, store } = make();
+    const a = engine.createThread(null, "active");
+    const staleActivity = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    store.update(() => {
+      const th = threadOf(engine, a.id);
+      th.activityAt = staleActivity;
+      th.updatedAt = staleActivity;
+    });
+    engine.sendTurn(a.id, "hello");
+    expect(threadOf(engine, a.id).activityAt).toBeGreaterThan(staleActivity);
+    await new Promise((r) => setTimeout(r, 30));
     store.close();
   });
 
@@ -154,7 +187,7 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     store.close();
   });
 
-  it("refuses unpinned activity moves across different updatedAt days", async () => {
+  it("refuses unpinned activity moves across different activity days", async () => {
     const { engine, store } = make();
     const a = engine.createThread(null, "older");
     await tick();
@@ -165,7 +198,9 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     yesterday.setDate(yesterday.getDate() - 1);
     store.update(() => {
       threadOf(engine, a.id).updatedAt = yesterday.getTime();
+      threadOf(engine, a.id).activityAt = yesterday.getTime();
       threadOf(engine, b.id).updatedAt = now.getTime();
+      threadOf(engine, b.id).activityAt = now.getTime();
     });
     expect(engine.moveThread(b.id, a.id, true)).toBe(false);
     expect(threadOf(engine, a.id).activityOrder).toBeUndefined();

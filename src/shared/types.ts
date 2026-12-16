@@ -769,6 +769,14 @@ export interface ChatThread {
   title: string;
   createdAt: number;
   updatedAt: number;
+  /**
+   * v3.2.2 activity timestamp used by the Tasks activity layout. Windows
+   * keeps `updatedAt` as a broader metadata mutation stamp, so this field
+   * preserves the baseline's conversation-activity day across rename, pin
+   * and other metadata-only edits. Absent only in pre-field stores, which
+   * the store backfills from their last known `updatedAt` at load.
+   */
+  activityAt?: number;
   messages: Message[];
   turn: Turn | null;
   /** Session-scoped synthetic grants ("allow for session"). */

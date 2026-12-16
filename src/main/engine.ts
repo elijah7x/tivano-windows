@@ -132,6 +132,7 @@ import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./thr
 import type { AppEvent } from "../shared/ipc";
 import { INTERRUPTED_MARKER } from "../shared/types";
 import {
+  activityTimestamp,
   compareThreadsByActivity,
   isActivityListCandidate,
   sameActivityGroup,
@@ -1595,6 +1596,7 @@ export class Engine {
       title: title?.trim() || "New thread",
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      activityAt: Date.now(),
       messages: [],
       turn: null,
       sessionGrants: [],
@@ -2298,6 +2300,7 @@ export class Engine {
       thread.messages.push(userMsg, assistantMsg);
       thread.turn = turn;
       thread.updatedAt = now;
+      thread.activityAt = now;
       if (needsTitle) thread.title = text.slice(0, 60) || attached[0]?.name || "New thread";
     });
     // Frozen AutoContinue.turnOpened: whatever opened this turn, the
@@ -4697,6 +4700,7 @@ export class Engine {
       title: `Continued: ${source.title}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      activityAt: Date.now(),
       messages: [],
       turn: null,
       sessionGrants: [],
@@ -4790,6 +4794,7 @@ export class Engine {
       titleUserSet: true,
       createdAt: now,
       updatedAt: now,
+      activityAt: now,
       messages: slice.messages,
       turn: null,
       sessionGrants: [],
@@ -4901,7 +4906,7 @@ export class Engine {
 
   /** Frozen SidebarView.sameTaskGroup: attention rows form one group; outside
    *  it, pinned rows form another and unpinned rows reorder only inside their
-   *  own updatedAt day. */
+   *  own activity day. */
   private activityGroupPeers(moving: ChatThread, target: ChatThread): ChatThread[] | null {
     if (!sameActivityGroup(moving, target)) return null;
     const movingAttention = threadNeedsAttention(moving);
@@ -4911,7 +4916,7 @@ export class Engine {
         if (movingAttention) return threadNeedsAttention(thread);
         if (threadNeedsAttention(thread)) return false;
         if (!!thread.isPinned !== !!moving.isPinned) return false;
-        return moving.isPinned || sameLocalDay(thread.updatedAt, moving.updatedAt);
+        return moving.isPinned || sameLocalDay(activityTimestamp(thread), activityTimestamp(moving));
       })
       .sort(compareThreadsByActivity);
   }
@@ -4947,7 +4952,7 @@ export class Engine {
           const t = byId.get(tid);
           if (!t) return;
           t.activityOrder = position;
-          t.activityOrderDay = startOfLocalDay(t.updatedAt);
+          t.activityOrderDay = startOfLocalDay(activityTimestamp(t));
         });
       });
       for (const tid of order) {
@@ -5272,7 +5277,9 @@ export class Engine {
     const prev = msg?.content ?? "";
     const next = boundedText(prev + delta);
     if (msg) msg.content = next;
-    thread.updatedAt = Date.now();
+    const activityNow = Date.now();
+    thread.updatedAt = activityNow;
+    thread.activityAt = activityNow;
     this.store.update(() => {});
     const appended = next.startsWith(prev) ? next.slice(prev.length) : next;
     if (appended) {
@@ -5301,7 +5308,9 @@ export class Engine {
     const content = boundedText(text);
     const msg = thread.messages.find((m) => m.id === turn.assistantMessageId);
     if (msg) msg.content = content;
-    thread.updatedAt = Date.now();
+    const activityNow = Date.now();
+    thread.updatedAt = activityNow;
+    thread.activityAt = activityNow;
     this.store.update(() => {});
     this.queueOrEmitChunk(thread, turnId, seq, { content });
     this.feedHydraWhole(thread, turn, content);
@@ -6216,7 +6225,9 @@ export class Engine {
     }
     if (turn.approval) this.inflightDecisions.delete(turn.approval.id);
     if (status !== "done") this.clearPendingChimeraCasting(thread);
-    thread.updatedAt = Date.now();
+    const activityNow = Date.now();
+    thread.updatedAt = activityNow;
+    thread.activityAt = activityNow;
     this.handles.delete(thread.id);
     this.toolItemsSeen.delete(turn.id);
     this.checkpoints?.turnEnded(thread.id, turn.id, status);
@@ -7547,6 +7558,7 @@ export class Engine {
       title: d.task.slice(0, 60) || `Hydra head ${persona.name}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      activityAt: Date.now(),
       messages: [],
       turn: null,
       // F06/F21: a head runs on the lead's own provider, model and
@@ -9859,6 +9871,7 @@ export class Engine {
       title: title.trim() || "Helper",
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      activityAt: Date.now(),
       messages: [],
       turn: null,
       sessionGrants: [],

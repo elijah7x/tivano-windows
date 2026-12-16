@@ -25,9 +25,13 @@ export function sameLocalDay(a: number, b: number): boolean {
   );
 }
 
+export function activityTimestamp(thread: ChatThread): number {
+  return thread.activityAt ?? thread.updatedAt;
+}
+
 function validActivityOrder(thread: ChatThread): number | undefined {
   if (thread.activityOrder === undefined || thread.activityOrderDay === undefined) return undefined;
-  return sameLocalDay(thread.activityOrderDay, thread.updatedAt) ? thread.activityOrder : undefined;
+  return sameLocalDay(thread.activityOrderDay, activityTimestamp(thread)) ? thread.activityOrder : undefined;
 }
 
 /** Frozen ChatThread.orderedByActivity: a manual place counts only on the
@@ -38,7 +42,7 @@ export function compareThreadsByActivity(a: ChatThread, b: ChatThread): number {
   if (left !== undefined && right !== undefined && left !== right) return left - right;
   if (left === undefined && right !== undefined) return -1;
   if (left !== undefined && right === undefined) return 1;
-  return b.updatedAt - a.updatedAt;
+  return activityTimestamp(b) - activityTimestamp(a);
 }
 
 
@@ -62,7 +66,7 @@ export function sameActivityGroup(moving: ChatThread, target: ChatThread): boole
   if (movingAttention !== threadNeedsAttention(target)) return false;
   if (movingAttention) return true;
   if (!!moving.isPinned !== !!target.isPinned) return false;
-  return moving.isPinned === true || sameLocalDay(moving.updatedAt, target.updatedAt);
+  return moving.isPinned === true || sameLocalDay(activityTimestamp(moving), activityTimestamp(target));
 }
 
 export function compareThreads(a: ChatThread, b: ChatThread): number {
@@ -152,7 +156,7 @@ function activitySidebarRows(
   const pinned = rest.filter((thread) => thread.isPinned).slice().sort(compareThreadsByActivity);
   const byDay = new Map<number, ChatThread[]>();
   for (const thread of rest.filter((row) => !row.isPinned)) {
-    const day = startOfLocalDay(thread.updatedAt);
+    const day = startOfLocalDay(activityTimestamp(thread));
     byDay.set(day, [...(byDay.get(day) ?? []), thread]);
   }
   const days = [...byDay.keys()].sort((a, b) => b - a);

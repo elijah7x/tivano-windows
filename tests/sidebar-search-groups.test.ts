@@ -102,6 +102,35 @@ describe("sidebar Tasks activity grouping", () => {
     ]);
   });
 
+  it("uses the activity timestamp, not metadata-only updatedAt mutations, for day grouping", () => {
+    const now = new Date();
+    now.setHours(15, 0, 0, 0);
+    const today = now.getTime();
+    const yesterday = today - DAY;
+    const yesterdayStart = at(yesterday, 0);
+    const first = thread("metadata-edit-first", at(today, 9), {
+      activityAt: at(yesterday, 13),
+      activityOrder: 0,
+      activityOrderDay: yesterdayStart,
+    });
+    const second = thread("metadata-edit-second", at(today, 10), {
+      activityAt: at(yesterday, 14),
+      activityOrder: 1,
+      activityOrderDay: yesterdayStart,
+    });
+    const ordinaryYesterday = thread("ordinary-yesterday", at(yesterday, 12), {
+      activityAt: at(yesterday, 12),
+    });
+    const groups = sidebarTaskGroups([second, ordinaryYesterday, first]);
+
+    expect(groups.dayGroups.map((group) => group.dayStart)).toEqual([yesterdayStart]);
+    expect(groups.dayGroups[0]?.threads.map((th) => th.id)).toEqual([
+      "ordinary-yesterday",
+      "metadata-edit-first",
+      "metadata-edit-second",
+    ]);
+  });
+
   it("renders the grouped Tasks sections and keeps helpers under their parent", () => {
     const now = new Date();
     now.setHours(15, 0, 0, 0);
