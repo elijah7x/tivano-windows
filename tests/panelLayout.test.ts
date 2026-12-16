@@ -32,7 +32,8 @@ import { createElement } from "react";
 import { ChatView } from "../src/renderer/components/ChatView";
 import { HelperPanel } from "../src/renderer/components/HelperPanel";
 import { HydraMark } from "../src/renderer/components/HydraMark";
-import { PairEditor } from "../src/renderer/components/HydraSection";
+import { HydraSection, PairEditor } from "../src/renderer/components/HydraSection";
+import { defaultSettings } from "../src/main/store";
 import { newHydraPair } from "../src/shared/hydra";
 import type { ChatThread, Settings } from "../src/shared/types";
 
@@ -241,6 +242,24 @@ describe("P2-40 panel chrome (close never stops work)", () => {
   });
 });
 
+describe("P0-08 sub-agent settings terminology", () => {
+  it("uses frozen sub-agent and combo labels on the Hydra settings surface", () => {
+    const html = renderToStaticMarkup(
+      createElement(HydraSection, { settings: defaultSettings() }),
+    );
+    expect(html).toContain("Sub-agent mode");
+    expect(html).toContain("Preset sub-agents");
+    expect(html).toContain("No combos yet");
+    expect(html).toContain("Suggested combos");
+    expect(html).toContain("Execution &amp; panels");
+    expect(html).toContain("Sub-agents at once per chat");
+    expect(html).toContain("Send queued follow-ups to sub-agents");
+    expect(html).toContain("Prefer sub-agents for messages");
+    expect(html).not.toContain("Preset pairs");
+    expect(html).not.toContain("Heads at once per chat");
+  });
+});
+
 describe("P2-40 compact sub-agent model pickers", () => {
   it("a head profile shows model + effort and carries its provider on hover", () => {
     const pair = {
@@ -270,6 +289,12 @@ describe("P2-40 compact sub-agent model pickers", () => {
         onCancel: () => {},
       }),
     );
+    expect(html).toContain('aria-label="Sub-agents provider"');
+    expect(html).toContain('aria-label="Sub-agents model"');
+    expect(html).toContain('aria-label="Sub-agents effort"');
+    expect(html).toContain('aria-label="Sub-agents at once per chat"');
+    expect(html).toContain("Sub-agent profiles");
+    expect(html).toContain("Save combo");
     expect(html).not.toContain('aria-label="Profile provider"');
     expect(html).toContain('aria-label="Profile model"');
     expect(html).toContain('aria-label="Profile effort"');

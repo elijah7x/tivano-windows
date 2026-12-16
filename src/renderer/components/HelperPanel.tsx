@@ -15,6 +15,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatThread, Message, Settings } from "../../shared/types";
 import { useT } from "../locale";
+import { threadDisplayTitle } from "../threadTitle";
 import { renderMarkdown } from "../markdown";
 import { tryCall } from "../client";
 import { watchSelectionResidue } from "../selectionRepaint";
@@ -361,11 +362,11 @@ export function HelperPanel(props: {
         title={t("Drag to move")}
       >
         <div className="helper-head-text">
-          <span className="helper-title">{thread.title}</span>
+          <span className="helper-title">{threadDisplayTitle(thread.title, t)}</span>
           <span className="helper-sub">
             {thread.hydraHead
-              ? `${t("Sub-agent")} · ${parentTitle}`
-              : `${t("Helper for")} ${parentTitle}`}
+              ? `${t("Sub-agent")} · ${threadDisplayTitle(parentTitle, t)}`
+              : `${t("Helper for")} ${threadDisplayTitle(parentTitle, t)}`}
           </span>
         </div>
         {busy && (

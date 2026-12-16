@@ -643,7 +643,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
     id: "claude-fable-opus",
     title: "Fable 5.1 leads Opus 5.5",
     tagline:
-      "The deepest lead over the strongest builders: Fable plans and checks, Opus heads build. Set the thinking effort of each side yourself.",
+      "The deepest lead over the strongest builders: Fable plans and checks, Opus sub-agents build. Set the thinking effort of each side yourself.",
     lead: { providers: ["claude", "commandcode"], models: ["Fable"] },
     heads: { providers: ["claude", "commandcode"], models: ["Opus"] },
   },
@@ -651,7 +651,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
     id: "claude-opus-gemini-flash",
     title: "Opus 5.5 leads Gemini 3.8 Flash",
     tagline:
-      "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash heads sprint through them.",
+      "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash sub-agents sprint through them.",
     lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "high" },
     heads: {
       providers: ["antigravity", "commandcode"],
@@ -664,7 +664,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
     id: "claude-opus-deepseek",
     title: "Opus 5.5 leads DeepSeek V4.1",
     tagline:
-      "Opus keeps the plan tight; DeepSeek V4.1 Flash heads keep the bill small on the routine parts.",
+      "Opus keeps the plan tight; DeepSeek V4.1 Flash sub-agents keep the bill small on the routine parts.",
     lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "high" },
     heads: {
       providers: ["deepseek", "commandcode"],
@@ -676,7 +676,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
     id: "claude-opus-glm",
     title: "Opus 5.5 leads GLM-5.3 Flash",
     tagline:
-      "Opus keeps the plan tight; GLM-5.3 Flash heads on a Z.ai Coding Plan keep the bill flat.",
+      "Opus keeps the plan tight; GLM-5.3 Flash sub-agents on a Z.ai Coding Plan keep the bill flat.",
     lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "high" },
     heads: {
       providers: ["zai", "commandcode"],
@@ -687,7 +687,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
   {
     id: "claude-fable-composer",
     title: "Fable 5.1 leads Composer 2.5",
-    tagline: "Fable thinks; Cursor's Composer heads type at the speed Composer is known for.",
+    tagline: "Fable thinks; Cursor's Composer sub-agents type at the speed Composer is known for.",
     lead: { providers: ["claude", "commandcode"], models: ["Fable"], effort: "high" },
     heads: { providers: ["cursor"], models: ["Composer"] },
   },
@@ -695,7 +695,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
     id: "astra-spark",
     title: "Astra 6 leads Spark 1.3 Contributor",
     tagline:
-      "GPT-6 Astra orchestrates at high; Muse Spark Contributor heads build at medium.",
+      "GPT-6 Astra orchestrates at high; Muse Spark Contributor sub-agents build at medium.",
     lead: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "high" },
     heads: { providers: ["meta", "commandcode"], models: ["Contributor"], effort: "medium" },
   },
@@ -710,14 +710,14 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
   {
     id: "astra-sol",
     title: "Astra 6 leads Sol 5.6",
-    tagline: "Astra plans and reviews; Sol heads take the complex building at medium.",
+    tagline: "Astra plans and reviews; Sol sub-agents take the complex building at medium.",
     lead: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "high" },
     heads: { providers: ["codex", "commandcode"], models: ["Sol"], effort: "medium" },
   },
   {
     id: "sol-luna",
     title: "Sol 5.6 leads Luna 5.6",
-    tagline: "Sol keeps the plan; quick Luna heads get through the routine parts.",
+    tagline: "Sol keeps the plan; quick Luna sub-agents get through the routine parts.",
     lead: { providers: ["codex", "commandcode"], models: ["Sol"], effort: "high" },
     heads: { providers: ["codex", "commandcode"], models: ["Luna"], effort: "medium" },
   },
@@ -725,7 +725,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
     id: "astra-astra",
     title: "Astra 6 high, Astra 6 medium",
     tagline:
-      "One model, two efforts: Astra thinks hard about the plan and the review, and Astra heads build at a working effort.",
+      "One model, two efforts: Astra thinks hard about the plan and the review, and Astra sub-agents build at a working effort.",
     lead: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "high" },
     heads: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "medium" },
   },
@@ -733,7 +733,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
     id: "claude-opus-opus",
     title: "Opus 5.5 max, Opus 5.5 medium",
     tagline:
-      "Opus thinks as hard as it can where it counts; Opus heads at medium do the building.",
+      "Opus thinks as hard as it can where it counts; Opus sub-agents at medium do the building.",
     lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "max" },
     heads: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "medium" },
   },
@@ -741,7 +741,7 @@ export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
     id: "claude-fable-fable",
     title: "Fable 5.1 high, Fable 5.1 medium",
     tagline:
-      "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the heads at medium.",
+      "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the sub-agents at medium.",
     lead: { providers: ["claude", "commandcode"], models: ["Fable"], effort: "high" },
     heads: { providers: ["claude", "commandcode"], models: ["Fable"], effort: "medium" },
   },

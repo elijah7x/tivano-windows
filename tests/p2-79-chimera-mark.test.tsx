@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultSettings } from "../src/main/store";
+import { newHydraPair } from "../src/shared/hydra";
 import { clientStore } from "../src/renderer/client";
 import { ChatView, nextHydraPanelState } from "../src/renderer/components/ChatView";
 import { HydraMark, resolveHydraMarkClick, scheduleHydraAutoIntro } from "../src/renderer/components/HydraMark";
@@ -154,6 +155,22 @@ describe("P2-79 Chimera mark and sub-agent panel button", () => {
     expect(html).toContain('aria-expanded="true"');
   });
 
+  it("describes the active combo's worker model, provider, and effort in the mark tooltip", () => {
+    const pair = {
+      ...newHydraPair("codex"),
+      name: "Build crew",
+      workerProvider: "claude",
+      workerModel: "sonnet",
+      workerEffort: "high",
+    };
+    const html = renderMark({
+      thread: makeLead({ subagentMode: "preset", hydraPairId: pair.id }),
+      settings: { hydraPairs: [pair] },
+    });
+    expect(html).toContain("Sub-agents on sonnet (Claude)");
+    expect(html).toContain("High effort");
+  });
+
   it("derives the working count live across 1, 2, archived, and zero running heads", () => {
     const h1 = makeHead("running");
     const h2 = makeHead("running");
@@ -179,7 +196,7 @@ describe("P2-79 Chimera mark and sub-agent panel button", () => {
     expect(sameHtml).toContain("hydra-mark-dots");
     expect(sameHtml).not.toContain("chimera-mark-icon");
     expect(sameHtml).toContain('data-subagent-mode="same"');
-    expect(sameHtml).toContain('aria-label="Hydra"');
+    expect(sameHtml).toContain('aria-label="Sub-agents are on, no sub-agents out yet"');
 
     const presetHtml = renderMark({ thread: makeLead({ subagentMode: "preset" }) });
     expect(presetHtml).toContain("hydra-mark-dots");
@@ -192,7 +209,7 @@ describe("P2-79 Chimera mark and sub-agent panel button", () => {
     expect(chatOffHtml).toContain('data-subagent-mode="off"');
     expect(chatOffHtml).not.toContain("chimera-mark-icon");
     expect(chatOffHtml).toContain("Sub-agents are off for this chat");
-    expect(chatOffHtml).toContain('aria-label="Sub-agents"');
+    expect(chatOffHtml).toContain('aria-label="Sub-agents are on, no sub-agents out yet"');
 
     const globalOffHtml = renderMark({
       thread: makeLead({ subagentMode: "adaptive" }),
@@ -200,7 +217,7 @@ describe("P2-79 Chimera mark and sub-agent panel button", () => {
     });
     expect(globalOffHtml).toContain('class="hydra-mark off"');
     expect(globalOffHtml).toContain("Sub-agents are off in Settings");
-    expect(globalOffHtml).toContain('aria-label="Sub-agents"');
+    expect(globalOffHtml).toContain('aria-label="Sub-agents are on, no sub-agents out yet"');
     expect(globalOffHtml).not.toContain("chimera-mark-icon");
   });
 

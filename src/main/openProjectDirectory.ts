@@ -1,11 +1,13 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Main-owned directory chooser. The renderer can only ASK for the
-// chooser — every chooser path arrives exclusively through the injected
-// showOpenDialog implementation (the real Electron dialog in production,
-// a scripted resolver in tests). The separate window drop lane does carry
-// OS-drop File paths from preload, but every one is canonicalized,
-// deduped, validated and granted here by the same main-owned pipeline.
+// chooser — every production path arrives exclusively through the
+// injected showOpenDialog implementation (the real Electron dialog in
+// production, a scripted resolver in tests). No renderer payload or
+// preload surface can name a directory: authorization is created only
+// here, in main, from what the dialog actually returned. Unpackaged
+// test builds may replace the dialog through a launch-time main-process
+// environment hook; it is never a renderer-supplied per-call path.
 
 import { lstat } from "node:fs/promises";
 import type { OpenDirectoryResult, Project } from "../shared/types";

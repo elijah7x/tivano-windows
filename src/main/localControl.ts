@@ -31,6 +31,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { join, posix, win32 } from "node:path";
 import type { Engine } from "./engine";
 import type { ChatThread, LocalControlStatus } from "../shared/types";
+import { mainT } from "./mainStrings";
 import { hydraPairForProvider, type HydraPair } from "../shared/hydra";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings";
@@ -508,10 +509,15 @@ export class LocalControlService {
 
   /* -------------------------------------------------- queries ------ */
 
+  private displayTitle(t: ChatThread): string {
+    const lang = this.engine.snapshot().settings.language;
+    return t.title === "New thread" ? mainT(lang, "New thread") : t.title;
+  }
+
   private threadSummary(t: ChatThread) {
     return {
       id: t.id,
-      title: t.title,
+      title: this.displayTitle(t),
       projectId: t.projectId,
       affiliation: t.projectId
         ? this.engine.snapshot().projects.some((p) => p.id === t.projectId)

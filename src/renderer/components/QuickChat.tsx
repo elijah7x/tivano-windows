@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
+import { threadDisplayTitle } from "../threadTitle";
 import { TURN_TEXT_LIMIT } from "../../shared/types";
 import type {
   AppInfo,
@@ -621,7 +622,7 @@ function QuickChatInner() {
         rows.push({
           kind: "chat",
           thread: hit.thread,
-          title: hit.thread.title === "New thread" ? t("New thread") : hit.thread.title || t("Untitled"),
+          title: threadDisplayTitle(hit.thread.title, t) || t("Untitled"),
           detail: hit.detail,
         });
       }
@@ -907,7 +908,7 @@ function QuickChatInner() {
 
   const pickMention = (row: MentionRow) => {
     if (row.kind === "file") replaceMention(`@${row.path.replace(/\/$/, "")}`);
-    else replaceMention(encodeThreadMentionToken(row.thread.id, row.thread.title || "Untitled"));
+    else replaceMention(encodeThreadMentionToken(row.thread.id, threadDisplayTitle(row.thread.title, t) || t("Untitled")));
     setMentionFilter("all");
   };
 
@@ -994,7 +995,7 @@ function QuickChatInner() {
   const toggleContextThread = (thread: ChatThread) => {
     const token = threadMentionTokens(text).find((entry) => entry.threadId === thread.id.toLowerCase());
     if (token) removeRangeCollapsingSpace(token.start, token.end);
-    else insertContextToken(encodeThreadMentionToken(thread.id, thread.title || t("Untitled")));
+    else insertContextToken(encodeThreadMentionToken(thread.id, threadDisplayTitle(thread.title, t) || t("Untitled")));
   };
 
   const pickContextDownload = (item: DownloadItem) => {
@@ -1253,7 +1254,7 @@ function QuickChatInner() {
         </span>
         <span className="quick-context-row-main">
           <span className="quick-context-row-title">
-            {hit.thread.title === "New thread" ? t("New thread") : hit.thread.title || t("Untitled")}
+            {threadDisplayTitle(hit.thread.title, t) || t("Untitled")}
           </span>
           {detail && <span className="quick-context-row-detail">{detail}</span>}
         </span>
