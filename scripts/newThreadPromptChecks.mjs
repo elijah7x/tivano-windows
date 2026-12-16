@@ -237,7 +237,7 @@ export async function runNewThreadPromptChecks({
     /sub-agents|combos/i.test(settingsHydraText),
     settingsHydraText.slice(0, 240),
   );
-  await page.locator('.modal-actions button:has-text("Close")').click();
+  await page.locator(".settings-back-row").click();
   await page.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
 
   await page.evaluate(() =>
