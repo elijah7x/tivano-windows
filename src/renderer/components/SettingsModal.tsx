@@ -165,6 +165,12 @@ type CliState = {
   target?: string;
 };
 
+function settingsFadeMask(progress: number): string {
+  const top = Math.max(0, 1 - progress).toFixed(3);
+  const middle = Math.max(0, 1 - 0.55 * progress).toFixed(3);
+  return `linear-gradient(to bottom, rgba(0,0,0,${top}) 0, rgba(0,0,0,${top}) 28px, rgba(0,0,0,${middle}) 53.28px, #000 72px)`;
+}
+
 export function SettingsModal(props: {
   settings: Settings;
   info: AppInfo;
@@ -180,7 +186,7 @@ export function SettingsModal(props: {
   const { settings, info } = props;
   const page = props.page ?? props.initialPage ?? "appearance";
   const paneRef = useRef<HTMLDivElement>(null);
-  const [scrolled, setScrolled] = useState(false);
+  const [fadeProgress, setFadeProgress] = useState(0);
   const [codex, setCodex] = useState<CodexSetupState | null>(null);
   const [codexErr, setCodexErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<"load" | "choose" | "save" | "clear" | null>(null);
@@ -282,7 +288,7 @@ export function SettingsModal(props: {
 
   useEffect(() => {
     if (paneRef.current) paneRef.current.scrollTop = 0;
-    setScrolled(false);
+    setFadeProgress(0);
   }, [page]);
 
   const setTheme = (theme: Settings["theme"]) => tryCall("settings:set", { theme });
@@ -1036,16 +1042,23 @@ export function SettingsModal(props: {
     }
   };
 
+  const fadeMask = fadeProgress > 0 ? settingsFadeMask(fadeProgress) : null;
+
   return (
     <div className="settings-detail settings-modal" aria-label={t("Settings")}>
       <div
         ref={paneRef}
         id={`settings-panel-${page}`}
-        className={`settings-pane${scrolled ? " scrolled" : ""}`}
+        className={`settings-pane${fadeProgress > 0 ? " scrolled" : ""}`}
         role="tabpanel"
         aria-labelledby={`settings-tab-${page}`}
         data-page={page}
-        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
+        style={fadeMask ? { WebkitMaskImage: fadeMask, maskImage: fadeMask } : undefined}
+        onScroll={(e) => {
+          const clamped = Math.min(1, Math.max(0, (e.currentTarget.scrollTop - 10) / 34));
+          const progress = Math.round(clamped / 0.04) * 0.04;
+          setFadeProgress((current) => (Math.abs(current - progress) < 0.0001 ? current : progress));
+        }}
       >
         <div className="settings-page-gutter">
           <div className="settings-page-column">{renderPage()}</div>

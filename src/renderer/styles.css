@@ -8373,6 +8373,14 @@ button.danger:hover:not(:disabled),.chrome-btn.destructive:hover:not(:disabled),
 .settings-page-column > h3:first-child {
   margin-top: 0;
 }
+/* v3.4.0 SettingsPageScroll: page sections use the wider 44px page rhythm
+   and section heads sit 14px above their cards inside Settings. */
+.settings-page-column .chrome-section {
+  margin-bottom: 44px;
+}
+.settings-page-column .chrome-section-head {
+  margin-bottom: 14px;
+}
 .settings-sidebar-content {
   height: 100%;
   min-height: 0;
