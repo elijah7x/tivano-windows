@@ -319,6 +319,9 @@ export function ToolboxPanel(props: {
   onOpenScripts?: (() => void) | undefined;
   /** Frozen DiffInspector selection — absent means the whole thread. */
   changesFocusTurnId?: string | undefined;
+  /** Frozen openGeneralChanges(): opening or selecting Changes without a
+   *  turn-review request clears the focused per-turn selection. */
+  onGeneralChanges?: (() => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
   const threadId = props.thread.id;
@@ -452,7 +455,10 @@ export function ToolboxPanel(props: {
       className={`toolbox-tab${tab === id ? " on" : ""}`}
       data-tab={id}
       aria-selected={tab === id}
-      onClick={() => onPlacement({ type: "selectTab", tab: id })}
+      onClick={() => {
+        if (id === "changes" && tab !== "changes") props.onGeneralChanges?.();
+        onPlacement({ type: "selectTab", tab: id });
+      }}
     >
       {t(label)}
       {id === "changes" && changeStats && (
@@ -475,6 +481,7 @@ export function ToolboxPanel(props: {
         title={t("Toolbox")}
         onClick={() => {
           setActionError(undefined);
+          if (!open && tab === "changes") props.onGeneralChanges?.();
           onPlacement({ type: "toggleToolbox" });
         }}
       >

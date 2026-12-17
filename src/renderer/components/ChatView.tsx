@@ -1733,6 +1733,7 @@ export function ChatView(props: {
             hasDirectory={hasDirectory}
             onOpenScripts={props.project ? () => setScriptsOpen(true) : undefined}
             changesFocusTurnId={changesFocusTurnId ?? undefined}
+            onGeneralChanges={() => setChangesFocusTurnId(null)}
             branch={
               hasDirectory && thread.projectId !== null
                 ? {
