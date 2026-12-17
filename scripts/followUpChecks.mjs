@@ -44,9 +44,12 @@ export async function runFollowUpChecks({
     await page.locator(".composer textarea").fill(text);
     await page.keyboard.press("Enter");
   };
+  // P0-12: the textual Queue button is gone — ⌘↵/Ctrl+↵ queues behind the
+  // running turn through the app-level dispatcher (frozen parity).
   const queueDraft = async (page, text) => {
     await page.locator(".composer textarea").fill(text);
-    await page.locator(".queue-btn").click();
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${mod}+Enter`);
   };
 
   // --- session F1: queue behind running, bundle, ordered drain ------------
@@ -255,7 +258,7 @@ export async function runFollowUpChecks({
   const zhBar = await page.locator(".followup-queue").innerText();
   verify(
     "zh-Hans queue bar renders localized",
-    zhBar.includes("排队") && (await page.locator(".queue-btn").innerText()) === "排队",
+    zhBar.includes("排队"),
     zhBar.slice(0, 80),
   );
   await page.screenshot({ path: join(outDir, "71-followup-queue-zh.png") });

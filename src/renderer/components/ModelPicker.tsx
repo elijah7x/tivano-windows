@@ -133,6 +133,25 @@ export interface ModelPickerProps {
   onTrimCompute?: () => void;
 }
 
+
+/** The provider's leading icon on the fused chip (frozen
+ *  ModelEffortButton's ProviderIcon, size 14). Mirrors the codex glyph
+ *  used on the welcome providers list. */
+function ChipProviderGlyph({ size = 14 }: { size?: number }): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <rect
+        x="2" y="2.5" width="12" height="11" rx="2.5"
+        fill="none" stroke="currentColor" strokeWidth="1.3"
+      />
+      <path
+        d="M5 6.3 7.2 8 5 9.7M8.5 9.8H11"
+        fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const t = useT();
   const { thread } = props;
@@ -1046,6 +1065,27 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     setPopOpen(true);
   };
 
+  // P0-12: one fused chip (frozen ModelEffortButton @ v3.4.0) — provider
+  // icon, model, effort and the sub-agent mode joined by "·", the whole
+  // chip opening the model/effort panel. Narrow windows collapse it to
+  // the provider icon alone through the composer card's container query.
+  const subagentChipLabel = !subagentVisible
+    ? null
+    : subagentMode === "adaptive"
+      ? t("Adaptive")
+      : subagentMode === "preset"
+        ? activePair
+          ? pairTitle(activePair)
+          : t("Preset")
+        : t("Same-model");
+  const chipAriaLabel = [
+    currentModelDisplayName,
+    reasoningLabel,
+    subagentChipLabel,
+  ]
+    .filter((part) => part !== null && part !== "")
+    .join(" · ");
+
   return (
     <div className="model-picker" data-cat={catalog?.state ?? "loading"}>
 
@@ -1053,46 +1093,37 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         <button
           ref={triggerRef}
           type="button"
-          className={popTriggerClass}
+          className={`model-effort-chip ${popTriggerClass}`}
           disabled={!!props.readOnly}
           aria-haspopup="dialog"
-          aria-expanded={popOpen && modelsExpanded}
-          aria-label={popTriggerAria}
-          title={popTriggerAria}
+          aria-expanded={popOpen}
+          aria-label={chipAriaLabel}
+          title={chipAriaLabel}
           onClick={() => {
-            if (popOpen && modelsExpanded) {
+            if (popOpen) {
               setPopOpen(false);
               return;
             }
             openPopover(true, "model");
           }}
         >
-          <span className={hasUserGroups ? "model-groups-btn-label" : "model-picker-btn-label"}>
-            {popTriggerLabel}
+          <span className="me-provider" aria-hidden="true">
+            <ChipProviderGlyph size={14} />
           </span>
-          <span aria-hidden="true">▾</span>
+          {isFastOn && (
+            <span className="me-fast" aria-hidden="true">⚡</span>
+          )}
+          <span className="me-text me-model">{currentModelDisplayName}</span>
+          <span className="me-sep" aria-hidden="true">·</span>
+          <span className="me-text me-effort">{reasoningLabel}</span>
+          {subagentChipLabel !== null && (
+            <>
+              <span className="me-sep" aria-hidden="true">·</span>
+              <span className="me-text me-subagent">{subagentChipLabel}</span>
+            </>
+          )}
+          <span className="chip-chev" aria-hidden="true">▾</span>
         </button>
-        <button
-          ref={effortTriggerRef}
-          type="button"
-          className="effort-picker-btn"
-          disabled={!!props.readOnly}
-          aria-haspopup="dialog"
-          aria-expanded={popOpen && !modelsExpanded}
-          aria-label={t("Reasoning effort")}
-          title={t("Reasoning effort — applies to the next turn")}
-          onClick={() => {
-            if (popOpen && !modelsExpanded) {
-              setPopOpen(false);
-              return;
-            }
-            openPopover(false, "effort");
-          }}
-        >
-          <span className="effort-picker-btn-label">{reasoningLabel}</span>
-          <span aria-hidden="true">▾</span>
-        </button>
-
         {popOpen && (
           <div
             ref={dialogRef}
@@ -1383,99 +1414,101 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
             )}
               </>
             )}
+            <div className="model-pop-footer">
+            {subagentVisible && (
+              <ChromeSelect
+                className="subagent-mode-select"
+                aria-label={t("Sub-agents")}
+                title={t("Sub-agent mode — applies to the next turn")}
+                value={subagentMode}
+                disabled={!!props.readOnly}
+                onChange={(e) =>
+                  tryCall("threads:set-subagent-mode", {
+                    threadId: thread.id,
+                    mode: e.target.value,
+                  })
+                }
+              >
+                <option
+                  value="same"
+                  title={t(
+                    "This model splits the work and hands parts to sub-agents running the same model.",
+                  )}
+                >
+                  {t("Same-model sub-agents")}
+                </option>
+                <option
+                  value="preset"
+                  title={t(
+                    "A saved lead and sub-agent combo; sub-agents run the combo's models.",
+                  )}
+                >
+                  {t("Preset sub-agents")}
+                </option>
+                <option
+                  value="adaptive"
+                  title={t(
+                    "The lead splits the work into roles and matches each to a model across providers.",
+                  )}
+                >
+                  {t("Adaptive sub-agents")}
+                </option>
+              </ChromeSelect>
+            )}
+            {subagentVisible && subagentMode === "adaptive" && (
+              <label
+                className="fast-tier"
+                title={t("Adaptive heads go out at once; off, each role's model is confirmed first.")}
+              >
+                <ChromeCheckbox
+                  type="checkbox"
+                  className="fast-tier-check"
+                  checked={settings?.chimeraAutoDispatch === true}
+                  disabled={!!props.readOnly}
+                  onChange={(e) =>
+                    tryCall("settings:set", { chimeraAutoDispatch: e.target.checked })
+                  }
+                />
+                {t("Auto-dispatch")}
+              </label>
+            )}
+            {tierId !== null && (
+              <label
+                className="fast-tier"
+                title={t("Fast service tier — applies to the next turn")}
+              >
+                <ChromeCheckbox
+                  type="checkbox"
+                  className="fast-tier-check"
+                  checked={thread.codexServiceTier === tierId}
+                  disabled={!!props.readOnly}
+                  onChange={(e) =>
+                    set(
+                      thread.codexModel ?? null,
+                      thread.codexEffort ?? null,
+                      e.target.checked ? tierId : null,
+                    )
+                  }
+                />
+                {t("Fast tier")}
+              </label>
+            )}
+            <span className="model-note">
+              {catalog === null
+                ? t("Loading model list…")
+                : catalog.state === "pending" || catalog.state === "unavailable"
+                  ? translateError(t, catalog.reason)
+                  : catalog.state === "unsupported"
+                    ? translateError(t, catalog.reason)
+                    : reported
+                      ? `${t("Provider reports")}: ${reported}`
+                      : t("Applies to the next turn")}
+            </span>
+            </div>
           </div>
         )}
       </div>
 
-      {subagentVisible && (
-        <ChromeSelect
-          className="subagent-mode-select"
-          aria-label={t("Sub-agents")}
-          title={t("Sub-agent mode — applies to the next turn")}
-          value={subagentMode}
-          disabled={!!props.readOnly}
-          onChange={(e) =>
-            tryCall("threads:set-subagent-mode", {
-              threadId: thread.id,
-              mode: e.target.value,
-            })
-          }
-        >
-          <option
-            value="same"
-            title={t(
-              "This model splits the work and hands parts to sub-agents running the same model.",
-            )}
-          >
-            {t("Same-model sub-agents")}
-          </option>
-          <option
-            value="preset"
-            title={t(
-              "A saved lead and sub-agent combo; sub-agents run the combo's models.",
-            )}
-          >
-            {t("Preset sub-agents")}
-          </option>
-          <option
-            value="adaptive"
-            title={t(
-              "The lead splits the work into roles and matches each to a model across providers.",
-            )}
-          >
-            {t("Adaptive sub-agents")}
-          </option>
-        </ChromeSelect>
-      )}
-      {subagentVisible && subagentMode === "adaptive" && (
-        <label
-          className="fast-tier"
-          title={t("Adaptive heads go out at once; off, each role's model is confirmed first.")}
-        >
-          <ChromeCheckbox
-            type="checkbox"
-            className="fast-tier-check"
-            checked={settings?.chimeraAutoDispatch === true}
-            disabled={!!props.readOnly}
-            onChange={(e) =>
-              tryCall("settings:set", { chimeraAutoDispatch: e.target.checked })
-            }
-          />
-          {t("Auto-dispatch")}
-        </label>
-      )}
-      {tierId !== null && (
-        <label
-          className="fast-tier"
-          title={t("Fast service tier — applies to the next turn")}
-        >
-          <ChromeCheckbox
-            type="checkbox"
-            className="fast-tier-check"
-            checked={thread.codexServiceTier === tierId}
-            disabled={!!props.readOnly}
-            onChange={(e) =>
-              set(
-                thread.codexModel ?? null,
-                thread.codexEffort ?? null,
-                e.target.checked ? tierId : null,
-              )
-            }
-          />
-          {t("Fast tier")}
-        </label>
-      )}
-      <span className="model-note">
-        {catalog === null
-          ? t("Loading model list…")
-          : catalog.state === "pending" || catalog.state === "unavailable"
-            ? translateError(t, catalog.reason)
-            : catalog.state === "unsupported"
-              ? translateError(t, catalog.reason)
-              : reported
-                ? `${t("Provider reports")}: ${reported}`
-                : t("Applies to the next turn")}
-      </span>
     </div>
   );
 }

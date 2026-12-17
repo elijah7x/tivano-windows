@@ -1797,15 +1797,303 @@ ol.md-list[data-digits] > li.md-task {
 
 /* composer */
 
+/* P0-12 (frozen ComposerArea/ComposerSurface @ v3.4.0): the composer is
+ * one floating rounded card — radius 22, at most 820 wide, centered with
+ * the chat column, 14 above the window edge. */
 .composer {
-  border-top: 1px solid var(--border);
-  padding: 12px 18px 16px;
-  display: flex;
-  gap: 10px;
-  align-items: flex-end;
-  flex-wrap: wrap;
+  padding: 0 20px 14px;
   position: relative;
   isolation: isolate;
+  flex-shrink: 0;
+}
+.composer-col {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.composer-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--surface-2);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22), 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+.composer-card .work-dots {
+  z-index: 0;
+  border-radius: 22px;
+}
+.composer-card .composer-input-wrap,
+.composer-card .composer-controls,
+.composer-card .composer-chips,
+.composer-card .composer-note {
+  position: relative;
+  z-index: 1;
+}
+/* The bottom row: fused model chip left; permissions, the context (@)
+ * trigger, the usage ring and the round send button right (frozen
+ * ComposerControls). */
+.composer-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+}
+.composer-controls-left {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex-shrink: 1;
+}
+.composer-controls-flex {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+/* The fused model · effort · sub-agent chip (frozen ModelEffortButton). */
+.model-effort-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: inherit;
+  font-size: calc(12px + var(--fs-ui-off));
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  min-height: 28px;
+  padding: 0 10px;
+  max-width: 100%;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.model-effort-chip:hover:not(:disabled),
+.model-effort-chip[aria-expanded="true"] {
+  background: var(--hover);
+}
+.model-effort-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.model-effort-chip .me-provider {
+  display: inline-flex;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.model-effort-chip .me-fast {
+  font-size: 10px;
+  color: var(--warning, #e6a23c);
+}
+.model-effort-chip .me-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-effort-chip .me-model {
+  max-width: 160px;
+}
+.model-effort-chip .me-effort {
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+.model-effort-chip .me-subagent {
+  opacity: 0.85;
+  max-width: 110px;
+}
+.model-effort-chip .me-sep {
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.chip-chev {
+  font-size: 9px;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+/* Permissions chip (frozen PermissionMenu). */
+.runtime-mode-picker {
+  position: relative;
+  display: inline-flex;
+}
+.runtime-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: inherit;
+  font-size: calc(12px + var(--fs-ui-off));
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  min-height: 28px;
+  padding: 0 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.runtime-mode-chip:hover:not(:disabled),
+.runtime-mode-chip.on {
+  background: var(--hover);
+}
+.runtime-mode-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.runtime-mode-menu {
+  min-width: 230px;
+  max-width: 300px;
+}
+.runtime-mode-row .runtime-mode-row-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
+/* The context (@) trigger (frozen ContextAddButton). */
+.ctx-add {
+  position: relative;
+  display: inline-flex;
+}
+.ctx-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: calc(13px + var(--fs-ui-off));
+  color: var(--text-2);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+}
+.ctx-add-btn:hover:not(:disabled),
+.ctx-add-btn.on {
+  background: var(--hover);
+  color: var(--text);
+}
+.ctx-add-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ctx-add-menu {
+  max-height: 320px;
+}
+/* The round send/stop button (frozen SendButton): 28px circle, accent
+ * when enabled, an arrow up idle and a stop square while running. */
+.send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text-2) 16%, transparent);
+}
+.send-btn.on {
+  background: var(--accent, #4d8dff);
+  color: #fff;
+}
+.send-btn:disabled {
+  cursor: default;
+}
+.send-btn:not(.on):disabled {
+  opacity: 0.7;
+}
+/* The model panel footer: sub-agent mode, fast tier and the note moved
+ * off the composer row into the panel (frozen ModelEffortPanel). */
+.model-pop-footer {
+  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding: 8px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+/* The editor inside the card: borderless, transparent, one line high,
+ * growing to five lines then scrolling (frozen ComposerEditorField). */
+.composer-input-wrap {
+  display: block;
+}
+.composer textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  border: none;
+  background: transparent;
+  padding: 4px 2px;
+  border-radius: 0;
+  min-height: 24px;
+  max-height: none;
+  line-height: 20px;
+  font-size: calc(14px + var(--fs-ui-off, 0px));
+  overflow-y: hidden;
+}
+.composer textarea:focus-visible {
+  outline: none;
+}
+/* The follow-up queue is the tab above the card and shares its surface
+ * (frozen FollowUpQueueTab/TabSlot): same radius family, overlapping the
+ * card's top edge. */
+.followup-queue {
+  width: calc(100% - 28px);
+  margin: 0 auto -10px;
+  position: relative;
+  z-index: 0;
+  border-radius: 14px 14px 0 0;
+  border-bottom: none;
+  padding-bottom: 10px;
+  background: var(--surface-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+}
+.composer-card {
+  z-index: 1;
+}
+/* Narrow windows: the labels shorten in the Mac order — first the fused
+ * chip collapses toward its provider icon, then the permission label
+ * goes. Nothing wraps or overlaps. */
+@container (max-width: 640px) {
+  .model-effort-chip .me-subagent,
+  .model-effort-chip .me-subagent + .chip-chev,
+  .model-effort-chip .me-sep:last-of-type {
+    display: none;
+  }
+  .model-effort-chip .me-model {
+    max-width: 92px;
+  }
+}
+@container (max-width: 560px) {
+  .model-effort-chip .me-effort,
+  .model-effort-chip .me-sep {
+    display: none;
+  }
+  .model-effort-chip .me-model {
+    max-width: 64px;
+  }
+}
+@container (max-width: 480px) {
+  .model-effort-chip .me-model {
+    display: none;
+  }
+  .model-effort-chip {
+    padding: 0 7px;
+  }
+  .runtime-mode-chip-label,
+  .runtime-mode-chip .chip-chev {
+    display: none;
+  }
+  .runtime-mode-chip {
+    padding: 0 7px;
+  }
 }
 
 /* F05 slash-command suggestion popover (frozen suggestionMenu) —
@@ -9212,4 +9500,63 @@ html[data-paused="1"] .settings-row-tick,
 html[data-paused="1"] .settings-page-title,
 html[data-paused="1"] .settings-back-mark {
   transition: none;
+}
+
+/* P0-12 cascade finishers — these restate the card rules whose base
+ * versions are declared earlier in this file. */
+.composer-input-wrap {
+  flex: none;
+  display: block;
+  width: 100%;
+}
+.composer textarea {
+  border: none;
+  background: transparent;
+  padding: 4px 2px;
+  border-radius: 0;
+  min-height: 24px;
+  max-height: none;
+  line-height: 20px;
+  overflow-y: hidden;
+}
+.composer textarea:focus-visible {
+  outline: none;
+}
+.followup-queue {
+  flex-basis: auto;
+  width: calc(100% - 28px);
+  margin: 0 auto -10px;
+  position: relative;
+  z-index: 0;
+  border-radius: 14px 14px 0 0;
+  border-bottom: none;
+  padding-bottom: 10px;
+  background: var(--surface-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+}
+.composer-chips {
+  flex-basis: auto;
+  flex-wrap: wrap;
+}
+
+/* Narrow windows: labels shorten in the Mac order — the model chip
+ * collapses to the provider icon first, the permissions label after. */
+@container (max-width: 640px) {
+  .model-effort-chip .me-text,
+  .model-effort-chip .me-sep,
+  .model-effort-chip .chip-chev {
+    display: none;
+  }
+  .model-effort-chip {
+    padding: 0 7px;
+  }
+}
+@container (max-width: 520px) {
+  .runtime-mode-chip-label,
+  .runtime-mode-chip .chip-chev {
+    display: none;
+  }
+  .runtime-mode-chip {
+    padding: 0 7px;
+  }
 }

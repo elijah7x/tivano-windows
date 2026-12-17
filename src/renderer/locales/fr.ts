@@ -3,6 +3,15 @@
 // French (fr) translation catalog (P2-49).
 
 export const fr: Record<string, string> = {
+  "Add context, files and commands": "Ajouter contexte, fichiers et commandes",
+  "Mention a file": "Mentionner un fichier",
+  "Commands": "Commandes",
+  "Same-model": "Même modèle",
+  "Preset": "Préréglé",
+  "Adaptive": "Adaptatif",
+  "Send (Return)": "Envoyer (Retour)",
+  "Return steers": "Retour dirige",
+  "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "Demandez à %@ de créer, corriger ou expliquer. @ pour fichiers et discussions, / pour les compétences",
   "Thread list": "Liste des conversations",
   "New thread": "Nouvelle conversation",
   "Search threads": "Rechercher des conversations",

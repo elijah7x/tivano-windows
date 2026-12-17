@@ -146,15 +146,20 @@ export async function runCodexModelChecks({
 
   // Fast tier (A3): only fixture-model advertises a fast service tier —
   // the toggle must NOT render while fixture-max is selected.
+  await page.locator(".model-effort-chip").click();
+  await page.waitForSelector(".model-picker-pop", { timeout: 10000 });
   verify(
     "no fast-tier toggle for a model without serviceTiers",
     (await page.locator(".fast-tier").count()) === 0,
   );
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 }).catch(() => {});
   await chooseModelPickerModel(page, "fixture-model");
   await waitSnapshot(page, (s) => {
     const t = s.threads.find((x) => x.id === threadId);
     return t?.codexModel === "fixture-model";
   });
+  await page.locator(".model-effort-chip").click();
   await page.waitForSelector(".fast-tier", { timeout: 10000 });
   verify(
     "fast-tier toggle appears for an advertising model, unchecked",
@@ -223,6 +228,7 @@ export async function runCodexModelChecks({
     selDebug?.value.includes("Fixture Model"),
     selDebug,
   );
+  await page.locator(".model-effort-chip").click();
   await page.waitForSelector(".fast-tier", { timeout: 10000 });
   verify(
     "fast-tier checkbox reflects the persisted tier after restart",

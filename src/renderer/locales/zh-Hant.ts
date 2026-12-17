@@ -3,6 +3,15 @@
 // Traditional Chinese (zh-Hant) translation catalog (P2-49).
 
 export const zhHant: Record<string, string> = {
+  "Add context, files and commands": "加入上下文、檔案和命令",
+  "Mention a file": "提及檔案",
+  "Commands": "命令",
+  "Same-model": "同模型",
+  "Preset": "預設",
+  "Adaptive": "自適應",
+  "Send (Return)": "傳送（Return）",
+  "Return steers": "Return 即轉向",
+  "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "向 %@ 提出構建、修復或解釋的需求。@ 引用檔案和對話，/ 使用技能",
   "Thread list": "對話列表",
   "New thread": "新對話",
   "Search threads": "搜尋對話",

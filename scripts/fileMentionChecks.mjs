@@ -254,16 +254,14 @@ export async function runFileMentionChecks({
   // ---- downloads popover -------------------------------------------------
   // The settings snapshot reaches clientStore a hop after the invoke
   // resolves — wait until the popover wrapper is in the DOM.
-  await page.waitForFunction(() => !!document.querySelector(".dl-anchor"), {
-    timeout: 8000,
-  });
+  await page.waitForSelector(".ctx-add-btn", { timeout: 8000 });
   // DL-01: the attach button opens the frozen popover, newest first.
-  await page.locator(".attach-btn").click();
+  await page.locator(".ctx-add-btn").click();
   await page.waitForSelector(".dl-menu .dl-row", { timeout: 8000 });
   // The action rows render immediately — wait out the loading state
   // before reading the item rows.
   await page.waitForSelector(".dl-loading", { state: "detached", timeout: 8000 });
-  const dlHead = await page.locator(".dl-menu .suggest-head").innerText();
+  const dlHead = await page.locator(".dl-menu .suggest-head").first().innerText();
   verify("DL-01 popover header", dlHead === "Recent downloads", dlHead);
   const dlRows = await page.locator(".dl-menu .dl-row .suggest-name").allInnerTexts();
   // The reveal label follows the host platform, like DL-09: Finder on
@@ -287,7 +285,7 @@ export async function runFileMentionChecks({
   verify("DL-04 download row → attachment chip", true);
 
   // DL-05: Choose Files… passes through to the ordinary picker.
-  await page.locator(".attach-btn").click();
+  await page.locator(".ctx-add-btn").click();
   await page.locator(".dl-menu .dl-row", { hasText: "Choose Files…" }).dispatchEvent("mousedown");
   await page.locator(".attach-chip", { hasText: "chosen.txt" }).waitFor();
   verify("DL-05 Choose Files… reaches the native pick", true);
@@ -320,15 +318,19 @@ export async function runFileMentionChecks({
     { revealed, dlRecs },
   );
 
-  // DL-08: the setting gate — off means the button is the plain picker.
+  // DL-08: the setting gate — off hides the recent-download rows inside
+  // the context popover; the Choose Files row still reaches the plain picker.
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { recentDownloadsPicker: false }),
   );
-  await page.waitForFunction(
-    () => !document.querySelector(".dl-anchor"),
-    { timeout: 5000 },
+  await page.waitForSelector(".ctx-add-btn", { timeout: 5000 });
+  await page.locator(".ctx-add-btn").click();
+  await page.waitForSelector(".ctx-add-menu", { timeout: 5000 });
+  verify(
+    "DL-08 picker off → download rows hidden",
+    (await page.locator('.ctx-add-menu .dl-row', { hasText: "gamma-notes.txt" }).count()) === 0,
   );
-  await page.locator(".attach-btn").click();
+  await page.locator(".ctx-row-choose").dispatchEvent("mousedown");
   await page.locator(".attach-chip", { hasText: "chosen.txt" }).nth(1).waitFor();
   verify("DL-08 picker off → attach is direct", true);
   await page.evaluate(() =>
@@ -339,10 +341,10 @@ export async function runFileMentionChecks({
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
-  await page.locator(".attach-btn").click();
+  await page.locator(".ctx-add-btn").click();
   await page.waitForSelector(".dl-menu .dl-row", { timeout: 8000 });
   await page.waitForSelector(".dl-loading", { state: "detached", timeout: 8000 });
-  const zhHead = await page.locator(".dl-menu .suggest-head").innerText();
+  const zhHead = await page.locator(".dl-menu .suggest-head").first().innerText();
   const zhRows = await page.locator(".dl-menu .dl-row .suggest-name").allInnerTexts();
   // The reveal label follows the host platform: Finder on macOS, File
   // Explorer on Windows — either localized string proves the slot.
@@ -355,7 +357,7 @@ export async function runFileMentionChecks({
     { zhHead, zhRows },
   );
   await page.screenshot({ path: join(outDir, "downloads-popover-zh.png") });
-  await page.locator(".attach-btn").click(); // toggle the popover closed
+  await page.locator(".ctx-add-btn").click(); // toggle the popover closed
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "en" }),
   );

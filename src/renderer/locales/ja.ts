@@ -3,6 +3,15 @@
 // Japanese (ja) translation catalog (P2-49).
 
 export const ja: Record<string, string> = {
+  "Add context, files and commands": "コンテキスト・ファイル・コマンドを追加",
+  "Mention a file": "ファイルをメンション",
+  "Commands": "コマンド",
+  "Same-model": "同一モデル",
+  "Preset": "プリセット",
+  "Adaptive": "アダプティブ",
+  "Send (Return)": "送信 (Return)",
+  "Return steers": "Return で操縦",
+  "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "%@ に構築・修正・説明を依頼。@ でファイルやチャット、/ でスキル",
   "Thread list": "スレッド一覧",
   "New thread": "新規スレッド",
   "Search threads": "スレッドを検索",

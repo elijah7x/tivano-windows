@@ -1,10 +1,14 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Composer: multiline input, Enter sends / Shift+Enter newline. While a
-// turn runs (F08 frozen parity): Enter stops the turn and sends the
-// moment the stop lands; Ctrl/Cmd+Enter or Queue steers behind it. The
-// draft lives in the client store keyed by thread id — switching
-// threads, remounts and failed sends never lose text.
+// Composer: one rounded floating card (frozen ComposerView.swift,
+// ComposerTextView.swift @ v3.4.0) — the text field on top growing to
+// five lines, the controls in one bottom row: the fused model/effort/
+// sub-agent chip on the left; permissions, the context (@) trigger, the
+// usage ring and the round send/stop button on the right. Enter sends /
+// Shift+Enter newline. While a turn runs (F08 frozen parity): Enter
+// stops the turn and sends the moment the stop lands; Ctrl/Cmd+Enter
+// steers behind it. The draft lives in the client store keyed by thread
+// id — switching threads, remounts and failed sends never lose text.
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ChatThread, DownloadItem } from "../../shared/types";
@@ -14,7 +18,7 @@ import {
   slashSuggestions,
   type SlashCommand,
 } from "../../shared/slashCommands";
-import { mentionQueryAt } from "../../shared/fileMention";
+import { encodeThreadMentionToken, mentionQueryAt } from "../../shared/fileMention";
 import { quoteExcerpt } from "../../shared/replyQuote";
 import { useT } from "../locale";
 import { api, clientStore, tryCall } from "../client";
@@ -24,14 +28,6 @@ import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
-import {
-  ChromeSegmentedPicker,
-  PopoverDivider,
-  PopoverItem,
-  PopoverMenu,
-  PopoverNote,
-  PopoverSectionHeader,
-} from "./ChromeControls";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
 function fmtSize(n: number): string {
@@ -189,88 +185,6 @@ export function Composer(props: {
     attachNoteFor(r.dropped);
   };
 
-  // F05 downloads popover — frozen DownloadsPopover: the attach button
-  // lists the newest downloads first (settings.recentDownloadsPicker,
-  // default on); "Choose Files…" reaches the ordinary dialog.
-  const dlPicker =
-    clientStore.snapshot?.settings.recentDownloadsPicker !== false;
-  const [dlOpen, setDlOpen] = useState(false);
-  const [dlItems, setDlItems] = useState<DownloadItem[] | null>(null);
-  const dlButtonRef = useRef<HTMLButtonElement>(null);
-  const { popRef: dlMenuRef, position: dlMenuPos } = useAnchoredPopover<HTMLDivElement>({
-    open: dlOpen && dlPicker,
-    targetKey: dlOpen ? `${thread.id}:downloads` : null,
-    anchorRef: dlButtonRef,
-    estimatedSize: { width: 380, height: 260 },
-    preferredSide: "top",
-    align: "end",
-    constrainSideHeight: true,
-    gap: 4,
-    maxWidth: 420,
-    maxHeight: 240,
-    layoutKey: `${dlItems === null ? "loading" : dlItems.length}`,
-  });
-  useEffect(() => {
-    if (!dlOpen) return;
-    const down = (event: MouseEvent): void => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (dlButtonRef.current?.contains(target) || dlMenuRef.current?.contains(target)) return;
-      setDlOpen(false);
-    };
-    const key = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setDlOpen(false);
-    };
-    const blur = (): void => setDlOpen(false);
-    document.addEventListener("mousedown", down, true);
-    document.addEventListener("keydown", key, true);
-    window.addEventListener("blur", blur);
-    return () => {
-      document.removeEventListener("mousedown", down, true);
-      document.removeEventListener("keydown", key, true);
-      window.removeEventListener("blur", blur);
-    };
-  }, [dlOpen, dlMenuRef]);
-  const toggleDownloads = async () => {
-    if (dlOpen) {
-      setDlOpen(false);
-      return;
-    }
-    setDlOpen(true);
-    setDlItems(null);
-    try {
-      const items = (await api().invoke("downloads:list", {})) as DownloadItem[];
-      setDlItems(items);
-    } catch {
-      setDlItems([]);
-    }
-  };
-  const pickDownload = async (id: string) => {
-    setDlOpen(false);
-    const r = await clientStore.attachDownloads(thread.id, [id]);
-    attachNoteFor(r.dropped);
-  };
-
-  // F05 paste/drop — frozen ComposerTextView.paste: file URLs and
-  // textless image data attach instead of inserting text. The renderer
-  // ships the bytes it already holds; attachment payloads never carry paths.
-  const attachFileList = async (list: FileList | File[]) => {
-    const files: { name: string; data: Uint8Array }[] = [];
-    for (const f of Array.from(list).slice(0, 32)) {
-      try {
-        const data = new Uint8Array(await f.arrayBuffer());
-        const ext = f.type.startsWith("image/") ? f.type.slice(6).split(";")[0] : "";
-        const name = f.name || (ext ? `pasted-image.${ext}` : `pasted-file-${files.length + 1}`);
-        files.push({ name, data });
-      } catch {
-        // Unreadable files are skipped, like unreadable dialog picks.
-      }
-    }
-    if (!files.length) return;
-    const r = await clientStore.attachBlobs(thread.id, files);
-    attachNoteFor(r.dropped);
-  };
-
   // F05 slash + @-mention suggestions — frozen
   // ComposerView.SuggestionState: the whitespace-bounded word under the
   // caret opens the draft with "/" or begins with "@". Escape hides the
@@ -286,7 +200,7 @@ export function Composer(props: {
   const slashItems =
     slash && dismissedText !== text
       ? slashSuggestions(
-          builtinSlashCommands(clientStore.snapshot?.info.supportsCompact === true),
+          builtinSlashCommands(clientStore.snapshot?.info?.supportsCompact === true),
           slash.query,
           recent,
         )
@@ -322,14 +236,55 @@ export function Composer(props: {
   const suggestOpen = items.length > 0 || fileRows.length > 0;
   const sel = Math.min(selIdx, Math.max(0, (items.length || fileRows.length) - 1));
 
-  const pick = (c: SlashCommand) => {
-    clientStore.setDraftCommand(thread.id, {
-      name: c.name,
-      detail: c.detail,
-      isBuiltIn: c.isBuiltIn,
+  // P0-12: the editor owns the full card width and grows to five lines,
+  // then scrolls (frozen ComposerEditorField.maxComposerLines = 5).
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "0px";
+    const line = 20;
+    const maxH = line * 5 + 4;
+    const minH = line + 4;
+    const full = el.scrollHeight;
+    el.style.height = `${Math.min(Math.max(full, minH), maxH)}px`;
+    el.style.overflowY = full > maxH ? "auto" : "hidden";
+  }, [text, thread.id]);
+
+  const insertAtCaret = (token: string) => {
+    const at = Math.max(0, Math.min(caret, text.length));
+    const next = text.slice(0, at) + token + text.slice(at);
+    clientStore.setDraft(thread.id, next);
+    const pos = at + token.length;
+    setCaret(pos);
+    requestAnimationFrame(() => {
+      const el = taRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
     });
+  };
+
+  const pick = (c: SlashCommand) => {
+    // Frozen pick(): the typed slash word leaves the draft. The built-in
+    // plan command never becomes a chip — it flips the thread's
+    // interaction mode (frozen togglePlanMode).
+    if (slash) {
+      const next = text.slice(0, slash.start) + text.slice(slash.end);
+      clientStore.setDraft(thread.id, next);
+      setCaret(slash.start);
+    }
+    if (c.isBuiltIn && c.name === "plan") {
+      const nextMode = thread.interactionMode === "plan" ? "build" : "plan";
+      tryCall("threads:set-interaction-mode", { threadId: thread.id, mode: nextMode });
+    } else {
+      clientStore.setDraftCommand(thread.id, {
+        name: c.name,
+        detail: c.detail,
+        isBuiltIn: c.isBuiltIn,
+      });
+    }
     setSelIdx(0);
-    setCaret(0);
     taRef.current?.focus();
   };
   const pickFile = (path: string) => {
@@ -363,9 +318,85 @@ export function Composer(props: {
     if (running && !editTarget) void clientStore.interruptSendDraft(thread.id);
     else void clientStore.sendDraft(thread.id);
   };
-  const queue = () => {
-    if (readOnly) return;
-    void clientStore.queueDraft(thread.id);
+
+  // P0-12: the context (@) trigger — frozen ContextAddButton opening
+  // ComposerContextPopover: file mentions, thread mentions, the command
+  // list with the plan toggle, and the attachment rows (recent downloads
+  // first, then the file dialog).
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const [ctxItems, setCtxItems] = useState<DownloadItem[] | null>(null);
+  const ctxButtonRef = useRef<HTMLButtonElement>(null);
+  const { popRef: ctxMenuRef, position: ctxMenuPos } = useAnchoredPopover<HTMLDivElement>({
+    open: ctxOpen,
+    targetKey: ctxOpen ? `${thread.id}:ctx-add` : null,
+    anchorRef: ctxButtonRef,
+    estimatedSize: { width: 340, height: 320 },
+    preferredSide: "top",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 6,
+    maxWidth: 400,
+    layoutKey: `${ctxItems === null ? "loading" : ctxItems.length}:${thread.interactionMode ?? "build"}`,
+  });
+  useEffect(() => {
+    if (!ctxOpen) return;
+    const down = (event: MouseEvent): void => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (ctxButtonRef.current?.contains(target) || ctxMenuRef.current?.contains(target)) return;
+      setCtxOpen(false);
+    };
+    const key = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setCtxOpen(false);
+    };
+    const blur = (): void => setCtxOpen(false);
+    document.addEventListener("mousedown", down, true);
+    document.addEventListener("keydown", key, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("mousedown", down, true);
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", blur);
+    };
+  }, [ctxOpen, ctxMenuRef]);
+  const toggleContextMenu = async () => {
+    if (ctxOpen) {
+      setCtxOpen(false);
+      return;
+    }
+    setCtxOpen(true);
+    setCtxItems(null);
+    try {
+      const items = (await api().invoke("downloads:list", {})) as DownloadItem[];
+      setCtxItems(items);
+    } catch {
+      setCtxItems([]);
+    }
+  };
+  const pickDownload = async (id: string) => {
+    setCtxOpen(false);
+    const r = await clientStore.attachDownloads(thread.id, [id]);
+    attachNoteFor(r.dropped);
+  };
+
+  // F05 paste/drop — frozen ComposerTextView.paste: file URLs and
+  // textless image data attach instead of inserting text. The renderer
+  // ships the bytes it already holds; attachment payloads never carry paths.
+  const attachFileList = async (list: FileList | File[]) => {
+    const files: { name: string; data: Uint8Array }[] = [];
+    for (const f of Array.from(list).slice(0, 32)) {
+      try {
+        const data = new Uint8Array(await f.arrayBuffer());
+        const ext = f.type.startsWith("image/") ? f.type.slice(6).split(";")[0] : "";
+        const name = f.name || (ext ? `pasted-image.${ext}` : `pasted-file-${files.length + 1}`);
+        files.push({ name, data });
+      } catch {
+        // Unreadable files are skipped, like unreadable dialog picks.
+      }
+    }
+    if (!files.length) return;
+    const r = await clientStore.attachBlobs(thread.id, files);
+    attachNoteFor(r.dropped);
   };
 
   // The queue hint reflects the effective queueChat binding — it tracks
@@ -389,9 +420,20 @@ export function Composer(props: {
     clientStore.snapshot?.settings.shortcuts,
     isDarwin,
   );
-  const queueTitle = queueChord
-    ? t("Queue behind the running turn (%@)", chordLabel(queueChord, isDarwin))
-    : t("Queue behind the running turn");
+  const planOn = thread.interactionMode === "plan";
+  const otherThreads = (clientStore.snapshot?.threads ?? [])
+    .filter((x) => x.id !== thread.id && !x.isArchived && !x.hydraHead)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 5);
+  const supportsCompact = clientStore.snapshot?.info?.supportsCompact === true;
+  const dlPicker = clientStore.snapshot?.settings.recentDownloadsPicker !== false;
+  const isDarwin2 = isDarwin;
+  const sendEnabled = running || !!(text.trim() || command || attachments.length);
+  const sendTitle = running
+    ? `${t("Stop")} · ${t("Return steers")}`
+    : queueChord
+      ? `${t("Send (Return)")} · ${t("Queue behind the running turn (%@)", chordLabel(queueChord, isDarwin))}`
+      : t("Send (Return)");
 
   return (
     <div
@@ -425,380 +467,436 @@ export function Composer(props: {
         }
       }}
     >
-      <div className="composer-modes">
-        <RuntimeModePicker thread={thread} readOnly={readOnly} />
-        <ChromeSegmentedPicker
-          className="imode-toggle"
-          ariaLabel={t("Interaction mode")}
-          value={thread.interactionMode ?? "build"}
-          disabled={readOnly}
-          options={[
-            { value: "build" as const, label: t("Build") },
-            { value: "plan" as const, label: t("Plan") },
-          ]}
-          onChange={(mode) =>
-            tryCall("threads:set-interaction-mode", { threadId: thread.id, mode })
-          }
-        />
-        {props.mode === "codex" && <ModelPicker thread={thread} readOnly={readOnly} />}
-        <span className="composer-modes-end">
-          <ContextMeter thread={thread} />
-        </span>
-      </div>
-      {editTarget && (
-        <div className="edit-banner" role="status">
-          <span className="edit-banner-text">
-            {t("Editing an earlier message — sending rewinds the chat to before it; file changes are kept.")}
-          </span>
-          <button
-            className="edit-banner-x"
-            aria-label={t("Cancel edit")}
-            title={t("Cancel edit")}
-            onClick={() => clientStore.clearEditTarget(thread.id)}
-          >
-            ×
-          </button>
-        </div>
-      )}
-      <FollowUpQueue thread={thread} readOnly={readOnly} />
-      {(command || attachments.length > 0 || quotes.length > 0) && (
-        <div className="composer-chips">
-          {command && (
-            <span className="cmd-chip" title={t(command.detail)}>
-              <span className="cmd-chip-name">/{command.name}</span>
-              <button
-                className="cmd-chip-x"
-                aria-label={t("Remove command")}
-                disabled={readOnly}
-                onClick={() => clientStore.setDraftCommand(thread.id, undefined)}
-              >
-                ×
-              </button>
+      <div className="composer-col">
+        {editTarget && (
+          <div className="edit-banner" role="status">
+            <span className="edit-banner-text">
+              {t("Editing an earlier message — sending rewinds the chat to before it; file changes are kept.")}
             </span>
+            <button
+              className="edit-banner-x"
+              aria-label={t("Cancel edit")}
+              title={t("Cancel edit")}
+              onClick={() => clientStore.clearEditTarget(thread.id)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        <FollowUpQueue thread={thread} readOnly={readOnly} />
+        <div className="composer-card">
+          {(command || attachments.length > 0 || quotes.length > 0) && (
+            <div className="composer-chips">
+              {command && (
+                <span className="cmd-chip" title={t(command.detail)}>
+                  <span className="cmd-chip-name">/{command.name}</span>
+                  <button
+                    className="cmd-chip-x"
+                    aria-label={t("Remove command")}
+                    disabled={readOnly}
+                    onClick={() => clientStore.setDraftCommand(thread.id, undefined)}
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
+              {quotes.map((q) => (
+                <span className="quote-chip" key={q.id} title={q.text}>
+                  <span className="quote-chip-text">{quoteExcerpt(q.text)}</span>
+                  <button
+                    className="quote-chip-x"
+                    aria-label={t("Remove quote")}
+                    disabled={readOnly}
+                    onClick={() => clientStore.removeDraftQuote(thread.id, q.id)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {attachments.map((a) => (
+                <AttachChip
+                  key={a.id}
+                  threadId={thread.id}
+                  id={a.id}
+                  name={a.name}
+                  size={a.size}
+                  readOnly={readOnly}
+                  onRemove={() => void clientStore.removeDraftAttachment(thread.id, a.id)}
+                />
+              ))}
+            </div>
           )}
-          {quotes.map((q) => (
-            <span className="quote-chip" key={q.id} title={q.text}>
-              <span className="quote-chip-text">{quoteExcerpt(q.text)}</span>
-              <button
-                className="quote-chip-x"
-                aria-label={t("Remove quote")}
-                disabled={readOnly}
-                onClick={() => clientStore.removeDraftQuote(thread.id, q.id)}
+          {attachNote && <div className="composer-note">{attachNote}</div>}
+          <div className="composer-input-wrap">
+            {suggestOpen && (
+              <div
+                className="suggest-menu"
+                role="listbox"
+                aria-label={
+                  items.length > 0
+                    ? t("Commands · Recently used first")
+                    : t("Files")
+                }
               >
-                ×
-              </button>
-            </span>
-          ))}
-          {attachments.map((a) => (
-            <AttachChip
-              key={a.id}
-              threadId={thread.id}
-              id={a.id}
-              name={a.name}
-              size={a.size}
-              readOnly={readOnly}
-              onRemove={() => void clientStore.removeDraftAttachment(thread.id, a.id)}
+                {items.length > 0 ? (
+                  <>
+                    <div className="suggest-head">{t("Commands · Recently used first")}</div>
+                    {items.map((c, i) => (
+                      <button
+                        key={c.name}
+                        role="option"
+                        aria-selected={i === sel}
+                        className={`suggest-row${i === sel ? " sel" : ""}`}
+                        onMouseEnter={() => setSelIdx(i)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          pick(c);
+                        }}
+                      >
+                        <span className="suggest-name">/{c.name}</span>
+                        <span className="suggest-detail">{t(c.detail)}</span>
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                  <div className="suggest-head">{t("Files")}</div>
+                    {fileRows.map((p, i) => (
+                      <button
+                        key={p}
+                        role="option"
+                        aria-selected={i === sel}
+                        className={`suggest-row${i === sel ? " sel" : ""}`}
+                        onMouseEnter={() => setSelIdx(i)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          pickFile(p);
+                        }}
+                      >
+                        <span className="suggest-name">
+                          {p.slice(p.lastIndexOf("/") + 1)}
+                        </span>
+                        <span className="suggest-detail">{p}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+            <textarea
+              ref={taRef}
+              aria-label={t("Message")}
+              className={showsPrediction ? "has-prediction" : undefined}
+              placeholder={
+                readOnly
+                  ? t("read-only: close failed earlier — no new work is accepted")
+                  : planOn
+                    ? t("Describe what you want to plan")
+                    : t("Ask %@ to build, fix or explain. @ for files & chats, / for skills", providerName)
+              }
+              value={text}
+              rows={1}
+              disabled={readOnly}
+              onCompositionStart={() => {
+                if (showsPrediction) clientStore.dismissPrediction(thread.id);
+              }}
+              onChange={(e) => {
+                clientStore.setDraft(thread.id, e.target.value);
+                setCaret(e.target.selectionStart);
+                if (dismissedText !== null && e.target.value !== dismissedText)
+                  setDismissedText(null);
+                setSelIdx(0);
+              }}
+              onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
+              onPaste={(e) => {
+                if (readOnly) return;
+                const fl = e.clipboardData?.files;
+                if (fl && fl.length > 0) {
+                  e.preventDefault();
+                  void attachFileList(fl);
+                }
+                // No files → the default text paste proceeds untouched.
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (suggestOpen) {
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSelIdx((i) => Math.max(0, i - 1));
+                    return;
+                  }
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    const rows = items.length || fileRows.length;
+                    setSelIdx((i) => Math.min(rows - 1, i + 1));
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setDismissedText(text);
+                    return;
+                  }
+                  if (e.key === "Enter" || e.key === "Tab") {
+                    e.preventDefault();
+                    const item = items.length > 0 ? items[sel] : fileRows[sel];
+                    if (item === undefined) return;
+                    if (items.length > 0) pick(item as SlashCommand);
+                    else pickFile(item as string);
+                    return;
+                  }
+                }
+                if (
+                  showsPrediction &&
+                  !e.shiftKey &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.altKey &&
+                  (e.key === "Tab" || e.key === "ArrowRight")
+                ) {
+                  e.preventDefault();
+                  const accepted = prediction;
+                  if (accepted && clientStore.acceptPrediction(thread.id)) {
+                    setCaret(accepted.length);
+                    requestAnimationFrame(() => {
+                      const el = taRef.current;
+                      if (el) {
+                        el.focus();
+                        el.setSelectionRange(accepted.length, accepted.length);
+                      }
+                    });
+                  }
+                  return;
+                }
+                if (
+                  showsPrediction &&
+                  e.key === "Escape" &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.altKey
+                ) {
+                  e.preventDefault();
+                  clientStore.dismissPrediction(thread.id);
+                  return;
+                }
+                if (e.key === "Backspace" && text === "" && command) {
+                  e.preventDefault();
+                  clientStore.setDraftCommand(thread.id, undefined);
+                  return;
+                }
+                // Frozen backspace order: the command chip goes first, then
+                // the last reply quote peels off the next empty backspace.
+                if (e.key === "Backspace" && text === "" && !command && quotes.length > 0) {
+                  e.preventDefault();
+                  clientStore.removeDraftQuote(thread.id, quotes[quotes.length - 1]!.id);
+                  return;
+                }
+                // After the command and quotes are gone the last attachment
+                // chip peels off on the next empty backspace.
+                if (e.key === "Backspace" && text === "" && !command && attachments.length > 0) {
+                  e.preventDefault();
+                  const last = attachments[attachments.length - 1];
+                  if (last) void clientStore.removeDraftAttachment(thread.id, last.id);
+                  return;
+                }
+                if (e.key !== "Enter") return;
+                if (e.shiftKey) return; // newline
+                // ⌘↵/Ctrl+↵ is the queueChat command — the app-level shortcut
+                // dispatcher owns it (queues while running, sends while idle).
+                if (e.ctrlKey || e.metaKey) return;
+                e.preventDefault();
+                send();
+              }}
             />
-          ))}
-        </div>
-      )}
-      {attachNote && <div className="composer-note">{attachNote}</div>}
-      <div className="composer-input-wrap">
-        {suggestOpen && (
-          <div
-            className="suggest-menu"
-            role="listbox"
-            aria-label={
-              items.length > 0
-                ? t("Commands · Recently used first")
-                : t("Files")
-            }
-          >
-            {items.length > 0 ? (
-              <>
-                <div className="suggest-head">{t("Commands · Recently used first")}</div>
-                {items.map((c, i) => (
-                  <button
-                    key={c.name}
-                    role="option"
-                    aria-selected={i === sel}
-                    className={`suggest-row${i === sel ? " sel" : ""}`}
-                    onMouseEnter={() => setSelIdx(i)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      pick(c);
-                    }}
-                  >
-                    <span className="suggest-name">/{c.name}</span>
-                    <span className="suggest-detail">{t(c.detail)}</span>
-                  </button>
-                ))}
-              </>
-            ) : (
-              <>
-                <div className="suggest-head">{t("Files")}</div>
-                {fileRows.map((p, i) => (
-                  <button
-                    key={p}
-                    role="option"
-                    aria-selected={i === sel}
-                    className={`suggest-row${i === sel ? " sel" : ""}`}
-                    onMouseEnter={() => setSelIdx(i)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      pickFile(p);
-                    }}
-                  >
-                    <span className="suggest-name">
-                      {p.slice(p.lastIndexOf("/") + 1)}
-                    </span>
-                    <span className="suggest-detail">{p}</span>
-                  </button>
-                ))}
-              </>
+            {showsPrediction && (
+              <div className="composer-prediction" aria-live="off">
+                <span className="composer-prediction-text">{prediction}</span>
+                <span className="composer-prediction-hint">{t("Press Tab to accept")}</span>
+              </div>
             )}
           </div>
-        )}
-        <textarea
-          ref={taRef}
-          aria-label={t("Message")}
-          className={showsPrediction ? "has-prediction" : undefined}
-          placeholder={
-            readOnly
-              ? t("read-only: close failed earlier — no new work is accepted")
-              : thread.interactionMode === "plan"
-                ? t("Describe what you want to plan")
-                : t("Ask %@ to build, fix or explain.", providerName)
-          }
-          value={text}
-          rows={2}
-          disabled={readOnly}
-          onCompositionStart={() => {
-            if (showsPrediction) clientStore.dismissPrediction(thread.id);
-          }}
-          onChange={(e) => {
-            clientStore.setDraft(thread.id, e.target.value);
-            setCaret(e.target.selectionStart);
-            if (dismissedText !== null && e.target.value !== dismissedText)
-              setDismissedText(null);
-            setSelIdx(0);
-          }}
-          onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
-          onPaste={(e) => {
-            if (readOnly) return;
-            const fl = e.clipboardData?.files;
-            if (fl && fl.length > 0) {
-              e.preventDefault();
-              void attachFileList(fl);
-            }
-            // No files → the default text paste proceeds untouched.
-          }}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (suggestOpen) {
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setSelIdx((i) => Math.max(0, i - 1));
-                return;
-              }
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                const rows = items.length || fileRows.length;
-                setSelIdx((i) => Math.min(rows - 1, i + 1));
-                return;
-              }
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setDismissedText(text);
-                return;
-              }
-              if (e.key === "Enter" || e.key === "Tab") {
-                e.preventDefault();
-                const item = items.length > 0 ? items[sel] : fileRows[sel];
-                if (item === undefined) return;
-                if (items.length > 0) pick(item as SlashCommand);
-                else pickFile(item as string);
-                return;
-              }
-            }
-            if (
-              showsPrediction &&
-              !e.shiftKey &&
-              !e.ctrlKey &&
-              !e.metaKey &&
-              !e.altKey &&
-              (e.key === "Tab" || e.key === "ArrowRight")
-            ) {
-              e.preventDefault();
-              const accepted = prediction;
-              if (accepted && clientStore.acceptPrediction(thread.id)) {
-                setCaret(accepted.length);
-                requestAnimationFrame(() => {
-                  const el = taRef.current;
-                  if (el) {
-                    el.focus();
-                    el.setSelectionRange(accepted.length, accepted.length);
-                  }
-                });
-              }
-              return;
-            }
-            if (
-              showsPrediction &&
-              e.key === "Escape" &&
-              !e.ctrlKey &&
-              !e.metaKey &&
-              !e.altKey
-            ) {
-              e.preventDefault();
-              clientStore.dismissPrediction(thread.id);
-              return;
-            }
-            if (e.key === "Backspace" && text === "" && command) {
-              e.preventDefault();
-              clientStore.setDraftCommand(thread.id, undefined);
-              return;
-            }
-            // Frozen backspace order: the command chip goes first, then
-            // the last reply quote peels off the next empty backspace.
-            if (e.key === "Backspace" && text === "" && !command && quotes.length > 0) {
-              e.preventDefault();
-              clientStore.removeDraftQuote(thread.id, quotes[quotes.length - 1]!.id);
-              return;
-            }
-            // After the command and quotes are gone the last attachment
-            // chip peels off on the next empty backspace.
-            if (e.key === "Backspace" && text === "" && !command && attachments.length > 0) {
-              e.preventDefault();
-              const last = attachments[attachments.length - 1];
-              if (last) void clientStore.removeDraftAttachment(thread.id, last.id);
-              return;
-            }
-            if (e.key !== "Enter") return;
-            if (e.shiftKey) return; // newline
-            // ⌘↵/Ctrl+↵ is the queueChat command — the app-level shortcut
-            // dispatcher owns it (queues while running, sends while idle).
-            if (e.ctrlKey || e.metaKey) return;
-            e.preventDefault();
-            send();
-          }}
-        />
-        {showsPrediction && (
-          <div className="composer-prediction" aria-live="off">
-            <span className="composer-prediction-text">{prediction}</span>
-            <span className="composer-prediction-hint">{t("Press Tab to accept")}</span>
-          </div>
-        )}
-      </div>
-      {dlPicker ? (
-        <span className="dl-anchor">
-          <button
-            ref={dlButtonRef}
-            className={`attach-btn${dlOpen ? " on" : ""}`}
-            title={t("Attach files")}
-            aria-label={t("Attach files")}
-            aria-expanded={dlOpen}
-            disabled={readOnly}
-            onClick={() => void toggleDownloads()}
-          >
-            📎
-          </button>
-          {dlOpen && (
-            <PopoverMenu
-              ref={dlMenuRef}
-              className="suggest-menu dl-menu"
-              role="menu"
-              aria-label={t("Recent downloads")}
-              style={anchoredPopoverStyle(dlMenuPos)}
-            >
-              <PopoverSectionHeader className="suggest-head" title={t("Recent downloads")} />
-              {dlItems === null ? (
-                <PopoverNote className="dl-loading" aria-label={t("Loading")}>…</PopoverNote>
-              ) : dlItems.length === 0 ? (
-                <PopoverNote className="dl-empty">
-                  {t("No downloads yet. Anything you download appears here.")}
-                </PopoverNote>
-              ) : (
-                dlItems.map((d) => (
-                  <PopoverItem
-                    key={d.id}
+          <div className="composer-controls">
+            <div className="composer-controls-left">
+              {props.mode === "codex" && <ModelPicker thread={thread} readOnly={readOnly} />}
+            </div>
+            <span className="composer-controls-flex" aria-hidden="true" />
+            <RuntimeModePicker thread={thread} readOnly={readOnly} />
+            <span className="ctx-add">
+              <button
+                ref={ctxButtonRef}
+                type="button"
+                className={`ctx-add-btn${ctxOpen ? " on" : ""}`}
+                title={t("Add context, files and commands")}
+                aria-label={t("Add context, files and commands")}
+                aria-haspopup="menu"
+                aria-expanded={ctxOpen}
+                disabled={readOnly}
+                onClick={() => void toggleContextMenu()}
+              >
+                @
+              </button>
+              {ctxOpen && (
+                <div
+                  ref={ctxMenuRef}
+                  className="ctx-add-menu suggest-menu dl-menu"
+                  role="menu"
+                  aria-label={t("Add context")}
+                  style={anchoredPopoverStyle(ctxMenuPos)}
+                >
+                  {dlPicker && (
+                    <>
+                      <div className="suggest-head">{t("Recent downloads")}</div>
+                      {ctxItems === null && (
+                        <div className="dl-loading" aria-label={t("Loading")}>…</div>
+                      )}
+                      {ctxItems !== null &&
+                        ctxItems.slice(0, 5).map((d) => (
+                          <button
+                            key={d.id}
+                            role="menuitem"
+                            className="suggest-row dl-row"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              void pickDownload(d.id);
+                            }}
+                          >
+                            <span className="dl-icon" aria-hidden="true">{d.isImage ? "🖼" : "📄"}</span>
+                            <span className="suggest-name">{d.name}</span>
+                            <span className="suggest-detail dl-size">{d.size > 0 ? fmtSize(d.size) : ""}</span>
+                          </button>
+                        ))}
+                      <button
+                        role="menuitem"
+                        className="suggest-row dl-row"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setCtxOpen(false);
+                          void api().invoke("downloads:reveal", {});
+                        }}
+                      >
+                        <span className="dl-icon" aria-hidden="true">📂</span>
+                        <span className="suggest-name">{t(isDarwin2 ? "Show in Finder" : "Show in File Explorer")}</span>
+                      </button>
+                    
+                    </>
+                  )}
+                  <div className="suggest-head">{t("Files")}</div>
+                  <button
                     role="menuitem"
-                    className="suggest-row dl-row"
-                    leading={<span className="dl-icon" aria-hidden="true">{d.isImage ? "🖼" : "📄"}</span>}
-                    title={<span className="suggest-name">{d.name}</span>}
-                    detail={<span className="suggest-detail dl-size">{d.size > 0 ? fmtSize(d.size) : ""}</span>}
+                    className="suggest-row ctx-row-mention"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      void pickDownload(d.id);
+                      setCtxOpen(false);
+                      insertAtCaret("@");
                     }}
-                  />
-                ))
+                  >
+                    <span className="suggest-name">{t("Mention a file")}</span>
+                    <span className="suggest-detail">@</span>
+                  </button>
+                  <button
+                    role="menuitem"
+                    className="suggest-row dl-row ctx-row-choose"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setCtxOpen(false);
+                      void attach();
+                    }}
+                  >
+                    <span className="suggest-name">{t("Choose Files…")}</span>
+                  </button>
+                  {otherThreads.length > 0 && (
+                    <>
+                      <div className="suggest-head">{t("Threads")}</div>
+                      {otherThreads.map((x) => (
+                        <button
+                          key={x.id}
+                          role="menuitem"
+                          className="suggest-row ctx-row-thread"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setCtxOpen(false);
+                            insertAtCaret(
+                              encodeThreadMentionToken(x.id, x.title || t("Untitled")) + " ",
+                            );
+                          }}
+                        >
+                          <span className="suggest-name">{x.title || t("Untitled")}</span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  <div className="suggest-head">{t("Commands")}</div>
+                  <button
+                    role="menuitemradio"
+                    aria-checked={planOn}
+                    className="suggest-row ctx-row-plan"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setCtxOpen(false);
+                      tryCall("threads:set-interaction-mode", {
+                        threadId: thread.id,
+                        mode: planOn ? "build" : "plan",
+                      });
+                    }}
+                  >
+                    <span className="suggest-name">{t("Turn plan mode on or off")}</span>
+                    <span className="suggest-detail" aria-hidden="true">{planOn ? "✓" : ""}</span>
+                  </button>
+                  {supportsCompact && (
+                    <button
+                      role="menuitem"
+                      className="suggest-row ctx-row-compact"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setCtxOpen(false);
+                        clientStore.setDraftCommand(thread.id, {
+                          name: "compact",
+                          detail: "Summarize the conversation to free up context",
+                          isBuiltIn: true,
+                        });
+                      }}
+                    >
+                      <span className="suggest-name">{t("Summarize the conversation to free up context")}</span>
+                      <span className="suggest-detail">/compact</span>
+                    </button>
+                  )}
+                </div>
               )}
-              <PopoverDivider />
-              <PopoverItem
-                role="menuitem"
-                className="suggest-row dl-row"
-                leading={<span className="dl-icon" aria-hidden="true">📂</span>}
-                title={<span className="suggest-name">{t(isDarwin ? "Show in Finder" : "Show in File Explorer")}</span>}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  setDlOpen(false);
-                  void api().invoke("downloads:reveal", {});
-                }}
-              />
-              <PopoverItem
-                role="menuitem"
-                className="suggest-row dl-row"
-                leading={<span className="dl-icon" aria-hidden="true">📄</span>}
-                title={<span className="suggest-name">{t("Choose Files…")}</span>}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  setDlOpen(false);
-                  void attach();
-                }}
-              />
-            </PopoverMenu>
-          )}
-        </span>
-      ) : (
-        <button
-          className="attach-btn"
-          title={t("Attach files")}
-          aria-label={t("Attach files")}
-          disabled={readOnly}
-          onClick={() => void attach()}
-        >
-          📎
-        </button>
-      )}
-      {running ? (
-        <>
-          <button
-            className="queue-btn"
-            title={queueTitle}
-            // Queued entries are text-only — an attachment-only draft
-            // cannot queue (Send consumes the chips directly).
-            disabled={readOnly || (!text.trim() && !command) || pending}
-            onClick={queue}
-          >
-            {t("Queue")}
-          </button>
-          <button onClick={() => tryCall("turns:cancel", { threadId: thread.id })}>
-            {t("Stop")}
-          </button>
-        </>
-      ) : (
-        <button
-          className="primary"
-          onClick={send}
-          disabled={readOnly || (!text.trim() && !command && !attachments.length) || pending}
-        >
-          {t("Send")}
-        </button>
-      )}
-      {/* F22/F26 frozen ComposerWorkingDots — accent dots wave along the
-          pill's bottom while a turn runs; reduced motion takes it out in CSS. */}
-      {running && <div className="work-dots" aria-hidden="true" />}
+            </span>
+            <ContextMeter thread={thread} />
+            <button
+              type="button"
+              className={`send-btn primary${sendEnabled && !readOnly ? " on" : ""}`}
+              aria-label={running ? t("Stop") : t("Send")}
+              title={sendTitle}
+              disabled={readOnly || (!running && !text.trim() && !command && !attachments.length) || (!running && pending)}
+              onClick={() => {
+                if (running) tryCall("turns:cancel", { threadId: thread.id });
+                else send();
+              }}
+            >
+              {running ? (
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" fill="currentColor" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                  <path
+                    d="M7 11.5v-8M3.5 6.5 7 3l3.5 3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
+            </button>
+          </div>
+          {/* F22/F26 frozen ComposerWorkingDots — accent dots wave along the
+              card's bottom while a turn runs; reduced motion takes it out in CSS. */}
+          {running && <div className="work-dots" aria-hidden="true" />}
+        </div>
+      </div>
     </div>
   );
 }

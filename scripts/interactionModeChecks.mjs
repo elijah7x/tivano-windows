@@ -58,7 +58,21 @@ export async function runInteractionModeChecks({
     const th = s.threads.find((x) => x.id === threadId);
     return th?.messages.at(-1)?.content ?? "";
   };
-  const imode = (page, m) => page.locator(`.imode-toggle .chrome-segment:has-text("${m}")`);
+  // P0-12: the segmented control is gone — plan mode flips with its
+  // shortcut (Ctrl+Shift+P) or the built-in /plan suggestion, and the
+  // composer shows it through the placeholder copy.
+  const planPlaceholder = "Describe what you want to plan";
+  const askPlaceholder = () =>
+    page.locator(".composer textarea").getAttribute("placeholder");
+  const togglePlanShortcut = async () => {
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${mod}+Shift+P`);
+  };
+  const togglePlanSlash = async () => {
+    await page.locator(".composer textarea").fill("/plan");
+    await page.waitForSelector('.suggest-menu .suggest-row', { timeout: 5000 });
+    await page.locator(".composer textarea").press("Enter");
+  };
 
   // --- session I1: default build, plan on the wire, toggle back ---------
   let s = await launch({}, "s-imode-a");
@@ -69,11 +83,11 @@ export async function runInteractionModeChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   const tid = await newCodexThread(page, "IMode Proj");
 
-  await page.waitForSelector(".imode-toggle", { timeout: 10000 });
+  await page.waitForSelector(".composer textarea", { timeout: 10000 });
   verify(
-    "interaction toggle defaults to build",
-    (await imode(page, "Build").getAttribute("aria-pressed")) === "true" &&
-      (await imode(page, "Plan").getAttribute("aria-pressed")) === "false",
+    "interaction mode defaults to build",
+    (await askPlaceholder()) !== planPlaceholder,
+    await askPlaceholder(),
   );
   const echo1 = await sendAndCollect(page, tid, "default imode");
   verify(
@@ -82,19 +96,16 @@ export async function runInteractionModeChecks({
     echo1,
   );
 
-  await imode(page, "Plan").click();
+  await togglePlanShortcut();
   await waitSnapshot(
     page,
     (x) => x.threads.find((y) => y.id === tid)?.interactionMode === "plan",
   );
-  verify(
-    "plan mode persisted in the snapshot",
-    (await imode(page, "Plan").getAttribute("aria-pressed")) === "true",
-  );
+  verify("plan mode persisted in the snapshot", true);
   verify(
     "placeholder switches to plan copy",
-    (await page.locator(".composer textarea").getAttribute("placeholder")) ===
-      "Describe what you want to plan",
+    (await askPlaceholder()) === planPlaceholder,
+    await askPlaceholder(),
   );
   const echo2 = await sendAndCollect(page, tid, "plan imode");
   verify(
@@ -103,15 +114,16 @@ export async function runInteractionModeChecks({
     echo2,
   );
 
-  await imode(page, "Build").click();
+  await togglePlanSlash();
   await waitSnapshot(
     page,
     (x) => x.threads.find((y) => y.id === tid)?.interactionMode === "build",
   );
+  verify("/plan toggles back to build", true);
   const echo3 = await sendAndCollect(page, tid, "back to build");
   verify("build restores default on the wire", echo3.includes("[cm=default]"), echo3);
 
-  await imode(page, "Plan").click();
+  await togglePlanSlash();
   await waitSnapshot(
     page,
     (x) => x.threads.find((y) => y.id === tid)?.interactionMode === "plan",
@@ -134,10 +146,11 @@ export async function runInteractionModeChecks({
   );
   verify("interaction mode persisted across restart", true);
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
-  await page.waitForSelector(".imode-toggle", { timeout: 10000 });
+  await page.waitForSelector(".composer textarea", { timeout: 10000 });
   verify(
-    "toggle reflects the persisted plan mode",
-    (await imode(page, "Plan").getAttribute("aria-pressed")) === "true",
+    "composer reflects the persisted plan mode",
+    (await askPlaceholder()) === planPlaceholder,
+    await askPlaceholder(),
   );
   const echo4 = await sendAndCollect(page, tid, "after restart");
   verify(
@@ -147,9 +160,9 @@ export async function runInteractionModeChecks({
   );
 
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.waitForSelector(".imode-toggle", { timeout: 10000 });
-  const zhPlan = await page.locator('.imode-toggle .chrome-segment.selected').innerText();
-  verify("zh-Hans interaction label renders", zhPlan.trim() === "计划", zhPlan);
+  await page.waitForSelector(".composer textarea", { timeout: 10000 });
+  const zhPlan = await askPlaceholder();
+  verify("zh-Hans plan placeholder renders", zhPlan === "描述你想规划的内容", zhPlan);
   await page.screenshot({ path: join(outDir, "84-interaction-mode-zh.png") });
   c = await boundedClose(app, proc);
   ledger.exited = c.exited;
