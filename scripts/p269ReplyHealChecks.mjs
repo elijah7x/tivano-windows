@@ -199,13 +199,15 @@ export async function runP269ReplyHealChecks({
   );
   await page2.waitForSelector(".turn-steps", { timeout: 8000 });
 
-  // Identify the finished assistant reply directly under the Worked-for fold.
+  // Identify the finished assistant reply kept open beneath the first
+  // Worked-for line in the v3.4.0 finished-turn layout.
   const underFold = await page2.evaluate(() => {
-    const fold = document.querySelector(".turn-steps");
-    let cur = fold?.nextElementSibling ?? null;
-    while (cur && !cur.matches('article.msg.assistant[data-msg-status="done"]')) {
-      cur = cur.nextElementSibling;
-    }
+    const block = document.querySelector(".turn-finished-block");
+    const fold = block?.querySelector(".turn-steps");
+    const replies = Array.from(
+      block?.querySelectorAll('.turn-open-rows article.msg.assistant[data-msg-status="done"]') ?? [],
+    );
+    const cur = replies.length > 0 ? replies[replies.length - 1] : null;
     const body = cur?.querySelector(".msg-body");
     const tl = document.querySelector(".timeline");
     if (!fold || !cur || !body || !tl) return null;
@@ -278,9 +280,10 @@ export async function runP269ReplyHealChecks({
     { beforeScroll, healedFold },
   );
 
-  // Also verify toggling Worked-for details keeps the reply visible and laid out.
-  await page2.locator(".turn-steps > summary").click();
-  await page2.waitForSelector(".turn-steps[open]", { timeout: 5000 });
+  // Also verify toggling the Worked-for steps button keeps the reply visible
+  // and laid out.
+  await page2.locator(".turn-finished-block").first().locator(".turn-steps").click();
+  await page2.waitForSelector(".turn-finished-block .turn-steps[aria-expanded='true']", { timeout: 5000 });
   const afterToggle = await page2.evaluate((mid) => {
     const article = document.querySelector(`article.msg.assistant[data-mid="${mid}"]`);
     const body = article?.querySelector(".msg-body");

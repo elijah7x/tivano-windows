@@ -1,8 +1,9 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F03 notice e2e — Mock provider only: a provider notice lands as a
-// structured `.notice-row` at the right severity, folds into the finished
-// turn's steps, and persists across restart. Synthetic output only.
+// structured `.notice-row` at the right severity, remains visible in its
+// finished turn under the v3.4.0 open-row rule, and persists across restart.
+// Synthetic output only.
 
 import { join } from "node:path";
 
@@ -71,12 +72,15 @@ export async function runNoticeChecks({
   const liveText = await page.locator(".notice-row.lv-warning .notice-text").innerText();
   verify("NOTICE-02 warning pill renders live with notice text", liveText.includes("warning notice"), liveText);
 
-  // Second turn makes the first a finished group: notice folds into steps.
+  // Second turn makes the first a finished group. In the v3.4.0 layout a
+  // warning/error notice is an open row of that finished turn, not a folded
+  // step; expanding the quiet steps line must not move or hide it.
   await sendAndWait(page, tid, "plain follow-up");
-  const steps = page.locator(".turn-steps").first();
-  await steps.locator("summary").click();
-  const folded = steps.locator(".notice-row.lv-warning");
-  verify("NOTICE-03 notice folded into the finished turn's steps", (await folded.count()) === 1, await folded.count());
+  const firstFinished = page.locator(".turn-finished-block").first();
+  await firstFinished.locator(".turn-steps").click();
+  await page.waitForSelector(".turn-finished-block .turn-steps[aria-expanded='true']", { timeout: 5000 });
+  const openNotice = firstFinished.locator(".turn-open-rows .notice-row.lv-warning");
+  verify("NOTICE-03 notice stays open in the finished turn", (await openNotice.count()) === 1, await openNotice.count());
   await page.screenshot({ path: join(outDir, "89-notice.png") });
 
   // Error-level pill (zh locale — glyphs are locale-free).
@@ -109,12 +113,14 @@ export async function runNoticeChecks({
     levels,
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
-  const stepsB = page.locator(".turn-steps").first();
-  await stepsB.locator("summary").click();
+  const firstFinishedB = page.locator(".turn-finished-block").first();
+  await firstFinishedB.locator(".turn-steps").click();
+  await page.waitForSelector(".turn-finished-block .turn-steps[aria-expanded='true']", { timeout: 5000 });
+  const persistedNotices = page.locator(".turn-finished-block .turn-open-rows .notice-row");
   verify(
-    "NOTICE-06 persisted notice renders inside finished steps",
-    (await stepsB.locator(".notice-row").count()) >= 1,
-    await stepsB.locator(".notice-row").count(),
+    "NOTICE-06 persisted notice renders in a finished turn's open rows",
+    (await persistedNotices.count()) >= 1,
+    await persistedNotices.count(),
   );
   c = await boundedClose(app, proc);
   ledger.exited = c.exited;
