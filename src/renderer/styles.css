@@ -1012,7 +1012,6 @@ button, input, textarea, select, a, summary, label,
   border-radius: 0;
   background: none;
   color: var(--text);
-  white-space: normal;
 }
 
 /* v3.4.0 UserMessageRow/UserBubble: a right-trailing row with a 96-point
