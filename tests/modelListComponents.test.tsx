@@ -204,7 +204,8 @@ describe("ModelPicker (P2-56 group-aware picker)", () => {
     expect(closedHtml).not.toContain("<select");
     expect(closedHtml).not.toContain("<optgroup");
     expect(closedHtml).toContain("model-groups-btn");
-    expect(closedHtml).toContain("Reasoning");
+    expect(closedHtml).toContain("model-effort-chip");
+    expect(closedHtml).toContain("me-effort");
 
     const openHtml = renderLang(
       "en",
@@ -1268,7 +1269,7 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     );
     const extraHighTrigger = extractSubtree(
       extraHighVariantHtml,
-      'class="effort-picker-btn"',
+      'class="model-effort-chip',
       'class="model-picker-pop',
     );
     const extraHighCard = extractSubtree(
@@ -1295,7 +1296,7 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
     );
     const upperHighTrigger = extractSubtree(
       upperHighVariantHtml,
-      'class="effort-picker-btn"',
+      'class="model-effort-chip',
       'class="model-picker-pop',
     );
     const upperHighCard = extractSubtree(
@@ -1468,7 +1469,7 @@ describe("ModelPicker (P2-80 model/reasoning popover layout)", () => {
       );
       expect(multiHtml, c.lang).toContain(`aria-label="${c.choose}"`);
       expect(multiHtml, c.lang).toContain(`>${c.xhigh}<`);
-      expect(multiHtml, c.lang).toContain("effort-picker-btn-label");
+      expect(multiHtml, c.lang).toContain("me-effort");
       expect(multiHtml, c.lang).toContain("effort-model-name");
       expect(multiHtml, c.lang).toContain("model-picker-pop effort-only");
 

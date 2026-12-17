@@ -3,6 +3,15 @@
 // Korean (ko) translation catalog (P2-49).
 
 export const ko: Record<string, string> = {
+  "Add context, files and commands": "컨텍스트, 파일, 명령 추가",
+  "Mention a file": "파일 멘션",
+  "Commands": "명령",
+  "Same-model": "동일 모델",
+  "Preset": "프리셋",
+  "Adaptive": "적응형",
+  "Send (Return)": "보내기 (Return)",
+  "Return steers": "Return으로 조정",
+  "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "%@에게 빌드, 수정 또는 설명을 요청하세요. 파일과 채팅은 @, 스킬은 /",
   "Thread list": "스레드 목록",
   "New thread": "새 스레드",
   "Search threads": "스레드 검색",

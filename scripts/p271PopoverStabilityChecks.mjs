@@ -214,7 +214,7 @@ export async function runP271PopoverStabilityChecks({
       { pairs: [pairAlpha, pairBeta, ...extraPairs], seedLeadId },
     );
 
-    await page.waitForSelector(".effort-picker-btn", { timeout: 10000 });
+    await page.waitForSelector(".model-effort-chip", { timeout: 10000 });
     // Simulate idle dwell + font settling before first popover open.
     await page.evaluate(() => document.fonts?.ready);
     await new Promise((r) => setTimeout(r, 150));
@@ -414,9 +414,11 @@ export async function runP271PopoverStabilityChecks({
     await page.waitForSelector(".toolbox-actions-menu", { state: "detached", timeout: 5000 });
 
     // PS-03: Effort popover + expanded two-column model/combo list stay anchored without post-open jump.
-    await page.locator(".effort-picker-btn").click();
+    await page.locator(".model-effort-chip").click();
+    await page.waitForSelector(".model-picker-pop", { timeout: 5000 });
+    await page.locator(".effort-model-btn").click();
     await page.waitForSelector(".model-picker-pop.effort-only", { timeout: 5000 });
-    const effortBtnBox = await readRect(".effort-picker-btn");
+    const effortBtnBox = await readRect(".model-effort-chip");
     const effortInitial = await readRect(".model-picker-pop.effort-only");
     await page.evaluate(async () => {
       await window.tivano.invoke("settings:set", { showReasoning: true });
@@ -769,7 +771,7 @@ export async function runP271PopoverStabilityChecks({
       const captureStore = { frames: [] };
       window.__p271DownloadsCapture = captureStore;
       const captureFrame = (phase) => {
-        const anchor = document.querySelector(".attach-btn");
+        const anchor = document.querySelector(".ctx-add-btn");
         const menu = document.querySelector(".dl-menu");
         if (!anchor || !menu) return;
         captureStore.frames.push({
@@ -802,7 +804,7 @@ export async function runP271PopoverStabilityChecks({
         characterData: true,
       });
     });
-    await page.locator(".attach-btn").click();
+    await page.locator(".ctx-add-btn").click();
     await page.waitForFunction(
       () =>
         window.__p271DownloadsCapture?.frames?.some((frame) => frame.phase === "loaded"),
@@ -822,7 +824,7 @@ export async function runP271PopoverStabilityChecks({
     const attachBtnAsyncBox = dlLoadedFrame?.anchor;
     const dlMenuAsync = dlLoadedFrame?.popover;
     await backgroundSettle();
-    const attachBtnSettledBox = await readRect(".attach-btn");
+    const attachBtnSettledBox = await readRect(".ctx-add-btn");
     const dlMenuSettled = await readRect(".dl-menu");
     verify(
       "PS-04h downloads popover stays clamped and anchored across async downloads loading and background updates",
@@ -857,7 +859,7 @@ export async function runP271PopoverStabilityChecks({
     let dlMenuMoved = dlMenuSettled;
     let dlAnchorDisplacement = 0;
     for (let i = 0; i < 120; i += 1) {
-      dlMovedAnchorBox = await readRect(".attach-btn");
+      dlMovedAnchorBox = await readRect(".ctx-add-btn");
       dlMenuMoved = await readRect(".dl-menu");
       dlAnchorDisplacement = dlMovedAnchorBox
         ? Math.max(
@@ -897,7 +899,7 @@ export async function runP271PopoverStabilityChecks({
       ),
       { attachBtnSettledBox, dlMenuSettled, dlMovedAnchorBox, dlMenuMoved, dlAnchorDisplacement },
     );
-    await page.locator(".attach-btn").click();
+    await page.locator(".ctx-add-btn").click();
     await page.waitForSelector(".dl-menu", { state: "detached", timeout: 5000 });
     for (let i = 0; i < 150; i += 1) {
       const state = await page.evaluate(() => window.tivano.invoke("state:get", {}));

@@ -1,16 +1,19 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F06 runtime-mode picker — the four frozen modes (Provider.swift @
-// d31e093b). Persisted per thread; applies to the NEXT turn, never
-// retargets a running one. Providers without a policy mapping ignore
-// the value — it is an honest preference, not a promise of enforcement
-// by a synthetic provider.
+// v3.4.0), ported as the composer's PermissionMenu chip
+// (ComposerView.swift @ v3.4.0): one chip button carrying the mode's
+// icon, title and chevron, opening a menu with a checkmark on the
+// active mode. Persisted per thread; applies to the NEXT turn, never
+// retargets a running one.
 
+import { useEffect, useRef, useState } from "react";
 import type { ChatThread, RuntimeMode } from "../../shared/types";
 import { useT } from "../locale";
 import { tryCall } from "../client";
 import { RUNTIME_MODE_SYMBOL, RuntimeModeIcon } from "./StatusIcons";
-import { ChromeSelect } from "./ChromeControls";
+import { PopoverItem, PopoverMenu, PopoverSectionHeader } from "./ChromeControls";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 export { RUNTIME_MODE_SYMBOL };
 
@@ -40,28 +43,93 @@ export function RuntimeModePicker(props: {
 }): React.JSX.Element {
   const t = useT();
   const mode = props.thread.runtimeMode ?? "supervised";
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
+    open,
+    targetKey: open ? `${props.thread.id}:permissions` : null,
+    anchorRef: buttonRef,
+    estimatedSize: { width: 230, height: 180 },
+    preferredSide: "top",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 6,
+  });
+  useEffect(() => {
+    if (!open) return;
+    const down = (event: MouseEvent): void => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (buttonRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const key = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    const blur = (): void => setOpen(false);
+    document.addEventListener("mousedown", down, true);
+    document.addEventListener("keydown", key, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("mousedown", down, true);
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", blur);
+    };
+  }, [open, popRef]);
+
+  const choose = (m: RuntimeMode) => {
+    setOpen(false);
+    tryCall("threads:set-runtime-mode", { threadId: props.thread.id, mode: m });
+  };
+
   return (
     <span className="runtime-mode-picker" data-runtime-mode={mode}>
-      <RuntimeModeIcon mode={mode} label={t(RUNTIME_MODE_TITLE[mode])} />
-      <ChromeSelect
-        className="runtime-mode"
-        aria-label={t("Runtime mode")}
-        title={`${t("Runtime mode")} — ${t(RUNTIME_MODE_SUMMARY[mode])}`}
-        value={mode}
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`runtime-mode-chip composer-chip${open ? " on" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t("Permissions")}
+        title={`${t(RUNTIME_MODE_TITLE[mode])} — ${t(RUNTIME_MODE_SUMMARY[mode])}`}
         disabled={props.readOnly}
-        onChange={(e) =>
-          tryCall("threads:set-runtime-mode", {
-            threadId: props.thread.id,
-            mode: e.target.value as RuntimeMode,
-          })
-        }
+        onClick={() => setOpen((o) => !o)}
       >
-        {RUNTIME_MODES.map((m) => (
-          <option key={m} value={m}>
-            {t(RUNTIME_MODE_TITLE[m])}
-          </option>
-        ))}
-      </ChromeSelect>
+        <RuntimeModeIcon mode={mode} label={t(RUNTIME_MODE_TITLE[mode])} />
+        <span className="runtime-mode-chip-label">{t(RUNTIME_MODE_TITLE[mode])}</span>
+        <span className="chip-chev" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <PopoverMenu
+          ref={popRef}
+          className="runtime-mode-menu"
+          role="menu"
+          aria-label={t("Permissions")}
+          style={anchoredPopoverStyle(position)}
+        >
+          <PopoverSectionHeader title={t("Permissions")} />
+          {RUNTIME_MODES.map((m) => (
+            <PopoverItem
+              key={m}
+              role="menuitemradio"
+              aria-checked={m === mode}
+              checked={m === mode}
+              className="runtime-mode-row"
+              leading={
+                <span className="runtime-mode-row-icon" aria-hidden="true">
+                  <RuntimeModeIcon mode={m} label={t(RUNTIME_MODE_TITLE[m])} />
+                </span>
+              }
+              title={<span className="suggest-name">{t(RUNTIME_MODE_TITLE[m])}</span>}
+              detail={<span className="suggest-detail">{t(RUNTIME_MODE_SUMMARY[m])}</span>}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(m);
+              }}
+            />
+          ))}
+        </PopoverMenu>
+      )}
     </span>
   );
 }

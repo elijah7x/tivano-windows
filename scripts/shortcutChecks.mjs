@@ -183,8 +183,8 @@ export async function runShortcutChecks({
   // While it waits, the Queue hint shows the effective ⌘Return label, and
   // ⌘↵ queues the draft exactly once — the dispatcher owns the chord, so
   // the composer's own Enter path must not double-fire.
-  const qTitle = await page.locator(".queue-btn").getAttribute("title", { timeout: 10000 });
-  verify("SC-13b queue hint shows the effective ⌘Return chord", qTitle === "Queue behind the running turn (⌘Return)", qTitle);
+  const qTitle = await page.locator(".send-btn").getAttribute("title", { timeout: 10000 });
+  verify("SC-13b running send button carries the frozen stop/steer help", qTitle === "Stop · Return steers", qTitle);
   await page.locator(".composer textarea").fill("queued-behind");
   await press("Meta+Enter");
   const queuedOnce = await until(async () => {

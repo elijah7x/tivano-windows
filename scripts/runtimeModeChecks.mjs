@@ -6,7 +6,6 @@
 // Nothing here proves enforcement by a real provider.
 
 import { join } from "node:path";
-import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
 
 export async function runRuntimeModeChecks({
   launch: launchApp,
@@ -60,6 +59,22 @@ export async function runRuntimeModeChecks({
     return th?.messages.at(-1)?.content ?? "";
   };
 
+  // P0-12: the permissions control is a chip with a popover menu (frozen
+  // PermissionMenu) — rows are always in RUNTIME_MODES order, so the
+  // index selects the mode regardless of the active language.
+  const RUNTIME_ORDER = ["supervised", "autoAcceptEdits", "auto", "fullAccess"];
+  const chooseRuntimeMode = async (page, mode) => {
+    await page.locator(".runtime-mode-chip").click();
+    await page.waitForSelector(".runtime-mode-menu .chrome-popover-item", { timeout: 5000 });
+    await page
+      .locator(".runtime-mode-menu .chrome-popover-item")
+      .nth(RUNTIME_ORDER.indexOf(mode))
+      .click();
+    await page
+      .waitForSelector(".runtime-mode-menu", { state: "detached", timeout: 5000 })
+      .catch(() => {});
+  };
+
   // --- session R1: default, each mode on the wire, persist -----------------
   let s = await launch({}, "s-mode-a");
   instances.push(s);
@@ -69,12 +84,12 @@ export async function runRuntimeModeChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   const tid = await newCodexThread(page, "Mode Proj");
 
-  await page.waitForSelector(".runtime-mode", { timeout: 10000 });
+  await page.waitForSelector(".runtime-mode-chip", { timeout: 10000 });
   // F01: frozen AppSettings defaultRuntimeMode — absent setting seeds
   // fullAccess at creation (AppModel.swift:987 @ d31e093b).
   verify(
     "mode picker defaults to fullAccess (frozen absent default)",
-    (await page.locator(".runtime-mode").getAttribute("data-chrome-value")) === "fullAccess",
+    (await page.locator(".runtime-mode-picker").getAttribute("data-runtime-mode")) === "fullAccess",
   );
   verify(
     "fullAccess renders exclamationmark.shield icon with accessible label",
@@ -119,7 +134,7 @@ export async function runRuntimeModeChecks({
     ["fullAccess", "[ap=never rev=user sb=dangerFullAccess]"],
     ["supervised", "[ap=untrusted rev=user sb=readOnly]"],
   ]) {
-    await chooseChromeSelect(page, ".runtime-mode", mode);
+    await chooseRuntimeMode(page, mode);
     await waitSnapshot(
       page,
       (x) => x.threads.find((y) => y.id === tid)?.runtimeMode === mode,
@@ -128,7 +143,7 @@ export async function runRuntimeModeChecks({
     verify(`mode ${mode} reached turn/start verbatim`, echo.includes(tag), echo);
   }
 
-  await chooseChromeSelect(page, ".runtime-mode", "fullAccess");
+  await chooseRuntimeMode(page, "fullAccess");
   await waitSnapshot(
     page,
     (x) => x.threads.find((y) => y.id === tid)?.runtimeMode === "fullAccess",
@@ -151,10 +166,10 @@ export async function runRuntimeModeChecks({
   );
   verify("runtime mode persisted across restart", true);
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
-  await page.waitForSelector(".runtime-mode", { timeout: 10000 });
+  await page.waitForSelector(".runtime-mode-chip", { timeout: 10000 });
   verify(
     "picker reflects the persisted mode",
-    (await page.locator(".runtime-mode").getAttribute("data-chrome-value")) === "fullAccess",
+    (await page.locator(".runtime-mode-picker").getAttribute("data-runtime-mode")) === "fullAccess",
   );
   // A mid-flight thread bound under the old bind still applies the NEW
   // mode on its NEXT turn — per-turn params, never a retarget.
@@ -166,8 +181,8 @@ export async function runRuntimeModeChecks({
   );
 
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.waitForSelector(".runtime-mode", { timeout: 10000 });
-  const zhValue = await page.locator(".runtime-mode .chrome-select-value").innerText();
+  await page.waitForSelector(".runtime-mode-chip", { timeout: 10000 });
+  const zhValue = await page.locator(".runtime-mode-chip-label").innerText();
   verify("zh-Hans mode label renders", zhValue.trim() === "完全访问", zhValue);
   verify(
     "zh-Hans fullAccess icon keeps localized aria-label",

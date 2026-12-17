@@ -50,9 +50,9 @@ const effortLabel = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra 
 
 /** Move the custom reasoning slider to an effort by using the keyboard path. */
 export async function chooseModelPickerEffort(page, effort, timeout = 10000) {
-  const trigger = page.locator(".effort-picker-btn").first();
+  const trigger = page.locator(".model-effort-chip").first();
   await trigger.click({ timeout });
-  const popover = page.locator(".model-picker-pop.effort-only").last();
+  const popover = page.locator(".model-picker-pop").last();
   await popover.waitFor({ state: "visible", timeout });
   const slider = popover.locator(".effort-slider");
   await slider.waitFor({ state: "visible", timeout });

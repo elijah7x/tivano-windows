@@ -545,11 +545,10 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     }
     const composer = readSrc("Composer.tsx");
     expect(composer).toContain('className="ctx-pop"');
-    expect(composer).toContain('className="suggest-menu dl-menu"');
+    expect(composer).toContain('className="ctx-add-menu suggest-menu dl-menu"');
     expect(composer).toContain("ctxPopRef");
-    expect(composer).toContain("dlMenuRef");
-    expect(composer).toContain("maxWidth: 420");
-    expect(composer).toContain("maxHeight: 240");
+    expect(composer).toContain("ctxMenuRef");
+    expect(composer).toContain("maxWidth: 400");
     expect(readSrc("HydraSection.tsx")).toContain('className="cook-pop"');
     expect(readSrc("HydraSection.tsx")).toContain("maxWidth: 460");
     expect(readSrc("HydraSection.tsx")).toContain("maxHeight: 540");

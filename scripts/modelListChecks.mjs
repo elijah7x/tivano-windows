@@ -780,8 +780,10 @@ export async function runModelListChecks({
   // localization width, and keyboard slider/Escape interaction.
   // Restore selection to threadId (which has fixture-max selected with 3 efforts).
   await page.evaluate((tid) => window.tivano.invoke("threads:select", { id: tid }), threadId);
-  await page.waitForSelector(".effort-picker-btn", { timeout: 5000 });
-  await page.locator(".effort-picker-btn").click();
+  await page.waitForSelector(".model-effort-chip", { timeout: 5000 });
+  await page.locator(".model-effort-chip").click();
+  await page.waitForSelector(".model-picker-pop", { timeout: 5000 });
+  await page.locator(".effort-model-btn").click();
   await page.waitForSelector(".model-picker-pop.effort-only", { timeout: 5000 });
   await page.waitForSelector(".effort-slider-wrap", { timeout: 5000 });
   const p280Collapsed = await page.evaluate(() => {
@@ -883,9 +885,9 @@ export async function runModelListChecks({
   await page.keyboard.press("Escape");
   await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 });
   const focusReturned = await page.evaluate(
-    () => document.activeElement?.classList.contains("effort-picker-btn") ?? false,
+    () => document.activeElement?.classList.contains("model-effort-chip") ?? false,
   );
-  verify("ML-19e Escape closes popover and returns focus to effort-picker-btn", focusReturned);
+  verify("ML-19e Escape closes popover and returns focus to the fused chip", focusReturned);
 
   {
     const c = await boundedClose(app, proc);

@@ -67,13 +67,31 @@ export async function runAttachChecks({
   await page.locator("textarea[aria-label='Message']").waitFor();
 
   // The settings snapshot reaches clientStore a hop after the invoke
-  // resolves — wait until the popover wrapper is really gone so the
-  // button is the direct picker again.
-  await page.waitForFunction(() => !document.querySelector(".dl-anchor"), {
-    timeout: 8000,
-  });
+  // resolves — open the context (@) menu until the downloads section is
+  // really gone, proving the setting propagated before the picker flow.
+  await page.waitForFunction(
+    async () => {
+      const btn = document.querySelector(".ctx-add-btn");
+      if (!btn) return false;
+      if (!document.querySelector(".ctx-add-menu")) btn.click();
+      await new Promise((r) => setTimeout(r, 120));
+      const open = document.querySelector(".ctx-add-menu");
+      if (!open) return false;
+      const gone = !open.querySelector(".dl-row");
+      if (gone) btn.click(); // close again for the picker flow below
+      return gone;
+    },
+    { timeout: 8000, polling: 200 },
+  );
+  // P0-12: the paperclip is gone — attachments are rows inside the
+  // context (@) popover; the plain picker is its Choose Files row.
+  const clickAttachPicker = async (pg) => {
+    await pg.locator(".ctx-add-btn").click();
+    await pg.waitForSelector(".ctx-add-menu", { timeout: 5000 });
+    await pg.locator(".ctx-row-choose").dispatchEvent("mousedown");
+  };
   // AT-01: pick two files — chips render, Send lights up with no text.
-  await page.locator(".attach-btn").click();
+  await clickAttachPicker(page);
   await page.locator(".attach-chip").nth(1).waitFor();
   verify("AT-01 picks land as chips", (await page.locator(".attach-chip").count()) === 2);
   verify(
@@ -138,7 +156,7 @@ export async function runAttachChecks({
   );
   await page2.locator(".thread-list .row", { hasText: "AttachCap" }).click();
   await page2.locator("textarea[aria-label='Message']").waitFor();
-  await page2.locator(".attach-btn").click();
+  await clickAttachPicker(page2);
   await page2.locator(".attach-chip").nth(7).waitFor();
   verify("AT-09 cap at 8", (await page2.locator(".attach-chip").count()) === 8);
   const note = await page2.locator(".composer-note").innerText();
@@ -148,7 +166,7 @@ export async function runAttachChecks({
     note,
   );
   // A second pick attempt while full drops everything.
-  await page2.locator(".attach-btn").click();
+  await clickAttachPicker(page2);
   await page2.waitForFunction(
     () => document.querySelector(".composer-note")?.textContent?.startsWith("10 files"),
     { timeout: 8000 },
@@ -363,10 +381,10 @@ export async function runAttachChecks({
   await page2.locator(".thread-list .row", { hasText: "附件测试" }).click();
   await page2.locator("textarea").first().waitFor();
   verify(
-    "AT-13 zh attach button label",
-    (await page2.locator("button.attach-btn").getAttribute("aria-label")) === "添加附件",
+    "AT-13 zh context button label",
+    (await page2.locator("button.ctx-add-btn").getAttribute("aria-label")) === "添加上下文、文件和命令",
   );
-  await page2.locator(".attach-btn").click();
+  await clickAttachPicker(page2);
   await page2.locator(".attach-chip").nth(7).waitFor();
   const zhNote = await page2.locator(".composer-note").innerText();
   verify(
