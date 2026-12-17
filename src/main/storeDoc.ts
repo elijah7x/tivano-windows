@@ -228,6 +228,7 @@ const vHydraReview = vObject({
   accepted: vOptional(vInt(0, 1000)),
   rejected: vOptional(vInt(0, 1000)),
   createdAt: vTs,
+  turnId: vOptional(vNonEmptyString(120)),
 });
 
 const vHydraJobSummary = vObject({

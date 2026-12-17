@@ -195,6 +195,24 @@ describe("P1-38 independent review", () => {
     expect(t.hydraReviews).toHaveLength(1);
     expect(again.state.settings.hydraReviewSecond).toEqual({ provider: "codex", model: "m2" });
   });
+
+  it("a pinned review card turn id survives a store reload", async () => {
+    const r = rig();
+    const lead = r.engine.createThread(r.projectId, "lead");
+    r.engine.sendTurn(lead.id, "split it [mock:hydra-touch] [mock:review-findings]");
+    await waitFor(() => (thread(r.engine, lead.id).hydraReviews?.[0]?.accepted ?? -1) >= 0);
+    await waitFor(() => idle(r.engine, lead.id));
+    const card = thread(r.engine, lead.id).hydraReviews![0]!;
+    expect(card.turnId).toBeTruthy();
+    r.store.close();
+    stores.pop();
+    const again = new Store(r.dataRoot);
+    again.open();
+    stores.push(again);
+    const t = again.state.threads.find((x) => x.id === lead.id)!;
+    expect(t.hydraReviews).toHaveLength(1);
+    expect(t.hydraReviews![0]!.turnId).toBe(card.turnId);
+  });
 });
 
 describe("P1-38 review protocol helpers", () => {
