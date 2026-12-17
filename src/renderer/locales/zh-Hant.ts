@@ -2397,4 +2397,13 @@ export const zhHant: Record<string, string> = {
   "Title": "標題",
   "Workspace actions": "工作區動作",
   "%@ - click to open Changes · Git": "%@ - 點一下開啟「變更 · Git」",
+  "Binary": "二進位",
+  "and 1 more file": "還有 1 個檔案",
+  "and %d more files": "還有 %d 個檔案",
+  "Revert from this turn": "從這一輪開始還原檔案和對話",
+  "Show this turn's changes": "顯示本輪的改動",
+  "Show the files this turn changed": "顯示本輪改動的檔案",
+  "Revert this turn and everything after it?": "要從這一輪開始還原嗎？",
+  "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "檔案會恢復到本輪之前的狀態，本輪及之後的內容都會從對話中移除。",
+  "Revert": "還原",
 };

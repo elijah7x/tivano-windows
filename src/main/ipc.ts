@@ -1050,6 +1050,7 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("checkpoints:preview", (p) => engine.previewCheckpoint(p.threadId, p.turnId));
   handle("checkpoints:restore", (p) => engine.restoreCheckpoint(p.threadId, p.turnId));
   handle("checkpoints:diff", (p) => engine.checkpointDiff(p.threadId, p.turnId, p.path));
+  handle("checkpoints:turn-changes", (p) => engine.turnChangeSummary(p.threadId, p.turnId));
   handle("checkpoints:changes", (p) => engine.threadChanges(p.threadId));
   handle("checkpoints:changes-diff", (p) => engine.threadChangeDiff(p.threadId, p.path));
   handle("threads:create-worktree", (p) => engine.createThreadWorktree(p.threadId, p.branch));

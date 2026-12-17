@@ -2397,4 +2397,13 @@ export const ko: Record<string, string> = {
   "Title": "제목",
   "Workspace actions": "작업 공간 작업",
   "%@ - click to open Changes · Git": "%@ - 클릭하여 변경 · Git 열기",
+  "Binary": "바이너리",
+  "and 1 more file": "파일 1개 더",
+  "and %d more files": "파일 %d개 더",
+  "Revert from this turn": "이 차례부터 파일과 대화 되돌리기",
+  "Show this turn's changes": "이 차례의 변경 사항 보기",
+  "Show the files this turn changed": "이 차례에서 변경한 파일 보기",
+  "Revert this turn and everything after it?": "이 차례와 그 이후를 모두 되돌릴까요?",
+  "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "파일은 이 차례 이전 상태로 돌아가고, 이 차례와 그 이후는 대화에서 제거됩니다.",
+  "Revert": "되돌리기",
 };

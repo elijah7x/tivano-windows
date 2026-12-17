@@ -2397,4 +2397,13 @@ export const fr: Record<string, string> = {
   "Title": "Titre",
   "Workspace actions": "Actions de l’espace de travail",
   "%@ - click to open Changes · Git": "%@ - cliquer pour ouvrir Modifications · Git",
+  "Binary": "Binaire",
+  "and 1 more file": "et 1 autre fichier",
+  "and %d more files": "et %d autres fichiers",
+  "Revert from this turn": "Restaurer les fichiers et la conversation depuis ce tour",
+  "Show this turn's changes": "Afficher les modifications de ce tour",
+  "Show the files this turn changed": "Afficher les fichiers modifiés lors de ce tour",
+  "Revert this turn and everything after it?": "Restaurer ce tour et tout ce qui suit ?",
+  "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "Les fichiers reviennent à leur état avant ce tour, et ce tour ainsi que tout ce qui suit quittent la conversation.",
+  "Revert": "Restaurer",
 };

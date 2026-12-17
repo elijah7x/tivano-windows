@@ -290,6 +290,7 @@ export const REQUEST_CHANNELS = [
   "checkpoints:preview",
   "checkpoints:restore",
   "checkpoints:diff",
+  "checkpoints:turn-changes",
   "checkpoints:changes",
   "checkpoints:changes-diff",
   "codex:setup-state",
@@ -767,6 +768,7 @@ export const requestValidators = {
   // Per-turn diff — the path is validated main-side against the
   // ledger's touched set; it can never address an arbitrary file.
   "checkpoints:diff": vObject({ threadId: vId, turnId: vId, path: vMaxString(1024) }),
+  "checkpoints:turn-changes": vObject({ threadId: vId, turnId: vId }),
   "checkpoints:changes": vObject({ threadId: vId }),
   "checkpoints:changes-diff": vObject({ threadId: vId, path: vMaxString(1024) }),
   // F11 worktree: the renderer may suggest a branch name — it is

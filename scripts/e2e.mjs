@@ -179,6 +179,25 @@ delete env.ELECTRON_RUN_AS_NODE; // would degrade Electron to plain Node
 
 const pageErrors = [];
 
+/** Windows Electron can leave the real main process underneath the
+ *  launcher handle Playwright owns. A crash simulation must end that
+ *  whole owned tree; taskkill on the root is already the repository's
+ *  process-tree contract, with ChildProcess.kill as the non-Windows path. */
+function sigkillOwnedTree(proc) {
+  if (process.platform === "win32" && proc?.pid) {
+    try {
+      execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], {
+        stdio: "ignore",
+        timeout: 10000,
+        windowsHide: true,
+      });
+    } catch {
+      /* the owned handle's observed exit below remains the evidence */
+    }
+  }
+  try { proc.kill("SIGKILL"); } catch { /* already gone */ }
+}
+
 /** Launch and immediately pin the ChildProcess identity for this run. */
 async function launch(envOverrides = {}, label = "instance") {
   const app = await electron.launch({
@@ -431,7 +450,7 @@ try {
   }
   check("pending approval persisted to disk before crash", approvalPersisted(crashTurnId));
 
-  proc.kill("SIGKILL");
+  sigkillOwnedTree(proc);
   const exited = await awaitExit(proc, 5000);
   ledger.exited = exited;
   ledger.outcome = "sigkill";
@@ -678,7 +697,7 @@ try {
   );
   await page.screenshot({ path: join(outDir, "15-readonly-zh-hans.png") });
   // still alive — tear it down hard (its own lifecycle already refused)
-  proc.kill("SIGKILL");
+  sigkillOwnedTree(proc);
   ledger.exited = await awaitExit(proc, 5000);
   ledger.outcome = "sigkill";
 

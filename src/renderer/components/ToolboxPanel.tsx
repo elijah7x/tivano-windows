@@ -312,6 +312,8 @@ export function ToolboxPanel(props: {
   } | undefined;
   hasDirectory?: boolean | undefined;
   onOpenScripts?: (() => void) | undefined;
+  /** Frozen DiffInspector selection — absent means the whole thread. */
+  changesFocusTurnId?: string | undefined;
 }): React.JSX.Element {
   const t = useT();
   const threadId = props.thread.id;
@@ -467,7 +469,7 @@ export function ToolboxPanel(props: {
           {tab === "changes" && (
             <div className="toolbox-changes-view">
               <div className="toolbox-thread-changes">
-                <ThreadChangesEmbedded threadId={threadId} unavailable={props.thread.worktreeDir !== undefined} />
+                <ThreadChangesEmbedded threadId={threadId} unavailable={props.thread.worktreeDir !== undefined} focusTurnId={props.changesFocusTurnId} />
               </div>
               {props.git ? (
                 <>

@@ -5904,6 +5904,13 @@ export class Engine {
     return this.checkpoints.threadChangeSummary(threadId);
   }
 
+  /** Per-turn file-change summary for the finished-turn timeline pill. */
+  turnChangeSummary(threadId: string, turnId: string) {
+    this.mustThread(threadId);
+    if (!this.checkpoints) return null;
+    return this.checkpoints.turnChangeSummary(threadId, turnId);
+  }
+
   /** Whole-thread per-path diff — read-only, same scope as summary. */
   threadChangeDiff(threadId: string, path: string) {
     this.mustThread(threadId);
@@ -9560,16 +9567,19 @@ export class Engine {
         .map((m) => m.content)
         .join("\n");
       const verdicts = parseReviewVerdicts(replies);
-      if (latest && status === "done" && verdicts.length) {
-        const cap = latest.findingCount;
-        latest.accepted = Math.min(
-          verdicts.filter((v) => v.accepted).length,
-          cap,
-        );
-        latest.rejected = Math.min(
-          verdicts.filter((v) => !v.accepted).length,
-          cap,
-        );
+      if (latest) {
+        latest.turnId = turn.id;
+        if (status === "done" && verdicts.length) {
+          const cap = latest.findingCount;
+          latest.accepted = Math.min(
+            verdicts.filter((v) => v.accepted).length,
+            cap,
+          );
+          latest.rejected = Math.min(
+            verdicts.filter((v) => !v.accepted).length,
+            cap,
+          );
+        }
         this.store.update(() => {});
         this.emit({ type: "thread-updated", thread });
       }

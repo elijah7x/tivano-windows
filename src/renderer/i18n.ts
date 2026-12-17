@@ -2591,6 +2591,15 @@ const zhHans: Record<string, string> = {
   "Prefer sub-agents for messages": "优先让子代理处理消息",
   "Use sub-agents when there is room. Commands and messages that cannot be delegated stay with the lead.": "有可用名额时使用子代理；命令及无法派发的消息仍由主代理处理。",
   "Execution & panels": "执行与面板",
+  "Binary": "二进制",
+  "and 1 more file": "还有 1 个文件",
+  "and %d more files": "还有 %d 个文件",
+  "Revert from this turn": "从本轮开始还原文件和对话",
+  "Show this turn's changes": "显示本轮的改动",
+  "Show the files this turn changed": "显示本轮改动的文件",
+  "Revert this turn and everything after it?": "要从这一轮开始还原吗？",
+  "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "文件会恢复到本轮之前的状态，本轮及之后的内容都会从对话中移除。",
+  "Revert": "还原",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {

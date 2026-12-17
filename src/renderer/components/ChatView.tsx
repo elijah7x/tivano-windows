@@ -39,7 +39,7 @@ import { ChimeraCastingCard } from "./ChimeraCastingCard";
 import { CheckpointPreviewDialog } from "./CheckpointPreviewDialog";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { HydraMark } from "./HydraMark";
-import { HydraPanel } from "./HydraPanel";
+import { HydraPanel, HydraReviewCard } from "./HydraPanel";
 import { HelperPanel } from "./HelperPanel";
 import { ScriptsDialog } from "./ScriptsDialog";
 import { Composer } from "./Composer";
@@ -56,6 +56,7 @@ import { HydraBriefPill } from "./HydraBriefPill";
 import { MiniSpinner, WorkingSpinner } from "./SpinnerCells";
 import { HydraDelegationCard } from "./HydraDelegationCard";
 import { HydraReportRow } from "./HydraReportRow";
+import { TurnFileCard } from "./TurnFileCard";
 import { watchSelectionResidue } from "../selectionRepaint";
 import {
   ownedMessageSelectionText,
@@ -70,6 +71,7 @@ import type { SettingsPageId } from "./SettingsModal";
 import type { MessagePopoverState } from "./MessagePopover";
 import { peelQuotes, quoteExcerpt } from "../../shared/replyQuote";
 import { hydraPanelLayout } from "../../shared/hydra";
+import { personaAt } from "../../shared/hydraDelegation";
 import {
   helperPopDockedLayout,
   helperPopLayout,
@@ -778,6 +780,7 @@ export function ChatView(props: {
   const [ckpts, setCkpts] = useState<CheckpointRecordView[]>([]);
   const checkpointTurnIds = useMemo(() => new Set(ckpts.map((r) => r.turnId)), [ckpts]);
   const [previewTurn, setPreviewTurn] = useState<string | null>(null);
+  const [changesFocusTurnId, setChangesFocusTurnId] = useState<string | null>(null);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [branchRefreshSeq, setBranchRefreshSeq] = useState(0);
   const [localPlacement, localPlace] = useReducer(placementReducer, INITIAL_PLACEMENT);
@@ -792,6 +795,7 @@ export function ChatView(props: {
     const seq = props.changesToggleSeq ?? 0;
     if (seq === lastChangesToggleSeq.current) return;
     lastChangesToggleSeq.current = seq;
+    setChangesFocusTurnId(null);
     placementDispatch({ type: "toggleToolboxTab", tab: "changes" });
   }, [props.changesToggleSeq, placementDispatch]);
   // P1-26 (frozen TimelineWindow): the rendered tail — opens on firstPaint,
@@ -838,6 +842,32 @@ export function ChatView(props: {
     () => (thread ? groupMessages(thread.messages) : []),
     [thread?.messages, thread],
   );
+  const timelineHydraReviewsByTurn = useMemo(() => {
+    const out = new Map<string, NonNullable<ChatThread["hydraReviews"]>>();
+    const used = new Set<string>();
+    for (const review of thread?.hydraReviews ?? []) {
+      let turnId = review.turnId;
+      if (!turnId) {
+        // A restart drops the in-memory awaiting map before the answer's
+        // turn can pin the card. The unauthored review prompt itself is
+        // persisted, so it remains a deterministic fallback anchor.
+        const prompt = thread?.messages.find((m) =>
+          m.role === "user" &&
+          m.turnId !== undefined &&
+          m.ts >= review.createdAt &&
+          m.content.startsWith("[Hydra] Review") &&
+          m.content.includes(`independent review by ${review.reviewer}`),
+        );
+        turnId = prompt?.turnId;
+      }
+      if (!turnId || used.has(`${turnId}\0${review.id}`)) continue;
+      used.add(`${turnId}\0${review.id}`);
+      const list = out.get(turnId) ?? [];
+      list.push(review);
+      out.set(turnId, list);
+    }
+    return out;
+  }, [thread?.hydraReviews, thread?.messages]);
   const {
     shown: windowedItems,
     hidden: windowedHidden,
@@ -946,6 +976,7 @@ export function ChatView(props: {
   useEffect(() => {
     setCkpts([]);
     setPreviewTurn(null);
+    setChangesFocusTurnId(null);
     if (!threadId) return;
     const g = ++ckptGen.current;
     const refetch = () => {
@@ -1643,7 +1674,10 @@ export function ChatView(props: {
               directory={props.directory}
               refreshKey={`${gitRefreshKey}:${branchRefreshSeq}`}
               active={placement.toolboxOpen && placement.toolboxTab === "changes"}
-              onOpenChanges={() => onPlacement({ type: "toggleToolboxTab", tab: "changes" })}
+              onOpenChanges={() => {
+                setChangesFocusTurnId(null);
+                onPlacement({ type: "toggleToolboxTab", tab: "changes" });
+              }}
             />
           )}
         </div>
@@ -1698,6 +1732,7 @@ export function ChatView(props: {
             readOnly={props.readOnly === true}
             hasDirectory={hasDirectory}
             onOpenScripts={props.project ? () => setScriptsOpen(true) : undefined}
+            changesFocusTurnId={changesFocusTurnId ?? undefined}
             branch={
               hasDirectory && thread.projectId !== null
                 ? {
@@ -2215,16 +2250,14 @@ export function ChatView(props: {
               {m.role !== "user" && statusLabel(t, m) && (
                 <span className="status-line">{statusLabel(t, m)}</span>
               )}
-              {ck && (
+              {ck && ck.status !== "complete" && (
                 <div className={`ckpt-card s-${ck.status}`} role="status">
                   <span className="ckpt-state">
-                    {ck.status === "complete"
-                      ? t("Checkpoint captured")
-                      : ck.status === "capturing"
-                        ? t("Capturing checkpoint…")
-                        : ck.status === "invalidated"
-                          ? t("Checkpoint invalidated")
-                          : t("Checkpoint unavailable")}
+                    {ck.status === "capturing"
+                      ? t("Capturing checkpoint…")
+                      : ck.status === "invalidated"
+                        ? t("Checkpoint invalidated")
+                        : t("Checkpoint unavailable")}
                   </span>
                   {ck.reason && <span className="ckpt-reason">{ck.reason}</span>}
                   {ck.touchedPaths.length > 0 && (
@@ -2232,17 +2265,6 @@ export function ChatView(props: {
                       {t("Files")}: {ck.touchedPaths.slice(0, 5).join(", ")}
                       {ck.touchedPaths.length > 5 ? ` +${ck.touchedPaths.length - 5}` : ""}
                     </span>
-                  )}
-                  {ck.status === "complete" && !ck.stale && (
-                    <button
-                      className="ckpt-preview-btn"
-                      onClick={() => setPreviewTurn(ck.turnId)}
-                    >
-                      {t("Preview restore")}
-                    </button>
-                  )}
-                  {ck.status === "complete" && ck.stale && (
-                    <span className="ckpt-reason">{t("workspace changed — preview unavailable")}</span>
                   )}
                 </div>
               )}
@@ -2271,12 +2293,21 @@ export function ChatView(props: {
             // themselves are the only thing it opens.
             const expanded = expandedTurns[g.turnId] === true;
             const userRows = g.messages.filter((m) => m.role === "user");
+            const turnHydraReviews = timelineHydraReviewsByTurn.get(g.turnId) ?? [];
+            const visibleUserRows = turnHydraReviews.length
+              ? userRows.filter((m) => !m.content.startsWith("[Hydra] Review"))
+              : userRows;
             const openRows = finishedOpenRows(g, stepIds, checkpointTurnIds);
             const agentRows = finishedAgentRows(g);
             const stepsShown = expanded && steps.length > 0;
             return (
               <div key={turnGroupKey(g)} className="turn-finished-block" data-turn-id={g.turnId}>
-                {userRows.map(renderMessage)}
+                {turnHydraReviews.map((review) => (
+                  <div className="timeline-hydra-review" key={review.id}>
+                    <HydraReviewCard review={review} />
+                  </div>
+                ))}
+                {visibleUserRows.map(renderMessage)}
                 <div className="turn-worked-row">
                   <button
                     type="button"
@@ -2302,6 +2333,24 @@ export function ChatView(props: {
                 {agentRows.length > 0 && (
                   <div className="turn-agent-rows">{agentRows.map(renderMessage)}</div>
                 )}
+                {(() => {
+                  const ckpt = ckpts.find((r) => r.turnId === g.turnId);
+                  if (!ckpt || ckpt.status !== "complete" || ckpt.touchedPaths.length === 0) return null;
+                  return (
+                    <TurnFileCard
+                      threadId={thread.id}
+                      turnId={g.turnId}
+                      canUndo={false}
+                      onReview={() => {
+                        setChangesFocusTurnId(g.turnId);
+                        if (!(placement.toolboxOpen && placement.toolboxTab === "changes")) {
+                          placementDispatch({ type: "toggleToolboxTab", tab: "changes" });
+                        }
+                      }}
+                      onPreview={() => setPreviewTurn(g.turnId)}
+                    />
+                  );
+                })()}
               </div>
             );
           };
@@ -2408,12 +2457,40 @@ export function ChatView(props: {
                     );
                 }}
               >
-                {hiddenWorking.length === 1
-                  ? t(
-                      "%@ is working",
-                      first.hydraHead?.name ?? threadDisplayTitle(first.title, t),
-                    )
-                  : t("%d sub-agents working", String(hiddenWorking.length))}
+                <span className="hydra-working-glyphs" aria-hidden="true">
+                  {hiddenWorking.some((h) => h.hydraHead) ? (
+                    hiddenWorking
+                      .filter((h) => h.hydraHead)
+                      .slice(0, 3)
+                      .map((h) => {
+                        const persona = personaAt(h.hydraHead!.headIndex);
+                        return (
+                          <span
+                            key={h.id}
+                            className="hydra-dot"
+                            style={{ background: `#${persona.hex.toString(16).padStart(6, "0")}` }}
+                          />
+                        );
+                      })
+                  ) : (
+                    <svg viewBox="0 0 18 18" width="18" height="18" focusable="false">
+                      <circle cx="7" cy="6" r="2.4" fill="currentColor" />
+                      <path d="M2.8 14c.5-2.6 2-4 4.2-4s3.7 1.4 4.2 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                      <circle cx="12.5" cy="6.4" r="1.9" fill="currentColor" opacity="0.65" />
+                      <path d="M10.8 14c.4-2 1.5-3.1 3.2-3.1 1.2 0 2.2.6 2.7 1.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity="0.65" />
+                    </svg>
+                  )}
+                </span>
+                <span className="hydra-working-label">
+                  {hiddenWorking.length === 1
+                    ? t(
+                        "%@ is working",
+                        first.hydraHead?.name ?? threadDisplayTitle(first.title, t),
+                      )
+                    : t("%d sub-agents working", String(hiddenWorking.length))}
+                </span>
+                <MiniSpinner />
+                <span className="hydra-working-chevron" aria-hidden="true">›</span>
               </button>
             );
           })()}

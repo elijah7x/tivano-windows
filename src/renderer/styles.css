@@ -4321,6 +4321,183 @@ ol.md-list[data-digits] > li.md-task {
   margin-top: 24px;
 }
 
+/* v3.4.0 TimelineRows.swift TurnFileCard — one shared timeline pill:
+   fully rounded, soft grey fill, no border; leading 12, trailing 6,
+   vertical 6, radius 18, with the round actions hugging the title. */
+.turn-file-card {
+  position: relative;
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 6px 6px 6px 12px;
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+  user-select: none;
+}
+.turn-open-rows + .turn-file-card,
+.turn-agent-rows + .turn-file-card {
+  margin-top: 24px;
+}
+.turn-file-title {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: calc(12.5px + var(--fs-content-off));
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+}
+.turn-file-edit-glyph {
+  width: 18px;
+  height: 18px;
+  color: var(--text-2);
+  font-size: calc(13px + var(--fs-ui-off));
+  line-height: 18px;
+  text-align: center;
+}
+.turn-file-label {
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+  white-space: nowrap;
+}
+.diff-stat {
+  display: inline-flex;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.diff-stat .tc-add {
+  color: var(--success);
+  font-family: var(--mono);
+  font-size: calc(11.5px + var(--fs-ui-off));
+  font-weight: 600;
+}
+.diff-stat .tc-del {
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: calc(11.5px + var(--fs-ui-off));
+  font-weight: 600;
+}
+.turn-file-chevron {
+  display: inline-block;
+  color: var(--text-2);
+  font-size: calc(10px + var(--fs-content-off));
+  font-weight: 600;
+}
+.turn-file-chevron.open {
+  transform: rotate(90deg);
+}
+.turn-file-gap {
+  width: 20px;
+  height: 1px;
+  flex: none;
+}
+.turn-file-round {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text-2);
+  font-size: calc(13px + var(--fs-ui-off));
+  line-height: 1;
+  cursor: pointer;
+}
+.turn-file-round:hover {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+}
+.turn-files-pop {
+  position: fixed;
+  z-index: 90;
+  width: 360px;
+  max-width: calc(100vw - 16px);
+  max-height: min(560px, calc(100vh - 16px));
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  user-select: text;
+}
+.turn-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  font-size: calc(12.5px + var(--fs-content-off));
+}
+.turn-file-path {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: calc(11.5px + var(--fs-code-off));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turn-file-row-stats {
+  flex: none;
+  margin-left: 8px;
+}
+.turn-file-binary,
+.turn-file-overflow {
+  color: var(--text-2);
+  font-size: calc(11.5px + var(--fs-content-off));
+}
+.turn-file-overflow {
+  padding: 7px 12px;
+}
+
+.turn-file-pop-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 7px 12px;
+  border-top: 1px solid var(--border);
+}
+.turn-revert-pop {
+  position: absolute;
+  z-index: 95;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 300px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+.turn-revert-title {
+  margin-bottom: 10px;
+  font-size: calc(14px + var(--fs-content-off));
+  font-weight: 600;
+}
+.turn-revert-copy {
+  color: var(--text-2);
+  font-size: calc(12.5px + var(--fs-content-off));
+  line-height: 1.35;
+}
+.turn-revert-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 /* F03: frozen WorkingIndicator — the live working element at the
    timeline's tail. showsWorkingCard=on is the card with the turn's
    progress bar; off is the one-line badge alone. */
@@ -5888,19 +6065,53 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .hydra-drag-surface { cursor: grab; touch-action: none; user-select: none; }
 .hydra-drag-surface:active { cursor: grabbing; }
 
-/* P2-40: the Off layout's working pill at the end of the chat
-   (frozen "X is working" tail affordance). */
+/* v3.4.0 TimelineRows.swift HelpersWorkingRow — the working pill at the
+   end of the chat uses the shared 18px pill radius, leading 12 / trailing
+   14 / vertical 8 metrics, and the tinted 10% fill. */
 .hydra-working-pill {
-  align-self: center;
-  padding: 5px 14px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: calc(12px + var(--fs-ui-off));
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  max-width: calc(100% - 96px);
+  padding: 8px 14px 8px 12px;
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+  font-size: calc(12.5px + var(--fs-content-off));
+  font-weight: 500;
   cursor: pointer;
 }
-.hydra-working-pill:hover { background: var(--surface-3); }
+.hydra-working-pill:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.hydra-working-glyphs {
+  display: inline-flex;
+  width: auto;
+  min-width: 18px;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  color: var(--text-2);
+}
+.hydra-working-glyphs .hydra-dot {
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--surface);
+  border-radius: 50%;
+  margin-left: -4px;
+}
+.hydra-working-glyphs .hydra-dot:first-child { margin-left: 0; }
+.hydra-working-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hydra-working-chevron {
+  color: var(--text-2);
+  font-size: calc(10px + var(--fs-content-off));
+  font-weight: 600;
+}
 .hydra-panel.floating {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -5967,6 +6178,39 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .hydra-review > summary { cursor: pointer; display: flex; gap: 8px; flex-wrap: wrap; }
 .hydra-review-meta { color: var(--text-2); }
 .hydra-review-findings { margin: 4px 0; padding-left: 20px; }
+/* P0-11: in the timeline the frozen review entry is the same soft rounded
+ * pill family as the edited-file card; the team panel keeps the roomier
+ * bordered card above. */
+.timeline-hydra-review { margin-top: 6px; }
+.timeline-hydra-review .hydra-review {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  border: 0;
+  border-radius: 18px;
+  padding: 6px 10px;
+  margin-top: 0;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.timeline-hydra-review .hydra-review[open] { border-radius: 14px; }
+.timeline-hydra-review .hydra-review > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  list-style: none;
+  font-size: calc(12.5px + var(--fs-ui-off));
+}
+.timeline-hydra-review .hydra-review > summary::-webkit-details-marker { display: none; }
+.timeline-hydra-review .hydra-review > summary::after {
+  content: "›";
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+}
+.timeline-hydra-review .hydra-review[open] > summary::after { transform: rotate(90deg); }
 .hydra-reviewer-card[aria-disabled="true"] { opacity: 0.5; }
 .hydra-strip-text {
   overflow: hidden;
