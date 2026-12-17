@@ -1143,9 +1143,11 @@ describe("P2-53 window chrome simplification", () => {
       const diffHtml = container.toString();
       expect(diffHtml).toContain('class="git-patch ckpt-diff"');
       expect(diffHtml).toContain("@@ -1,2 +1,3 @@");
-      expect(diffHtml).toContain("-old synthetic line");
-      expect(diffHtml).toContain("+new synthetic line");
-      expect(diffHtml).toContain("+extra synthetic line");
+      expect(diffHtml).toContain("old synthetic line");
+      expect(diffHtml).toContain("new synthetic line");
+      expect(diffHtml).toContain("extra synthetic line");
+      expect(diffHtml).toContain('class="tc-diff-marker">−</span>');
+      expect(diffHtml.match(/class="tc-diff-marker">\+</g)?.length).toBeGreaterThanOrEqual(2);
       expect(elementsByClass(container, "pl").length).toBeGreaterThanOrEqual(2);
       expect(elementsByClass(container, "mi")).toHaveLength(1);
       expect(elementsByClass(container, "hn")).toHaveLength(1);

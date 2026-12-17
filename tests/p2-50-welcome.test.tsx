@@ -474,6 +474,7 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
       dock: null,
       toolboxOpen: true,
       toolboxTab: "changes",
+      toolboxPinned: false,
       prefersDocked: true,
     } as const;
     const standaloneThread: ChatThread = {

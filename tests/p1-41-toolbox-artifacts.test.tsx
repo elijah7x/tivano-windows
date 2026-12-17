@@ -438,6 +438,7 @@ describe("P1-41 Toolbox panel view", () => {
     const html = render({ kind: "ready", items });
     expect(html).toContain("Documents <span class=\"toolbox-count\">1</span>");
     expect(html).toContain("All <span class=\"toolbox-count\">2</span>");
+    expect(html).not.toContain("Webpages <span class=\"toolbox-count\">0</span>");
     expect(html).toContain("out\\report.pdf · Turn 1 · 2 KB");
     expect(html.match(/Reference in chat/g)).toHaveLength(2);
     expect(html.match(/Reveal in File Explorer/g)).toHaveLength(4);

@@ -15,6 +15,9 @@ export interface TerminalPlacement {
   dock: DockSlot;
   toolboxOpen: boolean;
   toolboxTab: ToolboxTab;
+  /** v3.4.0 isChestPinned — outside clicks and thread switches dismiss an
+   *  unpinned Toolbox; pinning keeps it floating until its close button. */
+  toolboxPinned: boolean;
   /** Where a closed terminal reappears on the next toggle. */
   prefersDocked: boolean;
 }
@@ -24,6 +27,7 @@ export type PlacementAction =
   | { type: "toggleGit" }
   | { type: "toggleToolbox" }
   | { type: "closeToolbox" }
+  | { type: "toggleToolboxPin" }
   | { type: "selectTab"; tab: ToolboxTab }
   | { type: "toggleToolboxTab"; tab: ToolboxTab }
   | { type: "dockToBottom" }
@@ -36,6 +40,7 @@ export const INITIAL_PLACEMENT: TerminalPlacement = {
   dock: null,
   toolboxOpen: false,
   toolboxTab: "outputs",
+  toolboxPinned: false,
   prefersDocked: true,
 };
 
@@ -62,10 +67,16 @@ export function placementReducer(s: TerminalPlacement, a: PlacementAction): Term
       return { ...s, toolboxOpen: !s.toolboxOpen };
     case "closeToolbox":
       return s.toolboxOpen ? { ...s, toolboxOpen: false } : s;
+    case "toggleToolboxPin":
+      return { ...s, toolboxPinned: !s.toolboxPinned };
     case "selectTab":
       return s.toolboxTab === a.tab ? s : { ...s, toolboxTab: a.tab };
     case "toggleToolboxTab":
-      if (s.toolboxOpen && s.toolboxTab === a.tab) return { ...s, toolboxOpen: false };
+      // Frozen ChatChromeBranchTag: tapping the branch for the already-open
+      // Changes tab dismisses only the unpinned chest; a pinned chest stays.
+      if (s.toolboxOpen && s.toolboxTab === a.tab) {
+        return s.toolboxPinned ? s : { ...s, toolboxOpen: false };
+      }
       return { ...s, toolboxOpen: true, toolboxTab: a.tab };
     case "dockToBottom":
       return { ...s, prefersDocked: true, toolboxOpen: false, dock: "terminal" };
@@ -82,8 +93,9 @@ export function placementReducer(s: TerminalPlacement, a: PlacementAction): Term
     case "showTerminal":
       return terminalShown(s) ? s : placementReducer(s, { type: "toggleTerminal" });
     case "threadSwitched":
-      return s.toolboxOpen || s.toolboxTab !== "outputs"
-        ? { ...s, toolboxOpen: false, toolboxTab: "outputs" }
-        : s;
+      // Frozen onChange(threadID): an unpinned chest closes on a thread
+      // switch. The selected tab itself is runtime state and is not reset;
+      // a pinned chest simply floats across the switch unchanged.
+      return s.toolboxOpen && !s.toolboxPinned ? { ...s, toolboxOpen: false } : s;
   }
 }

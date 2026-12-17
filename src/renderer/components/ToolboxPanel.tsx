@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P1-41 Toolbox (v3.0.26 UtilityChestPanel Outputs tab): a top-bar button
-// opening a fixed-size floating panel over the chat — it never resizes the
+// P1-41/P0-16 Toolbox (v3.4.0 Tivano/App/Views/Chat/UtilityChestPanel.swift):
+// a top-bar button opening a fixed-size floating panel over the chat — it never resizes the
 // timeline — that lists the documents, webpages, images and videos this
 // chat produced. Rows open in the default app, reveal in the system file
 // manager, or reference the file in the composer with @. Main resolves every
@@ -9,7 +9,7 @@
 // P1-43: a Terminal tab hosts the thread's terminal sessions unless the
 // terminal is docked at the bottom of the chat (TerminalPanel.swift).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatThread } from "../../shared/types";
 import { ARTIFACT_KINDS, type ArtifactKind, type ThreadArtifactItem } from "../../shared/threadArtifacts";
 import { api, callApi, clientStore } from "../client";
@@ -20,7 +20,6 @@ import type { PlacementAction, TerminalPlacement, ToolboxTab } from "../terminal
 import { TerminalPanel } from "./TerminalPanel";
 import { ThreadChangesEmbedded } from "./ThreadChangesTab";
 import { ToolboxGit } from "./ToolboxGit";
-import { GitPanel } from "./GitPanel";
 import { BranchMenu } from "./BranchMenu";
 import { OpenInItems } from "./OpenInMenu";
 import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
@@ -88,7 +87,13 @@ export function ToolboxOutputs(props: {
       aria-pressed={filter === k}
       onClick={() => props.onFilter(k)}
     >
-      {t(k === null ? "All" : KIND_LABEL[k])} <span className="toolbox-count">{count(k)}</span>
+      {t(k === null ? "All" : KIND_LABEL[k])}
+      {count(k) > 0 && (
+        <>
+          {" "}
+          <span className="toolbox-count">{count(k)}</span>
+        </>
+      )}
     </button>
   );
   return (
@@ -323,8 +328,23 @@ export function ToolboxPanel(props: {
   const [state, setState] = useState<ToolboxState>({ kind: "loading" });
   const [filter, setFilter] = useState<ArtifactKind | null>(null);
   const [actionError, setActionError] = useState<string | undefined>();
+  const [changeStats, setChangeStats] = useState<{ additions: number; deletions: number } | null>(null);
+  const turnNumbers = useMemo(() => {
+    // Frozen DiffInspector labels use the turn's index in the whole chat,
+    // not its rank among only the turns that touched files.
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const message of props.thread.messages ?? []) {
+      if (!message.turnId || seen.has(message.turnId)) continue;
+      seen.add(message.turnId);
+      ordered.push(message.turnId);
+    }
+    if (props.thread.turn?.id && !seen.has(props.thread.turn.id)) ordered.push(props.thread.turn.id);
+    return Object.fromEntries(ordered.map((id, index) => [id, index + 1])) as Record<string, number>;
+  }, [props.thread.messages, props.thread.turn?.id]);
   const rootRef = useRef<HTMLDivElement>(null);
   const gen = useRef(0);
+  const statsGen = useRef(0);
   const tRef = useRef(t);
   const placeRef = useRef(onPlacement);
 
@@ -363,9 +383,41 @@ export function ToolboxPanel(props: {
     };
   }, [outputsShown, threadId, props.refreshKey]);
 
+  // Frozen ChestTabButton: the Changes · Git segment itself carries the
+  // whole-thread +/− capsule when changes exist.
+  useEffect(() => {
+    if (props.thread.worktreeDir !== undefined) {
+      setChangeStats(null);
+      return;
+    }
+    const loadStats = () => {
+      const mine = ++statsGen.current;
+      callApi("checkpoints:changes", { threadId })
+        .then((r) => {
+          if (mine !== statsGen.current) return;
+          const summary = r as { files?: unknown[]; additions: number; deletions: number } | null;
+          setChangeStats(summary && (summary.files?.length ?? 0) > 0 ? { additions: summary.additions, deletions: summary.deletions } : null);
+        })
+        .catch(() => {
+          if (mine === statsGen.current) setChangeStats(null);
+        });
+    };
+    loadStats();
+    const detach = api().onEvent((e) => {
+      if (e.type === "checkpoints-changed" && e.threadId === threadId) loadStats();
+    });
+    return () => {
+      statsGen.current += 1;
+      detach();
+    };
+  }, [threadId, props.refreshKey, props.thread.worktreeDir]);
+
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
+      // v3.4.0 isChestPinned: the transparent outside-click dismisser exists
+      // only while the chest is unpinned.
+      if (placement.toolboxPinned) return;
       const target = e.target as Element | null;
       if (rootRef.current && target && !rootRef.current.contains(target)) {
         // The Terminal capsule routes through toggleTerminal itself.
@@ -384,7 +436,7 @@ export function ToolboxPanel(props: {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, placement.toolboxPinned]);
 
   const act = (channel: "artifacts:open" | "artifacts:reveal", item: ThreadArtifactItem) => {
     setActionError(undefined);
@@ -403,6 +455,12 @@ export function ToolboxPanel(props: {
       onClick={() => onPlacement({ type: "selectTab", tab: id })}
     >
       {t(label)}
+      {id === "changes" && changeStats && (
+        <span className="toolbox-tab-stats" aria-hidden="true">
+          <span className="tc-add">+{changeStats.additions}</span>
+          <span className="tc-del">−{changeStats.deletions}</span>
+        </span>
+      )}
     </button>
   );
 
@@ -440,6 +498,24 @@ export function ToolboxPanel(props: {
                 />
               <button
                 type="button"
+                className={`head-action toolbox-pin${placement.toolboxPinned ? " active" : ""}`}
+                title={t(placement.toolboxPinned ? "Keep toolbox open" : "Close toolbox when clicking outside")}
+                aria-label={t(placement.toolboxPinned ? "Keep toolbox open" : "Close toolbox when clicking outside")}
+                aria-pressed={placement.toolboxPinned}
+                onClick={() => onPlacement({ type: "toggleToolboxPin" })}
+              >
+                <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true" focusable="false">
+                  <path
+                    d="M5.1 1.8h3.8l-.35 4.1 1.65 1.55v.9H7.55v3.35l-.55 1.1-.55-1.1V8.35H3.8v-.9L5.45 5.9z"
+                    fill={placement.toolboxPinned ? "currentColor" : "none"}
+                    stroke="currentColor"
+                    strokeWidth="1.15"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+              <button
+                type="button"
                 className="head-action"
                 title={t("Close toolbox")}
                 aria-label={t("Close toolbox")}
@@ -469,33 +545,33 @@ export function ToolboxPanel(props: {
           {tab === "changes" && (
             <div className="toolbox-changes-view">
               <div className="toolbox-thread-changes">
-                <ThreadChangesEmbedded threadId={threadId} unavailable={props.thread.worktreeDir !== undefined} focusTurnId={props.changesFocusTurnId} />
+                <ThreadChangesEmbedded
+                  threadId={threadId}
+                  unavailable={props.thread.worktreeDir !== undefined}
+                  focusTurnId={props.changesFocusTurnId}
+                  turnNumbers={turnNumbers}
+                />
               </div>
               {props.git ? (
-                <>
-                  <ToolboxGit
-                    projectId={props.git.projectId}
-                    threadId={threadId}
-                    threadScoped={props.git.threadScoped}
-                    readOnly={props.readOnly === true}
-                    running={props.git.running}
-                    refreshKey={props.refreshKey}
-                    branchControls={props.branch ? (
-                      <BranchMenu
-                        threadId={threadId}
-                        worktree={props.branch.worktree}
-                        directory={props.branch.directory}
-                        running={props.branch.running}
-                        readOnly={props.readOnly === true}
-                        {...(props.branch.onWorktree ? { onWorktree: props.branch.onWorktree } : {})}
-                        {...(props.branch.onBranchesChanged ? { onChanged: props.branch.onBranchesChanged } : {})}
-                      />
-                    ) : undefined}
-                  />
-                  <div className="toolbox-git-detail">
-                    <GitPanel thread={props.thread} threadScoped={props.git.threadScoped} readOnly={props.readOnly === true} />
-                  </div>
-                </>
+                <ToolboxGit
+                  projectId={props.git.projectId}
+                  threadId={threadId}
+                  threadScoped={props.git.threadScoped}
+                  readOnly={props.readOnly === true}
+                  running={props.git.running}
+                  refreshKey={props.refreshKey}
+                  branchControls={props.branch ? (
+                    <BranchMenu
+                      threadId={threadId}
+                      worktree={props.branch.worktree}
+                      directory={props.branch.directory}
+                      running={props.branch.running}
+                      readOnly={props.readOnly === true}
+                      {...(props.branch.onWorktree ? { onWorktree: props.branch.onWorktree } : {})}
+                      {...(props.branch.onBranchesChanged ? { onChanged: props.branch.onBranchesChanged } : {})}
+                    />
+                  ) : undefined}
+                />
               ) : (
                 <div className="toolbox-git-note" role="status">
                   {t("Git is not available for this project")}

@@ -675,14 +675,14 @@ export async function runP253ChromeChecks({
       }
     }, activeTid);
     await page.keyboard.press(mod + "+d");
-    await page.waitForSelector('.toolbox-pop .thread-changes-embedded .tc-file-row', { timeout: 10000 });
+    await page.waitForSelector('.toolbox-pop .thread-changes-embedded [data-testid="thread-change-file-row"]', { timeout: 10000 });
     const toolboxButtonBox = await page.locator(".toolbox-btn").boundingBox();
     const composerTabCount = await page.locator(".composer .thread-changes-tab").count();
     const headerTabCount = await page.locator(".chat-top-controls .thread-changes-tab").count();
     const popBox = await page.locator('.toolbox-pop').boundingBox();
     const compBox2 = await page.locator(".composer").boundingBox();
     const popText = await page.locator(".toolbox-pop .thread-changes-embedded").innerText();
-    await page.locator(".toolbox-pop .tc-file-row", { hasText: "tracked.txt" }).click();
+    await page.locator('.toolbox-pop [data-testid="thread-change-file-row"]', { hasText: "tracked.txt" }).click();
     await page.waitForSelector(".toolbox-pop .thread-changes-embedded .git-patch", { timeout: 5000 });
     const patchText = await page.locator(".toolbox-pop .thread-changes-embedded .git-patch").innerText();
     verify(
@@ -800,15 +800,15 @@ export async function runP253ChromeChecks({
       throw new Error(`${e.message}; lastTh=${JSON.stringify(lastTh)}`);
     });
     await page2.keyboard.press(mod + "+d");
-    await page2.waitForSelector('.toolbox-pop .thread-changes-embedded .tc-file-row', { timeout: 20000 });
+    await page2.waitForSelector('.toolbox-pop .thread-changes-embedded [data-testid="thread-change-file-row"]', { timeout: 20000 });
     const toolboxButtonBox = await page2.locator(".toolbox-btn").boundingBox();
     const composerTabCount = await page2.locator(".composer .thread-changes-tab").count();
     const headerTabCount = await page2.locator(".chat-top-controls .thread-changes-tab").count();
     const popBox = await page2.locator('.toolbox-pop').boundingBox();
     const compBox2 = await page2.locator(".composer").boundingBox();
     const popText = await page2.locator(".toolbox-pop .thread-changes-embedded").innerText();
-    const fileRowCount = await page2.locator(".toolbox-pop .thread-changes-embedded .tc-file-row").count();
-    await page2.locator(".toolbox-pop .tc-file-row", { hasText: "tracked.txt" }).click();
+    const fileRowCount = await page2.locator('.toolbox-pop .thread-changes-embedded [data-testid="thread-change-file-row"]').count();
+    await page2.locator('.toolbox-pop [data-testid="thread-change-file-row"]', { hasText: "tracked.txt" }).click();
     await page2.waitForSelector(".toolbox-pop .thread-changes-embedded .git-patch", { timeout: 5000 });
     const patchText = await page2.locator(".toolbox-pop .thread-changes-embedded .git-patch").innerText();
     verify(

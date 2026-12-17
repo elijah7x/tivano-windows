@@ -1,6 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P1-42 inline Git actions for the Toolbox Changes tab. Every mutation is an
+// P1-42/P0-16 inline Git actions for the Toolbox Changes tab, ported from
+// v3.4.0 Tivano/App/Views/Chat/UtilityChestPanel.swift. Every mutation is an
 // explicit click; unavailable states are named instead of hidden. The forge
 // CLI runs in main and Tivano never reads credentials.
 
@@ -160,6 +161,8 @@ export function ToolboxGit(props: {
 
   const gate = toolboxGitGate(snap, { readOnly: props.readOnly === true, running: props.running === true });
   const ready = snap?.kind === "ready" ? snap : null;
+  const remoteUrl = ready?.remoteUrl;
+  const ahead = ready?.branch?.ahead ?? 0;
   const branch = ready?.branch && !ready.branch.detached ? ready.branch.name : undefined;
   const status = !snap ? t("Loading")
     : snap.kind !== "ready" ? t("Git is not available for this project")
@@ -170,29 +173,47 @@ export function ToolboxGit(props: {
     label: string,
     busyLabel: string | null,
     onClick: () => void,
-  ) => (
-    <button
-      type="button"
-      className="toolbox-git-btn"
-      disabled={!gate[key].enabled || busy !== null || (key !== "commit" && commitOpen)}
-      title={reasonTitle(t, gate[key])}
-      onClick={onClick}
-    >
-      {busyLabel ?? label}
-    </button>
-  );
+  ) => {
+    const busyDisabled = busy !== null;
+    const commitOpenDisabled = key !== "commit" && commitOpen;
+    const interactionTitle = busyDisabled
+      ? t("Wait for the current Git action to finish")
+      : commitOpenDisabled
+        ? t("Finish or cancel the commit first")
+        : undefined;
+    return (
+      <button
+        type="button"
+        className="toolbox-git-btn"
+        disabled={!gate[key].enabled || busyDisabled || commitOpenDisabled}
+        title={reasonTitle(t, gate[key]) ?? interactionTitle}
+        onClick={onClick}
+      >
+        {busyLabel ?? label}
+      </button>
+    );
+  };
 
   return (
     <section className="toolbox-git" aria-label={t("Git actions")}>
       {props.branchControls && <div className="toolbox-git-branch-controls">{props.branchControls}</div>}
-      <div className="toolbox-git-status">
-        <span className="toolbox-git-branch">{branch ?? t("No branch")}</span>
-        <span>{status}</span>
-      </div>
-      <div className="toolbox-git-row">
+      <div className="toolbox-git-row toolbox-git-action-row">
+        <span className="toolbox-git-state" title={branch ?? undefined}>{status}</span>
+        <span className="tc-head-spacer" />
         {actionButton("commit", t("Commit…"), null, () => { setNote(null); setCommitOpen((v) => !v); })}
-        {actionButton("push", t("Push"), busy === "push" ? `${t("Pushing")}…` : null, runPush)}
-        {actionButton("pullRequest", t("Create pull request"), busy === "pr" ? `${t("Create pull request")}…` : null, createPullRequest)}
+        {actionButton("push", ahead > 0 ? `${t("Push")} ↑${ahead}` : t("Push"), busy === "push" ? `${t("Pushing")}…` : null, runPush)}
+        {actionButton("pullRequest", t("Create PR"), busy === "pr" ? `${t("Create PR")}…` : null, createPullRequest)}
+        {remoteUrl?.startsWith("http") && (
+          <button
+            type="button"
+            className="toolbox-git-btn toolbox-git-repo"
+            title={t("Open repository")}
+            aria-label={t("Open repository")}
+            onClick={() => void callApi("links:open-external", { url: remoteUrl }).catch(() => {})}
+          >
+            ↗
+          </button>
+        )}
       </div>
       {gate.blocked && gate.blocked !== "Loading" && <p className="toolbox-git-note" role="status">{t(gate.blocked)}</p>}
       {note && (

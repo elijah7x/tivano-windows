@@ -838,6 +838,7 @@ button, input, textarea, select, a, summary, label,
 }
 
 .chat-top-controls {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -8154,21 +8155,24 @@ html[data-paused="1"] .welcome-strip-chev {
 /* P1-41 Toolbox: fixed-size floating outputs panel anchored under the top
    bar; it overlays the chat so the timeline never shifts. */
 .toolbox {
-  position: relative;
+  /* The popover belongs visually to the whole right-hand control row, not
+   * just the square-grid button; .chat-top-controls is its positioned frame. */
+  position: static;
   display: flex;
 }
 .toolbox-pop {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 8px);
   right: 0;
-  width: min(540px, calc(100vw - 24px));
-  height: min(490px, calc(100vh - 80px));
+  width: min(540px, max(340px, calc(100vw - 28px)));
+  height: min(490px, max(280px, calc(100vh - 76px)));
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  /* v3.4.0 UtilityChestPanel: fixed 540×490 continuous 22px card. */
+  border-radius: 22px;
   background: var(--surface);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.30);
   z-index: 40;
   overflow: hidden;
 }
@@ -8176,8 +8180,8 @@ html[data-paused="1"] .welcome-strip-chev {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  padding: 12px 14px 8px;
   font-size: calc(12px + var(--fs-ui-off));
   font-weight: 600;
 }
@@ -8301,24 +8305,34 @@ html[data-paused="1"] .welcome-strip-chev {
   text-align: center;
   opacity: 0.75;
 }
-/* P1-43: Outputs | Terminal tabs; the hosted terminal fills the tab. */
+/* P1-43/P0-16: Outputs | Changes · Git | Terminal as one segmented capsule. */
 .toolbox-tabs {
   display: flex;
-  gap: 4px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.10);
 }
 .toolbox-tab {
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 0;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-2);
-  padding: 2px 10px;
+  padding: 3px 10px;
   font: inherit;
+  font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
 }
 .toolbox-tab.on {
-  background: var(--surface-3);
-  border-color: var(--border);
+  background: rgba(127, 127, 127, 0.18);
   color: var(--text);
+  font-weight: 650;
+}
+.toolbox-tab-stats { display: inline-flex; gap: 3px; margin-left: 5px; font-size: calc(10.5px + var(--fs-ui-off)); font-weight: 600; }
+.toolbox-pin.active {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .term-panel.term-embedded {
   flex: 1;
@@ -8335,34 +8349,84 @@ html[data-paused="1"] .welcome-strip-chev {
   color: var(--danger, #d64545);
 }
 
-.toolbox-changes-view { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: auto; }
-.toolbox-thread-changes { flex: 1; min-height: 120px; overflow: auto; border-bottom: 1px solid var(--border); }
-.toolbox-git { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
-.toolbox-git-status {
-  display: flex; justify-content: space-between; gap: 10px;
+.toolbox-changes-view { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
+.toolbox-thread-changes { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.thread-changes-embedded { min-height: 100%; display: flex; flex-direction: column; }
+.tc-inspector-head {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px 6px;
+  background: var(--surface);
+}
+.tc-turn-picker-label { position: relative; min-width: 0; display: inline-flex; }
+.tc-turn-picker {
+  max-width: 150px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-2); color: var(--text); padding: 3px 8px;
+  font-size: calc(12px + var(--fs-ui-off)); cursor: pointer;
+}
+.tc-turn-menu { left: 0; right: auto; min-width: 142px; }
+.tc-head-spacer { flex: 1; min-width: 6px; }
+.tc-more { position: relative; display: inline-flex; }
+.tc-more-btn { width: 24px; height: 24px; border-radius: 999px; }
+.tc-more-menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 8;
+  display: flex; flex-direction: column; min-width: 128px; padding: 4px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  box-shadow: 0 8px 22px rgba(0,0,0,.22);
+}
+.tc-more-menu button {
+  border: 0; border-radius: 7px; background: transparent; color: var(--text);
+  padding: 5px 8px; text-align: left; font-size: calc(12px + var(--fs-ui-off)); cursor: pointer;
+}
+.tc-more-menu button:hover { background: var(--surface-2); }
+.tc-file-cards { padding: 4px 12px 12px !important; display: flex; flex-direction: column; gap: 8px; }
+.tc-file-card {
+  border-radius: 12px; background: rgba(127,127,127,.06); overflow: hidden;
+}
+.tc-file-card > .tc-file-row {
+  width: 100%; display: flex; align-items: center; gap: 8px; box-sizing: border-box;
+  padding: 8px 10px; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer;
+}
+.tc-chevron { width: 10px; color: var(--text-2); transition: transform .12s ease; }
+.tc-chevron.open { transform: rotate(90deg); }
+.tc-status-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.tc-status-dot.added { background: var(--success); }
+.tc-status-dot.deleted { background: var(--danger); }
+.tc-status-dot.modified { background: var(--warning); }
+.tc-file-path-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-file-dir { color: var(--text-2); font-size: calc(11.5px + var(--fs-ui-off)); }
+.tc-file-name { color: var(--text); font-size: calc(12.5px + var(--fs-ui-off)); font-weight: 650; }
+.git-patch.ckpt-diff { margin: 0; overflow: auto; }
+.tc-diff-row { display: grid; grid-template-columns: 30px 30px 14px minmax(0,1fr); min-height: 17px; }
+.tc-diff-num {
+  padding: 1px 6px 1px 0; text-align: right; color: var(--text-2); opacity: .75; user-select: none;
+}
+.tc-diff-marker { padding: 1px 0; text-align: center; color: var(--text-2); user-select: none; }
+.tc-diff-row.pl .tc-diff-marker { color: var(--success); }
+.tc-diff-row.mi .tc-diff-marker { color: var(--danger); }
+.tc-diff-text { padding: 1px 8px 1px 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tc-diff-row.hn .tc-diff-text { color: var(--text-2); font-weight: 600; }
+.tc-diff-row.pl .tc-diff-text, .tc-diff-row.pl .tc-diff-num, .tc-diff-row.pl .tc-diff-marker { background: color-mix(in srgb, var(--success) 15%, transparent); }
+.tc-diff-row.mi .tc-diff-text, .tc-diff-row.mi .tc-diff-num, .tc-diff-row.mi .tc-diff-marker { background: color-mix(in srgb, var(--danger) 15%, transparent); }
+.toolbox-git {
+  flex: 0 0 auto; margin: 0 12px 12px; padding: 10px;
+  display: flex; flex-direction: column; gap: 8px;
+  border-radius: 14px; background: rgba(127,127,127,.075);
+}
+.toolbox-git-state {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text-2); font-size: calc(12px + var(--fs-ui-off));
 }
-.toolbox-git-branch { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toolbox-git-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.toolbox-git-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.toolbox-git-action-row { flex-wrap: nowrap; }
 .toolbox-git-btn {
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2);
   color: var(--text); padding: 3px 10px; font-size: calc(12px + var(--fs-ui-off)); cursor: pointer;
+  white-space: nowrap;
 }
 .toolbox-git-btn:disabled { cursor: default; opacity: 0.48; }
 .toolbox-git-note { margin: 0; color: var(--text-2); font-size: calc(12px + var(--fs-ui-off)); white-space: pre-wrap; }
 .toolbox-git-note.err { color: var(--danger); }
-.toolbox-git-detail {
-  flex: 1 1 180px;
-  min-height: 160px;
-  display: flex;
-  border-top: 1px solid var(--border);
-}
-.toolbox-git-detail .git-panel {
-  height: auto;
-  min-height: 0;
-  flex: 1;
-  border-top: 0;
-}
 .toolbox-git-note.ok { color: var(--success); }
 .toolbox-commit-inline { border-top: 1px solid var(--border); padding-top: 8px; }
 .toolbox-commit-box h2 { margin: 0 0 6px; font-size: calc(13px + var(--fs-ui-off)); }

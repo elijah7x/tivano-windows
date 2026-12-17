@@ -168,6 +168,7 @@ const openOutputs: TerminalPlacement = {
   toolboxOpen: true,
   toolboxTab: "outputs",
 };
+const pinnedOutputs: TerminalPlacement = { ...openOutputs, toolboxPinned: true };
 
 function artifact(name: string): ThreadArtifactItem {
   return {
@@ -329,6 +330,37 @@ describe("P1-41 mounted Toolbox outputs panel", () => {
       dom.fireDocument("keydown", { key: "Escape", target: { closest: () => null } });
       expect(closeCount()).toBe(2);
 
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("keeps a pinned toolbox open for outside clicks and reports pin state", async () => {
+    const dom = installMountedDom();
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      const actions: string[] = [];
+      await act(async () => {
+        root.render(tree("0", (action) => actions.push(action.type), pinnedOutputs));
+      });
+
+      const pin = Array.from(container.getElementsByTagName("button")).find((b) => b.getAttribute("aria-label") === "Keep toolbox open");
+      expect(pin).toBeDefined();
+      expect(pin?.getAttribute("aria-pressed")).toBe("true");
+      const outside = dom.document.createElement("button");
+      setRuntimeProp(outside, "closest", () => null);
+      dom.fireDocument("mousedown", { target: outside });
+      expect(actions).not.toContain("closeToolbox");
+
+      await act(async () => {
+        click(pin!);
+      });
+      expect(actions).toContain("toggleToolboxPin");
       await act(async () => {
         root.unmount();
       });

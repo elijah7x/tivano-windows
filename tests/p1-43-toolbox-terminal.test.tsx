@@ -243,6 +243,8 @@ describe("P1-43 terminal placement", () => {
     const open = run([{ type: "toggleToolboxTab", tab: "changes" }]);
     expect(open).toMatchObject({ toolboxOpen: true, toolboxTab: "changes" });
     expect(run([{ type: "toggleToolboxTab", tab: "changes" }], open).toolboxOpen).toBe(false);
+    const pinned = run([{ type: "toggleToolboxPin" }], open);
+    expect(run([{ type: "toggleToolboxTab", tab: "changes" }], pinned)).toBe(pinned);
     const otherTab = run([{ type: "toggleToolbox" }, { type: "selectTab", tab: "terminal" }]);
     expect(run([{ type: "toggleToolboxTab", tab: "changes" }], otherTab)).toMatchObject({
       toolboxOpen: true,
@@ -250,9 +252,11 @@ describe("P1-43 terminal placement", () => {
     });
   });
 
-  it("closes the Toolbox on thread switch and keeps the placement preference", () => {
+  it("closes only an unpinned Toolbox on thread switch and keeps its selected tab", () => {
     const s = run([{ type: "moveToToolbox" }, { type: "threadSwitched" }]);
-    expect(s).toMatchObject({ toolboxOpen: false, toolboxTab: "outputs", prefersDocked: false });
+    expect(s).toMatchObject({ toolboxOpen: false, toolboxTab: "terminal", prefersDocked: false });
+    const pinned = run([{ type: "moveToToolbox" }, { type: "toggleToolboxPin" }]);
+    expect(run([{ type: "threadSwitched" }], pinned)).toBe(pinned);
     expect(run([{ type: "threadSwitched" }])).toBe(INITIAL_PLACEMENT);
   });
 });
