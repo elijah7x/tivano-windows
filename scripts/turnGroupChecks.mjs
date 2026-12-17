@@ -1,6 +1,6 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F03 turn-group fold e2e (v3.2.2 TurnFinishedBlock bounded cut): an
+// F03 turn-group fold e2e (v3.4.0 TurnFinishedBlock bounded cut): an
 // earlier turn's user rows stay open, one quiet "Worked for %@" line opens
 // its bounded steps card, and the live turn never folds.
 

@@ -103,11 +103,7 @@ export function HydraBriefPill(props: {
               aria-label={t("Copy")}
               title={t("Copy")}
             >
-              <svg className="md-copy-svg" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                <rect x="5" y="5" width="8" height="8" rx="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
-                <path d="M3 10V4.8C3 3.8 3.8 3 4.8 3H10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-              </svg>
-              <span className="md-copy-check" aria-hidden="true">✓</span>
+              {t("Copy")}
             </button>
           </div>
           <div className="hb-pop-body">

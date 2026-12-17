@@ -666,10 +666,19 @@ export function App(): React.JSX.Element {
         const explicit = btn.getAttribute("data-copy-text");
         const code = explicit ?? btn.closest(".md-preblock")?.querySelector("code")?.textContent ?? "";
         void navigator.clipboard.writeText(code);
-        btn.classList.add("copied");
-        window.setTimeout(() => {
-          btn.classList.remove("copied");
-        }, 1400);
+        if (btn.querySelector(".md-copy-svg")) {
+          btn.classList.add("copied");
+          window.setTimeout(() => {
+            btn.classList.remove("copied");
+          }, 1400);
+        } else {
+          const copied = btn.getAttribute("data-label-copied") ?? "Copied";
+          const back = btn.getAttribute("data-label-copy") ?? "Copy";
+          btn.textContent = copied;
+          window.setTimeout(() => {
+            btn.textContent = back;
+          }, 1200);
+        }
         return;
       }
       const a = el.closest("a[data-md-link]");

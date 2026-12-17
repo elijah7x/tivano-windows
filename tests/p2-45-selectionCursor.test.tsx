@@ -964,7 +964,7 @@ describe("P2-45 production cursor and streaming rules", () => {
   it("keeps non-markdown copy buttons visible and copying their explicit text", () => {
     const css = readFileSync("src/renderer/styles.css", "utf8");
     const copyBlock = css.match(/^\.md-copy\s*\{[^}]*\}/ms)?.[0] ?? "";
-    expect(copyBlock).toContain("opacity: 1");
+    expect(copyBlock).toContain("padding: 1px 8px");
     expect(css).toMatch(/\.md-preblock \.md-copy\s*\{[^}]*opacity:\s*0/s);
     expect(css).toMatch(/\.md-preblock:hover \.md-copy,[\s\S]*?opacity:\s*1/s);
 
@@ -972,8 +972,8 @@ describe("P2-45 production cursor and streaming rules", () => {
     const brief = readFileSync("src/renderer/components/HydraBriefPill.tsx", "utf8");
     expect(app).toContain('btn.getAttribute("data-copy-text")');
     expect(brief).toContain("data-copy-text={props.content}");
-    expect(brief).toContain('className="md-copy-svg"');
-    expect(brief).not.toContain(">{t(\"Copy\")}</button>");
+    expect(brief).not.toContain('className="md-copy-svg"');
+    expect(brief).toContain('{t("Copy")}');
   });
 
   it("wires the shared streaming copy guard and live timeline watchers into production components", () => {

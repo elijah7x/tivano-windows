@@ -1,6 +1,6 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Ports v3.2.2 Tivano/App/Views/Chat/TimelineMinimap.swift: one tick per
+// Ports v3.4.0 Tivano/App/Views/Chat/TimelineMinimap.swift: one tick per
 // turn (its first user prompt) or standalone user row — replies, tool runs
 // and notices never get ticks. The rail floats over the timeline's leading
 // gutter (it takes no layout space), shows only when at least two entries
@@ -65,7 +65,7 @@ function userEntry(
   };
 }
 
-/** v3.2.2 `TimelineMinimap.entries(for:)`: a turn contributes only its
+/** v3.4.0 `TimelineMinimap.entries(for:)`: a turn contributes only its
  *  first user row, however many follow-up user rows the turn contains; a
  *  standalone user row contributes itself. Passing bare messages keeps the
  *  same row-wise derivation for tests and standalone callers. */

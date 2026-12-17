@@ -1,6 +1,6 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Ports v3.2.2 Tivano/App/Views/Chat/TimelineRows.swift,
+// Ports v3.4.0 Tivano/App/Views/Chat/TimelineRows.swift,
 // Tivano/App/Views/Chat/ThreadTimeline.swift, and the timeline spacing of
 // Tivano/UI/Theme/TypeScale.swift.
 // Chat area: header with the labelled mock badge, message timeline with
@@ -121,7 +121,7 @@ function childElements(el: HTMLElement): HTMLElement[] {
   ) as HTMLElement[];
 }
 
-/** v3.2.2 TimelineRows.swift UserBubble — the outgoing bubble's exact
+/** v3.4.0 TimelineRows.swift UserBubble — the outgoing bubble's exact
  * rounded-three-corners path, including the four-point tail that curls back
  * under its bottom-right edge. DOM border-radius cannot draw the concave
  * underside, so the row measures its box and draws the frozen path in SVG. */
@@ -191,7 +191,7 @@ function UserBubbleSurface({ children }: { children: React.ReactNode }): React.J
   );
 }
 
-/** v3.2.2 UserMessageRow.promptPreview: first eight lines, then at most
+/** v3.4.0 UserMessageRow.promptPreview: first eight lines, then at most
  * 600 characters, cut back to whitespace and ended with one ellipsis. */
 function userPromptPreview(text: string): string {
   const firstLines = text.split("\n").slice(0, 8).join("\n");
@@ -934,7 +934,7 @@ export function ChatView(props: {
       }
     >();
     for (const item of windowedItems) {
-      // v3.2.2 TurnFinishedBlock: every finished turn carries the quiet
+      // v3.4.0 TurnFinishedBlock: every finished turn carries the quiet
       // worked line, even when there were no tool steps to disclose. Only
       // the live turn stays open while its WorkingIndicator owns the tail.
       if (item.kind !== "turn" || (item.turnId === liveTurnId && liveTurnActive)) continue;
@@ -2390,7 +2390,7 @@ export function ChatView(props: {
             if (!meta)
               return g.messages.map(renderMessage);
             const { steps, stepIds, stateLabel } = meta;
-            // v3.2.2 TurnFinishedBlock: the user prompt(s) lead the turn;
+            // v3.4.0 TurnFinishedBlock: the user prompt(s) lead the turn;
             // the quiet worked line follows them, then a hairline, the opened
             // steps card, then the plain reply, with agent rows kept below it.
             // The disclosure carries no step count or activity bar — the steps
@@ -2546,7 +2546,7 @@ export function ChatView(props: {
         <div ref={endRef} />
         </div>
       </div>
-      {/* v3.2.2 TimelineMinimap — one tick per turn (or standalone user
+      {/* v3.4.0 TimelineMinimap — one tick per turn (or standalone user
           row) on the timeline's leading edge, shown when at least two exist. */}
       <TimelineMinimap
         items={timelineItems}

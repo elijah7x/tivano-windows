@@ -87,7 +87,7 @@ describe("minimapEntries (F03)", () => {
     expect(big!.weight).toBe(1);
   });
 
-  it("v3.2.2: emits one tick per turn from its first user row", () => {
+  it("v3.4.0: emits one tick per turn from its first user row", () => {
     const entries = minimapEntries(
       [
         {

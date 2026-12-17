@@ -56,7 +56,7 @@ function insideMessageChrome(node: Node | null): boolean {
 
 /** The content container of a normal chat row. Controls and the status line
  *  live outside it; quote chips and markdown stay inside. Most rows keep the
- *  body as a direct child. The measured v3.2.2 user bubble needs one shape
+ *  body as a direct child. The measured v3.4.0 user bubble needs one shape
  *  wrapper for its SVG tail, so that row's nested body is the explicit second
  *  shape of the same ownership boundary. */
 export function messageBody(article: Element): Element | null {

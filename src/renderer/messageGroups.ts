@@ -1,6 +1,6 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Ports v3.2.2 Tivano/App/Views/Chat/ThreadTimeline.swift and
+// Ports v3.4.0 Tivano/App/Views/Chat/ThreadTimeline.swift and
 // Tivano/App/Views/Chat/TimelineRows.swift (TurnFinishedBlock, RelativeTime).
 // F03 timeline grouping (frozen TurnFinishedBlock bounded cut): messages
 // carrying a turnId cluster into turn groups; a user message that lacks
