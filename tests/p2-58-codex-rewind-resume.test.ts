@@ -294,6 +294,49 @@ describe("P2-58 Codex rewind (scripted wire)", () => {
     }
   }, 15000);
 
+  it("rewinds a legacy untagged user row through the canonical provider turn", async () => {
+    const c1 = new ScriptedChild();
+    const r = makeScriptedRig([c1]);
+    try {
+      r.engine.setThreadHydra(r.threadId, false);
+      r.engine.sendTurn(r.threadId, "turn one");
+      await driveInit(c1, "thread/start", "cx-1");
+      await completeTurn(c1, "cx-1", "pt-1", "reply one");
+      await waitFor(() => getThread(r.engine, r.threadId).turn?.status === "done");
+
+      const t2 = r.engine.sendTurn(r.threadId, "turn two");
+      await completeTurn(c1, "cx-1", "pt-2", "reply two");
+      await waitFor(() => getThread(r.engine, r.threadId).turn?.status === "done");
+      const legacyUser = getThread(r.engine, r.threadId).messages.find(
+        (m) => m.role === "user" && m.turnId === t2.id,
+      )!;
+      expect(legacyUser.providerTurnId).toBe("pt-2");
+      delete legacyUser.turnId;
+
+      const revertPromise = r.engine.revertTurn(r.threadId, t2.id) as Promise<void>;
+      const list = await c1.next();
+      expect(list.method).toBe("thread/turns/list");
+      c1.write({
+        id: list.id as number,
+        result: { data: [{ id: "pt-2" }, { id: "pt-1" }], nextCursor: null },
+      });
+      const rev = await c1.next();
+      expect(rev.method).toBe("thread/revert");
+      expect(rev.params).toEqual({ threadId: "cx-1", beforeTurnId: "pt-2" });
+      c1.write({ id: rev.id as number, result: { thread: { id: "cx-1" } } });
+
+      await revertPromise;
+      const cur = getThread(r.engine, r.threadId);
+      expect(cur.providerThread?.codexThreadId).toBe("cx-1");
+      expect(cur.messages.filter((m) => m.role === "user").map((m) => m.content)).toEqual([
+        "turn one",
+      ]);
+    } finally {
+      await r.provider.dispose();
+      r.store.close();
+    }
+  }, 15000);
+
   it("falls back to thread/fork + verify + thread/archive when thread/revert returns an RPC error", async () => {
     const c1 = new ScriptedChild();
     const r = makeScriptedRig([c1]);

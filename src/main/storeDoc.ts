@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Full structural + relational validation of the persisted store document.
 // A file written by a NEWER schema is refused (fail closed — never wipe a
@@ -140,6 +140,13 @@ const vMessage = vObject({
   status: vMessageStatus,
   ts: vTs,
   turnId: vOptional(vString),
+  turnSummary: vOptional(
+    vObject({
+      startedAt: vTs,
+      endedAt: vTs,
+      status: vEnum(["done", "interrupted", "error", "denied", "cancelled"] as const),
+    }),
+  ),
   providerTurnId: vOptional(vNonEmptyString(200)),
   kind: vOptional(vEnum(["reasoning", "plan", "todos", "tool", "notice"] as const)),
   noticeLevel: vOptional(vEnum(["info", "warning", "error"] as const)),

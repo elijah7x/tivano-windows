@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-17.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shell: hydrates the snapshot, subscribes to the event channel, applies
 // theme + language, and delegates link clicks to the http/https gate.
@@ -661,14 +661,22 @@ export function App(): React.JSX.Element {
         // P2-45: streaming prose is not copyable yet. The button is hidden
         // as well; this guard keeps programmatic/keyboard activation honest.
         if (isStreamingMessageCopyControl(btn)) return;
-        const code = btn.closest(".md-preblock")?.querySelector("code")?.textContent ?? "";
+        const explicit = btn.getAttribute("data-copy-text");
+        const code = explicit ?? btn.closest(".md-preblock")?.querySelector("code")?.textContent ?? "";
         void navigator.clipboard.writeText(code);
-        const copied = btn.getAttribute("data-label-copied") ?? "Copied";
-        const back = btn.getAttribute("data-label-copy") ?? "Copy";
-        btn.textContent = copied;
-        window.setTimeout(() => {
-          btn.textContent = back;
-        }, 1200);
+        if (btn.querySelector(".md-copy-svg")) {
+          btn.classList.add("copied");
+          window.setTimeout(() => {
+            btn.classList.remove("copied");
+          }, 1400);
+        } else {
+          const copied = btn.getAttribute("data-label-copied") ?? "Copied";
+          const back = btn.getAttribute("data-label-copy") ?? "Copy";
+          btn.textContent = copied;
+          window.setTimeout(() => {
+            btn.textContent = back;
+          }, 1200);
+        }
         return;
       }
       const a = el.closest("a[data-md-link]");

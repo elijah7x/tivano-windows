@@ -653,8 +653,14 @@ export async function runP271PopoverStabilityChecks({
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".git-menu", { state: "detached", timeout: 5000 });
-    await page.keyboard.press("Control+D");
-    await page.waitForSelector(".git-panel", { state: "detached", timeout: 10000 });
+    const closedByEscape = await page
+      .waitForSelector(".git-panel", { state: "detached", timeout: 500 })
+      .then(() => true)
+      .catch(() => false);
+    if (!closedByEscape) {
+      await page.keyboard.press("Control+D");
+      await page.waitForSelector(".git-panel", { state: "detached", timeout: 10000 });
+    }
 
     // Right-click opens the per-chat switch directly. Its copy is static while
     // the mode changes, so the async probes below watch the mark's mode
