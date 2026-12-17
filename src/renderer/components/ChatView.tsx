@@ -270,12 +270,13 @@ function AutoPopPanels(props: {
       const measuredChromeTop = timelineRect
         ? Math.max(0, timelineRect.top - chatRect.top)
         : 0;
+      const headerHeight = header?.offsetHeight ?? 0;
       const next = {
         width: chat.clientWidth,
         height: chat.clientHeight,
         chromeTop: timelineRect
-          ? measuredChromeTop
-          : (header?.offsetHeight ?? 0) + (team?.offsetHeight ?? 0),
+          ? Math.max(headerHeight, measuredChromeTop)
+          : headerHeight + (team?.offsetHeight ?? 0),
         composerBottom: composer?.offsetHeight ?? 0,
       };
       setMetrics((prev) =>

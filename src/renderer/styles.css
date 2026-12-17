@@ -5547,6 +5547,11 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   flex: none;
 }
 .hydra-panel { align-items: flex-start; position: relative; }
+.chat > .hydra-panel:not(.floating) {
+  z-index: 20;
+  margin-top: var(--caption-h);
+}
+.chat > .hydra-panel:not(.floating) ~ .banner { margin-top: 0; }
 .hydra-panel:focus { outline: none; }
 .hydra-panel:focus-visible { outline: 2px solid var(--accent, #4c8dff); outline-offset: -2px; }
 .hydra-panel ul {

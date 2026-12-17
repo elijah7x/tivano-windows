@@ -178,6 +178,11 @@ describe("window chrome fit geometry", () => {
     const timeline = css.match(/\.timeline\s*\{[^}]+\}/)?.[0] ?? "";
     expect(timeline).toContain("padding: 72px 20px 18px");
     expect(timeline).toContain("mask-image: linear-gradient(to bottom, transparent 0, transparent 28px");
+
+    const hydraPanel = css.match(/\.chat > \.hydra-panel:not\(\.floating\)\s*\{[^}]+\}/)?.[0] ?? "";
+    expect(hydraPanel).toContain("margin-top: var(--caption-h)");
+    expect(css).toContain(".chat > .hydra-panel:not(.floating) ~ .banner");
+    expect(component).toContain("Math.max(headerHeight, measuredChromeTop)");
   });
 
 });
