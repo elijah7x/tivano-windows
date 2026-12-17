@@ -261,7 +261,7 @@ export async function runFileMentionChecks({
   // The action rows render immediately — wait out the loading state
   // before reading the item rows.
   await page.waitForSelector(".dl-loading", { state: "detached", timeout: 8000 });
-  const dlHead = await page.locator(".dl-menu .suggest-head").innerText();
+  const dlHead = await page.locator(".dl-menu .suggest-head").first().innerText();
   verify("DL-01 popover header", dlHead === "Recent downloads", dlHead);
   const dlRows = await page.locator(".dl-menu .dl-row .suggest-name").allInnerTexts();
   // The reveal label follows the host platform, like DL-09: Finder on
@@ -344,7 +344,7 @@ export async function runFileMentionChecks({
   await page.locator(".ctx-add-btn").click();
   await page.waitForSelector(".dl-menu .dl-row", { timeout: 8000 });
   await page.waitForSelector(".dl-loading", { state: "detached", timeout: 8000 });
-  const zhHead = await page.locator(".dl-menu .suggest-head").innerText();
+  const zhHead = await page.locator(".dl-menu .suggest-head").first().innerText();
   const zhRows = await page.locator(".dl-menu .dl-row .suggest-name").allInnerTexts();
   // The reveal label follows the host platform: Finder on macOS, File
   // Explorer on Windows — either localized string proves the slot.

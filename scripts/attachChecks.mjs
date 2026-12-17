@@ -77,10 +77,11 @@ export async function runAttachChecks({
       await new Promise((r) => setTimeout(r, 120));
       const open = document.querySelector(".ctx-add-menu");
       if (!open) return false;
-      const gone = !open.querySelector(".dl-row");
+      const gone = !open.querySelector(".dl-row:not(.ctx-row-choose)");
       if (gone) btn.click(); // close again for the picker flow below
       return gone;
     },
+    undefined,
     { timeout: 8000, polling: 200 },
   );
   // P0-12: the paperclip is gone — attachments are rows inside the

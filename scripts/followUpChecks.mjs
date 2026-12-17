@@ -48,7 +48,8 @@ export async function runFollowUpChecks({
   // running turn through the app-level dispatcher (frozen parity).
   const queueDraft = async (page, text) => {
     await page.locator(".composer textarea").fill(text);
-    await page.keyboard.press("Meta+Enter");
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${mod}+Enter`);
   };
 
   // --- session F1: queue behind running, bundle, ordered drain ------------

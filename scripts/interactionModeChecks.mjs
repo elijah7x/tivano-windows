@@ -65,7 +65,8 @@ export async function runInteractionModeChecks({
   const askPlaceholder = () =>
     page.locator(".composer textarea").getAttribute("placeholder");
   const togglePlanShortcut = async () => {
-    await page.keyboard.press("Control+Shift+P");
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${mod}+Shift+P`);
   };
   const togglePlanSlash = async () => {
     await page.locator(".composer textarea").fill("/plan");
