@@ -206,8 +206,6 @@ export function App(): React.JSX.Element {
   /** F27 archiveThread (⌘W): frozen "asks to archive; Delete is a click
    *  away" prompt for the SELECTED thread. */
   const [archivePrompt, setArchivePrompt] = useState(false);
-  /** P2-51: chat header More controls (…) expanded state shared across chats. */
-  const [topControlsExpanded, setTopControlsExpanded] = useState(false);
   const [remoteApproval, setRemoteApproval] = useState<RemoteMcpApprovalRequest | null>(null);
   /** F04 link popover — frozen LinkPopover: one transient menu anchored
    *  under the right-clicked chat link; null = closed. */
@@ -743,11 +741,23 @@ export function App(): React.JSX.Element {
   }
 
   const selected = snapshot.threads.find((t) => t.id === snapshot.selectedThreadId) ?? null;
+  const selectedProject = selected?.projectId
+    ? (snapshot.projects.find((p) => p.id === selected.projectId) ?? null)
+    : null;
+  const selectedProjectDirectory =
+    selectedProject?.directoryStatus === "available" ? selectedProject.directory : undefined;
+  const selectedExecutionDirectory = selected?.projectId
+    ? (selected.worktreeDir ?? selected.hydraHead?.targetCheckout ?? selectedProjectDirectory)
+    : undefined;
+  const selectedThreadScoped = !!(
+    selected?.projectId &&
+    selectedProject?.directory !== undefined &&
+    selectedExecutionDirectory !== undefined &&
+    selectedExecutionDirectory !== selectedProject.directory
+  );
   const selectedDirectory = selected
     ? selected.projectId
-      ? (snapshot.projects.find(
-          (p) => p.id === selected.projectId && p.directoryStatus === "available",
-        )?.directory ?? null)
+      ? (selectedExecutionDirectory ?? null)
       : snapshot.threadDirectories && Object.prototype.hasOwnProperty.call(snapshot.threadDirectories, selected.id)
         ? (snapshot.threadDirectories[selected.id] ?? null)
         : null
@@ -934,11 +944,7 @@ export function App(): React.JSX.Element {
           <ChatView
             thread={selected}
             threads={snapshot.threads}
-            project={
-              selected?.projectId
-                ? (snapshot.projects.find((p) => p.id === selected.projectId) ?? null)
-                : null
-            }
+            project={selectedProject}
             directory={selectedDirectory}
             providerLabel={snapshot.info.providerLabel}
             mode={snapshot.info.mode}
@@ -958,8 +964,6 @@ export function App(): React.JSX.Element {
               ? { limitResumeAt: store.limitResumes[selected.id] }
               : {})}
             settings={snapshot.settings}
-            topControlsExpanded={topControlsExpanded}
-            onSetTopControlsExpanded={setTopControlsExpanded}
             onOpenSettings={(page) => openSettings(page)}
           />
           </div>
@@ -983,7 +987,7 @@ export function App(): React.JSX.Element {
             />
           )}
           {dock === "git" && selected && (
-            <GitPanel key={selected.id} thread={selected} readOnly={!!snapshot.readOnly} />
+            <GitPanel key={selected.id} thread={selected} threadScoped={selectedThreadScoped} readOnly={!!snapshot.readOnly} />
           )}
           {settingsPage && (
             <div className="settings-detail-host">

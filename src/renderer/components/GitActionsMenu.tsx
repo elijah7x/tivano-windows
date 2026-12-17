@@ -5,7 +5,7 @@
 // assumptions. Pull-request creation uses the same explicit forge CLI IPC as
 // the Toolbox action.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GitPullRequestResult, GitPushResult, GitSnapshot } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
@@ -16,12 +16,20 @@ import { PopoverItem, PopoverMenu, PopoverNote } from "./ChromeControls";
 
 export function GitActionsMenu(props: {
   projectId: string;
+  threadId?: string;
   snap: GitSnapshot | null;
   readOnly?: boolean;
   /** Refresh the panel snapshot after a mutation (frozen git.refresh). */
   onChanged: () => void;
 }): React.JSX.Element {
   const t = useT();
+  const scopePayload = useMemo(
+    () => ({
+      projectId: props.projectId,
+      ...(props.threadId !== undefined ? { threadId: props.threadId } : {}),
+    }),
+    [props.projectId, props.threadId],
+  );
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -78,7 +86,7 @@ export function GitActionsMenu(props: {
   const push = (): void => {
     setBusy(true);
     setNote(null);
-    callApi("git:push", { projectId: props.projectId })
+    callApi("git:push", scopePayload)
       .then((r) => {
         const res = r as GitPushResult;
         if (res.kind === "pushed") {
@@ -100,7 +108,7 @@ export function GitActionsMenu(props: {
     setNote(null);
     void (async () => {
       try {
-        const res = (await callApi("git:create-pull-request", { projectId: props.projectId })) as GitPullRequestResult;
+        const res = (await callApi("git:create-pull-request", scopePayload)) as GitPullRequestResult;
         if (res.kind !== "created") {
           setNote({ kind: "err", text: `${t("Couldn't create the pull request")}: ${res.reason}` });
           return;
@@ -193,6 +201,7 @@ export function GitActionsMenu(props: {
       {sheet && (
         <CommitDialog
           projectId={props.projectId}
+          threadId={props.threadId}
           snap={props.snap}
           onClose={() => setSheet(false)}
           onCommitted={props.onChanged}

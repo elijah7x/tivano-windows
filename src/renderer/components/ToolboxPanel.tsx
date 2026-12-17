@@ -15,10 +15,15 @@ import { ARTIFACT_KINDS, type ArtifactKind, type ThreadArtifactItem } from "../.
 import { api, callApi, clientStore } from "../client";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import type { PlacementAction, TerminalPlacement, ToolboxTab } from "../terminalPlacement";
 import { TerminalPanel } from "./TerminalPanel";
 import { ThreadChangesEmbedded } from "./ThreadChangesTab";
 import { ToolboxGit } from "./ToolboxGit";
+import { GitPanel } from "./GitPanel";
+import { BranchMenu } from "./BranchMenu";
+import { OpenInItems } from "./OpenInMenu";
+import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
 
 type T = (k: string, ...vars: string[]) => string;
 
@@ -177,15 +182,136 @@ export function ToolboxTerminalDocked(props: {
   );
 }
 
+function ToolboxWorkspaceMenu(props: {
+  threadId: string;
+  hasDirectory: boolean;
+  readOnly?: boolean | undefined;
+  onOpenScripts?: (() => void) | undefined;
+  onOpenWorktree?: (() => void) | undefined;
+}): React.JSX.Element {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const { popRef: menuRef, position: menuPos } = useAnchoredPopover<HTMLDivElement>({
+    open,
+    targetKey: open ? props.threadId : null,
+    anchorRef: buttonRef,
+    estimatedSize: { width: 220, height: 260 },
+    preferredSide: "bottom",
+    align: "end",
+    constrainSideHeight: true,
+    gap: 4,
+    layoutKey: `${props.threadId}:${props.hasDirectory}:${!!props.onOpenScripts}:${!!props.onOpenWorktree}`,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, menuRef]);
+  return (
+    <div className="toolbox-actions">
+      <button
+        type="button"
+        ref={buttonRef}
+        className={`head-action toolbox-actions-btn${open ? " active" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t("Workspace actions")}
+        title={t("Workspace actions")}
+        disabled={props.readOnly === true}
+        onClick={() => setOpen((value) => !value)}
+      >
+        ⋯
+      </button>
+      {open && (
+        <PopoverMenu
+          ref={menuRef}
+          className="toolbox-actions-menu"
+          role="menu"
+          aria-label={t("Workspace actions")}
+          style={anchoredPopoverStyle(menuPos)}
+        >
+          <PopoverItem
+            role="menuitem"
+            title={t("Forward to new thread")}
+            leading={<span aria-hidden="true">↪</span>}
+            onClick={() => {
+              setOpen(false);
+              void callApi("threads:forward", { threadId: props.threadId }).catch(() => {});
+            }}
+          />
+          {props.onOpenWorktree && (
+            <PopoverItem
+              role="menuitem"
+              title={t("Thread worktree")}
+              leading={<span aria-hidden="true">◫</span>}
+              onClick={() => {
+                setOpen(false);
+                props.onOpenWorktree?.();
+              }}
+            />
+          )}
+          <PopoverDivider />
+          <OpenInItems
+            threadId={props.threadId}
+            hasDirectory={props.hasDirectory}
+            open={open}
+            onClose={() => setOpen(false)}
+            itemProps={{ "data-openin-item": "true" }}
+          />
+          {props.onOpenScripts && (
+            <>
+              <PopoverDivider />
+              <PopoverItem
+                role="menuitem"
+                title={"▶ " + t("Scripts")}
+                onClick={() => {
+                  setOpen(false);
+                  props.onOpenScripts?.();
+                }}
+              />
+            </>
+          )}
+        </PopoverMenu>
+      )}
+    </div>
+  );
+}
+
 export function ToolboxPanel(props: {
   thread: ChatThread;
   /** Changes whenever the timeline grows or a turn settles. */
   refreshKey: string;
   readOnly?: boolean;
-  /** P1-42: live Git context for project-folder chats; worktree chats are honestly unavailable. */
-  git?: { projectId: string; worktree: boolean; running: boolean } | undefined;
+  /** P1-42: live Git context; main resolves the thread execution directory. */
+  git?: { projectId: string; running: boolean; threadScoped: boolean } | undefined;
   placement: TerminalPlacement;
   onPlacement(action: PlacementAction): void;
+  /** The branch/worktree control lives inside Changes · Git in the frozen
+   *  UtilityChest rather than in the chat header. */
+  branch?: {
+    directory?: string | null | undefined;
+    worktree: boolean;
+    running: boolean;
+    onWorktree?: (() => void) | undefined;
+    onBranchesChanged?: (() => void) | undefined;
+  } | undefined;
+  hasDirectory?: boolean | undefined;
+  onOpenScripts?: (() => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
   const threadId = props.thread.id;
@@ -270,6 +396,7 @@ export function ToolboxPanel(props: {
       type="button"
       role="tab"
       className={`toolbox-tab${tab === id ? " on" : ""}`}
+      data-tab={id}
       aria-selected={tab === id}
       onClick={() => onPlacement({ type: "selectTab", tab: id })}
     >
@@ -301,15 +428,24 @@ export function ToolboxPanel(props: {
               {tabButton("changes", "Changes · Git")}
               {tabButton("terminal", "Terminal")}
             </div>
-            <button
-              type="button"
-              className="head-action"
-              title={t("Close toolbox")}
-              aria-label={t("Close toolbox")}
-              onClick={() => onPlacement({ type: "closeToolbox" })}
-            >
-              ×
-            </button>
+            <div className="toolbox-head-actions">
+              <ToolboxWorkspaceMenu
+                  threadId={threadId}
+                  hasDirectory={props.hasDirectory === true}
+                  readOnly={props.readOnly === true}
+                  {...(props.onOpenScripts ? { onOpenScripts: props.onOpenScripts } : {})}
+                  {...(props.branch?.onWorktree ? { onOpenWorktree: props.branch.onWorktree } : {})}
+                />
+              <button
+                type="button"
+                className="head-action"
+                title={t("Close toolbox")}
+                aria-label={t("Close toolbox")}
+                onClick={() => onPlacement({ type: "closeToolbox" })}
+              >
+                ×
+              </button>
+            </div>
           </div>
           {tab === "outputs" && (
             <ToolboxOutputs
@@ -334,13 +470,30 @@ export function ToolboxPanel(props: {
                 <ThreadChangesEmbedded threadId={threadId} unavailable={props.thread.worktreeDir !== undefined} />
               </div>
               {props.git ? (
-                <ToolboxGit
-                  projectId={props.git.projectId}
-                  readOnly={props.readOnly === true}
-                  worktree={props.git.worktree}
-                  running={props.git.running}
-                  refreshKey={props.refreshKey}
-                />
+                <>
+                  <ToolboxGit
+                    projectId={props.git.projectId}
+                    threadId={threadId}
+                    threadScoped={props.git.threadScoped}
+                    readOnly={props.readOnly === true}
+                    running={props.git.running}
+                    refreshKey={props.refreshKey}
+                    branchControls={props.branch ? (
+                      <BranchMenu
+                        threadId={threadId}
+                        worktree={props.branch.worktree}
+                        directory={props.branch.directory}
+                        running={props.branch.running}
+                        readOnly={props.readOnly === true}
+                        {...(props.branch.onWorktree ? { onWorktree: props.branch.onWorktree } : {})}
+                        {...(props.branch.onBranchesChanged ? { onChanged: props.branch.onBranchesChanged } : {})}
+                      />
+                    ) : undefined}
+                  />
+                  <div className="toolbox-git-detail">
+                    <GitPanel thread={props.thread} threadScoped={props.git.threadScoped} readOnly={props.readOnly === true} />
+                  </div>
+                </>
               ) : (
                 <div className="toolbox-git-note" role="status">
                   {t("Git is not available for this project")}

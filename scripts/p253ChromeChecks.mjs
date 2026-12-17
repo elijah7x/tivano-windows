@@ -25,6 +25,7 @@ import { _electron as electron } from "playwright-core";
 import { boundedClose } from "./closeBound.mjs";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
 import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
+import { clickWorkspaceAction, openWorkspaceActions } from "./chatChromeHelpers.mjs";
 
 const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -90,6 +91,12 @@ export async function runP253ChromeChecks({
   }
   const openinProjectId = randomUUID();
   const openinProjectDir = realpathSync(mkdtempSync(join(workspaceRoot, "p253-openin-")));
+  runGit(openinProjectDir, ["init", "-q", "-b", "main"]);
+  runGit(openinProjectDir, ["config", "user.email", "e2e@example.com"]);
+  runGit(openinProjectDir, ["config", "user.name", "e2e"]);
+  writeFileSync(join(openinProjectDir, "README.md"), "synthetic\n");
+  runGit(openinProjectDir, ["add", "-A"]);
+  runGit(openinProjectDir, ["commit", "-q", "-m", "base"]);
   const chromeDoc = JSON.parse(readFileSync(storePath, "utf8"));
   chromeDoc.projects.push({
     id: openinProjectId,
@@ -110,7 +117,11 @@ export async function runP253ChromeChecks({
   writeFileSync(chromeGrantsPath, JSON.stringify(chromeGrants));
 
   // --- Session 1: tray sidebar, lean top bar, empty-state popover, Settings ---
-  const s1 = await launch({}, "p253-chrome");
+  const helperArtifacts = process.platform === "win32" ? buildPackagedHelperTestLayout() : null;
+  const helperEnv = helperArtifacts
+    ? { TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT: helperArtifacts.layoutRoot }
+    : {};
+  const s1 = await launch(helperEnv, "p253-chrome");
   instances.push(s1);
   const page = await s1.app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
@@ -192,73 +203,135 @@ export async function runP253ChromeChecks({
       (await page.locator(".sidebar-reopen").count()) === 0,
   );
 
-  // P253-E2E-02: Lean top bar & overflow menu (⋯).
+  // P253-E2E-02: frozen lean top bar. Workspace actions live in the Toolbox.
+  try {
+    await page.waitForSelector(".chat-branch-tag", { timeout: 10000 });
+  } catch (error) {
+    const debug = await page.evaluate(async (threadId) => ({
+      branches: await window.tivano.invoke("git:branches", { threadId }).catch((e) => String(e)),
+      snapshot: await window.tivano.invoke("state:get"),
+      header: document.querySelector(".chat-head")?.innerHTML ?? "",
+    }), chromeThread.id);
+    throw new Error(`chat branch tag did not appear: ${JSON.stringify(debug)}`);
+  }
   const topBarCounts = await page.evaluate(() => ({
     controls: document.querySelectorAll(".chat-top-controls").length,
     hydra: document.querySelectorAll(".chat-top-controls .hydra-mark").length,
+    toolbox: document.querySelectorAll(".chat-top-controls .toolbox-btn").length,
+    settings: document.querySelectorAll(".chat-top-controls .chat-settings-btn").length,
+    title: document.querySelectorAll(".chat-head-left .chat-title-btn").length,
+    branchTag: document.querySelectorAll(".chat-head-left .chat-branch-tag").length,
     capsule: document.querySelectorAll(".chat-top-controls .chrome-capsule").length,
-    capsuleBtns: document.querySelectorAll(".chat-top-controls .chrome-capsule .term-toggle").length,
+    capsuleBtns: document.querySelectorAll(".chat-top-controls .term-toggle").length,
     moreBtn: document.querySelectorAll(".chat-top-controls .more-controls-btn").length,
     composerAnchor: document.querySelectorAll(".composer-changes-anchor").length,
     standaloneForward: document.querySelectorAll('.chat-top-controls > button[title="Forward to new thread"]').length,
     standaloneOpenIn: [...document.querySelectorAll(".chat-top-controls > .openin")].filter(
       (el) => !el.classList.contains("more-controls") && !el.classList.contains("branch-menu"),
     ).length,
-    openinClasses: [...document.querySelectorAll(".chat-top-controls > .openin")].map((el) => el.className),
   }));
   verify(
-    "P253-E2E-02a top bar keeps only daily controls and removes standalone secondary buttons",
+    "P253-E2E-02a top bar keeps title/branch left and toolbox/settings right without legacy controls",
     topBarCounts.controls === 1 &&
-      topBarCounts.hydra === 1 &&
-      topBarCounts.capsule === 1 &&
-      topBarCounts.capsuleBtns === 2 &&
-      topBarCounts.moreBtn === 1 &&
+      topBarCounts.hydra === 0 &&
+      topBarCounts.toolbox === 1 &&
+      topBarCounts.settings === 1 &&
+      topBarCounts.title === 1 &&
+      topBarCounts.branchTag === 1 &&
+      topBarCounts.capsule === 0 &&
+      topBarCounts.capsuleBtns === 0 &&
+      topBarCounts.moreBtn === 0 &&
       topBarCounts.composerAnchor === 0 &&
       topBarCounts.standaloneForward === 0 &&
-        topBarCounts.standaloneOpenIn === 0,
+      topBarCounts.standaloneOpenIn === 0,
     topBarCounts,
   );
 
-  const openMoreMenu = async () => {
-    if ((await page.locator(".more-controls-menu").count()) === 0) {
-      await page.locator(".more-controls-btn").click();
-      await page.waitForSelector(".more-controls-menu", { timeout: 5000 });
-    }
-  };
-
-  await openMoreMenu();
-  const menuText = await page.locator(".more-controls-menu").innerText();
-  const openInCount = await page.locator(".more-controls-menu [data-openin-item]").count();
+  const initialTitle = await page.locator(".chat-head .chat-title-btn").innerText();
+  await page.locator(".chat-head .chat-title-btn").click();
+  await page.waitForSelector(".chat-title-menu", { timeout: 5000 });
+  const titleMenuText = await page.locator(".chat-title-menu").innerText();
+  await page.locator('.chat-title-menu [role="menuitem"]', { hasText: "Copy title" }).click();
+  let copiedTitle = "";
+  for (let i = 0; i < 60; i += 1) {
+    copiedTitle = await s1.app.evaluate(({ clipboard }) => clipboard.readText());
+    if (copiedTitle === initialTitle) break;
+    await page.waitForTimeout(80);
+  }
   verify(
-    "P253-E2E-02b overflow menu holds Forward, Thread worktree, Scripts, and Open in items",
+    "P253-E2E-02a1 title menu exposes Copy/Rename and Copy title reaches the clipboard",
+    titleMenuText.includes("Copy title") &&
+      titleMenuText.includes("Rename…") &&
+      copiedTitle === initialTitle,
+    { initialTitle, copiedTitle, titleMenuText },
+  );
+
+  const renamedTitle = "P253 synthetic renamed thread";
+  await page.locator(".chat-head .chat-title-btn").click();
+  await page.waitForSelector(".chat-title-menu", { timeout: 5000 });
+  await page.locator('.chat-title-menu [role="menuitem"]', { hasText: "Rename…" }).click();
+  await page.waitForSelector(".chat-rename-dialog input", { timeout: 5000 });
+  await page.locator(".chat-rename-dialog input").fill(renamedTitle);
+  await page.locator('.chat-rename-dialog button[type="submit"]').click();
+  await waitSnapshot(
+    page,
+    (s) => s.threads.find((th) => th.id === chromeThread.id)?.title === renamedTitle,
+  );
+  const headerTitleAfterRename = await page.locator(".chat-head .chat-title-btn").innerText();
+  verify(
+    "P253-E2E-02a2 rename dialog renames the thread through the real IPC flow",
+    headerTitleAfterRename === renamedTitle,
+    { renamedTitle, headerTitleAfterRename },
+  );
+
+  await page.locator(".chat-head .chat-branch-tag").click();
+  await page.waitForSelector(".toolbox-pop .thread-changes-embedded", { timeout: 8000 });
+  const branchTagOpenedChanges = await page.evaluate(() => ({
+    toolboxVisible: Boolean(document.querySelector(".toolbox-pop")),
+    changesSelected:
+      document.querySelector('.toolbox-tab[data-tab="changes"]')?.getAttribute("aria-selected") === "true",
+    embeddedChanges: Boolean(document.querySelector(".toolbox-pop .thread-changes-embedded")),
+  }));
+  verify(
+    "P253-E2E-02a3 branch tag opens the Toolbox Changes · Git surface",
+    branchTagOpenedChanges.toolboxVisible === true &&
+      branchTagOpenedChanges.changesSelected === true &&
+      branchTagOpenedChanges.embeddedChanges === true,
+    branchTagOpenedChanges,
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
+
+  await openWorkspaceActions(page);
+  const menuText = await page.locator(".toolbox-actions-menu").innerText();
+  const openInCount = await page.locator(".toolbox-actions-menu [data-openin-item]").count();
+  verify(
+    "P253-E2E-02b workspace menu holds Forward, Thread worktree, Scripts, and Open in items",
     menuText.includes("Forward to new thread") &&
       menuText.includes("Thread worktree") &&
       menuText.includes("Scripts") &&
       openInCount >= 2,
     { menuText, openInCount },
   );
-  // Exercise every overflow-menu action family. The dialog-opening items are
+  // Exercise every workspace-action family. The dialog-opening items are
   // closed without mutating the thread; Copy path uses the real clipboard IPC
   // against the synthetic project directory, and Forward creates a real
   // continuation thread in the same project.
-  await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "Thread worktree" }).click();
+  await clickWorkspaceAction(page, "Thread worktree");
   await page.waitForSelector(".wt-dialog", { timeout: 5000 });
   await page.locator('.wt-dialog .modal-actions button', { hasText: "Close" }).click();
   await page.waitForSelector(".wt-dialog", { state: "detached", timeout: 5000 });
 
-  await openMoreMenu();
-  await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "Copy path" }).click();
-  await page.waitForSelector(".more-controls-menu", { state: "detached", timeout: 5000 });
+  await clickWorkspaceAction(page, "Copy path");
+  await page.waitForSelector(".toolbox-actions-menu", { state: "detached", timeout: 5000 });
   const copiedPath = await s1.app.evaluate(({ clipboard }) => clipboard.readText());
 
-  await openMoreMenu();
-  await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "Scripts" }).click();
+  await clickWorkspaceAction(page, "Scripts");
   await page.waitForSelector(".scripts-dialog", { timeout: 5000 });
   await page.locator('.scripts-dialog .modal-actions button', { hasText: "Close" }).click();
   await page.waitForSelector(".scripts-dialog", { state: "detached", timeout: 5000 });
 
-  await openMoreMenu();
-  await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "Forward to new thread" }).click();
+  await clickWorkspaceAction(page, "Forward to new thread");
   const forwardedSnapshot = await waitSnapshot(page, (s) => {
     const selected = s.threads.find((th) => th.id === s.selectedThreadId);
     return Boolean(
@@ -272,22 +345,24 @@ export async function runP253ChromeChecks({
     (th) => th.id === forwardedSnapshot.selectedThreadId,
   );
   verify(
-    "P253-E2E-02c overflow menu exercises Thread worktree, Open in, Scripts, and Forward",
+    "P253-E2E-02c workspace menu exercises Thread worktree, Open in, Scripts, and Forward",
     copiedPath === openinProjectDir &&
-      (await page.locator(".more-controls-menu").count()) === 0 &&
+      (await page.locator(".toolbox-actions-menu").count()) === 0 &&
       forwardedSelected?.projectId === openinProjectId,
     { copiedPath, openinProjectDir, forwardedSelected },
   );
 
-  // P253-E2E-03 (empty state): Ctrl+D and Command Palette "Toggle changes".
-  await page.keyboard.press(`${mod}+d`);
-  await page.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
-  const emptyTitle = await page.locator(".thread-changes-pop .tc-empty-title").innerText();
+  // P253-E2E-03 (empty state): Ctrl+D and Command Palette "Toggle changes"
+  // open the Toolbox's Changes · Git tab. The floating panel overlays the
+  // chat below the header and never displaces the composer.
+  await page.keyboard.press(mod + "+d");
+  await page.waitForSelector('.toolbox-pop .thread-changes-embedded .tc-empty-title', { timeout: 5000 });
+  const emptyTitle = await page.locator(".toolbox-pop .thread-changes-embedded .tc-empty-title").innerText();
   const headBox1 = await page.locator(".chat-head").boundingBox();
-  const popBox1 = await page.locator(".thread-changes-pop").boundingBox();
+  const popBox1 = await page.locator(".toolbox-pop").boundingBox();
   const compBox1 = await page.locator(".composer").boundingBox();
   verify(
-    "P253-E2E-03a Cmd/Ctrl+D opens topbar-anchored empty changes popover above the composer",
+    "P253-E2E-03a Cmd/Ctrl+D opens the Toolbox changes tab as a floating panel",
     emptyTitle.includes("No changes yet") &&
       Boolean(
         headBox1 &&
@@ -295,34 +370,35 @@ export async function runP253ChromeChecks({
           compBox1 &&
           popBox1.y >= headBox1.y &&
           popBox1.y <= headBox1.y + headBox1.height + 24 &&
-          popBox1.y < compBox1.y - 40,
+          popBox1.y < compBox1.y + compBox1.height,
       ),
     { emptyTitle, headBox1, popBox1, compBox1 },
   );
   await page.keyboard.press("Escape");
-  await page.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+  await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
 
-  await page.keyboard.press(`${mod}+k`);
+  await page.keyboard.press(mod + "+k");
   await page.waitForSelector(".palette-input input", { timeout: 5000 });
   await page.locator(".palette-input input").fill("Toggle changes");
   await page.locator(".palette-item", { hasText: "Toggle changes" }).first().click();
-  await page.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+  await page.waitForSelector('.toolbox-pop .thread-changes-embedded .tc-empty-title', { timeout: 5000 });
   verify(
-    "P253-E2E-03b Command Palette Toggle changes opens topbar-anchored popover",
-    (await page.locator('.thread-changes-pop[data-anchor="topbar"] .tc-empty-title').count()) === 1,
+    "P253-E2E-03b Command Palette Toggle changes opens the Toolbox changes tab",
+    (await page.locator('.toolbox-pop .thread-changes-embedded .tc-empty-title').count()) === 1 &&
+      (await page.locator('.toolbox-tab[data-tab="changes"][aria-selected="true"]').count()) === 1,
   );
-  await page.locator(".tc-pop-close").click();
-  await page.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+  await page.locator('.toolbox-pop button[aria-label="Close toolbox"]').click();
+  await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
 
-  // P253-E2E-04: Consolidated Settings (8 pages, no page-level search, keyboard nav, scroll reset, HydraMark -> hydra).
-  await page.evaluate(() => window.tivano.invoke("settings:set", { hasSeenHydraIntro: false }));
-  await waitSnapshot(page, (s) => s.settings.hasSeenHydraIntro === false);
-  await page.locator(".hydra-mark").click();
-  await page.waitForSelector(".hydra-intro-pop", { timeout: 5000 });
-  await page.locator(".hydra-intro-pop button", { hasText: "Set up in Settings" }).click();
+  // P253-E2E-04: Consolidated Settings (8 pages, no page-level search, keyboard nav, scroll reset).
+  // The frozen chrome only shows the Hydra mark once a chat has panel heads, so
+  // this no-head session enters Settings through the always-present gear.
+  await page.locator(".chat-settings-btn").click();
+  await page.waitForSelector(".settings-modal", { timeout: 5000 });
+  await page.locator('[data-settings-page="hydra"]').click();
   await page.waitForSelector('.settings-pane[data-page="hydra"]', { timeout: 5000 });
   verify(
-    "P253-E2E-04a HydraMark Set up in Settings opens Settings directly on the Hydra page",
+    "P253-E2E-04a Settings gear opens Settings and the Hydra page is selectable",
     (await page.locator('[data-settings-page="hydra"][aria-selected="true"]').count()) === 1,
   );
 
@@ -556,24 +632,22 @@ export async function runP253ChromeChecks({
   await page.waitForSelector('.settings-pane[data-page="connections"]', { timeout: 5000 });
   await page.locator(".settings-back-row").click();
   await page.waitForSelector(".settings-modal", { state: "detached", timeout: 5000 });
-  await page.keyboard.press(`${mod}+d`);
-  await page.waitForSelector(".thread-changes-pop .tc-empty-title", { timeout: 5000 });
-  const zhEmpty = await page.locator(".thread-changes-pop .tc-empty-title").innerText();
-  const zhMoreAria = await page.locator(".more-controls-btn").getAttribute("aria-label");
+  await page.keyboard.press(mod + "+d");
+  await page.waitForSelector(".toolbox-pop .thread-changes-embedded .tc-empty-title", { timeout: 5000 });
+  const zhEmpty = await page.locator(".toolbox-pop .thread-changes-embedded .tc-empty-title").innerText();
+  const zhToolboxAria = await page.locator(".toolbox-btn").getAttribute("aria-label");
   verify(
-    "P253-E2E-05b zh-Hans renders consolidated Settings tabs, top-bar label, and empty changes state",
-    zhEmpty.includes("暂无改动") && zhMoreAria === "更多控件",
-    { zhEmpty, zhMoreAria },
+    "P253-E2E-05b zh-Hans renders consolidated Settings tabs, toolbox label, and empty changes state",
+    zhEmpty.includes("暂无改动") && zhToolboxAria === "百宝箱",
+    { zhEmpty, zhToolboxAria },
   );
-  await page.locator(".tc-pop-close").click();
+  await page.locator('.toolbox-pop button[aria-label="关闭百宝箱"]').click();
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
-  // Verify populated +/- changes tab click & top-bar popover geometry.
-  // The first Windows pass below is explicitly renderer-layout-only with
-  // stubbed IPC so the live React + Chromium layout is exercised even in a
-  // plain dev session. Session 2 then runs the real temporary git repo +
-  // Codex fixture checkpoint flow on every platform; on win32 it uses the
-  // attested job-helper test hook instead of replacing ipcMain handlers.
+  // Verify populated +/- changes inside the Toolbox. The first Windows pass
+  // is explicitly renderer-layout-only with stubbed IPC so the live React +
+  // Chromium layout is exercised even in a plain dev session. Session 2 then
+  // runs the real temporary git repo + Codex fixture checkpoint flow.
   if (process.platform === "win32") {
     const activeTid = (await snap(page)).selectedThreadId;
     await s1.app.evaluate(({ ipcMain, BrowserWindow }, tid) => {
@@ -600,44 +674,45 @@ export async function runP253ChromeChecks({
         win.webContents.send("tivano:event", { type: "checkpoints-changed", threadId: tid });
       }
     }, activeTid);
-    await page.waitForSelector(".chat-top-controls .thread-changes-tab", { timeout: 10000 });
-    const tabBox = await page.locator(".chat-top-controls .thread-changes-tab").boundingBox();
+    await page.keyboard.press(mod + "+d");
+    await page.waitForSelector('.toolbox-pop .thread-changes-embedded .tc-file-row', { timeout: 10000 });
+    const toolboxButtonBox = await page.locator(".toolbox-btn").boundingBox();
     const composerTabCount = await page.locator(".composer .thread-changes-tab").count();
-    await page.locator(".chat-top-controls .thread-changes-tab").click();
-    await page.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
-    const popBox = await page.locator('.thread-changes-pop[data-anchor="topbar"]').boundingBox();
+    const headerTabCount = await page.locator(".chat-top-controls .thread-changes-tab").count();
+    const popBox = await page.locator('.toolbox-pop').boundingBox();
     const compBox2 = await page.locator(".composer").boundingBox();
-    const popText = await page.locator(".thread-changes-pop").innerText();
-    await page.locator(".tc-file-row", { hasText: "tracked.txt" }).click();
-    await page.waitForSelector(".thread-changes-pop .git-patch", { timeout: 5000 });
-    const patchText = await page.locator(".thread-changes-pop .git-patch").innerText();
+    const popText = await page.locator(".toolbox-pop .thread-changes-embedded").innerText();
+    await page.locator(".toolbox-pop .tc-file-row", { hasText: "tracked.txt" }).click();
+    await page.waitForSelector(".toolbox-pop .thread-changes-embedded .git-patch", { timeout: 5000 });
+    const patchText = await page.locator(".toolbox-pop .thread-changes-embedded .git-patch").innerText();
     verify(
-      "P253-E2E-03w renderer-layout-only stubbed IPC: clicking top-bar +/- numbers opens popover directly below them with file count",
+      "P253-E2E-03w renderer-layout-only stubbed IPC: Toolbox changes list and diff open below the Toolbox button",
       composerTabCount === 0 &&
-        popText.includes("2 files") &&
+        headerTabCount === 0 &&
         popText.includes("tracked.txt") &&
+        popText.includes("fixture-checkpoint.txt") &&
         patchText.includes("+checkpoint line") &&
         Boolean(
-          tabBox &&
+          toolboxButtonBox &&
             popBox &&
             compBox2 &&
-            popBox.y >= tabBox.y + tabBox.height - 2 &&
-            popBox.y <= tabBox.y + tabBox.height + 20 &&
-            Math.abs(popBox.x + popBox.width - (tabBox.x + tabBox.width)) <= 40 &&
-            popBox.y < compBox2.y,
+            popBox.y >= toolboxButtonBox.y + toolboxButtonBox.height - 2 &&
+            popBox.y <= toolboxButtonBox.y + toolboxButtonBox.height + 20 &&
+            popBox.y < compBox2.y + compBox2.height,
         ),
       {
         composerTabCount,
-        tabBox,
+        headerTabCount,
+        toolboxButtonBox,
         popBox,
         compBox2,
         popText: popText.slice(0, 120),
         checkpointDataPath: "covered separately through real checkpoint IPC in P253-E2E-03c",
       },
     );
-    await page.screenshot({ path: join(outDir, "p253-changes-popover.png") });
-    await page.locator(".chat-top-controls .thread-changes-tab").click();
-    await page.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+    await page.screenshot({ path: join(outDir, "p253-changes-toolbox.png") });
+    await page.keyboard.press(mod + "+d");
+    await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
   }
 
   const c1 = await boundedClose(s1.app, s1.proc);
@@ -649,11 +724,7 @@ export async function runP253ChromeChecks({
   }
   const repoDir = mkdtempSync(join(tmpdir(), "tivano-e2e-p253-"));
   let s2 = null;
-  let helperArtifacts = null;
   try {
-    if (process.platform === "win32") {
-      helperArtifacts = buildPackagedHelperTestLayout();
-    }
     runGit(repoDir, ["init", "-b", "main"]);
     runGit(repoDir, ["config", "user.email", "e2e@example.com"]);
     runGit(repoDir, ["config", "user.name", "e2e"]);
@@ -728,58 +799,49 @@ export async function runP253ChromeChecks({
     ).catch((e) => {
       throw new Error(`${e.message}; lastTh=${JSON.stringify(lastTh)}`);
     });
-    await page2.waitForSelector(".chat-top-controls .thread-changes-tab", { timeout: 20000 });
-    const tabBox = await page2.locator(".chat-top-controls .thread-changes-tab").boundingBox();
-    const tabAddText = await page2.locator(".chat-top-controls .thread-changes-tab .tc-add").innerText();
-    const tabDelText = await page2.locator(".chat-top-controls .thread-changes-tab .tc-del").innerText();
+    await page2.keyboard.press(mod + "+d");
+    await page2.waitForSelector('.toolbox-pop .thread-changes-embedded .tc-file-row', { timeout: 20000 });
+    const toolboxButtonBox = await page2.locator(".toolbox-btn").boundingBox();
     const composerTabCount = await page2.locator(".composer .thread-changes-tab").count();
-    await page2.locator(".chat-top-controls .thread-changes-tab").click();
-    await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
-    const popBox = await page2.locator('.thread-changes-pop[data-anchor="topbar"]').boundingBox();
+    const headerTabCount = await page2.locator(".chat-top-controls .thread-changes-tab").count();
+    const popBox = await page2.locator('.toolbox-pop').boundingBox();
     const compBox2 = await page2.locator(".composer").boundingBox();
-    const popText = await page2.locator(".thread-changes-pop").innerText();
-    const popFileCountText = await page2.locator(".thread-changes-pop .tc-count").innerText();
-    const popAddText = await page2.locator(".thread-changes-pop .tc-pop-meta .tc-add").innerText();
-    const popDelText = await page2.locator(".thread-changes-pop .tc-pop-meta .tc-del").innerText();
-    await page2.locator(".tc-file-row", { hasText: "tracked.txt" }).click();
-    await page2.waitForSelector(".thread-changes-pop .git-patch", { timeout: 5000 });
-    const patchText = await page2.locator(".thread-changes-pop .git-patch").innerText();
+    const popText = await page2.locator(".toolbox-pop .thread-changes-embedded").innerText();
+    const fileRowCount = await page2.locator(".toolbox-pop .thread-changes-embedded .tc-file-row").count();
+    await page2.locator(".toolbox-pop .tc-file-row", { hasText: "tracked.txt" }).click();
+    await page2.waitForSelector(".toolbox-pop .thread-changes-embedded .git-patch", { timeout: 5000 });
+    const patchText = await page2.locator(".toolbox-pop .thread-changes-embedded .git-patch").innerText();
     verify(
-      "P253-E2E-03c real checkpoint IPC populates top-bar +/- numbers, popover, and patch",
+      "P253-E2E-03c real checkpoint IPC populates Toolbox changes rows and patch",
       composerTabCount === 0 &&
-        tabAddText === "+1" &&
-        tabDelText === "−0" &&
-        popFileCountText === "2 files" &&
-        popAddText === "+1" &&
-        popDelText === "−0" &&
+        headerTabCount === 0 &&
+        fileRowCount === 2 &&
         popText.includes("tracked.txt") &&
+        popText.includes("+1") &&
+        popText.includes("−0") &&
         patchText.includes("+checkpoint line") &&
         Boolean(
-          tabBox &&
+          toolboxButtonBox &&
             popBox &&
             compBox2 &&
-            popBox.y >= tabBox.y + tabBox.height - 2 &&
-            popBox.y <= tabBox.y + tabBox.height + 20 &&
-            Math.abs(popBox.x + popBox.width - (tabBox.x + tabBox.width)) <= 40 &&
-            popBox.y < compBox2.y,
+            popBox.y >= toolboxButtonBox.y + toolboxButtonBox.height - 2 &&
+            popBox.y <= toolboxButtonBox.y + toolboxButtonBox.height + 20 &&
+            popBox.y < compBox2.y + compBox2.height,
         ),
       {
         composerTabCount,
-        tabAddText,
-        tabDelText,
-        popFileCountText,
-        popAddText,
-        popDelText,
-        tabBox,
+        headerTabCount,
+        fileRowCount,
+        toolboxButtonBox,
         popBox,
         compBox2,
         popText: popText.slice(0, 120),
         patchText: patchText.slice(0, 160),
       },
     );
-    await page2.screenshot({ path: join(outDir, "p253-changes-popover.png") });
-    await page2.locator(".chat-top-controls .thread-changes-tab").click();
-    await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+    await page2.screenshot({ path: join(outDir, "p253-changes-toolbox.png") });
+    await page2.keyboard.press(mod + "+d");
+    await page2.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
 
     const setMainWindowWidth = async (width) => {
       await s2.app.evaluate(({ BrowserWindow }, wantWidth) => {
@@ -810,15 +872,58 @@ export async function runP253ChromeChecks({
     const chromeCompressionState = async () =>
       page2.evaluate(() => {
         const chat = document.querySelector(".chat");
-        if (!chat) return null;
+        const header = document.querySelector(".chat-head");
+        if (!chat || !header) return null;
+        const probe = document.createElement("div");
+        probe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:env(titlebar-area-width,100vw);height:env(titlebar-area-height,0px)";
+        document.body.appendChild(probe);
+        const widthRect = probe.getBoundingClientRect();
+        const xProbe = document.createElement("div");
+        xProbe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:env(titlebar-area-x,0px);height:1px";
+        document.body.appendChild(xProbe);
+        const xRect = xProbe.getBoundingClientRect();
+        probe.remove();
+        xProbe.remove();
+        const captionX = xRect.width + widthRect.width;
+        const caption = {
+          x: captionX,
+          width: Math.max(0, window.innerWidth - captionX),
+          height: widthRect.height || 44,
+        };
         const chromeFitLevel =
           [4, 3, 2, 1].find((level) => chat.classList.contains(`chrome-fit-${level}`)) ?? 0;
+        const popoverSelector = "[role='menu'], [role='dialog'], .openin-menu, .toolbox-pop, .hydra-mark-pop";
+        const controls = [...header.querySelectorAll("button, .badge")].filter(
+          (el) => !el.closest(popoverSelector),
+        );
+        const overlapping = controls.filter((el) => {
+          const rect = el.getBoundingClientRect();
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            rect.bottom > 0 &&
+            rect.top < caption.height &&
+            rect.right > caption.x + 0.5 &&
+            rect.left < caption.x + caption.width - 0.5
+          );
+        }).map((el) => el.className);
+        const visible = (selector) => {
+          const el = header.querySelector(selector);
+          const rect = el?.getBoundingClientRect();
+          return Boolean(rect && rect.width >= 12 && rect.height >= 12);
+        };
         return {
           windowWidth: window.innerWidth,
           chatWidth: chat.clientWidth,
           narrow: chat.classList.contains("chrome-narrow"),
           chromeFitLevel,
           className: chat.className,
+          caption,
+          overlapping,
+          titleVisible: visible(".chat-title-btn"),
+          branchVisible: visible(".chat-branch-tag"),
+          toolboxVisible: visible(".toolbox-btn"),
+          settingsVisible: visible(".chat-settings-btn"),
         };
       });
     const changesPopoverGeometry = async () =>
@@ -839,12 +944,12 @@ export async function runP253ChromeChecks({
           width: Math.max(0, window.innerWidth - captionX),
           height: widthRect.height || 44,
         };
-        const pop = document.querySelector('.thread-changes-pop[data-anchor="topbar"]');
+        const pop = document.querySelector('.toolbox-pop');
         const chat = document.querySelector(".chat");
-        const tab = document.querySelector(".chat-top-controls .thread-changes-tab");
+        const anchor = document.querySelector(".toolbox-btn");
         if (!pop || !chat) return null;
         const popRect = pop.getBoundingClientRect();
-        const tabRect = tab?.getBoundingClientRect() ?? null;
+        const anchorRect = anchor?.getBoundingClientRect() ?? null;
         const popStyle = getComputedStyle(pop);
         const narrow = chat.classList.contains("chrome-narrow");
         const chromeFitLevel =
@@ -863,6 +968,7 @@ export async function runP253ChromeChecks({
           chromeFitLevel,
           chatWidth: chat.clientWidth,
           overlap: overlapsCaption,
+          legacyTabCount: document.querySelectorAll(".chat-top-controls .thread-changes-tab").length,
           popover: { x: popRect.x, y: popRect.y, width: popRect.width, height: popRect.height },
           popoverVisible:
             popStyle.display !== "none" &&
@@ -871,8 +977,7 @@ export async function runP253ChromeChecks({
             popRect.height > 40 &&
             popRect.left >= -1 &&
             popRect.right <= window.innerWidth + 1,
-          tabBox: tabRect ? { width: tabRect.width, height: tabRect.height } : null,
-          tabHidden: !tabRect || tabRect.width <= 0 || tabRect.height <= 0,
+          anchorBox: anchorRect ? { width: anchorRect.width, height: anchorRect.height } : null,
           topClear: popRect.top >= caption.height,
         };
       });
@@ -883,7 +988,7 @@ export async function runP253ChromeChecks({
         Boolean(
           geometry &&
             geometry.compressed &&
-            geometry.tabHidden &&
+            geometry.legacyTabCount === 0 &&
             geometry.popoverVisible &&
             geometry.topClear &&
             !geometry.overlap,
@@ -894,14 +999,12 @@ export async function runP253ChromeChecks({
     const verifyFitOnlyChangesPopover = async (width, trigger) => {
       const geometry = await changesPopoverGeometry();
       verify(
-        `P253-E2E-03e ${trigger} keeps the changes popover visible and caption-clear with chrome-fit only at ${width}px`,
+        `P253-E2E-03e ${trigger} keeps the changes popover visible and caption-clear with the collapsed sidebar at ${width}px`,
         Boolean(
           geometry &&
-            geometry.compressed &&
             !geometry.narrow &&
-            geometry.chromeFitLevel >= 2 &&
             geometry.chatWidth > 760 &&
-            geometry.tabHidden &&
+            geometry.legacyTabCount === 0 &&
             geometry.popoverVisible &&
             geometry.topClear &&
             !geometry.overlap,
@@ -913,33 +1016,26 @@ export async function runP253ChromeChecks({
     for (const width of [860, 1000]) {
       await resizeMainWindow(width);
       await page2.keyboard.press(`${mod}+d`);
-      await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+      await page2.waitForSelector('.toolbox-pop', { timeout: 5000 });
       await verifyNarrowChangesPopover(width, "Ctrl+D");
       await page2.keyboard.press("Escape");
-      await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+      await page2.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
     }
 
     await page2.keyboard.press(`${mod}+k`);
     await page2.waitForSelector(".palette-input input", { timeout: 5000 });
     await page2.locator(".palette-input input").fill("Toggle changes");
     await page2.locator(".palette-item", { hasText: "Toggle changes" }).first().click();
-    await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+    await page2.waitForSelector('.toolbox-pop', { timeout: 5000 });
     await verifyNarrowChangesPopover(1000, "Command Palette Toggle changes");
-    await page2.locator(".tc-pop-close").click();
-    await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+    await page2.locator('.toolbox-pop button[aria-label="Close toolbox"]').click();
+    await page2.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
 
     await page2.evaluate(
       (tid) => window.tivano.invoke("turns:send", { threadId: tid, text: "approval" }),
       created.id,
     );
-    await page2.waitForFunction(
-      () =>
-        [...document.querySelectorAll(".chat-head > .badge")].some((el) =>
-          el.textContent?.includes("Waiting for approval"),
-        ),
-      null,
-      { timeout: 5000 },
-    );
+    await page2.waitForSelector(".approval", { timeout: 5000 });
     await page2.evaluate(() =>
       window.tivano.invoke("settings:set", { fontSizes: { ui: 18 } }),
     );
@@ -960,8 +1056,7 @@ export async function runP253ChromeChecks({
           return (
             Math.abs(window.innerWidth - wantWidth) <= 2 &&
             chat.clientWidth > 760 &&
-            !chat.classList.contains("chrome-narrow") &&
-            [2, 3, 4].some((level) => chat.classList.contains(`chrome-fit-${level}`))
+            !chat.classList.contains("chrome-narrow")
           );
         },
         860,
@@ -971,21 +1066,25 @@ export async function runP253ChromeChecks({
     await settleChromeMeasurement();
     const fitOnlyState = await chromeCompressionState();
     verify(
-      "P253-E2E-03e collapsed sidebar arranges chrome-fit compression without chrome-narrow",
+      "P253-E2E-03e collapsed sidebar keeps title, branch tag, and right controls caption-clear without chrome-narrow",
       Boolean(
         fitOnlyState &&
           Math.abs(fitOnlyState.windowWidth - 860) <= 2 &&
           fitOnlyState.chatWidth > 760 &&
           !fitOnlyState.narrow &&
-          fitOnlyState.chromeFitLevel >= 2,
+          fitOnlyState.overlapping.length === 0 &&
+          fitOnlyState.titleVisible &&
+          fitOnlyState.branchVisible &&
+          fitOnlyState.toolboxVisible &&
+          fitOnlyState.settingsVisible,
       ),
       fitOnlyState,
     );
     await page2.keyboard.press(`${mod}+d`);
-    await page2.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+    await page2.waitForSelector('.toolbox-pop', { timeout: 5000 });
     await verifyFitOnlyChangesPopover(860, "Ctrl+D");
     await page2.keyboard.press("Escape");
-    await page2.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 5000 });
+    await page2.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
   } finally {
     if (s2 && s2.proc && s2.proc.exitCode === null && s2.proc.signalCode === null) {
       const c2 = await boundedClose(s2.app, s2.proc);

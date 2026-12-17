@@ -142,9 +142,11 @@ interface LiveSnapshot {
  *  grant identity, deadline and (for refresh) the view it is building. */
 interface Op {
   projectId: string;
+  threadId?: string;
   /** Grant directory bound at the first successful gate; a later rebind
    *  to a different directory cancels the op. */
   grantDir: string;
+  execDir?: string;
   /** True only for operations whose argv uses absolute paths and no cwd
    *  grant (`git diff --no-index` on backup pairs). They keep the same
    *  dispose/cancel/deadline gate but do not require a project grant. */
@@ -248,14 +250,32 @@ export class GitService {
     return this.deps.paths!.verify(g);
   }
 
+  private snapshotKey(projectId: string, threadId?: string): string {
+    return threadId === undefined ? projectId : projectId + "\n" + threadId;
+  }
+
+  private executionDirectory(op: Op, cwd?: string): string {
+    const grant = this.gate(op);
+    let directory = grant.directory;
+    if (cwd !== undefined && cwd !== grant.directory) {
+      if (!this.deps.paths) throw new EngineError("workspace-unavailable");
+      directory = this.deps.paths.verifyExec({ projectId: op.projectId, directory: cwd }).directory;
+    }
+    if (op.execDir !== undefined && op.execDir !== directory)
+      throw new EngineError("operation cancelled");
+    op.execDir = directory;
+    return directory;
+  }
+
   /** Cached snapshot — never spawns; allowed in read-only state. */
-  overview(projectId: string): GitSnapshot {
+  overview(projectId: string, threadId?: string): GitSnapshot {
     this.project(projectId);
-    const live = this.snapshots.get(projectId);
+    const live = this.snapshots.get(this.snapshotKey(projectId, threadId));
     if (live) return { ...live.snap, entries: live.snap.entries.map((e) => ({ ...e })) };
     return {
       snapshotId: "",
       projectId,
+      ...(threadId !== undefined ? { threadId } : {}),
       capturedAt: 0,
       kind: "unavailable",
       entries: [],
@@ -275,11 +295,17 @@ export class GitService {
 
   // ---- operation tracking ---------------------------------------------------
 
-  private newOp(projectId: string, deadlineMs = OP_DEADLINE_MS, noCwdGrant = false): Op {
+  private newOp(
+    projectId: string,
+    deadlineMs = OP_DEADLINE_MS,
+    noCwdGrant = false,
+    threadId?: string,
+  ): Op {
     let settle!: () => void;
     const settled = new Promise<void>((r) => (settle = r));
     const op: Op = {
       projectId,
+      ...(threadId !== undefined ? { threadId } : {}),
       grantDir: "",
       noCwdGrant,
       cancelled: false,
@@ -318,6 +344,10 @@ export class GitService {
     if (!op.grantDir) op.grantDir = verified.directory;
     else if (verified.directory !== op.grantDir)
       throw new EngineError("operation cancelled"); // grant rebound elsewhere
+    if (op.execDir !== undefined) {
+      if (!this.deps.paths) throw new EngineError("workspace-unavailable");
+      this.deps.paths.verifyExec({ projectId: op.projectId, directory: op.execDir });
+    }
     return verified;
   }
 
@@ -430,19 +460,20 @@ export class GitService {
 
   // ---- refresh --------------------------------------------------------------
 
-  refresh(projectId: string): Promise<GitSnapshot> {
+  refresh(projectId: string, cwd?: string, threadId?: string): Promise<GitSnapshot> {
     this.project(projectId);
-    const running = this.refreshing.get(projectId);
-    if (running) return running; // one active refresh per project
-    const p = this.doRefresh(projectId).finally(() => {
-      if (this.refreshing.get(projectId) === p) this.refreshing.delete(projectId);
+    const key = this.snapshotKey(projectId, threadId);
+    const running = this.refreshing.get(key);
+    if (running) return running; // one active refresh per execution scope
+    const p = this.doRefresh(projectId, cwd, threadId).finally(() => {
+      if (this.refreshing.get(key) === p) this.refreshing.delete(key);
     });
-    this.refreshing.set(projectId, p);
+    this.refreshing.set(key, p);
     return p;
   }
 
-  private async doRefresh(projectId: string): Promise<GitSnapshot> {
-    const op = this.newOp(projectId);
+  private async doRefresh(projectId: string, cwd?: string, threadId?: string): Promise<GitSnapshot> {
+    const op = this.newOp(projectId, OP_DEADLINE_MS, false, threadId);
     try {
       await this.acquire(op);
       try {
@@ -455,15 +486,15 @@ export class GitService {
         if (!existsSync(this.gitExe))
           return this.finish(projectId, snap(projectId, "unavailable", { reason: "no-git" }), op);
 
-        let grant: WorkspaceGrant;
+        let execDir: string;
         try {
-          grant = this.gate(op);
+          execDir = this.executionDirectory(op, cwd);
         } catch (e) {
           return this.finish(projectId, snap(projectId, "unavailable", { reason: reason(e) }), op);
         }
 
         const runOnce: RunGit = (args, o) => this.runOp(op, args, o);
-        const probeOut = await probeRepo(grant.directory, this.gitHome, runOnce, (x) =>
+        const probeOut = await probeRepo(execDir, this.gitHome, runOnce, (x) =>
           this.envFor(x),
         { platform: this.platform });
         this.gate(op); // probe ran several awaits internally
@@ -480,10 +511,10 @@ export class GitService {
         const probe = probeOut.probe;
 
         for (let attempt = 0; attempt < CAPTURE_RETRIES; attempt++) {
-          grant = this.gate(op); // re-verify right before the spawn
+          execDir = this.executionDirectory(op, cwd); // re-verify right before the spawn
           const viewDir = join(this.viewRoot, `${projectId}-${randomUUID()}`);
           op.buildingView = viewDir;
-          const built = await buildView(probe, viewDir, grant.directory);
+          const built = await buildView(probe, viewDir, execDir);
           this.gate(op);
           if (built.kind !== "ok") {
             rmSync(viewDir, { recursive: true, force: true });
@@ -505,7 +536,7 @@ export class GitService {
                 "--no-optional-locks",
                 "--no-lazy-fetch",
                 `--git-dir=${viewDir}`,
-                `--work-tree=${grant.directory}`,
+                `--work-tree=${execDir}`,
                 "status",
                 "--porcelain=v2",
                 "--branch",
@@ -551,10 +582,10 @@ export class GitService {
           // F13: one extra read per successful capture — the commit sheet's
           // Push / Open-repository state needs origin's URL truth, and a
           // missing remote must report absent rather than be guessed.
-          grant = this.gate(op);
+          execDir = this.executionDirectory(op, cwd);
           const remote = await this.awaitOp(
             op,
-            this.runOp(op, ["remote", "get-url", "origin"], { cwd: grant.directory }),
+            this.runOp(op, ["remote", "get-url", "origin"], { cwd: execDir }),
           );
           const remoteUrl =
             remote.code === 0 && !remote.overflowed && !remote.timedOut && !remote.cancelled
@@ -685,7 +716,9 @@ export class GitService {
     s: GitSnapshot | ReturnType<GitService["materialize"]>,
     op?: Op,
   ): GitSnapshot {
-    const snap = "snap" in s ? s.snap : s;
+    const base = "snap" in s ? s.snap : s;
+    const snap: GitSnapshot = op?.threadId !== undefined ? { ...base, threadId: op.threadId } : base;
+    const key = this.snapshotKey(projectId, op?.threadId);
     // A late/cancelled/disposed finish answers its caller but never
     // stores or emits — a stale result can never replace live state.
     const alive =
@@ -694,7 +727,7 @@ export class GitService {
       this.deps.projects().some((p) => p.id === projectId);
     if ("snap" in s && s.viewDir) {
       if (alive) {
-        const prev = this.snapshots.get(projectId);
+        const prev = this.snapshots.get(key);
         const live: LiveSnapshot = {
           snap,
           viewDir: s.viewDir,
@@ -705,8 +738,8 @@ export class GitService {
           refs: 0,
           retired: false,
         };
-        this.snapshots.set(projectId, live);
-        if (prev && prev.viewDir !== live.viewDir) this.retire(projectId, prev);
+        this.snapshots.set(key, live);
+        if (prev && prev.viewDir !== live.viewDir) this.retire(key, prev);
       } else {
         try {
           rmSync(s.viewDir, { recursive: true, force: true });
@@ -715,7 +748,7 @@ export class GitService {
         }
       }
     } else if (alive) {
-      const prev = this.snapshots.get(projectId);
+      const prev = this.snapshots.get(key);
       const live: LiveSnapshot = {
         snap,
         viewDir: "",
@@ -726,16 +759,16 @@ export class GitService {
         refs: 0,
         retired: false,
       };
-      this.snapshots.set(projectId, live);
-      if (prev && prev.viewDir !== live.viewDir) this.retire(projectId, prev);
+      this.snapshots.set(key, live);
+      if (prev && prev.viewDir !== live.viewDir) this.retire(key, prev);
     }
     if (alive && !this.disposed) this.deps.emit({ type: "git-snapshot", snapshot: snap });
     return snap;
   }
 
   /** Drop a view once its snapshot is replaced AND its diffs have drained. */
-  private retire(projectId: string, live: LiveSnapshot): void {
-    if (this.snapshots.get(projectId) === live) return; // still current
+  private retire(scopeKey: string, live: LiveSnapshot): void {
+    if (this.snapshots.get(scopeKey) === live) return; // still current
     live.retired = true;
     if (live.refs <= 0 && live.viewDir) {
       try {
@@ -753,6 +786,8 @@ export class GitService {
     snapshotId: string,
     entryId: string,
     side: GitDiffSide,
+    cwd?: string,
+    threadId?: string,
   ): Promise<GitDiffResult> {
     this.project(projectId);
     // Spawnability is a rejection, not a fake result — read-only/closing
@@ -767,7 +802,8 @@ export class GitService {
       kind,
       ...(r ? { reason: r } : {}),
     });
-    const live = this.snapshots.get(projectId);
+    const key = this.snapshotKey(projectId, threadId);
+    const live = this.snapshots.get(key);
     if (!live || live.snap.snapshotId !== snapshotId) return fail("unavailable", "stale");
     const entry = live.entries.get(entryId);
     if (!entry) return fail("unavailable", "stale");
@@ -775,7 +811,7 @@ export class GitService {
     if (side === "worktree" && !entry.canDiffWorktree)
       return fail("unavailable", "not-diffable");
 
-    const op = this.newOp(projectId);
+    const op = this.newOp(projectId, OP_DEADLINE_MS, false, threadId);
     // Pin the view BEFORE queueing: a refresh landing while this diff
     // waits must not delete the directory out from under it.
     live.refs++;
@@ -793,9 +829,8 @@ export class GitService {
       // replaced or the grant revoked while this op was queued.
       try {
         this.gate(op);
-        if (this.snapshots.get(projectId) !== live) return fail("unavailable", "stale");
-        const grant = this.gate(op);
-        if (grant.directory !== live.worktree) return fail("unavailable", "stale");
+        if (this.snapshots.get(key) !== live) return fail("unavailable", "stale");
+        if (this.executionDirectory(op, cwd) !== live.worktree) return fail("unavailable", "stale");
       } catch (e) {
         return fail("unavailable", reason(e));
       }
@@ -915,7 +950,7 @@ export class GitService {
     } finally {
       if (acquired) this.release();
       live.refs--;
-      if (live.retired && live.refs <= 0) this.retire(projectId, live);
+      if (live.retired && live.refs <= 0) this.retire(key, live);
       op.settle();
     }
   }
@@ -931,7 +966,7 @@ export class GitService {
   /** Frozen workingChanges(): `status --short` + a bounded `diff HEAD`.
    *  Read-only against the live checkout (no view needed — the sheet must
    *  show what commit would actually pick up). */
-  async workingChanges(projectId: string): Promise<GitWorkingChanges> {
+  async workingChanges(projectId: string, cwd?: string): Promise<GitWorkingChanges> {
     const fail = (r: string): GitWorkingChanges => ({ kind: "unavailable", reason: r });
     this.project(projectId);
     if (this.unavailableReason) return fail(this.unavailableReason);
@@ -940,10 +975,10 @@ export class GitService {
     try {
       await this.acquire(op);
       acquired = true;
-      const grant = this.gate(op);
+      const execDir = this.executionDirectory(op, cwd);
       const status = await this.awaitOp(
         op,
-        this.runOp(op, ["status", "--short"], { cwd: grant.directory }),
+        this.runOp(op, ["status", "--short"], { cwd: execDir }),
       );
       if (status.timedOut || status.cancelled || status.executorFailed)
         return fail(status.executorFailed ? `executor-${status.executorFailed}` : "timeout");
@@ -953,7 +988,7 @@ export class GitService {
       const diff = await this.awaitOp(
         op,
         this.runOp(op, ["diff", "HEAD", "--no-ext-diff"], {
-          cwd: grant.directory,
+          cwd: execDir,
           maxBytes: CHANGES_PATCH_CAP,
         }),
       );
@@ -981,6 +1016,7 @@ export class GitService {
     projectId: string,
     message: string,
     pushAfter: boolean,
+    cwd?: string,
   ): Promise<GitCommitResult> {
     const fail = (r: string): GitCommitResult => ({ kind: "unavailable", reason: r });
     this.project(projectId);
@@ -994,26 +1030,26 @@ export class GitService {
     try {
       await this.acquire(op);
       acquired = true;
-      const grant = this.gate(op);
+      const execDir = this.executionDirectory(op, cwd);
       mkdirSync(this.tmpRoot, { recursive: true });
       writeFileSync(msgFile, message, { encoding: "utf8", mode: 0o600 });
       const add = await this.awaitOp(
         op,
-        this.runOp(op, ["add", "-A"], { cwd: grant.directory }),
+        this.runOp(op, ["add", "-A"], { cwd: execDir }),
       );
       if (add.timedOut || add.cancelled || add.executorFailed)
         return fail(add.executorFailed ? `executor-${add.executorFailed}` : "timeout");
       if (add.code !== 0) return fail(add.stderr.trim().slice(0, 300) || "add-failed");
       const c = await this.awaitOp(
         op,
-        this.runOp(op, ["commit", "-F", msgFile], { cwd: grant.directory }),
+        this.runOp(op, ["commit", "-F", msgFile], { cwd: execDir }),
       );
       if (c.timedOut || c.cancelled || c.executorFailed)
         return fail(c.executorFailed ? `executor-${c.executorFailed}` : "timeout");
       if (c.code !== 0) return fail(c.stderr.trim().slice(0, 300) || "commit-failed");
       const rev = await this.awaitOp(
         op,
-        this.runOp(op, ["rev-parse", "HEAD"], { cwd: grant.directory }),
+        this.runOp(op, ["rev-parse", "HEAD"], { cwd: execDir }),
       );
       committed = {
         kind: "committed",
@@ -1032,7 +1068,7 @@ export class GitService {
       op.settle();
     }
     if (!committed || !pushAfter) return committed;
-    const p = await this.push(projectId);
+    const p = await this.push(projectId, cwd);
     return p.kind === "pushed"
       ? { ...committed, pushed: true }
       : { ...committed, pushed: false, pushError: p.reason };
@@ -1040,7 +1076,7 @@ export class GitService {
 
   /** Frozen push(): `git push -u origin HEAD`, 300-second timeout. Own op
    *  with its own deadline — it may outlive a commit that triggered it. */
-  async push(projectId: string): Promise<GitPushResult> {
+  async push(projectId: string, cwd?: string): Promise<GitPushResult> {
     const fail = (r: string): GitPushResult => ({ kind: "unavailable", reason: r });
     this.project(projectId);
     if (this.unavailableReason) return fail(this.unavailableReason);
@@ -1049,7 +1085,7 @@ export class GitService {
     try {
       await this.acquire(op);
       acquired = true;
-      const grant = this.gate(op);
+      const execDir = this.executionDirectory(op, cwd);
       const p = await this.awaitOp(
         op,
         // The sterile env blocks ALL transports by default (no lazy fetch
@@ -1058,7 +1094,7 @@ export class GitService {
         // transports stay impossible, ssh stays dead via GIT_SSH_COMMAND,
         // and credential-less attempts fail fast (no prompt, no askpass).
         this.runOp(op, ["push", "-u", "origin", "HEAD"], {
-          cwd: grant.directory,
+          cwd: execDir,
           env: this.envFor(undefined, "file:http:https:git:ssh"),
           timeoutMs: PUSH_TIMEOUT_MS,
         }),
@@ -1078,7 +1114,7 @@ export class GitService {
   /** P1-42: create a pull/merge request through the checkout's forge CLI.
    *  The CLI owns authentication and duplicate detection; Tivano never reads
    *  a token and never substitutes a compare page for creation. */
-  async createPullRequest(projectId: string): Promise<GitPullRequestResult> {
+  async createPullRequest(projectId: string, cwd?: string): Promise<GitPullRequestResult> {
     const fail = (r: string): GitPullRequestResult => ({ kind: "unavailable", reason: r });
     this.project(projectId);
     if (this.unavailableReason) return fail(this.unavailableReason);
@@ -1087,12 +1123,12 @@ export class GitService {
     try {
       await this.acquire(op);
       acquired = true;
-      const grant = this.gate(op);
+      const execDir = this.executionDirectory(op, cwd);
       // Never let a forge CLI decide what to do with unpushed commits: this
       // serialized live-checkout check admits only a pushed, up-to-date branch.
       const head = await this.awaitOp(
         op,
-        this.runOp(op, ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: grant.directory }),
+        this.runOp(op, ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: execDir }),
       );
       if (head.timedOut || head.cancelled || head.executorFailed)
         return fail(head.executorFailed ? "executor-" + head.executorFailed : "timeout");
@@ -1103,7 +1139,7 @@ export class GitService {
       // or a request opened against the wrong remote.
       const upstreamRemote = await this.awaitOp(
         op,
-        this.runOp(op, ["config", "--get", `branch.${branch}.remote`], { cwd: grant.directory }),
+        this.runOp(op, ["config", "--get", `branch.${branch}.remote`], { cwd: execDir }),
       );
       if (upstreamRemote.timedOut || upstreamRemote.cancelled || upstreamRemote.executorFailed)
         return fail(upstreamRemote.executorFailed ? "executor-" + upstreamRemote.executorFailed : "timeout");
@@ -1111,21 +1147,21 @@ export class GitService {
       if (upstreamRemote.stdout.trim() !== "origin") return fail("upstream-not-origin");
       const upstream = await this.awaitOp(
         op,
-        this.runOp(op, ["rev-parse", "--verify", "--quiet", "@{upstream}"], { cwd: grant.directory }),
+        this.runOp(op, ["rev-parse", "--verify", "--quiet", "@{upstream}"], { cwd: execDir }),
       );
       if (upstream.timedOut || upstream.cancelled || upstream.executorFailed)
         return fail(upstream.executorFailed ? "executor-" + upstream.executorFailed : "timeout");
       if (upstream.code !== 0 || !upstream.stdout.trim()) return fail("branch-not-pushed");
       const ahead = await this.awaitOp(
         op,
-        this.runOp(op, ["rev-list", "--count", "@{upstream}..HEAD"], { cwd: grant.directory }),
+        this.runOp(op, ["rev-list", "--count", "@{upstream}..HEAD"], { cwd: execDir }),
       );
       if (ahead.timedOut || ahead.cancelled || ahead.executorFailed)
         return fail(ahead.executorFailed ? "executor-" + ahead.executorFailed : "timeout");
       if (ahead.code !== 0 || ahead.stdout.trim() !== "0") return fail("unpushed-commits");
       const remote = await this.awaitOp(
         op,
-        this.runOp(op, ["remote", "get-url", "origin"], { cwd: grant.directory }),
+        this.runOp(op, ["remote", "get-url", "origin"], { cwd: execDir }),
       );
       if (remote.timedOut || remote.cancelled || remote.executorFailed)
         return fail(remote.executorFailed ? "executor-" + remote.executorFailed : "timeout");
@@ -1137,7 +1173,7 @@ export class GitService {
       let body = "Opened from Tivano.";
       const message = await this.awaitOp(
         op,
-        this.runOp(op, ["log", "-1", "--format=%B"], { cwd: grant.directory }),
+        this.runOp(op, ["log", "-1", "--format=%B"], { cwd: execDir }),
       );
       if (!message.timedOut && !message.cancelled && !message.executorFailed && message.code === 0 && !message.overflowed) {
         const lines = message.stdout.replace(/\r\n/g, "\n").split("\n");
@@ -1162,7 +1198,7 @@ export class GitService {
       const created = await this.awaitOp(
         op,
         this.runForgeOp(op, executable, command.args, {
-          cwd: grant.directory,
+          cwd: execDir,
           env,
           timeoutMs: PUSH_TIMEOUT_MS,
           maxBytes: 256 * 1024,
@@ -1887,10 +1923,10 @@ export class GitService {
   // ---- lifecycle --------------------------------------------------------------
 
   onProjectDeleted(projectId: string): void {
-    const live = this.snapshots.get(projectId);
-    if (live) {
-      this.snapshots.delete(projectId);
-      this.retire(projectId, live);
+    for (const [key, live] of [...this.snapshots]) {
+      if (key !== projectId && !key.startsWith(projectId + "\n")) continue;
+      this.snapshots.delete(key);
+      this.retire(key, live);
     }
     // Queued and running ops for this project die now: queued waiters
     // reject, live children get the observed-exit escalation, and the
@@ -1983,7 +2019,7 @@ export class GitService {
     try {
       await this.acquire(op);
       acquired = true;
-      this.gate(op);
+      this.executionDirectory(op, cwd);
       const list = await this.readBranches(op, cwd);
       if (list === null) return fail("branches-failed");
       const head = await this.awaitOp(
@@ -2010,7 +2046,7 @@ export class GitService {
     try {
       await this.acquire(op);
       acquired = true;
-      this.gate(op);
+      this.executionDirectory(op, cwd);
       const list = await this.readBranches(op, cwd);
       if (list === null) return fail("branches-failed");
       const target = list.find((b) => b.name === name);
@@ -2037,7 +2073,7 @@ export class GitService {
     try {
       await this.acquire(op);
       acquired = true;
-      this.gate(op);
+      this.executionDirectory(op, cwd);
       const check = await this.checkBranchName(op, cwd, rawName);
       if (check.kind !== "ok")
         return check.kind === "rejected" ? { kind: "rejected", reason: check.reason } : fail("branch-name-conflict");
@@ -2070,7 +2106,7 @@ export class GitService {
     try {
       await this.acquire(op);
       acquired = true;
-      this.gate(op);
+      this.executionDirectory(op, cwd);
       const head = await this.awaitOp(
         op,
         this.runOp(op, ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd }),

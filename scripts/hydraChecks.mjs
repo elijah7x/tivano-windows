@@ -1181,34 +1181,36 @@ export async function runHydraChecks({
     (await waitStore((s) => s.hasSeenHydraIntro === true)).hasSeenHydraIntro === true,
   );
 
-  // HY-47: seen + no heads → the idle explainer. New thread has no heads.
+  // HY-47: the frozen v3.4.0 chrome shows the sub-agent control only once
+  // heads exist. A fresh lead therefore has no mark, no idle explainer, and
+  // no intro even after an ordinary timeline click.
   const leadMark = await mkLead3();
-  await page3.locator(".hydra-mark").click();
-  await page3.waitForSelector(".hydra-idle-pop", { timeout: 8000 });
-  const idleText = await page3.locator(".hydra-idle-pop").innerText();
+  await waitSnap3((s) => s.selectedThreadId === leadMark);
+  await page3.waitForSelector(".chat-head .chat-title-btn", { timeout: 8000 });
+  await page3.locator(".timeline").click({ position: { x: 12, y: 80 } });
   verify(
-    "HY-47 idle explainer on a headless lead",
-    idleText.includes("Sub-agents are on") &&
-      idleText.includes("No sub-agents are out yet") &&
-      idleText.includes("the lead will decide what to do itself and what to delegate"),
-    idleText.slice(0, 160),
+    "HY-47 headless lead hides the sub-agent control and all of its popovers",
+    (await page3.locator(".hydra-mark").count()) === 0 &&
+      (await page3.locator(".hydra-idle-pop").count()) === 0 &&
+      (await page3.locator(".hydra-intro-pop").count()) === 0,
   );
-  // Outside click dismisses it.
-  await page3.locator(".chat-head h1").click();
-  await page3.waitForSelector(".hydra-idle-pop", { state: "detached", timeout: 8000 });
 
   // HY-48: right-click → the per-chat switch; flipping off writes the
-  // thread AND the default for new chats (frozen setHydra parity).
+  // thread AND the default for new chats (frozen setHydra parity). Use the
+  // already headed lead because the control is intentionally absent before
+  // a chat has heads.
+  await page3.evaluate((id) => window.tivano.invoke("threads:select", { id }), leadSteer);
+  await page3.locator(".hydra-mark").waitFor({ timeout: 10000 });
   await page3.locator(".hydra-mark").click({ button: "right" });
   await page3.waitForSelector(".hydra-switch-pop", { timeout: 8000 });
   await page3.locator('.hmi-item:has-text("off for this chat")').click();
   await page3.waitForSelector(".hydra-switch-pop", { state: "detached", timeout: 8000 });
   const sFlip = await waitSnap3(
-    (s) => s.threads.find((t) => t.id === leadMark)?.hydraEnabled === false,
+    (s) => s.threads.find((t) => t.id === leadSteer)?.hydraEnabled === false,
   );
   verify(
     "HY-48 per-chat off persisted",
-    sFlip.threads.find((t) => t.id === leadMark).hydraEnabled === false,
+    sFlip.threads.find((t) => t.id === leadSteer).hydraEnabled === false,
   );
   verify(
     "HY-48b per-chat flip saved to the default",
@@ -1222,11 +1224,11 @@ export async function runHydraChecks({
   await page3.waitForSelector(".hydra-switch-pop", { timeout: 8000 });
   await page3.locator('.hmi-item:has-text("on for this chat")').click();
   const sOn = await waitSnap3(
-    (s) => s.threads.find((t) => t.id === leadMark)?.hydraEnabled === true,
+    (s) => s.threads.find((t) => t.id === leadSteer)?.hydraEnabled === true,
   );
   verify(
     "HY-49 per-chat on persisted",
-    sOn.threads.find((t) => t.id === leadMark).hydraEnabled === true &&
+    sOn.threads.find((t) => t.id === leadSteer).hydraEnabled === true &&
       (await waitStore((s) => s.hydraDefaultEnabled === true)).hydraDefaultEnabled === true,
   );
 
@@ -1291,7 +1293,7 @@ export async function runHydraChecks({
     briefPop.slice(0, 200),
   );
   await page3.screenshot({ path: join(outDir, "hydra-brief.png") });
-  await page3.locator(".chat-head h1").click();
+  await page3.locator(".timeline").click({ position: { x: 12, y: 80 } });
   await page3.waitForSelector(".hydra-brief-pop", { state: "detached", timeout: 8000 });
 
   // HY-54: P2-76 adaptive model-assignment waits surface the full attention state.

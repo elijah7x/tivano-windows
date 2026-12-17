@@ -144,7 +144,7 @@ export async function runFileMentionChecks({
     }),
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
-  await page.waitForSelector(".chat-head h1", { timeout: 10000 });
+  await page.waitForSelector(".chat-head .chat-title-btn", { timeout: 10000 });
   await page.locator("textarea[aria-label='Message']").waitFor();
 
   // FM-01: "@" opens the Files suggestion menu over the workspace index.

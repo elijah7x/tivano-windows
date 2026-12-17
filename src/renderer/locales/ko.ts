@@ -717,6 +717,10 @@ export const ko: Record<string, string> = {
   "Branch": "브랜치",
   "Detached": "분리된 HEAD",
   "Switch branch": "브랜치 전환",
+  "Switch the project folder?": "프로젝트 폴더의 브랜치를 전환할까요?",
+  "This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead.":
+    "이 대화는 프로젝트 폴더 자체에서 작업합니다. 전환하면 폴더가 다른 브랜치로 이동하고 새 대화와 worktree는 해당 브랜치에서 시작합니다. 폴더를 이동하지 않고 다른 브랜치에서 작업하려면 대신 worktree를 생성하세요.",
+  "Switch": "전환",
   "New branch…": "새 브랜치…",
   "New branch": "새 브랜치",
   "Rename branch…": "브랜치 이름 변경…",
@@ -2386,4 +2390,11 @@ export const ko: Record<string, string> = {
   "Or drop a folder anywhere in this window.": "또는 이 창의 아무 곳에나 폴더를 끌어다 놓으세요.",
   "Add key": "키 추가",
   "Open Settings › Provider management": "설정 › 제공자 관리 열기",
+  "Copy title": "제목 복사",
+  "Rename…": "이름 변경…",
+  "Thread title": "스레드 제목",
+  "Thread title — click to copy or rename": "스레드 제목 — 클릭하여 복사하거나 이름 변경",
+  "Title": "제목",
+  "Workspace actions": "작업 공간 작업",
+  "%@ - click to open Changes · Git": "%@ - 클릭하여 변경 · Git 열기",
 };

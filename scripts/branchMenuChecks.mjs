@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openChangesGitTab, openToolboxBranchMenu } from "./chatChromeHelpers.mjs";
 
 const GIT = "/usr/bin/git";
 function git(cwd, args) {
@@ -88,7 +89,7 @@ export async function runBranchMenuChecks({
 
   // BM-01: the button wears the current branch; the menu lists both
   // branches (current checked) + New branch… — no Rename without worktree.
-  await page.waitForSelector(".branch-btn");
+  await openChangesGitTab(page);
   // The label fills after the async branches fetch — wait for it.
   await page.waitForFunction(
     () => !document.querySelector(".branch-btn")?.textContent?.includes("…"),
@@ -97,7 +98,7 @@ export async function runBranchMenuChecks({
   );
   const label1 = await page.textContent(".branch-btn");
   verify("BM-01 button wears current branch", label1.includes("main"), label1);
-  await page.click(".branch-btn");
+  await openToolboxBranchMenu(page);
   await page.waitForSelector(".openin-menu .branch-row");
   const menu1 = await page.evaluate(() => ({
     section: document.querySelector(".openin-menu .openin-section")?.textContent,
@@ -109,8 +110,20 @@ export async function runBranchMenuChecks({
     && menu1.rows.some((r) => r.includes("main")) && menu1.rows.some((r) => r.includes("dev"))
     && menu1.items.includes("New branch…") && !menu1.items.includes("Rename branch…"), menu1);
 
-  // BM-02: switching checks out the branch for real; button re-wears it.
+  // BM-02: a project-folder move asks the frozen confirmation first;
+  // confirming then checks out the branch for real and re-wears the button.
   await page.click('.branch-row:has-text("dev")');
+  await page.waitForSelector(".branch-project-switch", { timeout: 8000 });
+  const confirm2 = await page.evaluate(() => ({
+    title: document.querySelector(".branch-project-switch .openin-section")?.textContent,
+    detail: document.querySelector(".branch-project-switch .branch-pushed-detail")?.textContent,
+    branchBefore: document.querySelector(".branch-btn")?.textContent,
+  }));
+  verify("BM-02a project switch confirmation", confirm2.title === "Switch the project folder?"
+    && confirm2.detail.includes("new chats and worktrees will start from that branch")
+    && confirm2.branchBefore.includes("main")
+    && git(repoDir, ["branch", "--show-current"]).trim() === "main", confirm2);
+  await page.click('.branch-project-switch .branch-naming-actions [role="menuitem"].primary');
   await page.waitForFunction(
     () => !document.querySelector(".openin-menu"),
     null,
@@ -122,11 +135,11 @@ export async function runBranchMenuChecks({
     { timeout: 8000 },
   );
   const label2 = await page.textContent(".branch-btn");
-  verify("BM-02 switch for real", label2.includes("dev")
+  verify("BM-02b confirmed switch for real", label2.includes("dev")
     && git(repoDir, ["branch", "--show-current"]).trim() === "dev", { label2, git: git(repoDir, ["branch", "--show-current"]).trim() });
 
   // BM-03: New branch… normalizes spaces to dashes and switches (switch -c).
-  await page.click(".branch-btn");
+  await openToolboxBranchMenu(page);
   await page.waitForSelector('.openin-menu [role="menuitem"]:has-text("New branch…")');
   await page.click('.openin-menu [role="menuitem"]:has-text("New branch…")');
   await page.fill(".branch-input", "my feature branch");
@@ -146,7 +159,7 @@ export async function runBranchMenuChecks({
     && git(repoDir, ["branch", "--show-current"]).trim() === "my-feature-branch", label3);
 
   // BM-04/BM-05: frozen rejections show the frozen strings in place.
-  await page.click(".branch-btn");
+  await openToolboxBranchMenu(page);
   await page.click('.openin-menu [role="menuitem"]:has-text("New branch…")');
   await page.fill(".branch-input", "has$money");
   await page.click('.branch-naming-actions [role="menuitem"].primary');
@@ -178,8 +191,8 @@ export async function runBranchMenuChecks({
     window.tivano.invoke("threads:create-worktree", { threadId: tid, branch: "wt-base" }), wtThread);
   verify("BM-06a worktree created", wt.kind === "created", wt);
   const wtDir = wt.directory;
-  await page.waitForSelector(".branch-btn");
-  await page.click(".branch-btn");
+  await openChangesGitTab(page);
+  await openToolboxBranchMenu(page);
   await page.waitForSelector(".openin-menu .branch-row");
   const hasRename = await page.evaluate(() =>
     [...document.querySelectorAll('.openin-menu [role="menuitem"]')].some((b) => b.textContent.trim() === "Rename branch…"));
@@ -197,7 +210,7 @@ export async function runBranchMenuChecks({
 
   // BM-07: pushed branch → the frozen confirm row, then renames.
   git(wtDir, ["push", "-u", "origin", "wt-renamed"]);
-  await page.click(".branch-btn");
+  await openToolboxBranchMenu(page);
   await page.click('.openin-menu [role="menuitem"]:has-text("Rename branch…")');
   await page.fill(".branch-input", "wt-final");
   await page.click('.branch-naming-actions [role="menuitem"].primary');
@@ -221,7 +234,7 @@ export async function runBranchMenuChecks({
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
-  await page.click(".branch-btn");
+  await openToolboxBranchMenu(page);
   await page.waitForSelector(".openin-menu .branch-row");
   const zh = await page.evaluate(() => ({
     section: document.querySelector(".openin-menu .openin-section")?.textContent,
@@ -252,7 +265,7 @@ export async function runBranchMenuChecks({
     if (Date.now() > deadline) throw new Error("BM-09 approval never parked");
     await new Promise((r) => setTimeout(r, 60));
   }
-  await page.click(".branch-btn");
+  await openToolboxBranchMenu(page);
   await page.waitForSelector(".openin-menu .branch-row");
   const gates = await page.evaluate(() => ({
     rowsDisabled: [...document.querySelectorAll(".branch-row")].every((b) => b.disabled),

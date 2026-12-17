@@ -52,7 +52,7 @@ export async function runCodexModelChecks({
     await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(".group-name");
     await page.locator(`button[title="New thread in ${name}"]`).click();
-    await page.waitForSelector(".chat-head h1");
+    await page.waitForSelector(".chat-head .chat-title-btn");
     return (await snap(page)).selectedThreadId;
   };
   const sendAndWaitDone = async (page, threadId, text) => {

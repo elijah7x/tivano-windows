@@ -58,7 +58,7 @@ export async function runSlashChecks({
   await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Slash Proj");
   await page.waitForSelector('button[title="New thread in Slash Proj"]');
   await page.locator('button[title="New thread in Slash Proj"]').click();
-  await page.waitForSelector(".chat-head h1");
+  await page.waitForSelector(".chat-head .chat-title-btn");
   const tid = (await snap(page)).selectedThreadId;
   // A bound session is required before /compact does anything.
   await page.locator(".composer textarea").fill("hi");

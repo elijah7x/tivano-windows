@@ -45,7 +45,7 @@ export async function runInteractionModeChecks({
     await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(`button[title="New thread in ${name}"]`);
     await page.locator(`button[title="New thread in ${name}"]`).click();
-    await page.waitForSelector(".chat-head h1");
+    await page.waitForSelector(".chat-head .chat-title-btn");
     return (await snap(page)).selectedThreadId;
   };
   const sendAndCollect = async (page, threadId, text) => {

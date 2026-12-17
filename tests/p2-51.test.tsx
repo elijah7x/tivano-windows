@@ -270,13 +270,13 @@ describe("P2-51 message right-click Copy / Copy all menu", () => {
   });
 });
 
-describe("P2-51 persistent chat header More controls", () => {
-  it("hides secondary controls when collapsed and keeps expanded state across chat switches", () => {
+describe("P0-09 chat header chrome", () => {
+  it("renders only the title, branch slot, toolbox and settings in the header", () => {
     const threadA = makeThread("t-a", "Chat A");
     const threadB = makeThread("t-b", "Chat B");
     const settings = { theme: "breeze", language: "en", alwaysAllow: [] } as Settings;
 
-    const collapsedHtml = renderInLang(
+    const html = renderInLang(
       "en",
       createElement(ChatView, {
         thread: threadA,
@@ -289,18 +289,21 @@ describe("P2-51 persistent chat header More controls", () => {
         dock: null,
         onToggleDock: () => {},
         settings,
-        topControlsExpanded: false,
-        onSetTopControlsExpanded: () => {},
+        onOpenSettings: () => {},
       }),
     );
-    expect(collapsedHtml).toContain("more-controls-btn");
-    expect(collapsedHtml).toContain('aria-expanded="false"');
-    expect(collapsedHtml).toContain('aria-label="More controls"');
-    expect(collapsedHtml).toContain("Terminal");
-    expect(collapsedHtml).not.toContain("more-controls-menu");
-    expect(collapsedHtml).not.toContain("Forward to new thread");
+    expect(html).toContain("chat-title-btn");
+    expect(html).toContain("chat-head-left");
+    expect(html).toContain("toolbox-btn");
+    expect(html).toContain("chat-settings-btn");
+    expect(html).not.toContain("more-controls-btn");
+    expect(html).not.toContain("terminal-dock-capsule");
+    expect(html).not.toContain("thread-changes-tab");
+    expect(html).not.toContain("chat-status-badge");
+    expect(html).not.toContain("hydra-mark-root");
+    expect(html.indexOf("toolbox-btn")).toBeLessThan(html.indexOf("chat-settings-btn"));
 
-    const expandedChatBHtml = renderInLang(
+    const zhHtml = renderInLang(
       "zh-Hans",
       createElement(ChatView, {
         thread: threadB,
@@ -313,17 +316,12 @@ describe("P2-51 persistent chat header More controls", () => {
         dock: null,
         onToggleDock: () => {},
         settings,
-        topControlsExpanded: true,
-        onSetTopControlsExpanded: () => {},
+        onOpenSettings: () => {},
       }),
     );
-    expect(expandedChatBHtml).toContain("more-controls-btn active");
-    expect(expandedChatBHtml).toContain('aria-expanded="true"');
-    expect(expandedChatBHtml).toContain('aria-label="更多控件"');
-    expect(expandedChatBHtml).toContain("more-controls-menu");
-    expect(expandedChatBHtml).toContain("转发到新对话");
-    expect(expandedChatBHtml).toContain("线程 worktree");
-    expect(expandedChatBHtml).toContain("脚本");
+    expect(zhHtml).toContain('aria-label="对话标题"');
+    expect(zhHtml).toContain('aria-label="百宝箱"');
+    expect(zhHtml).toContain('aria-label="设置"');
   });
 });
 

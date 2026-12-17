@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { DOMImplementation } from "@xmldom/xmldom";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TivanoApi } from "../src/renderer/client";
+import { BranchMenu } from "../src/renderer/components/BranchMenu";
 import { GitActionsMenu } from "../src/renderer/components/GitActionsMenu";
 import { ThreadChangesEmbedded } from "../src/renderer/components/ThreadChangesTab";
 import { ToolboxGit } from "../src/renderer/components/ToolboxGit";
@@ -114,7 +115,7 @@ async function mountElement(invoke: TivanoApi["invoke"], node: ReturnType<typeof
   return { doc, container, root };
 }
 async function mount(invoke: TivanoApi["invoke"], props: Partial<Parameters<typeof ToolboxGit>[0]> = {}) {
-  return mountElement(invoke, createElement(ToolboxGit, { projectId: "prj-1", ...props }));
+  return mountElement(invoke, createElement(ToolboxGit, { projectId: "prj-1", threadId: "thread-1", threadScoped: true, ...props }));
 }
 
 describe("P1-42 mounted Toolbox Git actions", () => {
@@ -131,15 +132,18 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     await act(async () => { m.root.unmount(); });
   });
 
-  it("does not query the main checkout at all for a worktree chat", async () => {
-    const calls: string[] = [];
-    const m = await mount(async (channel) => {
-      calls.push(channel);
-      return null;
-    }, { worktree: true });
-    expect(calls).toEqual([]);
-    expect(m.container.toString()).toContain("Inline Git actions are not available for worktree chats yet");
-    expect(m.container.toString()).not.toContain("feature/toolbox");
+  it("scopes repository queries to the thread execution context", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const m = await mount(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "git:refresh") return snap();
+      throw new Error("unexpected IPC channel: " + channel);
+    });
+    expect(calls).toEqual([
+      { channel: "git:refresh", payload: { projectId: "prj-1", threadId: "thread-1" } },
+    ]);
+    expect(m.container.toString()).toContain("feature/toolbox");
+    expect(m.container.toString()).not.toContain("Inline Git actions are not available for worktree chats yet");
     await act(async () => { m.root.unmount(); });
   });
 
@@ -185,7 +189,7 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     await act(async () => { click(buttonByText(m.container, "Commit")); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     const commit = calls.find((c) => c.channel === "git:commit");
-    expect(commit?.payload).toMatchObject({ projectId: "prj-1", message: "synthetic commit message", pushAfter: false });
+    expect(commit?.payload).toMatchObject({ projectId: "prj-1", threadId: "thread-1", message: "synthetic commit message", pushAfter: false });
     expect(calls.filter((c) => c.channel === "git:refresh").length).toBeGreaterThanOrEqual(2);
     await act(async () => { m.root.unmount(); });
   });
@@ -244,16 +248,83 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     await act(async () => { m.root.unmount(); });
   });
 
+  it("requires the frozen explicit confirmation before switching a project checkout", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const m = await mountElement(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "git:branches")
+        return {
+          kind: "ready",
+          detached: false,
+          branches: [
+            { name: "main", isCurrent: true },
+            { name: "dev", isCurrent: false },
+          ],
+        };
+      if (channel === "git:switch-branch") return { kind: "ok", branch: "dev" };
+      throw new Error("unexpected IPC channel: " + channel);
+    }, createElement(BranchMenu, {
+      threadId: "thread-1",
+      worktree: false,
+      directory: "C:\\synthetic\\repo",
+      running: false,
+    }));
+
+    await act(async () => { click(Array.from(m.container.getElementsByTagName("button"))[0]!); });
+    await act(async () => { click(buttonByText(m.container, "dev")); });
+    expect(calls.some((c) => c.channel === "git:switch-branch")).toBe(false);
+    expect(m.container.toString()).toContain("Switch the project folder?");
+    expect(m.container.toString()).toContain("new chats and worktrees will start from that branch");
+
+    await act(async () => { click(buttonByText(m.container, "Switch")); });
+    expect(calls.filter((c) => c.channel === "git:switch-branch")).toEqual([
+      { channel: "git:switch-branch", payload: { threadId: "thread-1", name: "dev", confirmedProjectSwitch: true } },
+    ]);
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("keeps direct branch switching for a worktree-bound thread", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const m = await mountElement(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "git:branches")
+        return {
+          kind: "ready",
+          detached: false,
+          branches: [
+            { name: "main", isCurrent: true },
+            { name: "dev", isCurrent: false },
+          ],
+        };
+      if (channel === "git:switch-branch") return { kind: "ok", branch: "dev" };
+      throw new Error("unexpected IPC channel: " + channel);
+    }, createElement(BranchMenu, {
+      threadId: "thread-1",
+      worktree: true,
+      directory: "C:\\synthetic\\worktree",
+      running: false,
+    }));
+
+    await act(async () => { click(Array.from(m.container.getElementsByTagName("button"))[0]!); });
+    await act(async () => { click(buttonByText(m.container, "dev")); });
+    expect(m.container.toString()).not.toContain("Switch the project folder?");
+    expect(calls.filter((c) => c.channel === "git:switch-branch")).toEqual([
+      { channel: "git:switch-branch", payload: { threadId: "thread-1", name: "dev", confirmedProjectSwitch: false } },
+    ]);
+    await act(async () => { m.root.unmount(); });
+  });
+
   it("wires the legacy Git actions menu to forge pull-request creation", async () => {
-    const calls: string[] = [];
+    const calls: { channel: string; payload: unknown }[] = [];
     let changed = 0;
-    const m = await mountElement(async (channel) => {
-      calls.push(channel);
+    const m = await mountElement(async (channel, payload) => {
+      calls.push({ channel, payload });
       if (channel === "git:create-pull-request") return { kind: "created", url: "https://github.com/example-org/sample-repo/pull/5" };
       if (channel === "links:open-external") return null;
       return null;
     }, createElement(GitActionsMenu, {
       projectId: "prj-1",
+      threadId: "thread-1",
       snap: snap({ ahead: 0 }),
       onChanged: () => { changed += 1; },
     }));
@@ -262,7 +333,10 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     await act(async () => { click(menuButton!); });
     await act(async () => { click(buttonByText(m.container, "Create pull request")); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(calls).toEqual(["git:create-pull-request", "links:open-external"]);
+    expect(calls).toEqual([
+      { channel: "git:create-pull-request", payload: { projectId: "prj-1", threadId: "thread-1" } },
+      { channel: "links:open-external", payload: { url: "https://github.com/example-org/sample-repo/pull/5" } },
+    ]);
     expect(changed).toBe(1);
     await act(async () => { m.root.unmount(); });
   });

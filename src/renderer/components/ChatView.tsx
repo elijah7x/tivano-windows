@@ -8,8 +8,6 @@
 
 import { createElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AppInfo, ChatThread, CheckpointRecordView, CodexInfo, Message, Project, Settings, ThreadBranchOrigin, Turn } from "../../shared/types";
-import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
-import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { INTERRUPTED_MARKER } from "../../shared/types";
 import { AttachChip } from "./AttachChip";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
@@ -40,21 +38,17 @@ import { QuestionCard } from "./QuestionCard";
 import { ChimeraCastingCard } from "./ChimeraCastingCard";
 import { CheckpointPreviewDialog } from "./CheckpointPreviewDialog";
 import { WorktreeDialog } from "./WorktreeDialog";
-import { BranchMenu } from "./BranchMenu";
 import { HydraMark } from "./HydraMark";
 import { HydraPanel } from "./HydraPanel";
 import { HelperPanel } from "./HelperPanel";
-import { OpenInItems } from "./OpenInMenu";
-import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
 import { ScriptsDialog } from "./ScriptsDialog";
 import { Composer } from "./Composer";
 import { TimelineMinimap } from "./TimelineMinimap";
-import { ThreadChangesTab } from "./ThreadChangesTab";
+import { ChatBranchTag, ChatChromeTitle } from "./ChatChrome";
 import { ToolboxPanel } from "./ToolboxPanel";
 import {
   INITIAL_PLACEMENT,
   placementReducer,
-  terminalShown,
   type PlacementAction,
   type TerminalPlacement,
 } from "../terminalPlacement";
@@ -352,12 +346,13 @@ function AutoPopPanels(props: {
       const measuredChromeTop = timelineRect
         ? Math.max(0, timelineRect.top - chatRect.top)
         : 0;
+      const headerHeight = header?.offsetHeight ?? 0;
       const next = {
         width: chat.clientWidth,
         height: chat.clientHeight,
         chromeTop: timelineRect
-          ? measuredChromeTop
-          : (header?.offsetHeight ?? 0) + (team?.offsetHeight ?? 0),
+          ? Math.max(headerHeight, measuredChromeTop)
+          : headerHeight + (team?.offsetHeight ?? 0),
         composerBottom: composer?.offsetHeight ?? 0,
       };
       setMetrics((prev) =>
@@ -665,12 +660,6 @@ export function ChatView(props: {
    *  showsWorkingCard picks the live working indicator's card/line
    *  form (frozen Conversation defaults). */
   settings?: Settings;
-  /** P2-51: whether the chat header's More controls (…) are expanded; owned
-   *  by the shell so switching chats keeps the expanded state. */
-  topControlsExpanded?: boolean;
-  onSetTopControlsExpanded?: (
-    next: boolean | ((prev: boolean) => boolean),
-  ) => void;
   /** Hydra intro's "Set up in Settings" & WelcomeView's Manage — the modal lives on the shell. */
   onOpenSettings?: ((page?: SettingsPageId) => void) | undefined;
 }): React.JSX.Element {
@@ -790,32 +779,21 @@ export function ChatView(props: {
   const checkpointTurnIds = useMemo(() => new Set(ckpts.map((r) => r.turnId)), [ckpts]);
   const [previewTurn, setPreviewTurn] = useState<string | null>(null);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
+  const [branchRefreshSeq, setBranchRefreshSeq] = useState(0);
   const [localPlacement, localPlace] = useReducer(placementReducer, INITIAL_PLACEMENT);
   const [scriptsOpen, setScriptsOpen] = useState(false);
-  const [localMoreOpen, setLocalMoreOpen] = useState(false);
-  const moreOpen = props.topControlsExpanded ?? localMoreOpen;
-  const setMoreOpen = (next: boolean | ((prev: boolean) => boolean)) => {
-    if (props.onSetTopControlsExpanded) props.onSetTopControlsExpanded(next);
-    else setLocalMoreOpen(next);
-  };
-  const moreRef = useRef<HTMLDivElement>(null);
-  const moreBtnRef = useRef<HTMLButtonElement>(null);
-  const [moreAnchor, setMoreAnchor] = useState<AnchorRect | null>(null);
   const [msgMenu, setMsgMenu] = useState<MessagePopoverState | null>(null);
   const ckptGen = useRef(0);
   const threadId = thread?.id ?? null;
-  const { popRef: moreMenuRef, position: moreMenuPos } = useAnchoredPopover<HTMLDivElement>({
-    open: moreOpen && thread !== null,
-    targetKey: moreOpen ? "more-controls" : null,
-    initialAnchor: moreAnchor,
-    anchorRef: moreBtnRef,
-    estimatedSize: { width: 210, height: 200 },
-    preferredSide: "bottom",
-    align: "end",
-    constrainSideHeight: true,
-    gap: 4,
-    layoutKey: `${threadId ?? ""}:${!!props.project}:${!!thread?.worktreeDir}`,
-  });
+  const placementDispatch = props.onPlacement ?? localPlace;
+  const bumpBranchRefresh = useCallback(() => setBranchRefreshSeq((value) => value + 1), []);
+  const lastChangesToggleSeq = useRef(props.changesToggleSeq ?? 0);
+  useEffect(() => {
+    const seq = props.changesToggleSeq ?? 0;
+    if (seq === lastChangesToggleSeq.current) return;
+    lastChangesToggleSeq.current = seq;
+    placementDispatch({ type: "toggleToolboxTab", tab: "changes" });
+  }, [props.changesToggleSeq, placementDispatch]);
   // P1-26 (frozen TimelineWindow): the rendered tail — opens on firstPaint,
   // grows to initial a beat later, pages back while the reader scrolls up,
   // and collapses to initial when the live tail outgrows eagerLimit. Once the
@@ -1296,30 +1274,6 @@ export function ChatView(props: {
     }
   }, [props.settings?.hydraAutoOpensPanels]);
   useEffect(() => {
-    if (!moreOpen) return;
-    const down = (e: MouseEvent): void => {
-      const target = e.target as Element | null;
-      if (
-        target &&
-        (moreRef.current?.contains(target) ||
-          target.closest(".sidebar") ||
-          target.closest("[data-selects-thread]"))
-      ) {
-        return;
-      }
-      setMoreOpen(false);
-    };
-    const key = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setMoreOpen(false);
-    };
-    window.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("mousedown", down);
-      window.removeEventListener("keydown", key);
-    };
-  }, [moreOpen]);
-  useEffect(() => {
     return subscribeMemoryPressure(() => {
       veilRef.current.clear();
       mdCoordRef.current.forEach((c) => c.dispose());
@@ -1613,6 +1567,10 @@ export function ChatView(props: {
   }, [thread != null, threadId]);
 
   const chatClassName = `chat${narrowChrome ? " chrome-narrow" : ""}${chromeFitClassName(chromeFitLevel)}`;
+  const chatStyle = {
+    "--chat-panel-left": `${popReserve.left}px`,
+    "--chat-panel-right": `${popReserve.right}px`,
+  } as React.CSSProperties;
 
   if (!thread) {
     const isFirstLaunch =
@@ -1624,7 +1582,7 @@ export function ChatView(props: {
       ...(props.codex ? { codex: props.codex } : {}),
     };
     return (
-      <main ref={chatRef} className={chatClassName}>
+      <main ref={chatRef} className={chatClassName} style={chatStyle}>
         {isFirstLaunch ? (
           <WelcomeView
             info={welcomeInfo}
@@ -1655,63 +1613,62 @@ export function ChatView(props: {
       turn.status === "interrupted") &&
     (props.mode !== "codex" || thread.providerThread !== undefined);
   const hadInterrupted = thread.messages.some((m) => m.status === "interrupted");
-  const syntheticStdio = props.mode === "synthetic-stdio";
-  const codex = props.mode === "codex" ? props.codex : undefined;
-  const badgeText = syntheticStdio
-    ? t("Synthetic stdio")
-    : codex
-      ? codex.state === "fixture"
-        ? t("Codex fixture")
-        : t("Codex")
-      : t("Mock Provider");
-  const badgeTitle = syntheticStdio
-    ? t("Controlled local child process — no real model, tools or network")
-    : codex
-      ? codex.state === "fixture"
-        ? t("Offline Codex protocol fixture — deterministic, no real CLI or model")
-        : codex.state === "unconfigured"
-          ? t("Codex app-server is not configured")
-          : t("Codex app-server — real launch not yet verified")
-      : t("Synthetic provider — no real model, tools or commands");
-
   const hasDirectory = props.directory !== undefined && props.directory !== null;
   const placement = props.placement ?? localPlacement;
-  const onPlacement = props.onPlacement ?? localPlace;
-  const terminalActive = terminalShown(placement);
+  const onPlacement = placementDispatch;
+  const gitRefreshKey = `${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`;
+
+  const gitProjectDirectory = props.project?.directory;
+  const gitExecutionDirectory = thread.worktreeDir ?? thread.hydraHead?.targetCheckout ?? gitProjectDirectory;
+  const gitThreadScoped = !!(
+    gitProjectDirectory !== undefined &&
+    gitExecutionDirectory !== undefined &&
+    gitExecutionDirectory !== gitProjectDirectory
+  );
 
   return (
-    <main ref={chatRef} className={chatClassName}>
+    <main ref={chatRef} className={chatClassName} style={chatStyle}>
       <header className="chat-head">
-        <h1>{threadDisplayTitle(thread.title, t)}</h1>
-        <span className="badge mock chat-status-badge" title={badgeTitle}>
-          {badgeText}
-        </span>
-        {turn && (turn.status === "running" || waiting) && (
-          <span className="badge">
-            {waiting ? t("Waiting for approval") : `${t("Working")}`}
-            {!waiting && <span className="dots" aria-hidden="true" />}
-          </span>
-        )}
+        <div className="chat-head-left">
+          <ChatChromeTitle
+            threadId={thread.id}
+            title={thread.title}
+            readOnly={props.readOnly === true}
+          />
+          {hasDirectory && thread.projectId !== null && (
+            <ChatBranchTag
+              key={`${thread.id}:${thread.worktreeDir ?? ""}:${props.directory ?? ""}`}
+              threadId={thread.id}
+              worktree={thread.worktreeDir !== undefined}
+              directory={props.directory}
+              refreshKey={`${gitRefreshKey}:${branchRefreshSeq}`}
+              active={placement.toolboxOpen && placement.toolboxTab === "changes"}
+              onOpenChanges={() => onPlacement({ type: "toggleToolboxTab", tab: "changes" })}
+            />
+          )}
+        </div>
         <div className="chat-head-drag-space" aria-hidden="true" />
         <div className="chat-top-controls">
-          <HydraMark
-            thread={thread}
-            heads={heads}
-            settings={props.settings}
-            buttonRef={hydraMarkBtnRef}
-            readOnly={props.readOnly === true}
-            panelHidden={hydraPanelHidden}
-            onTogglePanel={() =>
-              setPanelState((s) =>
-                nextHydraPanelState(
-                  s,
-                  "toggle",
-                  props.settings?.hydraAutoOpensPanels !== false,
-                ),
-              )
-            }
-            {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})}
-          />
+          {heads.length > 0 && (
+            <HydraMark
+              thread={thread}
+              heads={heads}
+              settings={props.settings}
+              buttonRef={hydraMarkBtnRef}
+              readOnly={props.readOnly === true}
+              panelHidden={hydraPanelHidden}
+              onTogglePanel={() =>
+                setPanelState((s) =>
+                  nextHydraPanelState(
+                    s,
+                    "toggle",
+                    props.settings?.hydraAutoOpensPanels !== false,
+                  ),
+                )
+              }
+              {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})}
+            />
+          )}
           {offTopHelper && (
             <div className="chrome-capsule chat-helper-capsule">
               <button
@@ -1733,38 +1690,35 @@ export function ChatView(props: {
               </button>
             </div>
           )}
-          {hasDirectory && thread.projectId !== null && (
-            <BranchMenu
-              threadId={thread.id}
-              worktree={thread.worktreeDir !== undefined}
-              directory={props.directory}
-              running={turn?.status === "running" || turn?.status === "waiting-approval"}
-              readOnly={props.readOnly === true}
-              onWorktree={() => setWorktreeOpen(true)}
-            />
-          )}
-          {props.onToggleDock && (
-            <div className="chrome-capsule terminal-dock-capsule">
-              <button
-                className={`term-toggle ${terminalActive ? "on" : ""}`}
-                data-terminal-toggle="true"
-                onClick={() => props.onToggleDock!("terminal")}
-                aria-pressed={terminalActive}
-                title={t("Terminal")}
-              >
-                {t("Terminal")}
-              </button>
-              <button
-                className={`term-toggle ${props.dock === "git" ? "on" : ""}`}
-                onClick={() => props.onToggleDock!("git")}
-                aria-pressed={props.dock === "git"}
-                title={t("Git")}
-              >
-                {t("Git")}
-              </button>
-            </div>
-          )}
-          <ThreadChangesTab threadId={thread.id} toggleSeq={props.changesToggleSeq} />
+          <ToolboxPanel
+            thread={thread}
+            placement={placement}
+            onPlacement={onPlacement}
+            refreshKey={gitRefreshKey}
+            readOnly={props.readOnly === true}
+            hasDirectory={hasDirectory}
+            onOpenScripts={props.project ? () => setScriptsOpen(true) : undefined}
+            branch={
+              hasDirectory && thread.projectId !== null
+                ? {
+                    directory: props.directory,
+                    worktree: thread.worktreeDir !== undefined,
+                    running: turn?.status === "running" || turn?.status === "waiting-approval",
+                    onWorktree: () => setWorktreeOpen(true),
+                    onBranchesChanged: bumpBranchRefresh,
+                  }
+                : undefined
+            }
+            git={
+              hasDirectory && thread.projectId
+                ? {
+                    projectId: thread.projectId,
+                    threadScoped: gitThreadScoped,
+                    running: turn?.status === "running" || turn?.status === "waiting-approval",
+                  }
+                : undefined
+            }
+          />
           {props.onOpenSettings && (
             <button
               type="button"
@@ -1776,86 +1730,6 @@ export function ChatView(props: {
               ⚙
             </button>
           )}
-          <div className="openin more-controls" ref={moreRef}>
-            <button
-              ref={moreBtnRef}
-              type="button"
-              className={`head-action more-controls-btn${moreOpen ? " active" : ""}`}
-              aria-haspopup="menu"
-              aria-expanded={moreOpen}
-              aria-label={t("More controls")}
-              title={t("More controls")}
-              disabled={props.readOnly === true}
-              onClick={(e) => {
-                if (!moreOpen) {
-                  setMoreAnchor(rectToAnchor(e.currentTarget.getBoundingClientRect()));
-                }
-                setMoreOpen((o) => !o);
-              }}
-            >
-              ⋯
-            </button>
-            {moreOpen && (
-              <PopoverMenu
-                ref={moreMenuRef}
-                className="openin-menu more-controls-menu"
-                role="menu"
-                aria-label={t("More controls")}
-                style={anchoredPopoverStyle(moreMenuPos)}
-              >
-                <PopoverItem
-                  role="menuitem"
-                  title={t("Forward to new thread")}
-                  onClick={() => {
-                    setMoreOpen(false);
-                    void callApi("threads:forward", { threadId: thread.id }).catch(() => {});
-                  }}
-                />
-                <PopoverItem
-                  role="menuitem"
-                  title={thread.worktreeDir ? "⎇ " + t("Thread worktree") : t("Thread worktree")}
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setWorktreeOpen(true);
-                  }}
-                />
-                {props.project && (
-                  <PopoverItem
-                    role="menuitem"
-                    title={"▶ " + t("Scripts")}
-                    onClick={() => {
-                      setMoreOpen(false);
-                      setScriptsOpen(true);
-                    }}
-                  />
-                )}
-                <PopoverDivider />
-                <OpenInItems
-                  threadId={thread.id}
-                  hasDirectory={hasDirectory}
-                  open={moreOpen}
-                  onClose={() => setMoreOpen(false)}
-                  itemProps={{ "data-openin-item": "true" }}
-                />
-              </PopoverMenu>
-            )}
-          </div>
-          <ToolboxPanel
-            thread={thread}
-            placement={placement}
-            onPlacement={onPlacement}
-            refreshKey={`${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`}
-            readOnly={props.readOnly === true}
-            git={
-              hasDirectory && thread.projectId
-                ? {
-                    projectId: thread.projectId,
-                    worktree: thread.worktreeDir !== undefined,
-                    running: turn?.status === "running" || turn?.status === "waiting-approval",
-                  }
-                : undefined
-            }
-          />
         </div>
       </header>
       {thread && props.threads && (!hydraPanelHidden || !!thread.hydraHead) && (

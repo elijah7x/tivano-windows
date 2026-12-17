@@ -733,29 +733,31 @@ export const requestValidators = {
   }),
   // Read-only Git panel. No path, revision, executable or argument fields
   // exist — main resolves opaque ids back to captured snapshot state only.
-  "git:overview": vObject({ projectId: vId }),
-  "git:refresh": vObject({ projectId: vId }),
+  "git:overview": vObject({ projectId: vId, threadId: vOptional(vId) }),
+  "git:refresh": vObject({ projectId: vId, threadId: vOptional(vId) }),
   "git:diff": vObject({
     projectId: vId,
     snapshotId: vId,
     entryId: vId,
     side: vEnum(["staged", "worktree"] as const),
+    threadId: vOptional(vId),
   }),
   // F13 commit flow — project identity + the message + a push flag. No
   // path, revision, remote or executable crosses the boundary; staging is
   // always `add -A` and the message is written main-side to a
   // service-owned file (the runner never pipes stdin).
-  "git:working-changes": vObject({ projectId: vId }),
+  "git:working-changes": vObject({ projectId: vId, threadId: vOptional(vId) }),
   "git:commit": vObject({
     projectId: vId,
     message: vMaxString(262_144),
     pushAfter: vBoolean,
+    threadId: vOptional(vId),
   }),
-  "git:push": vObject({ projectId: vId }),
+  "git:push": vObject({ projectId: vId, threadId: vOptional(vId) }),
   // P1-42: explicit request creation; no remote, branch, binary, argv or
   // credential material crosses the bridge.
-  "git:create-pull-request": vObject({ projectId: vId }),
-  "git:commit-message": vObject({ projectId: vId }),
+  "git:create-pull-request": vObject({ projectId: vId, threadId: vOptional(vId) }),
+  "git:commit-message": vObject({ projectId: vId, threadId: vOptional(vId) }),
   // Checkpoint restore PREVIEW. Only thread/turn identity crosses the
   // boundary — checkpoint ids, repository roots and touched paths are
   // resolved from the durable ledger inside main, never from the caller.
@@ -774,7 +776,7 @@ export const requestValidators = {
   // F11 branch menu — thread-scoped; main resolves the execution
   // directory, the renderer never names one.
   "git:branches": vObject({ threadId: vId }),
-  "git:switch-branch": vObject({ threadId: vId, name: vNonEmptyString(240) }),
+  "git:switch-branch": vObject({ threadId: vId, name: vNonEmptyString(240), confirmedProjectSwitch: vOptional(vBoolean) }),
   "git:create-branch": vObject({ threadId: vId, name: vNonEmptyString(240) }),
   "git:rename-branch": vObject({
     threadId: vId,

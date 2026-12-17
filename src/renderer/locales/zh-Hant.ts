@@ -717,6 +717,10 @@ export const zhHant: Record<string, string> = {
   "Branch": "分支",
   "Detached": "分離 HEAD",
   "Switch branch": "切換分支",
+  "Switch the project folder?": "切換專案資料夾？",
+  "This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead.":
+    "此對話直接在專案資料夾中工作。切換分支會將該資料夾移到另一個分支，新的對話和 worktree 將從該分支開始。若要在不移動資料夾的情況下處理另一個分支，請改為建立 worktree。",
+  "Switch": "切換",
   "New branch…": "新增分支…",
   "New branch": "新分支",
   "Rename branch…": "重新命名分支…",
@@ -2386,4 +2390,11 @@ export const zhHant: Record<string, string> = {
   "Or drop a folder anywhere in this window.": "或將資料夾拖放到此視窗的任意位置。",
   "Add key": "新增金鑰",
   "Open Settings › Provider management": "開啟「設定 › 供應商管理」",
+  "Copy title": "拷貝標題",
+  "Rename…": "重新命名…",
+  "Thread title": "對話標題",
+  "Thread title — click to copy or rename": "對話標題 — 點一下可拷貝或重新命名",
+  "Title": "標題",
+  "Workspace actions": "工作區動作",
+  "%@ - click to open Changes · Git": "%@ - 點一下開啟「變更 · Git」",
 };

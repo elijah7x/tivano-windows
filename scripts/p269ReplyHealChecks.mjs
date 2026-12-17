@@ -65,7 +65,7 @@ export async function runP269ReplyHealChecks({
   );
 
   await page1.locator('button[title="New thread"]').click();
-  await page1.waitForSelector(".chat-head h1", { timeout: 8000 });
+  await page1.waitForSelector(".chat-head .chat-title-btn", { timeout: 8000 });
   const leadId = (await snap(page1)).selectedThreadId;
 
   await page1.evaluate(

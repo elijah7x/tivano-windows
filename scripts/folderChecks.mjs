@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
+import { openWorkspaceActions } from "./chatChromeHelpers.mjs";
 
 export async function runFolderChecks({
   launch: launchApp,
@@ -79,12 +80,10 @@ export async function runFolderChecks({
 
   // Select the bound thread — both actions must be enabled.
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
-  await page.waitForSelector(".chat-head h1", { timeout: 10000 });
-  // Reveal/Copy now live inside the top-bar More controls menu ("Open in").
-  await page.waitForSelector(".more-controls-btn", { timeout: 10000 });
-  await page.locator(".more-controls-btn").click();
-  await page.waitForSelector('.more-controls-menu [data-openin-item="true"]', { timeout: 5000 });
-  const fmItem = page.locator('.more-controls-menu [data-openin-item="true"]').first();
+  await page.waitForSelector(".chat-head .chat-title-btn", { timeout: 10000 });
+  // Reveal/Copy live in the Toolbox workspace-actions menu ("Open in").
+  await openWorkspaceActions(page, 10000);
+  const fmItem = page.locator('.toolbox-actions-menu [data-openin-item="true"]').first();
   verify("FOLDER-01 reveal enabled on a bound thread", await fmItem.isEnabled());
 
   // Copy path — main resolves the directory, writes the real clipboard.
@@ -120,9 +119,8 @@ export async function runFolderChecks({
   await page.keyboard.press("Escape"); // close the open menu first
   await page.locator('button[title="New thread"]').click();
   const lone = (await snap(page)).selectedThreadId;
-  await page.locator(".more-controls-btn").click();
-  await page.waitForSelector('.more-controls-menu [data-openin-item="true"]', { timeout: 5000 });
-  const offItem = page.locator('.more-controls-menu [data-openin-item="true"]').first();
+  await openWorkspaceActions(page);
+  const offItem = page.locator('.toolbox-actions-menu [data-openin-item="true"]').first();
   verify("FOLDER-05 unbound thread shows the disabled state", !(await offItem.isEnabled()));
   await page.keyboard.press("Escape");
   const refused = await page.evaluate(
@@ -161,9 +159,8 @@ export async function runFolderChecks({
 
   // Back on the bound thread the menu shows file-manager + editors + copy.
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
-  await page.locator(".more-controls-btn").click();
-  await page.waitForSelector('.more-controls-menu [data-openin-item="true"]', { timeout: 5000 });
-  const itemCount = await page.locator('.more-controls-menu [data-openin-item="true"]').count();
+  await openWorkspaceActions(page);
+  const itemCount = await page.locator('.toolbox-actions-menu [data-openin-item="true"]').count();
   verify(
     "OI-03 menu = file manager + discovered editors + copy path",
     itemCount === 1 + editors.length + 1,

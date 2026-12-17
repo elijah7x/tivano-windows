@@ -67,7 +67,7 @@ export async function runMarkdownChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "MD Proj");
   await page.locator('button[title="New thread in MD Proj"]').click();
-  await page.waitForSelector(".chat-head h1");
+  await page.waitForSelector(".chat-head .chat-title-btn");
   const tid = (await snap(page)).selectedThreadId;
 
   await page.locator(".composer textarea").fill("markdown please");
@@ -366,7 +366,7 @@ export async function runMarkdownChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "MD Long");
   await page.locator('button[title="New thread in MD Long"]').click();
-  await page.waitForSelector(".chat-head h1");
+  await page.waitForSelector(".chat-head .chat-title-btn");
   const tid2 = (await snap(page)).selectedThreadId;
 
   // Attach a mutation observer BEFORE the send: each React flush during

@@ -717,6 +717,10 @@ export const ja: Record<string, string> = {
   "Branch": "ブランチ",
   "Detached": "Detached HEAD",
   "Switch branch": "ブランチを切り替え",
+  "Switch the project folder?": "プロジェクトフォルダーのブランチを切り替えますか？",
+  "This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead.":
+    "このチャットはプロジェクトフォルダー自体で作業しています。切り替えるとフォルダーが別のブランチに移動し、新しいチャットと worktree はそのブランチから開始されます。フォルダーを移動せずに別のブランチで作業するには、代わりに worktree を作成してください。",
+  "Switch": "切り替え",
   "New branch…": "新規ブランチ…",
   "New branch": "新規ブランチ",
   "Rename branch…": "ブランチ名を変更…",
@@ -2386,4 +2390,11 @@ export const ja: Record<string, string> = {
   "Or drop a folder anywhere in this window.": "またはこのウィンドウの任意の場所にフォルダーをドロップしてください。",
   "Add key": "キーを追加",
   "Open Settings › Provider management": "「設定」›「プロバイダー管理」を開く",
+  "Copy title": "タイトルをコピー",
+  "Rename…": "名前を変更…",
+  "Thread title": "スレッドタイトル",
+  "Thread title — click to copy or rename": "スレッドタイトル — クリックしてコピーまたは名前を変更",
+  "Title": "タイトル",
+  "Workspace actions": "ワークスペースアクション",
+  "%@ - click to open Changes · Git": "%@ - クリックして変更 · Git を開く",
 };

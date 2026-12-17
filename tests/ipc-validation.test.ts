@@ -471,6 +471,29 @@ describe("git channel validators", () => {
       ValidationError,
     );
   });
+
+  it("carries opaque thread scope and the explicit project-switch confirmation only as booleans/ids", () => {
+    expect(
+      requestValidators["git:refresh"]({ projectId: uuid2, threadId: uuid2 }).threadId,
+    ).toBe(uuid2);
+    expect(
+      requestValidators["git:switch-branch"]({
+        threadId: uuid2,
+        name: "dev",
+        confirmedProjectSwitch: true,
+      }).confirmedProjectSwitch,
+    ).toBe(true);
+    expect(() =>
+      requestValidators["git:switch-branch"]({
+        threadId: uuid2,
+        name: "dev",
+        confirmedProjectSwitch: "yes",
+      }),
+    ).toThrow(ValidationError);
+    expect(() =>
+      requestValidators["git:refresh"]({ projectId: uuid2, threadId: uuid2, cwd: "C:\\\\repo" }),
+    ).toThrow(ValidationError);
+  });
 });
 
 describe("questions:answer", () => {

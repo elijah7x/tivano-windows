@@ -239,6 +239,17 @@ describe("P1-43 terminal placement", () => {
     expect(run([{ type: "showTerminal" }], inBox)).toBe(inBox);
   });
 
+  it("opens Changes · Git from the branch tag action and toggles it closed like the frozen chest", () => {
+    const open = run([{ type: "toggleToolboxTab", tab: "changes" }]);
+    expect(open).toMatchObject({ toolboxOpen: true, toolboxTab: "changes" });
+    expect(run([{ type: "toggleToolboxTab", tab: "changes" }], open).toolboxOpen).toBe(false);
+    const otherTab = run([{ type: "toggleToolbox" }, { type: "selectTab", tab: "terminal" }]);
+    expect(run([{ type: "toggleToolboxTab", tab: "changes" }], otherTab)).toMatchObject({
+      toolboxOpen: true,
+      toolboxTab: "changes",
+    });
+  });
+
   it("closes the Toolbox on thread switch and keeps the placement preference", () => {
     const s = run([{ type: "moveToToolbox" }, { type: "threadSwitched" }]);
     expect(s).toMatchObject({ toolboxOpen: false, toolboxTab: "outputs", prefersDocked: false });
@@ -459,7 +470,7 @@ describe("P1-43 mounted BranchMenu", () => {
 });
 
 describe("P1-43 ChatView terminal toggle", () => {
-  it("renders pressed while the terminal is hosted in the Toolbox", () => {
+  it("hosts the terminal in the Toolbox without a legacy top-bar capsule", () => {
     const chatThread: ChatThread = {
       id: "thread-synthetic-chat",
       title: "Synthetic chat",
@@ -488,8 +499,10 @@ describe("P1-43 ChatView terminal toggle", () => {
         settings: defaultSettings(),
       }),
     );
-    expect(html).toMatch(/class="term-toggle on"[^>]*aria-pressed="true"[^>]*>Terminal<\/button>/);
+    expect(html).not.toContain("term-toggle");
+    expect(html).not.toContain("terminal-dock-capsule");
     expect(html).toContain("term-panel term-embedded");
+    expect(html).toMatch(/class="toolbox-tab on"[^>]*aria-selected="true"[^>]*>Terminal<\/button>/);
   });
 });
 

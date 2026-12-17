@@ -461,55 +461,54 @@ export async function runCheckpointChecks({
     (tid) => window.tivano.invoke("threads:select", { id: tid }),
     threadId.id,
   );
-  await page.locator(".thread-changes-tab").waitFor({ timeout: 10000 });
-  const tabText = await page.locator(".thread-changes-tab").innerText();
+  if ((await page.locator(".toolbox-pop").count()) === 0) {
+    await page.locator(".toolbox-btn").click();
+  }
+  await page.locator('.toolbox-tab[data-tab="changes"]').click();
+  await page.locator(".toolbox-pop .thread-changes-embedded .tc-file-row").waitFor({ timeout: 10000 });
+  const popText = await page.locator(".toolbox-pop .thread-changes-embedded").innerText();
+  const fileRowCount = await page.locator(".toolbox-pop .thread-changes-embedded .tc-file-row").count();
   verify(
-    "changes tab in top bar shows +/- totals",
-    tabText.includes("+") && tabText.includes("−"),
-    tabText,
-  );
-  const tabBox = await page.locator(".thread-changes-tab").boundingBox();
-  const compBox = await page.locator(".composer").boundingBox();
-  await page.locator(".thread-changes-tab").click();
-  await page.locator('.thread-changes-pop[data-anchor="topbar"]').waitFor({ timeout: 10000 });
-  const popBox = await page.locator('.thread-changes-pop[data-anchor="topbar"]').boundingBox();
-  verify(
-    "changes popover opens directly below top-bar +/- numbers",
-    Boolean(
-      tabBox &&
-        popBox &&
-        compBox &&
-        popBox.y >= tabBox.y + tabBox.height - 2 &&
-        popBox.y <= tabBox.y + tabBox.height + 20 &&
-        Math.abs(popBox.x + popBox.width - (tabBox.x + tabBox.width)) <= 40 &&
-        popBox.y < compBox.y,
-    ),
-    { tabBox, popBox, compBox },
-  );
-  const popText = await page.locator(".thread-changes-pop").innerText();
-  verify(
-    "changes popover header lists file count and both touched files",
-    popText.includes("2") &&
-      popText.includes("tracked.txt") &&
-      popText.includes("fixture-checkpoint.txt"),
+    "toolbox changes rows show +/- counts",
+    popText.includes("+") && popText.includes("−"),
     popText.slice(0, 160),
   );
-  await page
-    .locator(".tc-file-row", { hasText: "tracked.txt" })
-    .click();
-  await page.waitForFunction(
-    () => document.querySelector(".thread-changes-pop .git-patch") !== null,
-    null,
-    { timeout: 15000 },
+  const buttonBox = await page.locator(".toolbox-btn").boundingBox();
+  const compBox = await page.locator(".composer").boundingBox();
+  const popBox = await page.locator(".toolbox-pop").boundingBox();
+  verify(
+    "toolbox changes panel opens directly below the toolbox button",
+    Boolean(
+      buttonBox &&
+        popBox &&
+        compBox &&
+        popBox.y >= buttonBox.y + buttonBox.height - 2 &&
+        popBox.y <= buttonBox.y + buttonBox.height + 20 &&
+        Math.abs(popBox.x + popBox.width - (buttonBox.x + buttonBox.width)) <= 40 &&
+        popBox.y < compBox.y + compBox.height,
+    ),
+    { buttonBox, popBox, compBox },
   );
-  const tcPatch = await page.locator(".thread-changes-pop .git-patch").innerText();
+  verify(
+    "toolbox changes list shows both touched files",
+    fileRowCount === 2 &&
+      popText.includes("tracked.txt") &&
+      popText.includes("fixture-checkpoint.txt"),
+    { fileRowCount, popText: popText.slice(0, 160) },
+  );
+  await page
+    .locator(".toolbox-pop .tc-file-row", { hasText: "tracked.txt" })
+    .click();
+  await page.locator(".toolbox-pop .thread-changes-embedded .git-patch").waitFor({ timeout: 15000 });
+  const tcPatch = await page.locator(".toolbox-pop .thread-changes-embedded .git-patch").innerText();
   verify(
     "inline whole-thread diff shows the recorded change",
     tcPatch.includes("+checkpoint line"),
     tcPatch.slice(0, 160),
   );
   await page.screenshot({ path: join(outDir, "40-thread-changes-en.png") });
-  await page.locator(".thread-changes-tab").click();
+  await page.locator('.toolbox-pop button[aria-label="Close toolbox"]').click();
+  await page.locator(".toolbox-pop").waitFor({ state: "detached", timeout: 5000 });
 
   const bClose = await boundedClose(app, proc);
   ledger.exited = bClose.exited;

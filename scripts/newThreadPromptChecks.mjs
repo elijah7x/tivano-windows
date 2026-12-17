@@ -189,7 +189,7 @@ export async function runNewThreadPromptChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.waitForSelector(".ntp-q", { timeout: 8000 });
   const qZh = await page.locator(".ntp-q").innerText();
-  const headerZh = await page.locator(".chat-head h1").innerText();
+  const headerZh = await page.locator(".chat-head .chat-title-btn").innerText();
   verify(
     "NTP-07 zh-Hans question + link",
     qZh.includes("我们要在") && qZh.includes("里构建什么") &&
@@ -207,8 +207,25 @@ export async function runNewThreadPromptChecks({
       language: "en",
       appearanceMode: "light",
       hasSeenHydraIntro: false,
+      hydraEnabled: true,
+      hydraDefaultEnabled: true,
+      hydraIsolateHeads: false,
     }),
   );
+  await page.evaluate(
+    (threadId) =>
+      window.tivano.invoke("turns:send", {
+        threadId,
+        text: "spawn one guide head [mock:hydra-wait]",
+      }),
+    th.id,
+  );
+  await waitSnap(
+    page,
+    (s) => s.threads.some((x) => x.hydraHead?.leadId === th.id),
+    20000,
+  );
+  await page.waitForSelector(".hydra-mark", { timeout: 8000 });
   await page.locator(".hydra-mark").first().click();
   await page.waitForSelector(".hydra-intro-pop", { timeout: 5000 });
   const introText = await page.locator(".hydra-intro-pop").innerText();

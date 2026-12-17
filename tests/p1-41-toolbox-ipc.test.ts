@@ -59,7 +59,7 @@ describe("P1-41 artifact IPC", () => {
     store.open();
     const paths = new ProjectRuntimePaths([], undefined, root);
     const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test", paths);
-    const allowedUrl = "file:///C:/app/index.html";
+    const allowedUrl = "file:///app/index.html";
     const externalLog = join(root, "external-open.log");
     const unreg = registerIpc({
       engine,
@@ -161,7 +161,7 @@ describe("P1-41 artifact IPC", () => {
       onThreadNotice: (threadId, text, level) => engine.onThreadNotice(threadId, text, level),
     });
     engine = new Engine(store, provider, root, "0.0.0-test", paths);
-    const allowedUrl = "file:///C:/app/index.html";
+    const allowedUrl = "file:///app/index.html";
     const externalLog = join(root, "external-open.log");
     const unreg = registerIpc({
       engine,
@@ -227,7 +227,7 @@ describe("P1-41 artifact IPC", () => {
     store.open();
     const paths = new ProjectRuntimePaths([], undefined, root);
     const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test", paths);
-    const allowedUrl = "file:///C:/app/index.html";
+    const allowedUrl = "file:///app/index.html";
     const externalLog = join(root, "external-open.log");
     const unreg = registerIpc({
       engine,
@@ -304,6 +304,65 @@ describe("P1-41 artifact IPC", () => {
       });
       const controlList = (await ipcHandlers.get("artifacts:list")!(event, { threadId: control.id })) as ThreadArtifactItem[];
       expect(controlList.map((i) => i.name)).toContain("input.pdf");
+    } finally {
+      unreg();
+      engine.shutdown();
+      store.close();
+    }
+  });
+});
+
+describe("P0-09 scoped Git IPC", () => {
+  it("keeps project-folder threads project-scoped and binds worktree threads to their execution directory", async () => {
+    const root = freshRoot();
+    const store = new Store(root);
+    store.open();
+    const paths = new ProjectRuntimePaths([], undefined, root);
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test", paths);
+    const repo = join(root, "repo");
+    mkdirSync(repo, { recursive: true });
+    const { project } = engine.openUserDirectory(repo);
+    const thread = engine.createThread(project.id, "scoped-git");
+    const calls: { projectId: string; cwd: string | undefined; threadId: string | undefined }[] = [];
+    const gitStub = {
+      refresh: async (projectId: string, cwd?: string, threadId?: string) => {
+        calls.push({ projectId, cwd, threadId });
+        return {
+          snapshotId: "",
+          projectId,
+          ...(threadId !== undefined ? { threadId } : {}),
+          capturedAt: 0,
+          kind: "unavailable",
+          entries: [],
+          limitations: [],
+          reason: "synthetic",
+        };
+      },
+    };
+    const allowedUrl = "file:///app/index.html";
+    const unreg = registerIpc({
+      engine,
+      allowedUrl,
+      broadcast: () => {},
+      git: gitStub as never,
+    });
+    const event = {
+      sender: { isDestroyed: () => false },
+      senderFrame: { url: allowedUrl },
+    };
+
+    try {
+      await ipcHandlers.get("git:refresh")!(event, { projectId: project.id, threadId: thread.id });
+      expect(calls).toEqual([{ projectId: project.id, cwd: undefined, threadId: undefined }]);
+
+      const worktree = join(root, "worktrees", project.id, "wt-scoped");
+      mkdirSync(worktree, { recursive: true });
+      store.update((d) => {
+        const live = d.threads.find((candidate) => candidate.id === thread.id);
+        if (live) live.worktreeDir = worktree;
+      });
+      await ipcHandlers.get("git:refresh")!(event, { projectId: project.id, threadId: thread.id });
+      expect(calls[1]).toEqual({ projectId: project.id, cwd: worktree, threadId: thread.id });
     } finally {
       unreg();
       engine.shutdown();

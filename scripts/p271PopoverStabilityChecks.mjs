@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, 
 import { join } from "node:path";
 
 import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
+import { openChangesGitTab, openWorkspaceActions } from "./chatChromeHelpers.mjs";
 
 function git(cwd, args) {
   return execFileSync("git", args, {
@@ -70,6 +71,50 @@ export async function runP271PopoverStabilityChecks({
     const storePath = join(dataRoot, "store.json");
     const storeDoc = JSON.parse(readFileSync(storePath, "utf8"));
     storeDoc.projects.push(project);
+    const seededAt = Date.now();
+    const seedLeadId = randomUUID();
+    const seedHeadId = randomUUID();
+    storeDoc.threads.push(
+      {
+        id: seedLeadId,
+        projectId: project.id,
+        title: "P271 Hydra Lead",
+        createdAt: seededAt,
+        updatedAt: seededAt,
+        activityAt: seededAt,
+        messages: [],
+        turn: null,
+        sessionGrants: [],
+        hasStartedTurn: false,
+        runtimeMode: "fullAccess",
+        hydraEnabled: true,
+      },
+      {
+        id: seedHeadId,
+        projectId: project.id,
+        title: "P271 Hydra Head",
+        createdAt: seededAt + 1,
+        updatedAt: seededAt + 1,
+        activityAt: seededAt + 1,
+        messages: [],
+        turn: null,
+        sessionGrants: [],
+        hasStartedTurn: true,
+        runtimeMode: "fullAccess",
+        hydraEnabled: true,
+        hydraHead: {
+          leadId: seedLeadId,
+          headIndex: 0,
+          name: "Hank",
+          task: "synthetic popover fixture",
+          batchId: seedHeadId,
+          status: "completed",
+          summary: "synthetic head finished",
+          spawnedAt: seededAt + 1,
+          finishedAt: seededAt + 2,
+        },
+      },
+    );
     writeFileSync(storePath, JSON.stringify(storeDoc));
     const grantsPath = join(dataRoot, "workspace-grants.json");
     const grantsDoc = existsSync(grantsPath)
@@ -139,7 +184,7 @@ export async function runP271PopoverStabilityChecks({
     }));
 
     const threadIds = await page.evaluate(
-      async ({ pairs, projectId }) => {
+      async ({ pairs, seedLeadId: leadId }) => {
         await window.tivano.invoke("settings:set", {
           language: "en",
           hydraEnabled: true,
@@ -148,10 +193,10 @@ export async function runP271PopoverStabilityChecks({
           modelSections: [],
           modelList: [],
         });
-        const ids = [];
-        for (let i = 1; i <= 14; i++) {
+        const ids = [leadId];
+        for (let i = 1; i <= 13; i++) {
           const th = await window.tivano.invoke("threads:create", {
-            projectId: i === 1 ? projectId : null,
+            projectId: null,
             title: `P271 Thread ${String(i).padStart(2, "0")}`,
           });
           ids.push(th.id);
@@ -166,7 +211,7 @@ export async function runP271PopoverStabilityChecks({
         });
         return ids;
       },
-      { pairs: [pairAlpha, pairBeta, ...extraPairs], projectId: project.id },
+      { pairs: [pairAlpha, pairBeta, ...extraPairs], seedLeadId },
     );
 
     await page.waitForSelector(".effort-picker-btn", { timeout: 10000 });
@@ -344,15 +389,15 @@ export async function runP271PopoverStabilityChecks({
     await page.keyboard.press("Escape");
     await page.waitForSelector(".row-menu", { state: "detached", timeout: 5000 });
 
-    // PS-02: Header More controls overflow keeps top-right pinned while async editors load.
-    await page.locator(".more-controls-btn").click();
-    await page.waitForSelector(".more-controls-menu", { timeout: 5000 });
-    const moreBtnBox = await readRect(".more-controls-btn");
-    const moreInitial = await readRect(".more-controls-menu");
+    // PS-02: Toolbox workspace-actions overflow keeps its end pinned while async editors load.
+    await openWorkspaceActions(page);
+
+    const moreBtnBox = await readRect(".toolbox-actions-btn");
+    const moreInitial = await readRect(".toolbox-actions-menu");
     await new Promise((r) => setTimeout(r, 250));
-    const moreSettled = await readRect(".more-controls-menu");
+    const moreSettled = await readRect(".toolbox-actions-menu");
     verify(
-      "PS-02 More controls overflow keeps top-right pinned during async Open-in settling",
+      "PS-02 workspace-actions overflow keeps end pinned during async Open-in settling",
       Boolean(
         moreBtnBox &&
           moreInitial &&
@@ -366,7 +411,7 @@ export async function runP271PopoverStabilityChecks({
       { moreBtnBox, moreInitial, moreSettled },
     );
     await page.keyboard.press("Escape");
-    await page.waitForSelector(".more-controls-menu", { state: "detached", timeout: 5000 });
+    await page.waitForSelector(".toolbox-actions-menu", { state: "detached", timeout: 5000 });
 
     // PS-03: Effort popover + expanded two-column model/combo list stay anchored without post-open jump.
     await page.locator(".effort-picker-btn").click();
@@ -419,7 +464,7 @@ export async function runP271PopoverStabilityChecks({
     await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 });
 
     // PS-04: Constrained-window placement (860x560 minimum window size) clamps model/combo,
-    // bottom-row thread overflow, and More controls cleanly inside the viewport.
+    // bottom-row thread overflow, and workspace actions cleanly inside the viewport.
     const priorBounds = await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       if (!win) return null;
@@ -473,11 +518,11 @@ export async function runP271PopoverStabilityChecks({
     await page.keyboard.press("Escape");
     await page.waitForSelector(".row-menu", { state: "detached", timeout: 5000 });
 
-    await page.locator(".more-controls-btn").click();
-    await page.waitForSelector(".more-controls-menu", { timeout: 5000 });
-    const constrainedMoreMenu = await readRect(".more-controls-menu");
+    await openWorkspaceActions(page);
+
+    const constrainedMoreMenu = await readRect(".toolbox-actions-menu");
     verify(
-      "PS-04c constrained window keeps More controls menu inside viewport",
+      "PS-04c constrained window keeps workspace-actions menu inside viewport",
       Boolean(
         constrainedMoreMenu &&
           constrainedMoreMenu.left >= 8 &&
@@ -488,10 +533,11 @@ export async function runP271PopoverStabilityChecks({
       constrainedMoreMenu,
     );
     await page.keyboard.press("Escape");
-    await page.waitForSelector(".more-controls-menu", { state: "detached", timeout: 5000 });
+    await page.waitForSelector(".toolbox-actions-menu", { state: "detached", timeout: 5000 });
 
     // PS-04d..h: the audit follow-up's migrated button popovers use the same
     // fixed anchored path and remain inside the minimum-size window.
+    await openChangesGitTab(page);
     await page.waitForFunction(
       () => {
         const btn = document.querySelector(".branch-btn");
@@ -544,7 +590,7 @@ export async function runP271PopoverStabilityChecks({
     await page.waitForSelector(".branch-menu-pop", { state: "detached", timeout: 5000 });
 
     if ((await page.locator(".git-panel").count()) === 0) {
-      await page.locator('.term-toggle[title="Git"]').click();
+      await page.keyboard.press("Control+D");
     }
     await page.waitForSelector(".git-panel", { timeout: 10000 });
     // At the minimum height the bottom dock is partly covered by the composer;
@@ -607,55 +653,18 @@ export async function runP271PopoverStabilityChecks({
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".git-menu", { state: "detached", timeout: 5000 });
-    await page.locator('.term-toggle[title="Git"]').click();
-    await page.waitForSelector(".git-panel", { state: "detached", timeout: 10000 });
+    const closedByEscape = await page
+      .waitForSelector(".git-panel", { state: "detached", timeout: 500 })
+      .then(() => true)
+      .catch(() => false);
+    if (!closedByEscape) {
+      await page.keyboard.press("Control+D");
+      await page.waitForSelector(".git-panel", { state: "detached", timeout: 10000 });
+    }
 
-    await page.locator(".hydra-mark").click();
-    await page.waitForSelector(".hydra-idle-pop", { timeout: 5000 });
-    await settleFirstPaint();
-    const hydraIdleBtnBox = await readRect(".hydra-mark");
-    const hydraIdleInitial = await readRect(".hydra-idle-pop");
-    await page.evaluate(
-      (threadId) => window.tivano.invoke("threads:set-subagent-mode", { threadId, mode: "adaptive" }),
-      threadIds[0],
-    );
-    await page.waitForFunction(
-      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Adaptive sub-agents"),
-      null,
-      { timeout: 10000 },
-    );
-    const hydraIdleAsyncBtnBox = await readRect(".hydra-mark");
-    const hydraIdleAsync = await readRect(".hydra-idle-pop");
-    await page.evaluate(
-      (threadId) => window.tivano.invoke("threads:set-subagent-mode", { threadId, mode: "same" }),
-      threadIds[0],
-    );
-    await page.waitForFunction(
-      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Sub-agents run on this chat's model"),
-      null,
-      { timeout: 10000 },
-    );
-    await backgroundSettle();
-    const hydraIdleSettledBtnBox = await readRect(".hydra-mark");
-    const hydraIdleSettled = await readRect(".hydra-idle-pop");
-    verify(
-      "PS-04f Hydra idle popover stays clamped and anchored across async mode updates and background updates",
-      Boolean(
-        hydraIdleBtnBox &&
-          stableAcrossAsyncAndBackground(
-            { anchor: hydraIdleBtnBox, popover: hydraIdleInitial },
-            { anchor: hydraIdleAsyncBtnBox, popover: hydraIdleAsync },
-            { anchor: hydraIdleSettledBtnBox, popover: hydraIdleSettled },
-            "center",
-          ) &&
-          insideViewport(hydraIdleSettled) &&
-          hydraIdleSettled.top >= hydraIdleBtnBox.bottom,
-      ),
-      { hydraIdleBtnBox, hydraIdleInitial, hydraIdleAsync, hydraIdleSettled },
-    );
-
-    // Right-click while the idle card is open: this direct variant switch must
-    // remount the popover without losing its anchor or clamping.
+    // Right-click opens the per-chat switch directly. Its copy is static while
+    // the mode changes, so the async probes below watch the mark's mode
+    // attribute while the popover must stay anchored and clamped.
     await page.locator(".hydra-mark").click({ button: "right" });
     await page.waitForSelector(".hydra-switch-pop", { timeout: 5000 });
     await settleFirstPaint();
@@ -666,7 +675,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-switch-pop")?.textContent?.includes("Sub-agents are"),
+      () => document.querySelector(".hydra-mark")?.getAttribute("data-subagent-mode") === "adaptive",
       null,
       { timeout: 10000 },
     );
@@ -677,7 +686,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-switch-pop")?.textContent?.includes("Hydra is"),
+      () => document.querySelector(".hydra-mark")?.getAttribute("data-subagent-mode") === "same",
       null,
       { timeout: 10000 },
     );
@@ -687,7 +696,7 @@ export async function runP271PopoverStabilityChecks({
     verify(
       "PS-04f2 Hydra switch popover stays clamped and anchored across variant switching, async updates, and background updates",
       Boolean(
-        hydraIdleBtnBox &&
+        hydraSwitchBtnBox &&
           stableAcrossAsyncAndBackground(
             { anchor: hydraSwitchBtnBox, popover: hydraSwitchInitial },
             { anchor: hydraSwitchAsyncBtnBox, popover: hydraSwitchAsync },
@@ -695,9 +704,9 @@ export async function runP271PopoverStabilityChecks({
             "center",
           ) &&
           insideViewport(hydraSwitchSettled) &&
-          (hydraSwitchSettled.top >= hydraIdleBtnBox.bottom || hydraSwitchSettled.bottom <= hydraIdleBtnBox.top),
+          (hydraSwitchSettled.top >= hydraSwitchBtnBox.bottom || hydraSwitchSettled.bottom <= hydraSwitchBtnBox.top),
       ),
-      { hydraIdleBtnBox, hydraSwitchInitial, hydraSwitchAsync, hydraSwitchSettled },
+      { hydraSwitchBtnBox, hydraSwitchInitial, hydraSwitchAsync, hydraSwitchSettled },
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".hydra-switch-pop", { state: "detached", timeout: 5000 });

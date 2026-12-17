@@ -81,7 +81,7 @@ export async function runModelListChecks({
   await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Pin Proj");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in Pin Proj"]').click();
-  await page.waitForSelector(".chat-head h1");
+  await page.waitForSelector(".chat-head .chat-title-btn");
   const threadId = (await snap(page)).selectedThreadId;
 
   // models:list already uses the lightweight pre-chat catalog probe; this

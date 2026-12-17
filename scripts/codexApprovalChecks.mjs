@@ -50,7 +50,7 @@ export async function runCodexApprovalChecks({
       proj.id,
     );
     await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), th.id);
-    await page.waitForSelector(".chat-head h1");
+    await page.waitForSelector(".chat-head .chat-title-btn");
     return th.id;
   };
   const send = async (page, text) => {

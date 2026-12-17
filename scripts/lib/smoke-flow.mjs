@@ -179,11 +179,12 @@ export async function runSmokeFlow(opts) {
     await bounded(page.evaluate((id) => window.tivano.invoke("threads:select", { id }), threadId), "threads:select");
     await waitSnapshot(page, (s) => s.selectedThreadId === threadId);
 
-    const badge = page.locator(".chat-head .badge.mock");
+    const mockPlaceholder = await page.locator(".composer textarea").getAttribute("placeholder");
     check(
-      "mock provider badge visible",
-      (await badge.count()) === 1 && (await badge.isVisible()) &&
-        /Mock Provider|模拟提供方/.test(await badge.innerText()),
+      "mock provider label visible in composer and absent from header",
+      /Mock Provider|模拟提供方/.test(mockPlaceholder ?? "") &&
+        (await page.locator(".chat-head .badge.mock").count()) === 0,
+      mockPlaceholder ?? "missing placeholder",
     );
 
     await page.locator(".composer textarea").fill("please [mock:approval] run the sync");
@@ -247,7 +248,7 @@ export async function runSmokeFlow(opts) {
 
     // Open the real panels and observe the gate — IPC alone does not
     // prove the UI renders the closed capability honestly.
-    await page2.locator('button.term-toggle[title="Terminal"]').click();
+    await page2.keyboard.press("Control+J");
     await page2.waitForSelector(".term-panel", { timeout: Math.min(10000, left()) });
     await page2.locator(".term-panel .term-btn").first().click(); // "+ New terminal"
     const termNotice = await page2
@@ -272,7 +273,7 @@ export async function runSmokeFlow(opts) {
         JSON.stringify(termIpc).slice(0, 160));
     }
 
-    await page2.locator('button.term-toggle[title="Git"]').click();
+    await page2.keyboard.press("Control+D");
     await page2.waitForSelector(".git-panel", { timeout: Math.min(10000, left()) });
     await page2.locator(".git-panel .git-refresh").click();
     // The refresh is async — poll the overview until a real snapshot

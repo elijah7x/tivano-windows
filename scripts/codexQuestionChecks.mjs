@@ -48,7 +48,7 @@ export async function runCodexQuestionChecks({
     await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(".group-name");
     await page.locator(`button[title="New thread in ${name}"]`).click();
-    await page.waitForSelector(".chat-head h1");
+    await page.waitForSelector(".chat-head .chat-title-btn");
     return (await snap(page)).selectedThreadId;
   };
   // Language-independent thread creation — localized sessions cannot rely
@@ -60,7 +60,7 @@ export async function runCodexQuestionChecks({
       proj.id,
     );
     await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), th.id);
-    await page.waitForSelector(".chat-head h1");
+    await page.waitForSelector(".chat-head .chat-title-btn");
     return th.id;
   };
   const send = async (page, text) => {

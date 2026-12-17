@@ -6,7 +6,7 @@
 // Generation is an explicit IPC the engine refuses when text generation
 // is off or no adapter supports it — the draft is only ever a draft.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   GitCommitMessageResult,
   GitCommitResult,
@@ -21,6 +21,7 @@ import {
 
 export function CommitDialog(props: {
   projectId: string;
+  threadId?: string | undefined;
   /** P1-42: embed the same commit flow inside the Toolbox without a modal veil. */
   inline?: boolean;
   snap: GitSnapshot | null;
@@ -29,6 +30,13 @@ export function CommitDialog(props: {
   onCommitted: () => void;
 }): React.JSX.Element {
   const t = useT();
+  const scopePayload = useMemo(
+    () => ({
+      projectId: props.projectId,
+      ...(props.threadId !== undefined ? { threadId: props.threadId } : {}),
+    }),
+    [props.projectId, props.threadId],
+  );
   const [summary, setSummary] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -46,7 +54,7 @@ export function CommitDialog(props: {
 
   const generate = (): void => {
     setGenerating(true);
-    callApi("git:commit-message", { projectId: props.projectId })
+    callApi("git:commit-message", scopePayload)
       .then((r) => {
         if (dead.current) return;
         const res = r as GitCommitMessageResult;
@@ -68,7 +76,7 @@ export function CommitDialog(props: {
   // provider can actually be asked.
   useEffect(() => {
     dead.current = false;
-    callApi("git:working-changes", { projectId: props.projectId })
+    callApi("git:working-changes", scopePayload)
       .then((r) => {
         if (dead.current) return;
         const res = r as GitWorkingChanges;
@@ -84,13 +92,13 @@ export function CommitDialog(props: {
       dead.current = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.projectId]);
+  }, [props.projectId, scopePayload]);
 
   const commit = (): void => {
     setCommitting(true);
     setError(null);
     callApi("git:commit", {
-      projectId: props.projectId,
+      ...scopePayload,
       message: message.trim(),
       pushAfter: pushAfter && !!branch,
     })
