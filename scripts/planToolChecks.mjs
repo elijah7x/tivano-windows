@@ -109,7 +109,9 @@ export async function runPlanToolChecks({
     dyn?.tool,
   );
   await page.waitForSelector(".plan-block", { timeout: 10000 });
-  await page.waitForSelector(".todo-block", { timeout: 10000 });
+  await page.waitForSelector(".turn-finished-block .turn-steps", { timeout: 10000 });
+  await page.locator(".turn-finished-block .turn-steps").first().click();
+  await page.waitForSelector(".turn-steps-body .todo-block", { timeout: 10000 });
   const planHead = await page.locator(".plan-block summary").innerText();
   verify("PLAN-08 plan block renders labelled Plan", planHead.trim().startsWith("Plan"), planHead);
   const mcpRow = page.locator(".tool-row", { hasText: "fixture-mcp" }).first();
@@ -141,6 +143,9 @@ export async function runPlanToolChecks({
   verify("PLAN-10 plan/todos/tool rows persisted across restart", true);
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
   await page.waitForSelector(".plan-block", { timeout: 10000 });
+  await page.waitForSelector(".turn-finished-block .turn-steps", { timeout: 10000 });
+  await page.locator(".turn-finished-block .turn-steps").first().click();
+  await page.waitForSelector(".turn-steps-body .todo-block", { timeout: 10000 });
 
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.waitForSelector(".plan-block summary", { timeout: 10000 });

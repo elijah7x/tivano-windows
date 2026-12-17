@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-17.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F04 markdown e2e — OFFLINE Codex fixture only: the "markdown" scenario
 // returns a canned rich-markdown reply; asserts the extended blocks render
@@ -40,6 +40,22 @@ export async function runMarkdownChecks({
       await new Promise((r) => setTimeout(r, 60));
     }
     throw new Error("Timed out waiting for the expected application state");
+  };
+  // v3.4.0 rows carry no hover Copy button; whole-message copy lives in
+  // the row's transient context menu as Copy all.
+  const copyWholeMessage = async (row) => {
+    await row.click({ button: "right", position: { x: 24, y: 10 } });
+    const menu = page.locator(".msg-menu");
+    await menu.waitFor({ timeout: 5000 });
+    const copyRow = menu.locator(".msg-row").first();
+    const initialLabel = await copyRow.innerText();
+    await copyRow.click();
+    await menu.locator(".msg-row", { hasText: "Copied" }).waitFor({ timeout: 3000 });
+    await page.waitForTimeout(60);
+    const copiedLabel = await copyRow.innerText();
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+    return { initialLabel, copiedLabel };
   };
 
   // --- session MD1: extended blocks render as real elements --------------
@@ -94,17 +110,18 @@ export async function runMarkdownChecks({
       (await msg.locator('a[href^="file:"]').count()) === 1,
   );
 
-  // Content ops: per-message copy + code-block copy button.
+  // Content ops: context-menu Copy all + code-block copy button.
   verify(
     "MD-08 code block carries a pre head with lang + copy",
     (await msg.locator(".md-preblock .md-pre-head").count()) === 1 &&
       (await msg.locator(".md-pre-lang").innerText()) === "ts" &&
       (await msg.locator("button.md-copy").count()) === 1,
   );
+  verify("MD-08b retired hover copy button stays absent", (await msg.locator(".msg-copy").count()) === 0);
   await msg.locator("button.md-copy").click();
   let clip = await page.evaluate(() => navigator.clipboard.readText());
   verify("MD-09 code copy wrote the plain code text", clip === "const answer = 42;", clip);
-  await msg.locator(".msg-copy").click();
+  const copyState = await copyWholeMessage(msg);
   clip = await page.evaluate(() => navigator.clipboard.readText());
   verify(
     "MD-10 message copy wrote the raw markdown source",
@@ -112,8 +129,9 @@ export async function runMarkdownChecks({
     clip.slice(0, 80),
   );
   verify(
-    "MD-11 copy button flips to the localized copied state",
-    (await msg.locator(".msg-copy").innerText()) === "Copied",
+    "MD-11 Copy all flips to the localized copied state",
+    copyState.initialLabel.includes("Copy all") && copyState.copiedLabel.includes("Copied"),
+    copyState,
   );
   // P2-46: the scroll wrap — not the table or the message — owns overflow,
   // and task rows stay flush with body text (the negative margin cancels
@@ -320,11 +338,12 @@ export async function runMarkdownChecks({
     clip === 'const insideList = "wrapped_code_token";',
     clip,
   );
-  await listMsg.locator(".msg-copy").click();
+  const listCopyState = await copyWholeMessage(listMsg);
   clip = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n");
   verify(
     "MD-22 message copy preserves raw markdown list source",
-    clip.includes("1. Numbered first line\n   numbered continuation line") &&
+    listCopyState.initialLabel.includes("Copy all") &&
+      clip.includes("1. Numbered first line\n   numbered continuation line") &&
       clip.includes("100. Hundredth item first line") &&
       clip.includes("- [ ] Task item first line\n      task continuation line"),
     clip.slice(0, 140),

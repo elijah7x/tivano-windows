@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-17.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F22: the lead's brief arriving on a head's thread renders as a pill —
 // "Hank's brief", or "Hank is starting to cook…" while the brief's turn
@@ -100,6 +100,8 @@ export function HydraBriefPill(props: {
               data-label-copy={t("Copy")}
               data-label-copied={t("Copied")}
               data-copy-text={props.content}
+              aria-label={t("Copy")}
+              title={t("Copy")}
             >
               {t("Copy")}
             </button>

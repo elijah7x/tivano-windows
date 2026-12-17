@@ -265,7 +265,8 @@ describe("P2-51 message right-click Copy / Copy all menu", () => {
       })),
     );
     expect(codeHtml).toContain('data-md-copy="1"');
-    expect(codeHtml).toContain(">Copy<");
+    expect(codeHtml).toContain('aria-label="Copy"');
+    expect(codeHtml).toContain("md-copy-svg");
   });
 });
 
