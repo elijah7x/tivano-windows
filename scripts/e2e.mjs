@@ -88,7 +88,10 @@ import { runModelListChecks } from "./modelListChecks.mjs";
 import { runMcpChecks } from "./mcpChecks.mjs";
 import { runWallpaperChecks } from "./wallpaperChecks.mjs";
 import { runForgeChecks } from "./forgeChecks.mjs";
-import { runNewThreadPromptChecks } from "./newThreadPromptChecks.mjs";
+import {
+  runNewThreadPromptChecks,
+  runNewThreadPromptStandalone,
+} from "./newThreadPromptChecks.mjs";
 import { runGeneralSettingsChecks } from "./generalSettingsChecks.mjs";
 import { runWorkingIndicatorChecks } from "./workingIndicatorChecks.mjs";
 import { runLayoutChecks, runShelfChecks, runQuickChecks } from "./layoutChecks.mjs";
@@ -114,7 +117,12 @@ import {
   runScrollFollowStandalone,
 } from "./scrollFollowChecks.mjs";
 
-const onlySuite = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
+const onlyArgIndex = process.argv.findIndex((a) => a === "--only" || a.startsWith("--only="));
+const onlySuite = onlyArgIndex >= 0
+  ? process.argv[onlyArgIndex] === "--only"
+    ? process.argv[onlyArgIndex + 1]
+    : process.argv[onlyArgIndex].slice("--only=".length)
+  : undefined;
 if (onlySuite) {
   if (onlySuite === "offhelper") {
     process.exit(await runOffHelperInteractionStandalone());
@@ -127,6 +135,9 @@ if (onlySuite) {
   }
   if (onlySuite === "p253") {
     process.exit(await runP253ChromeStandalone());
+  }
+  if (onlySuite === "ntp" || onlySuite === "new-thread-prompt") {
+    process.exit(await runNewThreadPromptStandalone());
   }
   if (onlySuite === "p269") {
     process.exit(await runP269ReplyHealStandalone());

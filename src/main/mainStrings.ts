@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 
 import type { LanguageId } from "../shared/types";
@@ -17,6 +17,20 @@ export const MAIN_STRINGS = {
     ja: "フォルダーを開く",
     ko: "폴더 열기",
     fr: "Ouvrir un dossier",
+  },
+  "Add project": {
+    "zh-Hans": "添加项目",
+    "zh-Hant": "新增專案",
+    ja: "プロジェクトを追加",
+    ko: "프로젝트 추가",
+    fr: "Ajouter un projet",
+  },
+  "Choose a folder for your agents to work in.": {
+    "zh-Hans": "选择供智能体工作的文件夹。",
+    "zh-Hant": "選擇供代理運作的資料夾。",
+    ja: "エージェントが作業するフォルダーを選択してください。",
+    ko: "에이전트가 작업할 폴더를 선택하세요.",
+    fr: "Choisissez un dossier de travail pour vos agents.",
   },
   "Choose Codex executable": {
     "zh-Hans": "选择 Codex 程序",
@@ -143,6 +157,20 @@ export const MAIN_STRINGS = {
     ja: "このクライアントまたはその戻り先アドレスは Tivano に登録されていません。",
     ko: "이 클라이언트 또는 반환 주소가 Tivano에 등록되어 있지 않습니다.",
     fr: "Ce client ou son adresse de retour n’est pas enregistré auprès de Tivano.",
+  },
+  "New thread": {
+    "zh-Hans": "新对话",
+    "zh-Hant": "新對話",
+    ja: "新規スレッド",
+    ko: "새 스레드",
+    fr: "Nouvelle conversation",
+  },
+  "Continued: %@": {
+    "zh-Hans": "续：%@",
+    "zh-Hant": "續：%@",
+    ja: "続き：%@",
+    ko: "이어서: %@",
+    fr: "Suite : %@",
   },
 } as const satisfies Record<string, Record<Exclude<LanguageId, "en">, string>>;
 

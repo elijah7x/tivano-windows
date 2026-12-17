@@ -133,8 +133,8 @@ export async function runHydraChecks({
   // HY-04: add a pair through the editor; it lands in the store verbatim.
   await page.locator('.hydra-pairs .kv button[title="One per provider is enough."]').click();
   await page.waitForSelector(".hydra-editor", { timeout: 5000 });
-  await chooseChromeSelect(page, '[aria-label="Heads at once"]', "8");
-  await page.locator(".hydra-editor-actions .chrome-btn").first().click(); // Save pair
+  await chooseChromeSelect(page, '[aria-label="Sub-agents at once per chat"]', "8");
+  await page.locator(".hydra-editor-actions .chrome-btn").first().click(); // Save combo
   const pairStored = (await waitStore((s) => (s.hydraPairs?.length ?? 0) >= 1)).hydraPairs?.[0];
   verify(
     "HY-04 pair saved with bound provider and cap",
@@ -181,17 +181,17 @@ export async function runHydraChecks({
   );
   verify("HY-07 pair without provider refused by IPC validation", refused);
 
-  // HY-07c..f: A76 frozen HydraCookbookPanel — the "Pair presets" popover
-  // lists resolvable recipes with Add and waits the rest under "Needs a
-  // provider". On this mock build no recipe's provider is ready, so all
-  // twelve wait and name the provider to set up — honest, not fabricated.
+  // HY-07c..f: A76 frozen HydraCookbookPanel — the suggested-combos
+  // popover lists resolvable recipes with Add and waits the rest under
+  // "Needs a provider". On this mock build no recipe's provider is ready,
+  // so all twelve wait and name a provider to set up — honest, not fabricated.
   await page.locator(".cook-open").click();
   await page.waitForSelector(".cook-pop", { timeout: 5000 });
   const cookText = await page.locator(".cook-pop").innerText();
   verify(
-    "HY-07c pair-presets popover opens with the frozen header",
-    cookText.includes("Pair presets") &&
-      cookText.includes("Add a preset to your model picker."),
+    "HY-07c suggested-combos popover opens with the frozen header",
+    cookText.includes("Suggested combos") &&
+      cookText.includes("Add a suggested combo to your model picker."),
     cookText.slice(0, 120),
   );
   const waitCount = await page.locator(".cook-row.cook-waiting").count();
@@ -199,7 +199,7 @@ export async function runHydraChecks({
     "HY-07d all twelve recipes wait under Needs a provider",
     waitCount === 12 &&
       cookText.includes("Needs a provider") &&
-      cookText.includes("Set up Codex to add this pair.") &&
+      /Set up .+ to add this combo\./.test(cookText) &&
       (await page.locator(".cook-add").count()) === 0,
     { waitCount, add: await page.locator(".cook-add").count() },
   );
@@ -228,7 +228,7 @@ export async function runHydraChecks({
   verify(
     "HY-07h Hydra mark opens its explainer on hover",
     /You ask, the chat leads/.test(hydraInfo ?? "") &&
-      /Heads go out in parallel/.test(hydraInfo ?? ""),
+      /Sub-agents go out in parallel/.test(hydraInfo ?? ""),
     hydraInfo?.slice(0, 120),
   );
   await page.mouse.move(40, 40);
@@ -248,10 +248,10 @@ export async function runHydraChecks({
   await marks.nth(2).hover();
   await page.waitForSelector(".info-pop", { timeout: 5000 });
   const histInfo = await page.locator(".info-pop").textContent();
-  await page.screenshot({ path: `${outDir}/hydra-info-hover.png` });
+  await page.screenshot({ path: `${outDir}/hydra-hover.png` });
   verify(
     "HY-07k history mark explains the archive limits",
-    /Only newly dispatched heads/.test(histInfo ?? "") &&
+    /Only newly dispatched sub-agents/.test(histInfo ?? "") &&
       /no permanent deletion/.test(histInfo ?? ""),
     histInfo?.slice(0, 120),
   );
@@ -294,7 +294,7 @@ export async function runHydraChecks({
   const zhNote = await page.locator('[data-testid="hydra-status"]').textContent();
   verify(
     "HY-09 zh locale renders translated copy",
-    zhTitle === "Hydra" && /尚|未|尚不/.test(zhNote ?? ""),
+    zhTitle === "子代理" && /尚|未|尚不/.test(zhNote ?? ""),
     { zhTitle, zhNote },
   );
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
@@ -1171,7 +1171,7 @@ export async function runHydraChecks({
   const introText = await page3.locator(".hydra-intro-pop").innerText();
   verify(
     "HY-46 unread mark opens the intro",
-    introText.includes("Meet Hydra") && introText.includes("Pairs"),
+    introText.includes("Meet sub-agents") && introText.includes("Combos"),
     introText.slice(0, 160),
   );
   await page3.screenshot({ path: join(outDir, "hydra-intro.png") });
@@ -1188,7 +1188,9 @@ export async function runHydraChecks({
   const idleText = await page3.locator(".hydra-idle-pop").innerText();
   verify(
     "HY-47 idle explainer on a headless lead",
-    idleText.includes("Hydra is on") && idleText.includes("No heads are out yet"),
+    idleText.includes("Sub-agents are on") &&
+      idleText.includes("No sub-agents are out yet") &&
+      idleText.includes("the lead will decide what to do itself and what to delegate"),
     idleText.slice(0, 160),
   );
   // Outside click dismisses it.

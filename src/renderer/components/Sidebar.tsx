@@ -24,6 +24,7 @@ import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover"
 import { useMinuteNow } from "../minuteClock";
 import { compareThreads, compareThreadsByActivity, sameActivityGroup } from "../../shared/threadOrder";
 import { useT } from "../locale";
+import { threadDisplayTitle } from "../threadTitle";
 import { sidebarTaskGroups } from "../sidebarTaskGroups";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
 import { ProjectIconPicker } from "./ProjectIconPicker";
@@ -120,6 +121,13 @@ function statusMark(
   }
   if (s === "idle") return null;
   return <span className={`dot ${s}`} aria-hidden="true" />;
+}
+
+function chatTitle(
+  th: ChatThread,
+  translate: (k: string, ...vars: string[]) => string,
+): string {
+  return threadDisplayTitle(th.title, translate);
 }
 
 export function relativeTime(
@@ -584,7 +592,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={worktreeReveal}
-            aria-label={`${worktreeReveal}: ${th.title}`}
+            aria-label={`${worktreeReveal}: ${chatTitle(th, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               tryCall("openin:reveal", { threadId: th.id });
@@ -599,7 +607,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={th.isPinned ? t("Unpin thread") : t("Pin thread")}
-            aria-label={`${th.isPinned ? t("Unpin thread") : t("Pin thread")}: ${th.title}`}
+            aria-label={`${th.isPinned ? t("Unpin thread") : t("Pin thread")}: ${chatTitle(th, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               tryCall("threads:set-pinned", { threadId: th.id, pinned: !th.isPinned });
@@ -614,7 +622,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={t("Rename thread")}
-            aria-label={`${t("Rename thread")}: ${th.title}`}
+            aria-label={`${t("Rename thread")}: ${chatTitle(th, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               setRenameText(th.title);
@@ -630,7 +638,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={t("Thread actions")}
-            aria-label={`${t("Thread actions")}: ${th.title}`}
+            aria-label={`${t("Thread actions")}: ${chatTitle(th, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               const btn = e.currentTarget;
@@ -654,7 +662,7 @@ export function Sidebar(props: {
             key={a}
             className="icon-btn"
             title={t("Delete thread")}
-            aria-label={`${t("Delete thread")}: ${th.title}`}
+            aria-label={`${t("Delete thread")}: ${chatTitle(th, t)}`}
             onClick={(e) => {
               e.stopPropagation();
               requestDelete(th.id);
@@ -769,7 +777,7 @@ export function Sidebar(props: {
     }
     archived.sort((a, b) => b.updatedAt - a.updatedAt);
     const matchThread = (th: ChatThread) =>
-      !q || th.title.toLowerCase().includes(q) || bodyMatchedIDs.has(th.id);
+      !q || chatTitle(th, t).toLowerCase().includes(q) || bodyMatchedIDs.has(th.id);
     // F01/F02 frozen order: pinned first, then manual sortOrder, threads
     // never reordered stay on top, newest createdAt last.
     const frozenOrder = (xs: ChatThread[]) => xs.slice().sort(compareThreads);
@@ -885,7 +893,7 @@ export function Sidebar(props: {
       })(),
       archived,
     };
-  }, [snapshot.projects, snapshot.threads, visibleThreads, q, bodyMatchedIDs]);
+  }, [snapshot.projects, snapshot.threads, visibleThreads, q, bodyMatchedIDs, t]);
 
   // Frozen activity-layout Tasks sections: attention first, then Pinned,
   // then Today/Yesterday/weekday/date groups. Helpers remain attached to the
@@ -1144,7 +1152,7 @@ export function Sidebar(props: {
         onKeyDown={(e) => {
           if (e.key === "Enter" && e.target === e.currentTarget) select(th.id);
         }}
-        title={th.title}
+        title={chatTitle(th, t)}
         draggable={q === "" && !focusOnly}
         onDragStart={(e) => {
           if (focusOnly) {
@@ -1201,7 +1209,7 @@ export function Sidebar(props: {
             onClick={(e) => e.stopPropagation()}
           />
         ) : (
-          <span className="title">{th.title}</span>
+          <span className="title">{chatTitle(th, t)}</span>
         )}
         {th.isPinned && <span className="pin-mark" aria-hidden="true">📌</span>}
         {armedDeleteId === th.id ? (
@@ -1585,9 +1593,9 @@ export function Sidebar(props: {
           </button>
           {showArchived &&
             groups.archived.map((th) => (
-              <div key={th.id} className="row archived" title={th.title}>
+              <div key={th.id} className="row archived" title={chatTitle(th, t)}>
                 {statusMark(th, t)}
-                <span className="title">{th.title}</span>
+                <span className="title">{chatTitle(th, t)}</span>
                 {armedDeleteId === th.id ? (
                   <button
                     className="icon-btn danger-arm"
@@ -1605,7 +1613,7 @@ export function Sidebar(props: {
                     <button
                       className="icon-btn"
                       title={t("Restore thread")}
-                      aria-label={`${t("Restore thread")}: ${th.title}`}
+                      aria-label={`${t("Restore thread")}: ${chatTitle(th, t)}`}
                       onClick={() => tryCall("threads:unarchive", { id: th.id })}
                     >
                       ↺
@@ -1613,7 +1621,7 @@ export function Sidebar(props: {
                     <button
                       className="icon-btn"
                       title={t("Delete thread")}
-                      aria-label={`${t("Delete thread")}: ${th.title}`}
+                      aria-label={`${t("Delete thread")}: ${chatTitle(th, t)}`}
                       onClick={() => requestDelete(th.id)}
                     >
                       ×

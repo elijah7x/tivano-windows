@@ -4,6 +4,18 @@ All notable changes to Tivano Windows are documented here, newest first. The for
 
 ## [Unreleased]
 
+### English
+
+### Refinements
+
+- New chats ask what to build in the selected project, can change location before the first message, show localized untitled titles, and no longer open the sub-agent guide over the empty prompt.
+
+### 简体中文
+
+### 优化改进
+
+- 新对话会询问要在所选项目中构建什么，可在发送第一条消息前调整位置，未命名对话标题会随语言显示，且子代理指南不再自动盖住空白提示。
+
 ## [0.1.0] - 2026-10-23
 
 ### English
