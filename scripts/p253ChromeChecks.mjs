@@ -91,6 +91,12 @@ export async function runP253ChromeChecks({
   }
   const openinProjectId = randomUUID();
   const openinProjectDir = realpathSync(mkdtempSync(join(workspaceRoot, "p253-openin-")));
+  runGit(openinProjectDir, ["init", "-q", "-b", "main"]);
+  runGit(openinProjectDir, ["config", "user.email", "e2e@example.com"]);
+  runGit(openinProjectDir, ["config", "user.name", "e2e"]);
+  writeFileSync(join(openinProjectDir, "README.md"), "synthetic\n");
+  runGit(openinProjectDir, ["add", "-A"]);
+  runGit(openinProjectDir, ["commit", "-q", "-m", "base"]);
   const chromeDoc = JSON.parse(readFileSync(storePath, "utf8"));
   chromeDoc.projects.push({
     id: openinProjectId,
@@ -111,7 +117,11 @@ export async function runP253ChromeChecks({
   writeFileSync(chromeGrantsPath, JSON.stringify(chromeGrants));
 
   // --- Session 1: tray sidebar, lean top bar, empty-state popover, Settings ---
-  const s1 = await launch({}, "p253-chrome");
+  const helperArtifacts = process.platform === "win32" ? buildPackagedHelperTestLayout() : null;
+  const helperEnv = helperArtifacts
+    ? { TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT: helperArtifacts.layoutRoot }
+    : {};
+  const s1 = await launch(helperEnv, "p253-chrome");
   instances.push(s1);
   const page = await s1.app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
@@ -194,7 +204,16 @@ export async function runP253ChromeChecks({
   );
 
   // P253-E2E-02: frozen lean top bar. Workspace actions live in the Toolbox.
-  await page.waitForSelector(".chat-branch-tag", { timeout: 10000 });
+  try {
+    await page.waitForSelector(".chat-branch-tag", { timeout: 10000 });
+  } catch (error) {
+    const debug = await page.evaluate(async (threadId) => ({
+      branches: await window.tivano.invoke("git:branches", { threadId }).catch((e) => String(e)),
+      snapshot: await window.tivano.invoke("state:get"),
+      header: document.querySelector(".chat-head")?.innerHTML ?? "",
+    }), chromeThread.id);
+    throw new Error(`chat branch tag did not appear: ${JSON.stringify(debug)}`);
+  }
   const topBarCounts = await page.evaluate(() => ({
     controls: document.querySelectorAll(".chat-top-controls").length,
     hydra: document.querySelectorAll(".chat-top-controls .hydra-mark").length,
@@ -316,15 +335,15 @@ export async function runP253ChromeChecks({
   await page.locator('.toolbox-pop button[aria-label="Close toolbox"]').click();
   await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
 
-  // P253-E2E-04: Consolidated Settings (8 pages, no page-level search, keyboard nav, scroll reset, HydraMark -> hydra).
-  await page.evaluate(() => window.tivano.invoke("settings:set", { hasSeenHydraIntro: false }));
-  await waitSnapshot(page, (s) => s.settings.hasSeenHydraIntro === false);
-  await page.locator(".hydra-mark").click();
-  await page.waitForSelector(".hydra-intro-pop", { timeout: 5000 });
-  await page.locator(".hydra-intro-pop button", { hasText: "Set up in Settings" }).click();
+  // P253-E2E-04: Consolidated Settings (8 pages, no page-level search, keyboard nav, scroll reset).
+  // The frozen chrome only shows the Hydra mark once a chat has panel heads, so
+  // this no-head session enters Settings through the always-present gear.
+  await page.locator(".chat-settings-btn").click();
+  await page.waitForSelector(".settings-modal", { timeout: 5000 });
+  await page.locator('[data-settings-page="hydra"]').click();
   await page.waitForSelector('.settings-pane[data-page="hydra"]', { timeout: 5000 });
   verify(
-    "P253-E2E-04a HydraMark Set up in Settings opens Settings directly on the Hydra page",
+    "P253-E2E-04a Settings gear opens Settings and the Hydra page is selectable",
     (await page.locator('[data-settings-page="hydra"][aria-selected="true"]').count()) === 1,
   );
 
@@ -650,11 +669,7 @@ export async function runP253ChromeChecks({
   }
   const repoDir = mkdtempSync(join(tmpdir(), "tivano-e2e-p253-"));
   let s2 = null;
-  let helperArtifacts = null;
   try {
-    if (process.platform === "win32") {
-      helperArtifacts = buildPackagedHelperTestLayout();
-    }
     runGit(repoDir, ["init", "-b", "main"]);
     runGit(repoDir, ["config", "user.email", "e2e@example.com"]);
     runGit(repoDir, ["config", "user.name", "e2e"]);
@@ -802,15 +817,58 @@ export async function runP253ChromeChecks({
     const chromeCompressionState = async () =>
       page2.evaluate(() => {
         const chat = document.querySelector(".chat");
-        if (!chat) return null;
+        const header = document.querySelector(".chat-head");
+        if (!chat || !header) return null;
+        const probe = document.createElement("div");
+        probe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:env(titlebar-area-width,100vw);height:env(titlebar-area-height,0px)";
+        document.body.appendChild(probe);
+        const widthRect = probe.getBoundingClientRect();
+        const xProbe = document.createElement("div");
+        xProbe.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:env(titlebar-area-x,0px);height:1px";
+        document.body.appendChild(xProbe);
+        const xRect = xProbe.getBoundingClientRect();
+        probe.remove();
+        xProbe.remove();
+        const captionX = xRect.width + widthRect.width;
+        const caption = {
+          x: captionX,
+          width: Math.max(0, window.innerWidth - captionX),
+          height: widthRect.height || 44,
+        };
         const chromeFitLevel =
           [4, 3, 2, 1].find((level) => chat.classList.contains(`chrome-fit-${level}`)) ?? 0;
+        const popoverSelector = "[role='menu'], [role='dialog'], .openin-menu, .toolbox-pop, .hydra-mark-pop";
+        const controls = [...header.querySelectorAll("button, .badge")].filter(
+          (el) => !el.closest(popoverSelector),
+        );
+        const overlapping = controls.filter((el) => {
+          const rect = el.getBoundingClientRect();
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            rect.bottom > 0 &&
+            rect.top < caption.height &&
+            rect.right > caption.x + 0.5 &&
+            rect.left < caption.x + caption.width - 0.5
+          );
+        }).map((el) => el.className);
+        const visible = (selector) => {
+          const el = header.querySelector(selector);
+          const rect = el?.getBoundingClientRect();
+          return Boolean(rect && rect.width >= 12 && rect.height >= 12);
+        };
         return {
           windowWidth: window.innerWidth,
           chatWidth: chat.clientWidth,
           narrow: chat.classList.contains("chrome-narrow"),
           chromeFitLevel,
           className: chat.className,
+          caption,
+          overlapping,
+          titleVisible: visible(".chat-title-btn"),
+          branchVisible: visible(".chat-branch-tag"),
+          toolboxVisible: visible(".toolbox-btn"),
+          settingsVisible: visible(".chat-settings-btn"),
         };
       });
     const changesPopoverGeometry = async () =>
@@ -886,12 +944,10 @@ export async function runP253ChromeChecks({
     const verifyFitOnlyChangesPopover = async (width, trigger) => {
       const geometry = await changesPopoverGeometry();
       verify(
-        `P253-E2E-03e ${trigger} keeps the changes popover visible and caption-clear with chrome-fit only at ${width}px`,
+        `P253-E2E-03e ${trigger} keeps the changes popover visible and caption-clear with the collapsed sidebar at ${width}px`,
         Boolean(
           geometry &&
-            geometry.compressed &&
             !geometry.narrow &&
-            geometry.chromeFitLevel >= 2 &&
             geometry.chatWidth > 760 &&
             geometry.legacyTabCount === 0 &&
             geometry.popoverVisible &&
@@ -945,8 +1001,7 @@ export async function runP253ChromeChecks({
           return (
             Math.abs(window.innerWidth - wantWidth) <= 2 &&
             chat.clientWidth > 760 &&
-            !chat.classList.contains("chrome-narrow") &&
-            [2, 3, 4].some((level) => chat.classList.contains(`chrome-fit-${level}`))
+            !chat.classList.contains("chrome-narrow")
           );
         },
         860,
@@ -956,13 +1011,17 @@ export async function runP253ChromeChecks({
     await settleChromeMeasurement();
     const fitOnlyState = await chromeCompressionState();
     verify(
-      "P253-E2E-03e collapsed sidebar arranges chrome-fit compression without chrome-narrow",
+      "P253-E2E-03e collapsed sidebar keeps title, branch tag, and right controls caption-clear without chrome-narrow",
       Boolean(
         fitOnlyState &&
           Math.abs(fitOnlyState.windowWidth - 860) <= 2 &&
           fitOnlyState.chatWidth > 760 &&
           !fitOnlyState.narrow &&
-          fitOnlyState.chromeFitLevel >= 2,
+          fitOnlyState.overlapping.length === 0 &&
+          fitOnlyState.titleVisible &&
+          fitOnlyState.branchVisible &&
+          fitOnlyState.toolboxVisible &&
+          fitOnlyState.settingsVisible,
       ),
       fitOnlyState,
     );

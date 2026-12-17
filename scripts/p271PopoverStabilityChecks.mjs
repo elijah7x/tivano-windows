@@ -71,6 +71,50 @@ export async function runP271PopoverStabilityChecks({
     const storePath = join(dataRoot, "store.json");
     const storeDoc = JSON.parse(readFileSync(storePath, "utf8"));
     storeDoc.projects.push(project);
+    const seededAt = Date.now();
+    const seedLeadId = randomUUID();
+    const seedHeadId = randomUUID();
+    storeDoc.threads.push(
+      {
+        id: seedLeadId,
+        projectId: project.id,
+        title: "P271 Hydra Lead",
+        createdAt: seededAt,
+        updatedAt: seededAt,
+        activityAt: seededAt,
+        messages: [],
+        turn: null,
+        sessionGrants: [],
+        hasStartedTurn: false,
+        runtimeMode: "fullAccess",
+        hydraEnabled: true,
+      },
+      {
+        id: seedHeadId,
+        projectId: project.id,
+        title: "P271 Hydra Head",
+        createdAt: seededAt + 1,
+        updatedAt: seededAt + 1,
+        activityAt: seededAt + 1,
+        messages: [],
+        turn: null,
+        sessionGrants: [],
+        hasStartedTurn: true,
+        runtimeMode: "fullAccess",
+        hydraEnabled: true,
+        hydraHead: {
+          leadId: seedLeadId,
+          headIndex: 0,
+          name: "Hank",
+          task: "synthetic popover fixture",
+          batchId: seedHeadId,
+          status: "completed",
+          summary: "synthetic head finished",
+          spawnedAt: seededAt + 1,
+          finishedAt: seededAt + 2,
+        },
+      },
+    );
     writeFileSync(storePath, JSON.stringify(storeDoc));
     const grantsPath = join(dataRoot, "workspace-grants.json");
     const grantsDoc = existsSync(grantsPath)
@@ -140,7 +184,7 @@ export async function runP271PopoverStabilityChecks({
     }));
 
     const threadIds = await page.evaluate(
-      async ({ pairs, projectId }) => {
+      async ({ pairs, seedLeadId: leadId }) => {
         await window.tivano.invoke("settings:set", {
           language: "en",
           hydraEnabled: true,
@@ -149,10 +193,10 @@ export async function runP271PopoverStabilityChecks({
           modelSections: [],
           modelList: [],
         });
-        const ids = [];
-        for (let i = 1; i <= 14; i++) {
+        const ids = [leadId];
+        for (let i = 1; i <= 13; i++) {
           const th = await window.tivano.invoke("threads:create", {
-            projectId: i === 1 ? projectId : null,
+            projectId: null,
             title: `P271 Thread ${String(i).padStart(2, "0")}`,
           });
           ids.push(th.id);
@@ -167,7 +211,7 @@ export async function runP271PopoverStabilityChecks({
         });
         return ids;
       },
-      { pairs: [pairAlpha, pairBeta, ...extraPairs], projectId: project.id },
+      { pairs: [pairAlpha, pairBeta, ...extraPairs], seedLeadId },
     );
 
     await page.waitForSelector(".effort-picker-btn", { timeout: 10000 });
