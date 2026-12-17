@@ -9,6 +9,7 @@ import {
   partitionGroup,
   finishedAgentRows,
   finishedOpenRows,
+  foldedNarrationIds,
   turnCompletion,
   turnGroupKey,
   formatDuration,
@@ -121,6 +122,40 @@ describe("F03 messageGroups", () => {
     expect(steps.map((m) => m.id)).toEqual([tool.id]);
     expect(open.map((m) => m.id)).toEqual([u.id, plan.id, reply.id]);
     expect(open.at(-1)!.content).toBe("the finished answer");
+  });
+
+  it("folds substantive pre-tool narration while keeping the trailing reply open", () => {
+    const u = msg({ role: "user", turnId: "t1" });
+    const narration = msg({ turnId: "t1", content: "I will inspect the files first." });
+    const tool = msg({ turnId: "t1", kind: "tool" });
+    const reply = msg({ turnId: "t1", content: "the finished answer" });
+    const messages = [u, narration, tool, reply];
+    const g = { kind: "turn", turnId: "t1", messages } as TurnGroup;
+    expect([...foldedNarrationIds(messages)]).toEqual([narration.id]);
+    const { steps, open } = partitionGroup(g);
+    expect(steps.map((m) => m.id)).toEqual([narration.id, tool.id]);
+    expect(open.map((m) => m.id)).toEqual([u.id, reply.id]);
+    expect(finishedOpenRows(g, new Set(steps.map((m) => m.id)), new Set()).map((m) => m.id)).toEqual([reply.id]);
+  });
+
+  it("keeps the last substantive reply visible when work has no trailing response", () => {
+    const u = msg({ role: "user", turnId: "t1" });
+    const first = msg({ turnId: "t1", content: "first narration" });
+    const tool1 = msg({ turnId: "t1", kind: "tool" });
+    const last = msg({ turnId: "t1", content: "last visible reply" });
+    const tool2 = msg({ turnId: "t1", kind: "tool" });
+    const messages = [u, first, tool1, last, tool2];
+    const g = { kind: "turn", turnId: "t1", messages } as TurnGroup;
+    expect([...foldedNarrationIds(messages)]).toEqual([first.id]);
+    const { steps, open } = partitionGroup(g);
+    expect(steps.map((m) => m.id)).toEqual([first.id, tool1.id, tool2.id]);
+    expect(open.map((m) => m.id)).toEqual([u.id, last.id]);
+  });
+
+  it("does not fold replies when the turn has no work boundary", () => {
+    const first = msg({ turnId: "t1", content: "one" });
+    const second = msg({ turnId: "t1", content: "two" });
+    expect(foldedNarrationIds([first, second]).size).toBe(0);
   });
 
   it("agent tool rows stay outside the finished-turn steps", () => {

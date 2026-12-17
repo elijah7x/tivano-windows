@@ -62,16 +62,61 @@ export function groupMessages(messages: readonly Message[]): TimelineItem[] {
 }
 
 /** Split a turn group into the step rows (frozen "this turn's steps" —
- *  todos/non-agent tools/info notices) and the kept-open rows (user,
- *  assistant, plans, warnings/errors, agent rows and untagged system notes).
- *  Step order is preserved. */
+ *  todos/non-agent tools/info notices and folded pre-tool narration) and the
+ *  kept-open rows (user, final assistant replies, plans, warnings/errors,
+ *  agent rows and untagged system notes). Step order is preserved. */
 function isAgentToolMessage(m: Message): boolean {
   return m.kind === "tool" && m.tool?.kind === "agent";
+}
+
+function substantiveAssistant(m: Message): boolean {
+  return m.role === "assistant" && /[^\s]/u.test(m.content);
+}
+
+/** v3.4.0 Core/Models/TurnReplyPartition.swift foldedNarrationIndices:
+ *  intermediate assistant narration before real tool work folds behind the
+ *  finished turn's steps. When work never reaches a trailing response, the
+ *  last substantive reply stays visible and only narration before earlier
+ *  work folds. Windows tool rows do not yet carry the source's inline-image
+ *  pseudo-tool payload, so every persisted tool row is a work boundary here. */
+export function foldedNarrationIds(messages: readonly Message[]): Set<string> {
+  const isWork = (m: Message): boolean => m.kind === "tool";
+  let lastWork = -1;
+  let lastAssistant = -1;
+  let lastPlan = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (isWork(m)) lastWork = i;
+    if (substantiveAssistant(m)) lastAssistant = i;
+    if (m.kind === "plan") lastPlan = i;
+  }
+  const folded = new Set<string>();
+  if (lastWork < 0) return folded;
+  const hasTrailingResponse = lastAssistant > lastWork || lastPlan > lastWork;
+  let boundary = -1;
+  if (hasTrailingResponse) {
+    boundary = lastWork;
+  } else {
+    if (lastAssistant < 0) return folded;
+    for (let i = lastAssistant - 1; i >= 0; i--) {
+      if (isWork(messages[i]!)) {
+        boundary = i;
+        break;
+      }
+    }
+    if (boundary < 0) return folded;
+  }
+  for (let i = 0; i < boundary; i++) {
+    const m = messages[i]!;
+    if (substantiveAssistant(m)) folded.add(m.id);
+  }
+  return folded;
 }
 
 export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[] } {
   const steps: Message[] = [];
   const open: Message[] = [];
+  const foldedNarration = foldedNarrationIds(g.messages);
   for (const m of g.messages) {
     // Frozen TimelineGroup.build: thinking is `continue`d before grouping —
     // it is never a step row, so it never counts toward the fold either.
@@ -82,7 +127,12 @@ export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[
       open.push(m);
     } else if (m.kind === "plan" || (m.kind === "notice" && m.noticeLevel !== "info")) {
       open.push(m);
-    } else if (m.kind === "todos" || m.kind === "tool" || m.kind === "notice") {
+    } else if (
+      m.kind === "todos" ||
+      m.kind === "tool" ||
+      m.kind === "notice" ||
+      foldedNarration.has(m.id)
+    ) {
       steps.push(m);
     } else open.push(m);
   }
