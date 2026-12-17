@@ -483,12 +483,11 @@ describe("P2-71 hook helpers and SSR rendering", () => {
           providerLabel: "Mock",
           mode: "mock",
           settings,
-          topControlsExpanded: true,
-          onSetTopControlsExpanded: () => {},
         }),
       ),
     );
-    expect(chatHtml).toContain("more-controls-menu");
+    expect(chatHtml).toContain("chat-title-btn");
+    expect(chatHtml).not.toContain("more-controls-menu");
 
     const modelListHtml = renderToStaticMarkup(
       createElement(
@@ -510,7 +509,7 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     };
     for (const selector of [
       ".row-menu",
-      ".more-controls-menu",
+      ".toolbox-actions-menu",
       ".model-picker-pop",
       ".effort-pop",
       ".git-menu",

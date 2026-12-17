@@ -17,6 +17,7 @@ type Listener = (event: unknown) => void;
 type DomHarness = {
   document: Document;
   fireWindowEvent: (type: string, event: unknown) => void;
+  fireDocumentEvent: (type: string, event: unknown) => void;
   cleanup: () => void;
 };
 
@@ -318,6 +319,9 @@ function installMountedDom(invoke: TivanoApi["invoke"]): DomHarness {
     fireWindowEvent: (type, event) => {
       for (const fn of Array.from(windowListeners.get(type) ?? [])) fn(event);
     },
+    fireDocumentEvent: (type, event) => {
+      for (const fn of Array.from(documentListeners.get(type) ?? [])) fn(event);
+    },
     cleanup: () => {
       if (previousWindow === undefined) delete globals.window;
       else globals.window = previousWindow;
@@ -402,7 +406,6 @@ function MoreControlsShell(props: {
   palette: boolean;
   selectRef: SelectRef;
 }): React.JSX.Element {
-  const [expanded, setExpanded] = useState(true);
   const [selectedId, setSelectedId] = useState(props.initialId);
   const [paletteOpen, setPaletteOpen] = useState(props.palette);
   props.selectRef.current = setSelectedId;
@@ -422,8 +425,6 @@ function MoreControlsShell(props: {
       dock: null,
       onToggleDock: () => {},
       settings: props.settings,
-      topControlsExpanded: expanded,
-      onSetTopControlsExpanded: setExpanded,
     }),
     paletteOpen
       ? createElement(CommandPalette, {
@@ -501,8 +502,8 @@ async function unmount(root: Root, dom: DomHarness): Promise<void> {
   dom.cleanup();
 }
 
-describe("P2-51 More controls thread-switch persistence", () => {
-  it("keeps the expanded state when a command-palette thread row switches chats", async () => {
+describe("P0-09 chat chrome thread-switch behavior", () => {
+  it("keeps the lean header when a command-palette thread row switches chats", async () => {
     const mounted = await mountShell({ palette: true, hydra: false });
     try {
       const item = elementsByClass(mounted.container, "palette-item").find((el) =>
@@ -517,16 +518,18 @@ describe("P2-51 More controls thread-switch persistence", () => {
       await act(async () => Promise.resolve());
       const html = mounted.container.toString();
       expect(html).toContain("Other chat");
-      expect(html).toContain('aria-expanded="true"');
-      expect(html).toContain("more-controls-menu");
+      expect(html).toContain("chat-title-btn");
+      expect(html).not.toContain("more-controls-menu");
+      expect(html).not.toContain("more-controls-btn");
     } finally {
       await unmount(mounted.root, mounted.dom);
     }
   });
 
-  it("keeps the expanded state when a Hydra panel row switches chats", async () => {
+  it("shows the sub-agent button only on a chat that has sub-agents", async () => {
     const mounted = await mountShell({ palette: false, hydra: true });
     try {
+      expect(mounted.container.toString()).toContain("hydra-mark-root");
       const rowButton = elementsByClass(mounted.container, "hydra-open")[0];
       expect(rowButton).toBeDefined();
       expect(rowButton?.getAttribute("data-selects-thread")).toBe("true");
@@ -537,23 +540,31 @@ describe("P2-51 More controls thread-switch persistence", () => {
       await act(async () => Promise.resolve());
       const html = mounted.container.toString();
       expect(html).toContain("Scout head");
-      expect(html).toContain('aria-expanded="true"');
-      expect(html).toContain("more-controls-menu");
+      expect(html).not.toContain("hydra-mark-root");
+      expect(html).not.toContain("more-controls-menu");
+      expect(html).not.toContain("more-controls-btn");
     } finally {
       await unmount(mounted.root, mounted.dom);
     }
   });
 
-  it("still closes on an unrelated outside mouse down", async () => {
+  it("opens the title menu and closes it on an unrelated outside mouse down", async () => {
     const mounted = await mountShell({ palette: false, hydra: false });
     try {
+      const title = elementsByClass(mounted.container, "chat-title-btn")[0];
+      expect(title).toBeDefined();
+      await click(title!);
+      expect(mounted.container.toString()).toContain("chat-title-menu");
+      expect(mounted.container.toString()).toContain("Copy title");
+      expect(mounted.container.toString()).toContain("Rename…");
+
       const outside = mounted.dom.document.createElement("div");
       mounted.dom.document.body.appendChild(outside);
       await act(async () => {
-        mounted.dom.fireWindowEvent("mousedown", { target: outside });
+        mounted.dom.fireDocumentEvent("mousedown", { target: outside });
       });
       const html = mounted.container.toString();
-      expect(html).toContain('aria-expanded="false"');
+      expect(html).not.toContain("chat-title-menu");
       expect(html).not.toContain("more-controls-menu");
     } finally {
       await unmount(mounted.root, mounted.dom);

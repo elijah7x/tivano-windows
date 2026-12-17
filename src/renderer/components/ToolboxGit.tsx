@@ -69,6 +69,7 @@ export function ToolboxGit(props: {
   worktree?: boolean;
   running?: boolean;
   refreshKey?: string | number | undefined;
+  branchControls?: React.ReactNode | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { projectId } = props;
@@ -178,6 +179,7 @@ export function ToolboxGit(props: {
 
   return (
     <section className="toolbox-git" aria-label={t("Git actions")}>
+      {props.branchControls && <div className="toolbox-git-branch-controls">{props.branchControls}</div>}
       {!worktree && (
         <div className="toolbox-git-status">
           <span className="toolbox-git-branch">{branch ?? t("No branch")}</span>

@@ -313,7 +313,7 @@ describe("P2-53 window chrome simplification", () => {
     expect(html).not.toContain('class="sidebar-foot"');
   });
 
-  it("keeps only daily controls in the top bar and places secondary actions in the overflow button", () => {
+  it("keeps only the frozen chat controls in the top bar", () => {
     const { settings, thread } = mockEnv("en");
     const html = renderInLang(
       "en",
@@ -333,10 +333,12 @@ describe("P2-53 window chrome simplification", () => {
     );
     expect(html).not.toContain("sidebar-reopen");
     expect(html).toContain("chat-top-controls");
-    expect(html).toContain("chrome-capsule");
-    expect(html).toContain("more-controls-btn");
-    expect(html).toContain('title="Terminal"');
-    expect(html).toContain('title="Git"');
+    expect(html).toContain("chat-title-btn");
+    expect(html).toContain("toolbox-btn");
+    expect(html).not.toContain("more-controls-btn");
+    expect(html).not.toContain("terminal-dock-capsule");
+    expect(html).not.toContain("thread-changes-tab");
+    expect(html).not.toContain("chat-status-badge");
     // Secondary actions and standalone Open in must NOT live as separate top-bar buttons.
     expect(html).not.toContain('title="Forward to new thread"');
     expect(html).not.toContain('title="Open in another app"');

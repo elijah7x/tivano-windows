@@ -205,8 +205,6 @@ export function App(): React.JSX.Element {
   /** F27 archiveThread (⌘W): frozen "asks to archive; Delete is a click
    *  away" prompt for the SELECTED thread. */
   const [archivePrompt, setArchivePrompt] = useState(false);
-  /** P2-51: chat header More controls (…) expanded state shared across chats. */
-  const [topControlsExpanded, setTopControlsExpanded] = useState(false);
   const [remoteApproval, setRemoteApproval] = useState<RemoteMcpApprovalRequest | null>(null);
   /** F04 link popover — frozen LinkPopover: one transient menu anchored
    *  under the right-clicked chat link; null = closed. */
@@ -949,8 +947,6 @@ export function App(): React.JSX.Element {
               ? { limitResumeAt: store.limitResumes[selected.id] }
               : {})}
             settings={snapshot.settings}
-            topControlsExpanded={topControlsExpanded}
-            onSetTopControlsExpanded={setTopControlsExpanded}
             onOpenSettings={(page) => openSettings(page)}
           />
           </div>

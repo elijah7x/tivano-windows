@@ -25,6 +25,7 @@ export type PlacementAction =
   | { type: "toggleToolbox" }
   | { type: "closeToolbox" }
   | { type: "selectTab"; tab: ToolboxTab }
+  | { type: "toggleToolboxTab"; tab: ToolboxTab }
   | { type: "dockToBottom" }
   | { type: "moveToToolbox" }
   | { type: "hideDocked" }
@@ -63,6 +64,9 @@ export function placementReducer(s: TerminalPlacement, a: PlacementAction): Term
       return s.toolboxOpen ? { ...s, toolboxOpen: false } : s;
     case "selectTab":
       return s.toolboxTab === a.tab ? s : { ...s, toolboxTab: a.tab };
+    case "toggleToolboxTab":
+      if (s.toolboxOpen && s.toolboxTab === a.tab) return { ...s, toolboxOpen: false };
+      return { ...s, toolboxOpen: true, toolboxTab: a.tab };
     case "dockToBottom":
       return { ...s, prefersDocked: true, toolboxOpen: false, dock: "terminal" };
     case "moveToToolbox":

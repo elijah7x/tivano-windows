@@ -717,89 +717,95 @@ button, input, textarea, select, a, summary, label,
 }
 
 .chat-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 35;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  /* P0-03: one row inside the caption band, clear of the caption buttons.
-   * The row itself is the drag surface; its controls are no-drag through the
-   * global chrome rule above. */
+  /* v3.4.0 ChatChromeRow: 12px top, 32px controls, 14px trailing padding.
+   * The leading inset follows the centered 820px conversation column. */
   box-sizing: border-box;
+  height: var(--caption-h);
   min-height: var(--caption-h);
-  padding: 6px calc(16px + var(--caption-w)) 6px 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 12px calc(14px + var(--caption-w)) 0 calc(var(--chat-panel-left, 0px) + max(20px, calc((100% - var(--chat-panel-left, 0px) - var(--chat-panel-right, 0px) - 820px) / 2)));
+  border-bottom: 0;
   -webkit-app-region: drag;
 }
 
-/* At the macOS minimum width the sidebar leaves a narrow conversation pane.
- * The terminal/git capsule duplicates tabs that remain available in Toolbox;
- * collapse that duplicate first so the controls never crowd the Windows
- * caption buttons. Wider panes keep the capsule visible. */
-.chat.chrome-narrow .chat-top-controls .terminal-dock-capsule,
-.chat.chrome-narrow .chat-top-controls .thread-changes:not(.popover-open) {
-  display: none;
+.chat-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
-.chat.chrome-narrow .chat-top-controls .thread-changes-tab {
-  display: none;
+.chat-title-root {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
 }
 
-.chat:is(.chrome-fit-1, .chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
-  .chat-top-controls
-  .chat-helper-capsule {
-  display: none;
-}
-
-.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
-  .chat-top-controls
-  .terminal-dock-capsule,
-.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
-  .chat-top-controls
-  .thread-changes:not(.popover-open) {
-  display: none;
-}
-
-.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
-  .chat-top-controls
-  .thread-changes-tab {
-  display: none;
-}
-
-.chat.chrome-narrow .chat-top-controls .thread-changes.popover-open,
-.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
-  .chat-top-controls
-  .thread-changes.popover-open {
-  position: absolute;
-}
-
-.chat.chrome-narrow
-  .chat-top-controls
-  .thread-changes.popover-open
-  .thread-changes-pop[data-anchor="topbar"],
-.chat:is(.chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
-  .chat-top-controls
-  .thread-changes.popover-open
-  .thread-changes-pop[data-anchor="topbar"] {
-  position: fixed;
-  top: calc(var(--caption-h) + 6px);
-  right: calc(16px + var(--caption-w));
-}
-
-.chat:is(.chrome-fit-3, .chrome-fit-4) .chat-head > .badge {
-  display: none;
-}
-
-.chat.chrome-fit-4 .chat-top-controls .hydra-mark-root {
-  display: none;
-}
-
-.chat-head.chat-head-empty {
-  border-bottom: 0;
-}
-
-.chat-head h1 {
-  font-size: calc(15px + var(--fs-ui-off));
-  margin: 0;
+.chat-title-btn {
+  display: inline-block;
+  height: 32px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(16px + var(--fs-ui-off));
   font-weight: 600;
+  line-height: 32px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.chat-title-btn.empty { color: var(--text-2); }
+.chat-title-btn:disabled { cursor: default; }
+
+.chat-title-menu {
+  position: fixed;
+  z-index: 80;
+}
+
+.chat-branch-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  max-width: 200px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: color-mix(in srgb, var(--text) 58%, transparent);
+  font-size: calc(11.5px + var(--fs-ui-off));
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+  flex: 0 1 auto;
+  -webkit-app-region: no-drag;
+}
+.chat-branch-tag:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: color-mix(in srgb, var(--text) 84%, transparent);
+}
+.chat-branch-tag-icon {
+  flex: none;
+  font-size: calc(10.5px + var(--fs-ui-off));
+  line-height: 1;
+}
+.chat-branch-tag-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -808,8 +814,8 @@ button, input, textarea, select, a, summary, label,
 
 .chat-head-drag-space {
   flex: 1 1 32px;
-  min-width: 28px;
-  height: 100%;
+  min-width: 20px;
+  height: 32px;
   -webkit-app-region: drag;
 }
 
@@ -817,66 +823,75 @@ button, input, textarea, select, a, summary, label,
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 1 auto;
+  height: 32px;
+  flex: 0 0 auto;
   min-width: 0;
+  -webkit-app-region: no-drag;
 }
 
 .chat-top-controls .hydra-mark-root,
 .chat-top-controls .chrome-capsule,
-.chat-top-controls .thread-changes,
-.chat-top-controls .more-controls,
 .chat-top-controls .toolbox {
   flex: 0 0 auto;
 }
 
-.chat-top-controls .branch-menu {
-  display: flex;
-  flex: 0 1 auto;
-  min-width: 34px;
-  max-width: 100%;
+.chat-top-controls .hydra-mark,
+.chat-top-controls .toolbox-btn,
+.chat-top-controls .chat-settings-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+}
+.chat-top-controls .hydra-mark:hover,
+.chat-top-controls .toolbox-btn:hover,
+.chat-top-controls .chat-settings-btn:hover,
+.chat-top-controls .toolbox-btn.active {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.chat-top-controls .chat-settings-btn {
+  flex: none;
+  font-size: calc(13px + var(--fs-ui-off));
 }
 
-.chat-top-controls .branch-btn {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+/* The helper capsule is the one non-round sub-agent state carried over from
+ * the frozen agent controls; its inner control keeps the 28px capsule content
+ * height inside the 32px row. */
 .chrome-capsule {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 999px;
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
   padding: 2px;
   gap: 2px;
   height: 32px;
   box-sizing: border-box;
 }
 
-.chrome-capsule .term-toggle,
-.chrome-capsule .term-toggle + .term-toggle {
-  margin-left: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  height: 28px;
-  padding: 0 10px;
+.chat:is(.chrome-fit-1, .chrome-fit-2, .chrome-fit-3, .chrome-fit-4)
+  .chat-top-controls
+  .chat-helper-capsule {
+  display: none;
 }
 
-.chrome-capsule .term-toggle.on {
-  background: var(--surface-3);
-  color: var(--text);
+.chat:is(.chrome-fit-3, .chrome-fit-4) .chat-top-controls .hydra-mark-root {
+  display: none;
+}
+
+.chat-head.chat-head-empty {
+  border-bottom: 0;
 }
 
 .helper-working-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
+  height: 28px;
   padding: 0 8px;
   border: 0;
   border-radius: 999px;
@@ -884,7 +899,7 @@ button, input, textarea, select, a, summary, label,
   color: var(--text);
   cursor: pointer;
 }
-.helper-working-btn:hover { background: var(--surface-3); }
+.helper-working-btn:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .helper-working-glyph {
   display: inline-flex;
   gap: 2px;
@@ -898,22 +913,41 @@ button, input, textarea, select, a, summary, label,
 }
 .helper-working-btn .spin-grid { flex: none; }
 
-.more-controls-btn {
-  border-radius: 999px;
-  min-width: 32px;
-  height: 32px;
-  padding: 0 8px;
-  display: inline-flex;
+.chat-rename-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
   align-items: center;
   justify-content: center;
+  background: rgba(0, 0, 0, 0.24);
 }
-
-.more-controls-menu {
-  right: 0;
-  left: auto;
-  min-width: 196px;
+.chat-rename-dialog {
+  width: min(340px, calc(100vw - 48px));
   box-sizing: border-box;
-  overflow-y: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.32);
+}
+.chat-rename-dialog h2 {
+  margin: 0 0 12px;
+  font-size: calc(14px + var(--fs-ui-off));
+  font-weight: 600;
+}
+.chat-rename-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: calc(12px + var(--fs-ui-off));
+}
+.chat-rename-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
 }
 
 .badge {
@@ -930,11 +964,22 @@ button, input, textarea, select, a, summary, label,
   border-color: var(--warning);
 }
 
+.chat > .banner {
+  position: relative;
+  z-index: 20;
+  margin-top: var(--caption-h);
+}
+.chat > .banner + .banner {
+  margin-top: 0;
+}
+
 .timeline {
   flex: 1;
   overflow-y: auto;
   overflow-anchor: none;
-  padding: 18px;
+  padding: 72px 20px 18px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 28px, rgba(0,0,0,.45) 53px, #000 72px);
+  mask-image: linear-gradient(to bottom, transparent 0, transparent 28px, rgba(0,0,0,.45) 53px, #000 72px);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -7564,6 +7609,43 @@ html[data-paused="1"] .welcome-strip-chev {
   font-size: calc(12px + var(--fs-ui-off));
   font-weight: 600;
 }
+.toolbox-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.toolbox-actions {
+  position: relative;
+  display: inline-flex;
+}
+.toolbox-actions-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+}
+.toolbox-actions-menu {
+  box-sizing: border-box;
+  overflow-y: auto;
+  position: fixed;
+  z-index: 90;
+}
+.toolbox-git-branch-controls {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+.toolbox-git-branch-controls .branch-menu {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.toolbox-git-branch-controls .branch-btn {
+  min-width: 0;
+  max-width: min(260px, 100%);
+}
+
 .toolbox-outputs {
   display: flex;
   flex-direction: column;
