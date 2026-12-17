@@ -178,6 +178,7 @@ export function ChatBranchTag(props: {
   worktree: boolean;
   directory?: string | null | undefined;
   refreshKey?: string | number | undefined;
+  active?: boolean | undefined;
   onOpenChanges(): void;
 }): React.JSX.Element | null {
   const t = useT();
@@ -231,7 +232,7 @@ export function ChatBranchTag(props: {
   return (
     <button
       type="button"
-      className="chat-branch-tag"
+      className={`chat-branch-tag${props.active === true ? " active" : ""}`}
       data-worktree={props.worktree ? "true" : undefined}
       title={helpText}
       aria-label={label}

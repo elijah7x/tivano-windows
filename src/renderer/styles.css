@@ -808,7 +808,8 @@ button, input, textarea, select, a, summary, label,
   flex: 0 1 auto;
   -webkit-app-region: no-drag;
 }
-.chat-branch-tag:hover {
+.chat-branch-tag:hover,
+.chat-branch-tag.active {
   background: var(--chat-branch-fill-hover);
   color: var(--chat-branch-text-hover);
 }

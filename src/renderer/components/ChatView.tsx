@@ -1566,6 +1566,7 @@ export function ChatView(props: {
               worktree={thread.worktreeDir !== undefined}
               directory={props.directory}
               refreshKey={`${gitRefreshKey}:${branchRefreshSeq}`}
+              active={placement.toolboxOpen && placement.toolboxTab === "changes"}
               onOpenChanges={() => onPlacement({ type: "toggleToolboxTab", tab: "changes" })}
             />
           )}
