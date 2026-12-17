@@ -1278,8 +1278,11 @@ button, input, textarea, select, a, summary, label,
   background: transparent;
   color: var(--text-2);
   line-height: 1;
-  opacity: 0;
+  opacity: 1;
   transition: opacity 0.12s ease-out;
+}
+.md-preblock .md-copy {
+  opacity: 0;
 }
 .md-preblock:hover .md-copy,
 .md-copy:focus-visible,

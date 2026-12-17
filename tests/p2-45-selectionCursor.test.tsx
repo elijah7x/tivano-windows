@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-17.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-45 component/unit coverage: cross-reply selections stay document-valid
 // but are not owned by one reply's menu; streaming rows expose no copy
@@ -959,6 +959,21 @@ describe("P2-45 production cursor and streaming rules", () => {
     expect(chromeBlock).not.toContain(".msg .hydra-report *");
     expect(css).toMatch(/\.msg \.hb-pop-body,[\s\S]*?\.msg \.hydra-report-pop \.hr-body\s*\{[^}]*user-select:\s*text/s);
     expect(css).toMatch(/\.msg\.streaming \.hb-pop-body,[\s\S]*?\.msg\.streaming \.hydra-report-pop \.hr-body\s*\{[^}]*user-select:\s*none/s);
+  });
+
+  it("keeps non-markdown copy buttons visible and copying their explicit text", () => {
+    const css = readFileSync("src/renderer/styles.css", "utf8");
+    const copyBlock = css.match(/^\.md-copy\s*\{[^}]*\}/ms)?.[0] ?? "";
+    expect(copyBlock).toContain("opacity: 1");
+    expect(css).toMatch(/\.md-preblock \.md-copy\s*\{[^}]*opacity:\s*0/s);
+    expect(css).toMatch(/\.md-preblock:hover \.md-copy,[\s\S]*?opacity:\s*1/s);
+
+    const app = readFileSync("src/renderer/app.tsx", "utf8");
+    const brief = readFileSync("src/renderer/components/HydraBriefPill.tsx", "utf8");
+    expect(app).toContain('btn.getAttribute("data-copy-text")');
+    expect(brief).toContain("data-copy-text={props.content}");
+    expect(brief).toContain('className="md-copy-svg"');
+    expect(brief).not.toContain(">{t(\"Copy\")}</button>");
   });
 
   it("wires the shared streaming copy guard and live timeline watchers into production components", () => {
