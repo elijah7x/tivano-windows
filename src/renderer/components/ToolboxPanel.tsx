@@ -307,6 +307,7 @@ export function ToolboxPanel(props: {
     worktree: boolean;
     running: boolean;
     onWorktree?: (() => void) | undefined;
+    onBranchesChanged?: (() => void) | undefined;
   } | undefined;
   hasDirectory?: boolean | undefined;
   onOpenScripts?: (() => void) | undefined;
@@ -481,6 +482,7 @@ export function ToolboxPanel(props: {
                       running={props.branch.running}
                       readOnly={props.readOnly === true}
                       {...(props.branch.onWorktree ? { onWorktree: props.branch.onWorktree } : {})}
+                      {...(props.branch.onBranchesChanged ? { onChanged: props.branch.onBranchesChanged } : {})}
                     />
                   ) : undefined}
                 />

@@ -94,10 +94,13 @@ export function ChatChromeTitle(props: {
         className={`chat-title-btn${untitled ? " empty" : ""}`}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        aria-label={t("Thread title — click to copy or rename")}
+        aria-label={t("Thread title")}
         title={t("Thread title — click to copy or rename")}
         disabled={props.readOnly === true}
-        onClick={() => setMenuOpen((open) => !open)}
+        onClick={() => {
+          setRenameText(shownTitle);
+          setMenuOpen((open) => !open);
+        }}
       >
         {shownTitle}
       </button>
@@ -126,7 +129,7 @@ export function ChatChromeTitle(props: {
             leading={<span aria-hidden="true">✎</span>}
             onClick={() => {
               setMenuOpen(false);
-              setRenameText(props.title);
+              setRenameText(shownTitle);
               setRenaming(true);
             }}
           />
@@ -174,6 +177,7 @@ export function ChatBranchTag(props: {
   threadId: string;
   worktree: boolean;
   directory?: string | null | undefined;
+  refreshKey?: string | number | undefined;
   onOpenChanges(): void;
 }): React.JSX.Element | null {
   const t = useT();
@@ -215,7 +219,7 @@ export function ChatBranchTag(props: {
     return () => {
       if (generation.current === mine) generation.current += 1;
     };
-  }, [threadId, directory, props.worktree]);
+  }, [threadId, directory, props.worktree, props.refreshKey]);
 
   if (!loaded || unavailable !== null) return null;
   const current = rows.find((branch) => branch.isCurrent)?.name;

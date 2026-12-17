@@ -700,12 +700,14 @@ export function ChatView(props: {
   const [ckpts, setCkpts] = useState<CheckpointRecordView[]>([]);
   const [previewTurn, setPreviewTurn] = useState<string | null>(null);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
+  const [branchRefreshSeq, setBranchRefreshSeq] = useState(0);
   const [localPlacement, localPlace] = useReducer(placementReducer, INITIAL_PLACEMENT);
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const [msgMenu, setMsgMenu] = useState<MessagePopoverState | null>(null);
   const ckptGen = useRef(0);
   const threadId = thread?.id ?? null;
   const placementDispatch = props.onPlacement ?? localPlace;
+  const bumpBranchRefresh = useCallback(() => setBranchRefreshSeq((value) => value + 1), []);
   const lastChangesToggleSeq = useRef(props.changesToggleSeq ?? 0);
   useEffect(() => {
     const seq = props.changesToggleSeq ?? 0;
@@ -1547,6 +1549,7 @@ export function ChatView(props: {
   const hasDirectory = props.directory !== undefined && props.directory !== null;
   const placement = props.placement ?? localPlacement;
   const onPlacement = placementDispatch;
+  const gitRefreshKey = `${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`;
 
   return (
     <main ref={chatRef} className={chatClassName} style={chatStyle}>
@@ -1562,6 +1565,7 @@ export function ChatView(props: {
               threadId={thread.id}
               worktree={thread.worktreeDir !== undefined}
               directory={props.directory}
+              refreshKey={`${gitRefreshKey}:${branchRefreshSeq}`}
               onOpenChanges={() => onPlacement({ type: "toggleToolboxTab", tab: "changes" })}
             />
           )}
@@ -1613,7 +1617,7 @@ export function ChatView(props: {
             thread={thread}
             placement={placement}
             onPlacement={onPlacement}
-            refreshKey={[thread.messages.length, turn?.id ?? "", turn?.status ?? ""].join(":")}
+            refreshKey={gitRefreshKey}
             readOnly={props.readOnly === true}
             hasDirectory={hasDirectory}
             onOpenScripts={props.project ? () => setScriptsOpen(true) : undefined}
@@ -1624,6 +1628,7 @@ export function ChatView(props: {
                     worktree: thread.worktreeDir !== undefined,
                     running: turn?.status === "running" || turn?.status === "waiting-approval",
                     onWorktree: () => setWorktreeOpen(true),
+                    onBranchesChanged: bumpBranchRefresh,
                   }
                 : undefined
             }

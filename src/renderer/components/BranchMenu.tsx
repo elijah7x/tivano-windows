@@ -76,6 +76,8 @@ export function BranchMenu(props: {
   readOnly?: boolean;
   /** Opens the thread worktree dialog. */
   onWorktree?: () => void;
+  /** Notifies surrounding chrome after a successful branch mutation. */
+  onChanged?: () => void;
 }): React.JSX.Element {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -186,6 +188,7 @@ export function BranchMenu(props: {
         if (res.kind === "ok") {
           setOpen(false);
           refresh();
+          props.onChanged?.();
         } else fail(t("Could not switch branch"), res);
       })
       .catch((e) => {
@@ -205,6 +208,7 @@ export function BranchMenu(props: {
           setOpen(false);
           setNaming("none");
           refresh();
+          props.onChanged?.();
         } else fail(t("Could not create branch"), res);
       })
       .catch((e) => {
@@ -225,6 +229,7 @@ export function BranchMenu(props: {
           setNaming("none");
           setPushed(null);
           refresh();
+          props.onChanged?.();
         } else if (res.kind === "pushed") {
           setPushed({ name: res.name, upstream: res.upstream });
         } else fail(t("Could not rename branch"), res);

@@ -318,7 +318,7 @@ describe("P0-09 chat header chrome", () => {
         onOpenSettings: () => {},
       }),
     );
-    expect(zhHtml).toContain('aria-label="对话标题 · 点击可复制或重命名"');
+    expect(zhHtml).toContain('aria-label="对话标题"');
     expect(zhHtml).toContain('aria-label="百宝箱"');
     expect(zhHtml).toContain('aria-label="设置"');
   });
