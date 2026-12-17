@@ -682,9 +682,13 @@ export async function runP253ChromeChecks({
     const popBox = await page.locator('.toolbox-pop').boundingBox();
     const compBox2 = await page.locator(".composer").boundingBox();
     const popText = await page.locator(".toolbox-pop .thread-changes-embedded").innerText();
-    await page.locator('.toolbox-pop [data-testid="thread-change-file-row"]', { hasText: "tracked.txt" }).click();
-    await page.waitForSelector(".toolbox-pop .thread-changes-embedded .git-patch", { timeout: 5000 });
-    const patchText = await page.locator(".toolbox-pop .thread-changes-embedded .git-patch").innerText();
+    const trackedRow = page.locator('.toolbox-pop [data-testid="thread-change-file-row"]', { hasText: "tracked.txt" });
+    if ((await trackedRow.getAttribute("aria-expanded")) !== "true") await trackedRow.click();
+    const trackedPatch = page
+      .locator(".toolbox-pop .thread-changes-embedded .tc-file-card", { hasText: "tracked.txt" })
+      .locator(".git-patch");
+    await trackedPatch.waitFor({ timeout: 5000 });
+    const patchText = await trackedPatch.textContent();
     verify(
       "P253-E2E-03w renderer-layout-only stubbed IPC: Toolbox changes list and diff open below the Toolbox button",
       composerTabCount === 0 &&
@@ -808,9 +812,13 @@ export async function runP253ChromeChecks({
     const compBox2 = await page2.locator(".composer").boundingBox();
     const popText = await page2.locator(".toolbox-pop .thread-changes-embedded").innerText();
     const fileRowCount = await page2.locator('.toolbox-pop .thread-changes-embedded [data-testid="thread-change-file-row"]').count();
-    await page2.locator('.toolbox-pop [data-testid="thread-change-file-row"]', { hasText: "tracked.txt" }).click();
-    await page2.waitForSelector(".toolbox-pop .thread-changes-embedded .git-patch", { timeout: 5000 });
-    const patchText = await page2.locator(".toolbox-pop .thread-changes-embedded .git-patch").innerText();
+    const trackedRow2 = page2.locator('.toolbox-pop [data-testid="thread-change-file-row"]', { hasText: "tracked.txt" });
+    if ((await trackedRow2.getAttribute("aria-expanded")) !== "true") await trackedRow2.click();
+    const trackedPatch2 = page2
+      .locator(".toolbox-pop .thread-changes-embedded .tc-file-card", { hasText: "tracked.txt" })
+      .locator(".git-patch");
+    await trackedPatch2.waitFor({ timeout: 5000 });
+    const patchText = await trackedPatch2.textContent();
     verify(
       "P253-E2E-03c real checkpoint IPC populates Toolbox changes rows and patch",
       composerTabCount === 0 &&
