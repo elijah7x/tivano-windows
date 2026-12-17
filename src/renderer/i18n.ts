@@ -1227,6 +1227,12 @@ const zhHans: Record<string, string> = {
     "使用已保存的主代理与子代理的模型搭配，子代理运行搭配指定的模型。",
   "The lead splits the work into roles and matches each to a model across providers.":
     "主代理把工作拆成不同角色，并为每个角色匹配合适服务商的模型。",
+  "on by default": "默认开启",
+  "Back": "返回",
+  "Set up combos in Settings › Sub-agent Modes.": "在「设置 › 子代理模式」中配置模型搭配。",
+  "The lead's effort · sub-agents run at %@ effort": "主代理强度 · 子代理以 %@ 强度运行",
+  "The lead's effort · sub-agents keep their own": "主代理强度 · 子代理沿用各自强度",
+  "Switch when no sub-agents are at work.": "没有子代理在工作时才能切换。",
   "New chats start on this mode; each chat switches it in the model picker. With no saved pair, Preset falls back to Same-model.":
     "新对话使用该模式；每个对话可在模型选择器中切换。没有保存的组合时，“模型搭配”回退为“同模型”。",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.":

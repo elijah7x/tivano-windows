@@ -14,14 +14,14 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import type { ChatThread, CodexModelCatalog, CodexModelOption } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import {
-  ChromeCheckbox,
-  ChromeSelect,
   ChromeSlider,
+  ChromeSwitch,
   ChromeTextInput,
 } from "./ChromeControls";
 import {
@@ -152,6 +152,55 @@ function ChipProviderGlyph({ size = 14 }: { size?: number }): React.JSX.Element 
   );
 }
 
+interface SubagentChoiceRowProps {
+  mode: "same" | "preset" | "adaptive";
+  title: string;
+  detail: string;
+  selected: boolean;
+  enabled: boolean;
+  onSelect: () => void;
+  footer?: ReactNode | undefined;
+}
+
+/** Frozen SubagentModeRow: a radio-style card whose title and detail both
+ *  select the mode; disabled rows keep the reason visible instead of
+ *  hiding the choice. */
+function SubagentChoiceRow(props: SubagentChoiceRowProps): React.JSX.Element {
+  const { mode, title, detail, selected, enabled, onSelect, footer } = props;
+  return (
+    <div
+      className={`subagent-choice${selected ? " selected" : ""}${enabled ? "" : " disabled"}`}
+      data-subagent-choice={mode}
+    >
+      <button
+        type="button"
+        role="radio"
+        aria-checked={selected}
+        disabled={!enabled}
+        className="subagent-choice-main"
+        onClick={onSelect}
+      >
+        <span className="subagent-choice-radio" aria-hidden="true">
+          {selected && <span className="subagent-choice-dot" />}
+        </span>
+        <span
+          className={`subagent-choice-mark${mode === "adaptive" ? " adaptive" : ""}`}
+          aria-hidden="true"
+        >
+          <span />
+          <span />
+          <span />
+        </span>
+        <span className="subagent-choice-copy">
+          <span className="subagent-choice-title">{title}</span>
+          <span className="subagent-choice-detail">{detail}</span>
+        </span>
+      </button>
+      {footer !== undefined && <div className="subagent-choice-footer">{footer}</div>}
+    </div>
+  );
+}
+
 export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const t = useT();
   const { thread } = props;
@@ -276,16 +325,23 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     [pinnedList, pinnedSections, visibleModels, optionById, selected],
   );
 
-  // P1-36: the sub-agent mode row from the frozen picker's
-  // SubagentModeRow set, bounded to a select in the model menu — shown
-  // while Hydra runs for app and chat; heads never get a mode.
+  // P0-13/P1-36: the frozen SubagentsCardSection and SubagentModeRow
+  // set — shown while Hydra runs for app and chat; heads never get a mode.
   const hydraOn =
     settings?.hydraEnabled !== false &&
     thread.hydraEnabled !== false &&
     !thread.hydraHead;
   const subagentVisible = hydraOn;
+  // Frozen SubagentsCardSection stays visible while sub-agents are off so
+  // the chat can switch them back on; only head threads omit the section.
+  const subagentControlsVisible = !thread.hydraHead;
+  const hydraBusy = (clientStore.snapshot?.threads ?? []).some(
+    (candidate) => candidate.hydraHead?.leadId === thread.id && candidate.turn !== null,
+  );
+  const canSwitchAdaptive = !hydraBusy;
   const subagentMode =
     thread.subagentMode ?? (thread.hydraPairId ? "preset" : "same");
+  const adaptiveSwitchLocked = subagentMode === "adaptive" && !canSwitchAdaptive;
   const pairs: HydraPair[] = hydraOn ? (settings?.hydraPairs ?? []) : [];
   const activePair =
     hydraOn && subagentMode === "preset" && thread.hydraPairId
@@ -306,13 +362,16 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const pickerEstimatedSize = useMemo(
     () =>
       !modelsExpanded
-        ? { width: 310, height: 140 }
+        ? {
+            width: 310,
+            height: !subagentControlsVisible ? 140 : hydraOn ? 410 : 190,
+          }
         : hasUserGroups
           ? { width: 390, height: 400 }
           : twoColumns
             ? { width: 520, height: 420 }
             : { width: 320, height: 400 },
-    [modelsExpanded, hasUserGroups, twoColumns],
+    [modelsExpanded, hasUserGroups, twoColumns, subagentControlsVisible, hydraOn],
   );
   const { popRef: dialogRef, position: dialogPos } = useAnchoredPopover<HTMLDivElement>({
     open: popOpen,
@@ -428,14 +487,14 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     model: string | null,
     effort: string | null,
     fastTier: string | null,
-    hydraPairId: string | null,
+    hydraPairId?: string | null,
   ) =>
     callApi("threads:set-model", {
       threadId: thread.id,
       model,
       effort,
       fastTier,
-      hydraPairId,
+      ...(hydraPairId !== undefined ? { hydraPairId } : {}),
     });
 
   const chooseModel = async (nextModel: string | null): Promise<boolean> => {
@@ -456,6 +515,8 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     if (pref?.fastMode === true && nextOption?.fastTier)
       nextTier = nextOption.fastTier;
     try {
+      // Frozen ModelList.choose: a model row is the choice of a model
+      // alone, so the chat leaves any pair it led with.
       await applyModelChoice(nextModel, nextEffort, nextTier, null);
     } catch {
       return false;
@@ -800,7 +861,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         onFocus={() => setActiveRightKey(key)}
         onClick={() => {
           void chooseModel(entry.modelId).then((ok) => {
-            if (ok) setPopOpen(false);
+            if (ok) setModelsExpanded(false);
           });
         }}
       >
@@ -840,7 +901,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         onFocus={() => setActiveRightKey(key)}
         onClick={() => {
           void chooseModel(null).then((ok) => {
-            if (ok) setPopOpen(false);
+            if (ok) setModelsExpanded(false);
           });
         }}
       >
@@ -1065,6 +1126,48 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     setPopOpen(true);
   };
 
+  const preferredPresetPair =
+    pairs.find((pair) => pair.id === settings?.lastHydraPairId) ??
+    pairs.find((pair) => pair.id === settings?.lastNewChatPairId) ??
+    pairs[0];
+  const presetConfigured = activePair !== undefined || preferredPresetPair !== undefined;
+  const selectPresetPair = (pair: HydraPair): void => {
+    void choosePair(pair);
+  };
+  const selectSubagentMode = (mode: "same" | "preset" | "adaptive"): void => {
+    if (props.readOnly) return;
+    if (mode === "preset") {
+      if (activePair === undefined) {
+        if (preferredPresetPair === undefined) return;
+        selectPresetPair(preferredPresetPair);
+        return;
+      }
+    }
+    if (mode === "adaptive" && !canSwitchAdaptive) return;
+    tryCall("threads:set-subagent-mode", {
+      threadId: thread.id,
+      mode,
+    });
+  };
+  const setSubagentsOn = (enabled: boolean): void => {
+    if (props.readOnly) return;
+    const calls: Promise<unknown>[] = [
+      callApi("threads:set-hydra", { threadId: thread.id, enabled }),
+    ];
+    if (enabled && settings?.hydraEnabled === false) {
+      calls.unshift(callApi("settings:set", { hydraEnabled: true }));
+    }
+    for (const call of calls) void call.catch(() => {});
+  };
+  const subagentEffortCaption = !hydraOn || efforts.length === 0
+    ? null
+    : activePair?.workerEffort
+      ? t("The lead's effort · sub-agents run at %@ effort").replace(
+          "%@",
+          effortTitle(activePair.workerEffort).toLocaleLowerCase(),
+        )
+      : t("The lead's effort · sub-agents keep their own");
+
   // P0-12: one fused chip (frozen ModelEffortButton @ v3.4.0) — provider
   // icon, model, effort and the sub-agent mode joined by "·", the whole
   // chip opening the model/effort panel. Narrow windows collapse it to
@@ -1104,7 +1207,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
               setPopOpen(false);
               return;
             }
-            openPopover(true, "model");
+            openPopover(false, "model");
           }}
         >
           <span className="me-provider" aria-hidden="true">
@@ -1268,12 +1371,97 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                         : t("Applies to the next turn")}
                 </div>
               )}
+              {subagentControlsVisible && (
+                <div className="subagent-card-section">
+                  <div className="subagent-section-head">
+                    <span className="subagent-section-title">{t("Sub-agents")}</span>
+                    {settings?.hydraDefaultEnabled !== false && (
+                      <span className="subagent-default-note">{t("on by default")}</span>
+                    )}
+                    <ChromeSwitch
+                      className="subagent-section-switch"
+                      checked={hydraOn}
+                      disabled={!!props.readOnly}
+                      aria-label={t("Sub-agents")}
+                      onChange={setSubagentsOn}
+                    />
+                  </div>
+                  {hydraOn && (
+                    <div className="subagent-choice-list">
+                      <SubagentChoiceRow
+                        mode="same"
+                        title={t("Same-model sub-agents")}
+                        detail={t("This model splits the work and hands parts to sub-agents running the same model.")}
+                        selected={subagentMode === "same"}
+                        enabled={!props.readOnly && !adaptiveSwitchLocked}
+                        onSelect={() => selectSubagentMode("same")}
+                      />
+                      <SubagentChoiceRow
+                        mode="preset"
+                        title={t("Preset sub-agents")}
+                        detail={
+                          !presetConfigured
+                            ? t("Set up combos in Settings › Sub-agent Modes.")
+                            : activePair !== undefined
+                              ? `${t("A saved lead and sub-agent combo; sub-agents run the combo's models.")} ${pairTitle(activePair)}`
+                              : t("A saved lead and sub-agent combo; sub-agents run the combo's models.")
+                        }
+                        selected={subagentMode === "preset"}
+                        enabled={!props.readOnly && presetConfigured && !adaptiveSwitchLocked}
+                        onSelect={() => selectSubagentMode("preset")}
+                      />
+                      <SubagentChoiceRow
+                        mode="adaptive"
+                        title={t("Adaptive sub-agents")}
+                        detail={
+                          canSwitchAdaptive
+                            ? t("The lead splits the work into roles and matches each to a model across providers.")
+                            : t("Switch when no sub-agents are at work.")
+                        }
+                        selected={subagentMode === "adaptive"}
+                        enabled={!props.readOnly && canSwitchAdaptive}
+                        onSelect={() => selectSubagentMode("adaptive")}
+                        footer={
+                          subagentMode === "adaptive" ? (
+                            <div
+                              className="subagent-auto-row"
+                              title={t("Adaptive heads go out at once; off, each role's model is confirmed first.")}
+                            >
+                              <span>{t("Auto-dispatch")}</span>
+                              <ChromeSwitch
+                                checked={settings?.chimeraAutoDispatch === true}
+                                disabled={!!props.readOnly}
+                                aria-label={t("Auto-dispatch")}
+                                onChange={(next) =>
+                                  tryCall("settings:set", { chimeraAutoDispatch: next })
+                                }
+                              />
+                            </div>
+                          ) : undefined
+                        }
+                      />
+                      {subagentEffortCaption !== null && (
+                        <div className="subagent-effort-caption">{subagentEffortCaption}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {modelsExpanded && <div className="effort-divider" />}
             {modelsExpanded && (
               <>
             <div className="model-pop-search-row">
+              <button
+                type="button"
+                className="model-pop-back"
+                aria-label={t("Back")}
+                title={t("Back")}
+                onClick={() => setModelsExpanded(false)}
+              >
+                ‹
+              </button>
               <ChromeTextInput
                 ref={searchRef}
                 type="search"
@@ -1415,95 +1603,17 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
               </>
             )}
             <div className="model-pop-footer">
-            {subagentVisible && (
-              <ChromeSelect
-                className="subagent-mode-select"
-                aria-label={t("Sub-agents")}
-                title={t("Sub-agent mode — applies to the next turn")}
-                value={subagentMode}
-                disabled={!!props.readOnly}
-                onChange={(e) =>
-                  tryCall("threads:set-subagent-mode", {
-                    threadId: thread.id,
-                    mode: e.target.value,
-                  })
-                }
-              >
-                <option
-                  value="same"
-                  title={t(
-                    "This model splits the work and hands parts to sub-agents running the same model.",
-                  )}
-                >
-                  {t("Same-model sub-agents")}
-                </option>
-                <option
-                  value="preset"
-                  title={t(
-                    "A saved lead and sub-agent combo; sub-agents run the combo's models.",
-                  )}
-                >
-                  {t("Preset sub-agents")}
-                </option>
-                <option
-                  value="adaptive"
-                  title={t(
-                    "The lead splits the work into roles and matches each to a model across providers.",
-                  )}
-                >
-                  {t("Adaptive sub-agents")}
-                </option>
-              </ChromeSelect>
-            )}
-            {subagentVisible && subagentMode === "adaptive" && (
-              <label
-                className="fast-tier"
-                title={t("Adaptive heads go out at once; off, each role's model is confirmed first.")}
-              >
-                <ChromeCheckbox
-                  type="checkbox"
-                  className="fast-tier-check"
-                  checked={settings?.chimeraAutoDispatch === true}
-                  disabled={!!props.readOnly}
-                  onChange={(e) =>
-                    tryCall("settings:set", { chimeraAutoDispatch: e.target.checked })
-                  }
-                />
-                {t("Auto-dispatch")}
-              </label>
-            )}
-            {tierId !== null && (
-              <label
-                className="fast-tier"
-                title={t("Fast service tier — applies to the next turn")}
-              >
-                <ChromeCheckbox
-                  type="checkbox"
-                  className="fast-tier-check"
-                  checked={thread.codexServiceTier === tierId}
-                  disabled={!!props.readOnly}
-                  onChange={(e) =>
-                    set(
-                      thread.codexModel ?? null,
-                      thread.codexEffort ?? null,
-                      e.target.checked ? tierId : null,
-                    )
-                  }
-                />
-                {t("Fast tier")}
-              </label>
-            )}
-            <span className="model-note">
-              {catalog === null
-                ? t("Loading model list…")
-                : catalog.state === "pending" || catalog.state === "unavailable"
-                  ? translateError(t, catalog.reason)
-                  : catalog.state === "unsupported"
+              <span className="model-note">
+                {catalog === null
+                  ? t("Loading model list…")
+                  : catalog.state === "pending" || catalog.state === "unavailable"
                     ? translateError(t, catalog.reason)
-                    : reported
-                      ? `${t("Provider reports")}: ${reported}`
-                      : t("Applies to the next turn")}
-            </span>
+                    : catalog.state === "unsupported"
+                      ? translateError(t, catalog.reason)
+                      : reported
+                        ? `${t("Provider reports")}: ${reported}`
+                        : t("Applies to the next turn")}
+              </span>
             </div>
           </div>
         )}
