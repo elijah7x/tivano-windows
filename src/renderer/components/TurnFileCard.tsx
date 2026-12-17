@@ -4,9 +4,12 @@
 // and the FileChangeSummary shape used by ThreadRuntime.parsedDiff.
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import type { CheckpointChangeSummary, CheckpointFileChange } from "../../shared/types";
 import { api, callApi } from "../client";
 import { useT } from "../locale";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 function DiffStatLabel(props: { additions: number; deletions: number }): React.JSX.Element {
   return (
@@ -48,10 +51,32 @@ export function TurnFileCard(props: {
   const [changes, setChanges] = useState<CheckpointChangeSummary | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [filesPos, setFilesPos] = useState<{ left: number; top: number } | null>(null);
+  const [filesAnchor, setFilesAnchor] = useState<AnchorRect | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
   const gen = useRef(0);
+  const fileCount = changes?.files.length ?? 0;
+  const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
+    open: filesOpen,
+    targetKey: `${props.threadId}:${props.turnId}:${fileCount}`,
+    ...(filesAnchor ? { initialAnchor: filesAnchor } : {}),
+    anchorRef: titleButtonRef,
+    estimatedSize: {
+      width: 360,
+      height: Math.min(
+        560,
+        Math.max(80, Math.min(fileCount, 12) * 34 + (fileCount > 12 ? 34 : 0) + (props.onPreview ? 48 : 0)),
+      ),
+    },
+    preferredSide: "bottom",
+    align: "start",
+    constrainSideHeight: true,
+    gap: 6,
+    margin: 8,
+    maxWidth: 360,
+    maxHeight: 560,
+    layoutKey: `${fileCount}:${props.onPreview ? "preview" : "no-preview"}`,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -84,10 +109,10 @@ export function TurnFileCard(props: {
   useEffect(() => {
     if (!filesOpen && !confirmOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setFilesOpen(false);
-        setConfirmOpen(false);
-      }
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setFilesOpen(false);
+      setConfirmOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -101,7 +126,7 @@ export function TurnFileCard(props: {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [filesOpen, confirmOpen]);
+  }, [filesOpen, confirmOpen, popRef]);
 
   if (!changes || changes.files.length === 0) return null;
   const files = changes.files;
@@ -109,13 +134,7 @@ export function TurnFileCard(props: {
   const openFiles = () => {
     if (!filesOpen) {
       const rect = titleButtonRef.current?.getBoundingClientRect();
-      if (rect) {
-        const width = 360;
-        setFilesPos({
-          left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-          top: rect.bottom + 6,
-        });
-      }
+      setFilesAnchor(rect ? rectToAnchor(rect) : null);
     }
     setFilesOpen((open) => !open);
   };
@@ -160,40 +179,44 @@ export function TurnFileCard(props: {
       >
         ±
       </button>
-      {filesOpen && filesPos && (
-        <div
-          className="turn-files-pop"
-          role="dialog"
-          aria-label={title}
-          style={{ left: filesPos.left, top: filesPos.top }}
-        >
-          {files.slice(0, 12).map((file) => (
-            <div className="turn-file-row" key={file.path}>
-              <code className="turn-file-path" title={file.path}>{file.path}</code>
-              <span className="turn-file-row-stats">{fileStat(file, t)}</span>
-            </div>
-          ))}
-          {files.length > 12 && (
-            <div className="turn-file-overflow">
-              {turnFilesOverflowLabel(files.length, t)}
-            </div>
-          )}
-          {props.onPreview && (
-            <div className="turn-file-pop-footer">
-              <button
-                type="button"
-                className="ckpt-preview-btn"
-                onClick={() => {
-                  setFilesOpen(false);
-                  props.onPreview?.();
-                }}
-              >
-                {t("Preview restore")}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {filesOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popRef}
+            className="turn-files-pop"
+            role="dialog"
+            aria-label={title}
+            style={anchoredPopoverStyle(position)}
+          >
+            {files.slice(0, 12).map((file) => (
+              <div className="turn-file-row" key={file.path}>
+                <code className="turn-file-path" title={file.path}>{file.path}</code>
+                <span className="turn-file-row-stats">{fileStat(file, t)}</span>
+              </div>
+            ))}
+            {files.length > 12 && (
+              <div className="turn-file-overflow">
+                {turnFilesOverflowLabel(files.length, t)}
+              </div>
+            )}
+            {props.onPreview && (
+              <div className="turn-file-pop-footer">
+                <button
+                  type="button"
+                  className="ckpt-preview-btn"
+                  onClick={() => {
+                    setFilesOpen(false);
+                    props.onPreview?.();
+                  }}
+                >
+                  {t("Preview restore")}
+                </button>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
       {confirmOpen && (
         <div className="turn-revert-pop" role="alertdialog" aria-label={t("Revert from this turn")}>
           <div className="turn-revert-title">{t("Revert this turn and everything after it?")}</div>

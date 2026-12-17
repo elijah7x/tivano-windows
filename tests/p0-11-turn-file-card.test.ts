@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { turnFileTitle, turnFilesOverflowLabel } from "../src/renderer/components/TurnFileCard";
 import { translate } from "../src/renderer/i18n";
+import { anchorPopover } from "../src/shared/popoverAnchor";
 
 const tEn = (key: string, ...vars: string[]) => translate("en", key, vars);
 const tZh = (key: string, ...vars: string[]) => translate("zh-Hans", key, vars);
@@ -63,5 +64,33 @@ describe("P0-11 shared timeline pill geometry", () => {
     expect(review).toContain("border: 0");
     expect(css).toContain(".hydra-working-chevron");
     expect(css).toContain(".timeline-hydra-review .hydra-review > summary::after");
+  });
+
+  it("portals the files popover out of the timeline and uses the clamping anchor hook", () => {
+    const src = readFileSync(join(__dirname, "../src/renderer/components/TurnFileCard.tsx"), "utf8");
+    expect(src).toContain("createPortal(");
+    expect(src).toContain("document.body");
+    expect(src).toContain("useAnchoredPopover");
+    expect(src).toContain('preferredSide: "bottom"');
+    expect(src).toContain("constrainSideHeight: true");
+    expect(src).not.toContain("top: rect.bottom + 6");
+  });
+
+  it("flips a tail-anchored files popover above the pill instead of clipping it", () => {
+    const position = anchorPopover({
+      anchor: { left: 40, right: 300, top: 730, bottom: 760, width: 260, height: 30 },
+      popover: { width: 360, height: 420 },
+      viewport: { width: 800, height: 800 },
+      preferredSide: "bottom",
+      align: "start",
+      constrainSideHeight: true,
+      gap: 6,
+      margin: 8,
+      maxWidth: 360,
+      maxHeight: 560,
+    });
+    expect(position.side).toBe("top");
+    expect(position.left).toBe(40);
+    expect(position.top + Math.min(420, position.maxHeight)).toBeLessThanOrEqual(724);
   });
 });
