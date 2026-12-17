@@ -114,19 +114,26 @@ export async function runSlashChecks({
     await names(page),
   );
 
-  // Mouse pick → chip, Enter sends the command: /plan toggles the mode.
+  // Mouse pick follows the frozen built-in plan path: it toggles the mode
+  // immediately instead of dropping a chip or sending a command.
+  const recencyBeforePlanPick = (await snap(page)).recentCommands?.codex ?? [];
   await page.locator(".suggest-row").first().dispatchEvent("mousedown");
-  await page.waitForSelector(".cmd-chip");
-  await page.keyboard.press("Enter");
-  const s1 = await waitSnap(
+  await waitSnap(
     page,
     (x) => x.threads.find((y) => y.id === tid)?.interactionMode === "plan",
   );
-  verify("SL-09 picked /plan chip sends and toggles plan mode", true);
+  await new Promise((r) => setTimeout(r, 150));
+  const s1 = await snap(page);
   verify(
-    "SL-10 the use was recorded under the provider key",
-    s1.recentCommands?.codex?.[0] === "plan",
-    s1.recentCommands,
+    "SL-09 picked /plan toggles plan mode without a command chip",
+    s1.threads.find((y) => y.id === tid)?.interactionMode === "plan" &&
+      (await page.locator(".composer textarea").inputValue()) === "" &&
+      (await page.$$(".cmd-chip")).length === 0,
+  );
+  verify(
+    "SL-10 the direct pick does not record a sent command",
+    JSON.stringify(s1.recentCommands?.codex ?? []) === JSON.stringify(recencyBeforePlanPick),
+    { before: recencyBeforePlanPick, after: s1.recentCommands?.codex ?? [] },
   );
 
   // Recency now leads the empty-query ordering.
