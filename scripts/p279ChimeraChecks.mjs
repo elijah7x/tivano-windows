@@ -81,7 +81,7 @@ export async function runP279ChimeraChecks({
 
   try {
   await page.locator('button[title="New thread"]').click();
-  await page.waitForSelector(".chat-head h1", { timeout: 8000 });
+  await page.waitForSelector(".chat-head .chat-title-btn", { timeout: 8000 });
   const leadId = (await snap(page)).selectedThreadId;
 
   await page.evaluate(
@@ -114,7 +114,7 @@ export async function runP279ChimeraChecks({
       (await page.locator(".hydra-intro-pop").count()) === 0,
     idleText.slice(0, 160),
   );
-  await page.locator(".chat-head h1").click();
+  await page.locator(".timeline").click({ position: { x: 12, y: 12 } });
   await page.waitForSelector(".hydra-idle-pop", { state: "detached", timeout: 5000 });
 
   await page.evaluate(

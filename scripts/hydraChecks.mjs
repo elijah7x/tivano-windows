@@ -1194,7 +1194,7 @@ export async function runHydraChecks({
     idleText.slice(0, 160),
   );
   // Outside click dismisses it.
-  await page3.locator(".chat-head h1").click();
+  await page3.locator(".timeline").click({ position: { x: 12, y: 12 } });
   await page3.waitForSelector(".hydra-idle-pop", { state: "detached", timeout: 8000 });
 
   // HY-48: right-click → the per-chat switch; flipping off writes the
@@ -1291,7 +1291,7 @@ export async function runHydraChecks({
     briefPop.slice(0, 200),
   );
   await page3.screenshot({ path: join(outDir, "hydra-brief.png") });
-  await page3.locator(".chat-head h1").click();
+  await page3.locator(".timeline").click({ position: { x: 12, y: 12 } });
   await page3.waitForSelector(".hydra-brief-pop", { state: "detached", timeout: 8000 });
 
   // HY-54: P2-76 adaptive model-assignment waits surface the full attention state.

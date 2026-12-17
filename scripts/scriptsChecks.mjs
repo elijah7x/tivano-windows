@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clickWorkspaceAction } from "./chatChromeHelpers.mjs";
 
 const GIT = "/usr/bin/git";
 function git(cwd, args) {
@@ -182,8 +183,7 @@ export async function runScriptsChecks({
   verify("SCR-06 unknown script id reports unavailable", unknown.unavailable === "unknown-script", unknown);
 
   // --- dialog lists scripts and runs them -----------------------------------
-  await page.locator(".more-controls-btn").click();
-  await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "Scripts" }).click();
+  await clickWorkspaceAction(page, "Scripts");
   await page.locator(".scripts-dialog").waitFor({ timeout: 10000 });
   const rows = await page.locator(".scripts-dialog .script-row").count();
   verify("SCR-07 dialog lists both scripts", rows === 2, rows);

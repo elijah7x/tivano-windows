@@ -89,7 +89,7 @@ export async function runGitCommitChecks({
       threadId.id,
     );
     if ((await page.locator(".git-panel").count()) === 0)
-      await page.locator(".term-toggle", { hasText: "Git" }).click();
+      await page.keyboard.press("Control+D");
     await page.locator(".git-panel").waitFor({ timeout: 10000 });
     await page.locator(".git-refresh").click();
     await page.waitForFunction(

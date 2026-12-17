@@ -2385,4 +2385,11 @@ export const ko: Record<string, string> = {
   "Or drop a folder anywhere in this window.": "또는 이 창의 아무 곳에나 폴더를 끌어다 놓으세요.",
   "Add key": "키 추가",
   "Open Settings › Provider management": "설정 › 제공자 관리 열기",
+  "Copy title": "제목 복사",
+  "Rename…": "이름 변경…",
+  "Thread title": "스레드 제목",
+  "Thread title — click to copy or rename": "스레드 제목 — 클릭하여 복사하거나 이름 변경",
+  "Title": "제목",
+  "Workspace actions": "작업 공간 작업",
+  "%@ - click to open Changes · Git": "%@ - 클릭하여 변경 · Git 열기",
 };

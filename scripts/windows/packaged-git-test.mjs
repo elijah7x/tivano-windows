@@ -530,7 +530,7 @@ try {
           `kind=${d?.kind} reason=${d?.reason ?? ""}`);
       }
       // The panel must really render — open it once for the run.
-      await page.locator('button.term-toggle[title="Git"]').click();
+      await page.keyboard.press("Control+D");
       const panelShown = await page.waitForSelector(".git-panel", { timeout: 8000 })
         .then(() => page.locator(".git-panel").innerText().catch(() => ""))
         .catch(() => null);
@@ -538,7 +538,7 @@ try {
         typeof panelShown === "string" && panelShown.includes("main") && panelShown.includes("tracked.txt"),
         String(panelShown).slice(0, 160));
       await bounded(page.screenshot({ path: join(outDir, "git-mixed.png") }), "Git screenshot");
-      await page.locator('button.term-toggle[title="Git"]').click();
+      await page.keyboard.press("Control+D");
     } else if (key === "unborn") {
       check("unborn repo → ready with unborn HEAD",
         snap?.kind === "ready" && snap.branch?.unborn === true,

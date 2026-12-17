@@ -484,10 +484,10 @@ try {
   check("resize reflected in console", rDone && wOk, wOk ? "W:120:E" : "width not 120");
 
   captureAppChildren(r1.owner.mainIdentity);
-  await page.locator('button.term-toggle[title="Terminal"]').click();
+  await page.keyboard.press("Control+J");
   await page.waitForSelector(".term-panel .xterm-screen");
   await bounded(page.screenshot({ path: join(outDir, "windows-terminal.png") }), "terminal screenshot");
-  await page.locator('button.term-toggle[title="Terminal"]').click();
+  await page.keyboard.press("Control+J");
 
   // Natural shell exit → exitCode surfaces, state exited.
   await typeCommand(page, term.id, termView.incarnation, "exit 7");

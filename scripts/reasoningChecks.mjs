@@ -44,7 +44,7 @@ export async function runReasoningChecks({
     await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(`button[title="New thread in ${name}"]`);
     await page.locator(`button[title="New thread in ${name}"]`).click();
-    await page.waitForSelector(".chat-head h1");
+    await page.waitForSelector(".chat-head .chat-title-btn");
     return (await snap(page)).selectedThreadId;
   };
 
@@ -122,7 +122,7 @@ export async function runReasoningChecks({
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.waitForSelector(".chat-head h1", { timeout: 10000 });
+  await page.waitForSelector(".chat-head .chat-title-btn", { timeout: 10000 });
   verify(
     "REASON-05 restored turn renders no thinking row (frozen)",
     (await page.locator(".reasoning-block").count()) === 0,

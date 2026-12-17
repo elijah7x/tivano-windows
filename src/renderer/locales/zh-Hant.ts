@@ -2385,4 +2385,11 @@ export const zhHant: Record<string, string> = {
   "Or drop a folder anywhere in this window.": "或將資料夾拖放到此視窗的任意位置。",
   "Add key": "新增金鑰",
   "Open Settings › Provider management": "開啟「設定 › 供應商管理」",
+  "Copy title": "拷貝標題",
+  "Rename…": "重新命名…",
+  "Thread title": "對話標題",
+  "Thread title — click to copy or rename": "對話標題 — 點一下可拷貝或重新命名",
+  "Title": "標題",
+  "Workspace actions": "工作區動作",
+  "%@ - click to open Changes · Git": "%@ - 點一下開啟「變更 · Git」",
 };

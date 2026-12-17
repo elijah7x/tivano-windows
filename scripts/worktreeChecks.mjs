@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clickWorkspaceAction } from "./chatChromeHelpers.mjs";
 
 const GIT = "/usr/bin/git";
 function git(cwd, args) {
@@ -93,8 +94,7 @@ export async function runWorktreeChecks({
   );
 
   // --- UI: open the worktree dialog, create with a named branch -----------
-  await page.locator(".more-controls-btn").click();
-  await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "Thread worktree" }).click();
+  await clickWorkspaceAction(page, "Thread worktree");
   await page.locator(".wt-dialog").waitFor({ timeout: 10000 });
   await page.locator(".wt-dialog .wt-input").fill("feat-e2e");
   await page.locator(".wt-dialog .primary").click();
@@ -152,8 +152,7 @@ export async function runWorktreeChecks({
   );
 
   // --- dirty worktree refuses removal; clean removes + unbinds ------------
-  await page.locator(".more-controls-btn").click();
-  await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "Thread worktree" }).click();
+  await clickWorkspaceAction(page, "Thread worktree");
   await page.locator(".wt-dialog").waitFor({ timeout: 10000 });
   await page.locator(".wt-dialog button.danger").click();
   await page.waitForFunction(

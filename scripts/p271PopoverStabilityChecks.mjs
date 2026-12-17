@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, 
 import { join } from "node:path";
 
 import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
+import { openChangesGitTab, openWorkspaceActions } from "./chatChromeHelpers.mjs";
 
 function git(cwd, args) {
   return execFileSync("git", args, {
@@ -344,15 +345,15 @@ export async function runP271PopoverStabilityChecks({
     await page.keyboard.press("Escape");
     await page.waitForSelector(".row-menu", { state: "detached", timeout: 5000 });
 
-    // PS-02: Header More controls overflow keeps top-right pinned while async editors load.
-    await page.locator(".more-controls-btn").click();
-    await page.waitForSelector(".more-controls-menu", { timeout: 5000 });
-    const moreBtnBox = await readRect(".more-controls-btn");
-    const moreInitial = await readRect(".more-controls-menu");
+    // PS-02: Toolbox workspace-actions overflow keeps its end pinned while async editors load.
+    await openWorkspaceActions(page);
+
+    const moreBtnBox = await readRect(".toolbox-actions-btn");
+    const moreInitial = await readRect(".toolbox-actions-menu");
     await new Promise((r) => setTimeout(r, 250));
-    const moreSettled = await readRect(".more-controls-menu");
+    const moreSettled = await readRect(".toolbox-actions-menu");
     verify(
-      "PS-02 More controls overflow keeps top-right pinned during async Open-in settling",
+      "PS-02 workspace-actions overflow keeps end pinned during async Open-in settling",
       Boolean(
         moreBtnBox &&
           moreInitial &&
@@ -366,7 +367,7 @@ export async function runP271PopoverStabilityChecks({
       { moreBtnBox, moreInitial, moreSettled },
     );
     await page.keyboard.press("Escape");
-    await page.waitForSelector(".more-controls-menu", { state: "detached", timeout: 5000 });
+    await page.waitForSelector(".toolbox-actions-menu", { state: "detached", timeout: 5000 });
 
     // PS-03: Effort popover + expanded two-column model/combo list stay anchored without post-open jump.
     await page.locator(".effort-picker-btn").click();
@@ -419,7 +420,7 @@ export async function runP271PopoverStabilityChecks({
     await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 });
 
     // PS-04: Constrained-window placement (860x560 minimum window size) clamps model/combo,
-    // bottom-row thread overflow, and More controls cleanly inside the viewport.
+    // bottom-row thread overflow, and workspace actions cleanly inside the viewport.
     const priorBounds = await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       if (!win) return null;
@@ -473,11 +474,11 @@ export async function runP271PopoverStabilityChecks({
     await page.keyboard.press("Escape");
     await page.waitForSelector(".row-menu", { state: "detached", timeout: 5000 });
 
-    await page.locator(".more-controls-btn").click();
-    await page.waitForSelector(".more-controls-menu", { timeout: 5000 });
-    const constrainedMoreMenu = await readRect(".more-controls-menu");
+    await openWorkspaceActions(page);
+
+    const constrainedMoreMenu = await readRect(".toolbox-actions-menu");
     verify(
-      "PS-04c constrained window keeps More controls menu inside viewport",
+      "PS-04c constrained window keeps workspace-actions menu inside viewport",
       Boolean(
         constrainedMoreMenu &&
           constrainedMoreMenu.left >= 8 &&
@@ -488,10 +489,11 @@ export async function runP271PopoverStabilityChecks({
       constrainedMoreMenu,
     );
     await page.keyboard.press("Escape");
-    await page.waitForSelector(".more-controls-menu", { state: "detached", timeout: 5000 });
+    await page.waitForSelector(".toolbox-actions-menu", { state: "detached", timeout: 5000 });
 
     // PS-04d..h: the audit follow-up's migrated button popovers use the same
     // fixed anchored path and remain inside the minimum-size window.
+    await openChangesGitTab(page);
     await page.waitForFunction(
       () => {
         const btn = document.querySelector(".branch-btn");
@@ -544,7 +546,7 @@ export async function runP271PopoverStabilityChecks({
     await page.waitForSelector(".branch-menu-pop", { state: "detached", timeout: 5000 });
 
     if ((await page.locator(".git-panel").count()) === 0) {
-      await page.locator('.term-toggle[title="Git"]').click();
+      await page.keyboard.press("Control+D");
     }
     await page.waitForSelector(".git-panel", { timeout: 10000 });
     // At the minimum height the bottom dock is partly covered by the composer;
@@ -607,7 +609,7 @@ export async function runP271PopoverStabilityChecks({
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".git-menu", { state: "detached", timeout: 5000 });
-    await page.locator('.term-toggle[title="Git"]').click();
+    await page.keyboard.press("Control+D");
     await page.waitForSelector(".git-panel", { state: "detached", timeout: 10000 });
 
     await page.locator(".hydra-mark").click();

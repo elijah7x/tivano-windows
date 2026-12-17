@@ -2385,4 +2385,11 @@ export const ja: Record<string, string> = {
   "Or drop a folder anywhere in this window.": "またはこのウィンドウの任意の場所にフォルダーをドロップしてください。",
   "Add key": "キーを追加",
   "Open Settings › Provider management": "「設定」›「プロバイダー管理」を開く",
+  "Copy title": "タイトルをコピー",
+  "Rename…": "名前を変更…",
+  "Thread title": "スレッドタイトル",
+  "Thread title — click to copy or rename": "スレッドタイトル — クリックしてコピーまたは名前を変更",
+  "Title": "タイトル",
+  "Workspace actions": "ワークスペースアクション",
+  "%@ - click to open Changes · Git": "%@ - クリックして変更 · Git を開く",
 };

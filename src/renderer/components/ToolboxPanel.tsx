@@ -20,6 +20,7 @@ import type { PlacementAction, TerminalPlacement, ToolboxTab } from "../terminal
 import { TerminalPanel } from "./TerminalPanel";
 import { ThreadChangesEmbedded } from "./ThreadChangesTab";
 import { ToolboxGit } from "./ToolboxGit";
+import { GitPanel } from "./GitPanel";
 import { BranchMenu } from "./BranchMenu";
 import { OpenInItems } from "./OpenInMenu";
 import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
@@ -395,6 +396,7 @@ export function ToolboxPanel(props: {
       type="button"
       role="tab"
       className={`toolbox-tab${tab === id ? " on" : ""}`}
+      data-tab={id}
       aria-selected={tab === id}
       onClick={() => onPlacement({ type: "selectTab", tab: id })}
     >
@@ -468,24 +470,29 @@ export function ToolboxPanel(props: {
                 <ThreadChangesEmbedded threadId={threadId} unavailable={props.thread.worktreeDir !== undefined} />
               </div>
               {props.git ? (
-                <ToolboxGit
-                  projectId={props.git.projectId}
-                  readOnly={props.readOnly === true}
-                  worktree={props.git.worktree}
-                  running={props.git.running}
-                  refreshKey={props.refreshKey}
-                  branchControls={props.branch ? (
-                    <BranchMenu
-                      threadId={threadId}
-                      worktree={props.branch.worktree}
-                      directory={props.branch.directory}
-                      running={props.branch.running}
-                      readOnly={props.readOnly === true}
-                      {...(props.branch.onWorktree ? { onWorktree: props.branch.onWorktree } : {})}
-                      {...(props.branch.onBranchesChanged ? { onChanged: props.branch.onBranchesChanged } : {})}
-                    />
-                  ) : undefined}
-                />
+                <>
+                  <ToolboxGit
+                    projectId={props.git.projectId}
+                    readOnly={props.readOnly === true}
+                    worktree={props.git.worktree}
+                    running={props.git.running}
+                    refreshKey={props.refreshKey}
+                    branchControls={props.branch ? (
+                      <BranchMenu
+                        threadId={threadId}
+                        worktree={props.branch.worktree}
+                        directory={props.branch.directory}
+                        running={props.branch.running}
+                        readOnly={props.readOnly === true}
+                        {...(props.branch.onWorktree ? { onWorktree: props.branch.onWorktree } : {})}
+                        {...(props.branch.onBranchesChanged ? { onChanged: props.branch.onBranchesChanged } : {})}
+                      />
+                    ) : undefined}
+                  />
+                  <div className="toolbox-git-detail">
+                    <GitPanel thread={props.thread} readOnly={props.readOnly === true} />
+                  </div>
+                </>
               ) : (
                 <div className="toolbox-git-note" role="status">
                   {t("Git is not available for this project")}

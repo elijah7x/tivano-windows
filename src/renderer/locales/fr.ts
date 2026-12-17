@@ -2385,4 +2385,11 @@ export const fr: Record<string, string> = {
   "Or drop a folder anywhere in this window.": "Ou déposez un dossier n’importe où dans cette fenêtre.",
   "Add key": "Ajouter une clé",
   "Open Settings › Provider management": "Ouvrir Réglages › Gestion des fournisseurs",
+  "Copy title": "Copier le titre",
+  "Rename…": "Renommer…",
+  "Thread title": "Titre de la conversation",
+  "Thread title — click to copy or rename": "Titre de la conversation — cliquez pour copier ou renommer",
+  "Title": "Titre",
+  "Workspace actions": "Actions de l’espace de travail",
+  "%@ - click to open Changes · Git": "%@ - cliquer pour ouvrir Modifications · Git",
 };

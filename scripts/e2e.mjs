@@ -289,7 +289,7 @@ try {
 
   // a thread scoped inside that project via its group "+" affordance
   await page.locator(`button[title="New thread in Demo Project"]`).click();
-  await page.waitForSelector(".chat-head h1");
+  await page.waitForSelector(".chat-head .chat-title-btn");
   const afterScoped = await snap(page);
   const scoped = afterScoped.threads.find((t) => t.id === afterScoped.selectedThreadId);
   check(
@@ -320,12 +320,12 @@ try {
     window.tivano.invoke("settings:set", { newThreadLocation: "recent" }),
   );
 
-  const badge = page.locator(".chat-head .badge.mock");
+  const mockPlaceholder = await page.locator(".composer textarea").getAttribute("placeholder");
   check(
-    "mock provider badge is visibly labelled",
-    (await badge.count()) === 1 &&
-      (await badge.isVisible()) &&
-      /Mock Provider|模拟提供方/.test(await badge.innerText()),
+    "mock provider is visibly labelled in the composer and absent from the header",
+    /Mock Provider|模拟提供方/.test(mockPlaceholder ?? "") &&
+      (await page.locator(".chat-head .badge.mock").count()) === 0,
+    mockPlaceholder ?? "missing placeholder",
   );
 
   // send a prompt that triggers the scripted approval — bind the turn id
@@ -525,15 +525,16 @@ try {
   await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Synthetic Project");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in Synthetic Project"]').click();
-  await page.waitForSelector(".chat-head h1");
+  await page.waitForSelector(".chat-head .chat-title-btn");
   const s3thread = (await snap(page)).selectedThreadId;
-  const synBadge = page.locator(".chat-head .badge.mock");
+  const synPlaceholder = await page.locator(".composer textarea").getAttribute("placeholder");
   check(
-    "synthetic child badge labels the controlled local process",
-    (await synBadge.isVisible()) &&
-      /Synthetic stdio|合成子进程/.test(await synBadge.innerText()),
+    "synthetic child labels the controlled local process in the composer, not the header",
+    /Synthetic stdio|合成子进程/.test(synPlaceholder ?? "") &&
+      (await page.locator(".chat-head .badge.mock").count()) === 0,
+    synPlaceholder ?? "missing placeholder",
   );
-  await page.screenshot({ path: join(outDir, "08-synthetic-stdio-badge.png") });
+  await page.screenshot({ path: join(outDir, "08-synthetic-stdio-chrome.png") });
 
   await page.locator(".composer textarea").fill("[syn:approval] controlled step");
   await page.keyboard.press("Enter");
@@ -559,9 +560,17 @@ try {
 
   // zh-Hans synthetic state — real localized copy on screen, not key checks
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.waitForSelector(".chat-head .badge.mock", { timeout: 5000 });
-  const zhBadgeText = await page.locator(".chat-head .badge.mock").innerText();
-  check("zh-Hans synthetic badge is rendered", /合成子进程/.test(zhBadgeText), zhBadgeText);
+  await page.waitForFunction(
+    () => document.querySelector(".composer textarea")?.getAttribute("placeholder")?.includes("合成子进程"),
+    null,
+    { timeout: 5000 },
+  );
+  const zhSyntheticPlaceholder = await page.locator(".composer textarea").getAttribute("placeholder");
+  check(
+    "zh-Hans synthetic provider label is rendered",
+    /合成子进程/.test(zhSyntheticPlaceholder ?? ""),
+    zhSyntheticPlaceholder ?? "missing placeholder",
+  );
   await page.screenshot({ path: join(outDir, "11-synthetic-zh-hans.png") });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
@@ -589,7 +598,7 @@ try {
   await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "No Workspace");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in No Workspace"]').click();
-  await page.waitForSelector(".chat-head h1");
+  await page.waitForSelector(".chat-head .chat-title-btn");
   const s4thread = (await snap(page)).selectedThreadId;
   await page.locator(".composer textarea").fill("will not run");
   await page.keyboard.press("Enter");
@@ -610,7 +619,7 @@ try {
   await page.screenshot({ path: join(outDir, "12-workspace-not-configured.png") });
   // zh-Hans error banner — localized chrome over the real error state
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.waitForSelector(".chat-head h1", { timeout: 5000 });
+  await page.waitForSelector(".chat-head .chat-title-btn", { timeout: 5000 });
   await page.screenshot({ path: join(outDir, "13-workspace-zh-hans.png") });
   const s4close = await boundedClose(app, proc);
   ledger.exited = s4close.exited;
@@ -729,16 +738,16 @@ try {
   await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), "Codex Project");
   await page.waitForSelector(".group-name");
   await page.locator('button[title="New thread in Codex Project"]').click();
-  await page.waitForSelector(".chat-head h1");
+  await page.waitForSelector(".chat-head .chat-title-btn");
   const s7thread = (await snap(page)).selectedThreadId;
-  const codexBadge = page.locator(".chat-head .badge.mock");
+  const codexPlaceholder = await page.locator(".composer textarea").getAttribute("placeholder");
   check(
-    "codex fixture badge is labelled (not mock, not real-CLI)",
-    (await codexBadge.isVisible()) &&
-      /Codex fixture|Codex 夹具/.test(await codexBadge.innerText()),
-    await codexBadge.innerText(),
+    "codex fixture keeps the provider badge out of the header",
+    /Codex/.test(codexPlaceholder ?? "") &&
+      (await page.locator(".chat-head .badge.mock").count()) === 0,
+    codexPlaceholder ?? "missing placeholder",
   );
-  await page.screenshot({ path: join(outDir, "17-codex-fixture-badge.png") });
+  await page.screenshot({ path: join(outDir, "17-codex-fixture-chrome.png") });
 
   // approval scenario → the frozen decision card (server-offered
   // availableDecisions, not a synthetic once/deny)
@@ -797,9 +806,18 @@ try {
 
   // zh-Hans codex state
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.waitForSelector(".chat-head .badge.mock", { timeout: 5000 });
-  const zhCodexBadge = await page.locator(".chat-head .badge.mock").innerText();
-  check("zh-Hans codex badge is rendered", /Codex/.test(zhCodexBadge), zhCodexBadge);
+  await page.waitForFunction(
+    () => document.querySelector(".composer textarea")?.getAttribute("placeholder")?.includes("Codex"),
+    null,
+    { timeout: 5000 },
+  );
+  const zhCodexPlaceholder = await page.locator(".composer textarea").getAttribute("placeholder");
+  check(
+    "zh-Hans codex provider label is rendered",
+    /Codex/.test(zhCodexPlaceholder ?? "") &&
+      (await page.locator(".chat-head .badge.mock").count()) === 0,
+    zhCodexPlaceholder ?? "missing placeholder",
+  );
   await page.screenshot({ path: join(outDir, "20-codex-zh-hans.png") });
 
   // zh-Hans permission card: the frozen turn-scoped option "Allow once"
@@ -1164,7 +1182,7 @@ try {
   );
 
   // Open the panel — the real xterm mounts.
-  await page.click(".term-toggle");
+  await page.keyboard.press("Control+J");
   await page.waitForSelector(".term-panel .xterm", { timeout: 10000 });
   check("xterm instance mounted in the panel", true);
   const terminalStyle = await page.evaluate(() => {
@@ -1302,7 +1320,7 @@ try {
 
   // zh-Hans chrome + EN/UNAVAILABLE evidence before quitting.
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await page.locator(".term-toggle").filter({ hasText: "终端" }).waitFor({ timeout: 10000 });
+  await page.locator('.term-panel[aria-label="终端"]').waitFor({ timeout: 10000 });
   await page.screenshot({ path: join(outDir, "25-terminal-zh.png") });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
@@ -1425,7 +1443,7 @@ try {
 
   // Open the shared dock on the Git side — no snapshot exists until the
   // explicit refresh.
-  await page.locator(".term-toggle").filter({ hasText: "Git" }).click();
+  await page.keyboard.press("Control+D");
   await page.locator(".git-panel").waitFor({ timeout: 10000 });
   const ov0 = await page.evaluate(
     (pid) => window.tivano.invoke("git:overview", { projectId: pid }),

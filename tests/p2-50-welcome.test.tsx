@@ -470,6 +470,12 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
   it("keeps the branch menu project-scoped when a standalone workspace is live", () => {
     stubWindow();
     const settings: Settings = { ...defaultSettings(), language: "en" };
+    const openChanges = {
+      dock: null,
+      toolboxOpen: true,
+      toolboxTab: "changes",
+      prefersDocked: true,
+    } as const;
     const standaloneThread: ChatThread = {
       id: "task-1",
       projectId: null,
@@ -480,7 +486,7 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
       turn: null,
       sessionGrants: [],
     };
-    const standaloneHtml = renderInLang(
+    const standaloneOpenHtml = renderInLang(
       "en",
       createElement(ChatView, {
         thread: standaloneThread,
@@ -489,13 +495,14 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
         providerLabel: "Mock Provider",
         mode: "mock",
         settings,
-        directory: "C:\\synthetic\\task-workspaces\\task-1",
+        directory: "C:\synthetic\task-workspaces\task-1",
+        placement: openChanges,
       }),
     );
-    expect(standaloneHtml).not.toContain("branch-menu");
+    expect(standaloneOpenHtml).not.toContain("branch-menu");
 
     const projectThread: ChatThread = { ...standaloneThread, projectId: "p1" };
-    const projectHtml = renderInLang(
+    const projectOpenHtml = renderInLang(
       "en",
       createElement(ChatView, {
         thread: projectThread,
@@ -505,10 +512,11 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
         providerLabel: "Mock Provider",
         mode: "mock",
         settings,
-        directory: "C:\\synthetic\\project",
+        directory: "C:\synthetic\project",
+        placement: openChanges,
       }),
     );
-    expect(projectHtml).toContain("branch-menu");
+    expect(projectOpenHtml).toContain("branch-menu");
   });
 
   it("pins the v3.4.0 welcome layout constants translated into CSS", () => {

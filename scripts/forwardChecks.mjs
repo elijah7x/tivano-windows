@@ -6,6 +6,7 @@
 // unsent deliveries persist across restart correctly.
 
 import { join } from "node:path";
+import { clickWorkspaceAction, openWorkspaceActions } from "./chatChromeHelpers.mjs";
 
 export async function runForwardChecks({
   launch: launchApp,
@@ -54,25 +55,31 @@ export async function runForwardChecks({
   const srcId = src.id;
   await send(page, srcId, "FWD-SOURCE unique question text");
 
-  // FWD-00: More controls (…) keeps its expanded state across chat switches.
+  // FWD-00: workspace actions live inside the floating Toolbox. Switching
+  // chats by clicking outside that surface closes it; the action remains
+  // reachable by reopening the Toolbox rather than through a header overflow.
   const tempThread = await page.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "fwd-temp" }),
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), srcId);
   await waitSnapshot(page, (x) => x.selectedThreadId === srcId);
-  await page.locator(".more-controls-btn").click();
-  await page.waitForSelector('.more-controls-menu [role="menuitem"]', { timeout: 5000 });
+  await openWorkspaceActions(page);
+  await page.waitForSelector('.toolbox-actions-menu [role="menuitem"]', { timeout: 5000 });
   const tempRow = rowFor(page, "fwd-temp");
   await tempRow.waitFor({ timeout: 5000 });
   await tempRow.click({ position: { x: 24, y: 8 } });
   await waitSnapshot(page, (x) => x.selectedThreadId === tempThread.id);
+  const closedAfterSwitch = (await page.locator(".toolbox-actions-menu").count()) === 0;
+  await openWorkspaceActions(page);
   verify(
-    "FWD-00 More controls stays expanded across chat switch",
-    (await page.locator('.more-controls-btn[aria-expanded="true"]').count()) === 1 &&
-      (await page.locator(".more-controls-menu").count()) === 1,
+    "FWD-00 workspace actions close outside the Toolbox and reopen",
+    closedAfterSwitch &&
+      (await page.locator('.toolbox-actions-btn[aria-expanded="true"]').count()) === 1 &&
+      (await page.locator(".toolbox-actions-menu").count()) === 1,
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), srcId);
-  await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "Forward to new thread" }).click();
+  await waitSnapshot(page, (x) => x.selectedThreadId === srcId);
+  await clickWorkspaceAction(page, "Forward to new thread");
   const s1 = await waitSnapshot(
     page,
     (x) => x.threads.some((t) => t.title.startsWith("Continued: ")),
@@ -157,12 +164,10 @@ export async function runForwardChecks({
   );
 
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  if (await page.locator('.more-controls-btn[aria-expanded="false"]').count()) {
-    await page.locator(".more-controls-btn").click();
-  }
+  await openWorkspaceActions(page);
   verify(
     "FWD-10 zh-Hans forward title renders",
-    (await page.locator('.more-controls-menu [role="menuitem"]', { hasText: "转发到新对话" }).count()) === 1,
+    (await page.locator('.toolbox-actions-menu [role="menuitem"]', { hasText: "转发到新对话" }).count()) === 1,
   );
   await page.screenshot({ path: join(outDir, "86-forward-zh.png") });
   c = await boundedClose(app, proc);

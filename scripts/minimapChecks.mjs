@@ -68,7 +68,7 @@ export async function runMinimapChecks({
   const fresh = await page.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null, title: "empty" }),
   );
-  await page.waitForSelector(".chat-head h1", { timeout: 10000 });
+  await page.waitForSelector(".chat-head .chat-title-btn", { timeout: 10000 });
   verify("MM-01", (await page.locator(".minimap-rail").count()) === 0);
 
   // Select the seeded thread — three user messages → three ticks.

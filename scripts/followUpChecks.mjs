@@ -34,7 +34,7 @@ export async function runFollowUpChecks({
     await page.evaluate((n) => window.tivano.invoke("projects:create", { name: n }), name);
     await page.waitForSelector(".group-name");
     await page.locator(`button[title="New thread in ${name}"]`).click();
-    await page.waitForSelector(".chat-head h1");
+    await page.waitForSelector(".chat-head .chat-title-btn");
     return (await snap(page)).selectedThreadId;
   };
   const threadOf = async (page, id) => (await snap(page)).threads.find((x) => x.id === id);

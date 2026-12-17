@@ -7788,6 +7788,18 @@ html[data-paused="1"] .welcome-strip-chev {
 .toolbox-git-btn:disabled { cursor: default; opacity: 0.48; }
 .toolbox-git-note { margin: 0; color: var(--text-2); font-size: calc(12px + var(--fs-ui-off)); white-space: pre-wrap; }
 .toolbox-git-note.err { color: var(--danger); }
+.toolbox-git-detail {
+  flex: 1 1 180px;
+  min-height: 160px;
+  display: flex;
+  border-top: 1px solid var(--border);
+}
+.toolbox-git-detail .git-panel {
+  height: auto;
+  min-height: 0;
+  flex: 1;
+  border-top: 0;
+}
 .toolbox-git-note.ok { color: var(--success); }
 .toolbox-commit-inline { border-top: 1px solid var(--border); padding-top: 8px; }
 .toolbox-commit-box h2 { margin: 0 0 6px; font-size: calc(13px + var(--fs-ui-off)); }
