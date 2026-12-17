@@ -656,52 +656,9 @@ export async function runP271PopoverStabilityChecks({
     await page.keyboard.press("Control+D");
     await page.waitForSelector(".git-panel", { state: "detached", timeout: 10000 });
 
-    await page.locator(".hydra-mark").click();
-    await page.waitForSelector(".hydra-idle-pop", { timeout: 5000 });
-    await settleFirstPaint();
-    const hydraIdleBtnBox = await readRect(".hydra-mark");
-    const hydraIdleInitial = await readRect(".hydra-idle-pop");
-    await page.evaluate(
-      (threadId) => window.tivano.invoke("threads:set-subagent-mode", { threadId, mode: "adaptive" }),
-      threadIds[0],
-    );
-    await page.waitForFunction(
-      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Adaptive sub-agents"),
-      null,
-      { timeout: 10000 },
-    );
-    const hydraIdleAsyncBtnBox = await readRect(".hydra-mark");
-    const hydraIdleAsync = await readRect(".hydra-idle-pop");
-    await page.evaluate(
-      (threadId) => window.tivano.invoke("threads:set-subagent-mode", { threadId, mode: "same" }),
-      threadIds[0],
-    );
-    await page.waitForFunction(
-      () => document.querySelector(".hydra-idle-pop")?.textContent?.includes("Sub-agents run on this chat's model"),
-      null,
-      { timeout: 10000 },
-    );
-    await backgroundSettle();
-    const hydraIdleSettledBtnBox = await readRect(".hydra-mark");
-    const hydraIdleSettled = await readRect(".hydra-idle-pop");
-    verify(
-      "PS-04f Hydra idle popover stays clamped and anchored across async mode updates and background updates",
-      Boolean(
-        hydraIdleBtnBox &&
-          stableAcrossAsyncAndBackground(
-            { anchor: hydraIdleBtnBox, popover: hydraIdleInitial },
-            { anchor: hydraIdleAsyncBtnBox, popover: hydraIdleAsync },
-            { anchor: hydraIdleSettledBtnBox, popover: hydraIdleSettled },
-            "center",
-          ) &&
-          insideViewport(hydraIdleSettled) &&
-          hydraIdleSettled.top >= hydraIdleBtnBox.bottom,
-      ),
-      { hydraIdleBtnBox, hydraIdleInitial, hydraIdleAsync, hydraIdleSettled },
-    );
-
-    // Right-click while the idle card is open: this direct variant switch must
-    // remount the popover without losing its anchor or clamping.
+    // Right-click opens the per-chat switch directly. Its copy is static while
+    // the mode changes, so the async probes below watch the mark's mode
+    // attribute while the popover must stay anchored and clamped.
     await page.locator(".hydra-mark").click({ button: "right" });
     await page.waitForSelector(".hydra-switch-pop", { timeout: 5000 });
     await settleFirstPaint();
@@ -712,7 +669,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-switch-pop")?.textContent?.includes("Sub-agents are"),
+      () => document.querySelector(".hydra-mark")?.getAttribute("data-subagent-mode") === "adaptive",
       null,
       { timeout: 10000 },
     );
@@ -723,7 +680,7 @@ export async function runP271PopoverStabilityChecks({
       threadIds[0],
     );
     await page.waitForFunction(
-      () => document.querySelector(".hydra-switch-pop")?.textContent?.includes("Hydra is"),
+      () => document.querySelector(".hydra-mark")?.getAttribute("data-subagent-mode") === "same",
       null,
       { timeout: 10000 },
     );
@@ -733,7 +690,7 @@ export async function runP271PopoverStabilityChecks({
     verify(
       "PS-04f2 Hydra switch popover stays clamped and anchored across variant switching, async updates, and background updates",
       Boolean(
-        hydraIdleBtnBox &&
+        hydraSwitchBtnBox &&
           stableAcrossAsyncAndBackground(
             { anchor: hydraSwitchBtnBox, popover: hydraSwitchInitial },
             { anchor: hydraSwitchAsyncBtnBox, popover: hydraSwitchAsync },
@@ -741,9 +698,9 @@ export async function runP271PopoverStabilityChecks({
             "center",
           ) &&
           insideViewport(hydraSwitchSettled) &&
-          (hydraSwitchSettled.top >= hydraIdleBtnBox.bottom || hydraSwitchSettled.bottom <= hydraIdleBtnBox.top),
+          (hydraSwitchSettled.top >= hydraSwitchBtnBox.bottom || hydraSwitchSettled.bottom <= hydraSwitchBtnBox.top),
       ),
-      { hydraIdleBtnBox, hydraSwitchInitial, hydraSwitchAsync, hydraSwitchSettled },
+      { hydraSwitchBtnBox, hydraSwitchInitial, hydraSwitchAsync, hydraSwitchSettled },
     );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".hydra-switch-pop", { state: "detached", timeout: 5000 });

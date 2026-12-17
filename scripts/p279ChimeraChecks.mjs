@@ -92,30 +92,21 @@ export async function runP279ChimeraChecks({
       }),
     leadId,
   );
-  await page.waitForSelector(".hydra-mark.chimera .chimera-mark-icon", {
-    timeout: 8000,
-  });
   await waitIdle(page);
   verify(
-    "P279-E2E-01 adaptive mode shows Chimera mark without dots, badge, or auto-intro",
-    (await page.locator(".hydra-mark.chimera .chimera-mark-icon").count()) === 1 &&
-      (await page.locator(".hydra-mark .hydra-mark-dots").count()) === 0 &&
-      (await page.locator(".hydra-mark .hydra-mark-badge").count()) === 0 &&
+    "P279-E2E-01 adaptive mode on a headless chat keeps the sub-agent control hidden",
+    (await page.locator(".hydra-mark").count()) === 0 &&
       (await page.locator(".hydra-intro-pop").count()) === 0,
   );
 
-  await page.locator(".hydra-mark.chimera").click();
-  await page.waitForSelector(".hydra-idle-pop", { timeout: 5000 });
-  const idleText = await page.locator(".hydra-idle-pop").innerText();
+  await page.locator(".timeline").click({ position: { x: 12, y: 80 } });
+  await waitIdle(page);
   verify(
-    "P279-E2E-02 zero-head adaptive click opens adaptive idle note (never Hydra intro)",
-    idleText.includes("Sub-agents are on") &&
-      idleText.includes("Adaptive sub-agents") &&
+    "P279-E2E-02 zero-head adaptive chat exposes no idle popover or Hydra intro",
+    (await page.locator(".hydra-mark").count()) === 0 &&
+      (await page.locator(".hydra-idle-pop").count()) === 0 &&
       (await page.locator(".hydra-intro-pop").count()) === 0,
-    idleText.slice(0, 160),
   );
-  await page.locator(".timeline").click({ position: { x: 12, y: 12 } });
-  await page.waitForSelector(".hydra-idle-pop", { state: "detached", timeout: 5000 });
 
   await page.evaluate(
     (a) => window.tivano.invoke("turns:send", a),

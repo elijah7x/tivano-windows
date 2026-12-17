@@ -1563,6 +1563,7 @@ export function ChatView(props: {
           />
           {hasDirectory && thread.projectId !== null && (
             <ChatBranchTag
+              key={`${thread.id}:${thread.worktreeDir ?? ""}:${props.directory ?? ""}`}
               threadId={thread.id}
               worktree={thread.worktreeDir !== undefined}
               directory={props.directory}

@@ -691,8 +691,8 @@ async function prepareCaptionStress(inst) {
   await invokeApi(inst, "threads:select", { id: null });
   await sleep(140);
   await invokeApi(inst, "threads:select", { id: threadId });
-  await inst.page.waitForSelector(".thread-changes", { timeout: 8000 }).catch((e) => {
-    throw new Error(`thread-changes capsule did not appear: ${String(e?.message ?? e).split("\n")[0]}`);
+  await inst.page.waitForSelector(".chat-head .chat-title-btn", { timeout: 8000 }).catch((e) => {
+    throw new Error(`chat header did not appear: ${String(e?.message ?? e).split("\n")[0]}`);
   });
   await invokeApi(inst, "turns:send", {
     threadId,
@@ -716,7 +716,7 @@ async function prepareCaptionStress(inst) {
     throw new Error(`off-panel helper capsule did not appear: ${String(e?.message ?? e).split("\n")[0]}`);
   });
   await inst.page.waitForFunction(
-    () => document.querySelector(".branch-btn")?.textContent?.includes("p0-03-window-chrome"),
+    () => document.querySelector(".chat-branch-tag")?.textContent?.includes("p0-03-window-chrome"),
     undefined,
     { timeout: 8000 },
   );
@@ -749,7 +749,7 @@ async function captionOverlapState(inst) {
       }
     }
     const missing = [];
-    for (const sel of [".branch-btn", ".more-controls-btn", ".toolbox-btn"]) {
+    for (const sel of [".chat-title-btn", ".chat-branch-tag", ".toolbox-btn", ".chat-settings-btn"]) {
       const el = header.querySelector(sel);
       const r = el?.getBoundingClientRect();
       if (!el || !r || r.width < 12 || r.height < 12) missing.push(sel);
@@ -765,14 +765,15 @@ async function exerciseCtrlDChangesPopover(inst, label, width, caption) {
   await primeFocus(inst);
   input("keys", { Keys: "17+68" }); // Ctrl+D
   try {
-    await inst.page.waitForSelector('.thread-changes-pop[data-anchor="topbar"]', { timeout: 5000 });
+    await inst.page.waitForSelector(".toolbox-pop .thread-changes-embedded", { timeout: 5000 });
     const state = await inst.page.evaluate((cap) => {
-      const pop = document.querySelector('.thread-changes-pop[data-anchor="topbar"]');
+      const pop = document.querySelector(".toolbox-pop");
       const chat = document.querySelector(".chat");
-      const tab = document.querySelector(".chat-top-controls .thread-changes-tab");
-      if (!pop || !chat) return { error: "changes popover or chat is missing" };
+      const button = document.querySelector(".chat-top-controls .toolbox-btn");
+      const selectedTab = document.querySelector('.toolbox-tab[data-tab="changes"]');
+      if (!pop || !chat) return { error: "Toolbox changes panel or chat is missing" };
       const popRect = pop.getBoundingClientRect();
-      const tabRect = tab?.getBoundingClientRect() ?? null;
+      const buttonRect = button?.getBoundingClientRect() ?? null;
       const popStyle = getComputedStyle(pop);
       const compressed =
         chat.classList.contains("chrome-narrow") ||
@@ -787,26 +788,35 @@ async function exerciseCtrlDChangesPopover(inst, label, width, caption) {
         compressed,
         overlap,
         popover: { x: popRect.x, y: popRect.y, width: popRect.width, height: popRect.height },
+        changesSelected: selectedTab?.getAttribute("aria-selected") === "true",
+        legacyTopbarTabCount: document.querySelectorAll(".chat-top-controls .thread-changes-tab").length,
         visible:
           popStyle.display !== "none" &&
           popStyle.visibility !== "hidden" &&
           popRect.width > 200 &&
-          popRect.height > 40 &&
+          popRect.height > 80 &&
           popRect.left >= -1 &&
           popRect.right <= window.innerWidth + 1,
-        tabHidden: !tabRect || tabRect.width <= 0 || tabRect.height <= 0,
+        belowButton: !buttonRect || popRect.top >= buttonRect.bottom - 4,
         topClear: popRect.top >= cap.height,
       };
     }, caption);
     if (state.error) throw new Error(state.error);
     assert(
-      state.compressed && state.tabHidden && state.visible && state.topClear && !state.overlap,
-      `${label} ${width}px Ctrl+D changes popover: ${JSON.stringify(state)}`,
+      state.compressed &&
+        state.changesSelected &&
+        state.legacyTopbarTabCount === 0 &&
+        state.visible &&
+        state.belowButton &&
+        state.topClear &&
+        !state.overlap,
+      label + " " + width + "px Ctrl+D Toolbox changes panel: " + JSON.stringify(state),
     );
-    return `popover ${Math.round(state.popover.width)}x${Math.round(state.popover.height)} at ${Math.round(state.popover.x)},${Math.round(state.popover.y)}`;
+    return "toolbox " + Math.round(state.popover.width) + "x" + Math.round(state.popover.height) +
+      " at " + Math.round(state.popover.x) + "," + Math.round(state.popover.y);
   } finally {
     input("keys", { Keys: "27" }); // Escape
-    await inst.page.waitForSelector(".thread-changes-pop", { state: "detached", timeout: 2500 }).catch(() => {});
+    await inst.page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 2500 }).catch(() => {});
   }
 }
 

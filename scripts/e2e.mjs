@@ -1441,23 +1441,23 @@ try {
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), gthread.id);
 
-  // Open the shared dock on the Git side — no snapshot exists until the
-  // explicit refresh.
-  await page.keyboard.press("Control+D");
-  await page.locator(".git-panel").waitFor({ timeout: 10000 });
+  // Before the Toolbox opens, no snapshot exists. Showing its Changes · Git
+  // surface performs the frozen column-visible Git refresh, so wait for that
+  // real refresh instead of racing it with a second click.
   const ov0 = await page.evaluate(
     (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
     gitProj,
   );
-  check("git overview before refresh is an honest empty state", ov0.kind === "unavailable");
-  await page.locator(".git-refresh").click();
+  check("git overview before opening Toolbox changes is an honest empty state", ov0.kind === "unavailable");
+  await page.keyboard.press("Control+D");
+  await page.locator(".git-panel").waitFor({ timeout: 10000 });
   await page.locator(".git-row").first().waitFor({ timeout: 15000 });
   const snap12 = await page.evaluate(
     (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
     gitProj,
   );
   check(
-    "refresh produced a ready snapshot with branch and grouped entries",
+    "opening Toolbox changes produced a ready snapshot with branch and grouped entries",
     snap12.kind === "ready" &&
       snap12.branch?.name === "main" &&
       snap12.entries.length >= 4 &&

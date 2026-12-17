@@ -191,10 +191,6 @@ export function ChatBranchTag(props: {
 
   useEffect(() => {
     const mine = ++generation.current;
-    setRows([]);
-    setDetached(false);
-    setUnavailable(null);
-    setLoaded(false);
     callApi("git:branches", { threadId })
       .then((result) => {
         if (generation.current !== mine) return;

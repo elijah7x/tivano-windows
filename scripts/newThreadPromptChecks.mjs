@@ -207,8 +207,25 @@ export async function runNewThreadPromptChecks({
       language: "en",
       appearanceMode: "light",
       hasSeenHydraIntro: false,
+      hydraEnabled: true,
+      hydraDefaultEnabled: true,
+      hydraIsolateHeads: false,
     }),
   );
+  await page.evaluate(
+    (threadId) =>
+      window.tivano.invoke("turns:send", {
+        threadId,
+        text: "spawn one guide head [mock:hydra-wait]",
+      }),
+    th.id,
+  );
+  await waitSnap(
+    page,
+    (s) => s.threads.some((x) => x.hydraHead?.leadId === th.id),
+    20000,
+  );
+  await page.waitForSelector(".hydra-mark", { timeout: 8000 });
   await page.locator(".hydra-mark").first().click();
   await page.waitForSelector(".hydra-intro-pop", { timeout: 5000 });
   const introText = await page.locator(".hydra-intro-pop").innerText();

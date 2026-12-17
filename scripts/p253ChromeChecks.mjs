@@ -247,6 +247,61 @@ export async function runP253ChromeChecks({
     topBarCounts,
   );
 
+  const initialTitle = await page.locator(".chat-head .chat-title-btn").innerText();
+  await page.locator(".chat-head .chat-title-btn").click();
+  await page.waitForSelector(".chat-title-menu", { timeout: 5000 });
+  const titleMenuText = await page.locator(".chat-title-menu").innerText();
+  await page.locator('.chat-title-menu [role="menuitem"]', { hasText: "Copy title" }).click();
+  let copiedTitle = "";
+  for (let i = 0; i < 60; i += 1) {
+    copiedTitle = await s1.app.evaluate(({ clipboard }) => clipboard.readText());
+    if (copiedTitle === initialTitle) break;
+    await page.waitForTimeout(80);
+  }
+  verify(
+    "P253-E2E-02a1 title menu exposes Copy/Rename and Copy title reaches the clipboard",
+    titleMenuText.includes("Copy title") &&
+      titleMenuText.includes("Rename…") &&
+      copiedTitle === initialTitle,
+    { initialTitle, copiedTitle, titleMenuText },
+  );
+
+  const renamedTitle = "P253 synthetic renamed thread";
+  await page.locator(".chat-head .chat-title-btn").click();
+  await page.waitForSelector(".chat-title-menu", { timeout: 5000 });
+  await page.locator('.chat-title-menu [role="menuitem"]', { hasText: "Rename…" }).click();
+  await page.waitForSelector(".chat-rename-dialog input", { timeout: 5000 });
+  await page.locator(".chat-rename-dialog input").fill(renamedTitle);
+  await page.locator('.chat-rename-dialog button[type="submit"]').click();
+  await waitSnapshot(
+    page,
+    (s) => s.threads.find((th) => th.id === chromeThread.id)?.title === renamedTitle,
+  );
+  const headerTitleAfterRename = await page.locator(".chat-head .chat-title-btn").innerText();
+  verify(
+    "P253-E2E-02a2 rename dialog renames the thread through the real IPC flow",
+    headerTitleAfterRename === renamedTitle,
+    { renamedTitle, headerTitleAfterRename },
+  );
+
+  await page.locator(".chat-head .chat-branch-tag").click();
+  await page.waitForSelector(".toolbox-pop .thread-changes-embedded", { timeout: 8000 });
+  const branchTagOpenedChanges = await page.evaluate(() => ({
+    toolboxVisible: Boolean(document.querySelector(".toolbox-pop")),
+    changesSelected:
+      document.querySelector('.toolbox-tab[data-tab="changes"]')?.getAttribute("aria-selected") === "true",
+    embeddedChanges: Boolean(document.querySelector(".toolbox-pop .thread-changes-embedded")),
+  }));
+  verify(
+    "P253-E2E-02a3 branch tag opens the Toolbox Changes · Git surface",
+    branchTagOpenedChanges.toolboxVisible === true &&
+      branchTagOpenedChanges.changesSelected === true &&
+      branchTagOpenedChanges.embeddedChanges === true,
+    branchTagOpenedChanges,
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
+
   await openWorkspaceActions(page);
   const menuText = await page.locator(".toolbox-actions-menu").innerText();
   const openInCount = await page.locator(".toolbox-actions-menu [data-openin-item]").count();
