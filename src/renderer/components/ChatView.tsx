@@ -1618,6 +1618,14 @@ export function ChatView(props: {
   const onPlacement = placementDispatch;
   const gitRefreshKey = `${thread.messages.length}:${turn?.id ?? ""}:${turn?.status ?? ""}`;
 
+  const gitProjectDirectory = props.project?.directory;
+  const gitExecutionDirectory = thread.worktreeDir ?? thread.hydraHead?.targetCheckout ?? gitProjectDirectory;
+  const gitThreadScoped = !!(
+    gitProjectDirectory !== undefined &&
+    gitExecutionDirectory !== undefined &&
+    gitExecutionDirectory !== gitProjectDirectory
+  );
+
   return (
     <main ref={chatRef} className={chatClassName} style={chatStyle}>
       <header className="chat-head">
@@ -1705,7 +1713,7 @@ export function ChatView(props: {
               hasDirectory && thread.projectId
                 ? {
                     projectId: thread.projectId,
-                    worktree: thread.worktreeDir !== undefined,
+                    threadScoped: gitThreadScoped,
                     running: turn?.status === "running" || turn?.status === "waiting-approval",
                   }
                 : undefined

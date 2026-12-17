@@ -6,6 +6,7 @@
 // persisted settings verified through the snapshot.
 
 import { join } from "node:path";
+import { toggleTerminalDock } from "./chatChromeHelpers.mjs";
 
 export async function runLayoutChecks({ launch: launchApp, instances, snap, outDir, check, boundedClose }) {
   const launch = (label) => launchApp({}, label);
@@ -92,9 +93,7 @@ export async function runLayoutChecks({ launch: launchApp, instances, snap, outD
   // LAY-05/06: terminal drawer — top-edge drag resizes and persists.
   // The dock only renders for a selected thread.
   await page.locator('button[title="New thread"]').click();
-  const termToggle = page.locator('button[title="Terminal"]');
-  await termToggle.waitFor({ timeout: 8000 });
-  await termToggle.click();
+  await toggleTerminalDock(page);
   await page.waitForSelector(".term-panel", { timeout: 8000 });
   const h0 = await page.evaluate(
     () => document.querySelector(".term-panel").getBoundingClientRect().height,

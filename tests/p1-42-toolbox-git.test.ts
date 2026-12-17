@@ -4,7 +4,7 @@
 // duplicate-request recovery, spawn-failure honesty/fallback, and the pure
 // Toolbox action gates. No real forge, credential, or network is touched.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -57,15 +57,15 @@ function gitResult(over: Partial<GitRunResult>): GitRunResult {
   };
 }
 
-type RunHandler = (args: readonly string[], opts: { env: Record<string, string> }) => GitRunResult;
+type RunHandler = (args: readonly string[], opts: { cwd?: string | undefined; env: Record<string, string> }) => GitRunResult;
 
 function fakeRunner(
   handler: RunHandler,
-  calls: { args: readonly string[]; env: Record<string, string> }[],
+  calls: { args: readonly string[]; cwd: string | undefined; env: Record<string, string> }[],
 ): GitRunner {
   return {
     run: (args, opts) => {
-      calls.push({ args: [...args], env: opts.env });
+      calls.push({ args: [...args], cwd: opts.cwd, env: opts.env });
       return { done: Promise.resolve(handler(args, opts)), cancel: () => {}, pid: 1234 };
     },
     active: () => new Set(),
@@ -91,8 +91,8 @@ function rig(opts: {
   const engine = new Engine(store, new MockProvider({ tickMs: 1 }), dataRoot, "0.0.0-test", paths);
   engines.push(engine);
   const { project } = engine.openUserDirectory(repo);
-  const gitCalls: { args: readonly string[]; env: Record<string, string> }[] = [];
-  const forgeCalls: { bin: string; args: readonly string[]; env: Record<string, string> }[] = [];
+  const gitCalls: { args: readonly string[]; cwd: string | undefined; env: Record<string, string> }[] = [];
+  const forgeCalls: { bin: string; args: readonly string[]; cwd: string | undefined; env: Record<string, string> }[] = [];
   const gitRunner = fakeRunner((args) => {
     if (args.join(" ") === "rev-parse --abbrev-ref HEAD") return gitResult({ stdout: "feature\n" });
     if (args.join(" ") === "config --get branch.feature.remote")
@@ -127,7 +127,7 @@ function rig(opts: {
       forgeFactoryBins.push(bin);
       return {
         run: (args, runOpts) => {
-          forgeCalls.push({ bin, args: [...args], env: runOpts.env });
+          forgeCalls.push({ bin, args: [...args], cwd: runOpts.cwd, env: runOpts.env });
           return { done: Promise.resolve(opts.forge(bin, args)), cancel: () => {}, pid: 4321 };
         },
         active: () => new Set(),
@@ -137,7 +137,7 @@ function rig(opts: {
     forgeEnv: () => ({ PATH: binDir, HOME: "fixture-home", GH_PROMPT_DISABLED: "1" }),
   });
   services.push(git);
-  return { git, projectId: project.id, gitCalls, forgeCalls, forgeUnproven, forgeFactoryBins, binDir };
+  return { git, projectId: project.id, dataRoot, repo, gitCalls, forgeCalls, forgeUnproven, forgeFactoryBins, binDir };
 }
 
 function snap(over: Partial<GitSnapshot> = {}): GitSnapshot {
@@ -249,12 +249,15 @@ describe("P1-42 GitService refresh tracking", () => {
     const engine = new Engine(store, new MockProvider({ tickMs: 1 }), dataRoot, "0.0.0-test", paths);
     engines.push(engine);
     const { project } = engine.openUserDirectory(repo);
+    const worktree = join(dataRoot, "worktrees", project.id, "thread-worktree");
+    mkdirSync(worktree, { recursive: true });
+    const physicalWorktree = realpathSync(worktree);
     let sawTrackingConfig = false;
-    const gitCalls: { args: readonly string[]; env: Record<string, string> }[] = [];
+    const gitCalls: { args: readonly string[]; cwd: string | undefined; env: Record<string, string> }[] = [];
     const runner = fakeRunner((args) => {
       const line = args.join(" ");
       if (line.includes("rev-parse --path-format=absolute"))
-        return gitResult({ stdout: [gitDir, gitDir, repo, "sha1", "false", join(gitDir, "index"), join(gitDir, "objects"), join(gitDir, "HEAD")].join("\n") + "\n" });
+        return gitResult({ stdout: [gitDir, gitDir, worktree, "sha1", "false", join(gitDir, "index"), join(gitDir, "objects"), join(gitDir, "HEAD")].join("\n") + "\n" });
       if (line.includes("symbolic-ref -q HEAD")) return gitResult({ stdout: "refs/heads/feature\n" });
       if (line.includes("rev-parse --verify -q HEAD")) return gitResult({ stdout: `${oid}\n` });
       if (line.includes("config --get-regexp"))
@@ -284,14 +287,38 @@ describe("P1-42 GitService refresh tracking", () => {
     });
     services.push(git);
 
-    const snapshot = await git.refresh(project.id);
-    expect(snapshot).toMatchObject({ kind: "ready" });
+    const snapshot = await git.refresh(project.id, worktree, "thread-1");
+    expect(snapshot).toMatchObject({ kind: "ready", threadId: "thread-1" });
+    const statusCall = gitCalls.find((c) => c.args.includes("status"));
+    expect(statusCall?.args).toContain(`--work-tree=${physicalWorktree}`);
+    const remoteCall = gitCalls.find((c) => c.args.join(" ") === "remote get-url origin");
+    expect(remoteCall?.cwd).toBe(physicalWorktree);
     expect(sawTrackingConfig).toBe(true);
     expect(snapshot.branch).toMatchObject({ name: "feature", upstream: "origin/feature", ahead: 2, behind: 1 });
   });
 });
 
 describe("P1-42 GitService pull-request creation", () => {
+  it("runs working-change and pull-request Git children in the verified thread worktree", async () => {
+    const r = rig({
+      remoteUrl: "git@github.com:acme/app.git",
+      forge: () => gitResult({ stdout: "https://github.com/acme/app/pull/13\n" }),
+    });
+    const worktree = join(r.dataRoot, "worktrees", r.projectId, "thread-worktree");
+    mkdirSync(worktree, { recursive: true });
+    const physical = realpathSync(worktree);
+
+    await expect(r.git.workingChanges(r.projectId, worktree)).resolves.toMatchObject({ kind: "ok" });
+    await expect(r.git.createPullRequest(r.projectId, worktree)).resolves.toEqual({
+      kind: "created",
+      url: "https://github.com/acme/app/pull/13",
+    });
+    expect(r.gitCalls.length).toBeGreaterThan(0);
+    expect(r.gitCalls.every((c) => c.cwd === physical)).toBe(true);
+    expect(r.forgeCalls).toHaveLength(1);
+    expect(r.forgeCalls[0]!.cwd).toBe(physical);
+  });
+
   it("uses the latest commit title/body, fixed gh argv, injected user env, and only the emitted URL", async () => {
     const r = rig({
       remoteUrl: "git@github.com:acme/app.git",
@@ -423,12 +450,11 @@ describe("P1-42 GitService pull-request creation", () => {
 });
 
 describe("P1-42 Toolbox action gates", () => {
-  it("blocks worktree chats before any repository query", () => {
-    const gate = toolboxGitGate(null, { worktree: true });
-    expect(gate.blocked).toBe("Inline Git actions are not available for worktree chats yet");
-    expect(gate.commit.enabled).toBe(false);
-    expect(gate.push.enabled).toBe(false);
-    expect(gate.pullRequest.enabled).toBe(false);
+  it("treats thread execution scope as a transport detail instead of blocking worktree chats", () => {
+    expect(toolboxGitGate(null, {}).blocked).toBe("Loading");
+    const gate = toolboxGitGate(snap(), {});
+    expect(gate.blocked).toBeUndefined();
+    expect(gate.pullRequest.enabled).toBe(true);
   });
 
   it("enables commit only with working changes and creates requests only for a pushed upstream head", () => {

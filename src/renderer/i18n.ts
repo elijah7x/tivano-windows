@@ -848,6 +848,10 @@ const zhHans: Record<string, string> = {
   "Branch": "分支",
   "Detached": "游离 HEAD",
   "Switch branch": "切换分支",
+  "Switch the project folder?": "切换项目文件夹？",
+  "This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead.":
+    "此对话直接在项目文件夹中工作。切换分支会将该文件夹移动到另一个分支，新的对话和 worktree 将从该分支开始。要在不移动文件夹的情况下处理另一个分支，请改为创建 worktree。",
+  "Switch": "切换",
   "New branch…": "新建分支…",
   "New branch": "新建分支",
   "Rename branch…": "重命名分支…",

@@ -198,7 +198,7 @@ export function ThreadChangesTab(props: {
           <div className="tc-empty" role="status">
             <div className="tc-empty-title">{t("Checkpoint changes are not captured for worktree chats")}</div>
             <div className="tc-empty-detail">
-              {t("Inline Git actions are not available for worktree chats yet")}
+              {t("Turns execute there instead of the project directory. Checkpoints are skipped while a worktree is bound.")}
             </div>
           </div>
         ) : summaryState.kind === "loading" ? (

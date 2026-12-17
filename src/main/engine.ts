@@ -4345,9 +4345,9 @@ export class Engine {
   /** F11 branch menu — the thread's execution directory (own worktree
    *  when bound, else the project checkout) is resolved and verified
    *  here; the renderer never names a directory. */
-  private threadGitContext(threadId: string): { projectId: string; cwd: string } | null {
-    const thread = this.mustThread(threadId);
-    if (!thread.projectId) return null;
+  threadGitContext(threadId: string): { projectId: string; cwd: string } | null {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    if (!thread?.projectId) return null;
     const cwd = this.threadDirectory(threadId);
     if (!cwd) return null;
     return { projectId: thread.projectId, cwd };
@@ -4360,13 +4360,16 @@ export class Engine {
     return this.worktrees.branches(ctx.projectId, ctx.cwd);
   }
 
-  /** Frozen switch gate: not the current branch, and never mid-turn. */
-  async switchThreadBranch(threadId: string, name: string) {
+  /** Frozen switch gate: not the current branch, never mid-turn, and a
+   *  project-folder move only after the renderer's explicit confirmation. */
+  async switchThreadBranch(threadId: string, name: string, confirmedProjectSwitch = false) {
     this.assertMutable();
     const thread = this.mustThread(threadId);
     this.ensureThreadLoaded(threadId);
     if (thread.turn && (thread.turn.status === "running" || thread.turn.status === "waiting-approval"))
       return { kind: "unavailable" as const, reason: "turn-active" };
+    if (!thread.worktreeDir && !confirmedProjectSwitch)
+      return { kind: "rejected" as const, reason: "project-switch-unconfirmed" };
     const ctx = this.threadGitContext(threadId);
     if (!ctx || !this.worktrees) return { kind: "unavailable" as const, reason: "no-directory" };
     return this.worktrees.switchBranch(ctx.projectId, ctx.cwd, name);
@@ -5946,10 +5949,13 @@ export class Engine {
     summary: string,
     patch: string,
     projectId?: string,
+    executionDir?: string,
   ): Promise<GitCommitMessageResult> {
-    const workspaceDir = projectId
-      ? this.store.state.projects.find((p) => p.id === projectId)?.directory
-      : undefined;
+    const workspaceDir =
+      executionDir ??
+      (projectId
+        ? this.store.state.projects.find((p) => p.id === projectId)?.directory
+        : undefined);
     const opts = this.textGenOptions(workspaceDir);
     if (!opts) return { kind: "unavailable", reason: "text-generation-off" };
     const gen = this.provider.generateCommitMessage?.bind(this.provider);

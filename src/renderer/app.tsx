@@ -741,11 +741,23 @@ export function App(): React.JSX.Element {
   }
 
   const selected = snapshot.threads.find((t) => t.id === snapshot.selectedThreadId) ?? null;
+  const selectedProject = selected?.projectId
+    ? (snapshot.projects.find((p) => p.id === selected.projectId) ?? null)
+    : null;
+  const selectedProjectDirectory =
+    selectedProject?.directoryStatus === "available" ? selectedProject.directory : undefined;
+  const selectedExecutionDirectory = selected?.projectId
+    ? (selected.worktreeDir ?? selected.hydraHead?.targetCheckout ?? selectedProjectDirectory)
+    : undefined;
+  const selectedThreadScoped = !!(
+    selected?.projectId &&
+    selectedProject?.directory !== undefined &&
+    selectedExecutionDirectory !== undefined &&
+    selectedExecutionDirectory !== selectedProject.directory
+  );
   const selectedDirectory = selected
     ? selected.projectId
-      ? (snapshot.projects.find(
-          (p) => p.id === selected.projectId && p.directoryStatus === "available",
-        )?.directory ?? null)
+      ? (selectedExecutionDirectory ?? null)
       : snapshot.threadDirectories && Object.prototype.hasOwnProperty.call(snapshot.threadDirectories, selected.id)
         ? (snapshot.threadDirectories[selected.id] ?? null)
         : null
@@ -932,11 +944,7 @@ export function App(): React.JSX.Element {
           <ChatView
             thread={selected}
             threads={snapshot.threads}
-            project={
-              selected?.projectId
-                ? (snapshot.projects.find((p) => p.id === selected.projectId) ?? null)
-                : null
-            }
+            project={selectedProject}
             directory={selectedDirectory}
             providerLabel={snapshot.info.providerLabel}
             mode={snapshot.info.mode}
@@ -979,7 +987,7 @@ export function App(): React.JSX.Element {
             />
           )}
           {dock === "git" && selected && (
-            <GitPanel key={selected.id} thread={selected} readOnly={!!snapshot.readOnly} />
+            <GitPanel key={selected.id} thread={selected} threadScoped={selectedThreadScoped} readOnly={!!snapshot.readOnly} />
           )}
           {settingsPage && (
             <div className="settings-detail-host">

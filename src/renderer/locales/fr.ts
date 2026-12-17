@@ -717,6 +717,10 @@ export const fr: Record<string, string> = {
   "Branch": "Branche",
   "Detached": "HEAD détachée",
   "Switch branch": "Changer de branche",
+  "Switch the project folder?": "Changer de branche dans le dossier du projet ?",
+  "This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead.":
+    "Cette conversation travaille directement dans le dossier du projet. Changer de branche y déplace le dossier, et les nouvelles conversations et worktrees partiront de cette branche. Pour travailler sur une autre branche sans déplacer le dossier, créez plutôt un worktree.",
+  "Switch": "Changer",
   "New branch…": "Nouvelle branche…",
   "New branch": "Nouvelle branche",
   "Rename branch…": "Renommer la branche…",

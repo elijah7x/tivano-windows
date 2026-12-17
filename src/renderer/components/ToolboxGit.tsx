@@ -4,7 +4,7 @@
 // explicit click; unavailable states are named instead of hidden. The forge
 // CLI runs in main and Tivano never reads credentials.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GitPullRequestResult, GitPushResult, GitSnapshot } from "../../shared/types";
 import { api, callApi } from "../client";
 import { useT } from "../locale";
@@ -31,9 +31,8 @@ const offAll = (reason: string): ToolboxGitGate => ({
 /** Pure action gate, exported for synthetic coverage. Reasons are catalog keys. */
 export function toolboxGitGate(
   snap: GitSnapshot | null,
-  opts: { readOnly?: boolean; worktree?: boolean; running?: boolean },
+  opts: { readOnly?: boolean; running?: boolean },
 ): ToolboxGitGate {
-  if (opts.worktree) return offAll("Inline Git actions are not available for worktree chats yet");
   if (!snap) return offAll("Loading");
   if (snap.kind !== "ready") return offAll("Git is not available for this project");
   if (opts.readOnly) return offAll("This window is read-only");
@@ -65,15 +64,18 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 export function ToolboxGit(props: {
   projectId: string;
+  threadId: string;
+  /** True when the thread executes in an isolated worktree/copy rather than
+   *  sharing the project checkout's Git scope. */
+  threadScoped: boolean;
   readOnly?: boolean;
-  worktree?: boolean;
   running?: boolean;
   refreshKey?: string | number | undefined;
   branchControls?: React.ReactNode | undefined;
 }): React.JSX.Element {
   const t = useT();
-  const { projectId } = props;
-  const worktree = props.worktree === true;
+  const { projectId, threadId } = props;
+  const scopePayload = useMemo(() => ({ projectId, threadId }), [projectId, threadId]);
   const [snap, setSnap] = useState<GitSnapshot | null>(null);
   const [busy, setBusy] = useState<"push" | "pr" | null>(null);
   const [commitOpen, setCommitOpen] = useState(false);
@@ -81,26 +83,29 @@ export function ToolboxGit(props: {
   const gen = useRef(0);
   const lastRefreshKey = useRef(props.refreshKey);
   const unavailable = useCallback((): GitSnapshot => ({
-    projectId, snapshotId: "", capturedAt: 0, kind: "unavailable", entries: [], limitations: [], reason: "request-failed",
-  }), [projectId]);
+    projectId, threadId, snapshotId: "", capturedAt: 0, kind: "unavailable", entries: [], limitations: [], reason: "request-failed",
+  }), [projectId, threadId]);
   const refresh = useCallback((): void => {
-    if (worktree) return;
     const g = gen.current;
-    void callApi("git:refresh", { projectId })
+    void callApi("git:refresh", scopePayload)
       .then((r) => { if (g === gen.current) setSnap(r as GitSnapshot); })
       .catch(() => { if (g === gen.current) setSnap(unavailable()); });
-  }, [projectId, unavailable, worktree]);
+  }, [scopePayload, unavailable]);
 
   useEffect(() => {
     const g = ++gen.current;
     setSnap(null); setBusy(null); setCommitOpen(false); setNote(null);
-    if (worktree) return () => { gen.current++; };
     const detach = api().onEvent((e) => {
-      if (e.type === "git-snapshot" && e.snapshot.projectId === projectId && g === gen.current) setSnap(e.snapshot);
+      if (
+        e.type === "git-snapshot" &&
+        e.snapshot.projectId === projectId &&
+        e.snapshot.threadId === (props.threadScoped ? threadId : undefined) &&
+        g === gen.current
+      ) setSnap(e.snapshot);
     });
     refresh();
     return () => { detach(); gen.current++; };
-  }, [projectId, refresh, worktree]);
+  }, [projectId, threadId, props.threadScoped, refresh]);
   useEffect(() => {
     if (lastRefreshKey.current === props.refreshKey) return;
     lastRefreshKey.current = props.refreshKey;
@@ -115,7 +120,7 @@ export function ToolboxGit(props: {
   const runPush = (): void => {
     const g = gen.current;
     setBusy("push"); setNote(null);
-    void callApi("git:push", { projectId })
+    void callApi("git:push", scopePayload)
       .then((r) => {
         if (g !== gen.current) return;
         const res = r as GitPushResult;
@@ -129,7 +134,7 @@ export function ToolboxGit(props: {
     setBusy("pr"); setNote(null);
     void (async () => {
       try {
-        const res = (await callApi("git:create-pull-request", { projectId })) as GitPullRequestResult;
+        const res = (await callApi("git:create-pull-request", scopePayload)) as GitPullRequestResult;
         if (g !== gen.current) return;
         if (res.kind !== "created") {
           setNote({ kind: "err", text: `${t("Couldn't create the pull request")}: ${res.reason}` });
@@ -153,7 +158,7 @@ export function ToolboxGit(props: {
     })();
   };
 
-  const gate = toolboxGitGate(snap, { readOnly: props.readOnly === true, worktree, running: props.running === true });
+  const gate = toolboxGitGate(snap, { readOnly: props.readOnly === true, running: props.running === true });
   const ready = snap?.kind === "ready" ? snap : null;
   const branch = ready?.branch && !ready.branch.detached ? ready.branch.name : undefined;
   const status = !snap ? t("Loading")
@@ -180,12 +185,10 @@ export function ToolboxGit(props: {
   return (
     <section className="toolbox-git" aria-label={t("Git actions")}>
       {props.branchControls && <div className="toolbox-git-branch-controls">{props.branchControls}</div>}
-      {!worktree && (
-        <div className="toolbox-git-status">
-          <span className="toolbox-git-branch">{branch ?? t("No branch")}</span>
-          <span>{status}</span>
-        </div>
-      )}
+      <div className="toolbox-git-status">
+        <span className="toolbox-git-branch">{branch ?? t("No branch")}</span>
+        <span>{status}</span>
+      </div>
       <div className="toolbox-git-row">
         {actionButton("commit", t("Commit…"), null, () => { setNote(null); setCommitOpen((v) => !v); })}
         {actionButton("push", t("Push"), busy === "push" ? `${t("Pushing")}…` : null, runPush)}
@@ -196,7 +199,7 @@ export function ToolboxGit(props: {
         <p className={`toolbox-git-note ${note.kind}`} role={note.kind === "err" ? "alert" : "status"}>{note.text}</p>
       )}
       {commitOpen && (
-        <CommitDialog inline projectId={projectId} snap={snap} onClose={() => setCommitOpen(false)} onCommitted={refresh} />
+        <CommitDialog inline projectId={projectId} threadId={threadId} snap={snap} onClose={() => setCommitOpen(false)} onCommitted={refresh} />
       )}
     </section>
   );

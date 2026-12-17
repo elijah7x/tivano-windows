@@ -717,6 +717,10 @@ export const zhHant: Record<string, string> = {
   "Branch": "分支",
   "Detached": "分離 HEAD",
   "Switch branch": "切換分支",
+  "Switch the project folder?": "切換專案資料夾？",
+  "This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead.":
+    "此對話直接在專案資料夾中工作。切換分支會將該資料夾移到另一個分支，新的對話和 worktree 將從該分支開始。若要在不移動資料夾的情況下處理另一個分支，請改為建立 worktree。",
+  "Switch": "切換",
   "New branch…": "新增分支…",
   "New branch": "新分支",
   "Rename branch…": "重新命名分支…",

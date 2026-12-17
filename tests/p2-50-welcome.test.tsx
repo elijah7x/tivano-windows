@@ -495,7 +495,7 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
         providerLabel: "Mock Provider",
         mode: "mock",
         settings,
-        directory: "C:\synthetic\task-workspaces\task-1",
+        directory: "C:\\synthetic\\task-workspaces\\task-1",
         placement: openChanges,
       }),
     );
@@ -512,7 +512,7 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
         providerLabel: "Mock Provider",
         mode: "mock",
         settings,
-        directory: "C:\synthetic\project",
+        directory: "C:\\synthetic\\project",
         placement: openChanges,
       }),
     );

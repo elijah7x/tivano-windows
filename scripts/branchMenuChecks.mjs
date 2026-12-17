@@ -110,8 +110,20 @@ export async function runBranchMenuChecks({
     && menu1.rows.some((r) => r.includes("main")) && menu1.rows.some((r) => r.includes("dev"))
     && menu1.items.includes("New branch…") && !menu1.items.includes("Rename branch…"), menu1);
 
-  // BM-02: switching checks out the branch for real; button re-wears it.
+  // BM-02: a project-folder move asks the frozen confirmation first;
+  // confirming then checks out the branch for real and re-wears the button.
   await page.click('.branch-row:has-text("dev")');
+  await page.waitForSelector(".branch-project-switch", { timeout: 8000 });
+  const confirm2 = await page.evaluate(() => ({
+    title: document.querySelector(".branch-project-switch .openin-section")?.textContent,
+    detail: document.querySelector(".branch-project-switch .branch-pushed-detail")?.textContent,
+    branchBefore: document.querySelector(".branch-btn")?.textContent,
+  }));
+  verify("BM-02a project switch confirmation", confirm2.title === "Switch the project folder?"
+    && confirm2.detail.includes("new chats and worktrees will start from that branch")
+    && confirm2.branchBefore.includes("main")
+    && git(repoDir, ["branch", "--show-current"]).trim() === "main", confirm2);
+  await page.click('.branch-project-switch .branch-naming-actions [role="menuitem"].primary');
   await page.waitForFunction(
     () => !document.querySelector(".openin-menu"),
     null,
@@ -123,7 +135,7 @@ export async function runBranchMenuChecks({
     { timeout: 8000 },
   );
   const label2 = await page.textContent(".branch-btn");
-  verify("BM-02 switch for real", label2.includes("dev")
+  verify("BM-02b confirmed switch for real", label2.includes("dev")
     && git(repoDir, ["branch", "--show-current"]).trim() === "dev", { label2, git: git(repoDir, ["branch", "--show-current"]).trim() });
 
   // BM-03: New branch… normalizes spaces to dashes and switches (switch -c).

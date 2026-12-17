@@ -1571,6 +1571,9 @@ export type BranchOpResult =
 export interface GitSnapshot {
   snapshotId: string;
   projectId: string;
+  /** Opaque execution scope for thread-bound captures. Absent means the
+   *  owning project checkout; it is never a path or a writable selector. */
+  threadId?: string;
   capturedAt: number;
   kind: "ready" | "not-repository" | "unsupported" | "unavailable";
   branch?: GitBranchInfo;

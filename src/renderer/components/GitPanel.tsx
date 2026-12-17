@@ -6,7 +6,7 @@
 // user action; there is no watcher and no polling. Diff text is rendered
 // as escaped plain text — never through the markdown path.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ChatThread,
   GitDiffResult,
@@ -63,9 +63,17 @@ interface Selection {
   side: GitDiffSide;
 }
 
-export function GitPanel(props: { thread: ChatThread; readOnly: boolean }): React.JSX.Element {
+export function GitPanel(props: { thread: ChatThread; readOnly: boolean; threadScoped?: boolean }): React.JSX.Element {
   const t = useT();
   const projectId = props.thread.projectId ?? null;
+  const threadId = props.thread.id;
+  const threadScoped =
+    props.threadScoped ?? (props.thread.worktreeDir !== undefined || props.thread.hydraHead?.targetCheckout !== undefined);
+  const scopeKey = `${threadId}:${props.thread.worktreeDir ?? props.thread.hydraHead?.targetCheckout ?? ""}`;
+  const scopePayload = useMemo(
+    () => (projectId ? { projectId, threadId } : null),
+    [projectId, threadId],
+  );
   const [snap, setSnap] = useState<GitSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState<Selection | null>(null);
@@ -75,8 +83,10 @@ export function GitPanel(props: { thread: ChatThread; readOnly: boolean }): Reac
   const diffGen = useRef(0);
   const eventEpoch = useRef(0);
   const projectRef = useRef(projectId);
+  const scopeRef = useRef(scopeKey);
   const snapRef = useRef<GitSnapshot | null>(null);
   projectRef.current = projectId;
+  scopeRef.current = scopeKey;
 
   const acceptSnapshot = useCallback((next: GitSnapshot): void => {
     if (snapRef.current?.snapshotId === next.snapshotId && next.snapshotId) return;
@@ -89,7 +99,7 @@ export function GitPanel(props: { thread: ChatThread; readOnly: boolean }): Reac
   }, []);
 
   const unavailable = (id: string): GitSnapshot => ({
-    projectId: id, snapshotId: "", capturedAt: 0,
+    projectId: id, threadId, snapshotId: "", capturedAt: 0,
     kind: "unavailable", entries: [], limitations: [], reason: "request-failed",
   });
 
@@ -103,15 +113,22 @@ export function GitPanel(props: { thread: ChatThread; readOnly: boolean }): Reac
     setDiff(null);
     setBusy(false);
     setDiffBusy(false);
-    const valid = (): boolean => gen.current === g && projectRef.current === projectId;
+    const valid = (): boolean =>
+      gen.current === g && projectRef.current === projectId && scopeRef.current === scopeKey;
     const off = projectId ? api().onEvent((e) => {
-      if (projectRef.current !== projectId || e.type !== "git-snapshot" || e.snapshot.projectId !== projectId) return;
+      if (
+        projectRef.current !== projectId ||
+        scopeRef.current !== scopeKey ||
+        e.type !== "git-snapshot" ||
+        e.snapshot.projectId !== projectId ||
+        e.snapshot.threadId !== (threadScoped ? threadId : undefined)
+      ) return;
       eventEpoch.current++;
       acceptSnapshot(e.snapshot);
     }) : () => {};
-    if (projectId) {
+    if (projectId && scopePayload) {
       const epoch = eventEpoch.current;
-      void api().invoke("git:overview", { projectId })
+      void api().invoke("git:overview", scopePayload)
         .then((s) => {
           if (valid() && eventEpoch.current === epoch) acceptSnapshot(s as GitSnapshot);
         })
@@ -124,24 +141,29 @@ export function GitPanel(props: { thread: ChatThread; readOnly: boolean }): Reac
       gen.current++;
       diffGen.current++;
     };
-  }, [projectId, acceptSnapshot]);
+  }, [projectId, threadId, threadScoped, scopeKey, scopePayload, acceptSnapshot]);
 
   const refresh = (): void => {
-    if (!projectId || busy || props.readOnly) return;
+    if (!projectId || !scopePayload || busy || props.readOnly) return;
     const g = ++gen.current;
     const epoch = eventEpoch.current;
     setBusy(true);
-    void api().invoke("git:refresh", { projectId })
+    void api().invoke("git:refresh", scopePayload)
       .then((s) => {
-        if (gen.current !== g || projectRef.current !== projectId) return;
+        if (gen.current !== g || projectRef.current !== projectId || scopeRef.current !== scopeKey) return;
         const next = s as GitSnapshot;
         if (eventEpoch.current === epoch || snapRef.current?.snapshotId === next.snapshotId) acceptSnapshot(next);
       })
       .catch(() => {
-        if (gen.current === g && projectRef.current === projectId && eventEpoch.current === epoch) acceptSnapshot(unavailable(projectId));
+        if (
+          gen.current === g &&
+          projectRef.current === projectId &&
+          scopeRef.current === scopeKey &&
+          eventEpoch.current === epoch
+        ) acceptSnapshot(unavailable(projectId));
       })
       .finally(() => {
-        if (gen.current === g && projectRef.current === projectId) setBusy(false);
+        if (gen.current === g && projectRef.current === projectId && scopeRef.current === scopeKey) setBusy(false);
       });
   };
 
@@ -161,9 +183,13 @@ export function GitPanel(props: { thread: ChatThread; readOnly: boolean }): Reac
       return;
     }
     setDiffBusy(true);
-    const valid = (): boolean => diffGen.current === request && projectRef.current === current.projectId && snapRef.current?.snapshotId === current.snapshotId;
+    const valid = (): boolean =>
+      diffGen.current === request &&
+      projectRef.current === current.projectId &&
+      scopeRef.current === scopeKey &&
+      snapRef.current?.snapshotId === current.snapshotId;
     void api().invoke("git:diff", {
-      projectId: current.projectId, snapshotId: current.snapshotId, entryId: entry.id, side,
+      projectId: current.projectId, threadId, snapshotId: current.snapshotId, entryId: entry.id, side,
     }).then((d) => {
       if (!valid()) return;
       const result = d as GitDiffResult;
@@ -283,6 +309,7 @@ export function GitPanel(props: { thread: ChatThread; readOnly: boolean }): Reac
         {projectId && (
           <GitActionsMenu
             projectId={projectId}
+            threadId={threadId}
             snap={snap}
             readOnly={props.readOnly}
             onChanged={refresh}

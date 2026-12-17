@@ -187,3 +187,33 @@ describe.skipIf(!haveDirectGit)("branch menu (F11)", () => {
     expect(git(repo, ["branch", "--show-current"]).trim()).toBe("main-2");
   });
 });
+
+describe("engine project-branch switch confirmation", () => {
+  it("refuses an unconfirmed project-folder switch in main and transports explicit confirmation", async () => {
+    const repo = tmp("branch-project-");
+    const dataRoot = tmp("branch-data-");
+    const store = new Store(dataRoot);
+    store.open();
+    stores.push(store);
+    const paths = new ProjectRuntimePaths([], join(dataRoot, "grants.json"), dataRoot);
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), dataRoot, "0.0.0-test", paths);
+    const { project } = engine.openUserDirectory(repo);
+    const thread = engine.createThread(project.id, "Synthetic chat");
+    const calls: { projectId: string; cwd: string; name: string }[] = [];
+    engine.attachWorktrees({
+      switchBranch: async (projectId: string, cwd: string, name: string) => {
+        calls.push({ projectId, cwd, name });
+        return { kind: "ok", branch: name };
+      },
+    } as never);
+
+    const unconfirmed = await engine.switchThreadBranch(thread.id, "dev");
+    expect(unconfirmed).toEqual({ kind: "rejected", reason: "project-switch-unconfirmed" });
+    expect(calls).toEqual([]);
+
+    const confirmed = await engine.switchThreadBranch(thread.id, "dev", true);
+    expect(confirmed).toEqual({ kind: "ok", branch: "dev" });
+    expect(calls).toEqual([{ projectId: project.id, cwd: project.directory, name: "dev" }]);
+    engine.shutdown();
+  });
+});

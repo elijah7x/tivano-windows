@@ -22,6 +22,7 @@ import { resolveMarkdownLinkTarget } from "./markdownLinkTarget";
 import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings";
 import { probeMcpServer } from "./mcpService";
 import { serializeOutgoing } from "../shared/replyQuote";
+import { sameDirectoryPath } from "./projectRuntimePaths";
 import type { DraftCommand } from "../shared/slashCommands";
 
 export interface IpcOptions {
@@ -957,26 +958,90 @@ export function registerIpc(opts: IpcOptions): () => void {
     if (!opts.git) throw new ValidationError("git support is not available");
     return opts.git;
   };
-  handle("git:overview", (p) => git().overview(p.projectId));
-  handle("git:refresh", (p) => git().refresh(p.projectId));
-  handle("git:diff", (p) => git().diff(p.projectId, p.snapshotId, p.entryId, p.side));
-  handle("git:working-changes", (p) => git().workingChanges(p.projectId));
-  handle("git:commit", (p) => git().commit(p.projectId, p.message, p.pushAfter));
-  handle("git:push", (p) => git().push(p.projectId));
-  handle("git:create-pull-request", (p) => git().createPullRequest(p.projectId));
+  const gitScope = <P extends { projectId: string; threadId?: string | undefined }>(p: P) => {
+    if (p.threadId === undefined) return { projectId: p.projectId, cwd: undefined, threadId: undefined };
+    const ctx = engine.threadGitContext(p.threadId);
+    if (!ctx || ctx.projectId !== p.projectId) return null;
+    // Git state belongs to the execution directory, not to the chat object:
+    // a project-folder thread shares the project checkout's long-standing
+    // scope, while only an isolated worktree/copy needs a thread key.
+    const project = engine.snapshot().projects.find((candidate) => candidate.id === ctx.projectId);
+    const projectScoped = project?.directory !== undefined && sameDirectoryPath(project.directory, ctx.cwd);
+    return {
+      projectId: ctx.projectId,
+      cwd: projectScoped ? undefined : ctx.cwd,
+      threadId: projectScoped ? undefined : p.threadId,
+    };
+  };
+  const unavailableSnapshot = (projectId: string, threadId?: string) => ({
+    snapshotId: "",
+    projectId,
+    ...(threadId !== undefined ? { threadId } : {}),
+    capturedAt: 0,
+    kind: "unavailable" as const,
+    entries: [],
+    limitations: [],
+    reason: "no-directory",
+  });
+  handle("git:overview", (p) => {
+    const scope = gitScope(p);
+    if (!scope) return unavailableSnapshot(p.projectId, p.threadId);
+    return git().overview(scope.projectId, scope.threadId);
+  });
+  handle("git:refresh", (p) => {
+    const scope = gitScope(p);
+    if (!scope) return unavailableSnapshot(p.projectId, p.threadId);
+    return git().refresh(scope.projectId, scope.cwd, scope.threadId);
+  });
+  handle("git:diff", (p) => {
+    const scope = gitScope(p);
+    if (!scope)
+      return {
+        snapshotId: p.snapshotId,
+        entryId: p.entryId,
+        side: p.side,
+        kind: "unavailable" as const,
+        reason: "no-directory",
+      };
+    return git().diff(scope.projectId, p.snapshotId, p.entryId, p.side, scope.cwd, scope.threadId);
+  });
+  handle("git:working-changes", (p) => {
+    const scope = gitScope(p);
+    if (!scope) return { kind: "unavailable", reason: "no-directory" };
+    return git().workingChanges(scope.projectId, scope.cwd);
+  });
+  handle("git:commit", (p) => {
+    const scope = gitScope(p);
+    if (!scope) return { kind: "unavailable", reason: "no-directory" };
+    return git().commit(scope.projectId, p.message, p.pushAfter, scope.cwd);
+  });
+  handle("git:push", (p) => {
+    const scope = gitScope(p);
+    if (!scope) return { kind: "unavailable", reason: "no-directory" };
+    return git().push(scope.projectId, scope.cwd);
+  });
+  handle("git:create-pull-request", (p) => {
+    const scope = gitScope(p);
+    if (!scope) return { kind: "unavailable", reason: "no-directory" };
+    return git().createPullRequest(scope.projectId, scope.cwd);
+  });
   // F11 branch menu — engine resolves the thread's execution directory;
   // these names only ever reach git after the frozen checks.
   handle("git:branches", (p) => engine.threadBranches(p.threadId));
-  handle("git:switch-branch", (p) => engine.switchThreadBranch(p.threadId, p.name));
+  handle("git:switch-branch", (p) =>
+    engine.switchThreadBranch(p.threadId, p.name, p.confirmedProjectSwitch === true),
+  );
   handle("git:create-branch", (p) => engine.createThreadBranch(p.threadId, p.name));
   handle("git:rename-branch", (p) =>
     engine.renameThreadBranch(p.threadId, p.name, p.confirmedPushed === true));
   // F13: generation needs the live patch — fetched here so the engine
   // never talks to Git directly, then handed to the provider capability.
   handle("git:commit-message", async (p) => {
-    const changes = await git().workingChanges(p.projectId);
+    const scope = gitScope(p);
+    if (!scope) return { kind: "unavailable", reason: "no-directory" };
+    const changes = await git().workingChanges(scope.projectId, scope.cwd);
     if (changes.kind !== "ok") return { kind: "unavailable", reason: changes.reason };
-    return engine.commitMessageFor(changes.summary, changes.patch, p.projectId);
+    return engine.commitMessageFor(changes.summary, changes.patch, scope.projectId, scope.cwd);
   });
 
   // Checkpoint ledger + non-mutating preview. Thread/turn identity only —

@@ -297,8 +297,8 @@ export function ToolboxPanel(props: {
   /** Changes whenever the timeline grows or a turn settles. */
   refreshKey: string;
   readOnly?: boolean;
-  /** P1-42: live Git context for project-folder chats; worktree chats are honestly unavailable. */
-  git?: { projectId: string; worktree: boolean; running: boolean } | undefined;
+  /** P1-42: live Git context; main resolves the thread execution directory. */
+  git?: { projectId: string; running: boolean; threadScoped: boolean } | undefined;
   placement: TerminalPlacement;
   onPlacement(action: PlacementAction): void;
   /** The branch/worktree control lives inside Changes · Git in the frozen
@@ -473,8 +473,9 @@ export function ToolboxPanel(props: {
                 <>
                   <ToolboxGit
                     projectId={props.git.projectId}
+                    threadId={threadId}
+                    threadScoped={props.git.threadScoped}
                     readOnly={props.readOnly === true}
-                    worktree={props.git.worktree}
                     running={props.git.running}
                     refreshKey={props.refreshKey}
                     branchControls={props.branch ? (
@@ -490,7 +491,7 @@ export function ToolboxPanel(props: {
                     ) : undefined}
                   />
                   <div className="toolbox-git-detail">
-                    <GitPanel thread={props.thread} readOnly={props.readOnly === true} />
+                    <GitPanel thread={props.thread} threadScoped={props.git.threadScoped} readOnly={props.readOnly === true} />
                   </div>
                 </>
               ) : (

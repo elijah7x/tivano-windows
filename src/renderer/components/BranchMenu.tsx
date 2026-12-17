@@ -1,12 +1,13 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-01.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F11 BranchMenu (frozen ChatView.BranchMenu): the button wears the
+// F11 BranchMenu (v3.4.0 UtilityChestPanel.swift): the button wears the
 // current branch (or "Detached"); the popover lists up to 25 local
 // branches for switching, then New branch…, and — for worktree-bound
-// threads only — Rename branch…. Naming is inline (Electron has no
-// window.prompt/alert); a pushed branch's rename asks first, matching
-// the frozen confirm. All ops run in main against the thread's resolved
-// execution directory — the renderer never names a path.
+// threads only — Rename branch…. Naming and confirmations are inline
+// (Electron has no window.prompt/alert). Switching a project folder and
+// renaming a pushed branch ask first, matching the frozen confirms. All
+// ops run in main against the thread's resolved execution directory —
+// the renderer never names a path.
 // P1-43: the control stays in the chat header across thread and project
 // switches without carrying one thread's branch rows, open menu or
 // naming draft into another; worktree threads wear the worktree glyph and
@@ -88,6 +89,7 @@ export function BranchMenu(props: {
   const [naming, setNaming] = useState<Naming>("none");
   const [nameText, setNameText] = useState("");
   const [pushed, setPushed] = useState<{ name: string; upstream: string } | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -100,7 +102,7 @@ export function BranchMenu(props: {
     align: "end",
     constrainSideHeight: true,
     gap: 4,
-    layoutKey: `${rows.length}:${loaded}:${unavailable ?? ""}:${naming}:${pushed?.name ?? ""}:${note ?? ""}`,
+    layoutKey: `${rows.length}:${loaded}:${unavailable ?? ""}:${naming}:${pushed?.name ?? ""}:${pendingSwitch ?? ""}:${note ?? ""}`,
   });
   const threadRef = useRef(props.threadId);
   threadRef.current = props.threadId;
@@ -155,6 +157,7 @@ export function BranchMenu(props: {
     setOpen(false);
     setNaming("none");
     setPushed(null);
+    setPendingSwitch(null);
     setNote(null);
     setRows([]);
     setDetached(false);
@@ -178,15 +181,16 @@ export function BranchMenu(props: {
     }
   };
 
-  const doSwitch = (name: string): void => {
+  const doSwitch = (name: string, confirmedProjectSwitch: boolean): void => {
     setNote(null);
     const threadId = props.threadId;
-    callApi("git:switch-branch", { threadId, name })
+    callApi("git:switch-branch", { threadId, name, confirmedProjectSwitch })
       .then((r) => {
         if (threadRef.current !== threadId) return;
         const res = r as BranchOpResult;
         if (res.kind === "ok") {
           setOpen(false);
+          setPendingSwitch(null);
           refresh();
           props.onChanged?.();
         } else fail(t("Could not switch branch"), res);
@@ -256,6 +260,7 @@ export function BranchMenu(props: {
           setNote(null);
           setNaming("none");
           setPushed(null);
+          setPendingSwitch(null);
           setOpen((o) => !o);
         }}
       >
@@ -282,11 +287,19 @@ export function BranchMenu(props: {
               checked={b.isCurrent}
               title={<span className="branch-name">{b.name}</span>}
               disabled={b.isCurrent || props.running}
-              onClick={() => doSwitch(b.name)}
+              onClick={() => {
+                if (props.worktree) doSwitch(b.name, false);
+                else {
+                  setNaming("none");
+                  setPushed(null);
+                  setNote(null);
+                  setPendingSwitch(b.name);
+                }
+              }}
             />
           ))}
           <PopoverDivider />
-          {naming === "none" && pushed === null && (
+          {naming === "none" && pushed === null && pendingSwitch === null && (
             <>
               <PopoverItem
                 role="menuitem"
@@ -320,7 +333,7 @@ export function BranchMenu(props: {
               )}
             </>
           )}
-          {naming !== "none" && pushed === null && (
+          {naming !== "none" && pushed === null && pendingSwitch === null && (
             <div className="branch-naming">
               <PopoverSectionHeader
                 className="openin-section"
@@ -348,6 +361,29 @@ export function BranchMenu(props: {
                   {naming === "create" ? t("Create") : t("Rename")}
                 </ChromeButton>
                 <ChromeButton role="menuitem" onClick={() => setNaming("none")}>
+                  {t("Cancel")}
+                </ChromeButton>
+              </div>
+            </div>
+          )}
+          {pendingSwitch !== null && (
+            <div className="branch-naming branch-project-switch">
+              <PopoverSectionHeader className="openin-section" title={t("Switch the project folder?")} />
+              <div className="branch-pushed-detail">
+                {t(
+                  "This chat works in the project folder itself. Switching it moves the folder to another branch, and new chats and worktrees will start from that branch. To work on another branch without moving the folder, create a worktree instead.",
+                )}
+              </div>
+              <div className="branch-naming-actions">
+                <ChromeButton
+                  role="menuitem"
+                  prominent
+                  className="primary"
+                  onClick={() => doSwitch(pendingSwitch, true)}
+                >
+                  {t("Switch")}
+                </ChromeButton>
+                <ChromeButton role="menuitem" onClick={() => setPendingSwitch(null)}>
                   {t("Cancel")}
                 </ChromeButton>
               </div>
