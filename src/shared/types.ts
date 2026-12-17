@@ -1379,6 +1379,25 @@ export interface CheckpointRestoreView {
   entries: CheckpointRestoreEntry[];
 }
 
+/** Frozen FileChangeSummary row — one attributed path and its counted
+ *  base→end text delta. Binary/unavailable rows list honestly without
+ *  inventing line counts. */
+export interface CheckpointFileChange {
+  path: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  reason?: string;
+}
+
+/** Frozen FileChangeSummary — the header totals are computed from the
+ *  same file list the popover shows, so count and rows cannot disagree. */
+export interface CheckpointChangeSummary {
+  files: CheckpointFileChange[];
+  additions: number;
+  deletions: number;
+}
+
 /** Per-turn file diff — read-only comparison of the stored base and
  *  end blob for one touched path. Never reads the live worktree. */
 export type CheckpointDiffView =

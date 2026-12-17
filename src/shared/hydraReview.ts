@@ -1,9 +1,10 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P1-38/P1-09 (v3.0.0 parity): the independent Hydra review — frozen
-// prompt, review message, finding counter and lead-verdict parser from
-// upstream HydraPrompts+V2.swift / HydraReviewVerdicts.swift /
-// AppSettings.HydraReviewChoice. Cross-provider reviewer CLIs are out
+// P1-38/P1-09/P0-11 independent Hydra review — v3.4.0
+// Tivano/Core/Models/HydraPrompts+V2.swift,
+// Tivano/Core/Models/HydraReviewVerdicts.swift, and
+// Tivano/App/Views/Chat/TimelineRows.swift (HydraReviewTurnCard).
+// Frozen prompt, review message, finding counter and lead-verdict parser. Cross-provider reviewer CLIs are out
 // of this build's scope (single provider; see docs/parity.md P1-38).
 
 /** Frozen `HydraReviewChoice` — one reviewer pick; an empty provider is
@@ -145,4 +146,7 @@ export interface HydraReview {
   accepted?: number | undefined;
   rejected?: number | undefined;
   createdAt: number;
+  /** The lead turn that answered these findings; lets the timeline pin
+   *  this card onto the review turn instead of only the team panel. */
+  turnId?: string | undefined;
 }

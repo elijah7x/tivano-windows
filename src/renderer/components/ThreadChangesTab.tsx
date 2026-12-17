@@ -1,7 +1,8 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Whole-thread changes capsule & popover (frozen ThreadChangesCapsule +
-// DiffInspector): sits in the lean top bar as +/− numbers and opens the
+// Ports v3.4.0 Tivano/App/Views/Composer/ThreadChangesTab.swift and the
+// ThreadChangesCapsule + DiffInspector pieces it embeds. Whole-thread
+// changes capsule & popover: sits in the lean top bar as +/− numbers and opens the
 // changes panel right below them on click or Cmd/Ctrl+D, instead of over
 // the composer. The embedded mode reuses the same live checkpoint list inside
 // the fixed Toolbox Changes · Git tab.
@@ -39,6 +40,9 @@ export function ThreadChangesTab(props: {
   embedded?: boolean | undefined;
   /** P1-42: checkpoint capture is intentionally absent for worktree chats. */
   unavailable?: boolean | undefined;
+  /** Frozen showDiff(turn:): when set, this inspector reads exactly one
+   *  turn's checkpoint pair instead of the whole-thread range. */
+  focusTurnId?: string | undefined;
 }): React.JSX.Element | null {
   const t = useT();
   const [summaryState, setSummaryState] = useState<SummaryState>({ kind: "loading" });
@@ -48,6 +52,7 @@ export function ThreadChangesTab(props: {
   const rootRef = useRef<HTMLDivElement>(null);
   const lastToggleSeq = useRef(props.toggleSeq ?? 0);
   const { threadId } = props;
+  const focusTurnId = props.focusTurnId;
   const unavailable = props.unavailable === true;
 
   useEffect(() => {
@@ -58,7 +63,10 @@ export function ThreadChangesTab(props: {
     if (unavailable) return;
     const refetch = () => {
       const mine = g;
-      callApi("checkpoints:changes", { threadId })
+      callApi(
+        focusTurnId ? "checkpoints:turn-changes" : "checkpoints:changes",
+        focusTurnId ? { threadId, turnId: focusTurnId } : { threadId },
+      )
         .then((r) => {
           if (mine === gen.current) setSummaryState({ kind: "ready", summary: (r as Summary | null) ?? null });
         })
@@ -71,7 +79,7 @@ export function ThreadChangesTab(props: {
     return api().onEvent((e) => {
       if (e.type === "checkpoints-changed" && e.threadId === threadId) refetch();
     });
-  }, [threadId, unavailable]);
+  }, [threadId, focusTurnId, unavailable]);
 
   useEffect(() => {
     const seq = props.toggleSeq ?? 0;
@@ -113,7 +121,10 @@ export function ThreadChangesTab(props: {
     }
     const g = gen.current;
     setDiffs((d) => ({ ...d, [path]: { kind: "loading" } }));
-    callApi("checkpoints:changes-diff", { threadId, path })
+    callApi(
+      focusTurnId ? "checkpoints:diff" : "checkpoints:changes-diff",
+      focusTurnId ? { threadId, turnId: focusTurnId, path } : { threadId, path },
+    )
       .then((r) => {
         if (g !== gen.current) return;
         setDiffs((d) => ({ ...d, [path]: { kind: "ready", view: r as CheckpointDiffView } }));
@@ -343,6 +354,6 @@ export function ThreadChangesTab(props: {
 }
 
 /** Toolbox-embedded checkpoint list (the Changes half of Changes · Git). */
-export function ThreadChangesEmbedded(props: { threadId: string; unavailable?: boolean | undefined }): React.JSX.Element | null {
-  return <ThreadChangesTab threadId={props.threadId} embedded unavailable={props.unavailable === true} />;
+export function ThreadChangesEmbedded(props: { threadId: string; unavailable?: boolean | undefined; focusTurnId?: string | undefined }): React.JSX.Element | null {
+  return <ThreadChangesTab threadId={props.threadId} embedded unavailable={props.unavailable === true} focusTurnId={props.focusTurnId} />;
 }

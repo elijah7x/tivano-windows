@@ -673,3 +673,25 @@ describe("hydra:confirm-casting payload (P2-76)", () => {
     }
   });
 });
+
+
+describe("checkpoints:turn-changes payload (P0-11)", () => {
+  const uuid = "123e4567-e89b-42d3-a456-426614174000";
+  it("accepts only ledger thread/turn identity", () => {
+    const v = requestValidators["checkpoints:turn-changes"]({ threadId: uuid, turnId: uuid });
+    expect(v).toEqual({ threadId: uuid, turnId: uuid });
+  });
+  it("rejects checkpoint ids, paths and other foreign selectors", () => {
+    for (const bad of [
+      {},
+      { threadId: uuid },
+      { threadId: uuid, turnId: "bad" },
+      { threadId: uuid, turnId: uuid, path: "a.txt" },
+      { threadId: uuid, turnId: uuid, baseCheckpointId: "b" },
+      { threadId: uuid, turnId: uuid, cwd: "/" },
+    ])
+      expect(() => requestValidators["checkpoints:turn-changes"](bad), JSON.stringify(bad)).toThrow(
+        ValidationError,
+      );
+  });
+});

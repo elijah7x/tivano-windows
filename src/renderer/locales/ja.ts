@@ -2397,4 +2397,13 @@ export const ja: Record<string, string> = {
   "Title": "タイトル",
   "Workspace actions": "ワークスペースアクション",
   "%@ - click to open Changes · Git": "%@ - クリックして変更 · Git を開く",
+  "Binary": "バイナリ",
+  "and 1 more file": "ほかに 1 件のファイル",
+  "and %d more files": "ほかに %d 件のファイル",
+  "Revert from this turn": "このターンからファイルと会話を元に戻す",
+  "Show this turn's changes": "このターンの変更を表示",
+  "Show the files this turn changed": "このターンで変更したファイルを表示",
+  "Revert this turn and everything after it?": "このターン以降をすべて元に戻しますか？",
+  "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "ファイルはこのターンの前の状態に戻り、このターンとそれ以降は会話から削除されます。",
+  "Revert": "元に戻す",
 };

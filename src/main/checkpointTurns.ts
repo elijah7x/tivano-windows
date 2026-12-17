@@ -506,11 +506,15 @@ export class CheckpointCoordinator {
     };
   }
 
-  /** Frozen FileChangeSummary for the whole thread — per-file +/−
-   *  counted from the stored base→end blob diff. Read-only; files
-   *  with no net text change still list (0/0) so the count stays
-   *  honest about attribution. */
-  async threadChangeSummary(threadId: string): Promise<{
+  private async summarizeScope(
+    scope: {
+      projectId: string;
+      baseCheckpointId: string;
+      endCheckpointId: string;
+      touchedPaths: string[];
+    },
+    threadId: string,
+  ): Promise<{
     files: {
       path: string;
       additions: number;
@@ -520,9 +524,7 @@ export class CheckpointCoordinator {
     }[];
     additions: number;
     deletions: number;
-  } | null> {
-    const scope = this.threadScope(threadId);
-    if (!scope || scope.touchedPaths.length === 0) return null;
+  }> {
     const files: {
       path: string;
       additions: number;
@@ -573,6 +575,40 @@ export class CheckpointCoordinator {
       deletions += d;
     }
     return { files, additions, deletions };
+  }
+
+  /** Frozen FileChangeSummary for the whole thread — per-file +/−
+   *  counted from the stored base→end blob diff. Read-only; files
+   *  with no net text change still list (0/0) so the count stays
+   *  honest about attribution. */
+  async threadChangeSummary(threadId: string) {
+    const scope = this.threadScope(threadId);
+    if (!scope || scope.touchedPaths.length === 0) return null;
+    return this.summarizeScope(scope, threadId);
+  }
+
+  /** Per-turn FileChangeSummary (frozen parsedDiff(selection: turnID)).
+   *  The caller names only ledger identity; both blob anchors and the
+   *  touched set come from the verified record. */
+  async turnChangeSummary(threadId: string, turnId: string) {
+    const t = this.thread(threadId);
+    if (!t || !t.projectId) return null;
+    const record = this.deps.ledger.byTurn(threadId, turnId);
+    if (!record || record.projectId !== t.projectId) return null;
+    if (record.status !== "complete" || !record.baseCheckpointId || !record.endCheckpointId)
+      return null;
+    const grant = this.deps.paths?.lookup(record.projectId);
+    if (!grant || grant.directory !== record.grantDir) return null;
+    if (record.touchedPaths.length === 0) return null;
+    return this.summarizeScope(
+      {
+        projectId: record.projectId,
+        baseCheckpointId: record.baseCheckpointId,
+        endCheckpointId: record.endCheckpointId,
+        touchedPaths: record.touchedPaths,
+      },
+      threadId,
+    );
   }
 
   /** Whole-thread per-path diff — same scope as the summary. */

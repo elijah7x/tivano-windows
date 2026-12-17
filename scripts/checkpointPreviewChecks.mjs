@@ -208,7 +208,8 @@ export async function runCheckpointChecks({
     (tid) => window.tivano.invoke("threads:select", { id: tid }),
     threadId.id,
   );
-  await page.locator(".ckpt-card.s-complete").waitFor({ timeout: 10000 });
+  await page.locator(".turn-file-card").waitFor({ timeout: 10000 });
+  await page.locator(".turn-file-title").click();
   await page.locator(".ckpt-preview-btn").click();
   await page.locator(".ckpt-preview").waitFor({ timeout: 10000 });
   await page.waitForFunction(
@@ -346,7 +347,8 @@ export async function runCheckpointChecks({
     (tid) => window.tivano.invoke("threads:select", { id: tid }),
     threadId.id,
   );
-  await page.locator(".ckpt-card.s-complete").waitFor({ timeout: 10000 });
+  await page.locator(".turn-file-card").waitFor({ timeout: 10000 });
+  await page.locator(".turn-file-title").click();
   await page.locator(".ckpt-preview-btn").click();
   await page.locator(".ckpt-preview").waitFor({ timeout: 10000 });
   // The modal mounts in a loading state — wait for resolved content.

@@ -690,3 +690,73 @@ describe("whole-thread changes (frozen ThreadChangesTab)", () => {
     expect((await coord.threadDiff("th-1", "a.ts")).kind).toBe("unavailable");
   });
 });
+
+
+describe("P0-11 per-turn change summary", () => {
+  const seedComplete = (
+    ledger: CheckpointLedger,
+    turnId: string,
+    base: string,
+    end: string,
+    touched: string[],
+  ) => {
+    const rec = ledger.reserve({
+      projectId: "pr-1",
+      threadId: "th-1",
+      turnId,
+      grantDir: "/tmp/ws",
+      touchedPaths: touched,
+    });
+    ledger.update(rec.recordId, {
+      status: "complete",
+      baseCheckpointId: base,
+      endCheckpointId: end,
+    });
+  };
+
+  it("diffs that turn's own base/end over only its touched paths", async () => {
+    const seen: { base: string; end: string; touched: string[]; path: string }[] = [];
+    const { coord, ledger } = rig({
+      diffImpl: async (base, end, touched, path) => {
+        seen.push({ base, end, touched: [...touched], path });
+        if (path === "a.ts")
+          return { kind: "text", patch: "@@ -1,2 +1,3 @@\n-old\n+new\n+newer\n ctx" };
+        if (path === "b.bin") return { kind: "binary" };
+        return { kind: "empty" };
+      },
+    });
+    seedComplete(ledger, "tu-1", "b1", "e1", ["a.ts", "b.bin"]);
+    seedComplete(ledger, "tu-2", "b2", "e2", ["other.ts"]);
+
+    const sum = await coord.turnChangeSummary("th-1", "tu-1");
+    expect(seen).toHaveLength(2);
+    expect(seen.every((c) => c.base === "b1" && c.end === "e1")).toBe(true);
+    expect(seen.every((c) => c.touched.join("|") === "a.ts|b.bin")).toBe(true);
+    expect(sum?.files).toEqual([
+      { path: "a.ts", additions: 2, deletions: 1, binary: false },
+      { path: "b.bin", additions: 0, deletions: 0, binary: true },
+    ]);
+    expect(sum?.additions).toBe(2);
+    expect(sum?.deletions).toBe(1);
+  });
+
+  it("stays absent for unknown, incomplete, empty or grant-drifted records", async () => {
+    const { coord, ledger } = rig({
+      diffImpl: async () => ({ kind: "text", patch: "@@ -1 +1 @@\n-a\n+b" }),
+    });
+    expect(await coord.turnChangeSummary("th-1", "missing")).toBeNull();
+    const pending = ledger.reserve({
+      projectId: "pr-1",
+      threadId: "th-1",
+      turnId: "tu-pending",
+      grantDir: "/tmp/ws",
+      touchedPaths: ["a.ts"],
+    });
+    expect(pending.status).toBe("capturing");
+    expect(await coord.turnChangeSummary("th-1", "tu-pending")).toBeNull();
+    seedComplete(ledger, "tu-empty", "b0", "e0", []);
+    expect(await coord.turnChangeSummary("th-1", "tu-empty")).toBeNull();
+    seedComplete(ledger, "tu-ready", "b1", "e1", ["a.ts"]);
+    expect((await coord.turnChangeSummary("th-1", "tu-ready"))?.files).toHaveLength(1);
+  });
+});
