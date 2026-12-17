@@ -129,6 +129,9 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     expect(calls).toEqual(["git:refresh"]);
     expect(m.container.toString()).toContain("Git is not available for this project");
     expect(m.container.toString()).not.toContain("Loading");
+    for (const label of ["Commit…", "Push", "Create PR"]) {
+      expect(buttonByText(m.container, label).getAttribute("title")).toBe("Git is not available for this project");
+    }
     await act(async () => { m.root.unmount(); });
   });
 
@@ -222,6 +225,21 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     await act(async () => { m.root.unmount(); });
   });
 
+  it("explains the disabled inline commit button while the message is empty", async () => {
+    const m = await mount(async (channel) => {
+      if (channel === "git:refresh") return snap();
+      if (channel === "git:working-changes") return { kind: "ok", summary: "src/a.ts", patch: "+change", truncated: false };
+      if (channel === "git:commit-message") return new Promise(() => {});
+      return null;
+    });
+    await act(async () => { click(buttonByText(m.container, "Commit…")); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const commit = buttonByText(m.container, "Commit");
+    expect(commit.getAttribute("disabled")).not.toBeNull();
+    expect(commit.getAttribute("title")).toBe("Enter a commit message");
+    await act(async () => { m.root.unmount(); });
+  });
+
   it("keeps push and pull-request actions closed while the inline commit is open", async () => {
     const m = await mount(async (channel) => {
       if (channel === "git:refresh") return snap({ ahead: 1 });
@@ -300,6 +318,35 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(calls.some((c) => c.channel === "checkpoints:changes")).toBe(true);
     expect(m.container.toString()).toContain("All changes");
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("explains disabled branch rows and the disabled new-branch action while running", async () => {
+    const m = await mountElement(async (channel) => {
+      if (channel === "git:branches")
+        return {
+          kind: "ready",
+          detached: false,
+          branches: [
+            { name: "main", isCurrent: true },
+            { name: "dev", isCurrent: false },
+          ],
+        };
+      return null;
+    }, createElement(BranchMenu, {
+      threadId: "thread-1",
+      worktree: true,
+      directory: "C:\synthetic\worktree",
+      running: true,
+    }));
+
+    await act(async () => { click(Array.from(m.container.getElementsByTagName("button"))[0]!); });
+    const branchRows = Array.from(m.container.getElementsByTagName("button"))
+      .filter((button) => (button.getAttribute("class") ?? "").includes("branch-row"));
+    expect(branchRows).toHaveLength(2);
+    for (const button of [...branchRows, buttonByText(m.container, "New branch…")]) {
+      expect(button.getAttribute("title")).toBe("Wait for the reply to finish");
+    }
     await act(async () => { m.root.unmount(); });
   });
 

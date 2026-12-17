@@ -274,8 +274,13 @@ export async function runSmokeFlow(opts) {
     }
 
     await page2.keyboard.press("Control+D");
-    await page2.waitForSelector(".git-panel", { timeout: Math.min(10000, left()) });
-    await page2.locator(".git-panel .git-refresh").click();
+    await page2.waitForSelector(".toolbox-pop .toolbox-git", { timeout: Math.min(10000, left()) });
+    // P0-16: opening the Toolbox starts the same refresh; invoke it once more
+    // through IPC rather than looking for the removed legacy refresh button.
+    await bounded(
+      page2.evaluate((pid) => window.tivano.invoke("git:refresh", { projectId: pid }), projectId),
+      "git:refresh",
+    );
     // The refresh is async — poll the overview until a real snapshot
     // lands (or the deadline dies), never race the first response.
     let gitIpc = null;
@@ -292,17 +297,17 @@ export async function runSmokeFlow(opts) {
       }
     }
     const gitPanelText = await page2
-      .locator(".git-panel .center-state")
+      .locator(".toolbox-pop .toolbox-git")
       .first()
       .waitFor({ timeout: Math.min(12000, left()) })
-      .then(() => page2.locator(".git-panel").innerText())
-      .catch(() => page2.locator(".git-panel").innerText().catch(() => ""));
+      .then(() => page2.locator(".toolbox-pop .toolbox-git").innerText())
+      .catch(() => page2.locator(".toolbox-pop .toolbox-git").innerText().catch(() => ""));
     if (platformExpectation === "win-gated") {
       // The granted fixture directory is deliberately NOT a repository.
       check("Windows Git matches the non-repository fixture or missing executable",
         gitIpc?.kind === "not-repository" || (gitIpc?.kind === "unavailable" && gitIpc.reason === "no-git"),
         `kind=${gitIpc?.kind} reason=${gitIpc?.reason}`);
-      check("git panel matches the Windows Git result",
+      check("Toolbox Git matches the Windows Git result",
         expectedWindowsGitGate(gitIpc, gitPanelText), String(gitPanelText).slice(0, 200));
     } else {
       // darwin harness: real probe ran — ready/not-repository/unavailable
@@ -311,7 +316,7 @@ export async function runSmokeFlow(opts) {
       check("git responds honestly on this host",
         okKinds.includes(gitIpc?.kind),
         `kind=${gitIpc?.kind} reason=${gitIpc?.reason ?? ""}`);
-      check("git panel rendered content",
+      check("Toolbox Git rendered content",
         String(gitPanelText).length > 0, String(gitPanelText).slice(0, 120));
     }
     await shot(page2, `${label}-03-gates.png`);

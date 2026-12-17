@@ -39,35 +39,43 @@ export function CommitDialog(props: {
   );
   const [summary, setSummary] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessageState] = useState("");
+  const messageRef = useRef("");
+  const generationSeq = useRef(0);
   const [generating, setGenerating] = useState(false);
   const [genCapable, setGenCapable] = useState(true);
   const [pushAfter, setPushAfter] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dead = useRef(false);
+  const setMessage = (value: string): void => {
+    messageRef.current = value;
+    setMessageState(value);
+  };
 
   const branch =
     props.snap?.kind === "ready" && props.snap.branch && !props.snap.branch.detached
       ? (props.snap.branch.name ?? undefined)
       : undefined;
 
-  const generate = (): void => {
+  const generate = (automatic: boolean): void => {
+    const request = ++generationSeq.current;
     setGenerating(true);
     callApi("git:commit-message", scopePayload)
       .then((r) => {
-        if (dead.current) return;
+        if (dead.current || request !== generationSeq.current) return;
         const res = r as GitCommitMessageResult;
-        if (res.kind === "ok") setMessage(res.message);
-        else if (res.reason === "no-engine" || res.reason === "text-generation-off")
+        if (res.kind === "ok") {
+          if (!automatic || messageRef.current.trim() === "") setMessage(res.message);
+        } else if (res.reason === "no-engine" || res.reason === "text-generation-off")
           setGenCapable(false);
         else setError(res.reason);
       })
       .catch((e) => {
-        if (!dead.current) setError(e instanceof Error ? e.message : String(e));
+        if (!dead.current && request === generationSeq.current) setError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
-        if (!dead.current) setGenerating(false);
+        if (!dead.current && request === generationSeq.current) setGenerating(false);
       });
   };
 
@@ -82,7 +90,7 @@ export function CommitDialog(props: {
         const res = r as GitWorkingChanges;
         if (res.kind === "ok") {
           setSummary(res.summary);
-          generate();
+          generate(true);
         } else setLoadError(res.reason);
       })
       .catch((e) => {
@@ -181,7 +189,7 @@ export function CommitDialog(props: {
                 ? t("Write a commit message from these changes")
                 : t("Turn on text generation in Settings > Source control")
             }
-            onClick={generate}
+            onClick={() => generate(false)}
           >
             {generating ? <span className="dots" aria-hidden="true" /> : "✦ "}
             {t("Write for me")}
@@ -202,6 +210,13 @@ export function CommitDialog(props: {
           <button
             className="primary"
             disabled={!message.trim() || committing || summary === null}
+            title={
+              !message.trim()
+                ? t("Enter a commit message")
+                : summary === null
+                  ? t("Wait for the changes summary")
+                  : undefined
+            }
             onClick={commit}
           >
             {committing ? t("Committing") : t("Commit")}

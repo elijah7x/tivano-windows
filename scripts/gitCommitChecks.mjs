@@ -6,7 +6,7 @@
 // bare remote (no network, no credentials). Generation is proven through
 // both the Codex fixture (Automatic) and the mock adapter; setting
 // textGeneration to "off" honestly disables generation.
-// Pull-request items stay disabled — forge integration is not this slice.
+// Pull-request actions are gated honestly until the branch is pushed.
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -79,6 +79,11 @@ export async function runGitCommitChecks({
     return projId;
   };
 
+  const refreshGit = async (page, projId) => page.evaluate(
+    (pid) => window.tivano.invoke("git:refresh", { projectId: pid }),
+    projId,
+  );
+
   const openGitPanel = async (page, projId) => {
     const threadId = await page.evaluate(
       (pid) => window.tivano.invoke("threads:create", { projectId: pid }),
@@ -88,15 +93,23 @@ export async function runGitCommitChecks({
       (tid) => window.tivano.invoke("threads:select", { id: tid }),
       threadId.id,
     );
-    if ((await page.locator(".git-panel").count()) === 0)
+    if ((await page.locator(".toolbox-pop .toolbox-changes-view").count()) === 0)
       await page.keyboard.press("Control+D");
-    await page.locator(".git-panel").waitFor({ timeout: 10000 });
-    await page.locator(".git-refresh").click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".git-row").length > 0,
-      null,
-      { timeout: 15000 },
-    );
+    await page.locator(".toolbox-pop .toolbox-git").waitFor({ timeout: 10000 });
+    const deadline = Date.now() + 15000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      const snap = await page.evaluate(
+        (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
+        projId,
+      );
+      if (snap.kind === "ready" && snap.entries.length > 0) {
+        ready = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    verify("Toolbox Git surface opened with a ready dirty snapshot", ready);
     return threadId;
   };
 
@@ -122,32 +135,34 @@ export async function runGitCommitChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   await openGitPanel(page, projA);
 
-  // Menu items reflect live snapshot truth.
-  await page.locator(".git-menu-btn").click();
-  await page.locator(".git-menu").waitFor({ timeout: 5000 });
-  const items = page.locator('.git-menu [role="menuitem"]');
-  verify("git actions menu opens", (await items.count()) >= 3);
+  // Toolbox action buttons reflect live snapshot truth.
+  verify(
+    "Toolbox Git actions are visible",
+    (await page.locator(".toolbox-git-btn[data-action]").count()) >= 3,
+  );
   verify(
     "Commit… enabled with changes present",
-    await items.filter({ hasText: "Commit" }).first().isEnabled(),
+    await page.locator('.toolbox-git-btn[data-action="commit"]').isEnabled(),
   );
   verify(
-    "Push enabled on a named branch",
-    await items.filter({ hasText: "Push" }).first().isEnabled(),
+    "Push enabled on a named unpushed branch",
+    await page.locator('.toolbox-git-btn[data-action="push"]').isEnabled(),
   );
+  const prButton = page.locator('.toolbox-git-btn[data-action="pullRequest"]');
+  verify("Create PR is disabled until the branch is pushed", await prButton.isDisabled());
   verify(
-    "Create pull request honestly disabled in this build",
-    !(await items.filter({ hasText: "pull request" }).first().isEnabled()),
+    "Create PR disabled state says why",
+    (await prButton.getAttribute("title")) === "Push this branch first",
   );
   verify(
     "Open repository hidden for a non-URL (file-path) remote",
-    (await items.filter({ hasText: "repository" }).count()) === 0,
+    (await page.locator(".toolbox-git-repo").count()) === 0,
   );
 
   // Commit… opens the sheet; with textGeneration=automatic (default), the
   // Codex fixture drafts a commit message through the real one-shot path.
-  await items.filter({ hasText: "Commit" }).first().click();
-  await page.locator(".commit-dialog").waitFor({ timeout: 10000 });
+  await page.locator('.toolbox-git-btn[data-action="commit"]').click();
+  await page.locator(".toolbox-commit-box").waitFor({ timeout: 10000 });
   await page.waitForFunction(
     () => (document.querySelector(".commit-summary")?.textContent ?? "").includes("a.txt"),
     null,
@@ -169,11 +184,11 @@ export async function runGitCommitChecks({
   await page.locator(".commit-message").fill("");
   verify(
     "Commit disabled while the message is empty",
-    await page.locator(".commit-dialog .primary").isDisabled(),
+    await page.locator(".toolbox-commit-box .primary").isDisabled(),
   );
-  await page.locator(".commit-dialog button", { hasText: "Cancel" }).click();
+  await page.locator(".toolbox-commit-box button", { hasText: "Cancel" }).click();
   await page.waitForFunction(
-    () => document.querySelector(".commit-dialog") === null,
+    () => document.querySelector(".toolbox-commit-box") === null,
     null,
     { timeout: 10000 },
   );
@@ -181,10 +196,8 @@ export async function runGitCommitChecks({
   // With textGeneration=off, the generate control disables honestly with the
   // hint pointing at Settings and leaves the message box empty.
   await page.evaluate(() => window.tivano.invoke("settings:set", { textGeneration: "off" }));
-  await page.locator(".git-menu-btn").click();
-  await page.locator(".git-menu").waitFor({ timeout: 5000 });
-  await page.locator('.git-menu [role="menuitem"]', { hasText: "Commit" }).click();
-  await page.locator(".commit-dialog").waitFor({ timeout: 10000 });
+  await page.locator('.toolbox-git-btn[data-action="commit"]').click();
+  await page.locator(".toolbox-commit-box").waitFor({ timeout: 10000 });
   await page.waitForFunction(
     () => (document.querySelector(".commit-summary")?.textContent ?? "").includes("a.txt"),
     null,
@@ -215,17 +228,17 @@ export async function runGitCommitChecks({
   // Empty message keeps Commit disabled (frozen rule).
   verify(
     "Commit disabled while the message is still empty",
-    await page.locator(".commit-dialog .primary").isDisabled(),
+    await page.locator(".toolbox-commit-box .primary").isDisabled(),
   );
   await page.locator(".commit-message").fill("e2e: first commit");
   verify(
     "Commit enabled once a message exists",
-    await page.locator(".commit-dialog .primary").isEnabled(),
+    await page.locator(".toolbox-commit-box .primary").isEnabled(),
   );
   await page.locator(".commit-push input").check();
-  await page.locator(".commit-dialog .primary").click();
+  await page.locator(".toolbox-commit-box .primary").click();
   await page.waitForFunction(
-    () => document.querySelector(".commit-dialog") === null,
+    () => document.querySelector(".toolbox-commit-box") === null,
     null,
     { timeout: 20000 },
   );
@@ -245,33 +258,57 @@ export async function runGitCommitChecks({
     git(repoA, ["status", "--short"]).trim() === "",
   );
 
-  // Standalone Push — up-to-date push is still a real `push -u origin HEAD`.
-  await page.locator(".git-menu-btn").click();
-  await page.locator(".git-menu").waitFor({ timeout: 5000 });
-  await page.locator('.git-menu [role="menuitem"]', { hasText: "Push" }).click();
+  // Standalone Push: an up-to-date branch is explicitly disabled with its
+  // reason; once a host-side commit makes the branch ahead, the same button
+  // performs a real push to the local bare remote.
+  const upToDatePush = page.locator('.toolbox-git-btn[data-action="push"]');
   await page.waitForFunction(
-    () => document.querySelector(".git-menu-note.ok") !== null,
+    () => document.querySelector('.toolbox-git-btn[data-action="push"]')?.disabled === true,
+    null,
+    { timeout: 10000 },
+  ).catch(() => {});
+  verify("up-to-date push is disabled honestly", await upToDatePush.isDisabled());
+  verify(
+    "up-to-date push disabled state says why",
+    (await upToDatePush.getAttribute("title")) === "Nothing to push",
+  );
+  writeFileSync(join(repoA, "second.txt"), "second\n");
+  git(repoA, ["add", "-A"]);
+  git(repoA, ["commit", "-m", "second"]);
+  await refreshGit(page, projA);
+  await page.waitForFunction(
+    () => document.querySelector('.toolbox-git-btn[data-action="push"]')?.disabled === false,
+    null,
+    { timeout: 10000 },
+  );
+  await page.locator('.toolbox-git-btn[data-action="push"]').click();
+  await page.waitForFunction(
+    () => document.querySelector(".toolbox-git-note.ok") !== null,
     null,
     { timeout: 20000 },
   );
-  verify("standalone push reports success honestly", true);
+  verify(
+    "standalone push reports success and reaches the bare remote",
+    git(remoteA, ["rev-parse", "main"]).trim() === git(repoA, ["rev-parse", "HEAD"]).trim(),
+  );
 
   // Now break the remote: an unreachable https URL makes Open repository
-  // appear (real URL) and Push report its real stderr.
+  // appear (real URL) and, with another commit ahead, Push reports stderr.
   git(repoA, ["remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git"]);
-  await page.locator(".git-refresh").click();
-  // Node-side snapshot poll for the refreshed remoteUrl (Promise-predicate
-  // waitForFunction is unreliable on this build).
+  writeFileSync(join(repoA, "third.txt"), "third\n");
+  git(repoA, ["add", "-A"]);
+  git(repoA, ["commit", "-m", "third"]);
+  await refreshGit(page, projA);
   {
     const deadline = Date.now() + 15000;
     let remoteUrl = null;
     while (Date.now() < deadline) {
-      const s = await page.evaluate(
+      const snap = await page.evaluate(
         (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
         projA,
       );
-      if (typeof s.remoteUrl === "string") {
-        remoteUrl = s.remoteUrl;
+      if (snap.remoteUrl === "https://127.0.0.1:1/unreachable.git") {
+        remoteUrl = snap.remoteUrl;
         break;
       }
       await new Promise((r) => setTimeout(r, 80));
@@ -282,19 +319,17 @@ export async function runGitCommitChecks({
       remoteUrl,
     );
   }
-  await page.locator(".git-menu-btn").click();
-  await page.locator(".git-menu").waitFor({ timeout: 5000 });
   verify(
     "Open repository appears for an http(s) remote",
-    (await page.locator('.git-menu [role="menuitem"]', { hasText: "repository" }).count()) === 1,
+    (await page.locator(".toolbox-git-repo").count()) === 1,
   );
-  await page.locator('.git-menu [role="menuitem"]', { hasText: "Push" }).click();
+  await page.locator('.toolbox-git-btn[data-action="push"]').click();
   await page.waitForFunction(
-    () => document.querySelector(".git-menu-note.err") !== null,
+    () => document.querySelector(".toolbox-git-note.err") !== null,
     null,
     { timeout: 30000 },
   );
-  const pushErr = await page.locator(".git-menu-note.err").innerText();
+  const pushErr = await page.locator(".toolbox-git-note.err").innerText();
   verify(
     "unreachable remote reports the push failure verbatim",
     /Push failed/.test(pushErr),
@@ -323,10 +358,8 @@ export async function runGitCommitChecks({
   await pageB.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   await openGitPanel(pageB, projB);
 
-  await pageB.locator(".git-menu-btn").click();
-  await pageB.locator(".git-menu").waitFor({ timeout: 5000 });
-  await pageB.locator('.git-menu [role="menuitem"]', { hasText: "Commit" }).click();
-  await pageB.locator(".commit-dialog").waitFor({ timeout: 10000 });
+  await pageB.locator('.toolbox-git-btn[data-action="commit"]').click();
+  await pageB.locator(".toolbox-commit-box").waitFor({ timeout: 10000 });
   // Frozen .task auto-drafts when the box is empty — the mock adapter
   // produces its deterministic synthetic message.
   await pageB.waitForFunction(
@@ -343,12 +376,12 @@ export async function runGitCommitChecks({
   await pageB.locator(".commit-message").fill("");
   verify(
     "Commit disabled again once the draft is cleared",
-    await pageB.locator(".commit-dialog .primary").isDisabled(),
+    await pageB.locator(".toolbox-commit-box .primary").isDisabled(),
   );
   await pageB.locator(".commit-message").fill("e2e: mock commit");
-  await pageB.locator(".commit-dialog .primary").click();
+  await pageB.locator(".toolbox-commit-box .primary").click();
   await pageB.waitForFunction(
-    () => document.querySelector(".commit-dialog") === null,
+    () => document.querySelector(".toolbox-commit-box") === null,
     null,
     { timeout: 20000 },
   );

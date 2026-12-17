@@ -35,7 +35,7 @@ export function toolboxGitGate(
   opts: { readOnly?: boolean; running?: boolean },
 ): ToolboxGitGate {
   if (!snap) return offAll("Loading");
-  if (snap.kind !== "ready") return offAll("Git is not available for this project");
+  if (snap.kind !== "ready") return offAll(toolboxGitUnavailableLabel(snap));
   if (opts.readOnly) return offAll("This window is read-only");
   if (opts.running) return offAll("Wait for the reply to finish");
   const b = snap.branch;
@@ -61,6 +61,16 @@ export function toolboxGitGate(
 }
 
 const reasonTitle = (t: T, a: Action): string | undefined => (a.enabled ? undefined : t(a.reason));
+
+/** Honest unavailable state. The terminal "not a repository" kind is more
+ *  precise than the generic project-level fallback and already has frozen
+ *  localized wording. */
+export function toolboxGitUnavailableLabel(snap: GitSnapshot): string {
+  if (snap.kind === "not-repository") return "Not a Git repository";
+  if (snap.reason === "no-git") return "Git executable not found";
+  return "Git is not available for this project";
+}
+
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export function ToolboxGit(props: {
@@ -82,19 +92,22 @@ export function ToolboxGit(props: {
   const [commitOpen, setCommitOpen] = useState(false);
   const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const gen = useRef(0);
+  const refreshSeq = useRef(0);
   const lastRefreshKey = useRef(props.refreshKey);
   const unavailable = useCallback((): GitSnapshot => ({
     projectId, threadId, snapshotId: "", capturedAt: 0, kind: "unavailable", entries: [], limitations: [], reason: "request-failed",
   }), [projectId, threadId]);
   const refresh = useCallback((): void => {
     const g = gen.current;
+    const request = ++refreshSeq.current;
     void callApi("git:refresh", scopePayload)
-      .then((r) => { if (g === gen.current) setSnap(r as GitSnapshot); })
-      .catch(() => { if (g === gen.current) setSnap(unavailable()); });
+      .then((r) => { if (g === gen.current && request === refreshSeq.current) setSnap(r as GitSnapshot); })
+      .catch(() => { if (g === gen.current && request === refreshSeq.current) setSnap(unavailable()); });
   }, [scopePayload, unavailable]);
 
   useEffect(() => {
     const g = ++gen.current;
+    refreshSeq.current += 1;
     setSnap(null); setBusy(null); setCommitOpen(false); setNote(null);
     const detach = api().onEvent((e) => {
       if (
@@ -102,10 +115,17 @@ export function ToolboxGit(props: {
         e.snapshot.projectId === projectId &&
         e.snapshot.threadId === (props.threadScoped ? threadId : undefined) &&
         g === gen.current
-      ) setSnap(e.snapshot);
+      ) {
+        // Events are ordered ahead of any already-pending refresh response.
+        // Invalidate that response so stale IPC cannot overwrite this newer
+        // snapshot; the response for the refresh that produced this event is
+        // redundant because the event carries the same snapshot.
+        refreshSeq.current += 1;
+        setSnap(e.snapshot);
+      }
     });
     refresh();
-    return () => { detach(); gen.current++; };
+    return () => { detach(); gen.current++; refreshSeq.current += 1; };
   }, [projectId, threadId, props.threadScoped, refresh]);
   useEffect(() => {
     if (lastRefreshKey.current === props.refreshKey) return;
@@ -165,7 +185,7 @@ export function ToolboxGit(props: {
   const ahead = ready?.branch?.ahead ?? 0;
   const branch = ready?.branch && !ready.branch.detached ? ready.branch.name : undefined;
   const status = !snap ? t("Loading")
-    : snap.kind !== "ready" ? t("Git is not available for this project")
+    : snap.kind !== "ready" ? t(toolboxGitUnavailableLabel(snap))
     : snap.entries.length === 0 ? t("Clean working tree")
     : snap.entries.length === 1 ? t("1 changed file") : t("%d changed files", String(snap.entries.length));
   const actionButton = (
@@ -185,6 +205,7 @@ export function ToolboxGit(props: {
       <button
         type="button"
         className="toolbox-git-btn"
+        data-action={key}
         disabled={!gate[key].enabled || busyDisabled || commitOpenDisabled}
         title={reasonTitle(t, gate[key]) ?? interactionTitle}
         onClick={onClick}

@@ -286,6 +286,7 @@ export function BranchMenu(props: {
               className="branch-row"
               checked={b.isCurrent}
               title={<span className="branch-name">{b.name}</span>}
+              tooltip={props.running ? t("Wait for the reply to finish") : b.isCurrent ? t("Current branch") : undefined}
               disabled={b.isCurrent || props.running}
               onClick={() => {
                 if (props.worktree) doSwitch(b.name, false);
@@ -305,6 +306,13 @@ export function BranchMenu(props: {
                 role="menuitem"
                 disabled={props.running || unavailable !== null}
                 title={t("New branch…")}
+                tooltip={
+                  props.running
+                    ? t("Wait for the reply to finish")
+                    : unavailable !== null
+                      ? branchUnavailableLabel(t, unavailable)
+                      : undefined
+                }
                 onClick={() => {
                   setNameText("");
                   setNaming("create");

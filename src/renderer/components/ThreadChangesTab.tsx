@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CheckpointDiffView, CheckpointRecordView } from "../../shared/types";
-import { api, callApi } from "../client";
+import { api } from "../client";
 import { useT } from "../locale";
 
 type Summary = {
@@ -146,7 +146,7 @@ export function ThreadChangesTab(props: {
     if (unavailable) return;
     const refetch = () => {
       const mine = g;
-      callApi(
+      api().invoke(
         effectiveTurnId ? "checkpoints:turn-changes" : "checkpoints:changes",
         effectiveTurnId ? { threadId, turnId: effectiveTurnId } : { threadId },
       )
@@ -157,7 +157,7 @@ export function ThreadChangesTab(props: {
           if (mine === gen.current)
             setSummaryState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
         });
-      callApi("checkpoints:list", { threadId })
+      api().invoke("checkpoints:list", { threadId })
         .then((r) => {
           if (mine === gen.current) setRecords((r as CheckpointRecordView[]) ?? []);
         })
@@ -237,7 +237,7 @@ export function ThreadChangesTab(props: {
   function loadDiff(path: string): void {
     const g = gen.current;
     setDiffs((d) => ({ ...d, [path]: { kind: "loading" } }));
-    callApi(
+    api().invoke(
       effectiveTurnId ? "checkpoints:diff" : "checkpoints:changes-diff",
       effectiveTurnId ? { threadId, turnId: effectiveTurnId, path } : { threadId, path },
     )
