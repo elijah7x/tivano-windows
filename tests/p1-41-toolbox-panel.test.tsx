@@ -168,6 +168,7 @@ const openOutputs: TerminalPlacement = {
   toolboxOpen: true,
   toolboxTab: "outputs",
 };
+const pinnedOutputs: TerminalPlacement = { ...openOutputs, toolboxPinned: true };
 
 function artifact(name: string): ThreadArtifactItem {
   return {
@@ -184,6 +185,7 @@ function tree(
   onPlacement: (action: PlacementAction) => void,
   placement: TerminalPlacement = openOutputs,
   readOnly = false,
+  onGeneralChanges?: () => void,
 ): ReactElement {
   return createElement(
     LanguageContext.Provider,
@@ -194,6 +196,7 @@ function tree(
       placement,
       onPlacement,
       readOnly,
+      onGeneralChanges,
     }),
   );
 }
@@ -328,6 +331,83 @@ describe("P1-41 mounted Toolbox outputs panel", () => {
 
       dom.fireDocument("keydown", { key: "Escape", target: { closest: () => null } });
       expect(closeCount()).toBe(2);
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("keeps a pinned toolbox open for outside clicks and reports pin state", async () => {
+    const dom = installMountedDom();
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      const actions: string[] = [];
+      await act(async () => {
+        root.render(tree("0", (action) => actions.push(action.type), pinnedOutputs));
+      });
+
+      const pin = Array.from(container.getElementsByTagName("button")).find((b) => b.getAttribute("aria-label") === "Keep toolbox open");
+      expect(pin).toBeDefined();
+      expect(pin?.getAttribute("aria-pressed")).toBe("true");
+      const outside = dom.document.createElement("button");
+      setRuntimeProp(outside, "closest", () => null);
+      dom.fireDocument("mousedown", { target: outside });
+      expect(actions).not.toContain("closeToolbox");
+
+      await act(async () => {
+        click(pin!);
+      });
+      expect(actions).toContain("toggleToolboxPin");
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
+  });
+
+  it("clears turn-focused changes when the toolbox reopens or reselects Changes generally", async () => {
+    const dom = installMountedDom();
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      let generalCalls = 0;
+      const onGeneral = () => { generalCalls += 1; };
+      const closedChanges: TerminalPlacement = { ...INITIAL_PLACEMENT, toolboxTab: "changes" };
+      const openChanges: TerminalPlacement = { ...closedChanges, toolboxOpen: true };
+
+      await act(async () => {
+        root.render(tree("0", () => {}, closedChanges, false, onGeneral));
+      });
+      const toolboxButton = Array.from(container.getElementsByTagName("button"))[0]!;
+      await act(async () => {
+        click(toolboxButton);
+      });
+      expect(generalCalls).toBe(1);
+
+      await act(async () => {
+        root.render(tree("0", () => {}, openChanges, false, onGeneral));
+      });
+      const tabByName = (name: string) =>
+        Array.from(container.getElementsByTagName("button")).find((b) => b.getAttribute("data-tab") === name);
+      await act(async () => {
+        click(tabByName("outputs")!);
+      });
+      expect(generalCalls).toBe(1);
+
+      await act(async () => {
+        root.render(tree("0", () => {}, openOutputs, false, onGeneral));
+      });
+      await act(async () => {
+        click(tabByName("changes")!);
+      });
+      expect(generalCalls).toBe(2);
 
       await act(async () => {
         root.unmount();

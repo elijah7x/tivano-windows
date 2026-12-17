@@ -129,6 +129,9 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     expect(calls).toEqual(["git:refresh"]);
     expect(m.container.toString()).toContain("Git is not available for this project");
     expect(m.container.toString()).not.toContain("Loading");
+    for (const label of ["Commit…", "Push", "Create PR"]) {
+      expect(buttonByText(m.container, label).getAttribute("title")).toBe("Git is not available for this project");
+    }
     await act(async () => { m.root.unmount(); });
   });
 
@@ -160,11 +163,11 @@ describe("P1-42 mounted Toolbox Git actions", () => {
       if (channel === "git:create-pull-request") return { kind: "unavailable", reason: "synthetic: gh authentication failed" };
       throw new Error("unexpected IPC channel: " + channel);
     });
-    await act(async () => { click(buttonByText(m.container, "Push")); });
+    await act(async () => { click(buttonByText(m.container, "Push ↑1")); });
     expect(m.container.toString()).toContain("Push failed: synthetic: remote rejected");
     expect(calls.filter((c) => c === "git:refresh").length).toBe(2);
 
-    await act(async () => { click(buttonByText(m.container, "Create pull request")); });
+    await act(async () => { click(buttonByText(m.container, "Create PR")); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(m.container.toString()).toContain("Couldn't create the pull request: synthetic: gh authentication failed");
     expect(m.container.toString()).toContain('role="alert"');
@@ -222,6 +225,21 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     await act(async () => { m.root.unmount(); });
   });
 
+  it("explains the disabled inline commit button while the message is empty", async () => {
+    const m = await mount(async (channel) => {
+      if (channel === "git:refresh") return snap();
+      if (channel === "git:working-changes") return { kind: "ok", summary: "src/a.ts", patch: "+change", truncated: false };
+      if (channel === "git:commit-message") return new Promise(() => {});
+      return null;
+    });
+    await act(async () => { click(buttonByText(m.container, "Commit…")); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const commit = buttonByText(m.container, "Commit");
+    expect(commit.getAttribute("disabled")).not.toBeNull();
+    expect(commit.getAttribute("title")).toBe("Enter a commit message");
+    await act(async () => { m.root.unmount(); });
+  });
+
   it("keeps push and pull-request actions closed while the inline commit is open", async () => {
     const m = await mount(async (channel) => {
       if (channel === "git:refresh") return snap({ ahead: 1 });
@@ -231,8 +249,10 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     });
     await act(async () => { click(buttonByText(m.container, "Commit…")); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(buttonByText(m.container, "Push").getAttribute("disabled")).not.toBeNull();
-    expect(buttonByText(m.container, "Create pull request").getAttribute("disabled")).not.toBeNull();
+    expect(buttonByText(m.container, "Push ↑1").getAttribute("disabled")).not.toBeNull();
+    expect(buttonByText(m.container, "Push ↑1").getAttribute("title")).toBe("Finish or cancel the commit first");
+    expect(buttonByText(m.container, "Create PR").getAttribute("disabled")).not.toBeNull();
+    expect(buttonByText(m.container, "Create PR").getAttribute("title")).toBe("Push your commits first");
     await act(async () => { m.root.unmount(); });
   });
 
@@ -245,6 +265,88 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     expect(calls).toEqual([]);
     expect(m.container.toString()).toContain("Checkpoint changes are not captured for worktree chats");
     expect(m.container.toString()).not.toContain("No changes yet");
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("expands a small embedded diff by default and exposes the frozen turn picker", async () => {
+    const calls: string[] = [];
+    const m = await mountElement(async (channel) => {
+      calls.push(channel);
+      if (channel === "checkpoints:changes")
+        return { files: [{ path: "src/a.ts", additions: 2, deletions: 1, binary: false }], additions: 2, deletions: 1 };
+      if (channel === "checkpoints:list")
+        return [{ recordId: "r1", turnId: "turn-1", status: "complete", createdAt: 1, updatedAt: 1, touchedPaths: ["src/a.ts"], stale: false }];
+      if (channel === "checkpoints:changes-diff")
+        return { kind: "text", path: "src/a.ts", patch: "@@ -1 +1,2 @@\n context\n-removed\n+added\n+more\n" };
+      throw new Error("unexpected IPC channel: " + channel);
+    }, createElement(ThreadChangesEmbedded, { threadId: "thread-1", turnNumbers: { "turn-1": 3 } }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const picker = Array.from(m.container.getElementsByTagName("button")).find((b) => b.getAttribute("aria-label") === "Choose which changes to show");
+    expect(picker).toBeDefined();
+    await act(async () => { click(picker!); });
+    const html = m.container.toString();
+    expect(html).toContain("All changes");
+    expect(html).toContain("Turn 3");
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain("git-patch ckpt-diff");
+    expect(html).toContain("removed");
+    expect(calls).toContain("checkpoints:changes-diff");
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("returns to all changes when an external turn focus clears", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const invoke = async (channel: string, payload: unknown) => {
+      calls.push({ channel, payload });
+      if (channel === "checkpoints:turn-changes")
+        return { files: [{ path: "src/turn.ts", additions: 1, deletions: 0, binary: false }], additions: 1, deletions: 0 };
+      if (channel === "checkpoints:changes")
+        return { files: [{ path: "src/all.ts", additions: 2, deletions: 0, binary: false }], additions: 2, deletions: 0 };
+      if (channel === "checkpoints:list")
+        return [{ recordId: "r1", turnId: "turn-1", status: "complete", createdAt: 1, updatedAt: 1, touchedPaths: ["src/turn.ts"], stale: false }];
+      if (channel === "checkpoints:diff" || channel === "checkpoints:changes-diff")
+        return { kind: "empty" };
+      throw new Error("unexpected IPC channel: " + channel);
+    };
+    const m = await mountElement(invoke, createElement(ThreadChangesEmbedded, { threadId: "thread-1", focusTurnId: "turn-1" }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(calls.some((c) => c.channel === "checkpoints:turn-changes")).toBe(true);
+
+    await act(async () => {
+      m.root.render(createElement(LanguageContext.Provider, { value: "en" }, createElement(ThreadChangesEmbedded, { threadId: "thread-1" })));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(calls.some((c) => c.channel === "checkpoints:changes")).toBe(true);
+    expect(m.container.toString()).toContain("All changes");
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("explains disabled branch rows and the disabled new-branch action while running", async () => {
+    const m = await mountElement(async (channel) => {
+      if (channel === "git:branches")
+        return {
+          kind: "ready",
+          detached: false,
+          branches: [
+            { name: "main", isCurrent: true },
+            { name: "dev", isCurrent: false },
+          ],
+        };
+      return null;
+    }, createElement(BranchMenu, {
+      threadId: "thread-1",
+      worktree: true,
+      directory: "C:\synthetic\worktree",
+      running: true,
+    }));
+
+    await act(async () => { click(Array.from(m.container.getElementsByTagName("button"))[0]!); });
+    const branchRows = Array.from(m.container.getElementsByTagName("button"))
+      .filter((button) => (button.getAttribute("class") ?? "").includes("branch-row"));
+    expect(branchRows).toHaveLength(2);
+    for (const button of [...branchRows, buttonByText(m.container, "New branch…")]) {
+      expect(button.getAttribute("title")).toBe("Wait for the reply to finish");
+    }
     await act(async () => { m.root.unmount(); });
   });
 

@@ -529,14 +529,20 @@ try {
         check("binary diff reported as binary", d?.kind === "binary",
           `kind=${d?.kind} reason=${d?.reason ?? ""}`);
       }
-      // The panel must really render — open it once for the run.
+      // The Toolbox Changes · Git surface must really render — open it once.
       await page.keyboard.press("Control+D");
-      const panelShown = await page.waitForSelector(".git-panel", { timeout: 8000 })
-        .then(() => page.locator(".git-panel").innerText().catch(() => ""))
+      const panelShown = await page.waitForSelector(".toolbox-pop .toolbox-git", { timeout: 8000 })
+        .then(() => page.locator(".toolbox-pop .toolbox-git").innerText().catch(() => ""))
         .catch(() => null);
-      check("git panel renders real repository content",
-        typeof panelShown === "string" && panelShown.includes("main") && panelShown.includes("tracked.txt"),
-        String(panelShown).slice(0, 160));
+      await page.waitForFunction(
+        () => document.querySelector(".toolbox-pop .branch-btn")?.textContent?.includes("main"),
+        null,
+        { timeout: 8000 },
+      );
+      const branchShown = await page.locator(".toolbox-pop .branch-btn").innerText().catch(() => "");
+      check("Toolbox Git renders real repository status",
+        typeof panelShown === "string" && panelShown.includes("changed file") && branchShown.includes("main"),
+        String(panelShown + " branch=" + branchShown).slice(0, 160));
       await bounded(page.screenshot({ path: join(outDir, "git-mixed.png") }), "Git screenshot");
       await page.keyboard.press("Control+D");
     } else if (key === "unborn") {

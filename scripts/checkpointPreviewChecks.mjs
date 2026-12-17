@@ -467,9 +467,9 @@ export async function runCheckpointChecks({
     await page.locator(".toolbox-btn").click();
   }
   await page.locator('.toolbox-tab[data-tab="changes"]').click();
-  await page.locator(".toolbox-pop .thread-changes-embedded .tc-file-row").waitFor({ timeout: 10000 });
+  await page.locator('.toolbox-pop .thread-changes-embedded [data-testid="thread-change-file-row"]').waitFor({ timeout: 10000 });
   const popText = await page.locator(".toolbox-pop .thread-changes-embedded").innerText();
-  const fileRowCount = await page.locator(".toolbox-pop .thread-changes-embedded .tc-file-row").count();
+  const fileRowCount = await page.locator('.toolbox-pop .thread-changes-embedded [data-testid="thread-change-file-row"]').count();
   verify(
     "toolbox changes rows show +/- counts",
     popText.includes("+") && popText.includes("−"),
@@ -498,11 +498,13 @@ export async function runCheckpointChecks({
       popText.includes("fixture-checkpoint.txt"),
     { fileRowCount, popText: popText.slice(0, 160) },
   );
-  await page
-    .locator(".toolbox-pop .tc-file-row", { hasText: "tracked.txt" })
-    .click();
-  await page.locator(".toolbox-pop .thread-changes-embedded .git-patch").waitFor({ timeout: 15000 });
-  const tcPatch = await page.locator(".toolbox-pop .thread-changes-embedded .git-patch").innerText();
+  const trackedRow = page.locator('.toolbox-pop [data-testid="thread-change-file-row"]', { hasText: "tracked.txt" });
+  if ((await trackedRow.getAttribute("aria-expanded")) !== "true") await trackedRow.click();
+  const trackedPatch = page
+    .locator(".toolbox-pop .thread-changes-embedded .tc-file-card", { hasText: "tracked.txt" })
+    .locator(".git-patch");
+  await trackedPatch.waitFor({ timeout: 15000 });
+  const tcPatch = await trackedPatch.textContent();
   verify(
     "inline whole-thread diff shows the recorded change",
     tcPatch.includes("+checkpoint line"),

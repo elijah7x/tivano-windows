@@ -591,14 +591,13 @@ export async function runP271PopoverStabilityChecks({
     await page.keyboard.press("Escape");
     await page.waitForSelector(".branch-menu-pop", { state: "detached", timeout: 5000 });
 
-    if ((await page.locator(".git-panel").count()) === 0) {
+    if ((await page.locator(".toolbox-pop .toolbox-changes-view").count()) === 0) {
       await page.keyboard.press("Control+D");
     }
-    await page.waitForSelector(".git-panel", { timeout: 10000 });
-    // At the minimum height the bottom dock is partly covered by the composer;
-    // refresh through the same IPC the button uses, then dispatch the menu click
-    // so this check measures popover geometry rather than the separate dock-
-    // layout question.
+    await page.waitForSelector(".toolbox-pop .toolbox-git", { timeout: 10000 });
+    // P0-16 migration: Git actions are direct Toolbox buttons, not a separate
+    // actions popover. Measure the action row inside the floating card across
+    // the same async refresh and background-update probes.
     const gitSnap = await page.evaluate(
       (projectId) => window.tivano.invoke("git:refresh", { projectId }),
       project.id,
@@ -608,60 +607,47 @@ export async function runP271PopoverStabilityChecks({
       gitSnap?.kind === "ready",
       gitSnap,
     );
-    await page.waitForSelector(".git-menu-btn:not([disabled])", { timeout: 10000 });
+    await page.waitForSelector('.toolbox-git-btn[data-action="commit"]', { timeout: 10000 });
     writeFileSync(join(projectDir, "p271-async.txt"), "async git change\n");
-    await page.locator(".git-menu-btn").dispatchEvent("click");
-    await page.waitForSelector(".git-menu", { timeout: 5000 });
     await settleFirstPaint();
-    const gitMenuBtnBox = await readRect(".git-menu-btn");
-    const gitMenuInitial = await readRect(".git-menu");
-    const gitCommitInitiallyDisabled = await page.evaluate(() => {
-      const firstItem = document.querySelector(".git-menu button[role='menuitem']");
-      return firstItem instanceof HTMLButtonElement ? firstItem.disabled : null;
-    });
+    const gitRowInitial = await readRect(".toolbox-git-action-row");
+    const gitCommitInitiallyDisabled = await page.locator('.toolbox-git-btn[data-action="commit"]').isDisabled();
     await page.evaluate(
       (projectId) => window.tivano.invoke("git:refresh", { projectId }),
       project.id,
     );
     await page.waitForFunction(
-      () => {
-        const firstItem = document.querySelector(".git-menu button[role='menuitem']");
-        return firstItem instanceof HTMLButtonElement && !firstItem.disabled;
-      },
+      () => document.querySelector('.toolbox-git-btn[data-action="commit"]')?.disabled === false,
       null,
       { timeout: 10000 },
     );
-    const gitMenuAsyncBtnBox = await readRect(".git-menu-btn");
-    const gitMenuAsync = await readRect(".git-menu");
+    const gitRowAsync = await readRect(".toolbox-git-action-row");
     await backgroundSettle();
-    const gitMenuSettledBtnBox = await readRect(".git-menu-btn");
-    const gitMenuSettled = await readRect(".git-menu");
+    const gitRowSettled = await readRect(".toolbox-git-action-row");
     verify(
-      "PS-04e git actions popover stays clamped and anchored across async snapshot updates and background updates",
+      "PS-04e Toolbox Git action row stays clamped across async snapshot updates and background updates",
       Boolean(
-        gitMenuBtnBox &&
+        gitRowInitial &&
           gitCommitInitiallyDisabled === true &&
-          stableAcrossAsyncAndBackground(
-            { anchor: gitMenuBtnBox, popover: gitMenuInitial },
-            { anchor: gitMenuAsyncBtnBox, popover: gitMenuAsync },
-            { anchor: gitMenuSettledBtnBox, popover: gitMenuSettled },
-            "end",
-          ) &&
-          insideViewport(gitMenuSettled) &&
-          (gitMenuSettled.top >= gitMenuBtnBox.bottom || gitMenuSettled.bottom <= gitMenuBtnBox.top) &&
-          gitMenuSettled.scrollWidth <= gitMenuSettled.clientWidth + 1,
+          insideViewport(gitRowInitial) &&
+          insideViewport(gitRowAsync) &&
+          insideViewport(gitRowSettled) &&
+          Math.abs(gitRowAsync.left - gitRowInitial.left) <= 1 &&
+          Math.abs(gitRowAsync.top - gitRowInitial.top) <= 1 &&
+          Math.abs(gitRowSettled.left - gitRowAsync.left) <= 1 &&
+          Math.abs(gitRowSettled.top - gitRowAsync.top) <= 1 &&
+          gitRowSettled.scrollWidth <= gitRowSettled.clientWidth + 1,
       ),
-      { gitMenuBtnBox, gitCommitInitiallyDisabled, gitMenuInitial, gitMenuAsync, gitMenuSettled },
+      { gitRowInitial, gitCommitInitiallyDisabled, gitRowAsync, gitRowSettled },
     );
     await page.keyboard.press("Escape");
-    await page.waitForSelector(".git-menu", { state: "detached", timeout: 5000 });
-    const closedByEscape = await page
-      .waitForSelector(".git-panel", { state: "detached", timeout: 500 })
+    const toolboxClosedByEscape = await page
+      .waitForSelector(".toolbox-pop", { state: "detached", timeout: 500 })
       .then(() => true)
       .catch(() => false);
-    if (!closedByEscape) {
+    if (!toolboxClosedByEscape) {
       await page.keyboard.press("Control+D");
-      await page.waitForSelector(".git-panel", { state: "detached", timeout: 10000 });
+      await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 10000 });
     }
 
     // Right-click opens the per-chat switch directly. Its copy is static while

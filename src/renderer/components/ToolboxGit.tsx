@@ -1,6 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P1-42 inline Git actions for the Toolbox Changes tab. Every mutation is an
+// P1-42/P0-16 inline Git actions for the Toolbox Changes tab, ported from
+// v3.4.0 Tivano/App/Views/Chat/UtilityChestPanel.swift. Every mutation is an
 // explicit click; unavailable states are named instead of hidden. The forge
 // CLI runs in main and Tivano never reads credentials.
 
@@ -34,7 +35,7 @@ export function toolboxGitGate(
   opts: { readOnly?: boolean; running?: boolean },
 ): ToolboxGitGate {
   if (!snap) return offAll("Loading");
-  if (snap.kind !== "ready") return offAll("Git is not available for this project");
+  if (snap.kind !== "ready") return offAll(toolboxGitUnavailableLabel(snap));
   if (opts.readOnly) return offAll("This window is read-only");
   if (opts.running) return offAll("Wait for the reply to finish");
   const b = snap.branch;
@@ -60,6 +61,16 @@ export function toolboxGitGate(
 }
 
 const reasonTitle = (t: T, a: Action): string | undefined => (a.enabled ? undefined : t(a.reason));
+
+/** Honest unavailable state. The terminal "not a repository" kind is more
+ *  precise than the generic project-level fallback and already has frozen
+ *  localized wording. */
+export function toolboxGitUnavailableLabel(snap: GitSnapshot): string {
+  if (snap.kind === "not-repository") return "Not a Git repository";
+  if (snap.reason === "no-git") return "Git executable not found";
+  return "Git is not available for this project";
+}
+
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export function ToolboxGit(props: {
@@ -81,19 +92,22 @@ export function ToolboxGit(props: {
   const [commitOpen, setCommitOpen] = useState(false);
   const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const gen = useRef(0);
+  const refreshSeq = useRef(0);
   const lastRefreshKey = useRef(props.refreshKey);
   const unavailable = useCallback((): GitSnapshot => ({
     projectId, threadId, snapshotId: "", capturedAt: 0, kind: "unavailable", entries: [], limitations: [], reason: "request-failed",
   }), [projectId, threadId]);
   const refresh = useCallback((): void => {
     const g = gen.current;
+    const request = ++refreshSeq.current;
     void callApi("git:refresh", scopePayload)
-      .then((r) => { if (g === gen.current) setSnap(r as GitSnapshot); })
-      .catch(() => { if (g === gen.current) setSnap(unavailable()); });
+      .then((r) => { if (g === gen.current && request === refreshSeq.current) setSnap(r as GitSnapshot); })
+      .catch(() => { if (g === gen.current && request === refreshSeq.current) setSnap(unavailable()); });
   }, [scopePayload, unavailable]);
 
   useEffect(() => {
     const g = ++gen.current;
+    refreshSeq.current += 1;
     setSnap(null); setBusy(null); setCommitOpen(false); setNote(null);
     const detach = api().onEvent((e) => {
       if (
@@ -101,10 +115,17 @@ export function ToolboxGit(props: {
         e.snapshot.projectId === projectId &&
         e.snapshot.threadId === (props.threadScoped ? threadId : undefined) &&
         g === gen.current
-      ) setSnap(e.snapshot);
+      ) {
+        // Events are ordered ahead of any already-pending refresh response.
+        // Invalidate that response so stale IPC cannot overwrite this newer
+        // snapshot; the response for the refresh that produced this event is
+        // redundant because the event carries the same snapshot.
+        refreshSeq.current += 1;
+        setSnap(e.snapshot);
+      }
     });
     refresh();
-    return () => { detach(); gen.current++; };
+    return () => { detach(); gen.current++; refreshSeq.current += 1; };
   }, [projectId, threadId, props.threadScoped, refresh]);
   useEffect(() => {
     if (lastRefreshKey.current === props.refreshKey) return;
@@ -160,9 +181,11 @@ export function ToolboxGit(props: {
 
   const gate = toolboxGitGate(snap, { readOnly: props.readOnly === true, running: props.running === true });
   const ready = snap?.kind === "ready" ? snap : null;
+  const remoteUrl = ready?.remoteUrl;
+  const ahead = ready?.branch?.ahead ?? 0;
   const branch = ready?.branch && !ready.branch.detached ? ready.branch.name : undefined;
   const status = !snap ? t("Loading")
-    : snap.kind !== "ready" ? t("Git is not available for this project")
+    : snap.kind !== "ready" ? t(toolboxGitUnavailableLabel(snap))
     : snap.entries.length === 0 ? t("Clean working tree")
     : snap.entries.length === 1 ? t("1 changed file") : t("%d changed files", String(snap.entries.length));
   const actionButton = (
@@ -170,29 +193,48 @@ export function ToolboxGit(props: {
     label: string,
     busyLabel: string | null,
     onClick: () => void,
-  ) => (
-    <button
-      type="button"
-      className="toolbox-git-btn"
-      disabled={!gate[key].enabled || busy !== null || (key !== "commit" && commitOpen)}
-      title={reasonTitle(t, gate[key])}
-      onClick={onClick}
-    >
-      {busyLabel ?? label}
-    </button>
-  );
+  ) => {
+    const busyDisabled = busy !== null;
+    const commitOpenDisabled = key !== "commit" && commitOpen;
+    const interactionTitle = busyDisabled
+      ? t("Wait for the current Git action to finish")
+      : commitOpenDisabled
+        ? t("Finish or cancel the commit first")
+        : undefined;
+    return (
+      <button
+        type="button"
+        className="toolbox-git-btn"
+        data-action={key}
+        disabled={!gate[key].enabled || busyDisabled || commitOpenDisabled}
+        title={reasonTitle(t, gate[key]) ?? interactionTitle}
+        onClick={onClick}
+      >
+        {busyLabel ?? label}
+      </button>
+    );
+  };
 
   return (
     <section className="toolbox-git" aria-label={t("Git actions")}>
       {props.branchControls && <div className="toolbox-git-branch-controls">{props.branchControls}</div>}
-      <div className="toolbox-git-status">
-        <span className="toolbox-git-branch">{branch ?? t("No branch")}</span>
-        <span>{status}</span>
-      </div>
-      <div className="toolbox-git-row">
+      <div className="toolbox-git-row toolbox-git-action-row">
+        <span className="toolbox-git-state" title={branch ?? undefined}>{status}</span>
+        <span className="tc-head-spacer" />
         {actionButton("commit", t("Commit…"), null, () => { setNote(null); setCommitOpen((v) => !v); })}
-        {actionButton("push", t("Push"), busy === "push" ? `${t("Pushing")}…` : null, runPush)}
-        {actionButton("pullRequest", t("Create pull request"), busy === "pr" ? `${t("Create pull request")}…` : null, createPullRequest)}
+        {actionButton("push", ahead > 0 ? `${t("Push")} ↑${ahead}` : t("Push"), busy === "push" ? `${t("Pushing")}…` : null, runPush)}
+        {actionButton("pullRequest", t("Create PR"), busy === "pr" ? `${t("Create PR")}…` : null, createPullRequest)}
+        {remoteUrl?.startsWith("http") && (
+          <button
+            type="button"
+            className="toolbox-git-btn toolbox-git-repo"
+            title={t("Open repository")}
+            aria-label={t("Open repository")}
+            onClick={() => void callApi("links:open-external", { url: remoteUrl }).catch(() => {})}
+          >
+            ↗
+          </button>
+        )}
       </div>
       {gate.blocked && gate.blocked !== "Loading" && <p className="toolbox-git-note" role="status">{t(gate.blocked)}</p>}
       {note && (

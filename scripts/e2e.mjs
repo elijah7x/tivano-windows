@@ -1469,12 +1469,29 @@ try {
   );
   check("git overview before opening Toolbox changes is an honest empty state", ov0.kind === "unavailable");
   await page.keyboard.press("Control+D");
-  await page.locator(".git-panel").waitFor({ timeout: 10000 });
-  await page.locator(".git-row").first().waitFor({ timeout: 15000 });
-  const snap12 = await page.evaluate(
+  await page.locator(".toolbox-pop .toolbox-changes-view").waitFor({ timeout: 10000 });
+  await page.locator(".toolbox-pop .toolbox-git").waitFor({ timeout: 10000 });
+  await page.waitForFunction(
+    () => document.querySelector(".toolbox-pop .branch-btn")?.textContent?.includes("main"),
+    null,
+    { timeout: 15000 },
+  );
+  // Opening the Toolbox starts the refresh. Wait out the honest no-snapshot
+  // transport state instead of using the removed legacy refresh button.
+  let snap12 = await page.evaluate(
     (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
     gitProj,
   );
+  {
+    const deadline = Date.now() + 15000;
+    while (snap12.kind === "unavailable" && snap12.reason === "no-snapshot" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      snap12 = await page.evaluate(
+        (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
+        gitProj,
+      );
+    }
+  }
   check(
     "opening Toolbox changes produced a ready snapshot with branch and grouped entries",
     snap12.kind === "ready" &&
@@ -1483,82 +1500,66 @@ try {
       snap12.limitations.includes("filters"),
     `kind=${snap12.kind} entries=${snap12.entries?.length}`,
   );
+  check("branch badge renders in the Toolbox Git card", true);
   check(
-    "branch badge renders in the panel",
-    (await page.locator(".git-branch").innerText()).includes("main"),
+    "Toolbox Git status counts the changed files",
+    (await page.locator(".toolbox-pop .toolbox-git-state").innerText()).includes("changed file"),
   );
 
-  // The same file appears once per side — staged row → staged diff,
-  // unstaged row → worktree diff.
-  await page.locator('.git-row[title="a.txt"]').first().click();
-  await page.locator(".git-patch").waitFor({ timeout: 10000 });
-  const stagedText = await page.locator(".git-patch").innerText();
+  // The floating Toolbox is the only Changes · Git surface now. The renderer
+  // intentionally exposes actions/status there, while the committed check
+  // exercises the same snapshot-backed diff service directly for the staged,
+  // worktree, binary, filter and untracked states the old list rows opened.
+  const entry12 = (path) => snap12.entries.find((entry) => entry.path === path);
+  const diff12 = async (path, side) => {
+    const entry = entry12(path);
+    check(`snapshot includes ${path}`, entry !== undefined);
+    return page.evaluate(
+      ({ projectId, snapshotId, entryId, side: diffSide }) =>
+        window.tivano.invoke("git:diff", { projectId, snapshotId, entryId, side: diffSide }),
+      { projectId: gitProj, snapshotId: snap12.snapshotId, entryId: entry.id, side },
+    );
+  };
+  const stagedDiff = await diff12("a.txt", "staged");
   check(
     "staged diff shows the staged hunk only",
-    stagedText.includes("+two") && !stagedText.includes("+three"),
+    stagedDiff.kind === "text" && stagedDiff.patch?.includes("+two") && !stagedDiff.patch?.includes("+three"),
   );
-  await page.locator('.git-row[title="a.txt"]').nth(1).click();
-  await page.waitForFunction(
-    () => document.querySelector(".git-patch")?.textContent?.includes("+three"),
-    null,
-     { timeout: 10000 },
+  const worktreeDiff = await diff12("a.txt", "worktree");
+  check(
+    "worktree diff shows the unstaged hunk",
+    worktreeDiff.kind === "text" && worktreeDiff.patch?.includes("+three"),
   );
-  check("worktree diff shows the unstaged hunk", true);
-  // The side tabs inside the diff header switch views too.
-  await page.locator('.git-sides button').filter({ hasText: "Staged" }).click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector(".git-patch")?.textContent?.includes("+two") &&
-      !document.querySelector(".git-patch")?.textContent?.includes("+three"),
-    null,
-     { timeout: 10000 },
+  check(
+    "diff side requests select staged/worktree views",
+    stagedDiff.side === "staged" && worktreeDiff.side === "worktree",
   );
-  check("diff side tabs switch staged/worktree views", true);
+  const binaryDiff = await diff12("bin.dat", "worktree");
+  check("binary file state is explicit", binaryDiff.kind === "binary");
+  const filteredDiff = await diff12("f.log", "worktree");
+  check(
+    "filtered worktree diff is refused",
+    filteredDiff.kind === "unavailable" && filteredDiff.reason === "filters",
+    `kind=${filteredDiff.kind} reason=${filteredDiff.reason}`,
+  );
+  const untrackedDiff = await diff12("untracked.txt", "worktree");
+  check(
+    "untracked entry has no diff",
+    untrackedDiff.kind === "unavailable" && untrackedDiff.reason === "not-diffable",
+    `kind=${untrackedDiff.kind} reason=${untrackedDiff.reason}`,
+  );
   await page.screenshot({ path: join(outDir, "30-git-diff-en.png") });
-
-  // Binary, filtered and untracked states are honest — no bytes leaked.
-  await page.locator('.git-row[title="bin.dat"]').click();
-  await page.waitForFunction(
-    () => document.querySelector(".git-diff")?.textContent?.includes("Binary file — no text diff"),
-    null,
-    { timeout: 10000 },
-  );
-  check("binary file state is explicit", true);
-  await page.locator('.git-row[title="f.log"]').click();
-  await page.waitForFunction(
-    () => document.querySelector(".git-diff")?.textContent?.includes("Filtered file"),
-    null,
-     { timeout: 10000 },
-  );
-  check("filtered worktree diff is refused", true);
-  await page.locator('.git-row[title="untracked.txt"]').click();
-  await page.waitForFunction(
-    () => document.querySelector(".git-diff")?.textContent?.includes("No diff for this entry"),
-    null,
-     { timeout: 10000 },
-  );
-  check("untracked entry has no diff", true);
 
   // Host-side proof: the configured helper never ran and the original
   // index/HEAD bytes are identical after two refreshes.
-  const beforeSecondRefresh = await page.evaluate((pid) => window.tivano.invoke("git:overview", { projectId: pid }), gitProj);
-  await page.locator(".git-refresh").click();
-  {
-    const deadline = Date.now() + 15000;
-    let readyAgain = false;
-    while (Date.now() < deadline) {
-      const ov = await page.evaluate(
-        (pid) => window.tivano.invoke("git:overview", { projectId: pid }),
-        gitProj,
-      );
-      if (ov.kind === "ready" && ov.snapshotId !== beforeSecondRefresh.snapshotId) {
-        readyAgain = true;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 80));
-    }
-    check("second refresh also lands a ready snapshot", readyAgain);
-  }
+  const refreshed12 = await page.evaluate(
+    (pid) => window.tivano.invoke("git:refresh", { projectId: pid }),
+    gitProj,
+  );
+  check(
+    "second refresh also lands a ready snapshot",
+    refreshed12.kind === "ready" && refreshed12.snapshotId !== snap12.snapshotId,
+  );
   check("configured filter helper never executed", !existsSync(helperMarker));
   check(
     "original index and HEAD are byte-identical after refreshes",
@@ -1567,35 +1568,40 @@ try {
   );
   await page.screenshot({ path: join(outDir, "27-git-panel-en.png") });
 
-  // A second project bound to a plain directory → not-repository state.
+  // A second project bound to a plain directory → not-repository state. The
+  // Toolbox refreshes for the selected thread instead of keeping the previous
+  // project's rows or actions.
   const pthread = await page.evaluate(
     (pid) => window.tivano.invoke("threads:create", { projectId: pid }),
     plainProj,
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), pthread.id);
-  await page.locator(".git-refresh").click();
+  if ((await page.locator(".toolbox-pop .toolbox-changes-view").count()) === 0) {
+    await page.keyboard.press("Control+D");
+  }
   await page.waitForFunction(
-    () => document.querySelector(".git-panel")?.textContent?.includes("Not a Git repository"),
+    () => document.querySelector(".toolbox-pop .toolbox-git")?.textContent?.includes("Not a Git repository"),
     null,
-     { timeout: 15000 },
+    { timeout: 15000 },
   );
   check("non-repository directory reports its honest state", true);
   await page.screenshot({ path: join(outDir, "28-git-not-repo.png") });
 
-  // zh-Hans chrome for the whole panel.
+  // zh-Hans chrome for the Toolbox Git card.
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), gthread.id);
+  if ((await page.locator(".toolbox-pop .toolbox-changes-view").count()) === 0) {
+    await page.keyboard.press("Control+D");
+  }
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.waitForFunction(
     () =>
-      document.querySelector(".git-panel")?.textContent?.includes("已暂存") &&
-      document.querySelector(".git-panel")?.textContent?.includes("刷新"),
+      document.querySelector(".toolbox-pop .toolbox-git")?.textContent?.includes("个文件已改动") &&
+      document.querySelector(".toolbox-pop .toolbox-git")?.textContent?.includes("创建 PR"),
     null,
-     { timeout: 10000 },
+    { timeout: 10000 },
   );
   await page.screenshot({ path: join(outDir, "29-git-panel-zh.png") });
-  check("zh-Hans git panel renders localized groups", true);
-  await page.locator('.git-row[title="a.txt"]').first().click();
-  await page.waitForFunction(() => document.querySelector(".git-patch")?.textContent?.includes("+two"), null, { timeout: 10000 });
+  check("zh-Hans Toolbox Git card renders localized actions", true);
   await page.screenshot({ path: join(outDir, "31-git-diff-zh.png") });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 

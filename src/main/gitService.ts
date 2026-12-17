@@ -58,7 +58,7 @@ import {
   pullRequestCreateCommand,
   resolveForgeExecutable,
 } from "./forgeRequest";
-import type { ProjectRuntimePaths } from "./projectRuntimePaths";
+import { sameDirectoryPath, type ProjectRuntimePaths } from "./projectRuntimePaths";
 import type { WorkspaceGrant } from "./provider";
 
 export const MAX_CONCURRENT_OPS = 4;
@@ -830,7 +830,7 @@ export class GitService {
       try {
         this.gate(op);
         if (this.snapshots.get(key) !== live) return fail("unavailable", "stale");
-        if (this.executionDirectory(op, cwd) !== live.worktree) return fail("unavailable", "stale");
+        if (!sameDirectoryPath(this.executionDirectory(op, cwd), live.worktree, this.platform)) return fail("unavailable", "stale");
       } catch (e) {
         return fail("unavailable", reason(e));
       }

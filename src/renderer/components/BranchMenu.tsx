@@ -8,10 +8,10 @@
 // renaming a pushed branch ask first, matching the frozen confirms. All
 // ops run in main against the thread's resolved execution directory —
 // the renderer never names a path.
-// P1-43: the control stays in the chat header across thread and project
-// switches without carrying one thread's branch rows, open menu or
-// naming draft into another; worktree threads wear the worktree glyph and
-// the menu reaches the thread worktree dialog.
+// P1-43/P0-16: the control lives in the Toolbox Changes · Git card and
+// resets across thread and project switches without carrying one thread's
+// branch rows, open menu or naming draft into another; worktree threads
+// wear the worktree glyph and the menu reaches the thread worktree dialog.
 
 import { useEffect, useRef, useState } from "react";
 import type { BranchListResult, BranchOpResult, GitBranchRow } from "../../shared/types";
@@ -286,6 +286,7 @@ export function BranchMenu(props: {
               className="branch-row"
               checked={b.isCurrent}
               title={<span className="branch-name">{b.name}</span>}
+              tooltip={props.running ? t("Wait for the reply to finish") : b.isCurrent ? t("Current branch") : undefined}
               disabled={b.isCurrent || props.running}
               onClick={() => {
                 if (props.worktree) doSwitch(b.name, false);
@@ -305,6 +306,13 @@ export function BranchMenu(props: {
                 role="menuitem"
                 disabled={props.running || unavailable !== null}
                 title={t("New branch…")}
+                tooltip={
+                  props.running
+                    ? t("Wait for the reply to finish")
+                    : unavailable !== null
+                      ? branchUnavailableLabel(t, unavailable)
+                      : undefined
+                }
                 onClick={() => {
                   setNameText("");
                   setNaming("create");
@@ -317,6 +325,16 @@ export function BranchMenu(props: {
                   onClick={() => {
                     setNameText(current);
                     setNaming("rename");
+                  }}
+                />
+              )}
+              {props.worktree && (
+                <PopoverItem
+                  role="menuitem"
+                  title={t("Show in File Explorer")}
+                  onClick={() => {
+                    setOpen(false);
+                    void callApi("folder:reveal", { threadId: props.threadId }).catch(() => {});
                   }}
                 />
               )}
