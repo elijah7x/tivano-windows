@@ -215,8 +215,8 @@ export function RemoveProjectPopover(
         maxHeight: pos.maxHeight,
       }}
     >
-      <PopoverSectionHeader title={<span id={titleId}>{t("Remove this project?")}</span>} />
-      <PopoverNote id={descId}>{note}</PopoverNote>
+      <PopoverSectionHeader className="proj-delete-title" title={<span id={titleId}>{t("Remove this project?")}</span>} />
+      <PopoverNote id={descId} className="proj-delete-note">{note}</PopoverNote>
       <PopoverDivider />
       <PopoverItem
         ref={removeBtnRef}
