@@ -56,10 +56,21 @@ export async function runModelListChecks({
     await page.locator(".settings-back-row").click();
     await page.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
   };
+  const openModelPickerList = async (page, timeout = 8000) => {
+    const popover = page.locator(".model-picker-pop").last();
+    if (!(await popover.isVisible().catch(() => false))) {
+      await page.locator(".model-picker-btn, .model-groups-btn").first().click();
+      await popover.waitFor({ state: "visible", timeout });
+    }
+    const search = popover.locator(".model-pop-search");
+    if (!(await search.isVisible().catch(() => false))) {
+      await popover.locator(".effort-model-btn").click();
+      await search.waitFor({ state: "visible", timeout });
+    }
+    return popover;
+  };
   const optionValues = async (page) => {
-    const alreadyOpen = await page.locator(".model-picker-pop").last().isVisible().catch(() => false);
-    if (!alreadyOpen) await page.locator(".model-picker-btn, .model-groups-btn").first().click();
-    await page.waitForSelector(".model-picker-pop", { timeout: 8000 });
+    await openModelPickerList(page);
     const values = await page.evaluate(() =>
       [...document.querySelectorAll('.model-picker-pop [data-pop-item^="model:"]')].map((el) => {
         const key = el.getAttribute("data-pop-item")?.slice("model:".length) ?? "";
@@ -277,8 +288,7 @@ export async function runModelListChecks({
   const pinnedWithPref = Object.entries(
     (await settingsOf(page)).modelPreferences,
   )[0][0].split("/")[1];
-  await page.locator(".model-groups-btn").click();
-  await page.waitForSelector(".model-picker-pop", { timeout: 5000 });
+  await openModelPickerList(page);
   await page.locator('.model-pop-cat[data-picker-cat="all"]').click();
   await page.locator(".model-pop-row", { hasText: "Fixture Model" }).first().click();
   await waitSnapshot(page, async () => {
@@ -290,10 +300,17 @@ export async function runModelListChecks({
       t?.codexServiceTier === "fast"
     );
   });
+  const ml11StayedOnEffort = await page
+    .waitForSelector(".model-picker-pop.effort-only", { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
   verify(
-    "ML-11 selecting a pinned model from group picker applies its stored effort+fast",
-    true,
+    "ML-11 selecting a pinned model applies its stored effort+fast and keeps the effort card open",
+    ml11StayedOnEffort,
+    { ml11StayedOnEffort },
   );
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 });
 
   // ML-12: search filters the All chip wall (query hits the model id).
   await openSettings(page);
@@ -502,6 +519,7 @@ export async function runModelListChecks({
     fullNames.length === 8,
     fullNames,
   );
+  await closeSettings(page);
   const offVals = (await optionValues(page)).sort();
   verify(
     "ML-17e picker shows the full catalog when off",
@@ -511,12 +529,11 @@ export async function runModelListChecks({
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { hideOutdatedModels: true }),
   );
-  await closeSettings(page);
 
   // ML-17f..i (P1-24): Composer model picker search finds hidden outdated
   // models, clearing search restores the trimmed list, and picking an
   // outdated model keeps it visible in the trimmed list.
-  await page.locator(".model-picker-btn").click();
+  await openModelPickerList(page);
   await page.waitForSelector(".model-picker-pop.single-col", { timeout: 5000 });
   const popTrimmedNames = await page.locator(".model-pop-row .model-pop-name").allInnerTexts();
   verify(
@@ -549,7 +566,7 @@ export async function runModelListChecks({
     const t = st.threads.find((x) => x.id === threadId);
     return t?.codexModel === "fixture-v1";
   });
-  await page.locator(".model-picker-btn").click();
+  await openModelPickerList(page);
   await page.waitForSelector(".model-picker-pop.single-col", { timeout: 5000 });
   const popWithChosenNames = await page.locator(".model-pop-row .model-pop-name").allInnerTexts();
   const selectWithChosenVals = await optionValues(page);
@@ -576,7 +593,7 @@ export async function runModelListChecks({
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { hydraPairs: [], hydraEnabled: true }),
   );
-  await page.locator(".model-picker-btn").click();
+  await openModelPickerList(page);
   await page.waitForSelector(".model-picker-pop.single-col", { timeout: 5000 });
   verify(
     "ML-18a single-column picker without pairs",
@@ -622,7 +639,7 @@ export async function runModelListChecks({
       }),
     { allPairs: [pairAlpha, pairBeta, ...extraPairs], recentPairId: pairBeta.id },
   );
-  await page.locator(".model-picker-btn").click();
+  await openModelPickerList(page);
   await page.waitForSelector(".model-picker-pop.two-col", { timeout: 5000 });
   await page.screenshot({ path: join(outDir, "68-modellist-two-col.png") });
   const twoColMetrics = await page.evaluate(() => {
@@ -737,7 +754,7 @@ export async function runModelListChecks({
 
   // Choosing a model from the picker leaves the pair, clears lastHydraPairId (so new chats
   // do not inherit the left pair), and keeps lastNewChatPairId + lastNewChatModel for Recent.
-  await page.locator(".model-picker-btn").click();
+  await openModelPickerList(page);
   await page.waitForSelector(".model-picker-pop.two-col", { timeout: 5000 });
   await page.locator('.model-pop-list [data-pop-item="model:fixture-max"]').click();
   const afterLeave = await waitSnapshot(page, (st) => {
@@ -764,6 +781,8 @@ export async function runModelListChecks({
       newThreadPairId: createdAfterLeave?.hydraPairId,
     },
   );
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 });
 
   // Clean up test pairs and recents before close.
   await page.evaluate(() =>
@@ -782,8 +801,6 @@ export async function runModelListChecks({
   await page.evaluate((tid) => window.tivano.invoke("threads:select", { id: tid }), threadId);
   await page.waitForSelector(".model-effort-chip", { timeout: 5000 });
   await page.locator(".model-effort-chip").click();
-  await page.waitForSelector(".model-picker-pop", { timeout: 5000 });
-  await page.locator(".effort-model-btn").click();
   await page.waitForSelector(".model-picker-pop.effort-only", { timeout: 5000 });
   await page.waitForSelector(".effort-slider-wrap", { timeout: 5000 });
   const p280Collapsed = await page.evaluate(() => {

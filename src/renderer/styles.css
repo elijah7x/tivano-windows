@@ -1804,6 +1804,7 @@ ol.md-list[data-digits] > li.md-task {
   padding: 0 20px 14px;
   position: relative;
   isolation: isolate;
+  z-index: 30;
   flex-shrink: 0;
 }
 .composer-col {
