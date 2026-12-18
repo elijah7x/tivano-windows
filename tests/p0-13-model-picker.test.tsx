@@ -16,6 +16,7 @@ import type {
   LanguageId,
   Settings,
   Snapshot,
+  Turn,
 } from "../src/shared/types";
 
 const prevSnapshot = clientStore.snapshot;
@@ -61,6 +62,46 @@ function makeThread(over: Partial<ChatThread> = {}): ChatThread {
     hydraEnabled: true,
     ...over,
   } as ChatThread;
+}
+
+type HeadStatus = NonNullable<ChatThread["hydraHead"]>["status"];
+
+function makeHead(
+  status: HeadStatus,
+  landingPending = false,
+  turnStatus: Turn["status"] = "done",
+  archived = false,
+): ChatThread {
+  const id = `head-${status}-${landingPending ? "landing" : "plain"}-${archived ? "archived" : "live"}`;
+  return makeThread({
+    id,
+    isArchived: archived,
+    hydraHead: {
+      leadId: "t-1",
+      headIndex: 0,
+      name: "Hank",
+      task: "synthetic head work",
+      batchId: "batch-1",
+      status,
+      landingPending: landingPending || undefined,
+      spawnedAt: 1,
+    },
+    turn: {
+      id: `turn-${id}`,
+      threadId: id,
+      status: turnStatus,
+      seq: 1,
+      startedAt: 1,
+      endedAt: turnStatus === "done" ? 2 : undefined,
+      assistantMessageId: `m-${id}`,
+    } as Turn,
+  });
+}
+
+function adaptiveChoiceClass(html: string): string {
+  const match = html.match(/<div class="([^"]*)" data-subagent-choice="adaptive">/);
+  expect(match).not.toBeNull();
+  return match?.[1] ?? "";
 }
 
 function render(
@@ -145,6 +186,28 @@ describe("ModelPicker (P0-13 unified effort and sub-agent popover)", () => {
     expect(html).toContain("model-pop-search");
     expect(html).toContain('aria-label="Back"');
     expect(html).toContain("subagent-card-section");
+  });
+
+  it("locks adaptive only while live heads run or wait to land", () => {
+    const scenarios = [
+      { head: makeHead("completed", false, "done"), locked: false },
+      { head: makeHead("running", false, "running"), locked: true },
+      { head: makeHead("completed", true, "done"), locked: true },
+      { head: makeHead("running", false, "running", true), locked: false },
+    ];
+    for (const scenario of scenarios) {
+      seed({ modelList: [], modelSections: [], hydraEnabled: true, hydraPairs: [] });
+      clientStore.snapshot = {
+        ...clientStore.snapshot!,
+        threads: [scenario.head],
+      };
+      const className = adaptiveChoiceClass(render(makeThread()));
+      if (scenario.locked) {
+        expect(className).toContain("disabled");
+      } else {
+        expect(className).not.toContain("disabled");
+      }
+    }
   });
 
   it("localizes the new P0-13 rows in zh-Hans", () => {

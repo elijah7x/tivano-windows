@@ -1,5 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Ports Tivano/App/Views/Composer/EffortSlider.swift from Tivano for macOS
+// v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb).
 // Per-thread Codex model/effort picker (P2-56 / F17). The catalog is
 // provider-owned state fetched via models:list through a lightweight pre-chat
 // probe, honest when unavailable. Follows Settings > Models
@@ -335,9 +337,15 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   // Frozen SubagentsCardSection stays visible while sub-agents are off so
   // the chat can switch them back on; only head threads omit the section.
   const subagentControlsVisible = !thread.hydraHead;
-  const hydraBusy = (clientStore.snapshot?.threads ?? []).some(
-    (candidate) => candidate.hydraHead?.leadId === thread.id && candidate.turn !== null,
-  );
+  const hydraBusy = (clientStore.snapshot?.threads ?? []).some((candidate) => {
+    if (candidate.isArchived === true) return false;
+    const head = candidate.hydraHead;
+    return (
+      head !== undefined &&
+      head.leadId === thread.id &&
+      (head.status === "running" || head.landingPending === true)
+    );
+  });
   const canSwitchAdaptive = !hydraBusy;
   const subagentMode =
     thread.subagentMode ?? (thread.hydraPairId ? "preset" : "same");
