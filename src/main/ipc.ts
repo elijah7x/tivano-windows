@@ -778,10 +778,9 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("threads:archive", (p) => engine.archiveThread(p.id));
   handle("threads:unarchive", (p) => engine.unarchiveThread(p.id));
   handle("threads:delete", (p) => {
-    const r = engine.deleteThread(p.id, { removeWorktree: p.removeWorktree === true });
-    artifacts.clearThreads([p.id]);
-    opts.terminals?.onThreadsDeleted([p.id]);
-    return r;
+    const deleted = engine.deleteThread(p.id, { removeWorktree: p.removeWorktree === true });
+    artifacts.clearThreads(deleted);
+    opts.terminals?.onThreadsDeleted(deleted);
   });
   handle("threads:delete-archived", (p) => {
     const deleted = engine.deleteArchivedThreads(p.ids);

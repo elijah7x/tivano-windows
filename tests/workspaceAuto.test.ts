@@ -137,7 +137,10 @@ function fakeWorktrees(
     },
     hydraEndTree: async () => ({ kind: "ok" as const, tree: "2222222222222222222222222222222222222222" }),
     hydraLand: async () => ({ kind: "landed" as const, files: [], conflicts: [] }),
-    hydraCopyRemove: async () => ({ kind: "removed" as const }),
+    hydraCopyRemove: async (projectId, directory) => {
+      removed?.push({ projectId, directory });
+      return { kind: "removed" as const };
+    },
     hydraReviewDiff: async () => fail,
     hydraBackupDiff: async () => fail,
   };
@@ -318,6 +321,66 @@ describe("P1-39 workspace auto mode", () => {
     await waitFor(() => removed.length === 1);
     expect(removed[0]).toEqual({ projectId: r.projectId, directory: explicitDir });
     expect(explicitDir).not.toBe(plainDir);
+  });
+
+  it("project deletion removes helper descendants outside the project", () => {
+    const seen: TurnContext[] = [];
+    const r = rig("eligible", seen);
+    const parent = r.engine.createThread(r.projectId);
+    const other = r.engine.createProject("other");
+    const helper = r.engine.createThread(other.id);
+    helper.parentThreadId = parent.id;
+
+    r.engine.deleteProject(r.projectId);
+    const remainingThreads = new Set(r.engine.snapshot().threads.map((t) => t.id));
+    expect(remainingThreads.has(parent.id)).toBe(false);
+    expect(remainingThreads.has(helper.id)).toBe(false);
+    expect(r.engine.snapshot().projects.map((p) => p.id)).toEqual([other.id]);
+  });
+
+  it("deleting a lead deletes hydra heads and removes only owned hydra copies", async () => {
+    const seen: TurnContext[] = [];
+    const removed: Array<{ projectId: string; directory: string }> = [];
+    const r = rig("eligible", seen, undefined, undefined, removed);
+    const lead = r.engine.createThread(r.projectId);
+    const owned = r.engine.createThread(r.projectId);
+    const ownedDir = join(r.dataRoot, "owned-head-copy");
+    mkdirSync(ownedDir, { recursive: true });
+    writeFileSync(join(ownedDir, "owned.txt"), "copy\n");
+    owned.hydraHead = {
+      leadId: lead.id,
+      headIndex: 0,
+      name: "owned",
+      task: "copy",
+      batchId: owned.id,
+      status: "running",
+      spawnedAt: Date.now(),
+      baseTree: "0".repeat(40),
+    };
+    owned.worktreeDir = ownedDir;
+    const shared = r.engine.createThread(r.projectId);
+    const sharedDir = join(r.dataRoot, "shared-head-checkout");
+    mkdirSync(sharedDir, { recursive: true });
+    writeFileSync(join(sharedDir, "shared.txt"), "shared\n");
+    shared.hydraHead = {
+      leadId: lead.id,
+      headIndex: 1,
+      name: "shared",
+      task: "share",
+      batchId: shared.id,
+      status: "running",
+      spawnedAt: Date.now(),
+    };
+    shared.worktreeDir = sharedDir;
+
+    const deleted = r.engine.deleteThread(lead.id);
+    expect(deleted).toEqual(expect.arrayContaining([lead.id, owned.id, shared.id]));
+    const remaining = new Set(r.engine.snapshot().threads.map((t) => t.id));
+    expect(remaining.has(lead.id)).toBe(false);
+    expect(remaining.has(owned.id)).toBe(false);
+    expect(remaining.has(shared.id)).toBe(false);
+    await waitFor(() => removed.some((x) => x.directory === ownedDir));
+    expect(removed.some((x) => x.directory === sharedDir)).toBe(false);
   });
 
   // #103 (audit follow-up on #98): the busy check also counts the

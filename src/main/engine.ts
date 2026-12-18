@@ -1471,21 +1471,52 @@ export class Engine {
     this.emit({ type: "project-updated", project: this.withDirectoryStatus(project) });
   }
 
+  private threadIdsIncludingDescendants(rootIds: readonly string[]): string[] {
+    const removed = new Set(rootIds);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const thread of this.store.state.threads) {
+        if (removed.has(thread.id)) continue;
+        const parentId = thread.parentThreadId ?? thread.hydraHead?.leadId;
+        if (parentId !== undefined && removed.has(parentId)) {
+          removed.add(thread.id);
+          changed = true;
+        }
+      }
+    }
+    return this.store.state.threads.filter((t) => removed.has(t.id)).map((t) => t.id);
+  }
+
+  /** Frozen descendantsIncluding semantics for project deletion: direct
+   *  project threads plus every helper descendant, including linked helpers
+   *  in other projects. */
+  threadIdsRemovedWithProject(projectId: string): string[] {
+    const roots = this.store.state.threads
+      .filter((t) => t.projectId === projectId)
+      .map((t) => t.id);
+    return this.threadIdsIncludingDescendants(roots);
+  }
+
   deleteProject(id: string): void {
     this.assertMutable();
-    const d = this.store.state;
-    const removedThreads = d.threads.filter((t) => t.projectId === id).map((t) => t.id);
+    const removedThreads = this.threadIdsRemovedWithProject(id);
     // A failed durable revocation must leave the project and its threads intact.
     this.paths?.revoke(id);
     this.checkpoints?.projectDeleted(id);
+    const removedSet = new Set(removedThreads);
     this.store.update((data) => {
       data.projects = data.projects.filter((p) => p.id !== id);
-      data.threads = data.threads.filter((t) => t.projectId !== id);
+      data.threads = data.threads.filter((t) => !removedSet.has(t.id));
       if (data.ui.selectedThreadId && removedThreads.includes(data.ui.selectedThreadId))
         data.ui.selectedThreadId = null;
     });
     for (const tid of removedThreads) {
+      this.pendingSends.delete(tid);
       this.dropPendingChunk(tid);
+      this.checkpoints?.threadDeleted(tid);
+      this.pendingAttachments.delete(tid);
+      this.hydraBackupReportGens.delete(tid);
       this.threadAccessOrder.delete(tid);
       this.handles.get(tid)?.cancel();
       this.provider.endSession?.(tid);
@@ -1913,15 +1944,18 @@ export class Engine {
     this.emit({ type: "thread-updated", thread });
   }
 
-  deleteThread(id: string, opts?: { removeWorktree?: boolean }): void {
+  deleteThread(id: string, opts?: { removeWorktree?: boolean }): string[] {
     this.assertMutable();
+    const rootThread = this.mustThread(id);
     // Frozen descendantsIncluding: deleting a chat deletes its helper tree
     // first; only the root's explicit worktree choice is propagated nowhere
     // else, because helpers either share a checkout or own Hydra copies.
     const descendants: string[] = [];
     const seen = new Set<string>([id]);
     const collect = (parentId: string): void => {
-      for (const child of this.store.state.threads.filter((t) => t.parentThreadId === parentId)) {
+      for (const child of this.store.state.threads.filter(
+        (t) => t.parentThreadId === parentId || t.hydraHead?.leadId === parentId,
+      )) {
         if (!seen.add(child.id)) continue;
         descendants.push(child.id);
         collect(child.id);
@@ -1950,12 +1984,15 @@ export class Engine {
     // copy is removed with its head. A normal thread worktree is user work
     // and survives plain deletion; only the explicit "Delete thread and
     // worktree" choice passes removeWorktree through.
-    const del = this.mustThread(id);
+    const del = rootThread;
     const wt = del.worktreeDir;
     const sharedWorktree =
       wt !== undefined &&
       this.store.state.threads.some((t) => t.id !== id && t.worktreeDir === wt);
-    const ownsCopy = del.hydraHead !== undefined || (!del.parentThreadId && opts?.removeWorktree === true);
+    const isHelperLike = del.parentThreadId !== undefined || del.hydraHead !== undefined;
+    const ownsCopy =
+      del.hydraHead?.baseTree !== undefined ||
+      (!isHelperLike && opts?.removeWorktree === true);
     if (wt !== undefined && this.worktrees && !sharedWorktree && ownsCopy) {
       const projectId = del.projectId;
       if (projectId) {
@@ -2012,6 +2049,7 @@ export class Engine {
       if (nextThread?.projectId === null)
         this.announceThreadDirectory(nextThread.id, this.directoryForThread(nextThread));
     }
+    return [id, ...descendants];
   }
 
   private cleanupRemovedLeadHydraState(id: string): void {
@@ -2071,12 +2109,15 @@ export class Engine {
     const doomed = this.store.state.threads.filter(
       (t) => t.isArchived && wanted.has(t.id),
     );
+    const deleted = new Set<string>();
     for (const t of doomed) {
       // A parent already removes its helper descendants; those entries are
       // absent by the time the archived list reaches them.
-      if (this.store.state.threads.some((x) => x.id === t.id)) this.deleteThread(t.id);
+      if (this.store.state.threads.some((x) => x.id === t.id)) {
+        for (const removedId of this.deleteThread(t.id)) deleted.add(removedId);
+      }
     }
-    return doomed.map((t) => t.id);
+    return [...deleted];
   }
 
   // ---- turns --------------------------------------------------------------

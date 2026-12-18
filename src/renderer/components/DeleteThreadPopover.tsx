@@ -13,9 +13,16 @@ import {
   type ViewportBounds,
 } from "../../shared/popoverAnchor";
 import { useT } from "../locale";
-import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
+import {
+  PopoverDivider,
+  PopoverItem,
+  PopoverMenu,
+  PopoverNote,
+  PopoverSectionHeader,
+} from "./ChromeControls";
+import { RowGlyph } from "./RowGlyphs";
 
-const DEFAULT_POPOVER_SIZE: PopoverSize = { width: 292, height: 176 };
+const DEFAULT_POPOVER_SIZE: PopoverSize = { width: 280, height: 148 };
 const VIEWPORT_MARGIN = 8;
 const ANCHOR_GAP = 8;
 
@@ -45,7 +52,6 @@ export function DeleteThreadPopover(
   const popRef = useRef<HTMLDivElement>(null);
   const deleteBtnRef = useRef<HTMLButtonElement>(null);
   const worktreeBtnRef = useRef<HTMLButtonElement>(null);
-  const cancelBtnRef = useRef<HTMLButtonElement>(null);
   const [liveAnchor, setLiveAnchor] = useState<AnchorRect>(props.anchor);
   const [measuredSize, setMeasuredSize] = useState<PopoverSize | null>(null);
   const [viewport, setViewport] = useState<ViewportBounds>(readViewport);
@@ -75,9 +81,10 @@ export function DeleteThreadPopover(
     return () => observer.disconnect();
   }, [props.threadId, props.hasWorktree, liveAnchor, viewport]);
 
-  // Cancel is the safe initial focus, as in the frozen confirmation popover.
+  // The frozen popover has no Cancel button. Focus the dialog itself so a
+  // stray Enter can never activate a destructive row by accident.
   useEffect(() => {
-    cancelBtnRef.current?.focus();
+    popRef.current?.focus();
   }, [props.threadId]);
 
   useEffect(() => {
@@ -104,6 +111,21 @@ export function DeleteThreadPopover(
   }, [props.scrollContainer, props.getAnchorRect, props.onCancel]);
 
   useEffect(() => {
+    const enabledItems = (): HTMLButtonElement[] =>
+      [deleteBtnRef.current, worktreeBtnRef.current]
+        .filter((b): b is HTMLButtonElement => !!b && !b.disabled);
+    const moveFocus = (key: string): boolean => {
+      const focusable = enabledItems();
+      if (focusable.length === 0) return false;
+      const idx = focusable.indexOf(document.activeElement as HTMLButtonElement);
+      let nextIdx: number;
+      if (key === "Home") nextIdx = 0;
+      else if (key === "End") nextIdx = focusable.length - 1;
+      else if (key === "ArrowUp") nextIdx = idx <= 0 ? focusable.length - 1 : idx - 1;
+      else nextIdx = idx === -1 || idx >= focusable.length - 1 ? 0 : idx + 1;
+      focusable[nextIdx]!.focus();
+      return true;
+    };
     const onDown = (e: MouseEvent): void => {
       const target = e.target as Node | null;
       if (!target || popRef.current?.contains(target)) return;
@@ -116,9 +138,15 @@ export function DeleteThreadPopover(
         props.onCancel(true);
         return;
       }
+      if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+        if (moveFocus(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
       if (e.key !== "Tab" || !popRef.current) return;
-      const focusable = [deleteBtnRef.current, worktreeBtnRef.current, cancelBtnRef.current]
-        .filter((b): b is HTMLButtonElement => !!b && !b.disabled);
+      const focusable = enabledItems();
       if (focusable.length === 0) return;
       const idx = focusable.indexOf(document.activeElement as HTMLButtonElement);
       e.preventDefault();
@@ -147,7 +175,7 @@ export function DeleteThreadPopover(
     margin: VIEWPORT_MARGIN,
   });
   const note = t(
-    "Deleting “%@” removes it and its sub-agents permanently. Files in the project stay untouched.",
+    "“%@” and its history will be removed. Files in your project stay as they are.",
     props.threadTitle,
   );
 
@@ -162,6 +190,7 @@ export function DeleteThreadPopover(
       aria-describedby={descId}
       data-thread-id={props.threadId}
       data-side={pos.side}
+      tabIndex={-1}
       style={{
         left: pos.left,
         top: pos.top,
@@ -169,17 +198,14 @@ export function DeleteThreadPopover(
         maxHeight: pos.maxHeight,
       }}
     >
-      <div id={titleId} className="thread-delete-title">
-        {t("Delete this thread?")}
-      </div>
-      <div id={descId} className="thread-delete-note">
-        {note}
-      </div>
+      <PopoverSectionHeader title={<span id={titleId}>{t("Delete this thread?")}</span>} />
+      <PopoverNote id={descId}>{note}</PopoverNote>
       <PopoverDivider />
       <PopoverItem
         ref={deleteBtnRef}
         className="thread-delete-btn"
         destructive
+        leading={<RowGlyph name="trash" />}
         disabled={props.readOnly === true}
         title={t("Delete thread")}
         onClick={() => props.onDelete(false)}
@@ -189,17 +215,12 @@ export function DeleteThreadPopover(
           ref={worktreeBtnRef}
           className="thread-delete-btn"
           destructive
+          leading={<RowGlyph name="trash" />}
           disabled={props.readOnly === true}
           title={t("Delete thread and worktree")}
           onClick={() => props.onDelete(true)}
         />
       )}
-      <PopoverItem
-        ref={cancelBtnRef}
-        className="thread-delete-btn"
-        title={t("Cancel")}
-        onClick={() => props.onCancel(true)}
-      />
     </PopoverMenu>
   );
 }

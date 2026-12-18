@@ -1042,7 +1042,7 @@ describe("P2-71 runtime anchored-popover coverage", () => {
 
       const firstPop = await openDeletePopover();
       expect(firstPop.textContent).toContain("Delete this thread?");
-      expect(firstPop.textContent).toContain("Files in the project stay untouched.");
+      expect(firstPop.textContent).toContain("Files in your project stay as they are.");
       expect(firstPop.textContent).toContain("Delete thread and worktree");
       const plainDelete = descendants(firstPop).find((el) => el.textContent === "Delete thread");
       if (!plainDelete) throw new Error("plain delete button missing");
