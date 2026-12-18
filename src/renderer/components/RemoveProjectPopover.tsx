@@ -13,7 +13,14 @@ import {
   type ViewportBounds,
 } from "../../shared/popoverAnchor";
 import { useT } from "../locale";
-import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
+import {
+  PopoverDivider,
+  PopoverItem,
+  PopoverMenu,
+  PopoverNote,
+  PopoverSectionHeader,
+} from "./ChromeControls";
+import { RowGlyph } from "./RowGlyphs";
 
 const DEFAULT_POPOVER_SIZE: PopoverSize = { width: 280, height: 184 };
 const VIEWPORT_MARGIN = 8;
@@ -112,6 +119,22 @@ export function RemoveProjectPopover(
 
   // Transient dismissal + keyboard focus containment.
   useEffect(() => {
+    const enabledItems = (): HTMLButtonElement[] =>
+      [removeBtnRef.current, cancelBtnRef.current].filter(
+        (b): b is HTMLButtonElement => !!b && !b.disabled,
+      );
+    const moveFocus = (key: string): boolean => {
+      const focusable = enabledItems();
+      if (focusable.length === 0) return false;
+      const idx = focusable.indexOf(document.activeElement as HTMLButtonElement);
+      let nextIdx: number;
+      if (key === "Home") nextIdx = 0;
+      else if (key === "End") nextIdx = focusable.length - 1;
+      else if (key === "ArrowUp") nextIdx = idx <= 0 ? focusable.length - 1 : idx - 1;
+      else nextIdx = idx === -1 || idx >= focusable.length - 1 ? 0 : idx + 1;
+      focusable[nextIdx]!.focus();
+      return true;
+    };
     const onDown = (e: MouseEvent): void => {
       const target = e.target as Node | null;
       if (!target) return;
@@ -126,10 +149,15 @@ export function RemoveProjectPopover(
         props.onCancel(true);
         return;
       }
+      if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+        if (moveFocus(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
       if (e.key === "Tab" && popRef.current) {
-        const focusable = [removeBtnRef.current, cancelBtnRef.current].filter(
-          (b): b is HTMLButtonElement => !!b && !b.disabled,
-        );
+        const focusable = enabledItems();
         if (focusable.length === 0) return;
         const active = document.activeElement;
         const idx = focusable.indexOf(active as HTMLButtonElement);
@@ -187,17 +215,14 @@ export function RemoveProjectPopover(
         maxHeight: pos.maxHeight,
       }}
     >
-      <div id={titleId} className="proj-delete-title">
-        {t("Remove this project?")}
-      </div>
-      <div id={descId} className="proj-delete-note">
-        {note}
-      </div>
+      <PopoverSectionHeader className="proj-delete-title" title={<span id={titleId}>{t("Remove this project?")}</span>} />
+      <PopoverNote id={descId} className="proj-delete-note">{note}</PopoverNote>
       <PopoverDivider />
       <PopoverItem
         ref={removeBtnRef}
         className="proj-delete-btn danger"
         destructive
+        leading={<RowGlyph name="trash" />}
         disabled={props.readOnly === true}
         title={t("Remove project")}
         onClick={props.onRemove}
@@ -205,6 +230,7 @@ export function RemoveProjectPopover(
       <PopoverItem
         ref={cancelBtnRef}
         className="proj-delete-btn"
+        leading={<RowGlyph name="cancel" />}
         title={t("Cancel")}
         onClick={() => props.onCancel(true)}
       />

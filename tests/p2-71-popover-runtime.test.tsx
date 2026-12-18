@@ -469,12 +469,13 @@ type OpenSidebarMenu = {
   menu: Element;
 };
 
-async function mountSidebarWithOpenMenu(): Promise<OpenSidebarMenu> {
+async function mountSidebarWithOpenMenu(opts: { hasWorktree?: boolean } = {}): Promise<OpenSidebarMenu> {
   const dom = installMountedDom();
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
   const root = createRoot(container);
   const thread = makeThread("thr-runtime", "Runtime popover thread");
+  if (opts.hasWorktree === true) thread.worktreeDir = "C:\\synthetic\\data\\worktrees\\thr-runtime";
   const snapshot = makeSnapshot([thread]);
   await act(async () => {
     root.render(
@@ -1330,6 +1331,275 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       );
     } finally {
       clientStore.clearError();
+      await unmount(root, dom);
+    }
+  });
+
+  it("renders the frozen project-menu order with grouped sections and icons", async () => {
+    const mounted = await mountSidebarWithOpenProjectMenu();
+    try {
+      const items = descendants(mounted.menu).filter((el) => el.getAttribute("role") === "menuitem");
+      expect(items.map((el) => el.getAttribute("data-menu-action"))).toEqual([
+        "new", "worktree", "reveal", "icon", "shelve", "remove",
+      ]);
+      expect(elementsByClass(mounted.menu, "chrome-popover-divider")).toHaveLength(2);
+      expect(elementsByClass(mounted.menu, "row-action-icon")).toHaveLength(items.length);
+      expect(items.map((el) => el.textContent)).toEqual([
+        "New thread",
+        "New thread in worktree",
+        "Reveal in File Explorer",
+        "Change icon…",
+        "Shelve project",
+        "Remove project",
+      ]);
+    } finally {
+      await unmount(mounted.root, mounted.dom);
+    }
+  });
+
+  it("renders the frozen thread-menu order with dividers, icons, and arrow-key focus movement", async () => {
+    const mounted = await mountSidebarWithOpenMenu();
+    try {
+      const items = descendants(mounted.menu).filter((el) => el.getAttribute("role") === "menuitem");
+      expect(items.map((el) => el.getAttribute("data-menu-action"))).toEqual([
+        "rename", "pin", "forward", "archive", "delete",
+      ]);
+      expect(elementsByClass(mounted.menu, "chrome-popover-divider")).toHaveLength(1);
+      expect(elementsByClass(mounted.menu, "row-action-icon")).toHaveLength(items.length);
+
+      await act(async () => {
+        mounted.dom.runAnimationFrames(1, 20);
+      });
+      expect((mounted.dom.document as unknown as { activeElement?: Element | null }).activeElement === items[0]).toBe(true);
+      const keydown = reactProps(mounted.menu).onKeyDown as ((event: object) => void) | undefined;
+      expect(keydown).toBeTypeOf("function");
+      keydown?.({ key: "ArrowDown", currentTarget: mounted.menu, preventDefault: () => {} });
+      expect((mounted.dom.document as unknown as { activeElement?: Element | null }).activeElement === items[1]).toBe(true);
+      keydown?.({ key: "End", currentTarget: mounted.menu, preventDefault: () => {} });
+      expect((mounted.dom.document as unknown as { activeElement?: Element | null }).activeElement === items[4]).toBe(true);
+    } finally {
+      await unmount(mounted.root, mounted.dom);
+    }
+  });
+
+  it("asks beside the row before deleting and sends the explicit worktree removal choice", async () => {
+    const mounted = await mountSidebarWithOpenMenu({ hasWorktree: true });
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    try {
+      const openDeletePopover = async (): Promise<Element> => {
+        const deleteItem = descendants(mounted.dom.document.body).find(
+          (el) => el.getAttribute("data-menu-action") === "delete",
+        );
+        if (!deleteItem) throw new Error("delete menu item missing");
+        await click(deleteItem);
+        const pop = elementsByClass(mounted.dom.document.body, "thread-delete-pop")[0];
+        if (!pop) throw new Error("thread delete popover missing");
+        return pop;
+      };
+
+      const firstPop = await openDeletePopover();
+      expect(firstPop.textContent).toContain("Delete this thread?");
+      expect(firstPop.textContent).toContain("Files in your project stay as they are.");
+      expect(firstPop.textContent).toContain("Delete thread and worktree");
+      const plainDelete = descendants(firstPop).find((el) => el.textContent === "Delete thread");
+      if (!plainDelete) throw new Error("plain delete button missing");
+      await click(plainDelete);
+      expect(calls).toContainEqual({
+        channel: "threads:delete",
+        payload: { id: "thr-runtime", removeWorktree: false },
+      });
+      expect(elementsByClass(mounted.dom.document.body, "thread-delete-pop")).toHaveLength(0);
+
+      await click(mounted.button);
+      const secondPop = await openDeletePopover();
+      const worktreeDelete = descendants(secondPop).find((el) => el.textContent === "Delete thread and worktree");
+      if (!worktreeDelete) throw new Error("worktree delete button missing");
+      await click(worktreeDelete);
+      expect(calls).toContainEqual({
+        channel: "threads:delete",
+        payload: { id: "thr-runtime", removeWorktree: true },
+      });
+    } finally {
+      await unmount(mounted.root, mounted.dom);
+    }
+  });
+
+  it("keeps shelved project menus and removal anchored outside the thread list rect", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const snapshot = makeSnapshot([]);
+    snapshot.projects = [
+      {
+        id: "proj-shelf",
+        name: "Shelved synthetic project",
+        createdAt: 1000,
+        expanded: true,
+        isShelved: true,
+      } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      const shelfToggle = elementByClass(container, "shelf-toggle");
+      await click(shelfToggle);
+      const row = descendants(container).find((el) => el.getAttribute("data-project-id") === "proj-shelf");
+      const threadList = elementByClass(container, "thread-list");
+      const shelfPop = elementByClass(container, "shelf-pop");
+      if (!row || !threadList || !shelfPop) throw new Error("shelved project row, shelf popover, or thread list missing");
+      setRect(threadList, 0, 60, 270, 440);
+      setRect(shelfPop, 0, 508, 270, 150);
+      setRect(row, 8, 520, 252, 32);
+      const menuButton = descendants(row).find((el) => el.getAttribute("title") === "Project actions");
+      if (!menuButton) throw new Error("shelved project actions button missing");
+      setRect(menuButton, 228, 524, 24, 24);
+
+      const onContextMenu = reactProps(row).onContextMenu as ((event: object) => void) | undefined;
+      expect(onContextMenu).toBeTypeOf("function");
+      await act(async () => {
+        onContextMenu?.({
+          currentTarget: row,
+          target: row,
+          clientX: 180,
+          clientY: 532,
+          preventDefault: () => {},
+          stopPropagation: () => {},
+        });
+      });
+      const menu = elementsByClass(dom.document.body, "project-menu")[0];
+      if (!menu) throw new Error("shelved project menu did not open");
+      const labels = descendants(menu)
+        .filter((el) => el.getAttribute("role") === "menuitem")
+        .map((el) => el.textContent);
+      expect(labels).toEqual([
+        "New thread",
+        "New thread in worktree",
+        "Reveal in File Explorer",
+        "Change icon…",
+        "Unshelve project",
+        "Remove project",
+      ]);
+
+      const removeItem = descendants(menu).find((el) => el.getAttribute("data-menu-action") === "remove");
+      if (!removeItem) throw new Error("shelved remove item missing");
+      await click(removeItem);
+      const confirmation = elementsByClass(dom.document.body, "proj-delete-pop")[0];
+      if (!confirmation) throw new Error("shelved removal confirmation missing");
+      expect(confirmation.textContent).toContain("Remove this project?");
+      const cancelRemove = descendants(confirmation).find((el) => el.textContent === "Cancel");
+      if (!cancelRemove) throw new Error("remove cancellation button missing");
+      await click(cancelRemove);
+      expect(elementsByClass(dom.document.body, "proj-delete-pop")).toHaveLength(0);
+
+      await click(menuButton);
+      const ellipsisMenu = elementsByClass(dom.document.body, "project-menu")[0];
+      if (!ellipsisMenu) throw new Error("shelved project ellipsis menu did not stay open");
+      const ellipsisRemoveItem = descendants(ellipsisMenu).find((el) => el.getAttribute("data-menu-action") === "remove");
+      if (!ellipsisRemoveItem) throw new Error("shelved ellipsis remove item missing");
+      await click(ellipsisRemoveItem);
+      const ellipsisConfirmation = elementsByClass(dom.document.body, "proj-delete-pop")[0];
+      if (!ellipsisConfirmation) throw new Error("shelved ellipsis removal confirmation missing");
+      expect(ellipsisConfirmation.textContent).toContain("Remove this project?");
+      const confirmRemove = descendants(ellipsisConfirmation).find((el) => el.textContent === "Remove project");
+      if (!confirmRemove) throw new Error("remove confirmation button missing");
+      await click(confirmRemove);
+      expect(calls).toContainEqual({
+        channel: "projects:delete",
+        payload: { id: "proj-shelf" },
+      });
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("keeps a shelf thread delete confirmation open outside the thread list rect", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const shelfThread = { ...makeThread("thr-shelf-row", "Shelf thread"), projectId: "proj-shelf" };
+    const snapshot = makeSnapshot([shelfThread]);
+    snapshot.projects = [
+      {
+        id: "proj-shelf",
+        name: "Shelved synthetic project",
+        createdAt: 1000,
+        expanded: true,
+        isShelved: true,
+      } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      await click(elementByClass(container, "shelf-toggle"));
+      const row = descendants(container).find((el) => el.getAttribute("data-thread-id") === "thr-shelf-row");
+      const threadList = elementByClass(container, "thread-list");
+      const shelfPop = elementByClass(container, "shelf-pop");
+      if (!row) throw new Error("shelf thread row missing");
+      setRect(threadList, 0, 60, 270, 440);
+      setRect(shelfPop, 0, 508, 270, 150);
+      setRect(row, 8, 558, 252, 32);
+      const menuButton = descendants(row).find((el) => el.getAttribute("title") === "Thread actions");
+      if (!menuButton) throw new Error("shelf thread actions button missing");
+      setRect(menuButton, 228, 562, 24, 24);
+
+      await click(menuButton);
+      const menu = elementsByClass(dom.document.body, "row-menu")[0];
+      if (!menu) throw new Error("shelf thread menu did not stay open");
+      const deleteItem = descendants(menu).find((el) => el.getAttribute("data-menu-action") === "delete");
+      if (!deleteItem) throw new Error("shelf thread delete item missing");
+      await click(deleteItem);
+      const confirmation = elementsByClass(dom.document.body, "thread-delete-pop")[0];
+      if (!confirmation) throw new Error("shelf thread delete confirmation missing");
+      expect(confirmation.textContent).toContain("Delete this thread?");
+      const plainDelete = descendants(confirmation).find((el) => el.textContent === "Delete thread");
+      if (!plainDelete) throw new Error("plain shelf thread delete button missing");
+      await click(plainDelete);
+      expect(calls).toContainEqual({
+        channel: "threads:delete",
+        payload: { id: "thr-shelf-row", removeWorktree: false },
+      });
+    } finally {
       await unmount(root, dom);
     }
   });

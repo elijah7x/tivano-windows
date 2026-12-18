@@ -299,6 +299,14 @@ describe("i18n", () => {
       "Hank's work did not land and was kept as a patch.\n`src/b.ts`\n\nApply it with `git apply --3way .tivano/hank.patch` and settle what conflicts.";
     expect(translateNotice(t, patchNoReason)).toContain("Hank 的工作没有落地");
 
+    const recoveryPatch =
+      "Hank's unfinished work was kept as a recovery patch.\n" +
+      ".tivano/hank-unlanded.patch\n\n" +
+      "Its copy is then removed. Review the patch against your checkout before applying it with `git apply --3way .tivano/hank-unlanded.patch`.";
+    const recoveryTranslated = translateNotice(t, recoveryPatch);
+    expect(recoveryTranslated).toContain("Hank 尚未完成的工作已保存为恢复补丁");
+    expect(recoveryTranslated).toContain(".tivano/hank-unlanded.patch");
+
     expect(
       translateNotice(t, "Usage limit reached. Continuing automatically at tomorrow at 9:00 AM."),
     ).toContain("明天 9:00 AM");
