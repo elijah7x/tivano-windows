@@ -354,7 +354,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     if (!openLogged({ action: "showItemInFolder", target: path })) shell.showItemInFolder(path);
   });
   handle("threads:reorder", (p) => ({ moved: engine.moveThread(p.id, p.targetId, p.placeAfter) }));
-  handle("threads:search", (p) => engine.searchThreads(p.query, p.limit));
+  handle("threads:search", (p) => engine.searchThreads(p.query, p.limit, p.includeArchived === true));
   handle("threads:move-affiliation", (p) => {
     const moved = engine.moveThreadToProject(p.id, p.projectId);
     // A moved thread's terminals die with its old affiliation — same

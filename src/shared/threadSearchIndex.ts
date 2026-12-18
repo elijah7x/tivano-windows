@@ -392,6 +392,90 @@ function collectMessage(
 export interface ThreadSearchResult {
   orderedIDs: string[];
   totalCount: number;
+  /** Newest content excerpt keyed by thread id, populated by the main-owned
+   *  search service. Title-only matches have no excerpt. */
+  snippets?: Record<string, string>;
+}
+
+/** Frozen SearchTokenizer.snippet: find the raw query (or one of its indexed
+ *  word/CJK candidates), collapse whitespace inside a 56-character radius,
+ *  and mark clipped context with ellipses. */
+export function searchSnippet(text: string, query: string, radius = 56): string | null {
+  const trimmedQuery = query.trim();
+  if (!trimmedQuery || !text) return null;
+  const foldedText = foldNonCJK(text);
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const addCandidate = (term: string) => {
+    const folded = foldNonCJK(term.trim());
+    if (!folded || seen.has(folded)) return;
+    seen.add(folded);
+    candidates.push(term.trim());
+  };
+  addCandidate(trimmedQuery);
+  let cjkRun: string[] = [];
+  let wordRun: string[] = [];
+  const flushCJK = () => {
+    if (!cjkRun.length) return;
+    addCandidate(cjkRun.join(""));
+    if (cjkRun.length >= 2) {
+      for (let i = 0; i < cjkRun.length - 1; i += 1) addCandidate(cjkRun[i]! + cjkRun[i + 1]!);
+    }
+    cjkRun = [];
+  };
+  const flushWord = () => {
+    if (!wordRun.length) return;
+    const run = wordRun.join("");
+    const subwords = splitNonCJKSubwords(run);
+    if (subwords.length > 1) for (const subword of subwords) addCandidate(subword);
+    else addCandidate(run);
+    wordRun = [];
+  };
+  for (const ch of utf8Prefix(trimmedQuery, MAX_QUERY_UTF8_BYTES)) {
+    if (isCJK(ch)) {
+      flushWord();
+      cjkRun.push(ch);
+    } else if (isAlphanumeric(ch)) {
+      flushCJK();
+      wordRun.push(ch);
+    } else if (wordRun.length > 0 && isMark(ch)) {
+      wordRun.push(ch);
+    } else {
+      flushCJK();
+      flushWord();
+    }
+  }
+  flushCJK();
+  flushWord();
+
+  let matchStart = -1;
+  let matchEnd = -1;
+  for (const candidate of candidates) {
+    const foldedCandidate = foldNonCJK(candidate);
+    const at = foldedText.indexOf(foldedCandidate);
+    if (at >= 0) {
+      // ASCII/CJK candidates occupy the same number of UTF-16 units after
+      // folding for ordinary input; for combining-mark input this nearest
+      // window is still the same bounded excerpt the palette displays.
+      matchStart = at;
+      matchEnd = at + candidate.length;
+      break;
+    }
+  }
+  if (matchStart < 0) return null;
+
+  const effectiveRadius = Math.max(0, radius);
+  const windowStart = Math.max(0, matchStart - effectiveRadius);
+  const windowEnd = Math.min(text.length, matchEnd + effectiveRadius);
+  const collapsed = text
+    .slice(windowStart, windowEnd)
+    .split(/\s+/u)
+    .filter(Boolean)
+    .join(" ");
+  if (!collapsed) return null;
+  const leading = /\S/u.test(text.slice(0, windowStart));
+  const trailing = /\S/u.test(text.slice(windowEnd));
+  return `${leading ? "…" : ""}${collapsed}${trailing ? "…" : ""}`;
 }
 
 interface IndexEntry {

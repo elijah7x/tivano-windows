@@ -259,6 +259,7 @@ export const ja: Record<string, string> = {
   "Command palette": "コマンドパレット",
   "Search threads, projects and actions": "スレッド、プロジェクト、アクションを検索",
   "Nothing matches “%@”": "「%@」に一致する項目はありません",
+  "Show all %@ archived matches": "一致したアーカイブ済み項目 %@ 件をすべて表示",
   "Toggle terminal": "ターミナルを切り替え",
   "Toggle changes": "変更箇所を切り替え",
   "Switch to plan mode": "プランモードに切り替え",

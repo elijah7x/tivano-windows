@@ -557,8 +557,8 @@ export class Engine {
 
   /** P0-05 body-aware sidebar search over the persisted library, including
    *  histories memory pressure has released from the live snapshot. */
-  searchThreads(query: string, limit = 50): ThreadSearchResult {
-    return this.threadSearch.search(query, limit);
+  searchThreads(query: string, limit = 50, includeArchived = false): ThreadSearchResult {
+    return this.threadSearch.search(query, limit, includeArchived);
   }
 
   private ensureThreadLoaded(threadId: string): void {
