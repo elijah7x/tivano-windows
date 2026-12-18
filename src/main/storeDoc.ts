@@ -26,11 +26,13 @@ import { MODEL_LIST_LIMIT, type ModelPreference } from "../shared/modelList";
 import {
   APPEARANCE_MODES,
   LANGUAGE_IDS,
+  PROVIDER_KINDS,
   SCHEMA_VERSION,
   THEME_IDS,
   WEATHER_WINDOW_MODES,
   legacyAppearanceOfTheme,
   migrateLegacyTheme,
+  supportedRuntimeMode,
   type ChatThread,
   type StoreFile,
   type ThreadContinuation,
@@ -248,6 +250,7 @@ const vBranchOrigin = vObject({
 const vThread = vObject({
   id: vNonEmptyString(120),
   projectId: vNullable(vNonEmptyString(120)),
+  provider: vOptional(vEnum(PROVIDER_KINDS)),
   title: vNonEmptyString(300),
   createdAt: vTs,
   updatedAt: vTs,
@@ -757,6 +760,7 @@ const vRecentCommands: Validator<Record<string, string[]>> = (v) => {
 const vThreadHead = vObject({
   id: vNonEmptyString(120),
   projectId: vNullable(vNonEmptyString(120)),
+  provider: vOptional(vEnum(PROVIDER_KINDS)),
   title: vNonEmptyString(300),
   createdAt: vTs,
   updatedAt: vTs,
@@ -1062,6 +1066,14 @@ export function validateStoreHead(parsed: unknown): StoreHead {
   }
   if (doc.schemaVersion !== SCHEMA_VERSION)
     throw new CorruptStoreError(`unsupported schemaVersion ${doc.schemaVersion}`);
+
+  // Frozen ChatThread decoding clamps every stored permission choice
+  // through the provider's support matrix before the thread can run again.
+  for (const t of doc.threads) {
+    if (t.runtimeMode !== undefined)
+      t.runtimeMode = supportedRuntimeMode(t.provider ?? "codex", t.runtimeMode);
+  }
+
   const projectIds = new Set<string>();
   for (const p of doc.projects) {
     if (projectIds.has(p.id)) throw new CorruptStoreError(`duplicate project id ${p.id}`);
@@ -1138,6 +1150,13 @@ export function validateStoreFile(parsed: unknown): StoreFile {
   }
   if (doc.schemaVersion !== SCHEMA_VERSION)
     throw new CorruptStoreError(`unsupported schemaVersion ${doc.schemaVersion}`);
+
+  // Frozen ChatThread decoding clamps every stored permission choice
+  // through the provider's support matrix before the thread can run again.
+  for (const t of doc.threads) {
+    if (t.runtimeMode !== undefined)
+      t.runtimeMode = supportedRuntimeMode(t.provider ?? "codex", t.runtimeMode);
+  }
 
   // ---- relational integrity ---------------------------------------------
   const projectIds = new Set<string>();

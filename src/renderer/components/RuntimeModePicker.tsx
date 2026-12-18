@@ -8,21 +8,20 @@
 // retargets a running one.
 
 import { useEffect, useRef, useState } from "react";
-import type { ChatThread, RuntimeMode } from "../../shared/types";
+import {
+  RUNTIME_MODES,
+  runtimeModesForProvider,
+  supportedRuntimeMode,
+  type ChatThread,
+  type RuntimeMode,
+} from "../../shared/types";
 import { useT } from "../locale";
 import { tryCall } from "../client";
 import { RUNTIME_MODE_SYMBOL, RuntimeModeIcon } from "./StatusIcons";
 import { PopoverItem, PopoverMenu, PopoverSectionHeader } from "./ChromeControls";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
-export { RUNTIME_MODE_SYMBOL };
-
-export const RUNTIME_MODES: readonly RuntimeMode[] = [
-  "supervised",
-  "autoAcceptEdits",
-  "auto",
-  "fullAccess",
-];
+export { RUNTIME_MODE_SYMBOL, RUNTIME_MODES };
 
 export const RUNTIME_MODE_TITLE: Record<RuntimeMode, string> = {
   supervised: "Supervised",
@@ -37,12 +36,52 @@ export const RUNTIME_MODE_SUMMARY: Record<RuntimeMode, string> = {
   fullAccess: "Runs commands and edits without asking",
 };
 
+/** Rows inside the frozen PermissionMenu popover. Exported so the port's
+ *  ordering, provider filtering, row copy and checkmarks can be tested
+ *  without depending on browser-only anchored positioning. */
+export function RuntimeModeMenuContent(props: {
+  provider: string;
+  mode: RuntimeMode;
+  onChoose: (mode: RuntimeMode) => void;
+}): React.JSX.Element {
+  const t = useT();
+  const active = supportedRuntimeMode(props.provider, props.mode);
+  return (
+    <>
+      <PopoverSectionHeader title={t("Permissions")} />
+      {runtimeModesForProvider(props.provider).map((m) => (
+        <PopoverItem
+          key={m}
+          role="menuitemradio"
+          aria-checked={m === active}
+          checked={m === active}
+          className="runtime-mode-row"
+          leading={
+            <span className="runtime-mode-row-icon" aria-hidden="true">
+              <RuntimeModeIcon mode={m} label={t(RUNTIME_MODE_TITLE[m])} />
+            </span>
+          }
+          title={<span className="suggest-name">{t(RUNTIME_MODE_TITLE[m])}</span>}
+          detail={<span className="suggest-detail">{t(RUNTIME_MODE_SUMMARY[m])}</span>}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            props.onChoose(m);
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
 export function RuntimeModePicker(props: {
   thread: ChatThread;
   readOnly: boolean;
 }): React.JSX.Element {
   const t = useT();
-  const mode = props.thread.runtimeMode ?? "supervised";
+  // Frozen decoder default: records without a provider are Codex; records
+  // without a readable mode come back supervised rather than over-privileged.
+  const provider = props.thread.provider ?? "codex";
+  const mode = supportedRuntimeMode(provider, props.thread.runtimeMode ?? "supervised");
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
@@ -79,7 +118,10 @@ export function RuntimeModePicker(props: {
 
   const choose = (m: RuntimeMode) => {
     setOpen(false);
-    tryCall("threads:set-runtime-mode", { threadId: props.thread.id, mode: m });
+    tryCall("threads:set-runtime-mode", {
+      threadId: props.thread.id,
+      mode: supportedRuntimeMode(provider, m),
+    });
   };
 
   return (
@@ -91,7 +133,7 @@ export function RuntimeModePicker(props: {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("Permissions")}
-        title={`${t(RUNTIME_MODE_TITLE[mode])} — ${t(RUNTIME_MODE_SUMMARY[mode])}`}
+        title={`${t(RUNTIME_MODE_TITLE[mode])} · ${t(RUNTIME_MODE_SUMMARY[mode])}`}
         disabled={props.readOnly}
         onClick={() => setOpen((o) => !o)}
       >
@@ -107,27 +149,7 @@ export function RuntimeModePicker(props: {
           aria-label={t("Permissions")}
           style={anchoredPopoverStyle(position)}
         >
-          <PopoverSectionHeader title={t("Permissions")} />
-          {RUNTIME_MODES.map((m) => (
-            <PopoverItem
-              key={m}
-              role="menuitemradio"
-              aria-checked={m === mode}
-              checked={m === mode}
-              className="runtime-mode-row"
-              leading={
-                <span className="runtime-mode-row-icon" aria-hidden="true">
-                  <RuntimeModeIcon mode={m} label={t(RUNTIME_MODE_TITLE[m])} />
-                </span>
-              }
-              title={<span className="suggest-name">{t(RUNTIME_MODE_TITLE[m])}</span>}
-              detail={<span className="suggest-detail">{t(RUNTIME_MODE_SUMMARY[m])}</span>}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                choose(m);
-              }}
-            />
-          ))}
+          <RuntimeModeMenuContent provider={provider} mode={mode} onChoose={choose} />
         </PopoverMenu>
       )}
     </span>
