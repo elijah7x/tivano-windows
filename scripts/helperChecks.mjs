@@ -47,11 +47,11 @@ export async function runHelperChecks({
       .then((t) => t.id),
   );
   await page.locator(".thread-list .row", { hasText: "merge parent" }).click();
-  await page.locator("textarea[aria-label='Message']").waitFor();
+  await page.locator(".chat > .composer textarea").waitFor();
   await page
-    .locator("textarea[aria-label='Message']")
+    .locator(".chat > .composer textarea")
     .fill("please land [the PR](https://github.com/acme/shop/pull/95) when green");
-  await page.locator("button.primary").click();
+  await page.locator(".chat > .composer button.primary").click();
   await waitSnap(
     page,
     (s) => s.threads.find((x) => x.id === tid)?.turn?.status === "done",
@@ -105,10 +105,10 @@ export async function runHelperChecks({
 
   // HB-06: a second merge on the SAME parent reuses the helper — a new
   // turn on the same thread, never a second helper.
-  await page.locator("textarea[aria-label='Message']").fill(
+  await page.locator(".chat > .composer textarea").fill(
     "and [the MR](https://gl.example.com/grp/tool/-/merge_requests/7) too",
   );
-  await page.locator("button.primary").click();
+  await page.locator(".chat > .composer button.primary").click();
   await waitSnap(
     page,
     (s) => s.threads.find((x) => x.id === tid)?.turn?.status === "done",
@@ -189,11 +189,11 @@ export async function runHelperChecks({
       .then((t) => t.id),
   );
   await page2.locator(".thread-list .row", { hasText: "float parent" }).click();
-  await page2.locator("textarea[aria-label='Message']").waitFor();
+  await page2.locator(".chat > .composer textarea").waitFor();
   await page2
-    .locator("textarea[aria-label='Message']")
+    .locator(".chat > .composer textarea")
     .fill("review [the change](https://github.com/acme/shop/pull/41)");
-  await page2.locator("button.primary").click();
+  await page2.locator(".chat > .composer button.primary").click();
   await waitSnap(
     page2,
     (s) => s.threads.find((x) => x.id === tid2)?.turn?.status === "done",

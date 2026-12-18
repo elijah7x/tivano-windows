@@ -46,7 +46,7 @@ export async function runFileMentionChecks({
   };
   const setDraft = async (page, value) =>
     page.evaluate((v) => {
-      const ta = document.querySelector(".composer textarea");
+      const ta = document.querySelector(".chat > .composer textarea");
       const set = Object.getOwnPropertyDescriptor(
         HTMLTextAreaElement.prototype,
         "value",
@@ -145,7 +145,7 @@ export async function runFileMentionChecks({
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
   await page.waitForSelector(".chat-head .chat-title-btn", { timeout: 10000 });
-  await page.locator("textarea[aria-label='Message']").waitFor();
+  await page.locator(".chat > .composer textarea").waitFor();
 
   // FM-01: "@" opens the Files suggestion menu over the workspace index.
   await setDraft(page, "@");
@@ -156,11 +156,20 @@ export async function runFileMentionChecks({
     ["All", "Files", "Chats", "Tab"].every((label) => tabText.includes(label)),
     tabText,
   );
-  const allRows = await page.locator(".suggest-menu .suggest-row").allInnerTexts();
+  await page.waitForSelector(".suggest-menu .suggest-row[title]", { timeout: 8000 });
+  const allRows = await page.locator(".suggest-menu .suggest-row").evaluateAll((rows) =>
+    rows.map((row) => ({
+      text: row.textContent || "",
+      file: row.hasAttribute("title"),
+      chat: row.classList.contains("ctx-row-thread"),
+    })),
+  );
   verify(
-    "FM-02 index bounded at 8, node_modules/.hidden excluded",
-    allRows.length <= 8 &&
-      allRows.every((r) => !r.includes("node_modules") && !r.includes("secret")),
+    "FM-02 unified menu bounded at 12 files + 12 chats, node_modules/.hidden excluded",
+    allRows.length <= 24 &&
+      allRows.filter((row) => row.file).length <= 12 &&
+      allRows.filter((row) => row.chat).length <= 12 &&
+      allRows.every((row) => !row.text.includes("node_modules") && !row.text.includes("secret")),
     allRows,
   );
   await page.screenshot({ path: join(outDir, "mention-menu-en.png") });
@@ -185,13 +194,13 @@ export async function runFileMentionChecks({
   );
 
   // FM-04: ArrowDown + Enter replaces "@query" with "@path ".
-  await page.locator(".composer textarea").press("ArrowDown");
-  await page.locator(".composer textarea").press("Enter");
+  await page.locator(".chat > .composer textarea").press("ArrowDown");
+  await page.locator(".chat > .composer textarea").press("Enter");
   await page.waitForFunction(
-    () => document.querySelector(".composer textarea").value.endsWith(" "),
+    () => document.querySelector(".chat > .composer textarea").value.endsWith(" "),
     { timeout: 5000 },
   );
-  const draft = await page.locator(".composer textarea").inputValue();
+  const draft = await page.locator(".chat > .composer textarea").inputValue();
   verify(
     "FM-04 Enter picks the second row → '@path '",
     draft === `@${engRows[1]} `,
@@ -205,20 +214,20 @@ export async function runFileMentionChecks({
   // FM-06: Escape dismisses until the text changes again.
   await setDraft(page, "@store");
   await page.waitForSelector(".suggest-menu .suggest-row", { timeout: 8000 });
-  await page.locator(".composer textarea").press("Escape");
+  await page.locator(".chat > .composer textarea").press("Escape");
   await page.waitForSelector(".suggest-menu", { state: "detached", timeout: 5000 });
   verify("FM-06 Escape dismisses", true);
   // "@stor" still matches store.ts — a changed draft reopens the menu.
   await setDraft(page, "@stor");
   await page.waitForSelector(".suggest-menu", { timeout: 8000 });
   verify("FM-06b a changed text reopens", true);
-  await page.locator(".composer textarea").press("Escape");
+  await page.locator(".chat > .composer textarea").press("Escape");
 
   // FM-07: mouse pick inserts the same "@path " form.
   await setDraft(page, "read @read");
   await page.waitForSelector(".suggest-menu .suggest-row", { timeout: 8000 });
   await page.locator(".suggest-menu .suggest-row").first().dispatchEvent("mousedown");
-  const draft7 = await page.locator(".composer textarea").inputValue();
+  const draft7 = await page.locator(".chat > .composer textarea").inputValue();
   verify(
     "FM-07 mouse pick keeps surrounding text",
     draft7 === "read @README.md ",
@@ -227,7 +236,7 @@ export async function runFileMentionChecks({
 
   // FM-08: the mention is draft text — send carries "@README.md" to the
   // provider verbatim (frozen: no implicit attach).
-  await page.locator("button.primary").click();
+  await page.locator(".chat > .composer button.primary").click();
   await waitSnap(
     page,
     (s) => s.threads.find((x) => x.id === tid)?.turn?.status === "done",
@@ -245,7 +254,7 @@ export async function runFileMentionChecks({
       .then((t) => t.id),
   );
   await page.locator(".thread-list .row", { hasText: "bare" }).click();
-  await page.locator("textarea[aria-label='Message']").waitFor();
+  await page.locator(".chat > .composer textarea").waitFor();
   await setDraft(page, "@anything");
   await page.waitForTimeout(600);
   verify(
@@ -396,7 +405,7 @@ export async function runFileMentionChecks({
   // deleted since join or leave the popup. This instance runs with
   // TIVANO_FILE_INDEX_FRESH_MS=1500, shrinking that window for the run.
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
-  await page.locator("textarea[aria-label='Message']").waitFor();
+  await page.locator(".chat > .composer textarea").waitFor();
 
   // Let the index go provably stale, then pin a fresh build with a search.
   await page.waitForTimeout(1800);
@@ -438,7 +447,7 @@ export async function runFileMentionChecks({
     freshRows.includes("src/fresh-created.ts"),
     freshRows,
   );
-  await page.locator(".composer textarea").press("Escape");
+  await page.locator(".chat > .composer textarea").press("Escape");
 
   // A deletion drops the path on the same refresh.
   rmSync(join(work, "src", "store.ts"));
