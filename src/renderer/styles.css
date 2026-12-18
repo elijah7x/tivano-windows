@@ -7302,7 +7302,14 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 }
 
 /* v2.2.x frozen shelf — the shelved-projects row + popover panel. */
-.shelf-wrap { position: relative; }
+.shelf-wrap {
+  position: relative;
+  flex: none;
+  margin: 0 8px 12px;
+}
+.shelf-wrap > .group-row {
+  margin-top: 0;
+}
 .shelf-row .group-name { flex: 1; }
 .shelf-icon { opacity: 0.75; font-size: 11px; }
 .shelf-unread {
@@ -9158,6 +9165,16 @@ html[data-paused="1"] .welcome-strip-chev {
   color: var(--text-2);
   font-size: calc(12px + var(--fs-ui-off));
 }
+
+.search-project-gap {
+  margin-top: 10px;
+}
+.search-tasks-result .sidebar-section-row {
+  margin-top: 8px;
+}
+.search-tasks-result.first .sidebar-section-row {
+  margin-top: 4px;
+}
 .row {
   position: relative;
   min-height: 28px;
@@ -9350,7 +9367,69 @@ html[data-paused="1"] .welcome-strip-chev {
   background: transparent;
 }
 .popover-search {
-  margin: 8px 8px 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  margin: 12px 8px 4px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.popover-search-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--text-2);
+  opacity: .85;
+}
+.popover-search-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.popover-search-input {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  appearance: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(13px + var(--fs-ui-off));
+  box-shadow: none;
+}
+.popover-search-input::-webkit-search-cancel-button,
+.popover-search-input::-webkit-search-decoration {
+  display: none;
+}
+.popover-search-input::placeholder {
+  color: color-mix(in srgb, var(--text-2) 72%, transparent);
+}
+.popover-search-clear {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0 0 1px;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-2) 75%, transparent);
+  color: var(--surface-2);
+  font-size: 12px;
+  line-height: 1;
+}
+.popover-search-clear:hover {
+  background: color-mix(in srgb, var(--text-2) 88%, transparent);
 }
 .settings-corner-btn {
   position: absolute;

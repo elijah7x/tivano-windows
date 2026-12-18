@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../src/main/store";
 import { clientStore } from "../src/renderer/client";
-import { Sidebar } from "../src/renderer/components/Sidebar";
+import { CURRENT_FOCUS_WINDOW_MS, Sidebar, currentFocusSelection } from "../src/renderer/components/Sidebar";
 import { sidebarTaskGroups } from "../src/renderer/sidebarTaskGroups";
 import { indexTokens, queryClauses, ThreadSearchIndex } from "../src/shared/threadSearchIndex";
 import type { ChatThread, Message, Snapshot } from "../src/shared/types";
@@ -195,6 +195,61 @@ describe("sidebar Tasks activity grouping", () => {
     expect(html).toContain("helper-row");
   });
 
+});
+
+describe("current focus selection", () => {
+  it("excludes archived, helper, in-panel, and Hydra-head entries", () => {
+    const now = 100 * DAY;
+    const live = thread("live", now - 1000);
+    const rows = [
+      live,
+      thread("archived", now - 500, { isArchived: true }),
+      thread("helper", now - 500, { parentThreadId: "live" }),
+      thread("panel", now - 500, { isInPanel: true }),
+      thread("hydra", now - 500, {
+        hydraHead: {
+          leadId: "live",
+          headIndex: 0,
+          name: "Head",
+          task: "work",
+          batchId: "batch",
+          status: "running",
+          spawnedAt: now - 500,
+        },
+      }),
+    ];
+
+    expect(currentFocusSelection(rows, now).items.map((th) => th.id)).toEqual(["live"]);
+  });
+
+  it("retains active rows past 24 hours without using them as the next expiry", () => {
+    const now = 100 * DAY;
+    const retainedOld = thread("retained-old", now - CURRENT_FOCUS_WINDOW_MS - 5000);
+    const older = thread("older", now - 2000, { createdAt: now - 2000 });
+    const newer = thread("newer", now - 1000, { createdAt: now - 1000 });
+    const selection = currentFocusSelection([retainedOld, newer, older], now, new Set([retainedOld.id]));
+
+    expect(selection.items.map((th) => th.id)).toEqual(["newer", "older", "retained-old"]);
+    expect(selection.nextExpiry).toBe(older.updatedAt + CURRENT_FOCUS_WINDOW_MS);
+    expect(currentFocusSelection([retainedOld], now).items).toEqual([]);
+  });
+
+  it("breaks update ties by newest creation and then ascending UUID string", () => {
+    const now = 100 * DAY;
+    const updatedAt = now - 1000;
+    const createdAt = now - 2000;
+    const rows = [
+      thread("b-same", updatedAt, { createdAt }),
+      thread("a-same", updatedAt, { createdAt }),
+      thread("z-newer-created", updatedAt, { createdAt: createdAt + 1 }),
+    ];
+
+    expect(currentFocusSelection(rows, now).items.map((th) => th.id)).toEqual([
+      "z-newer-created",
+      "a-same",
+      "b-same",
+    ]);
+  });
 });
 
 describe("thread body search index", () => {
