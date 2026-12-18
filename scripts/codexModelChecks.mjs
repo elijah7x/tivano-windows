@@ -145,12 +145,12 @@ export async function runCodexModelChecks({
   );
 
   // Fast tier (A3): only fixture-model advertises a fast service tier —
-  // the toggle must NOT render while fixture-max is selected.
+  // the round fast-mode button must NOT render while fixture-max is selected.
   await page.locator(".model-effort-chip").click();
   await page.waitForSelector(".model-picker-pop", { timeout: 10000 });
   verify(
-    "no fast-tier toggle for a model without serviceTiers",
-    (await page.locator(".fast-tier").count()) === 0,
+    "no fast-mode button for a model without serviceTiers",
+    (await page.locator(".effort-fast-btn").count()) === 0,
   );
   await page.keyboard.press("Escape");
   await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 }).catch(() => {});
@@ -159,17 +159,18 @@ export async function runCodexModelChecks({
     const t = s.threads.find((x) => x.id === threadId);
     return t?.codexModel === "fixture-model";
   });
-  await page.locator(".model-effort-chip").click();
-  await page.waitForSelector(".fast-tier", { timeout: 10000 });
+  await page.waitForSelector(".effort-fast-btn", { timeout: 10000 });
   verify(
-    "fast-tier toggle appears for an advertising model, unchecked",
-    (await page.locator(".fast-tier-check").isChecked()) === false,
+    "fast-mode button appears for an advertising model, off",
+    (await page.locator(".effort-fast-btn").getAttribute("aria-pressed")) === "false",
   );
-  await page.locator(".fast-tier-check").check();
+  await page.locator(".effort-fast-btn").click();
   await waitSnapshot(page, (s) => {
     const t = s.threads.find((x) => x.id === threadId);
     return t?.codexServiceTier === "fast";
   });
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 }).catch(() => {});
   await sendAndWaitDone(page, threadId, "fast please");
   const msgTier = (await threadOf(page, threadId)).messages
     .filter((m) => m.role === "assistant")
@@ -229,11 +230,13 @@ export async function runCodexModelChecks({
     selDebug,
   );
   await page.locator(".model-effort-chip").click();
-  await page.waitForSelector(".fast-tier", { timeout: 10000 });
+  await page.waitForSelector(".effort-fast-btn", { timeout: 10000 });
   verify(
-    "fast-tier checkbox reflects the persisted tier after restart",
-    (await page.locator(".fast-tier-check").isChecked()) === true,
+    "fast-mode button reflects the persisted tier after restart",
+    (await page.locator(".effort-fast-btn").getAttribute("aria-pressed")) === "true",
   );
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 }).catch(() => {});
 
   // A fresh session resumes the codex thread — thread/resume must carry
   // the model, and its echo lands on codexModelReported.
@@ -287,6 +290,8 @@ export async function runCodexModelChecks({
     const t = s.threads.find((x) => x.id === threadId);
     return t?.codexModel === undefined && t?.codexServiceTier === undefined;
   });
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".model-picker-pop", { state: "detached", timeout: 5000 }).catch(() => {});
   await sendAndWaitDone(page, threadId, "back to default");
   const msg3 = (await threadOf(page, threadId)).messages
     .filter((m) => m.role === "assistant")

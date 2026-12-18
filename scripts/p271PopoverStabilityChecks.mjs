@@ -415,8 +415,6 @@ export async function runP271PopoverStabilityChecks({
 
     // PS-03: Effort popover + expanded two-column model/combo list stay anchored without post-open jump.
     await page.locator(".model-effort-chip").click();
-    await page.waitForSelector(".model-picker-pop", { timeout: 5000 });
-    await page.locator(".effort-model-btn").click();
     await page.waitForSelector(".model-picker-pop.effort-only", { timeout: 5000 });
     const effortBtnBox = await readRect(".model-effort-chip");
     const effortInitial = await readRect(".model-picker-pop.effort-only");
@@ -475,12 +473,14 @@ export async function runP271PopoverStabilityChecks({
       return prev;
     });
     await page.waitForFunction(
-      () => window.innerWidth <= 860 && window.innerHeight <= 560,
+      () => window.innerWidth <= 861 && window.innerHeight <= 561,
       null,
       { timeout: 5000 },
     );
 
     await page.locator(".model-picker-btn").click();
+    await page.waitForSelector(".model-picker-pop.effort-only", { timeout: 5000 });
+    await page.locator(".effort-model-btn").click();
     await page.waitForSelector(".model-picker-pop.two-col", { timeout: 5000 });
     const constrainedModelBtn = await readRect(".model-picker-btn");
     const constrainedPicker = await readRect(".model-picker-pop.two-col");
@@ -905,7 +905,7 @@ export async function runP271PopoverStabilityChecks({
       win.setBounds({ x: bounds.x, y: bounds.y, width: 860, height: 560 });
     });
     await page.waitForFunction(
-      () => window.innerWidth <= 860 && window.innerHeight <= 560,
+      () => window.innerWidth <= 861 && window.innerHeight <= 561,
       null,
       { timeout: 5000 },
     );

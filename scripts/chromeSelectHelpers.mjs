@@ -24,13 +24,25 @@ export async function chooseChromeSelect(page, trigger, value, timeout = 8000) {
   await popover.waitFor({ state: "detached", timeout }).catch(() => {});
 }
 
-/** Choose a model in the custom composer model popover. Uses the visible
- *  search field so grouped and ungrouped layouts expose the same path. */
-export async function chooseModelPickerModel(page, modelId, timeout = 10000) {
-  const trigger = page.locator(".model-picker-btn, .model-groups-btn").first();
-  await trigger.click({ timeout });
+async function openModelPickerList(page, timeout = 10000) {
   const popover = page.locator(".model-picker-pop").last();
-  await popover.waitFor({ state: "visible", timeout });
+  if (!(await popover.isVisible().catch(() => false))) {
+    await page.locator(".model-effort-chip").first().click({ timeout });
+    await popover.waitFor({ state: "visible", timeout });
+  }
+  const search = popover.locator(".model-pop-search");
+  if (!(await search.isVisible().catch(() => false))) {
+    await popover.locator(".effort-model-btn").click({ timeout });
+    await search.waitFor({ state: "visible", timeout });
+  }
+  return popover;
+}
+
+/** Choose a model in the custom composer model popover. Uses the visible
+ *  search field so grouped and ungrouped layouts expose the same path. The
+ *  frozen picker keeps the popover open on the effort card after a pick. */
+export async function chooseModelPickerModel(page, modelId, timeout = 10000) {
+  const popover = await openModelPickerList(page, timeout);
   const key = modelId ? `model:${modelId}` : "model:__default__";
   if (!modelId) {
     const all = popover.locator('[data-pop-item="all"]');
@@ -42,7 +54,7 @@ export async function chooseModelPickerModel(page, modelId, timeout = 10000) {
   const row = popover.locator(`[data-pop-item="${key}"]`).first();
   await row.waitFor({ state: "visible", timeout });
   await row.click({ timeout });
-  await popover.waitFor({ state: "detached", timeout }).catch(() => {});
+  await popover.locator(".model-pop-search").waitFor({ state: "detached", timeout }).catch(() => {});
 }
 
 const effortRank = { low: 1, medium: 2, high: 3, xhigh: 4 };
@@ -50,10 +62,11 @@ const effortLabel = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra 
 
 /** Move the custom reasoning slider to an effort by using the keyboard path. */
 export async function chooseModelPickerEffort(page, effort, timeout = 10000) {
-  const trigger = page.locator(".model-effort-chip").first();
-  await trigger.click({ timeout });
   const popover = page.locator(".model-picker-pop").last();
-  await popover.waitFor({ state: "visible", timeout });
+  if (!(await popover.isVisible().catch(() => false))) {
+    await page.locator(".model-effort-chip").first().click({ timeout });
+    await popover.waitFor({ state: "visible", timeout });
+  }
   const slider = popover.locator(".effort-slider");
   await slider.waitFor({ state: "visible", timeout });
   await slider.focus();
