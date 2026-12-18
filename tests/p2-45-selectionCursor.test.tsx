@@ -979,7 +979,7 @@ describe("P2-45 production cursor and streaming rules", () => {
   it("wires the shared streaming copy guard and live timeline watchers into production components", () => {
     const app = readFileSync("src/renderer/app.tsx", "utf8");
     const chat = readFileSync("src/renderer/components/ChatView.tsx", "utf8");
-    const helper = readFileSync("src/renderer/components/HelperPanel.tsx", "utf8");
+    const helper = readFileSync("src/renderer/components/HydraHeadStage.tsx", "utf8");
     const selection = readFileSync("src/renderer/textSelection.ts", "utf8");
     expect(app).toContain("isStreamingMessageCopyControl(btn)");
     expect(chat).toContain("watchStreamingSelection(el)");

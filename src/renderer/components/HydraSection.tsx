@@ -1415,7 +1415,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           <span>
             <ChoiceRow
               aria="Floating panel content"
-              options={[["progress", "Progress"], ["steps", "Every step"]]}
+              options={[["progress", "Progress bar"], ["steps", "Live steps"]]}
               value={on(settings.hydraShowsHeadDetails, false) ? "steps" : "progress"}
               onPick={(v) => toggle("hydraShowsHeadDetails", v === "steps")}
             />

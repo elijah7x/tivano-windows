@@ -1,10 +1,11 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-24.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-40 component coverage (frozen floating_panel_checks): the three
-// panel layouts render their frozen surfaces — Single docks the team
-// panel, Independent pops later running heads, Off hides the panel and
-// ends the timeline with a working pill. HelpersWorkingRow parity:
-// plain helpers and dismissed panels surface the same pill.
+// P2-40/P0-20 component coverage (frozen floating_panel_checks and the
+// v3.4.0 panel scene): the three panel layouts render their frozen surfaces —
+// Single docks the floating team panel, Independent pops later running heads
+// into the same trailing column, Off hides the panel and ends the timeline
+// with a working pill. HelpersWorkingRow parity: plain helpers and dismissed
+// panels surface the same pill.
 
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -120,8 +121,9 @@ describe("P2-40 floating panel layouts", () => {
       [t, head("running"), head("running")],
       t,
     );
-    expect(html).toContain('class="hydra-panel"');
-    expect(html).not.toContain("helper-panel float");
+    expect(html).toContain('class="hydra-float-panel');
+    expect(html).toContain('data-panel-key="hydra"');
+    expect(html).not.toContain('data-popped="true"');
     expect(html).not.toContain("hydra-working-pill");
   });
 
@@ -132,11 +134,11 @@ describe("P2-40 floating panel layouts", () => {
       [t, head("running"), head("running"), head("completed")],
       t,
     );
-    expect(html).toContain('class="hydra-panel"');
+    expect(html).toContain('class="hydra-float-panel');
     // Two running heads mean the second pops; the finished head is ignored.
-    const pops = html.match(/helper-panel float/g) ?? [];
+    const pops = html.match(/data-popped="true"/g) ?? [];
     expect(pops).toHaveLength(1);
-    expect(html).toContain('data-corner="');
+    expect(html).toContain('data-panel-key="popped:');
   });
 
   it("a lone running head never pops just because finished heads exist", () => {
@@ -150,7 +152,7 @@ describe("P2-40 floating panel layouts", () => {
         [t, ...order.map((status) => head(status))],
         t,
       );
-      expect(html).not.toContain("helper-panel float");
+      expect(html).not.toContain('data-popped="true"');
     }
   });
 
@@ -161,7 +163,7 @@ describe("P2-40 floating panel layouts", () => {
       [t, head("running"), head("running"), head("running")],
       t,
     );
-    expect(html.match(/helper-panel float/g) ?? []).toHaveLength(2);
+    expect(html.match(/data-popped="true"/g) ?? []).toHaveLength(2);
   });
 
   it("Off covers a plain helper running outside any panel", () => {

@@ -139,7 +139,7 @@ export interface ModelPickerProps {
 /** The provider's leading icon on the fused chip (frozen
  *  ModelEffortButton's ProviderIcon, size 14). Mirrors the codex glyph
  *  used on the welcome providers list. */
-function ChipProviderGlyph({ size = 14 }: { size?: number }): React.JSX.Element {
+export function ChipProviderGlyph({ size = 14 }: { size?: number }): React.JSX.Element {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <rect

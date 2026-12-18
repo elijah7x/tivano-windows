@@ -162,7 +162,7 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
     if (!options.open) {
       stableRef.current = null;
       targetKeyRef.current = undefined;
-      setPosState((prev) => (prev === null ? prev : null));
+      if (posState !== null) setPosState(null);
       return;
     }
     if (options.targetKey !== targetKeyRef.current) {

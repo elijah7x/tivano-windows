@@ -78,7 +78,7 @@ export async function runOffHelperInteractionChecks({
     "P40-E2E-01 Off capsule carries the frozen working value",
     capsuleAttrs.valueText === "Sub-agent working" &&
       capsuleAttrs.disabled === false &&
-      capsuleAttrs.capsuleClass === "chrome-capsule",
+      capsuleAttrs.capsuleClass.split(/\s+/).includes("chrome-capsule"),
     capsuleAttrs,
   );
   await page.screenshot({ path: join(outDir, "off-helper-capsule.png") });
@@ -158,26 +158,42 @@ export async function runOffHelperInteractionChecks({
     (a) => window.tivano.invoke("turns:send", a),
     { threadId: leadPop, text: "split it up [mock:hydra-waitmany]" },
   );
-  await page.waitForSelector(".helper-pop-layer .helper-panel", { timeout: 25000 });
-  const popped = page.locator(".helper-pop-layer .helper-panel").first();
-  const poppedId = await popped.locator(".helper-timeline").getAttribute("data-chat-id");
+  const teamPanel = ".hydra-floating-layer .hydra-float-panel[data-panel-key=hydra]";
+  const popPanels = ".hydra-floating-layer .hydra-float-panel[data-popped=true]";
+
+  await page.waitForSelector(popPanels, { timeout: 25000 });
+  const popped = page.locator(popPanels).first();
+  const poppedKey = await popped.getAttribute("data-panel-key");
+  const poppedId = poppedKey?.startsWith("popped:") ? poppedKey.slice("popped:".length) : undefined;
   verify(
     "P40-E2E-03 independent layout auto-pops a later running head",
     typeof poppedId === "string" && poppedId.length > 0,
-    poppedId,
+    poppedKey,
   );
+  await page.waitForSelector(teamPanel, { timeout: 5000 });
   await page.waitForFunction(() => {
     const composer = document.querySelector(".chat > .composer");
-    return composer ? parseFloat(getComputedStyle(composer).paddingRight) > 100 : false;
+    if (!composer) return false;
+    const style = getComputedStyle(composer);
+    return parseFloat(style.paddingRight) > 100 && parseFloat(style.paddingLeft) < 100;
   }, null, { timeout: 5000 });
   const popRoom = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
-    const panel = rect(".helper-pop-layer .helper-panel");
-    const timeline = rect(".timeline");
+    const panel = rect(".hydra-floating-layer .hydra-float-panel[data-popped=true]");
+    const timeline = rect(".timeline-column");
     const input = rect(".chat > .composer textarea");
     const composer = document.querySelector(".chat > .composer");
+    const layers = Array.from(document.querySelectorAll(".hydra-floating-layer"));
     return {
+      panelCount: document.querySelectorAll(".hydra-floating-layer .hydra-float-panel").length,
+      layerCount: layers.length,
+      chatCount: document.querySelectorAll(".chat").length,
+      rootChildCount: document.getElementById("root")?.childElementCount ?? -1,
+      bodyChildCount: document.body.childElementCount,
+      panelsPerLayer: layers.map((layer) => layer.querySelectorAll(":scope > .hydra-float-panel").length),
+      nestedLayerCount: document.querySelectorAll(".hydra-floating-layer .hydra-floating-layer").length,
       panelLeft: panel?.left ?? -1,
+      panelWidth: panel?.width ?? 0,
       timelineRight: timeline?.right ?? Number.POSITIVE_INFINITY,
       inputRight: input?.right ?? Number.POSITIVE_INFINITY,
       composerPaddingRight: composer ? getComputedStyle(composer).paddingRight : null,
@@ -185,7 +201,11 @@ export async function runOffHelperInteractionChecks({
   });
   verify(
     "P40-E2E-14 independent pop reserves timeline and composer room",
-    popRoom.panelLeft >= popRoom.timelineRight + 8 &&
+    popRoom.panelCount >= 2 &&
+      popRoom.layerCount === 1 &&
+      popRoom.nestedLayerCount === 0 &&
+      popRoom.panelWidth >= 300 &&
+      popRoom.panelLeft >= popRoom.timelineRight + 8 &&
       popRoom.panelLeft >= popRoom.inputRight + 8,
     popRoom,
   );
@@ -198,146 +218,124 @@ export async function runOffHelperInteractionChecks({
     return chat ? chat.clientWidth > 1224 : false;
   }, null, { timeout: 5000 });
   await page.waitForFunction(
-    () => document.querySelectorAll(".helper-pop-layer .helper-panel").length >= 2,
+    () => document.querySelectorAll(".hydra-floating-layer .hydra-float-panel[data-popped=true]").length >= 2,
     null,
     { timeout: 10000 },
   );
-  const headBox = await popped.locator(".helper-head").boundingBox();
-  if (!headBox) throw new Error("P40-E2E-15 missing pop drag head");
+  const wideOrderBefore = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel"))
+      .map((panel) => panel.getAttribute("data-panel-key")),
+  );
+  verify(
+    "P40-E2E-15 wide independent layout stacks the team and two pops in one column",
+    wideOrderBefore.length >= 3 &&
+      wideOrderBefore[0] === "hydra" &&
+      wideOrderBefore.filter((key) => key?.startsWith("popped:")).length >= 2,
+    wideOrderBefore,
+  );
+
+  const headBox = await popped.locator(".hydra-float-strip").boundingBox();
+  if (!headBox) throw new Error("P40-E2E-15 missing pop drag strip");
+  const keyBeforeDrag = await popped.getAttribute("data-panel-key");
   await page.mouse.move(headBox.x + headBox.width / 2, headBox.y + 12);
   await page.mouse.down();
-  await page.mouse.move(headBox.x - 650, headBox.y + 90, { steps: 10 });
+  await page.mouse.move(headBox.x + headBox.width / 2, Math.max(24, headBox.y - 330), { steps: 12 });
   await page.mouse.up();
-  await page.waitForFunction(() => {
+  await page.waitForFunction((key) => {
+    const keys = Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel"))
+      .map((panel) => panel.getAttribute("data-panel-key"));
+    return keys.indexOf(key) >= 2;
+  }, keyBeforeDrag, { timeout: 5000 });
+  const reordered = await page.evaluate(() => {
+    const keys = Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel"))
+      .map((panel) => panel.getAttribute("data-panel-key"));
     const composer = document.querySelector(".chat > .composer");
-    if (!composer) return false;
-    const style = getComputedStyle(composer);
-    return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
-  }, null, { timeout: 5000 });
-  const draggedRoom = await page.evaluate(() => {
-    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
-    const panelEl = document.querySelector(".helper-pop-layer .helper-panel");
-    const panel = panelEl?.getBoundingClientRect();
-    const timeline = rect(".timeline");
-    const composer = document.querySelector(".chat > .composer");
-    const composerStyle = composer ? getComputedStyle(composer) : null;
-    const wrap = document.querySelector(".timeline-wrap");
-    const minimap = document.querySelector(".minimap-rail");
+    const style = composer ? getComputedStyle(composer) : null;
     return {
-      corner: panelEl?.getAttribute("data-corner"),
-      panelRight: panel?.right ?? Number.POSITIVE_INFINITY,
-      timelineLeft: timeline?.left ?? -1,
-      composerPaddingLeft: composerStyle?.paddingLeft ?? null,
-      composerPaddingRight: composerStyle?.paddingRight ?? null,
-      wrapClass: wrap?.className ?? "",
-      minimapDisplay: minimap ? getComputedStyle(minimap).display : "missing",
+      keys,
+      composerPaddingLeft: style?.paddingLeft ?? null,
+      composerPaddingRight: style?.paddingRight ?? null,
     };
   });
   verify(
-    "P40-E2E-15 dragged independent pop moves its side reserve and hides the minimap",
-    (draggedRoom.corner === "tl" || draggedRoom.corner === "bl") &&
-      draggedRoom.panelRight + 8 <= draggedRoom.timelineLeft &&
-      draggedRoom.wrapClass.includes("pop-reserve-left") &&
-      draggedRoom.minimapDisplay === "none",
-    draggedRoom,
+    "P40-E2E-15 dragging reorders the floating column and keeps the trailing reserve",
+    reordered.keys.indexOf(keyBeforeDrag) >= 2 &&
+      parseFloat(reordered.composerPaddingRight) > 100 &&
+      parseFloat(reordered.composerPaddingLeft) < 100,
+    reordered,
   );
 
-  const lowerHeadBox = await popped.locator(".helper-head").boundingBox();
-  if (!lowerHeadBox) throw new Error("P40-E2E-17 missing lower pop drag head");
-  await page.mouse.move(lowerHeadBox.x + lowerHeadBox.width / 2, lowerHeadBox.y + 12);
-  await page.mouse.down();
-  await page.mouse.move(lowerHeadBox.x + lowerHeadBox.width / 2, lowerHeadBox.y + 520, { steps: 12 });
-  await page.mouse.up();
-  await page.waitForFunction((id) => {
-    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
-      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
-    return panel?.getAttribute("data-corner") === "bl";
-  }, poppedId, { timeout: 5000 });
-
   const dragCollision = await page.evaluate(() => {
-    const entries = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel")).map((panel, index) => {
+    const entries = Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel")).map((panel, index) => {
       const rect = panel.getBoundingClientRect();
-      const head = panel.querySelector(".helper-head")?.getBoundingClientRect();
-      const close = panel.querySelector(".helper-close");
-      const closeRect = close?.getBoundingClientRect();
-      let closeVisible = false;
-      if (close && closeRect) {
+      const action = panel.querySelector(".hydra-circle-action");
+      const actionRect = action?.getBoundingClientRect();
+      let actionVisible = false;
+      if (action && actionRect) {
         const hit = document.elementFromPoint(
-          closeRect.left + closeRect.width / 2,
-          closeRect.top + closeRect.height / 2,
+          actionRect.left + actionRect.width / 2,
+          actionRect.top + actionRect.height / 2,
         );
-        closeVisible = hit === close || close.contains(hit);
+        actionVisible = hit === action || action.contains(hit);
       }
       return {
         index,
+        key: panel.getAttribute("data-panel-key"),
         left: rect.left,
         right: rect.right,
         top: rect.top,
-        headHeight: head?.height ?? 52,
-        closeVisible,
+        bottom: rect.bottom,
+        actionVisible,
       };
     });
-    let minTitleDy = Number.POSITIVE_INFINITY;
+    let overlaps = 0;
     for (const [i, a] of entries.entries()) {
       for (const b of entries.slice(i + 1)) {
-        const xOverlap = a.left < b.right && b.left < a.right;
-        if (xOverlap) minTitleDy = Math.min(minTitleDy, Math.abs(b.top - a.top));
+        if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlaps += 1;
       }
     }
     return {
       count: entries.length,
       entries,
-      minTitleDy: Number.isFinite(minTitleDy) ? minTitleDy : null,
-      requiredTitleDy: Math.max(52, ...entries.map((entry) => entry.headHeight)),
-      allCloseVisible: entries.every((entry) => entry.closeVisible),
+      overlaps,
+      allActionsVisible: entries.every((entry) => entry.actionVisible),
     };
   });
   verify(
-    "P40-E2E-17 dragged pop cannot hide another pop's controls",
-    dragCollision.count >= 2 &&
-      dragCollision.allCloseVisible &&
-      dragCollision.minTitleDy !== null &&
-      dragCollision.minTitleDy + 1 >= dragCollision.requiredTitleDy,
+    "P40-E2E-17 stacked floating cards stay separated with their controls reachable",
+    dragCollision.count >= 3 && dragCollision.overlaps === 0 && dragCollision.allActionsVisible,
     dragCollision,
   );
 
   await s.app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 950);
+    BrowserWindow.getAllWindows()[0]?.setContentSize(760, 850);
   });
   await page.waitForFunction(() => {
-    const panels = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"));
     const composer = document.querySelector(".chat > .composer");
-    if (panels.length < 2 || !composer) return false;
+    if (!composer) return false;
     const style = getComputedStyle(composer);
-    return panels.every((panel) => {
-      const corner = panel.getAttribute("data-corner");
-      return corner === "tr" || corner === "br";
-    }) && parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) > 100;
+    return parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) < 100;
   }, null, { timeout: 8000 });
   const narrowRoom = await page.evaluate(() => {
-    const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
-    const timeline = rect(".timeline");
+    const panels = Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel"));
+    const first = panels[0]?.getBoundingClientRect();
     const composer = document.querySelector(".chat > .composer");
+    const composerRect = composer?.getBoundingClientRect();
     const composerStyle = composer ? getComputedStyle(composer) : null;
-    const wrap = document.querySelector(".timeline-wrap");
     return {
-      corners: Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel")).map(
-        (panel) => panel.getAttribute("data-corner"),
-      ),
-      timelineWidth: timeline?.width ?? 0,
+      keys: panels.map((panel) => panel.getAttribute("data-panel-key")),
+      panelBottom: first?.bottom ?? Number.POSITIVE_INFINITY,
+      composerTop: composerRect?.top ?? -1,
       composerPaddingLeft: composerStyle?.paddingLeft ?? null,
       composerPaddingRight: composerStyle?.paddingRight ?? null,
-      wrapClass: wrap?.className ?? "",
     };
   });
   verify(
-    "P40-E2E-16 narrowing collapses split pop reserves onto one usable side",
-    narrowRoom.corners.length >= 2 &&
-      narrowRoom.corners.every((corner) => corner === "tr" || corner === "br") &&
-      parseFloat(narrowRoom.composerPaddingRight) > 100 &&
-      parseFloat(narrowRoom.composerPaddingLeft) < 100 &&
-      !narrowRoom.wrapClass.includes("pop-reserve-left") &&
-      narrowRoom.timelineWidth >= 360,
+    "P40-E2E-16 narrowing lifts the floating column above the composer and drops the reserve",
+    narrowRoom.keys.length >= 2 &&
+      narrowRoom.panelBottom + 1 <= narrowRoom.composerTop &&
+      parseFloat(narrowRoom.composerPaddingRight) < 100 &&
+      parseFloat(narrowRoom.composerPaddingLeft) < 100,
     narrowRoom,
   );
 
@@ -348,72 +346,73 @@ export async function runOffHelperInteractionChecks({
     const composer = document.querySelector(".chat > .composer");
     if (!composer) return false;
     const style = getComputedStyle(composer);
-    return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
+    return parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) > 100;
   }, null, { timeout: 8000 });
-  const restoredRoom = await page.evaluate((id) => {
-    const panelEl = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
-      .find((panel) => panel.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".hydra-floating-layer .hydra-float-panel[data-popped=true]").length >= 2,
+    null,
+    { timeout: 8000 },
+  );
+  const restoredRoom = await page.evaluate(() => {
+    const panels = Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel"));
     const composer = document.querySelector(".chat > .composer");
     const composerStyle = composer ? getComputedStyle(composer) : null;
     return {
-      found: !!panelEl,
-      corner: panelEl?.getAttribute("data-corner"),
+      keys: panels.map((panel) => panel.getAttribute("data-panel-key")),
+      popCount: panels.filter((panel) => panel.getAttribute("data-popped") === "true").length,
       composerPaddingLeft: composerStyle?.paddingLeft ?? null,
       composerPaddingRight: composerStyle?.paddingRight ?? null,
     };
-  }, poppedId);
+  });
   verify(
-    "P40-E2E-18 widening restores a dragged pop's chosen side",
-    restoredRoom.found &&
-      (restoredRoom.corner === "tl" || restoredRoom.corner === "bl") &&
-      parseFloat(restoredRoom.composerPaddingLeft) > 100 &&
-      parseFloat(restoredRoom.composerPaddingRight) < 100,
+    "P40-E2E-18 widening restores the beside-composer floating column",
+    restoredRoom.popCount >= 2 &&
+      parseFloat(restoredRoom.composerPaddingRight) > 100 &&
+      parseFloat(restoredRoom.composerPaddingLeft) < 100,
     restoredRoom,
   );
 
   await page.locator(".chat > .composer textarea").fill("/");
   await page.waitForSelector(".suggest-menu", { timeout: 5000 });
-  const suggestRoom = await page.evaluate((id) => {
+  const suggestRoom = await page.evaluate(() => {
     const rectOf = (el) => el?.getBoundingClientRect();
-    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
-      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    const panel = rectOf(document.querySelector(".hydra-floating-layer .hydra-float-panel[data-popped=true]"));
     const menu = rectOf(document.querySelector(".suggest-menu"));
     const input = rectOf(document.querySelector(".chat > .composer textarea"));
-    const panelRect = rectOf(panel);
     return {
-      menuLeft: menu?.left ?? -1,
-      inputLeft: input?.left ?? Number.POSITIVE_INFINITY,
-      panelRight: panelRect?.right ?? Number.POSITIVE_INFINITY,
-      overlapsPanel: !!menu && !!panelRect &&
-        menu.left < panelRect.right && panelRect.left < menu.right,
+      menuRight: menu?.right ?? Number.POSITIVE_INFINITY,
+      inputRight: input?.right ?? Number.POSITIVE_INFINITY,
+      panelLeft: panel?.left ?? -1,
+      overlapsPanel: !!menu && !!panel && menu.left < panel.right && panel.left < menu.right,
     };
-  }, poppedId);
+  });
   verify(
-    "P40-E2E-19 composer suggestions follow the leading panel reserve",
-    suggestRoom.menuLeft + 1 >= suggestRoom.inputLeft &&
-      suggestRoom.menuLeft >= suggestRoom.panelRight - 1 &&
+    "P40-E2E-19 composer suggestions follow the trailing panel reserve",
+    suggestRoom.inputRight + 1 <= suggestRoom.panelLeft &&
+      suggestRoom.menuRight + 1 <= suggestRoom.panelLeft &&
       !suggestRoom.overlapsPanel,
     suggestRoom,
   );
   await page.locator(".chat > .composer textarea").fill("");
 
   const popIds = await page.evaluate(() =>
-    Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
-      .map((panel) => panel.querySelector(".helper-timeline")?.getAttribute("data-chat-id"))
+    Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel[data-popped=true]"))
+      .map((panel) => panel.getAttribute("data-panel-key")?.slice("popped:".length))
       .filter(Boolean),
   );
   const otherPopId = popIds.find((id) => id !== poppedId);
   if (!otherPopId) throw new Error("P40-E2E-20 missing second pop");
   await page.evaluate((id) => {
-    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
-      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
-    panel?.querySelector(".helper-close")?.click();
+    const panel = Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel[data-popped=true]"))
+      .find((el) => el.getAttribute("data-panel-key") === "popped:" + id);
+    panel?.querySelector(".hydra-circle-action")?.click();
   }, otherPopId);
   await page.waitForFunction(
-    () => document.querySelectorAll(".helper-pop-layer .helper-panel").length === 1,
+    () => document.querySelectorAll(".hydra-floating-layer .hydra-float-panel[data-popped=true]").length === 1,
     null,
     { timeout: 5000 },
   );
+
   await s.app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setContentSize(760, 850);
   });
@@ -423,60 +422,50 @@ export async function runOffHelperInteractionChecks({
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) < 100;
   }, null, { timeout: 5000 });
-  await page.waitForFunction(
-    () => document.querySelector(".timeline-wrap")?.classList.contains("pop-reserve-left") === true,
-    null,
-    { timeout: 5000 },
-  );
-  const narrowHeadBox = await page.locator(".helper-pop-layer .helper-panel .helper-head").first().boundingBox();
-  if (!narrowHeadBox) throw new Error("P40-E2E-20 missing narrow pop drag head");
+  const narrowHeadBox = await page.locator(".hydra-floating-layer .hydra-float-panel[data-popped=true] .hydra-float-strip").first().boundingBox();
+  if (!narrowHeadBox) throw new Error("P40-E2E-20 missing narrow pop drag strip");
   await page.mouse.move(narrowHeadBox.x + narrowHeadBox.width / 2, narrowHeadBox.y + 12);
   await page.mouse.down();
   await page.mouse.move(
     narrowHeadBox.x + narrowHeadBox.width / 2,
-    Math.max(24, narrowHeadBox.y - 420),
+    Math.min(830, narrowHeadBox.y + 430),
     { steps: 12 },
   );
   await page.mouse.up();
   await page.waitForFunction((id) => {
-    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
-      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
-    return panel?.getAttribute("data-corner") === "tl";
+    const keys = Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel"))
+      .map((panel) => panel.getAttribute("data-panel-key"));
+    return keys[0] === "popped:" + id;
   }, poppedId, { timeout: 5000 });
   const narrowRecovery = await page.evaluate((id) => {
-    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
-      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
-    return { id, corner: panel?.getAttribute("data-corner") };
-  }, poppedId);
-  verify(
-    "P40-E2E-20 narrow bottom-docked pop can drag back to the top",
-    narrowRecovery.corner === "tl",
-    narrowRecovery,
-  );
-
-  const narrowLeading = await page.evaluate((id) => {
-    const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
-      .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
+    const panels = Array.from(document.querySelectorAll(".hydra-floating-layer .hydra-float-panel"));
+    const panel = panels.find((el) => el.getAttribute("data-panel-key") === "popped:" + id);
+    const rect = panel?.getBoundingClientRect();
     const wrap = document.querySelector(".timeline-wrap");
-    const minimap = document.querySelector(".minimap-rail");
     const composer = document.querySelector(".chat > .composer");
+    const composerRect = composer?.getBoundingClientRect();
     const composerStyle = composer ? getComputedStyle(composer) : null;
     return {
-      corner: panel?.getAttribute("data-corner"),
+      keys: panels.map((el) => el.getAttribute("data-panel-key")),
+      bottom: rect?.bottom ?? Number.POSITIVE_INFINITY,
+      composerTop: composerRect?.top ?? -1,
       wrapClass: wrap?.className ?? "",
-      minimapDisplay: minimap ? getComputedStyle(minimap).display : "missing",
       composerPaddingLeft: composerStyle?.paddingLeft ?? null,
       composerPaddingRight: composerStyle?.paddingRight ?? null,
     };
   }, poppedId);
   verify(
-    "P40-E2E-21 narrow leading ownership hides the minimap without a positive reserve",
-    (narrowLeading.corner === "tl" || narrowLeading.corner === "bl") &&
-      narrowLeading.wrapClass.includes("pop-reserve-left") &&
-      narrowLeading.minimapDisplay === "none" &&
-      parseFloat(narrowLeading.composerPaddingLeft) < 100 &&
-      parseFloat(narrowLeading.composerPaddingRight) < 100,
-    narrowLeading,
+    "P40-E2E-20 narrow floating cards can reorder without covering the composer",
+    narrowRecovery.keys[0] === "popped:" + poppedId &&
+      narrowRecovery.bottom + 1 <= narrowRecovery.composerTop &&
+      parseFloat(narrowRecovery.composerPaddingLeft) < 100 &&
+      parseFloat(narrowRecovery.composerPaddingRight) < 100,
+    narrowRecovery,
+  );
+  verify(
+    "P40-E2E-21 the trailing-only column never claims the minimap's leading edge",
+    !narrowRecovery.wrapClass.includes("pop-reserve-left"),
+    narrowRecovery,
   );
 
   await s.app.evaluate(({ BrowserWindow }) => {
@@ -484,12 +473,12 @@ export async function runOffHelperInteractionChecks({
   });
   await page.waitForFunction(() => {
     const composer = document.querySelector(".chat > .composer");
-    return composer ? parseFloat(getComputedStyle(composer).paddingLeft) > 100 : false;
+    return composer ? parseFloat(getComputedStyle(composer).paddingRight) > 100 : false;
   }, null, { timeout: 5000 });
 
-  await popped.locator(".helper-close").click();
+  await popped.locator(".hydra-circle-action").click();
   await page.waitForSelector(
-    `.helper-pop-layer .helper-panel .helper-timeline[data-chat-id="${poppedId}"]`,
+    ".hydra-floating-layer .hydra-float-panel[data-panel-key='popped:" + poppedId + "']",
     { state: "detached", timeout: 5000 },
   );
   const stillRunning = await waitSnap(
@@ -497,29 +486,29 @@ export async function runOffHelperInteractionChecks({
     5000,
   );
   verify(
-    "P40-E2E-04 dismissing one pop holds only that panel closed",
+    "P40-E2E-04 putting one pop back holds only that panel closed",
     stillRunning.threads.find((t) => t.id === poppedId)?.hydraHead?.status === "running",
     poppedId,
   );
 
-  await page.locator(".hydra-panel .hydra-title").first().click({ button: "right" });
-  await page.waitForSelector(".hydra-menu", { timeout: 5000 });
-  await page.locator('.hydra-menu .suggest-row:has-text("Dismiss the panel")').click();
-  await page.waitForSelector(".hydra-panel", { state: "detached", timeout: 8000 });
+  await page.locator(teamPanel).first().click({ button: "right" });
+  await page.waitForSelector(".hydra-panel-menu", { timeout: 5000 });
+  await page.locator('.hydra-panel-menu .chrome-popover-item:has-text("Dismiss the panel")').click();
+  await page.waitForSelector(teamPanel, { state: "detached", timeout: 8000 });
   verify(
     "P40-E2E-05 team panel dismisses while sub-agents keep working",
-    (await page.locator(".hydra-panel").count()) === 0,
+    (await page.locator(teamPanel).count()) === 0,
   );
 
   await page.locator(".hydra-mark").click();
-  await page.waitForSelector(".hydra-panel", { timeout: 8000 });
+  await page.waitForSelector(teamPanel, { timeout: 8000 });
   await page.waitForSelector(
-    `.helper-pop-layer .helper-panel .helper-timeline[data-chat-id="${poppedId}"]`,
+    ".hydra-floating-layer .hydra-float-panel[data-panel-key='popped:" + poppedId + "']",
     { timeout: 10000 },
   );
   verify(
     "P40-E2E-06 re-shown team panel pops the previously held head again",
-    (await page.locator(`.helper-pop-layer .helper-panel .helper-timeline[data-chat-id="${poppedId}"]`).count()) === 1,
+    (await page.locator(".hydra-floating-layer .hydra-float-panel[data-panel-key='popped:" + poppedId + "']").count()) === 1,
     poppedId,
   );
   await page.screenshot({ path: join(outDir, "hydra-pop-reopened.png") });
@@ -549,7 +538,7 @@ export async function runOffHelperInteractionChecks({
   await page.waitForSelector(".hydra-working-pill", { timeout: 10000 });
   verify(
     "P40-E2E-09 Off keeps a new team folded into the working pill",
-    (await page.locator(".hydra-panel").count()) === 0 &&
+    (await page.locator(teamPanel).count()) === 0 &&
       (await page.locator(".hydra-working-pill").count()) === 1,
     { leadAuto, firstHeadCount },
   );
@@ -564,7 +553,7 @@ export async function runOffHelperInteractionChecks({
   await page.waitForTimeout(300);
   verify(
     "P40-E2E-10 layout flip alone does not reopen the team panel",
-    (await page.locator(".hydra-panel").count()) === 0,
+    (await page.locator(teamPanel).count()) === 0,
     { leadAuto },
   );
 
@@ -576,7 +565,7 @@ export async function runOffHelperInteractionChecks({
     (state) => state.threads.filter((t) => t.hydraHead?.leadId === leadAuto).length > firstHeadCount,
     25000,
   );
-  await page.waitForSelector(".hydra-panel", { timeout: 10000 });
+  await page.waitForSelector(teamPanel, { timeout: 10000 });
   verify(
     "P40-E2E-11 a genuinely new head auto-opens the team panel",
     grownTeamSnap.threads.filter((t) => t.hydraHead?.leadId === leadAuto).length > firstHeadCount,
@@ -586,20 +575,20 @@ export async function runOffHelperInteractionChecks({
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { hydraAutoOpensPanels: false }),
   );
-  await page.waitForSelector(".hydra-panel", { state: "detached", timeout: 8000 });
+  await page.waitForSelector(teamPanel, { state: "detached", timeout: 8000 });
   await page.waitForSelector(".hydra-working-pill", { timeout: 8000 });
   verify(
     "P40-E2E-12 flipping Off folds the open team panel into the working pill",
-    (await page.locator(".hydra-panel").count()) === 0 &&
+    (await page.locator(teamPanel).count()) === 0 &&
       (await page.locator(".hydra-working-pill").count()) === 1,
     { leadAuto },
   );
 
   await page.locator(".hydra-working-pill").click();
-  await page.waitForSelector(".hydra-panel", { timeout: 8000 });
+  await page.waitForSelector(teamPanel, { timeout: 8000 });
   verify(
     "P40-E2E-13 timeline pill opens the hidden team panel for a head",
-    (await page.locator(".hydra-panel").count()) === 1,
+    (await page.locator(teamPanel).count()) === 1,
     { leadAuto },
   );
   await page.screenshot({ path: join(outDir, "hydra-pill-reopened.png") });
@@ -637,7 +626,7 @@ export async function runOffHelperInteractionStandalone() {
       proc = null;
     }
     const entry = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
-    const attach = (p) => p.on("pageerror", (e) => pageErrors.push(String(e)));
+    const attach = (p) => p.on("pageerror", (e) => pageErrors.push(e.stack || String(e)));
     app.on("window", attach);
     for (const p of app.windows()) attach(p);
     return { app, proc, ledger: entry };
