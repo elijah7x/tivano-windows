@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Sidebar: project groups and thread rows in the macOS v3.2.2 floating tray.
-// Ported from Tivano for macOS v3.2.2: Tivano/App/Views/Sidebar/SidebarView.swift,
+// Sidebar: project groups and thread rows in the macOS v3.4.0 floating tray.
+// Ported from Tivano for macOS v3.4.0: Tivano/App/Views/Sidebar/SidebarView.swift,
 // SidebarPorthole.swift, ShelfPopover.swift, FocusExpiryScheduler.swift,
 // SidebarTrayModifier in Tivano/UI/Chrome/Chrome.swift. The Settings tray
 // navigation is ported from Tivano for macOS v3.4.0: SettingsSidebar,
@@ -311,6 +311,7 @@ export function Sidebar(props: {
 }): React.JSX.Element {
   const t = useT();
   const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
@@ -698,16 +699,43 @@ export function Sidebar(props: {
     if (!focusOnly || focusSelection.nextExpiry === null) return;
     if (typeof window === "undefined" || typeof window.setTimeout !== "function") return;
     const expiry = focusSelection.nextExpiry;
-    const refresh = (): void => setFocusRefreshTick((n) => n + 1);
-    const onVisibility = (): void => {
-      if (window.document?.visibilityState !== "hidden") refresh();
+    let timer: number | null = null;
+    const clearWake = (): void => {
+      if (timer === null) return;
+      window.clearTimeout(timer);
+      timer = null;
     };
-    const timer = window.setTimeout(refresh, Math.max(expiry - Date.now(), 0) + 250);
-    window.addEventListener?.("focus", refresh);
+    const refresh = (): void => setFocusRefreshTick((n) => n + 1);
+    const armWake = (): void => {
+      clearWake();
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (Date.now() > expiry) refresh();
+        else armWake();
+      }, Math.max(expiry - Date.now(), 0) + 250);
+    };
+    const isActive = (): boolean => {
+      const doc = window.document;
+      if (doc?.visibilityState === "hidden") return false;
+      return typeof doc?.hasFocus !== "function" || doc.hasFocus();
+    };
+    const resume = (): void => {
+      if (!isActive()) return;
+      if (Date.now() > expiry) refresh();
+      else armWake();
+    };
+    const onVisibility = (): void => {
+      if (window.document?.visibilityState === "hidden") clearWake();
+      else resume();
+    };
+    if (isActive()) armWake();
+    window.addEventListener?.("blur", clearWake);
+    window.addEventListener?.("focus", resume);
     window.document?.addEventListener?.("visibilitychange", onVisibility);
     return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener?.("focus", refresh);
+      clearWake();
+      window.removeEventListener?.("blur", clearWake);
+      window.removeEventListener?.("focus", resume);
       window.document?.removeEventListener?.("visibilitychange", onVisibility);
     };
   }, [focusOnly, focusSelection.nextExpiry]);
@@ -715,15 +743,43 @@ export function Sidebar(props: {
   // Frozen SidebarView popover search: fast title/project matching stays
   // synchronous, while the body index answer arrives after a 100 ms debounce.
   // Main owns the index because memory pressure can release snapshot histories.
+  const searchPlacement = useMemo(() => {
+    const helpers = new Map<string, ChatThread[]>();
+    for (const th of snapshot.threads) {
+      if (th.isArchived || !th.parentThreadId) continue;
+      // Frozen helpersByParent: ordinary helpers leave the list while their
+      // panel is open, but Hydra heads still count even inside the lead's panel.
+      if (th.isInPanel && !th.hydraHead) continue;
+      helpers.set(th.parentThreadId, [...(helpers.get(th.parentThreadId) ?? []), th]);
+    }
+    for (const children of helpers.values()) children.sort((a, b) => b.createdAt - a.createdAt);
+    const topLevelIn = (projectId: string | null): ChatThread[] => {
+      const source = snapshot.threads.filter((th) => th.projectId === projectId);
+      const shown = source.filter((th) =>
+        !th.isArchived &&
+        !th.isInPanel &&
+        !th.hydraHead &&
+        (projectId !== null || !th.parentThreadId));
+      const shownIDs = new Set(shown.map((th) => th.id));
+      return shown
+        .filter((th) => (th.parentThreadId ? !shownIDs.has(th.parentThreadId) : true))
+        .slice()
+        .sort(compareThreads);
+    };
+    return { helpers, topLevelIn };
+  }, [snapshot.threads]);
   const searchScopeIDs = useMemo(() => {
     const ids = new Set<string>();
-    for (const th of snapshot.threads) {
-      if (th.isArchived || th.hydraHead) continue;
-      if (th.isInPanel && th.parentThreadId) continue;
+    const addWithHelpers = (th: ChatThread): void => {
       ids.add(th.id);
+      for (const child of searchPlacement.helpers.get(th.id) ?? []) ids.add(child.id);
+    };
+    for (const project of snapshot.projects) {
+      for (const th of searchPlacement.topLevelIn(project.id)) addWithHelpers(th);
     }
+    for (const th of searchPlacement.topLevelIn(null)) addWithHelpers(th);
     return ids;
-  }, [snapshot.threads]);
+  }, [snapshot.projects, searchPlacement]);
   const [bodyMatchedIDs, setBodyMatchedIDs] = useState<ReadonlySet<string>>(() => new Set());
   const searchRequestRef = useRef(0);
   useEffect(() => {
@@ -736,7 +792,7 @@ export function Sidebar(props: {
     const request = ++searchRequestRef.current;
     const timer = window.setTimeout(() => {
       void api()
-        .invoke("threads:search", { query: qRaw, limit: Math.max(searchScopeIDs.size, 1) })
+        .invoke("threads:search", { query: qRaw, limit: Math.max(searchScopeIDs.size, 1), scopeIDs: [...searchScopeIDs] })
         .then((result) => {
           if (searchRequestRef.current !== request) return;
           const ids = (result as { orderedIDs?: unknown }).orderedIDs;
@@ -799,9 +855,10 @@ export function Sidebar(props: {
       for (const children of byParent.values()) children.sort((a, b) => b.createdAt - a.createdAt);
       return mains.flatMap((th) => [th, ...(byParent.get(th.id) ?? [])]);
     };
-    // v2.2.x frozen shelving: shelved projects leave the list for the
-    // shelf row; their threads still show under search (finding a thread
-    // never unshelves) but the project row itself stays in the shelf.
+    // v2.2.x frozen shelving: shelved projects leave the unfiltered list
+    // for the shelf row. Frozen search still walks every project, so a
+    // shelved project and its matching threads appear while a query is
+    // active; finding a thread never unshelves it.
     const shelfProjects = snapshot.projects.filter((p) => p.isShelved);
     const shelfIds = new Set(shelfProjects.map((p) => p.id));
     const shelfHasUnread = snapshot.threads.some(
@@ -895,6 +952,38 @@ export function Sidebar(props: {
     };
   }, [snapshot.projects, snapshot.threads, visibleThreads, q, bodyMatchedIDs, t]);
 
+  // Frozen SidebarView.searchResults: search replaces the ordinary list with
+  // project results in project order, then one Tasks result. Top-level rows use
+  // the affiliation order; each is followed by its newest-first helpers. A
+  // project-name hit keeps every row in that project, while a helper hit in
+  // Tasks reveals its parent so the row never hangs without context.
+  const searchResults = useMemo(() => {
+    type Result = { project: Snapshot["projects"][number] | null; threads: ChatThread[]; count: number };
+    if (q === "") return [] as Result[];
+    const { helpers, topLevelIn } = searchPlacement;
+    const matchesThread = (th: ChatThread) =>
+      chatTitle(th, t).toLowerCase().includes(q) || bodyMatchedIDs.has(th.id);
+    const results: Result[] = [];
+    for (const project of snapshot.projects) {
+      const topLevel = topLevelIn(project.id);
+      const all = topLevel.flatMap((th) => [th, ...(helpers.get(th.id) ?? [])]);
+      const threads = project.name.toLowerCase().includes(q)
+        ? all
+        : all.filter(matchesThread);
+      if (threads.length > 0) results.push({ project, threads, count: topLevel.length });
+    }
+    const tasks = topLevelIn(null);
+    const matchesSection = "tasks".includes(q) || t("Tasks").toLowerCase().includes(q);
+    const taskRows = tasks.flatMap((th) => {
+      const own = helpers.get(th.id) ?? [];
+      if (matchesSection || matchesThread(th)) return [th, ...own];
+      const children = own.filter(matchesThread);
+      return children.length > 0 ? [th, ...children] : [];
+    });
+    if (taskRows.length > 0) results.push({ project: null, threads: taskRows, count: tasks.length });
+    return results;
+  }, [snapshot.projects, searchPlacement, q, bodyMatchedIDs, t]);
+
   // Frozen activity-layout Tasks sections: attention first, then Pinned,
   // then Today/Yesterday/weekday/date groups. Helpers remain attached to the
   // parent row inside whichever group the parent occupies.
@@ -922,11 +1011,18 @@ export function Sidebar(props: {
     };
   }, [groups.ungrouped, q]);
 
-  const searchResultCount =
-    groups.attention.length +
-    groups.ungrouped.length +
-    groups.projects.length;
+  const searchResultThreads = q === "" ? [] : searchResults.flatMap((result) => result.threads);
+  const searchResultCount = searchResultThreads.length;
   const searchHasNoResults = q !== "" && searchResultCount === 0;
+  const moveSearchSelection = (offset: number): void => {
+    if (q === "" || searchResultThreads.length === 0) return;
+    const current = searchResultThreads.findIndex((th) => th.id === snapshot.selectedThreadId);
+    const next = current < 0
+      ? (offset < 0 ? searchResultThreads.length - 1 : 0)
+      : Math.min(Math.max(current + offset, 0), searchResultThreads.length - 1);
+    const thread = searchResultThreads[next];
+    if (thread) select(thread.id);
+  };
 
   const pendingProjectId = pendingProjectDelete?.projectId ?? null;
   const pendingProject = useMemo(
@@ -1029,7 +1125,7 @@ export function Sidebar(props: {
 
   const select = (id: string) => {
     tryCall("threads:select", { id });
-    if (props.inPopover) props.onDismiss?.();
+    if (props.inPopover && !shelfOpen) props.onDismiss?.();
   };
 
   const clearDrag = () => {
@@ -1256,22 +1352,49 @@ export function Sidebar(props: {
       )}
       {props.inPopover ? (
         <div className="search popover-search">
+          <span className="popover-search-icon" aria-hidden="true"><SidebarGlyph name="search" /></span>
           <ChromeTextInput
+            ref={searchInputRef}
             type="search"
+            className="popover-search-input"
             placeholder={t("Search threads")}
             aria-label={t("Search threads")}
             autoFocus
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === "Escape" && search !== "") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSearch("");
+                return;
+              }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                e.stopPropagation();
+                moveSearchSelection(e.key === "ArrowDown" ? 1 : -1);
+                return;
+              }
               if (e.key !== "Enter") return;
-              const first =
-                groups.projects.flatMap((g) => g.threads)[0] ??
-                groups.attention[0] ??
-                groups.ungrouped[0];
+              const first = searchResultThreads[0];
               if (first) select(first.id);
             }}
           />
+          {search !== "" && (
+            <button
+              type="button"
+              className="popover-search-clear"
+              title={t("Clear search")}
+              aria-label={t("Clear search")}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setSearch("");
+                searchInputRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              ×
+            </button>
+          )}
         </div>
       ) : (
         <div className="sidebar-head">
@@ -1287,7 +1410,116 @@ export function Sidebar(props: {
             <div className="sidebar-no-results-title">{t("No results")}</div>
             <div className="sidebar-no-results-detail">{t("Try a thread title or a project name.")}</div>
           </div>
-        ) : focusOnly && q === "" ? (
+        ) : q !== "" ? (
+          <>
+            {searchResults.map((result, index) => result.project ? (
+              <div key={result.project!.id} className={`search-project-group${index > 0 ? " search-project-gap" : ""}`}>
+                <div
+                  ref={(el) => {
+                    if (el) projectRowRefs.current.set(result.project!.id, el);
+                    else projectRowRefs.current.delete(result.project!.id);
+                  }}
+                  data-project-id={result.project!.id}
+                  className="group-row search-project-row"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    const rowRect = e.currentTarget.getBoundingClientRect();
+                    setProjectMenu({
+                      projectId: result.project!.id,
+                      anchor: pointToAnchor(e.clientX, e.clientY),
+                      alignEnd: false,
+                      triggerEl: null,
+                      rowEl: e.currentTarget,
+                      rowTopAtOpen: rowRect.top,
+                    });
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="proj-icon"
+                    title={t("Choose this project's icon")}
+                    aria-label={`${t("Project icon")}: ${result.project!.name}`}
+                    disabled={snapshot.readOnly === true}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openProjectIconPicker(result.project!.id);
+                    }}
+                  >
+                    {result.project!.icon ?? (
+                      <svg className="project-folder-glyph" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M1.8 3.6c0-.8.6-1.3 1.4-1.3h3l1.4 1.7h5c.8 0 1.4.6 1.4 1.3v6.2c0 .8-.6 1.3-1.4 1.3H3.2c-.8 0-1.4-.5-1.4-1.3Z" fill="currentColor"/>
+                      </svg>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="group-name"
+                    title={result.project!.name}
+                    onClick={(e) => e.preventDefault()}
+                  >
+                    <span className="title">{result.project!.name}</span>
+                  </button>
+                  {(result.project!.isShelved || !result.project!.expanded) && result.count > 0 && <span className="project-count">{result.count}</span>}
+                  <span className="project-row-actions">
+                    <button
+                      ref={(el) => {
+                        if (el) projectDeleteBtnRefs.current.set(result.project!.id, el);
+                        else projectDeleteBtnRefs.current.delete(result.project!.id);
+                      }}
+                      type="button"
+                      className={`icon-btn project-menu-btn${projectMenu?.projectId === result.project!.id ? " active" : ""}`}
+                      title={t("Project actions")}
+                      aria-label={`${t("Project actions")}: ${result.project!.name}`}
+                      aria-haspopup="menu"
+                      aria-expanded={projectMenu?.projectId === result.project!.id}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const triggerEl = e.currentTarget;
+                        const r = triggerEl.getBoundingClientRect();
+                        const rowEl = projectRowRefs.current.get(result.project!.id) ?? null;
+                        const rowTopAtOpen = rowEl?.getBoundingClientRect().top ?? r.top;
+                        setProjectMenu((m) => m?.projectId === result.project!.id ? null : {
+                          projectId: result.project!.id,
+                          anchor: rectToAnchor(r),
+                          alignEnd: true,
+                          triggerEl,
+                          rowEl,
+                          rowTopAtOpen,
+                        });
+                      }}
+                    >
+                      ⋯
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn group-add"
+                      title={t("New thread in %@", result.project!.name)}
+                      aria-label={t("New thread in %@", result.project!.name)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        tryCall("threads:create", { projectId: result.project!.id });
+                      }}
+                    >
+                      ＋
+                    </button>
+                  </span>
+                </div>
+                {result.threads.map(threadRow)}
+              </div>
+            ) : (
+              <div key="search-tasks" className={`search-tasks-result${index === 0 ? " first" : ""}`}>
+                <div className="sidebar-section-row" data-section="tasks">
+                  <button type="button" className="sidebar-section-title" aria-expanded={!tasksCollapsed} onClick={() => tryCall("settings:set", { sidebarTasksCollapsed: !tasksCollapsed })}>
+                    <span>{t("Tasks")}</span><span className={`section-chevron${tasksCollapsed ? " closed" : ""}`} aria-hidden="true">›</span>
+                  </button>
+                  <button type="button" className="sidebar-section-add" title={t("New task")} aria-label={t("New task")} onClick={() => tryCall("threads:create", { projectId: null })}>＋</button>
+                </div>
+                {!tasksCollapsed && result.threads.map(threadRow)}
+              </div>
+            ))}
+          </>
+        ) : focusOnly ? (
           <>
             <div className="sidebar-section-row" data-section="current-focus">
               <div className="sidebar-section-title sidebar-section-static">{t("Current focus")}</div>
@@ -1436,96 +1668,6 @@ export function Sidebar(props: {
             )}
           </div>
         ))}
-        {/* v2.2.x frozen shelf row — sits at the end of the project list,
-            opens the shelf popover (browse without unshelving), carries
-            an unread dot and a custom name (v2.2.22). */}
-        {groups.shelf.length > 0 && (
-          <div className="shelf-wrap">
-            <div
-              className="group-row shelf-row"
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setShelfRename(
-                  snapshot.settings.shelvedGroupName ?? t("Shelved projects"),
-                );
-              }}
-            >
-              <button
-                className="group-name shelf-toggle"
-                aria-expanded={shelfOpen}
-                onClick={() => setShelfOpen((v) => !v)}
-              >
-                <span className="chevron">{shelfOpen ? "▾" : "▸"}</span>
-                <span className="shelf-icon" aria-hidden="true">▤</span>
-                <span className="title">
-                  {snapshot.settings.shelvedGroupName ?? t("Shelved projects")} (
-                  {groups.shelf.length})
-                </span>
-                {groups.shelfHasUnread && <span className="shelf-unread" aria-label={t("Unread")} />}
-              </button>
-            </div>
-            {shelfRename !== null && (
-              <div className="shelf-rename">
-                <ChromeTextInput
-                  autoFocus
-                  aria-label={t("Rename shelf")}
-                  value={shelfRename}
-                  onChange={(e) => setShelfRename(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      tryCall("settings:set", {
-                        shelvedGroupName: shelfRename.trim() || null,
-                      });
-                      setShelfRename(null);
-                    }
-                    if (e.key === "Escape") setShelfRename(null);
-                  }}
-                  onBlur={() => {
-                    tryCall("settings:set", {
-                      shelvedGroupName: shelfRename.trim() || null,
-                    });
-                    setShelfRename(null);
-                  }}
-                />
-              </div>
-            )}
-            {shelfOpen && (
-              <div className="shelf-pop">
-                {groups.shelf.map(({ project, threads }) => (
-                  <div key={project.id} className="shelf-proj">
-                    <div className="shelf-proj-head">
-                      <span className="shelf-proj-icon" aria-hidden="true">
-                        {project.icon ?? (
-                  <svg className="project-folder-glyph" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M1.8 3.6c0-.8.6-1.3 1.4-1.3h3l1.4 1.7h5c.8 0 1.4.6 1.4 1.3v6.2c0 .8-.6 1.3-1.4 1.3H3.2c-.8 0-1.4-.5-1.4-1.3Z" fill="currentColor"/>
-                  </svg>
-                )}
-                      </span>
-                      <span className="shelf-proj-name" title={project.name}>
-                        {project.name}
-                      </span>
-                      <button
-                        className="icon-btn"
-                        title={t("Unshelve project")}
-                        aria-label={`${t("Unshelve project")}: ${project.name}`}
-                        disabled={snapshot.readOnly === true}
-                        onClick={() =>
-                          tryCall("projects:set-shelved", { id: project.id, shelved: false })
-                        }
-                      >
-                        ⇧
-                      </button>
-                    </div>
-                    {threads.length === 0 && (
-                      <div className="shelf-empty">{t("No shelved projects")}</div>
-                    )}
-                    {threads.map(threadRow)}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
         <div className="sidebar-section-row" data-section="tasks">
           <button type="button" className="sidebar-section-title" aria-expanded={!tasksCollapsed} onClick={() => tryCall("settings:set", { sidebarTasksCollapsed: !tasksCollapsed })}>
             <span>{t("Tasks")}</span><span className={`section-chevron${tasksCollapsed ? " closed" : ""}`} aria-hidden="true">›</span>
@@ -1632,6 +1774,96 @@ export function Sidebar(props: {
             ))}
         </div>
       )}
+        {/* v2.2.x frozen shelf row — sits below the thread list as the footer,
+            opens the shelf popover (browse without unshelving), carries
+            an unread dot and a custom name (v2.2.22). */}
+        {groups.shelf.length > 0 && (
+          <div className="shelf-wrap">
+            <div
+              className="group-row shelf-row"
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setShelfRename(
+                  snapshot.settings.shelvedGroupName ?? t("Shelved projects"),
+                );
+              }}
+            >
+              <button
+                className="group-name shelf-toggle"
+                aria-expanded={shelfOpen}
+                onClick={() => setShelfOpen((v) => !v)}
+              >
+                <span className="chevron">{shelfOpen ? "▾" : "▸"}</span>
+                <span className="shelf-icon" aria-hidden="true">▤</span>
+                <span className="title">
+                  {snapshot.settings.shelvedGroupName ?? t("Shelved projects")} (
+                  {groups.shelf.length})
+                </span>
+                {groups.shelfHasUnread && <span className="shelf-unread" aria-label={t("Unread")} />}
+              </button>
+            </div>
+            {shelfRename !== null && (
+              <div className="shelf-rename">
+                <ChromeTextInput
+                  autoFocus
+                  aria-label={t("Rename shelf")}
+                  value={shelfRename}
+                  onChange={(e) => setShelfRename(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      tryCall("settings:set", {
+                        shelvedGroupName: shelfRename.trim() || null,
+                      });
+                      setShelfRename(null);
+                    }
+                    if (e.key === "Escape") setShelfRename(null);
+                  }}
+                  onBlur={() => {
+                    tryCall("settings:set", {
+                      shelvedGroupName: shelfRename.trim() || null,
+                    });
+                    setShelfRename(null);
+                  }}
+                />
+              </div>
+            )}
+            {shelfOpen && (
+              <div className="shelf-pop">
+                {groups.shelf.map(({ project, threads }) => (
+                  <div key={project.id} className="shelf-proj">
+                    <div className="shelf-proj-head">
+                      <span className="shelf-proj-icon" aria-hidden="true">
+                        {project.icon ?? (
+                  <svg className="project-folder-glyph" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M1.8 3.6c0-.8.6-1.3 1.4-1.3h3l1.4 1.7h5c.8 0 1.4.6 1.4 1.3v6.2c0 .8-.6 1.3-1.4 1.3H3.2c-.8 0-1.4-.5-1.4-1.3Z" fill="currentColor"/>
+                  </svg>
+                )}
+                      </span>
+                      <span className="shelf-proj-name" title={project.name}>
+                        {project.name}
+                      </span>
+                      <button
+                        className="icon-btn"
+                        title={t("Unshelve project")}
+                        aria-label={`${t("Unshelve project")}: ${project.name}`}
+                        disabled={snapshot.readOnly === true}
+                        onClick={() =>
+                          tryCall("projects:set-shelved", { id: project.id, shelved: false })
+                        }
+                      >
+                        ⇧
+                      </button>
+                    </div>
+                    {threads.length === 0 && (
+                      <div className="shelf-empty">{t("No shelved projects")}</div>
+                    )}
+                    {threads.map(threadRow)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       {iconPop &&
         (() => {
           const project = snapshot.projects.find((p) => p.id === iconPop.projectId);

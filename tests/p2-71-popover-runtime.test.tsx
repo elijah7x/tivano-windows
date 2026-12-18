@@ -4,10 +4,10 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DOMImplementation } from "@xmldom/xmldom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defaultSettings } from "../src/main/store";
 import { clientStore, type TivanoApi } from "../src/renderer/client";
-import { Sidebar } from "../src/renderer/components/Sidebar";
+import { CURRENT_FOCUS_WINDOW_MS, Sidebar } from "../src/renderer/components/Sidebar";
 import { LanguageContext } from "../src/renderer/locale";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../src/renderer/useAnchoredPopover";
 import type { AnchorRect } from "../src/shared/popoverAnchor";
@@ -769,6 +769,219 @@ describe("P2-71 runtime anchored-popover coverage", () => {
     }
   });
 
+  it("cancels the current-focus wake while inactive and refreshes expired rows on activation", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const startedAt = Date.now();
+    const expiry = startedAt + 1000;
+    const expiring = {
+      ...makeThread("thr-focus-expiring", "Focus expiring"),
+      createdAt: startedAt - CURRENT_FOCUS_WINDOW_MS,
+      updatedAt: startedAt - CURRENT_FOCUS_WINDOW_MS + 1000,
+    };
+    const snapshot = makeSnapshot([expiring]);
+    snapshot.selectedThreadId = null;
+    snapshot.settings = { ...snapshot.settings, sidebarActivityView: true };
+    const testWindow = globalThis.window as unknown as {
+      setTimeout: (fn: () => void, ms?: number) => number;
+      clearTimeout: (id: number) => void;
+      addEventListener: (type: string, fn: (event: unknown) => void) => void;
+    };
+    const listeners = new Map<string, Array<(event: unknown) => void>>();
+    const timers = new Map<number, { fn: () => void; ms: number }>();
+    let nextTimer = 1;
+    testWindow.addEventListener = (type, fn) => {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+    };
+    testWindow.setTimeout = (fn, ms = 0) => {
+      const id = nextTimer;
+      nextTimer += 1;
+      timers.set(id, { fn, ms });
+      return id;
+    };
+    testWindow.clearTimeout = (id) => {
+      timers.delete(id);
+    };
+    const fire = async (type: string): Promise<void> => {
+      await act(async () => {
+        for (const fn of listeners.get(type) ?? []) fn({});
+      });
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      expect(container.textContent).toContain("Focus expiring");
+      const wakeDelays = Array.from(timers.values()).map((timer) => timer.ms);
+      expect(wakeDelays).toHaveLength(1);
+      expect(wakeDelays[0]).toBeGreaterThan(1200);
+      expect(wakeDelays[0]).toBeLessThanOrEqual(1250);
+
+      await fire("blur");
+      expect(timers.size).toBe(0);
+      await fire("focus");
+      const resumedWakeDelays = Array.from(timers.values()).map((timer) => timer.ms);
+      expect(resumedWakeDelays).toHaveLength(1);
+      expect(resumedWakeDelays[0]).toBeGreaterThan(1200);
+      expect(resumedWakeDelays[0]).toBeLessThanOrEqual(1250);
+
+      await fire("blur");
+      const dateNow = vi.spyOn(Date, "now").mockReturnValue(expiry + 1);
+      try {
+        await fire("focus");
+      } finally {
+        dateNow.mockRestore();
+      }
+      expect(container.textContent).not.toContain("Focus expiring");
+      expect(container.textContent).toContain("Nothing active in the last 24 hours");
+      expect(timers.size).toBe(0);
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("uses the frozen search capsule, includes shelved projects, and clears before dismissal", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const shelvedThread = { ...makeThread("thr-shelved-hit", "Shelved needle"), projectId: "proj-shelved" };
+    const snapshot = makeSnapshot([shelvedThread]);
+    snapshot.selectedThreadId = null;
+    snapshot.projects = [
+      {
+        id: "proj-shelved",
+        name: "Shelved Work",
+        createdAt: 999,
+        expanded: true,
+        isShelved: true,
+      } as Snapshot["projects"][number],
+    ];
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              inPopover: true,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+              onDismiss: () => {},
+            }),
+          ),
+        );
+      });
+      expect(container.textContent).not.toContain("Shelved needle");
+      const threadList = elementByClass(container, "thread-list");
+      const shelfWrap = elementByClass(container, "shelf-wrap");
+      expect(isAncestorOf(threadList, shelfWrap)).toBe(false);
+      expect(elementsByClass(container, "popover-search")).toHaveLength(1);
+      expect(elementsByClass(container, "popover-search-icon")).toHaveLength(1);
+      const input = descendants(container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!input) throw new Error("search input missing");
+      const changeInput = async (value: string): Promise<void> => {
+        await act(async () => {
+          const onChange = reactProps(input).onChange as ((event: object) => void) | undefined;
+          onChange?.({ target: { value } });
+        });
+      };
+
+      await changeInput("needle");
+      expect(container.textContent).toContain("Shelved Work");
+      expect(container.textContent).toContain("Shelved needle");
+      const clear = elementByClass(container, "popover-search-clear");
+      expect(clear.getAttribute("aria-label")).toBe("Clear search");
+      await click(clear);
+      expect(container.textContent).not.toContain("Shelved needle");
+      expect(elementsByClass(container, "popover-search-clear")).toHaveLength(0);
+
+      await changeInput("needle");
+      await act(async () => {
+        const onKeyDown = reactProps(input).onKeyDown as ((event: object) => void) | undefined;
+        onKeyDown?.({ key: "Escape", preventDefault: () => {}, stopPropagation: () => {} });
+      });
+      expect(elementsByClass(container, "popover-search-clear")).toHaveLength(0);
+      expect(container.textContent).not.toContain("Shelved needle");
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("walks flattened popover search results with the arrow keys", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const projectThread = { ...makeThread("thr-project-arrow", "Arrow project hit"), projectId: "proj-arrow" };
+    const taskThread = makeThread("thr-task-arrow", "Arrow task hit");
+    const snapshot = makeSnapshot([projectThread, taskThread]);
+    snapshot.selectedThreadId = null;
+    snapshot.projects = [
+      { id: "proj-arrow", name: "Arrow project", createdAt: 999, expanded: true } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    let dismissed = 0;
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              inPopover: true,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+              onDismiss: () => { dismissed += 1; },
+            }),
+          ),
+        );
+      });
+      const input = descendants(container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!input) throw new Error("search input missing");
+      await act(async () => {
+        const onChange = reactProps(input).onChange as ((event: object) => void) | undefined;
+        onChange?.({ target: { value: "arrow" } });
+      });
+      const firstRow = descendants(container).find((el) => el.getAttribute("data-thread-id"));
+      if (!firstRow) throw new Error("search result row missing");
+      await act(async () => {
+        const onKeyDown = reactProps(input).onKeyDown as ((event: object) => void) | undefined;
+        onKeyDown?.({ key: "ArrowDown", preventDefault: () => {}, stopPropagation: () => {} });
+      });
+      expect(calls).toContainEqual({
+        channel: "threads:select",
+        payload: { id: firstRow.getAttribute("data-thread-id") },
+      });
+      expect(dismissed).toBe(1);
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
   it("submits the first visible search result in project-then-task order", async () => {
     const dom = installMountedDom();
     const container = dom.document.createElement("div");
@@ -818,6 +1031,155 @@ describe("P2-71 runtime anchored-popover coverage", () => {
         channel: "threads:select",
         payload: { id: "thr-project-hit" },
       });
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("replaces the normal list with frozen project-then-tasks search order", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const topA = { ...makeThread("thr-top-a", "Top A"), projectId: "proj-order", createdAt: 1000, updatedAt: 1000 };
+    const topB = { ...makeThread("thr-top-b", "Top B"), projectId: "proj-order", createdAt: 2000, updatedAt: 2000 };
+    const helperA = {
+      ...makeThread("thr-helper-a", "Helper A"),
+      projectId: "proj-order",
+      parentThreadId: topA.id,
+      createdAt: 3000,
+      updatedAt: 3000,
+    };
+    const pinnedTask = { ...makeThread("thr-pinned-order", "needle pinned"), isPinned: true, createdAt: 500, updatedAt: 500 };
+    const attentionTask = {
+      ...makeThread("thr-attention-order", "needle attention"),
+      createdAt: 4000,
+      updatedAt: 4000,
+      turn: {
+        id: "turn-attention-order",
+        threadId: "thr-attention-order",
+        status: "waiting-approval",
+        seq: 0,
+        startedAt: 4000,
+        assistantMessageId: "assistant-attention-order",
+      } as ChatThread["turn"],
+    };
+    const snapshot = makeSnapshot([topA, helperA, topB, attentionTask, pinnedTask]);
+    snapshot.selectedThreadId = null;
+    snapshot.projects = [
+      { id: "proj-order", name: "needle project", createdAt: 999, expanded: true } as Snapshot["projects"][number],
+    ];
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              inPopover: true,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+              onDismiss: () => {},
+            }),
+          ),
+        );
+      });
+      const input = descendants(container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!input) throw new Error("search input missing");
+      await act(async () => {
+        const onChange = reactProps(input).onChange as ((event: object) => void) | undefined;
+        onChange?.({ target: { value: "needle" } });
+      });
+
+      expect(descendants(container).filter((el) => el.getAttribute("data-section") === "projects")).toHaveLength(0);
+      expect(descendants(container).filter((el) => el.getAttribute("data-section") === "tasks")).toHaveLength(1);
+      expect(elementsByClass(container, "attention-group")).toHaveLength(0);
+      expect(descendants(container).filter((el) => el.getAttribute("data-task-group") === "pinned")).toHaveLength(0);
+      const rowOrder = descendants(container)
+        .filter((el) => el.getAttribute("data-thread-id"))
+        .map((el) => el.getAttribute("data-thread-id"));
+      expect(rowOrder).toEqual([
+        "thr-top-b",
+        "thr-top-a",
+        "thr-helper-a",
+        "thr-pinned-order",
+        "thr-attention-order",
+      ]);
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("debounces popover body search and sends the exact sidebar scope", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const projectThread = { ...makeThread("thr-body-project", "Body project"), projectId: "proj-body" };
+    const taskThread = makeThread("thr-body-task", "Body task");
+    const archivedThread = { ...makeThread("thr-body-archived", "Body archived"), isArchived: true };
+    const snapshot = makeSnapshot([projectThread, taskThread, archivedThread]);
+    snapshot.selectedThreadId = null;
+    snapshot.projects = [
+      { id: "proj-body", name: "Body project", createdAt: 999, expanded: true } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return { orderedIDs: [] };
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              inPopover: true,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+              onDismiss: () => {},
+            }),
+          ),
+        );
+      });
+      const input = descendants(container).find(
+        (el) => (el as unknown as { tagName?: string }).tagName?.toLowerCase() === "input",
+      );
+      if (!input) throw new Error("search input missing");
+      const changeInput = async (value: string): Promise<void> => {
+        await act(async () => {
+          const onChange = reactProps(input).onChange as ((event: object) => void) | undefined;
+          onChange?.({ target: { value } });
+        });
+      };
+      const wait = async (ms: number): Promise<void> => {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, ms));
+        });
+      };
+
+      await changeInput("bodyterm");
+      await wait(45);
+      expect(calls.filter((call) => call.channel === "threads:search")).toHaveLength(0);
+      await changeInput("bodyterm final");
+      await wait(45);
+      expect(calls.filter((call) => call.channel === "threads:search")).toHaveLength(0);
+      await wait(75);
+      const searchCalls = calls.filter((call) => call.channel === "threads:search");
+      expect(searchCalls).toHaveLength(1);
+      expect(searchCalls[0]?.payload).toMatchObject({
+        query: "bodyterm final",
+        limit: 2,
+      });
+      const scopeIDs = (searchCalls[0]?.payload as { scopeIDs?: string[] }).scopeIDs ?? [];
+      expect(scopeIDs.slice().sort()).toEqual(["thr-body-project", "thr-body-task"].sort());
+      expect(scopeIDs).not.toContain("thr-body-archived");
     } finally {
       await unmount(root, dom);
     }

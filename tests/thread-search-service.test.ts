@@ -85,6 +85,25 @@ describe("main thread search", () => {
     }
   });
 
+  it("honors an explicit sidebar scope while keeping the caller's result cap meaningful", () => {
+    const { engine, store } = makeEngine();
+    try {
+      const inScope = engine.createThread(null, "in scope");
+      const outOfScope = engine.createThread(null, "out of scope");
+      store.update(() => {
+        inScope.messages.push(note("scopednebula in the visible sidebar"));
+        outOfScope.messages.push(note("scopednebula outside the sidebar"));
+      });
+
+      const scoped = engine.searchThreads("scopednebula", 1, false, [inScope.id]);
+      expect(scoped.orderedIDs).toEqual([inScope.id]);
+      expect(engine.searchThreads("scopednebula", 10, false, []).orderedIDs).toEqual([]);
+    } finally {
+      engine.shutdown();
+      store.close();
+    }
+  });
+
   it("refreshes on thread events and removes archived or deleted threads from scope", () => {
     const { engine, store } = makeEngine();
     try {

@@ -50,7 +50,7 @@ export class ThreadSearchService {
   /** Body-aware sidebar search over the persisted library. Indexing is
    *  best-effort: a transient store/segment fault must never make the sidebar
    *  search IPC fail or take the main process down. */
-  search(query: string, limit = 50, includeArchived = false): ThreadSearchResult {
+  search(query: string, limit = 50, includeArchived = false, requestedScopeIDs?: readonly string[]): ThreadSearchResult {
     let index = this.ensureIndex();
     try {
       index = this.sync();
@@ -58,7 +58,8 @@ export class ThreadSearchService {
     } catch (err) {
       this.noteFailure(err);
     }
-    const result = index.search(query, this.scopeIDs(includeArchived), Math.max(0, limit));
+    const scope = requestedScopeIDs === undefined ? this.scopeIDs(includeArchived) : new Set(requestedScopeIDs);
+    const result = index.search(query, scope, Math.max(0, limit));
     const snippets: Record<string, string> = {};
     for (const threadID of result.orderedIDs) {
       const snippet = this.snippetForThread(threadID, query);
