@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shared contracts between main, preload and renderer. No Node or DOM APIs here.
 
@@ -773,6 +773,10 @@ export interface ChimeraCasting {
 export interface ChatThread {
   id: string;
   projectId: string | null;
+  /** Frozen ChatThread.provider. Optional for stores written before the
+   *  permission matrix port; absent means this single-provider Windows
+   *  build's default Codex behavior. */
+  provider?: ProviderKind;
   title: string;
   createdAt: number;
   updatedAt: number;
@@ -1142,20 +1146,64 @@ export interface ThreadContinuation {
   inheritedIsTruncated?: boolean;
 }
 
-/** One queued follow-up. `bundleId` groups items that go out as ONE
- *  merged message (frozen bundleFollowUp parity, attachments aside). */
 /**
- * F06 runtime modes — frozen Provider.swift @ d31e093b. The mode is a
- * per-thread preference; it maps to provider policy parameters at
- * bind/turn time (Codex table in codexAppServerProvider). Providers
- * that cannot honor a mode still store it — clamping belongs to the
- * provider, the stored value never lies.
+ * Provider identities in frozen ProviderKind @ v3.4.0. Windows currently
+ * launches only Codex, but threads carry the frozen identity so the
+ * permission matrix ports verbatim instead of becoming a Codex special case.
  */
-export type RuntimeMode = "supervised" | "autoAcceptEdits" | "auto" | "fullAccess";
+export const PROVIDER_KINDS = [
+  "codex",
+  "claude",
+  "opencode",
+  "grok",
+  "tivanoCode",
+  "devin",
+  "antigravity",
+  "copilot",
+  "commandcode",
+  "pi",
+  "kimi",
+  "omp",
+  "dsh",
+  "minimaxCode",
+  "zcode",
+] as const;
+export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+/**
+ * F06 runtime modes — frozen Provider.swift @ v3.4.0. The array order is
+ * the frozen RuntimeMode.allCases/menu order. The mode is a per-thread
+ * preference; it maps to provider policy parameters at bind/turn time
+ * (Codex table in codexAppServerProvider). Choosing an unsupported mode
+ * through the permission UI stores ProviderKind.supported(_:)'s fallback.
+ */
+export const RUNTIME_MODES = ["supervised", "autoAcceptEdits", "auto", "fullAccess"] as const;
+export type RuntimeMode = (typeof RUNTIME_MODES)[number];
+
+/** Frozen ProviderKind.supports(_:) — omp excludes Auto, dsh offers only
+ *  Auto-accept edits and Full access, and every other provider supports all. */
+export function providerSupportsRuntimeMode(provider: string, mode: RuntimeMode): boolean {
+  if (provider === "omp") return mode !== "auto";
+  if (provider === "dsh") return mode === "autoAcceptEdits" || mode === "fullAccess";
+  return true;
+}
+
+/** Frozen ProviderKind.supported(_:) — unsupported choices lower to
+ *  Auto-accept edits rather than remaining active. */
+export function supportedRuntimeMode(provider: string, mode: RuntimeMode): RuntimeMode {
+  return providerSupportsRuntimeMode(provider, mode) ? mode : "autoAcceptEdits";
+}
+
+/** Frozen PermissionMenu row filter, preserving RuntimeMode.allCases order. */
+export function runtimeModesForProvider(provider: string): readonly RuntimeMode[] {
+  return RUNTIME_MODES.filter((mode) => providerSupportsRuntimeMode(provider, mode));
+}
 
 /** F06 interaction modes — frozen Provider.swift @ d31e093b. */
 export type InteractionMode = "build" | "plan";
 
+/** One queued follow-up. `bundleId` groups items that go out as ONE
+ *  merged message (frozen bundleFollowUp parity, attachments aside). */
 export interface FollowUpItem {
   id: string;
   text: string;

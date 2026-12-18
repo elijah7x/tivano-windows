@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Application service layer: owns projects, threads, turns and approvals.
 // Every mutation flows through the Store; every stream event is checked
@@ -136,7 +136,7 @@ import {
   inferredLegacyUserTurnIds,
 } from "../shared/messageTurns";
 import type { AppEvent } from "../shared/ipc";
-import { INTERRUPTED_MARKER } from "../shared/types";
+import { INTERRUPTED_MARKER, RUNTIME_MODES, supportedRuntimeMode } from "../shared/types";
 import {
   activityTimestamp,
   compareThreadsByActivity,
@@ -173,13 +173,6 @@ import type {
   Turn,
   WorktreeResult,
 } from "../shared/types";
-
-const RUNTIME_MODES: readonly RuntimeMode[] = [
-  "supervised",
-  "autoAcceptEdits",
-  "auto",
-  "fullAccess",
-];
 
 /** Bound on any single message's persisted content. */
 const MAX_MESSAGE_CHARS = 256 * 1024;
@@ -1601,9 +1594,11 @@ export class Engine {
     const lastSelectionPair = useNewChatDefault && !suppressLastSelection
       ? resolveNewChatPreset(settings.lastHydraPairId, settings.hydraPairs ?? [], newChatCtx)
       : undefined;
+    const provider = "codex" as const;
     const thread: ChatThread = {
       id: randomUUID(),
       projectId,
+      provider,
       title: title?.trim() || "New thread",
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -1618,7 +1613,10 @@ export class Engine {
       hasStartedTurn: false,
       // F06: seed the thread's runtime mode from the saved default
       // (frozen makeThread — absent setting = fullAccess).
-      runtimeMode: opts?.runtimeMode ?? settings.defaultRuntimeMode ?? "fullAccess",
+      runtimeMode: supportedRuntimeMode(
+        provider,
+        opts?.runtimeMode ?? settings.defaultRuntimeMode ?? "fullAccess",
+      ),
       // F21: seed the per-chat Hydra flag from the saved default (frozen
       // ChatThread.hydraDefaultKey semantics — absent setting = on).
       // F34: an external create instead takes its choice verbatim —
@@ -2895,7 +2893,10 @@ export class Engine {
           // still lack the field — the read-path fallback stays the
           // conservative "supervised" (new threads seed from
           // defaultRuntimeMode, frozen default fullAccess).
-          runtimeMode: live.runtimeMode ?? "supervised",
+          runtimeMode: supportedRuntimeMode(
+            live.provider ?? "codex",
+            live.runtimeMode ?? "supervised",
+          ),
           interactionMode: live.interactionMode ?? "build",
           ...(this.provider.descriptor.mode === "codex"
             ? {
@@ -4748,9 +4749,11 @@ export class Engine {
     );
     const lang = this.store.state.settings.language;
     const sourceDisplayTitle = source.title === "New thread" ? mainT(lang, "New thread") : source.title;
+    const provider = source.provider ?? "codex";
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: source.projectId,
+      provider,
       title: mainT(lang, "Continued: %@", [sourceDisplayTitle]),
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -4760,7 +4763,10 @@ export class Engine {
       sessionGrants: [],
       // F06: frozen makeThread seeds every new thread from the saved
       // default runtime mode — a continuation is a new thread too.
-      runtimeMode: this.store.state.settings.defaultRuntimeMode ?? "fullAccess",
+      runtimeMode: supportedRuntimeMode(
+        provider,
+        this.store.state.settings.defaultRuntimeMode ?? "fullAccess",
+      ),
       continuation,
       hasStartedTurn: false,
     };
@@ -4844,9 +4850,11 @@ export class Engine {
     const sourceDisplayTitle =
       source.title === "New thread" ? mainT(lang, "New thread") : source.title;
     const now = Date.now();
+    const provider = source.provider ?? "codex";
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: source.projectId,
+      provider,
       title: branchTitle(sourceDisplayTitle, lang),
       titleUserSet: true,
       createdAt: now,
@@ -4861,8 +4869,10 @@ export class Engine {
       ...(source.codexServiceTier !== undefined
         ? { codexServiceTier: source.codexServiceTier }
         : {}),
-      runtimeMode:
+      runtimeMode: supportedRuntimeMode(
+        provider,
         source.runtimeMode ?? this.store.state.settings.defaultRuntimeMode ?? "fullAccess",
+      ),
       ...(source.interactionMode !== undefined
         ? { interactionMode: source.interactionMode }
         : {}),
@@ -5154,9 +5164,13 @@ export class Engine {
     const thread = this.mustThread(threadId);
     this.ensureThreadLoaded(threadId);
     if (!RUNTIME_MODES.includes(mode)) throw new EngineError("invalid runtime mode");
-    if (thread.runtimeMode === mode) return;
+    // Frozen ChatThread.runtimeMode didSet: the stored choice is the
+    // provider-supported form, so an unsupported selection can never be
+    // replayed into a future turn as broader access than the provider offers.
+    const supported = supportedRuntimeMode(thread.provider ?? "codex", mode);
+    if (thread.runtimeMode === supported) return;
     this.store.update(() => {
-      thread.runtimeMode = mode;
+      thread.runtimeMode = supported;
       thread.updatedAt = Date.now();
     });
     this.emit({ type: "thread-updated", thread });
@@ -7635,9 +7649,11 @@ export class Engine {
           (p) => p.name.toLowerCase() === d.project!.trim().toLowerCase(),
         )?.id ?? lead.projectId)
       : lead.projectId;
+    const provider = lead.provider ?? "codex";
     const head: ChatThread = {
       id: randomUUID(),
       projectId,
+      provider,
       title: d.task.slice(0, 60) || `Hydra head ${persona.name}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -7647,7 +7663,10 @@ export class Engine {
       // F06/F21: a head runs on the lead's own provider, model and
       // permission lane — inherit its runtime mode rather than the
       // global default (frozen heads share the chat's lane).
-      runtimeMode: lead.runtimeMode ?? this.store.state.settings.defaultRuntimeMode ?? "fullAccess",
+      runtimeMode: supportedRuntimeMode(
+        provider,
+        lead.runtimeMode ?? this.store.state.settings.defaultRuntimeMode ?? "fullAccess",
+      ),
       sessionGrants: [],
       hasStartedTurn: false,
       hydraEnabled: false,
@@ -9953,9 +9972,11 @@ export class Engine {
       else this.sendTurn(existing.id, trimmed);
       return existing;
     }
+    const provider = parent.provider ?? "codex";
     const thread: ChatThread = {
       id: randomUUID(),
       projectId: parent.projectId,
+      provider,
       title: title.trim() || "Helper",
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -9974,7 +9995,9 @@ export class Engine {
       ...(parent.codexServiceTier !== undefined
         ? { codexServiceTier: parent.codexServiceTier }
         : {}),
-      ...(parent.runtimeMode !== undefined ? { runtimeMode: parent.runtimeMode } : {}),
+      ...(parent.runtimeMode !== undefined
+        ? { runtimeMode: supportedRuntimeMode(provider, parent.runtimeMode) }
+        : {}),
       ...(parent.interactionMode !== undefined
         ? { interactionMode: parent.interactionMode }
         : {}),
@@ -10186,7 +10209,10 @@ export class Engine {
           targetProviderTurnId,
           {
             workspace,
-            runtimeMode: thread.runtimeMode ?? "supervised",
+            runtimeMode: supportedRuntimeMode(
+              thread.provider ?? "codex",
+              thread.runtimeMode ?? "supervised",
+            ),
             ...(thread.codexModel ? { model: thread.codexModel } : {}),
             ...(hydraPolicy !== undefined ? { hydraPolicy } : {}),
           },
