@@ -469,12 +469,13 @@ type OpenSidebarMenu = {
   menu: Element;
 };
 
-async function mountSidebarWithOpenMenu(): Promise<OpenSidebarMenu> {
+async function mountSidebarWithOpenMenu(opts: { hasWorktree?: boolean } = {}): Promise<OpenSidebarMenu> {
   const dom = installMountedDom();
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
   const root = createRoot(container);
   const thread = makeThread("thr-runtime", "Runtime popover thread");
+  if (opts.hasWorktree === true) thread.worktreeDir = "C:\\synthetic\\data\\worktrees\\thr-runtime";
   const snapshot = makeSnapshot([thread]);
   await act(async () => {
     root.render(
@@ -969,6 +970,100 @@ describe("P2-71 runtime anchored-popover coverage", () => {
     } finally {
       clientStore.clearError();
       await unmount(root, dom);
+    }
+  });
+
+  it("renders the frozen project-menu order with grouped sections and icons", async () => {
+    const mounted = await mountSidebarWithOpenProjectMenu();
+    try {
+      const items = descendants(mounted.menu).filter((el) => el.getAttribute("role") === "menuitem");
+      expect(items.map((el) => el.getAttribute("data-menu-action"))).toEqual([
+        "new", "worktree", "reveal", "icon", "shelve", "remove",
+      ]);
+      expect(elementsByClass(mounted.menu, "chrome-popover-divider")).toHaveLength(2);
+      expect(elementsByClass(mounted.menu, "row-action-icon")).toHaveLength(items.length);
+      expect(items.map((el) => el.textContent)).toEqual([
+        "New thread",
+        "New thread in worktree",
+        "Reveal in File Explorer",
+        "Change icon…",
+        "Shelve project",
+        "Remove project",
+      ]);
+    } finally {
+      await unmount(mounted.root, mounted.dom);
+    }
+  });
+
+  it("renders the frozen thread-menu order with dividers, icons, and arrow-key focus movement", async () => {
+    const mounted = await mountSidebarWithOpenMenu();
+    try {
+      const items = descendants(mounted.menu).filter((el) => el.getAttribute("role") === "menuitem");
+      expect(items.map((el) => el.getAttribute("data-menu-action"))).toEqual([
+        "rename", "pin", "forward", "archive", "delete",
+      ]);
+      expect(elementsByClass(mounted.menu, "chrome-popover-divider")).toHaveLength(1);
+      expect(elementsByClass(mounted.menu, "row-action-icon")).toHaveLength(items.length);
+
+      await act(async () => {
+        mounted.dom.runAnimationFrames(1, 20);
+      });
+      expect((mounted.dom.document as unknown as { activeElement?: Element | null }).activeElement === items[0]).toBe(true);
+      const keydown = reactProps(mounted.menu).onKeyDown as ((event: object) => void) | undefined;
+      expect(keydown).toBeTypeOf("function");
+      keydown?.({ key: "ArrowDown", currentTarget: mounted.menu, preventDefault: () => {} });
+      expect((mounted.dom.document as unknown as { activeElement?: Element | null }).activeElement === items[1]).toBe(true);
+      keydown?.({ key: "End", currentTarget: mounted.menu, preventDefault: () => {} });
+      expect((mounted.dom.document as unknown as { activeElement?: Element | null }).activeElement === items[4]).toBe(true);
+    } finally {
+      await unmount(mounted.root, mounted.dom);
+    }
+  });
+
+  it("asks beside the row before deleting and sends the explicit worktree removal choice", async () => {
+    const mounted = await mountSidebarWithOpenMenu({ hasWorktree: true });
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    try {
+      const openDeletePopover = async (): Promise<Element> => {
+        const deleteItem = descendants(mounted.dom.document.body).find(
+          (el) => el.getAttribute("data-menu-action") === "delete",
+        );
+        if (!deleteItem) throw new Error("delete menu item missing");
+        await click(deleteItem);
+        const pop = elementsByClass(mounted.dom.document.body, "thread-delete-pop")[0];
+        if (!pop) throw new Error("thread delete popover missing");
+        return pop;
+      };
+
+      const firstPop = await openDeletePopover();
+      expect(firstPop.textContent).toContain("Delete this thread?");
+      expect(firstPop.textContent).toContain("Files in the project stay untouched.");
+      expect(firstPop.textContent).toContain("Delete thread and worktree");
+      const plainDelete = descendants(firstPop).find((el) => el.textContent === "Delete thread");
+      if (!plainDelete) throw new Error("plain delete button missing");
+      await click(plainDelete);
+      expect(calls).toContainEqual({
+        channel: "threads:delete",
+        payload: { id: "thr-runtime", removeWorktree: false },
+      });
+      expect(elementsByClass(mounted.dom.document.body, "thread-delete-pop")).toHaveLength(0);
+
+      await click(mounted.button);
+      const secondPop = await openDeletePopover();
+      const worktreeDelete = descendants(secondPop).find((el) => el.textContent === "Delete thread and worktree");
+      if (!worktreeDelete) throw new Error("worktree delete button missing");
+      await click(worktreeDelete);
+      expect(calls).toContainEqual({
+        channel: "threads:delete",
+        payload: { id: "thr-runtime", removeWorktree: true },
+      });
+    } finally {
+      await unmount(mounted.root, mounted.dom);
     }
   });
 });

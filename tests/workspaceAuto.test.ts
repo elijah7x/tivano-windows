@@ -85,6 +85,7 @@ function execProvider(
 function fakeWorktrees(
   dataRoot: string,
   eligibility: "eligible" | "nonGit" | "unavailable",
+  removed?: Array<{ projectId: string; directory: string }>,
 ): Pick<
   GitService,
   | "worktreeCheck"
@@ -114,7 +115,10 @@ function fakeWorktrees(
       writeFileSync(join(dir, "a.txt"), "one\n");
       return { kind: "created" as const, directory: realpathSync(dir), branch: "auto" };
     },
-    worktreeRemove: async () => fail,
+    worktreeRemove: async (projectId, directory) => {
+      removed?.push({ projectId, directory });
+      return { kind: "removed" as const };
+    },
     branches: async () => fail,
     switchBranch: async () => fail,
     createBranch: async () => fail,
@@ -144,6 +148,7 @@ function rig(
   seen: TurnContext[],
   providerOpts?: { hold?: boolean; errorOnce?: string },
   providerOverride?: ProviderAdapter,
+  removedWorktrees?: Array<{ projectId: string; directory: string }>,
 ) {
   const repoDir = tmp("wtauto-repo-");
   // A plain folder suffices — the eligibility answer is stubbed; git is
@@ -157,7 +162,7 @@ function rig(
   const provider = providerOverride ?? execProvider(seen, providerOpts);
   const engine = new Engine(store, provider, dataRoot, "0.0.0-test", paths);
   const { project } = engine.openUserDirectory(repoDir);
-  engine.attachWorktrees(fakeWorktrees(dataRoot, eligibility));
+  engine.attachWorktrees(fakeWorktrees(dataRoot, eligibility, removedWorktrees));
   return { engine, projectId: project.id, repoDir, dataRoot };
 }
 
@@ -278,6 +283,41 @@ describe("P1-39 workspace auto mode", () => {
     // The second turn executes in the worktree, never the shared checkout.
     expect(seen[1]!.workspace?.directory).toBe(bound);
     expect(seen[0]!.workspace?.directory).toBe(r.repoDir);
+  });
+
+  it("deleting a thread also deletes its helper descendants in frozen order", () => {
+    const seen: TurnContext[] = [];
+    const r = rig("eligible", seen);
+    const parent = r.engine.createThread(r.projectId);
+    const helper = r.engine.spawnHelper(parent.id, "helper", "inspect");
+    const nested = r.engine.spawnHelper(helper.id, "nested", "inspect deeper");
+
+    r.engine.deleteThread(parent.id);
+    const remaining = new Set(r.engine.snapshot().threads.map((t) => t.id));
+    expect(remaining.has(parent.id)).toBe(false);
+    expect(remaining.has(helper.id)).toBe(false);
+    expect(remaining.has(nested.id)).toBe(false);
+  });
+
+  it("plain thread deletion preserves a normal worktree; the explicit destructive choice removes it", async () => {
+    const seen: TurnContext[] = [];
+    const removed: Array<{ projectId: string; directory: string }> = [];
+    const r = rig("eligible", seen, undefined, undefined, removed);
+
+    const plain = r.engine.createThread(r.projectId);
+    expect((await r.engine.createThreadWorktree(plain.id)).kind).toBe("created");
+    const plainDir = thread(r.engine, plain.id).worktreeDir!;
+    r.engine.deleteThread(plain.id);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(removed).toEqual([]);
+
+    const explicit = r.engine.createThread(r.projectId);
+    expect((await r.engine.createThreadWorktree(explicit.id)).kind).toBe("created");
+    const explicitDir = thread(r.engine, explicit.id).worktreeDir!;
+    r.engine.deleteThread(explicit.id, { removeWorktree: true });
+    await waitFor(() => removed.length === 1);
+    expect(removed[0]).toEqual({ projectId: r.projectId, directory: explicitDir });
+    expect(explicitDir).not.toBe(plainDir);
   });
 
   // #103 (audit follow-up on #98): the busy check also counts the

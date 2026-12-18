@@ -1913,8 +1913,24 @@ export class Engine {
     this.emit({ type: "thread-updated", thread });
   }
 
-  deleteThread(id: string): void {
+  deleteThread(id: string, opts?: { removeWorktree?: boolean }): void {
     this.assertMutable();
+    // Frozen descendantsIncluding: deleting a chat deletes its helper tree
+    // first; only the root's explicit worktree choice is propagated nowhere
+    // else, because helpers either share a checkout or own Hydra copies.
+    const descendants: string[] = [];
+    const seen = new Set<string>([id]);
+    const collect = (parentId: string): void => {
+      for (const child of this.store.state.threads.filter((t) => t.parentThreadId === parentId)) {
+        if (!seen.add(child.id)) continue;
+        descendants.push(child.id);
+        collect(child.id);
+      }
+    };
+    collect(id);
+    for (const childId of descendants.reverse()) {
+      if (this.store.state.threads.some((t) => t.id === childId)) this.deleteThread(childId);
+    }
     this.bumpPredictionGen(id);
     // Latch the queue first — a synchronous cancel→endTurn callback must
     // never fire a pendingSend on a thread being deleted.
@@ -1930,17 +1946,17 @@ export class Engine {
     // F22: a deleted lead's runtime Hydra state dies with it — queued
     // delegations never spawn into a removed checkout.
     this.cleanupRemovedLeadHydraState(id);
-    // F11: an app-created worktree leaves the thread — best-effort
-    // removal; a dirty checkout keeps its directory honestly (git's
-    // plain remove refuses, we never force). A head's own copy is the
-    // exception: it is app-managed scratch, removed forcefully once the
-    // thread record is gone.
+    // F11/P0-18 (frozen deletionCleanup): a Hydra head's own app-managed
+    // copy is removed with its head. A normal thread worktree is user work
+    // and survives plain deletion; only the explicit "Delete thread and
+    // worktree" choice passes removeWorktree through.
     const del = this.mustThread(id);
     const wt = del.worktreeDir;
     const sharedWorktree =
       wt !== undefined &&
       this.store.state.threads.some((t) => t.id !== id && t.worktreeDir === wt);
-    if (wt !== undefined && this.worktrees && !sharedWorktree) {
+    const ownsCopy = del.hydraHead !== undefined || (!del.parentThreadId && opts?.removeWorktree === true);
+    if (wt !== undefined && this.worktrees && !sharedWorktree && ownsCopy) {
       const projectId = del.projectId;
       if (projectId) {
         if (del.hydraHead)
@@ -2055,7 +2071,11 @@ export class Engine {
     const doomed = this.store.state.threads.filter(
       (t) => t.isArchived && wanted.has(t.id),
     );
-    for (const t of doomed) this.deleteThread(t.id);
+    for (const t of doomed) {
+      // A parent already removes its helper descendants; those entries are
+      // absent by the time the archived list reaches them.
+      if (this.store.state.threads.some((x) => x.id === t.id)) this.deleteThread(t.id);
+    }
     return doomed.map((t) => t.id);
   }
 

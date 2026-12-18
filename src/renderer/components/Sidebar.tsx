@@ -1,16 +1,16 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Sidebar: project groups and thread rows in the macOS v3.2.2 floating tray.
-// Ported from Tivano for macOS v3.2.2: Tivano/App/Views/Sidebar/SidebarView.swift,
+// Sidebar: project groups and thread rows in the frozen floating tray.
+// Ported from Tivano for macOS v3.4.0: Tivano/App/Views/Sidebar/SidebarView.swift,
 // SidebarPorthole.swift, ShelfPopover.swift, FocusExpiryScheduler.swift,
+// ThreadActions/ProjectContextActions, Tivano/UI/Chrome/Popovers.swift, and
 // SidebarTrayModifier in Tivano/UI/Chrome/Chrome.swift. The Settings tray
-// navigation is ported from Tivano for macOS v3.4.0: SettingsSidebar,
-// SettingsBackRow and SettingsPageList in Tivano/App/Views/Settings/SettingsView.swift.
-// Electron has no window.prompt/confirm, so rename/create use inline fields,
-// thread delete uses a two-tap armed confirmation on the row itself, and
-// project removal opens an anchored confirmation popover beside the project row.
+// navigation is ported from SettingsSidebar, SettingsBackRow and
+// SettingsPageList in Tivano/App/Views/Settings/SettingsView.swift.
+// Electron has no window.prompt/confirm, so rename/create use inline fields;
+// thread and project deletion open anchored confirmation popovers.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChatThread, OpenDirectoryResult, Snapshot, WorktreeResult } from "../../shared/types";
 import {
@@ -28,6 +28,7 @@ import { threadDisplayTitle } from "../threadTitle";
 import { sidebarTaskGroups } from "../sidebarTaskGroups";
 import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../client";
 import { ProjectIconPicker } from "./ProjectIconPicker";
+import { DeleteThreadPopover } from "./DeleteThreadPopover";
 import { RemoveProjectPopover } from "./RemoveProjectPopover";
 import { MiniSpinner } from "./SpinnerCells";
 import { SidebarPorthole } from "./SidebarPorthole";
@@ -38,7 +39,7 @@ import {
   threadNeedsAttention,
 } from "../../shared/skylight";
 import { worktreeCreateExceptionMessage, worktreeCreateFailureMessage } from "../worktreeError";
-import { PopoverItem, PopoverMenu, ChromeTextInput } from "./ChromeControls";
+import { PopoverDivider, PopoverItem, PopoverMenu, ChromeTextInput } from "./ChromeControls";
 import { SETTINGS_PAGES, type SettingsPageId } from "./SettingsModal";
 
 /** P2-34 (frozen SidebarView RowActionsButton): a thread row's hover strip
@@ -62,6 +63,82 @@ export function threadRowMenuItems(opts: {
   if (opts.hasWorktree) items.push("reveal");
   items.push("archive", "delete");
   return items;
+}
+
+type RowGlyphName =
+  | "rename" | "pin" | "unpin" | "forward" | "folder" | "archive" | "trash"
+  | "new-thread" | "worktree" | "icon" | "shelve" | "unshelve";
+
+/** Windows counterparts of the frozen popover SF Symbols. They are simple
+ *  locally drawn controls rather than Apple glyph artwork. */
+function RowGlyph(props: { name: RowGlyphName }): React.JSX.Element {
+  const common = {
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.25,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  let body: React.ReactNode;
+  switch (props.name) {
+    case "rename":
+      body = <path {...common} d="M9.7 2.8 12 5.1 5.4 11.7l-2.8.5.5-2.8Zm1-1L13 4.1" />;
+      break;
+    case "pin":
+      body = <path {...common} d="M5 2.5h6l-.7 4.2 1.9 2v1.1H8.2v3H7.3v-3H3.8V8.7l1.9-2Z" />;
+      break;
+    case "unpin":
+      body = <><path {...common} d="M5 2.5h6l-.7 4.2 1.9 2v1.1H8.2v3H7.3v-3H3.8V8.7l1.9-2Z" /><path {...common} d="m2.4 2.3 10.8 10.8" /></>;
+      break;
+    case "forward":
+      body = <path {...common} d="M3 3.2h5.2v3.5H3Zm5.2 1.7 4.3 2.8-4.3 2.8V8.2H5.4" />;
+      break;
+    case "folder":
+      body = <path {...common} d="M2 4.2c0-.7.5-1.1 1.2-1.1h2.5l1.2 1.4h4.9c.7 0 1.2.5 1.2 1.1v6c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.1Z" />;
+      break;
+    case "archive":
+      body = <><path {...common} d="M2.5 3.2h11v2.5h-11zM3.5 5.7v6.8h9V5.7M6.3 8h3.4" /></>;
+      break;
+    case "trash":
+      body = <path {...common} d="M3 4h10M6 4V2.8h4V4M4.2 4l.7 8.8h6.2l.7-8.8M6.4 6.3v4M9.6 6.3v4" />;
+      break;
+    case "new-thread":
+      body = <><path {...common} d="M3 3h10v7H7l-4 3Z" /><path {...common} d="M8 5v4M6 7h4" /></>;
+      break;
+    case "worktree":
+      body = <><rect {...common} x="2.4" y="2.4" width="6" height="6" rx="1" /><rect {...common} x="7.6" y="7.6" width="6" height="6" rx="1" /></>;
+      break;
+    case "icon":
+      body = <><circle {...common} cx="8" cy="8" r="5.6" /><circle cx="6" cy="6.7" r=".8" fill="currentColor" /><circle cx="10" cy="6.7" r=".8" fill="currentColor" /><path {...common} d="M5.5 9.7c.8 1 1.7 1.5 2.5 1.5s1.7-.5 2.5-1.5" /></>;
+      break;
+    case "shelve":
+      body = <path {...common} d="M3 4.5h10M4 4.5v7.5h8V4.5M8 7v3.5M6.5 9l1.5 1.5L9.5 9" />;
+      break;
+    case "unshelve":
+      body = <path {...common} d="M3 4.5h10M4 4.5v7.5h8V4.5M8 10.5V7M6.5 8.5 8 7l1.5 1.5" />;
+      break;
+  }
+  return (
+    <svg className="row-action-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+      {body}
+    </svg>
+  );
+}
+
+function menuKeyDown(e: React.KeyboardEvent<HTMLElement>): void {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+  const items = Array.from(
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('.chrome-popover-item'),
+  ).filter((item) => !item.disabled);
+  if (items.length === 0) return;
+  e.preventDefault();
+  const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+  const next =
+    e.key === "Home" ? 0 :
+    e.key === "End" ? items.length - 1 :
+    e.key === "ArrowDown" ? (idx < 0 ? 0 : (idx + 1) % items.length) :
+    (idx < 0 ? items.length - 1 : (idx - 1 + items.length) % items.length);
+  items[next]?.focus();
 }
 
 export const CURRENT_FOCUS_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -330,13 +407,19 @@ export function Sidebar(props: {
   const [projectHint, setProjectHint] = useState<{ id: string; mode: "before" | "after" | "into" } | null>(null);
   // F01: the project-icon popover, anchored at the clicked mark button.
   const [iconPop, setIconPop] = useState<{ projectId: string; x: number; y: number } | null>(null);
-  // P2-78: Remove-this-project confirmation popover anchored beside the selected project row.
+  // P2-78/P0-18: destructive confirmation popovers anchored beside their rows.
   const [pendingProjectDelete, setPendingProjectDelete] = useState<{
     projectId: string;
     anchor: AnchorRect;
   } | null>(null);
+  const [pendingThreadDelete, setPendingThreadDelete] = useState<{
+    threadId: string;
+    anchor: AnchorRect;
+    triggerEl: HTMLElement | null;
+  } | null>(null);
   const threadListRef = useRef<HTMLDivElement>(null);
   const projectRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const threadRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const projectDeleteBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   // v2.2.x: the shelf popover + inline shelf rename (v2.2.22).
   const [shelfOpen, setShelfOpen] = useState(false);
@@ -487,6 +570,16 @@ export function Sidebar(props: {
       window.removeEventListener("blur", blur);
     };
   }, [projectMenu, projectMenuRef]);
+  // Native menu behavior: keyboard focus starts on the first enabled item,
+  // then arrows cycle through the same visible order.
+  useLayoutEffect(() => {
+    if (!threadMenu) return;
+    threadMenuRef.current?.querySelector<HTMLButtonElement>('.chrome-popover-item')?.focus();
+  }, [threadMenu?.th.id, threadMenuRef]);
+  useLayoutEffect(() => {
+    if (!projectMenu) return;
+    projectMenuRef.current?.querySelector<HTMLButtonElement>('.chrome-popover-item')?.focus();
+  }, [projectMenu?.projectId, projectMenuRef]);
   const openProjectIconPicker = (projectId: string): void => {
     const r = projectRowRefs.current.get(projectId)?.getBoundingClientRect();
     setIconPop({ projectId, x: r ? r.left + 10 : 18, y: r ? r.bottom : 80 });
@@ -514,6 +607,22 @@ export function Sidebar(props: {
     if (a === "shelve") return shelved ? t("Unshelve project") : t("Shelve project");
     return t("Remove project");
   };
+  const projectMenuGlyph = (a: ProjectMenuAction, shelved: boolean): RowGlyphName => {
+    if (a === "new") return "new-thread";
+    if (a === "worktree") return "worktree";
+    if (a === "reveal") return "folder";
+    if (a === "icon") return "icon";
+    if (a === "shelve") return shelved ? "unshelve" : "shelve";
+    return "trash";
+  };
+  const rowMenuGlyph = (a: ThreadRowMenuAction, th: ChatThread): RowGlyphName => {
+    if (a === "rename") return "rename";
+    if (a === "pin") return th.isPinned ? "unpin" : "pin";
+    if (a === "forward") return "forward";
+    if (a === "reveal") return "folder";
+    if (a === "archive") return "archive";
+    return "trash";
+  };
   const runProjectMenuAction = (a: ProjectMenuAction, projectId: string): void => {
     const project = snapshot.projects.find((p) => p.id === projectId);
     if (!project) return;
@@ -535,12 +644,24 @@ export function Sidebar(props: {
     api().platform === "win32"
       ? t("Reveal worktree in File Explorer")
       : t("Reveal worktree in Finder");
-  // F02: frozen confirmBeforeDeleting (default on) — off means the ×
-  // deletes immediately instead of arming the two-tap "Delete?" row.
+  // F02/P0-18: frozen confirmBeforeDeleting. Main-thread deletion asks in
+  // the row popover; the compact archived list keeps its historical arm.
   const confirmDelete = snapshot.settings.confirmBeforeDeleting !== false;
-  const requestDelete = (id: string) => {
-    if (confirmDelete) setArmedDeleteId(id);
-    else tryCall("threads:delete", { id });
+  const requestDelete = (id: string, th?: ChatThread, triggerEl: HTMLElement | null = null) => {
+    if (!confirmDelete) {
+      tryCall("threads:delete", { id });
+      return;
+    }
+    const rowEl = th ? threadRowRefs.current.get(id) : undefined;
+    if (th && rowEl) {
+      setPendingThreadDelete({
+        threadId: id,
+        anchor: rectToAnchor(rowEl.getBoundingClientRect()),
+        triggerEl,
+      });
+      return;
+    }
+    setArmedDeleteId(id);
   };
 
   const rowMenuLabel = (a: ThreadRowMenuAction, th: ChatThread): string => {
@@ -578,7 +699,11 @@ export function Sidebar(props: {
         tryCall("threads:archive", { id: th.id });
         break;
       case "delete":
-        requestDelete(th.id);
+        requestDelete(
+          th.id,
+          th,
+          threadRowRefs.current.get(th.id)?.querySelector<HTMLButtonElement>(".row-actions .icon-btn") ?? null,
+        );
         break;
     }
   };
@@ -1027,6 +1152,65 @@ export function Sidebar(props: {
     });
   }, [pendingProjectId, pendingProject, groups.projects, q, readProjectAnchor]);
 
+  const pendingThreadId = pendingThreadDelete?.threadId ?? null;
+  const pendingThread = useMemo(
+    () => (pendingThreadId ? (snapshot.threads.find((th) => th.id === pendingThreadId) ?? null) : null),
+    [snapshot.threads, pendingThreadId],
+  );
+  const readThreadAnchor = useCallback(
+    (threadId: string): { anchor: AnchorRect; visible: boolean } | null => {
+      const rowEl = threadRowRefs.current.get(threadId);
+      if (!rowEl) return null;
+      const anchor = rectToAnchor(rowEl.getBoundingClientRect());
+      const listEl = threadListRef.current;
+      const visible = listEl
+        ? isAnchorVisibleInContainer(anchor, rectToAnchor(listEl.getBoundingClientRect()))
+        : true;
+      return { anchor, visible };
+    },
+    [],
+  );
+  const getPendingThreadAnchorRect = useCallback(
+    () => (pendingThreadId ? readThreadAnchor(pendingThreadId) : null),
+    [pendingThreadId, readThreadAnchor],
+  );
+  const cancelThreadDelete = useCallback(
+    (restoreFocus: boolean): void => {
+      const trigger = pendingThreadDelete?.triggerEl ?? null;
+      setPendingThreadDelete(null);
+      if (restoreFocus) requestAnimationFrame(() => trigger?.focus());
+    },
+    [pendingThreadDelete],
+  );
+  const confirmThreadDelete = useCallback(
+    (removeWorktree: boolean): void => {
+      if (!pendingThreadId) return;
+      const id = pendingThreadId;
+      setPendingThreadDelete(null);
+      tryCall("threads:delete", { id, removeWorktree });
+    },
+    [pendingThreadId],
+  );
+  useEffect(() => {
+    if (pendingThreadDelete && (!pendingThread || snapshot.readOnly === true)) {
+      setPendingThreadDelete(null);
+    }
+  }, [pendingThreadDelete, pendingThread, snapshot.readOnly]);
+  useLayoutEffect(() => {
+    if (!pendingThreadId || !pendingThread) return;
+    const next = readThreadAnchor(pendingThreadId);
+    if (!next || !next.visible) {
+      setPendingThreadDelete(null);
+      return;
+    }
+    setPendingThreadDelete((prev) => {
+      if (!prev || prev.threadId !== pendingThreadId) return prev;
+      return sameAnchorRect(prev.anchor, next.anchor)
+        ? prev
+        : { ...prev, anchor: next.anchor };
+    });
+  }, [pendingThreadId, pendingThread, groups, q, readThreadAnchor]);
+
   const select = (id: string) => {
     tryCall("threads:select", { id });
     if (props.inPopover) props.onDismiss?.();
@@ -1144,6 +1328,10 @@ export function Sidebar(props: {
     return (
       <div
         key={th.id}
+        ref={(el) => {
+          if (el) threadRowRefs.current.set(th.id, el);
+          else threadRowRefs.current.delete(th.id);
+        }}
         data-thread-id={th.id}
         className={`row thread-row${focusTag ? " has-tag" : ""}${th.parentThreadId ? " helper-row" : ""}${snapshot.selectedThreadId === th.id ? " selected" : ""}${th.isPinned ? " pinned" : ""}${drag?.kind === "thread" && drag.id === th.id ? " dragging" : ""}${dropHint?.id === th.id ? (dropHint.after ? " drop-after" : " drop-before") : ""}`}
         role="button"
@@ -1190,7 +1378,15 @@ export function Sidebar(props: {
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          setThreadMenu({ th, anchor: pointToAnchor(e.clientX, e.clientY), alignEnd: false, triggerEl: null, rowEl: null, rowTopAtOpen: 0 });
+          const rowEl = e.currentTarget;
+          setThreadMenu({
+            th,
+            anchor: pointToAnchor(e.clientX, e.clientY),
+            alignEnd: false,
+            triggerEl: null,
+            rowEl,
+            rowTopAtOpen: rowEl.getBoundingClientRect().top,
+          });
         }}
       >
         <span className="row-leading" aria-hidden={leadingMark ? undefined : true}>{leadingMark}</span>
@@ -1658,23 +1854,28 @@ export function Sidebar(props: {
           className="row-menu"
           role="menu"
           style={anchoredPopoverStyle(threadMenuPos)}
+          onKeyDown={menuKeyDown}
         >
           {threadRowMenuItems({
             isHelper: !!threadMenu.th.parentThreadId,
             hasWorktree: !!threadMenu.th.worktreeDir,
           }).map((a) => (
-            <PopoverItem
-              key={a}
-              destructive={a === "delete"}
-              role="menuitem"
-              className={a === "delete" ? "danger" : ""}
-              title={rowMenuLabel(a, threadMenu.th)}
-              onClick={() => {
-                const th = threadMenu.th;
-                setThreadMenu(null);
-                runRowMenuAction(a, th);
-              }}
-            />
+            <Fragment key={a}>
+              {a === "archive" && <PopoverDivider />}
+              <PopoverItem
+                destructive={a === "delete"}
+                role="menuitem"
+                className={a === "delete" ? "danger" : ""}
+                data-menu-action={a}
+                leading={<RowGlyph name={rowMenuGlyph(a, threadMenu.th)} />}
+                title={rowMenuLabel(a, threadMenu.th)}
+                onClick={() => {
+                  const th = threadMenu.th;
+                  setThreadMenu(null);
+                  runRowMenuAction(a, th);
+                }}
+              />
+            </Fragment>
           ))}
         </PopoverMenu>,
         document.body,
@@ -1690,24 +1891,49 @@ export function Sidebar(props: {
               role="menu"
               style={anchoredPopoverStyle(projectMenuPos, { zIndex: 1000 })}
               onMouseDown={(e) => e.stopPropagation()}
+              onKeyDown={menuKeyDown}
             >
               {projectMenuItems.map((a) => (
-                <PopoverItem
-                  key={a}
-                  destructive={a === "remove"}
-                  role="menuitem"
-                  className={a === "remove" ? "danger" : ""}
-                  title={projectMenuLabel(a, project.isShelved === true)}
-                  onClick={() => {
-                    const id = project.id;
-                    setProjectMenu(null);
-                    runProjectMenuAction(a, id);
-                  }}
-                />
+                <Fragment key={a}>
+                  {(a === "reveal" || a === "remove") && <PopoverDivider />}
+                  <PopoverItem
+                    destructive={a === "remove"}
+                    role="menuitem"
+                    className={a === "remove" ? "danger" : ""}
+                    data-menu-action={a}
+                    leading={<RowGlyph name={projectMenuGlyph(a, project.isShelved === true)} />}
+                    title={projectMenuLabel(a, project.isShelved === true)}
+                    onClick={() => {
+                      const id = project.id;
+                      setProjectMenu(null);
+                      runProjectMenuAction(a, id);
+                    }}
+                  />
+                </Fragment>
               ))}
             </PopoverMenu>,
             document.body,
           );
+        })()}
+      {pendingThread &&
+        pendingThreadDelete &&
+        (() => {
+          const pop = (
+            <DeleteThreadPopover
+              threadId={pendingThread.id}
+              threadTitle={chatTitle(pendingThread, t)}
+              hasWorktree={!pendingThread.parentThreadId && pendingThread.worktreeDir !== undefined}
+              anchor={pendingThreadDelete.anchor}
+              getAnchorRect={getPendingThreadAnchorRect}
+              scrollContainer={threadListRef.current}
+              readOnly={snapshot.readOnly === true}
+              onDelete={confirmThreadDelete}
+              onCancel={cancelThreadDelete}
+            />
+          );
+          return typeof document !== "undefined" && document.body
+            ? createPortal(pop, document.body)
+            : pop;
         })()}
       {pendingProject &&
         pendingProjectDelete &&

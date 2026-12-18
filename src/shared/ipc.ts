@@ -461,7 +461,7 @@ export const requestValidators = {
   "threads:close-helper": vObject({ id: vId }),
   "threads:show-helper": vObject({ id: vId }),
   "threads:rename": vObject({ id: vId, title: vNonEmptyString(200) }),
-  "threads:delete": vObject({ id: vId }),
+  "threads:delete": vObject({ id: vId, removeWorktree: vOptional(vBoolean) }),
   // F02: frozen deleteArchivedThreads(ids:) — the renderer sends the set
   // it shows; the engine intersects with actually-archived threads, so
   // an id that is not archived is simply not deleted by this channel.
