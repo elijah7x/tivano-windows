@@ -556,6 +556,7 @@ export const requestValidators = {
     query: vMaxString(1000),
     limit: vOptional(vInt(1, 50_000)),
     includeArchived: vOptional(vBoolean),
+    scopeIDs: vOptional(vArray(vId, 50_000)),
   }),
   "threads:move-affiliation": vObject({ id: vId, projectId: vNullable(vId) }),
   "projects:reorder": vObject({ id: vId, targetId: vId, placeAfter: vBoolean }),
