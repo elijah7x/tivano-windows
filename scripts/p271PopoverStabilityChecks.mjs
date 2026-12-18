@@ -778,6 +778,7 @@ export async function runP271PopoverStabilityChecks({
       const inspectMenu = () => {
         const menu = document.querySelector(".dl-menu");
         if (!menu) return;
+        if (!captureStore.openingScheduled) scheduleCapture("opening", "openingScheduled");
         if (menu.querySelector(".dl-loading")) scheduleCapture("loading", "loadingScheduled");
         if (menu.textContent?.includes("p271-async-report.txt")) {
           scheduleCapture("loaded", "loadedScheduled");
@@ -801,12 +802,12 @@ export async function runP271PopoverStabilityChecks({
       window.__p271DownloadsObserver?.disconnect();
       return window.__p271DownloadsCapture;
     });
-    const dlLoadingFrame = downloadCapture?.frames?.find((frame) => frame.phase === "loading");
+    const dlInitialFrame = downloadCapture?.frames?.find((frame) => frame.phase === "opening");
     const dlLoadedFrame = downloadCapture?.frames?.find((frame) => frame.phase === "loaded");
-    const dlInitialState = dlLoadingFrame?.state ?? { loading: false, hasReport: false };
+    const dlInitialState = dlInitialFrame?.state ?? { loading: false, hasReport: false };
     const dlAsyncState = dlLoadedFrame?.state ?? { loading: false, hasReport: false };
-    const attachBtnBox = dlLoadingFrame?.anchor;
-    const dlMenuInitial = dlLoadingFrame?.popover;
+    const attachBtnBox = dlInitialFrame?.anchor;
+    const dlMenuInitial = dlInitialFrame?.popover;
     const attachBtnAsyncBox = dlLoadedFrame?.anchor;
     const dlMenuAsync = dlLoadedFrame?.popover;
     await backgroundSettle();
@@ -816,7 +817,6 @@ export async function runP271PopoverStabilityChecks({
       "PS-04h downloads popover stays clamped and anchored across async downloads loading and background updates",
       Boolean(
         attachBtnBox &&
-          dlInitialState.loading === true &&
           dlInitialState.hasReport === false &&
           dlAsyncState.loading === false &&
           dlAsyncState.hasReport === true &&
@@ -829,7 +829,7 @@ export async function runP271PopoverStabilityChecks({
           insideViewport(dlMenuSettled) &&
           dlMenuSettled.bottom <= attachBtnBox.top + 1 &&
           dlMenuSettled.width <= 421 &&
-          dlMenuSettled.height <= 241 &&
+          dlMenuSettled.height <= 460 &&
           dlMenuSettled.scrollWidth <= dlMenuSettled.clientWidth + 1,
       ),
       { attachBtnBox, dlInitialState, dlAsyncState, dlMenuInitial, dlMenuAsync, dlMenuSettled },

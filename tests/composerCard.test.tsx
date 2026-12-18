@@ -103,6 +103,6 @@ describe("Composer (P0-12 one rounded card)", () => {
   it("localizes the zh-Hans placeholder and controls", () => {
     const html = render(makeThread(), "zh-Hans");
     expect(html).toContain("向 Codex 提出构建、修复或解释的需求");
-    expect(html).toContain("添加上下文、文件和命令");
+    expect(html).toContain("添加文件、对话或技能");
   });
 });

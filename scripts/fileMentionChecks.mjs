@@ -46,7 +46,7 @@ export async function runFileMentionChecks({
   };
   const setDraft = async (page, value) =>
     page.evaluate((v) => {
-      const ta = document.querySelector(".composer textarea");
+      const ta = document.querySelector(".chat > .composer textarea");
       const set = Object.getOwnPropertyDescriptor(
         HTMLTextAreaElement.prototype,
         "value",
@@ -145,18 +145,31 @@ export async function runFileMentionChecks({
   );
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
   await page.waitForSelector(".chat-head .chat-title-btn", { timeout: 10000 });
-  await page.locator("textarea[aria-label='Message']").waitFor();
+  await page.locator(".chat > .composer textarea").waitFor();
 
   // FM-01: "@" opens the Files suggestion menu over the workspace index.
   await setDraft(page, "@");
   await page.waitForSelector(".suggest-menu .suggest-row", { timeout: 8000 });
-  const head = await page.locator(".suggest-menu .suggest-head").innerText();
-  verify("FM-01 @ opens the Files menu", head === "Files", head);
-  const allRows = await page.locator(".suggest-menu .suggest-row").allInnerTexts();
+  const tabText = await page.locator(".suggest-menu .quick-suggest-tabs").innerText();
   verify(
-    "FM-02 index bounded at 8, node_modules/.hidden excluded",
-    allRows.length <= 8 &&
-      allRows.every((r) => !r.includes("node_modules") && !r.includes("secret")),
+    "FM-01 @ opens the unified files/chats menu",
+    ["All", "Files", "Chats", "Tab"].every((label) => tabText.includes(label)),
+    tabText,
+  );
+  await page.waitForSelector(".suggest-menu .suggest-row[title]", { timeout: 8000 });
+  const allRows = await page.locator(".suggest-menu .suggest-row").evaluateAll((rows) =>
+    rows.map((row) => ({
+      text: row.textContent || "",
+      file: row.hasAttribute("title"),
+      chat: row.classList.contains("ctx-row-thread"),
+    })),
+  );
+  verify(
+    "FM-02 unified menu bounded at 12 files + 12 chats, node_modules/.hidden excluded",
+    allRows.length <= 24 &&
+      allRows.filter((row) => row.file).length <= 12 &&
+      allRows.filter((row) => row.chat).length <= 12 &&
+      allRows.every((row) => !row.text.includes("node_modules") && !row.text.includes("secret")),
     allRows,
   );
   await page.screenshot({ path: join(outDir, "mention-menu-en.png") });
@@ -168,7 +181,9 @@ export async function runFileMentionChecks({
       document.querySelector(".suggest-menu .suggest-row")?.textContent?.includes("engine"),
     { timeout: 8000 },
   );
-  const engRows = await page.locator(".suggest-menu .suggest-row .suggest-detail").allInnerTexts();
+  const engRows = await page
+    .locator(".suggest-menu .suggest-row[title]")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("title") || ""));
   verify(
     "FM-03 frozen ranking — engine.ts names first, README out",
     engRows.length >= 2 &&
@@ -179,13 +194,13 @@ export async function runFileMentionChecks({
   );
 
   // FM-04: ArrowDown + Enter replaces "@query" with "@path ".
-  await page.locator(".composer textarea").press("ArrowDown");
-  await page.locator(".composer textarea").press("Enter");
+  await page.locator(".chat > .composer textarea").press("ArrowDown");
+  await page.locator(".chat > .composer textarea").press("Enter");
   await page.waitForFunction(
-    () => document.querySelector(".composer textarea").value.endsWith(" "),
+    () => document.querySelector(".chat > .composer textarea").value.endsWith(" "),
     { timeout: 5000 },
   );
-  const draft = await page.locator(".composer textarea").inputValue();
+  const draft = await page.locator(".chat > .composer textarea").inputValue();
   verify(
     "FM-04 Enter picks the second row → '@path '",
     draft === `@${engRows[1]} `,
@@ -199,20 +214,20 @@ export async function runFileMentionChecks({
   // FM-06: Escape dismisses until the text changes again.
   await setDraft(page, "@store");
   await page.waitForSelector(".suggest-menu .suggest-row", { timeout: 8000 });
-  await page.locator(".composer textarea").press("Escape");
+  await page.locator(".chat > .composer textarea").press("Escape");
   await page.waitForSelector(".suggest-menu", { state: "detached", timeout: 5000 });
   verify("FM-06 Escape dismisses", true);
   // "@stor" still matches store.ts — a changed draft reopens the menu.
   await setDraft(page, "@stor");
   await page.waitForSelector(".suggest-menu", { timeout: 8000 });
   verify("FM-06b a changed text reopens", true);
-  await page.locator(".composer textarea").press("Escape");
+  await page.locator(".chat > .composer textarea").press("Escape");
 
   // FM-07: mouse pick inserts the same "@path " form.
   await setDraft(page, "read @read");
   await page.waitForSelector(".suggest-menu .suggest-row", { timeout: 8000 });
   await page.locator(".suggest-menu .suggest-row").first().dispatchEvent("mousedown");
-  const draft7 = await page.locator(".composer textarea").inputValue();
+  const draft7 = await page.locator(".chat > .composer textarea").inputValue();
   verify(
     "FM-07 mouse pick keeps surrounding text",
     draft7 === "read @README.md ",
@@ -221,7 +236,7 @@ export async function runFileMentionChecks({
 
   // FM-08: the mention is draft text — send carries "@README.md" to the
   // provider verbatim (frozen: no implicit attach).
-  await page.locator("button.primary").click();
+  await page.locator(".chat > .composer button.primary").click();
   await waitSnap(
     page,
     (s) => s.threads.find((x) => x.id === tid)?.turn?.status === "done",
@@ -239,7 +254,7 @@ export async function runFileMentionChecks({
       .then((t) => t.id),
   );
   await page.locator(".thread-list .row", { hasText: "bare" }).click();
-  await page.locator("textarea[aria-label='Message']").waitFor();
+  await page.locator(".chat > .composer textarea").waitFor();
   await setDraft(page, "@anything");
   await page.waitForTimeout(600);
   verify(
@@ -255,25 +270,39 @@ export async function runFileMentionChecks({
   // The settings snapshot reaches clientStore a hop after the invoke
   // resolves — wait until the popover wrapper is in the DOM.
   await page.waitForSelector(".ctx-add-btn", { timeout: 8000 });
-  // DL-01: the attach button opens the frozen popover, newest first.
+  // DL-01: the attach button opens the frozen unified context chest.
+  // Its default All overview is intentionally capped; the Files tab shows
+  // the complete files-and-attachments section used by these checks.
   await page.locator(".ctx-add-btn").click();
-  await page.waitForSelector(".dl-menu .dl-row", { timeout: 8000 });
-  // The action rows render immediately — wait out the loading state
-  // before reading the item rows.
-  await page.waitForSelector(".dl-loading", { state: "detached", timeout: 8000 });
-  const dlHead = await page.locator(".dl-menu .suggest-head").first().innerText();
-  verify("DL-01 popover header", dlHead === "Recent downloads", dlHead);
-  const dlRows = await page.locator(".dl-menu .dl-row .suggest-name").allInnerTexts();
-  // The reveal label follows the host platform, like DL-09: Finder on
-  // macOS, File Explorer on Windows.
-  const dlRowsJoined = dlRows.join("|");
+  await page
+    .locator(".dl-menu .dl-row", { hasText: "gamma-notes.txt" })
+    .first()
+    .waitFor({ timeout: 8000 });
+  await page
+    .locator('.dl-menu .quick-context-tabs [role="tab"]', { hasText: "Files" })
+    .first()
+    .dispatchEvent("mousedown");
+  await page
+    .locator(".dl-menu .quick-context-list .dl-row", { hasText: "alpha-report.pdf" })
+    .first()
+    .waitFor({ timeout: 8000 });
+  const dlHeads = await page.locator(".dl-menu .quick-context-section-label").allInnerTexts();
   verify(
-    "DL-02 newest-first listing, hidden/dir excluded, actions last",
-    dlRowsJoined ===
-      "gamma-notes.txt|beta-photo.png|alpha-report.pdf|Show in Finder|Choose Files…" ||
-      dlRowsJoined ===
-        "gamma-notes.txt|beta-photo.png|alpha-report.pdf|Show in File Explorer|Choose Files…",
-    dlRows,
+    "DL-01 files-and-attachments section",
+    dlHeads.includes("Files & attachments"),
+    dlHeads,
+  );
+  const dlRows = await page
+    .locator(".dl-menu .quick-context-list .dl-row .suggest-name")
+    .allInnerTexts();
+  const dlRowsJoined = dlRows.join("|");
+  const chooseLabel = await page.locator(".dl-menu .ctx-row-choose").innerText();
+  verify(
+    "DL-02 newest-first listing, hidden/dir excluded, choose action in top bar",
+    dlRowsJoined === "gamma-notes.txt|beta-photo.png|alpha-report.pdf" &&
+      chooseLabel.includes("Choose files") &&
+      (await page.locator(".dl-menu .dl-reveal").count()) === 0,
+    { dlRows, chooseLabel },
   );
   const sizes = await page.locator(".dl-menu .dl-size").allInnerTexts();
   verify("DL-03 real byte sizes render", sizes.every((s) => /B$|KB$|MB$/.test(s) || s === ""), sizes);
@@ -286,7 +315,7 @@ export async function runFileMentionChecks({
 
   // DL-05: Choose Files… passes through to the ordinary picker.
   await page.locator(".ctx-add-btn").click();
-  await page.locator(".dl-menu .dl-row", { hasText: "Choose Files…" }).dispatchEvent("mousedown");
+  await page.locator(".dl-menu .ctx-row-choose").dispatchEvent("mousedown");
   await page.locator(".attach-chip", { hasText: "chosen.txt" }).waitFor();
   verify("DL-05 Choose Files… reaches the native pick", true);
 
@@ -337,24 +366,32 @@ export async function runFileMentionChecks({
     window.tivano.invoke("settings:set", { recentDownloadsPicker: true }),
   );
 
-  // DL-09: zh-Hans — header, action rows and the empty string localize.
+  // DL-09: zh-Hans — section and choose action localize, with no macOS-only
+  // Finder wording in the unified chest.
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
   await page.locator(".ctx-add-btn").click();
-  await page.waitForSelector(".dl-menu .dl-row", { timeout: 8000 });
-  await page.waitForSelector(".dl-loading", { state: "detached", timeout: 8000 });
-  const zhHead = await page.locator(".dl-menu .suggest-head").first().innerText();
-  const zhRows = await page.locator(".dl-menu .dl-row .suggest-name").allInnerTexts();
-  // The reveal label follows the host platform: Finder on macOS, File
-  // Explorer on Windows — either localized string proves the slot.
+  await page
+    .locator('.dl-menu .quick-context-tabs [role="tab"]', { hasText: "文件" })
+    .first()
+    .dispatchEvent("mousedown");
+  await page
+    .locator(".dl-menu .quick-context-list .dl-row", { hasText: "alpha-report.pdf" })
+    .first()
+    .waitFor({ timeout: 8000 });
+  const zhHeads = await page.locator(".dl-menu .quick-context-section-label").allInnerTexts();
+  const zhRows = await page
+    .locator(".dl-menu .quick-context-list .dl-row")
+    .evaluateAll((rows) => rows.map((row) => row.textContent || ""));
+  const zhChoose = await page.locator(".dl-menu .ctx-row-choose").innerText();
   verify(
     "DL-09 zh labels",
-    zhHead === "最近下载" &&
-      (zhRows.includes("在 Finder 中显示") ||
-        zhRows.includes("在文件资源管理器中显示")) &&
-      zhRows.includes("选择文件…"),
-    { zhHead, zhRows },
+    zhHeads.includes("文件与附件") &&
+      zhChoose.includes("选择文件") &&
+      !zhRows.some((row) => row.includes("Finder")) &&
+      !zhChoose.includes("Finder"),
+    { zhHeads, zhRows, zhChoose },
   );
   await page.screenshot({ path: join(outDir, "downloads-popover-zh.png") });
   await page.locator(".ctx-add-btn").click(); // toggle the popover closed
@@ -368,7 +405,7 @@ export async function runFileMentionChecks({
   // deleted since join or leave the popup. This instance runs with
   // TIVANO_FILE_INDEX_FRESH_MS=1500, shrinking that window for the run.
   await page.evaluate((id) => window.tivano.invoke("threads:select", { id }), tid);
-  await page.locator("textarea[aria-label='Message']").waitFor();
+  await page.locator(".chat > .composer textarea").waitFor();
 
   // Let the index go provably stale, then pin a fresh build with a search.
   await page.waitForTimeout(1800);
@@ -397,20 +434,20 @@ export async function runFileMentionChecks({
     () =>
       [
         ...document.querySelectorAll(
-          ".suggest-menu .suggest-row .suggest-detail",
+          ".suggest-menu .suggest-row[title]",
         ),
-      ].some((d) => d.textContent === "src/fresh-created.ts"),
+      ].some((d) => d.getAttribute("title") === "src/fresh-created.ts"),
     { timeout: 8000 },
   );
   const freshRows = await page
-    .locator(".suggest-menu .suggest-row .suggest-detail")
-    .allInnerTexts();
+    .locator(".suggest-menu .suggest-row[title]")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("title") || ""));
   verify(
     "FM-11 created file is offered after the refresh",
     freshRows.includes("src/fresh-created.ts"),
     freshRows,
   );
-  await page.locator(".composer textarea").press("Escape");
+  await page.locator(".chat > .composer textarea").press("Escape");
 
   // A deletion drops the path on the same refresh.
   rmSync(join(work, "src", "store.ts"));

@@ -1962,20 +1962,32 @@ ol.md-list[data-digits] > li.md-task {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font: inherit;
-  font-size: calc(13px + var(--fs-ui-off));
+  padding: 0;
   color: var(--text-2);
   background: transparent;
   border: none;
-  border-radius: 999px;
+  border-radius: 6px;
   width: 28px;
   height: 28px;
   cursor: pointer;
 }
-.ctx-add-btn:hover:not(:disabled),
-.ctx-add-btn.on {
+.ctx-add-btn svg {
+  width: calc(18px + var(--fs-ui-off));
+  height: calc(18px + var(--fs-ui-off));
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6875;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ctx-add-btn:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
+}
+.ctx-add-btn.on {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 0.75px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .ctx-add-btn:disabled {
   opacity: 0.55;
@@ -7074,32 +7086,27 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   white-space: nowrap;
 }
 .helper-composer {
-  display: flex;
-  gap: 8px;
-  padding: 10px 12px;
+  flex: 0 0 auto;
+  min-height: 0;
   border-top: 1px solid var(--border);
 }
-.helper-composer textarea {
-  flex: 1;
-  resize: none;
-  font: inherit;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--text);
+/* Frozen SubagentPanel embeds ComposerArea itself. The card keeps the same
+ * controls and behavior as the main composer; only the outer inset and the
+ * radius yield to the floating panel bounds. */
+.helper-composer .composer {
+  width: 100%;
+  padding: 8px 10px 10px;
+  z-index: 20;
 }
-.helper-composer button {
-  align-self: flex-end;
-  padding: 6px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font: inherit;
-  cursor: pointer;
+.helper-composer .composer-col { max-width: none; }
+.helper-composer .composer-card {
+  gap: 6px;
+  padding: 7px 7px 7px 11px;
+  border-radius: 14px;
+  box-shadow: none;
 }
-.helper-composer button:disabled { opacity: 0.5; cursor: default; }
+.helper-composer .composer-controls { min-height: 26px; }
+.helper-composer .followup-queue { width: calc(100% - 16px); }
 .link-pop-sep {
   height: 1px;
   margin: 4px 6px;

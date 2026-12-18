@@ -167,15 +167,15 @@ export async function runOffHelperInteractionChecks({
     poppedId,
   );
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     return composer ? parseFloat(getComputedStyle(composer).paddingRight) > 100 : false;
   }, null, { timeout: 5000 });
   const popRoom = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
     const panel = rect(".helper-pop-layer .helper-panel");
     const timeline = rect(".timeline");
-    const input = rect(".composer textarea");
-    const composer = document.querySelector(".composer");
+    const input = rect(".chat > .composer textarea");
+    const composer = document.querySelector(".chat > .composer");
     return {
       panelLeft: panel?.left ?? -1,
       timelineRight: timeline?.right ?? Number.POSITIVE_INFINITY,
@@ -209,7 +209,7 @@ export async function runOffHelperInteractionChecks({
   await page.mouse.move(headBox.x - 650, headBox.y + 90, { steps: 10 });
   await page.mouse.up();
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
@@ -219,7 +219,7 @@ export async function runOffHelperInteractionChecks({
     const panelEl = document.querySelector(".helper-pop-layer .helper-panel");
     const panel = panelEl?.getBoundingClientRect();
     const timeline = rect(".timeline");
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     const composerStyle = composer ? getComputedStyle(composer) : null;
     const wrap = document.querySelector(".timeline-wrap");
     const minimap = document.querySelector(".minimap-rail");
@@ -306,7 +306,7 @@ export async function runOffHelperInteractionChecks({
   });
   await page.waitForFunction(() => {
     const panels = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"));
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     if (panels.length < 2 || !composer) return false;
     const style = getComputedStyle(composer);
     return panels.every((panel) => {
@@ -317,7 +317,7 @@ export async function runOffHelperInteractionChecks({
   const narrowRoom = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
     const timeline = rect(".timeline");
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     const composerStyle = composer ? getComputedStyle(composer) : null;
     const wrap = document.querySelector(".timeline-wrap");
     return {
@@ -345,7 +345,7 @@ export async function runOffHelperInteractionChecks({
     BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 950);
   });
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) > 100 && parseFloat(style.paddingRight) < 100;
@@ -353,7 +353,7 @@ export async function runOffHelperInteractionChecks({
   const restoredRoom = await page.evaluate((id) => {
     const panelEl = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
       .find((panel) => panel.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     const composerStyle = composer ? getComputedStyle(composer) : null;
     return {
       found: !!panelEl,
@@ -371,14 +371,14 @@ export async function runOffHelperInteractionChecks({
     restoredRoom,
   );
 
-  await page.locator(".composer textarea").fill("/");
+  await page.locator(".chat > .composer textarea").fill("/");
   await page.waitForSelector(".suggest-menu", { timeout: 5000 });
   const suggestRoom = await page.evaluate((id) => {
     const rectOf = (el) => el?.getBoundingClientRect();
     const panel = Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
       .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
     const menu = rectOf(document.querySelector(".suggest-menu"));
-    const input = rectOf(document.querySelector(".composer textarea"));
+    const input = rectOf(document.querySelector(".chat > .composer textarea"));
     const panelRect = rectOf(panel);
     return {
       menuLeft: menu?.left ?? -1,
@@ -395,7 +395,7 @@ export async function runOffHelperInteractionChecks({
       !suggestRoom.overlapsPanel,
     suggestRoom,
   );
-  await page.locator(".composer textarea").fill("");
+  await page.locator(".chat > .composer textarea").fill("");
 
   const popIds = await page.evaluate(() =>
     Array.from(document.querySelectorAll(".helper-pop-layer .helper-panel"))
@@ -418,7 +418,7 @@ export async function runOffHelperInteractionChecks({
     BrowserWindow.getAllWindows()[0]?.setContentSize(760, 850);
   });
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     if (!composer) return false;
     const style = getComputedStyle(composer);
     return parseFloat(style.paddingLeft) < 100 && parseFloat(style.paddingRight) < 100;
@@ -459,7 +459,7 @@ export async function runOffHelperInteractionChecks({
       .find((el) => el.querySelector(".helper-timeline")?.getAttribute("data-chat-id") === id);
     const wrap = document.querySelector(".timeline-wrap");
     const minimap = document.querySelector(".minimap-rail");
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     const composerStyle = composer ? getComputedStyle(composer) : null;
     return {
       corner: panel?.getAttribute("data-corner"),
@@ -483,7 +483,7 @@ export async function runOffHelperInteractionChecks({
     BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 950);
   });
   await page.waitForFunction(() => {
-    const composer = document.querySelector(".composer");
+    const composer = document.querySelector(".chat > .composer");
     return composer ? parseFloat(getComputedStyle(composer).paddingLeft) > 100 : false;
   }, null, { timeout: 5000 });
 

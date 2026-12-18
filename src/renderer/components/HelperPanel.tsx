@@ -24,6 +24,7 @@ import { translateNotice } from "../i18n";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
+import { Composer } from "./Composer";
 import { hydraPanelDragBegun } from "./HydraPanel";
 import {
   HELPER_PANEL_GAP,
@@ -90,7 +91,6 @@ export function HelperPanel(props: {
 }): React.JSX.Element {
   const t = useT();
   const { thread, parentTitle, readOnly, onClose } = props;
-  const [draft, setDraft] = useState("");
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [pane, setPane] = useState({ w: 0, h: 0 });
@@ -286,17 +286,6 @@ export function HelperPanel(props: {
     window.addEventListener("pointerup", up);
   };
 
-  const send = () => {
-    const text = draft.trim();
-    if (!text || readOnly) return;
-    setDraft("");
-    // Frozen parity: a prompt into a busy helper queues behind its turn.
-    tryCall(busy ? "followUps:enqueue" : "turns:send", {
-      threadId: thread.id,
-      text,
-    });
-  };
-
   const renderMessage = (m: Message): React.JSX.Element | null => {
     if (m.role === "system")
       return (
@@ -406,28 +395,12 @@ export function HelperPanel(props: {
           <QuestionCard threadId={thread.id} question={thread.turn.question} />
         )}
       </div>
-      {(thread.followUps?.length ?? 0) > 0 && (
-        <div className="helper-queue">
-          {t("Queued")} ({thread.followUps!.length}): {thread.followUps![0]!.text}
-        </div>
-      )}
+      {/* Frozen SubagentPanel.swift uses the same ComposerArea as the main
+          chat (compact model chip, no changes row). Reusing Composer keeps
+          files/chats/skills, attachments, plan mode, follow-up queueing and
+          mention context byte-for-byte on the same Windows implementation. */}
       <div className="helper-composer">
-        <textarea
-          value={draft}
-          rows={2}
-          disabled={readOnly}
-          placeholder={busy ? t("Queue a message…") : t("Message the helper…")}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <button type="button" disabled={readOnly || !draft.trim()} onClick={send}>
-          {busy ? t("Queue") : t("Send")}
-        </button>
+        <Composer key={thread.id} thread={thread} readOnly={readOnly} />
       </div>
       <div
         className="helper-grip"

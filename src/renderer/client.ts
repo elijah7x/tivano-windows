@@ -408,9 +408,11 @@ export class ClientStore {
     const prev = this.drafts.get(threadId);
     if (command) {
       this.clearPrediction(threadId, false);
-      // Frozen pick(): the typed "/query" is replaced by the chip.
+      // Frozen ComposerDraft: the command chip rides alongside the typed
+      // words (outgoingText prefixes "/name" to the body). Picking a skill
+      // never discards the sentence around its typed slash token.
       this.drafts.set(threadId, {
-        text: "",
+        text: prev?.text ?? "",
         version: (prev?.version ?? 0) + 1,
         command,
         ...(prev?.attachments ? { attachments: prev.attachments } : {}),
