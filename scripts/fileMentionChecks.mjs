@@ -150,8 +150,12 @@ export async function runFileMentionChecks({
   // FM-01: "@" opens the Files suggestion menu over the workspace index.
   await setDraft(page, "@");
   await page.waitForSelector(".suggest-menu .suggest-row", { timeout: 8000 });
-  const head = await page.locator(".suggest-menu .suggest-head").innerText();
-  verify("FM-01 @ opens the Files menu", head === "Files", head);
+  const tabText = await page.locator(".suggest-menu .quick-suggest-tabs").innerText();
+  verify(
+    "FM-01 @ opens the unified files/chats menu",
+    ["All", "Files", "Chats", "Tab"].every((label) => tabText.includes(label)),
+    tabText,
+  );
   const allRows = await page.locator(".suggest-menu .suggest-row").allInnerTexts();
   verify(
     "FM-02 index bounded at 8, node_modules/.hidden excluded",
@@ -168,7 +172,9 @@ export async function runFileMentionChecks({
       document.querySelector(".suggest-menu .suggest-row")?.textContent?.includes("engine"),
     { timeout: 8000 },
   );
-  const engRows = await page.locator(".suggest-menu .suggest-row .suggest-detail").allInnerTexts();
+  const engRows = await page
+    .locator(".suggest-menu .suggest-row[title]")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("title") || ""));
   verify(
     "FM-03 frozen ranking — engine.ts names first, README out",
     engRows.length >= 2 &&
@@ -255,25 +261,39 @@ export async function runFileMentionChecks({
   // The settings snapshot reaches clientStore a hop after the invoke
   // resolves — wait until the popover wrapper is in the DOM.
   await page.waitForSelector(".ctx-add-btn", { timeout: 8000 });
-  // DL-01: the attach button opens the frozen popover, newest first.
+  // DL-01: the attach button opens the frozen unified context chest.
+  // Its default All overview is intentionally capped; the Files tab shows
+  // the complete files-and-attachments section used by these checks.
   await page.locator(".ctx-add-btn").click();
-  await page.waitForSelector(".dl-menu .dl-row", { timeout: 8000 });
-  // The action rows render immediately — wait out the loading state
-  // before reading the item rows.
-  await page.waitForSelector(".dl-loading", { state: "detached", timeout: 8000 });
-  const dlHead = await page.locator(".dl-menu .suggest-head").first().innerText();
-  verify("DL-01 popover header", dlHead === "Recent downloads", dlHead);
-  const dlRows = await page.locator(".dl-menu .dl-row .suggest-name").allInnerTexts();
-  // The reveal label follows the host platform, like DL-09: Finder on
-  // macOS, File Explorer on Windows.
-  const dlRowsJoined = dlRows.join("|");
+  await page
+    .locator(".dl-menu .dl-row", { hasText: "gamma-notes.txt" })
+    .first()
+    .waitFor({ timeout: 8000 });
+  await page
+    .locator('.dl-menu .quick-context-tabs [role="tab"]', { hasText: "Files" })
+    .first()
+    .dispatchEvent("mousedown");
+  await page
+    .locator(".dl-menu .quick-context-list .dl-row", { hasText: "alpha-report.pdf" })
+    .first()
+    .waitFor({ timeout: 8000 });
+  const dlHeads = await page.locator(".dl-menu .quick-context-section-label").allInnerTexts();
   verify(
-    "DL-02 newest-first listing, hidden/dir excluded, actions last",
-    dlRowsJoined ===
-      "gamma-notes.txt|beta-photo.png|alpha-report.pdf|Show in Finder|Choose Files…" ||
-      dlRowsJoined ===
-        "gamma-notes.txt|beta-photo.png|alpha-report.pdf|Show in File Explorer|Choose Files…",
-    dlRows,
+    "DL-01 files-and-attachments section",
+    dlHeads.includes("Files & attachments"),
+    dlHeads,
+  );
+  const dlRows = await page
+    .locator(".dl-menu .quick-context-list .dl-row .suggest-name")
+    .allInnerTexts();
+  const dlRowsJoined = dlRows.join("|");
+  const chooseLabel = await page.locator(".dl-menu .ctx-row-choose").innerText();
+  verify(
+    "DL-02 newest-first listing, hidden/dir excluded, choose action in top bar",
+    dlRowsJoined === "gamma-notes.txt|beta-photo.png|alpha-report.pdf" &&
+      chooseLabel.includes("Choose files") &&
+      (await page.locator(".dl-menu .dl-reveal").count()) === 0,
+    { dlRows, chooseLabel },
   );
   const sizes = await page.locator(".dl-menu .dl-size").allInnerTexts();
   verify("DL-03 real byte sizes render", sizes.every((s) => /B$|KB$|MB$/.test(s) || s === ""), sizes);
@@ -286,7 +306,7 @@ export async function runFileMentionChecks({
 
   // DL-05: Choose Files… passes through to the ordinary picker.
   await page.locator(".ctx-add-btn").click();
-  await page.locator(".dl-menu .dl-row", { hasText: "Choose Files…" }).dispatchEvent("mousedown");
+  await page.locator(".dl-menu .ctx-row-choose").dispatchEvent("mousedown");
   await page.locator(".attach-chip", { hasText: "chosen.txt" }).waitFor();
   verify("DL-05 Choose Files… reaches the native pick", true);
 
@@ -337,24 +357,32 @@ export async function runFileMentionChecks({
     window.tivano.invoke("settings:set", { recentDownloadsPicker: true }),
   );
 
-  // DL-09: zh-Hans — header, action rows and the empty string localize.
+  // DL-09: zh-Hans — section and choose action localize, with no macOS-only
+  // Finder wording in the unified chest.
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
   await page.locator(".ctx-add-btn").click();
-  await page.waitForSelector(".dl-menu .dl-row", { timeout: 8000 });
-  await page.waitForSelector(".dl-loading", { state: "detached", timeout: 8000 });
-  const zhHead = await page.locator(".dl-menu .suggest-head").first().innerText();
-  const zhRows = await page.locator(".dl-menu .dl-row .suggest-name").allInnerTexts();
-  // The reveal label follows the host platform: Finder on macOS, File
-  // Explorer on Windows — either localized string proves the slot.
+  await page
+    .locator('.dl-menu .quick-context-tabs [role="tab"]', { hasText: "文件" })
+    .first()
+    .dispatchEvent("mousedown");
+  await page
+    .locator(".dl-menu .quick-context-list .dl-row", { hasText: "alpha-report.pdf" })
+    .first()
+    .waitFor({ timeout: 8000 });
+  const zhHeads = await page.locator(".dl-menu .quick-context-section-label").allInnerTexts();
+  const zhRows = await page
+    .locator(".dl-menu .quick-context-list .dl-row")
+    .evaluateAll((rows) => rows.map((row) => row.textContent || ""));
+  const zhChoose = await page.locator(".dl-menu .ctx-row-choose").innerText();
   verify(
     "DL-09 zh labels",
-    zhHead === "最近下载" &&
-      (zhRows.includes("在 Finder 中显示") ||
-        zhRows.includes("在文件资源管理器中显示")) &&
-      zhRows.includes("选择文件…"),
-    { zhHead, zhRows },
+    zhHeads.includes("文件与附件") &&
+      zhChoose.includes("选择文件") &&
+      !zhRows.some((row) => row.includes("Finder")) &&
+      !zhChoose.includes("Finder"),
+    { zhHeads, zhRows, zhChoose },
   );
   await page.screenshot({ path: join(outDir, "downloads-popover-zh.png") });
   await page.locator(".ctx-add-btn").click(); // toggle the popover closed
@@ -397,14 +425,14 @@ export async function runFileMentionChecks({
     () =>
       [
         ...document.querySelectorAll(
-          ".suggest-menu .suggest-row .suggest-detail",
+          ".suggest-menu .suggest-row[title]",
         ),
-      ].some((d) => d.textContent === "src/fresh-created.ts"),
+      ].some((d) => d.getAttribute("title") === "src/fresh-created.ts"),
     { timeout: 8000 },
   );
   const freshRows = await page
-    .locator(".suggest-menu .suggest-row .suggest-detail")
-    .allInnerTexts();
+    .locator(".suggest-menu .suggest-row[title]")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("title") || ""));
   verify(
     "FM-11 created file is offered after the refresh",
     freshRows.includes("src/fresh-created.ts"),
