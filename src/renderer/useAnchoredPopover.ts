@@ -131,9 +131,9 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
     }
     anchor = anchor ?? cur.initialAnchor ?? undefined;
     if (!anchor) return;
-    const rect = el.getBoundingClientRect();
+    const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
     const popoverSize: PopoverSize =
-      rect.width > 0 && rect.height > 0
+      rect && rect.width > 0 && rect.height > 0
         ? { width: rect.width, height: rect.height }
         : cur.estimatedSize;
     const nextState = stepAnchoredPopover(stableRef.current, {

@@ -545,7 +545,8 @@ describe("P2-71 hook helpers and SSR rendering", () => {
     }
     const composer = readSrc("Composer.tsx");
     expect(composer).toContain('className="ctx-pop"');
-    expect(composer).toContain('className="ctx-add-menu suggest-menu dl-menu"');
+    expect(composer).toContain("ComposerContextMenu");
+    expect(readSrc("ComposerContextMenu.tsx")).toContain("quick-context-menu ctx-add-menu dl-menu");
     expect(composer).toContain("ctxPopRef");
     expect(composer).toContain("ctxMenuRef");
     expect(composer).toContain("maxWidth: 400");

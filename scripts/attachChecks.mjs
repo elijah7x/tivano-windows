@@ -383,7 +383,7 @@ export async function runAttachChecks({
   await page2.locator("textarea").first().waitFor();
   verify(
     "AT-13 zh context button label",
-    (await page2.locator("button.ctx-add-btn").getAttribute("aria-label")) === "添加上下文、文件和命令",
+    (await page2.locator("button.ctx-add-btn").getAttribute("aria-label")) === "添加文件、对话或技能",
   );
   await clickAttachPicker(page2);
   await page2.locator(".attach-chip").nth(7).waitFor();

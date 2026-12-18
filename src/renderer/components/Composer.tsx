@@ -10,17 +10,26 @@
 // steers behind it. The draft lives in the client store keyed by thread
 // id — switching threads, remounts and failed sends never lose text.
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import type { ChatThread, DownloadItem } from "../../shared/types";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import type { ChatThread } from "../../shared/types";
 import {
   builtinSlashCommands,
-  slashQueryAt,
+  quickSlashQueryAt,
   slashSuggestions,
   type SlashCommand,
 } from "../../shared/slashCommands";
-import { encodeThreadMentionToken, mentionQueryAt } from "../../shared/fileMention";
+import {
+  encodeThreadMentionToken,
+  mentionQueryAt,
+  threadMentionTokens,
+} from "../../shared/fileMention";
+import { matchingQuickChatThreads } from "../../shared/quickChatMatching";
+import { fontSizeOffsets } from "../../shared/typeScale";
+import { ComposerContextMenu } from "./ComposerContextMenu";
+import { textareaCaretAnchor } from "../textareaCaretAnchor";
 import { quoteExcerpt } from "../../shared/replyQuote";
 import { useT } from "../locale";
+import { threadDisplayTitle } from "../threadTitle";
 import { api, clientStore, tryCall } from "../client";
 import { chordLabel, effectiveChord } from "../../shared/shortcuts";
 import { AttachChip } from "./AttachChip";
@@ -30,10 +39,28 @@ import { FollowUpQueue } from "./FollowUpQueue";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
-function fmtSize(n: number): string {
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
-  return `${n} B`;
+type MentionFilter = "all" | "files" | "chats";
+type MentionRow =
+  | { kind: "file"; path: string }
+  | { kind: "chat"; thread: ChatThread; detail: string };
+
+function baseName(path: string): string {
+  const clean = path.replace(/\/$/, "");
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || clean;
+}
+
+function parentName(path: string): string {
+  const clean = path.replace(/\/$/, "");
+  const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  return idx > 0 ? clean.slice(0, idx) : "";
+}
+
+function slashDetailText(
+  row: { detail: string; isBuiltIn: boolean },
+  t: (key: string, ...vars: string[]) => string,
+): string {
+  return row.isBuiltIn ? t(row.detail) : row.detail;
 }
 
 /** F19: compact token count — 12.8k under 1M, 1.2M above. */
@@ -193,32 +220,89 @@ export function Composer(props: {
   const [caret, setCaret] = useState(0);
   const [selIdx, setSelIdx] = useState(0);
   const [dismissedText, setDismissedText] = useState<string | null>(null);
-  const slash = readOnly ? null : slashQueryAt(text, caret);
+  // Frozen ComposerTextView: quick slash tokens may begin anywhere in a
+  // sentence, while @ suggestions use the whitespace-bounded token under the
+  // caret. Provider skills are part of the same slash candidate list.
+  const slash = readOnly ? null : quickSlashQueryAt(text, caret);
   const mention = readOnly || slash ? null : mentionQueryAt(text, caret);
   const mode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
   const recent = clientStore.snapshot?.recentCommands?.[mode] ?? [];
+  const [providerCommands, setProviderCommands] = useState<SlashCommand[]>([]);
+  const [providerCommandError, setProviderCommandError] = useState<string | null>(null);
+  const commandSeq = useRef(0);
+  const commandLoadRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const loadProviderCommands = useCallback((force = false): Promise<void> => {
+    if (!thread.projectId) {
+      commandSeq.current += 1;
+      commandLoadRef.current = null;
+      setProviderCommands([]);
+      setProviderCommandError(null);
+      return Promise.resolve();
+    }
+    const key = thread.projectId;
+    const pending = commandLoadRef.current;
+    if (!force && pending?.key === key) return pending.promise;
+    const seq = ++commandSeq.current;
+    const promise = (async () => {
+      try {
+        const rows = await api().invoke("slash:list", { projectId: key, force }) as {
+          commands?: SlashCommand[];
+          error?: string | null;
+        };
+        if (seq !== commandSeq.current) return;
+        setProviderCommands(Array.isArray(rows.commands) ? rows.commands : []);
+        setProviderCommandError(rows.error ?? null);
+      } catch (err) {
+        if (seq !== commandSeq.current) return;
+        setProviderCommandError((err as Error)?.message ?? String(err));
+      }
+    })();
+    commandLoadRef.current = { key, promise };
+    void promise.then(() => {
+      if (commandLoadRef.current?.promise === promise) commandLoadRef.current = null;
+    });
+    return promise;
+  }, [thread.projectId]);
+  useEffect(() => {
+    loadProviderCommands();
+  }, [loadProviderCommands]);
+  // Frozen commandSuggestions: compact is offered only when the slash
+  // token is the whole prompt; plan and provider skills remain available
+  // anywhere a whitespace-bounded slash word begins.
+  const slashHasOtherText = slash
+    ? slash.start > 0 || text.slice(slash.end).trim().length > 0
+    : false;
   const slashItems =
     slash && dismissedText !== text
       ? slashSuggestions(
-          builtinSlashCommands(clientStore.snapshot?.info?.supportsCompact === true),
+          [
+            ...builtinSlashCommands(
+              clientStore.snapshot?.info?.supportsCompact === true && !slashHasOtherText,
+            ),
+            ...providerCommands,
+          ],
           slash.query,
           recent,
         )
       : [];
 
-  // @-mention results come from main's file index — the request is
-  // re-issued per keystroke and a stale answer (caret moved on, like the
-  // frozen Task.isCancelled drop) is discarded instead of applied.
+  // Frozen ComposerView.SuggestionState: one typed @ surface contains files
+  // and chats. Compact overview filtering needs no user control, but when the
+  // query only matches one family the menu narrows itself to that family.
   const [fileItems, setFileItems] = useState<string[]>([]);
+  const [mentionFilterSelection, setMentionFilterSelection] = useState<{ start: number; filter: MentionFilter } | null>(null);
+  const mentionFilter: MentionFilter =
+    mention && mentionFilterSelection?.start === mention.start ? mentionFilterSelection.filter : "all";
+
   useEffect(() => {
-    if (!mention || dismissedText === text) {
+    if (!mention || dismissedText === text || mentionFilter === "chats") {
       setFileItems([]);
       return;
     }
     let live = true;
     const q = mention.query;
     void api()
-      .invoke("mention:search", { threadId: thread.id, query: q })
+      .invoke("mention:search", { threadId: thread.id, query: q, limit: 12 })
       .then((r) => {
         if (live) setFileItems((r as { paths: string[] }).paths);
       })
@@ -228,13 +312,72 @@ export function Composer(props: {
     return () => {
       live = false;
     };
-  }, [mention?.start, mention?.query, dismissedText, text, thread.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mention?.start, mention?.query, mentionFilter, dismissedText, text, thread.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fileRows =
-    mention && dismissedText !== text ? fileItems : [];
+  const chatMatches = useMemo(() => {
+    const snapshot = clientStore.snapshot;
+    if (!mention || !snapshot || mentionFilter === "files") return [];
+    return matchingQuickChatThreads({
+      query: mention.query,
+      threads: snapshot.threads,
+      projects: snapshot.projects,
+      excludingThreadId: thread.id,
+      preferredProjectId: thread.projectId ?? null,
+      limit: mentionFilter === "chats" ? 16 : 12,
+      labels: {
+        standalone: t("Standalone"),
+        running: t("Running"),
+        oneTurn: t("1 turn"),
+        manyTurns: (count: number) => t("%d turns", String(count)),
+        newThread: t("New thread"),
+      },
+    });
+  }, [mention, mentionFilter, thread.id, thread.projectId, t]);
+
+  const mentionRows = useMemo<MentionRow[]>(() => {
+    if (!mention || dismissedText === text) return [];
+    const rows: MentionRow[] = [];
+    if (mentionFilter !== "chats") {
+      rows.push(...fileItems.map((path) => ({ kind: "file" as const, path })));
+    }
+    if (mentionFilter !== "files") {
+      rows.push(...chatMatches.map((hit) => ({
+        kind: "chat" as const,
+        thread: hit.thread,
+        detail: hit.detail,
+      })));
+    }
+    return rows;
+  }, [mention, dismissedText, text, mentionFilter, fileItems, chatMatches]);
+
   const items = slashItems;
-  const suggestOpen = items.length > 0 || fileRows.length > 0;
-  const sel = Math.min(selIdx, Math.max(0, (items.length || fileRows.length) - 1));
+  const suggestOpen = items.length > 0 || mentionRows.length > 0 || (!!mention && mentionFilter !== "all" && dismissedText !== text);
+  const rowCount = items.length || mentionRows.length;
+  const sel = Math.min(selIdx, Math.max(0, rowCount - 1));
+  const suggestionTokenStart = mention?.start ?? slash?.start ?? caret;
+  const suggestionWidth = Math.min(
+    450,
+    Math.max(300, Math.floor(
+      typeof taRef.current?.getBoundingClientRect === "function"
+        ? taRef.current.getBoundingClientRect().width
+        : 450,
+    )),
+  );
+  const uiOffset = fontSizeOffsets(clientStore.snapshot?.settings.fontSizes).ui;
+  const suggestionHeight = Math.min(440, 44 + Math.max(rowCount, 1) * (26 + uiOffset));
+  const { popRef: suggestMenuRef, position: suggestMenuPos } = useAnchoredPopover<HTMLDivElement>({
+    open: suggestOpen,
+    targetKey: suggestOpen ? `${thread.id}:${suggestionTokenStart}` : null,
+    getAnchorRect: () => (taRef.current ? textareaCaretAnchor(taRef.current, suggestionTokenStart) : null),
+    estimatedSize: { width: suggestionWidth, height: suggestionHeight },
+    preferredSide: "top",
+    align: "start",
+    constrainSideHeight: true,
+    gap: 6,
+    maxWidth: suggestionWidth,
+    maxHeight: 440,
+    layoutKey: `${rowCount}:${mentionFilter}:${suggestionWidth}`,
+  });
 
   // P0-12: the editor owns the full card width and grows to five lines,
   // then scrolls (frozen ComposerEditorField.maxComposerLines = 5).
@@ -252,9 +395,14 @@ export function Composer(props: {
 
   const insertAtCaret = (token: string) => {
     const at = Math.max(0, Math.min(caret, text.length));
-    const next = text.slice(0, at) + token + text.slice(at);
+    const selectionEndRaw = taRef.current?.selectionEnd;
+    const end = Math.max(at, Math.min(typeof selectionEndRaw === "number" ? selectionEndRaw : at, text.length));
+    let inserted = token;
+    if (at > 0 && !/\s/.test(text[at - 1] ?? "") && !/^\s/.test(inserted)) inserted = " " + inserted;
+    if (!/\s$/.test(inserted)) inserted += " ";
+    const next = text.slice(0, at) + inserted + text.slice(end);
     clientStore.setDraft(thread.id, next);
-    const pos = at + token.length;
+    const pos = at + inserted.length;
     setCaret(pos);
     requestAnimationFrame(() => {
       const el = taRef.current;
@@ -265,18 +413,90 @@ export function Composer(props: {
     });
   };
 
+  /** Frozen ComposerView.removeModelRanges: every occurrence goes, walking
+   *  backwards so earlier ranges stay valid, and one adjacent separator goes
+   *  with each token. */
+  const removeRangesCollapsingSpaces = (ranges: { start: number; end: number }[]) => {
+    let next = text;
+    let pos = caret;
+    for (const range of [...ranges].sort((a, b) => b.start - a.start)) {
+      let from = range.start;
+      let to = range.end;
+      if (next.charAt(to) === " ") to += 1;
+      else if (next.charAt(from - 1) === " ") from -= 1;
+      next = next.slice(0, from) + next.slice(to);
+      pos = Math.max(0, from);
+    }
+    clientStore.setDraft(thread.id, next);
+    setCaret(pos);
+    requestAnimationFrame(() => {
+      const el = taRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
+  const threadMentionedInDraft = (threadId: string) =>
+    threadMentionTokens(text).some((token) => token.threadId === threadId.toLowerCase());
+  const removeThreadMentionFromDraft = (threadId: string) => {
+    removeRangesCollapsingSpaces(
+      threadMentionTokens(text).filter((token) => token.threadId === threadId.toLowerCase()),
+    );
+  };
+  const fileMentionRangesInDraft = (rawPath: string) => {
+    const path = rawPath.replace(/\/$/, "");
+    const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`, "g");
+    const ranges: { start: number; end: number }[] = [];
+    for (;;) {
+      const found = re.exec(text);
+      if (!found) break;
+      const leadingWhitespace = found[1] ?? "";
+      const wholeMatch = found[0] ?? "";
+      ranges.push({
+        start: found.index + leadingWhitespace.length,
+        end: found.index + wholeMatch.length,
+      });
+      if (wholeMatch.length === 0) re.lastIndex += 1;
+    }
+    return ranges;
+  };
+  const fileMentionedInDraft = (rawPath: string) => fileMentionRangesInDraft(rawPath).length > 0;
+  const removeFileMentionFromDraft = (rawPath: string) => {
+    removeRangesCollapsingSpaces(fileMentionRangesInDraft(rawPath));
+  };
+  const togglePlanMode = () => {
+    // Frozen togglePlanMode: a legacy plan chip peels off as the thread's
+    // interaction mode flips.
+    if (command?.name === "plan") clientStore.setDraftCommand(thread.id, undefined);
+    tryCall("threads:set-interaction-mode", {
+      threadId: thread.id,
+      mode: planOn ? "build" : "plan",
+    });
+  };
   const pick = (c: SlashCommand) => {
     // Frozen pick(): the typed slash word leaves the draft. The built-in
     // plan command never becomes a chip — it flips the thread's
     // interaction mode (frozen togglePlanMode).
     if (slash) {
-      const next = text.slice(0, slash.start) + text.slice(slash.end);
+      // Frozen inline slash removal: when the word is bounded by spaces its
+      // leading separator goes with it, so "hello /compact world" collapses
+      // to "hello world" instead of leaving a double space.
+      let removeStart = slash.start;
+      if (
+        slash.start > 0 &&
+        text.charAt(slash.start - 1) === " " &&
+        (slash.end >= text.length || text.charAt(slash.end) === " ")
+      )
+        removeStart = slash.start - 1;
+      const next = text.slice(0, removeStart) + text.slice(slash.end);
       clientStore.setDraft(thread.id, next);
-      setCaret(slash.start);
+      setCaret(removeStart);
     }
     if (c.isBuiltIn && c.name === "plan") {
-      const nextMode = thread.interactionMode === "plan" ? "build" : "plan";
-      tryCall("threads:set-interaction-mode", { threadId: thread.id, mode: nextMode });
+      togglePlanMode();
     } else {
       clientStore.setDraftCommand(thread.id, {
         name: c.name,
@@ -287,13 +507,13 @@ export function Composer(props: {
     setSelIdx(0);
     taRef.current?.focus();
   };
-  const pickFile = (path: string) => {
+  const replaceMention = (token: string) => {
     if (!mention) return;
-    // Frozen pick(): replace the typed "@query" word with "@path ".
-    const next = `${text.slice(0, mention.start)}@${path} ${text.slice(caret)}`;
+    // Frozen pick(): replace the typed "@query" word with the selected token.
+    const next = `${text.slice(0, mention.start)}${token} ${text.slice(caret)}`;
     clientStore.setDraft(thread.id, next);
     setSelIdx(0);
-    const pos = mention.start + path.length + 2;
+    const pos = mention.start + token.length + 1;
     setCaret(pos);
     requestAnimationFrame(() => {
       const el = taRef.current;
@@ -303,6 +523,9 @@ export function Composer(props: {
       }
     });
   };
+  const pickFile = (path: string) => replaceMention(`@${path.replace(/\/$/, "")}`);
+  const pickChatMention = (target: ChatThread) =>
+    replaceMention(encodeThreadMentionToken(target.id, threadDisplayTitle(target.title, t) || t("Untitled")));
   const providerName =
     props.mode === "synthetic-stdio"
       ? t("Synthetic stdio")
@@ -319,24 +542,22 @@ export function Composer(props: {
     else void clientStore.sendDraft(thread.id);
   };
 
-  // P0-12: the context (@) trigger — frozen ContextAddButton opening
-  // ComposerContextPopover: file mentions, thread mentions, the command
-  // list with the plan toggle, and the attachment rows (recent downloads
-  // first, then the file dialog).
+  // P0-15: the context (@) trigger opens the frozen ComposerContextPopover —
+  // one searchable surface for files, chats, skills and recent attachments.
   const [ctxOpen, setCtxOpen] = useState(false);
-  const [ctxItems, setCtxItems] = useState<DownloadItem[] | null>(null);
   const ctxButtonRef = useRef<HTMLButtonElement>(null);
   const { popRef: ctxMenuRef, position: ctxMenuPos } = useAnchoredPopover<HTMLDivElement>({
     open: ctxOpen,
     targetKey: ctxOpen ? `${thread.id}:ctx-add` : null,
     anchorRef: ctxButtonRef,
-    estimatedSize: { width: 340, height: 320 },
+    estimatedSize: { width: 400, height: 420 },
     preferredSide: "top",
     align: "end",
     constrainSideHeight: true,
     gap: 6,
     maxWidth: 400,
-    layoutKey: `${ctxItems === null ? "loading" : ctxItems.length}:${thread.interactionMode ?? "build"}`,
+    maxHeight: 440,
+    layoutKey: `${thread.interactionMode ?? "build"}:${providerCommands.length}`,
   });
   useEffect(() => {
     if (!ctxOpen) return;
@@ -359,25 +580,16 @@ export function Composer(props: {
       window.removeEventListener("blur", blur);
     };
   }, [ctxOpen, ctxMenuRef]);
-  const toggleContextMenu = async () => {
-    if (ctxOpen) {
-      setCtxOpen(false);
-      return;
-    }
-    setCtxOpen(true);
-    setCtxItems(null);
-    try {
-      const items = (await api().invoke("downloads:list", {})) as DownloadItem[];
-      setCtxItems(items);
-    } catch {
-      setCtxItems([]);
-    }
+  const toggleContextMenu = () => {
+    if (!ctxOpen) void loadProviderCommands(false);
+    setCtxOpen(!ctxOpen);
   };
   const pickDownload = async (id: string) => {
     setCtxOpen(false);
     const r = await clientStore.attachDownloads(thread.id, [id]);
     attachNoteFor(r.dropped);
   };
+  const focusComposer = () => taRef.current?.focus();
 
   // F05 paste/drop — frozen ComposerTextView.paste: file URLs and
   // textless image data attach instead of inserting text. The renderer
@@ -530,17 +742,39 @@ export function Composer(props: {
           <div className="composer-input-wrap">
             {suggestOpen && (
               <div
+                ref={suggestMenuRef}
                 className="suggest-menu"
                 role="listbox"
                 aria-label={
                   items.length > 0
                     ? t("Commands · Recently used first")
-                    : t("Files")
+                    : t("Files & chats")
                 }
+                style={suggestMenuPos ? {
+                  ...anchoredPopoverStyle(suggestMenuPos),
+                  width: suggestionWidth,
+                  height: suggestionHeight,
+                } : undefined}
               >
                 {items.length > 0 ? (
                   <>
                     <div className="suggest-head">{t("Commands · Recently used first")}</div>
+                    {providerCommandError && (
+                      <>
+                        <div className="quick-command-error">{providerCommandError}</div>
+                        <button
+                          type="button"
+                          className="quick-command-retry"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            void loadProviderCommands(true);
+                          }}
+                        >
+                          <span className="quick-suggest-icon" aria-hidden="true">↻</span>
+                          <span>{t("Retry loading commands")}</span>
+                        </button>
+                      </>
+                    )}
                     {items.map((c, i) => (
                       <button
                         key={c.name}
@@ -554,29 +788,71 @@ export function Composer(props: {
                         }}
                       >
                         <span className="suggest-name">/{c.name}</span>
-                        <span className="suggest-detail">{t(c.detail)}</span>
+                        <span className="suggest-detail">{slashDetailText(c, t)}</span>
                       </button>
                     ))}
                   </>
                 ) : (
                   <>
-                  <div className="suggest-head">{t("Files")}</div>
-                    {fileRows.map((p, i) => (
+                    <div className="quick-suggest-tabs" role="tablist" aria-label={t("Files & chats")}>
+                      {(["all", "files", "chats"] as MentionFilter[]).map((filter) => (
+                        <button
+                          key={filter}
+                          type="button"
+                          role="tab"
+                          aria-selected={mentionFilter === filter}
+                          className={mentionFilter === filter ? "on" : ""}
+                          onMouseEnter={() => setSelIdx(0)}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            if (mention) setMentionFilterSelection({ start: mention.start, filter });
+                            setSelIdx(0);
+                            taRef.current?.focus();
+                          }}
+                        >
+                          {filter === "all" ? t("All") : filter === "files" ? t("Files") : t("Chats")}
+                        </button>
+                      ))}
+                      <span className="quick-suggest-tabhint" aria-hidden="true">Tab</span>
+                    </div>
+                    {mentionRows.length === 0 && (
+                      <div className="quick-suggest-empty">
+                        {mentionFilter === "files" ? t("No matching files") : mentionFilter === "chats" ? t("No matching chats") : t("No matching items")}
+                      </div>
+                    )}
+                    {mentionRows.map((row, i) => row.kind === "file" ? (
                       <button
-                        key={p}
+                        key={`file:${row.path}`}
                         role="option"
                         aria-selected={i === sel}
                         className={`suggest-row${i === sel ? " sel" : ""}`}
+                        title={row.path}
                         onMouseEnter={() => setSelIdx(i)}
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          pickFile(p);
+                          pickFile(row.path);
                         }}
                       >
-                        <span className="suggest-name">
-                          {p.slice(p.lastIndexOf("/") + 1)}
-                        </span>
-                        <span className="suggest-detail">{p}</span>
+                        <span className="quick-suggest-icon" aria-hidden="true">{row.path.endsWith("/") ? "📁" : "📄"}</span>
+                        <span className="suggest-name">{baseName(row.path)}</span>
+                        <span className="suggest-detail">{parentName(row.path)}</span>
+                      </button>
+                    ) : (
+                      <button
+                        key={`chat:${row.thread.id}`}
+                        role="option"
+                        aria-selected={i === sel}
+                        className={`suggest-row ctx-row-thread${i === sel ? " sel" : ""}`}
+                        onMouseEnter={() => setSelIdx(i)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          pickChatMention(row.thread);
+                        }}
+                      >
+                        <span className="quick-context-row-icon" aria-hidden="true">💬</span>
+                        <span className="suggest-name">{threadDisplayTitle(row.thread.title, t) || t("Untitled")}</span>
+                        <span className="suggest-detail">{row.detail}</span>
+                        {threadMentionTokens(text).some((token) => token.threadId === row.thread.id.toLowerCase()) && <span className="quick-check">✓</span>}
                       </button>
                     ))}
                   </>
@@ -627,7 +903,7 @@ export function Composer(props: {
                   }
                   if (e.key === "ArrowDown") {
                     e.preventDefault();
-                    const rows = items.length || fileRows.length;
+                    const rows = items.length || mentionRows.length;
                     setSelIdx((i) => Math.min(rows - 1, i + 1));
                     return;
                   }
@@ -636,12 +912,23 @@ export function Composer(props: {
                     setDismissedText(text);
                     return;
                   }
+                  if (e.key === "Tab" && items.length === 0 && mention) {
+                    e.preventDefault();
+                    const nextFilter: MentionFilter = mentionFilter === "all" ? "files" : mentionFilter === "files" ? "chats" : "all";
+                    setMentionFilterSelection({ start: mention.start, filter: nextFilter });
+                    setSelIdx(0);
+                    return;
+                  }
                   if (e.key === "Enter" || e.key === "Tab") {
                     e.preventDefault();
-                    const item = items.length > 0 ? items[sel] : fileRows[sel];
+                    const item = items.length > 0 ? items[sel] : mentionRows[sel];
                     if (item === undefined) return;
                     if (items.length > 0) pick(item as SlashCommand);
-                    else pickFile(item as string);
+                    else {
+                      const row = item as MentionRow;
+                      if (row.kind === "file") pickFile(row.path);
+                      else pickChatMention(row.thread);
+                    }
                     return;
                   }
                 }
@@ -725,141 +1012,68 @@ export function Composer(props: {
                 ref={ctxButtonRef}
                 type="button"
                 className={`ctx-add-btn${ctxOpen ? " on" : ""}`}
-                title={t("Add context, files and commands")}
-                aria-label={t("Add context, files and commands")}
+                title={t("Add files, chats, or skills")}
+                aria-label={t("Add files, chats, or skills")}
                 aria-haspopup="menu"
                 aria-expanded={ctxOpen}
                 disabled={readOnly}
                 onClick={() => void toggleContextMenu()}
               >
-                @
+                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                  <circle cx="7.9" cy="8" r="2.35" />
+                  <path d="M10.25 5.65V8.8A1.75 1.75 0 0 0 13.75 8.8V8A5.75 5.75 0 1 0 11.38 12.65" />
+                </svg>
               </button>
               {ctxOpen && (
-                <div
-                  ref={ctxMenuRef}
-                  className="ctx-add-menu suggest-menu dl-menu"
-                  role="menu"
-                  aria-label={t("Add context")}
+                <ComposerContextMenu
+                  menuRef={ctxMenuRef}
+                  snapshot={clientStore.snapshot}
+                  currentThreadId={thread.id}
+                  preferredProjectId={thread.projectId ?? null}
+                  draftText={text}
+                  attachedNames={attachments.map((row) => row.name)}
+                  activeCommandName={command?.name}
+                  isPlanMode={planOn}
+                  providerCommands={providerCommands}
+                  providerCommandError={providerCommandError}
+                  onRetryCommands={() => loadProviderCommands(true)}
+                  onClose={() => setCtxOpen(false)}
+                  onChooseFiles={() => void attach()}
+                  onToggleFileMention={(path) => {
+                    if (fileMentionedInDraft(path)) {
+                      removeFileMentionFromDraft(path);
+                    } else {
+                      insertAtCaret(`@${path} `);
+                    }
+                  }}
+                  onToggleThreadMention={(target) => {
+                    if (threadMentionedInDraft(target.id)) {
+                      removeThreadMentionFromDraft(target.id);
+                    } else {
+                      insertAtCaret(encodeThreadMentionToken(target.id, threadDisplayTitle(target.title, t) || t("Untitled")) + " ");
+                    }
+                  }}
+                  onSelectCommand={(row) => {
+                    if (row && row.isBuiltIn && row.name === "plan") {
+                      togglePlanMode();
+                    } else {
+                      clientStore.setDraftCommand(
+                        thread.id,
+                        row
+                          ? {
+                              name: row.name,
+                              detail: row.detail,
+                              isBuiltIn: row.isBuiltIn,
+                            }
+                          : undefined,
+                      );
+                    }
+                  }}
+                  onTogglePlanMode={togglePlanMode}
+                  onAttachDownload={(item) => void pickDownload(item.id)}
+                  onFocusEditor={focusComposer}
                   style={anchoredPopoverStyle(ctxMenuPos)}
-                >
-                  {dlPicker && (
-                    <>
-                      <div className="suggest-head">{t("Recent downloads")}</div>
-                      {ctxItems === null && (
-                        <div className="dl-loading" aria-label={t("Loading")}>…</div>
-                      )}
-                      {ctxItems !== null &&
-                        ctxItems.slice(0, 5).map((d) => (
-                          <button
-                            key={d.id}
-                            role="menuitem"
-                            className="suggest-row dl-row"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              void pickDownload(d.id);
-                            }}
-                          >
-                            <span className="dl-icon" aria-hidden="true">{d.isImage ? "🖼" : "📄"}</span>
-                            <span className="suggest-name">{d.name}</span>
-                            <span className="suggest-detail dl-size">{d.size > 0 ? fmtSize(d.size) : ""}</span>
-                          </button>
-                        ))}
-                      <button
-                        role="menuitem"
-                        className="suggest-row dl-row"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setCtxOpen(false);
-                          void api().invoke("downloads:reveal", {});
-                        }}
-                      >
-                        <span className="dl-icon" aria-hidden="true">📂</span>
-                        <span className="suggest-name">{t(isDarwin2 ? "Show in Finder" : "Show in File Explorer")}</span>
-                      </button>
-                    
-                    </>
-                  )}
-                  <div className="suggest-head">{t("Files")}</div>
-                  <button
-                    role="menuitem"
-                    className="suggest-row ctx-row-mention"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setCtxOpen(false);
-                      insertAtCaret("@");
-                    }}
-                  >
-                    <span className="suggest-name">{t("Mention a file")}</span>
-                    <span className="suggest-detail">@</span>
-                  </button>
-                  <button
-                    role="menuitem"
-                    className="suggest-row dl-row ctx-row-choose"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setCtxOpen(false);
-                      void attach();
-                    }}
-                  >
-                    <span className="suggest-name">{t("Choose Files…")}</span>
-                  </button>
-                  {otherThreads.length > 0 && (
-                    <>
-                      <div className="suggest-head">{t("Threads")}</div>
-                      {otherThreads.map((x) => (
-                        <button
-                          key={x.id}
-                          role="menuitem"
-                          className="suggest-row ctx-row-thread"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            setCtxOpen(false);
-                            insertAtCaret(
-                              encodeThreadMentionToken(x.id, x.title || t("Untitled")) + " ",
-                            );
-                          }}
-                        >
-                          <span className="suggest-name">{x.title || t("Untitled")}</span>
-                        </button>
-                      ))}
-                    </>
-                  )}
-                  <div className="suggest-head">{t("Commands")}</div>
-                  <button
-                    role="menuitemradio"
-                    aria-checked={planOn}
-                    className="suggest-row ctx-row-plan"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setCtxOpen(false);
-                      tryCall("threads:set-interaction-mode", {
-                        threadId: thread.id,
-                        mode: planOn ? "build" : "plan",
-                      });
-                    }}
-                  >
-                    <span className="suggest-name">{t("Turn plan mode on or off")}</span>
-                    <span className="suggest-detail" aria-hidden="true">{planOn ? "✓" : ""}</span>
-                  </button>
-                  {supportsCompact && (
-                    <button
-                      role="menuitem"
-                      className="suggest-row ctx-row-compact"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        setCtxOpen(false);
-                        clientStore.setDraftCommand(thread.id, {
-                          name: "compact",
-                          detail: "Summarize the conversation to free up context",
-                          isBuiltIn: true,
-                        });
-                      }}
-                    >
-                      <span className="suggest-name">{t("Summarize the conversation to free up context")}</span>
-                      <span className="suggest-detail">/compact</span>
-                    </button>
-                  )}
-                </div>
+                />
               )}
             </span>
             <ContextMeter thread={thread} />

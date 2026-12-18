@@ -49,6 +49,8 @@ import {
 import { matchingQuickChatDownloads, quickChatFilesEmptyLabel } from "../../shared/quickChatDownloads";
 import { fontSizeOffsets } from "../../shared/typeScale";
 import { applyTheme } from "../theme";
+import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { textareaCaretAnchor } from "../textareaCaretAnchor";
 import {
   fontForText,
   measureTextWidth,
@@ -244,7 +246,6 @@ function QuickChatInner() {
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const suggestRef = useRef<HTMLDivElement>(null);
   const loadSeq = useRef(0);
   const mentionSeq = useRef(0);
   const contextSeq = useRef(0);
@@ -836,6 +837,37 @@ function QuickChatInner() {
   const suggestionRowCount = mentionUiOpen ? mentionRows.length : slashRows.length;
   const sel = Math.min(selIdx, Math.max(0, suggestionRowCount - 1));
 
+  // Frozen ComposerTextView.showSuggestions: the menu anchors to the start
+  // of the active token (not the whole composer), keeps its first vertical
+  // side while the token remains open, and follows soft-wrapped text.
+  const suggestionTokenStart = mentionUiOpen ? mention?.start : slash?.start;
+  const suggestionWidth = Math.min(
+    450,
+    Math.max(300, Math.floor(
+      typeof areaRef.current?.getBoundingClientRect === "function"
+        ? areaRef.current.getBoundingClientRect().width
+        : 450,
+    )),
+  );
+  const uiOffset = fontSizeOffsets(snapshot?.settings.fontSizes).ui;
+  const frozenRowCount = mentionUiOpen ? Math.max(suggestionRowCount, 1) + 1 : suggestionRowCount;
+  const suggestionHeight = Math.min(440, 44 + Math.max(frozenRowCount, 1) * (26 + uiOffset));
+  const { popRef: suggestRef, position: suggestPos } = useAnchoredPopover<HTMLDivElement>({
+    open: suggestionsOpen,
+    targetKey: suggestionsOpen ? `quick:${suggestionTokenStart ?? 0}` : null,
+    getAnchorRect: () => areaRef.current
+      ? textareaCaretAnchor(areaRef.current, suggestionTokenStart ?? caret)
+      : null,
+    estimatedSize: { width: suggestionWidth, height: suggestionHeight },
+    preferredSide: "top",
+    align: "start",
+    constrainSideHeight: true,
+    gap: 6,
+    maxWidth: suggestionWidth,
+    maxHeight: 440,
+    layoutKey: `${suggestionRowCount}:${mentionFilter}:${suggestionWidth}`,
+  });
+
   useEffect(() => {
     if (!suggestionsOpen) return;
     const row = suggestRef.current?.querySelector?.('[aria-selected="true"]');
@@ -943,11 +975,15 @@ function QuickChatInner() {
 
   const insertContextToken = (token: string) => {
     const at = Math.max(0, Math.min(caret, text.length));
+    const selectionEndRaw = areaRef.current?.selectionEnd;
+    const end = Math.max(at, Math.min(typeof selectionEndRaw === "number" ? selectionEndRaw : at, text.length));
     const before = text.slice(0, at);
-    const after = text.slice(at);
-    const leading = before.length > 0 && !/\s$/.test(before) ? " " : "";
-    const trailing = after.length > 0 && !/^\s/.test(after) ? " " : "";
-    const insertion = `${leading}${token}${trailing || (after.length === 0 ? " " : "")}`;
+    const after = text.slice(end);
+    const leading = before.length > 0 && !/\s$/.test(before) && !/^\s/.test(token) ? " " : "";
+    // Frozen ComposerTextView.insertAtSelection unconditionally adds the
+    // trailing separator unless the token already ends in whitespace.
+    const trailing = /\s$/.test(token) ? "" : " ";
+    const insertion = `${leading}${token}${trailing}`;
     const next = before + insertion + after;
     const pos = at + insertion.length;
     setText(next);
@@ -979,22 +1015,53 @@ function QuickChatInner() {
     });
   };
 
+  const removeRangesCollapsingSpaces = (ranges: { start: number; end: number }[]) => {
+    // Frozen removeModelRanges: every occurrence goes, walking backwards so
+    // earlier ranges stay valid, and one adjacent separator goes with each.
+    let next = text;
+    let pos = caret;
+    for (const range of [...ranges].sort((a, b) => b.start - a.start)) {
+      let from = range.start;
+      let to = range.end;
+      if (next.charAt(to) === " ") to += 1;
+      else if (next.charAt(from - 1) === " ") from -= 1;
+      next = next.slice(0, from) + next.slice(to);
+      pos = Math.max(0, from);
+    }
+    setText(next);
+    setCaret(pos);
+    nextFrame(() => {
+      const el = areaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
   const toggleContextFile = (rawPath: string) => {
     const path = rawPath.replace(/\/$/, "");
     const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`);
-    const found = re.exec(text);
-    if (found) {
+    const re = new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`, "g");
+    const ranges: { start: number; end: number }[] = [];
+    for (;;) {
+      const found = re.exec(text);
+      if (!found) break;
       const leadingWhitespace = found[1] ?? "";
       const wholeMatch = found[0] ?? "";
-      removeRangeCollapsingSpace(found.index + leadingWhitespace.length, found.index + wholeMatch.length);
+      ranges.push({
+        start: found.index + leadingWhitespace.length,
+        end: found.index + wholeMatch.length,
+      });
+      if (wholeMatch.length === 0) re.lastIndex += 1;
     }
+    if (ranges.length > 0) removeRangesCollapsingSpaces(ranges);
     else insertContextToken(`@${path}`);
   };
 
   const toggleContextThread = (thread: ChatThread) => {
-    const token = threadMentionTokens(text).find((entry) => entry.threadId === thread.id.toLowerCase());
-    if (token) removeRangeCollapsingSpace(token.start, token.end);
+    const tokens = threadMentionTokens(text).filter((entry) => entry.threadId === thread.id.toLowerCase());
+    if (tokens.length > 0) removeRangesCollapsingSpaces(tokens);
     else insertContextToken(encodeThreadMentionToken(thread.id, threadDisplayTitle(thread.title, t) || t("Untitled")));
   };
 
@@ -1495,6 +1562,11 @@ function QuickChatInner() {
               className="quick-suggest"
               role="listbox"
               aria-label={mentionUiOpen ? t("Mention") : t("Commands · Recently used first")}
+              style={suggestPos ? {
+                ...anchoredPopoverStyle(suggestPos),
+                width: suggestionWidth,
+                height: suggestionHeight,
+              } : undefined}
             >
               {mentionUiOpen ? (
                 <>
@@ -1517,7 +1589,9 @@ function QuickChatInner() {
                     <span className="quick-suggest-tabhint" aria-hidden="true">Tab</span>
                   </div>
                   {mentionRows.length === 0 ? (
-                    <div className="quick-suggest-empty">{t("No results")}</div>
+                    <div className="quick-suggest-empty">
+                      {mentionFilter === "files" ? t("No matching files") : mentionFilter === "chats" ? t("No matching chats") : t("No matching items")}
+                    </div>
                   ) : (
                     mentionRows.map((row, i) => (
                       <button
@@ -1739,7 +1813,7 @@ function QuickChatInner() {
                 )}
                 <div className="quick-context-list">
                   {contextLoading && (
-                    <div className="quick-context-loading" aria-label={t("Loading")}>
+                    <div className="quick-context-loading dl-loading" aria-label={t("Loading")}>
                       <span className="quick-context-spinner" aria-hidden="true" />
                     </div>
                   )}
