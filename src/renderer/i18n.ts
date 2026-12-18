@@ -291,6 +291,7 @@ const zhHans: Record<string, string> = {
   "Command palette": "命令面板",
   "Search threads, projects and actions": "搜索对话、项目与操作",
   "Nothing matches “%@”": "没有匹配“%@”的结果",
+  "Show all %@ archived matches": "显示全部 %@ 条已归档匹配",
   "Toggle terminal": "切换终端",
   "Toggle changes": "切换更改",
   "Switch to plan mode": "切换到计划模式",

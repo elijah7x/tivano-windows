@@ -259,6 +259,7 @@ export const ko: Record<string, string> = {
   "Command palette": "명령 팔레트",
   "Search threads, projects and actions": "스레드, 프로젝트 및 작업 검색",
   "Nothing matches “%@”": "‘%@’에 일치하는 항목이 없습니다",
+  "Show all %@ archived matches": "보관된 일치 항목 %@개 모두 표시",
   "Toggle terminal": "터미널 표시/가리기",
   "Toggle changes": "변경 사항 표시/가리기",
   "Switch to plan mode": "계획 모드로 전환",
