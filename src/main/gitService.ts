@@ -94,6 +94,18 @@ export type HydraLandResult =
     }
   | { kind: "unavailable"; reason: string };
 
+/** Frozen deletion inspection for a copy without patch preservation: zero
+ * changed files may be removed; dirty or uninspectable copies stay. */
+export type GitWorkingStatus =
+  | { kind: "ok"; changedFiles: number }
+  | { kind: "unavailable"; reason: string };
+
+/** Frozen deletion cleanup: a head copy's current work is safe once the
+ * copy is unchanged or its base-to-current diff is kept as a patch. */
+export type HydraCopyPreserveResult =
+  | { kind: "preserved"; patchPath?: string }
+  | { kind: "unavailable"; reason: string };
+
 /** `git diff --numstat -z` with the counts kept (the report's
  *  "file (+N −M)" lines); renames carry their NEW path. */
 function parseLandingNumstat(
@@ -1531,6 +1543,74 @@ export class GitService {
       const dir = this.hydraCwdDir(op, grant, cwd);
       const t = await this.hydraWriteTree(op, dir, baseTree);
       return t.kind === "ok" ? t : fail(t.reason);
+    } catch (e) {
+      return fail(reason(e));
+    } finally {
+      if (acquired) this.release();
+      op.settle();
+    }
+  }
+
+  /** Inspect a copy before deletion when no patch base requires
+   *  preservation (frozen Git(copy).status().changedFiles). Untracked files
+   *  count as changes; any Git or path failure is honestly uninspectable. */
+  async worktreeStatus(projectId: string, cwd: string): Promise<GitWorkingStatus> {
+    const fail = (r: string) => ({ kind: "unavailable" as const, reason: r });
+    if (this.unavailableReason) return fail(this.unavailableReason);
+    const op = this.newOp(projectId);
+    let acquired = false;
+    try {
+      await this.acquire(op);
+      acquired = true;
+      const grant = this.gate(op);
+      const dir = this.hydraCwdDir(op, grant, cwd);
+      if (!(await this.hydraRepoReady(op, dir))) return fail("not-a-repository");
+      const r = await this.awaitOp(
+        op,
+        this.runOp(op, ["status", "--porcelain=v1", "--untracked-files=all"], { cwd: dir }),
+      );
+      if (r.code !== 0) return fail(r.stderr.trim().slice(0, 300) || "status-failed");
+      const changedFiles = r.stdout.split("\n").filter((line) => line.trim() !== "").length;
+      return { kind: "ok", changedFiles };
+    } catch (e) {
+      return fail(reason(e));
+    } finally {
+      if (acquired) this.release();
+      op.settle();
+    }
+  }
+
+  /** Preserve a head copy's current work before deletion cleanup removes
+   *  the copy (frozen keepHydraCopyAsPatch). The copy's WHOLE working state
+   *  is captured from its recorded base; when it differs, the binary diff
+   *  is kept under <dataRoot>/hydra-patches and only then may the caller
+   *  force-remove the dirty checkout. */
+  async hydraCopyPreserve(
+    projectId: string,
+    cwd: string,
+    slug: string,
+    headTag: string,
+    baseTree: string,
+  ): Promise<HydraCopyPreserveResult> {
+    const fail = (r: string) => ({ kind: "unavailable" as const, reason: r });
+    if (this.unavailableReason) return fail(this.unavailableReason);
+    if (!/^[a-z0-9-]{1,80}$/.test(slug)) return fail("invalid-slug");
+    if (!/^[a-z0-9]{1,16}$/i.test(headTag)) return fail("invalid-head");
+    if (!/^[0-9a-f]{40,64}$/.test(baseTree)) return fail("invalid-base");
+    const op = this.newOp(projectId, OP_DEADLINE_MS * 2);
+    let acquired = false;
+    try {
+      await this.acquire(op);
+      acquired = true;
+      const grant = this.gate(op);
+      const dir = this.hydraCwdDir(op, grant, cwd);
+      if (!(await this.hydraRepoReady(op, dir))) return fail("not-a-repository");
+      const end = await this.hydraWriteTree(op, dir, baseTree);
+      if (end.kind !== "ok") return fail(end.reason);
+      if (end.tree === baseTree) return { kind: "preserved" };
+      const patchPath = await this.keepPatch(op, dir, slug, headTag, baseTree, end.tree);
+      if (patchPath === null) return fail("patch-keep-failed");
+      return { kind: "preserved", patchPath };
     } catch (e) {
       return fail(reason(e));
     } finally {

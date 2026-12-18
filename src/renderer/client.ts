@@ -1045,6 +1045,12 @@ export class ClientStore {
         this.lastError = `worktree: ${event.reason}`;
         break;
       }
+      case "worktree-removal-failed": {
+        // Frozen deletionCleanup alert: the row is already gone, but keeping
+        // the copy is only half the contract — the user must hear why.
+        this.lastError = `Could not remove worktree: ${event.reason}`;
+        break;
+      }
       case "turn-unsent": {
         // Frozen retainUnsentMessage: a send rolled back before reaching
         // a provider returns to the composer; when the composer already
