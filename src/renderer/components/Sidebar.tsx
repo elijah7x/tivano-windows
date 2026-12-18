@@ -82,6 +82,33 @@ function menuKeyDown(e: React.KeyboardEvent<HTMLElement>): void {
   items[next]?.focus();
 }
 
+function popoverClipContainer(rowEl: HTMLElement | null, threadListEl: HTMLElement | null): HTMLElement | null {
+  if (!rowEl) return threadListEl;
+  const shelfPop = rowEl.closest(".shelf-pop") as HTMLElement | null;
+  if (shelfPop) return shelfPop;
+  if (threadListEl?.contains(rowEl)) return threadListEl;
+  return (rowEl.closest(".sidebar") as HTMLElement | null) ?? threadListEl;
+}
+
+function popoverScrollContainer(rowEl: HTMLElement | null, threadListEl: HTMLElement | null): HTMLElement | null {
+  if (!rowEl) return threadListEl;
+  const shelfPop = rowEl.closest(".shelf-pop") as HTMLElement | null;
+  if (shelfPop) return shelfPop;
+  return threadListEl?.contains(rowEl) ? threadListEl : null;
+}
+
+function anchorVisibleForRow(anchor: AnchorRect, rowEl: HTMLElement | null, threadListEl: HTMLElement | null): boolean {
+  const container = popoverClipContainer(rowEl, threadListEl);
+  if (!container) return true;
+  return isAnchorVisibleInContainer(anchor, rectToAnchor(container.getBoundingClientRect()));
+}
+
+function readRowAnchor(rowEl: HTMLElement | null, threadListEl: HTMLElement | null): { anchor: AnchorRect; visible: boolean } | null {
+  if (!rowEl) return null;
+  const anchor = rectToAnchor(rowEl.getBoundingClientRect());
+  return { anchor, visible: anchorVisibleForRow(anchor, rowEl, threadListEl) };
+}
+
 export const CURRENT_FOCUS_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export function currentFocusSelection(
@@ -420,7 +447,7 @@ export function Sidebar(props: {
     const listEl = threadListRef.current;
     if (btnRect.width > 0 && btnRect.height > 0) {
       const anchor = rectToAnchor(btnRect);
-      if (listEl && !isAnchorVisibleInContainer(anchor, rectToAnchor(listEl.getBoundingClientRect()))) {
+      if (!anchorVisibleForRow(anchor, threadMenu.triggerEl, listEl)) {
         return null;
       }
       return anchor;
@@ -431,7 +458,7 @@ export function Sidebar(props: {
     if (!rowEl || !rowEl.isConnected) return null;
     const rowRect = rowEl.getBoundingClientRect();
     if (rowRect.width <= 0 || rowRect.height <= 0) return null;
-    if (listEl && !isAnchorVisibleInContainer(rectToAnchor(rowRect), rectToAnchor(listEl.getBoundingClientRect()))) {
+    if (!anchorVisibleForRow(rectToAnchor(rowRect), rowEl, listEl)) {
       return null;
     }
     const dy = rowRect.top - threadMenu.rowTopAtOpen;
@@ -455,20 +482,19 @@ export function Sidebar(props: {
     align: threadMenu?.alignEnd ? "end" : "start",
     constrainSideHeight: true,
     gap: threadMenu?.triggerEl ? 4 : 0,
-    scrollContainer: threadListRef.current,
+    scrollContainer: popoverScrollContainer(threadMenu?.rowEl ?? threadMenu?.triggerEl ?? null, threadListRef.current),
     onAnchorLost: closeThreadMenu,
     layoutKey: threadMenu ? `${threadMenu.th.id}:${!!threadMenu.th.worktreeDir}:${!!threadMenu.th.parentThreadId}` : null,
   });
   const getProjectMenuAnchor = useCallback((): AnchorRect | null => {
     if (!projectMenu) return null;
     const listEl = threadListRef.current;
-    const listRect = listEl ? rectToAnchor(listEl.getBoundingClientRect()) : null;
     if (projectMenu.triggerEl) {
       if (!projectMenu.triggerEl.isConnected) return null;
       const btnRect = projectMenu.triggerEl.getBoundingClientRect();
       if (btnRect.width > 0 && btnRect.height > 0) {
         const anchor = rectToAnchor(btnRect);
-        if (listRect && !isAnchorVisibleInContainer(anchor, listRect)) return null;
+        if (!anchorVisibleForRow(anchor, projectMenu.triggerEl, listEl)) return null;
         return anchor;
       }
     }
@@ -479,7 +505,7 @@ export function Sidebar(props: {
     if (!rowEl || !rowEl.isConnected) return null;
     const rowRect = rowEl.getBoundingClientRect();
     if (rowRect.width <= 0 || rowRect.height <= 0) return null;
-    if (listRect && !isAnchorVisibleInContainer(rectToAnchor(rowRect), listRect)) return null;
+    if (!anchorVisibleForRow(rectToAnchor(rowRect), rowEl, listEl)) return null;
     const dy = rowRect.top - projectMenu.rowTopAtOpen;
     if (Math.abs(dy) < 0.5) return projectMenu.anchor;
     return {
@@ -501,7 +527,7 @@ export function Sidebar(props: {
     align: projectMenu?.alignEnd ? "end" : "start",
     constrainSideHeight: true,
     gap: projectMenu?.triggerEl ? 4 : 0,
-    scrollContainer: threadListRef.current,
+    scrollContainer: popoverScrollContainer(projectMenu?.rowEl ?? projectMenu?.triggerEl ?? null, threadListRef.current),
     onAnchorLost: closeProjectMenu,
     layoutKey: projectMenu?.projectId ?? null,
   });
@@ -619,10 +645,11 @@ export function Sidebar(props: {
       return;
     }
     const rowEl = th ? threadRowRefs.current.get(id) : undefined;
-    if (th && rowEl) {
+    const rowAnchor = rowEl ? readRowAnchor(rowEl, threadListRef.current) : null;
+    if (th && rowEl && rowAnchor?.visible) {
       setPendingThreadDelete({
         threadId: id,
-        anchor: rectToAnchor(rowEl.getBoundingClientRect()),
+        anchor: rowAnchor.anchor,
         triggerEl,
       });
       return;
@@ -1145,13 +1172,7 @@ export function Sidebar(props: {
   const readProjectAnchor = useCallback(
     (projectId: string): { anchor: AnchorRect; visible: boolean } | null => {
       const rowEl = projectRowRefs.current.get(projectId);
-      if (!rowEl) return null;
-      const anchor = rectToAnchor(rowEl.getBoundingClientRect());
-      const listEl = threadListRef.current;
-      const visible = listEl
-        ? isAnchorVisibleInContainer(anchor, rectToAnchor(listEl.getBoundingClientRect()))
-        : true;
-      return { anchor, visible };
+      return readRowAnchor(rowEl ?? null, threadListRef.current);
     },
     [],
   );
@@ -1233,13 +1254,7 @@ export function Sidebar(props: {
   const readThreadAnchor = useCallback(
     (threadId: string): { anchor: AnchorRect; visible: boolean } | null => {
       const rowEl = threadRowRefs.current.get(threadId);
-      if (!rowEl) return null;
-      const anchor = rectToAnchor(rowEl.getBoundingClientRect());
-      const listEl = threadListRef.current;
-      const visible = listEl
-        ? isAnchorVisibleInContainer(anchor, rectToAnchor(listEl.getBoundingClientRect()))
-        : true;
-      return { anchor, visible };
+      return readRowAnchor(rowEl ?? null, threadListRef.current);
     },
     [],
   );
@@ -2184,7 +2199,7 @@ export function Sidebar(props: {
               }
               anchor={pendingThreadDelete.anchor}
               getAnchorRect={getPendingThreadAnchorRect}
-              scrollContainer={threadListRef.current}
+              scrollContainer={popoverScrollContainer(threadRowRefs.current.get(pendingThread.id) ?? null, threadListRef.current)}
               readOnly={snapshot.readOnly === true}
               onDelete={confirmThreadDelete}
               onCancel={cancelThreadDelete}
@@ -2204,7 +2219,7 @@ export function Sidebar(props: {
               threadCount={pendingProjectThreadCount}
               anchor={pendingProjectDelete.anchor}
               getAnchorRect={getPendingAnchorRect}
-              scrollContainer={threadListRef.current}
+              scrollContainer={popoverScrollContainer(projectRowRefs.current.get(pendingProject.id) ?? null, threadListRef.current)}
               getTriggerEl={getPendingTriggerEl}
               readOnly={snapshot.readOnly === true}
               onRemove={confirmProjectDelete}

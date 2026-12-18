@@ -1429,7 +1429,7 @@ describe("P2-71 runtime anchored-popover coverage", () => {
     }
   });
 
-  it("opens the frozen project menu from a shelved project and anchors removal beside that row", async () => {
+  it("keeps shelved project menus and removal anchored outside the thread list rect", async () => {
     const dom = installMountedDom();
     const container = dom.document.createElement("div");
     dom.document.body.appendChild(container);
@@ -1468,9 +1468,14 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       await click(shelfToggle);
       const row = descendants(container).find((el) => el.getAttribute("data-project-id") === "proj-shelf");
       const threadList = elementByClass(container, "thread-list");
-      if (!row || !threadList) throw new Error("shelved project row or thread list missing");
+      const shelfPop = elementByClass(container, "shelf-pop");
+      if (!row || !threadList || !shelfPop) throw new Error("shelved project row, shelf popover, or thread list missing");
       setRect(threadList, 0, 60, 270, 440);
-      setRect(row, 8, 120, 252, 32);
+      setRect(shelfPop, 0, 508, 270, 150);
+      setRect(row, 8, 520, 252, 32);
+      const menuButton = descendants(row).find((el) => el.getAttribute("title") === "Project actions");
+      if (!menuButton) throw new Error("shelved project actions button missing");
+      setRect(menuButton, 228, 524, 24, 24);
 
       const onContextMenu = reactProps(row).onContextMenu as ((event: object) => void) | undefined;
       expect(onContextMenu).toBeTypeOf("function");
@@ -1479,7 +1484,7 @@ describe("P2-71 runtime anchored-popover coverage", () => {
           currentTarget: row,
           target: row,
           clientX: 180,
-          clientY: 132,
+          clientY: 532,
           preventDefault: () => {},
           stopPropagation: () => {},
         });
@@ -1504,12 +1509,95 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       const confirmation = elementsByClass(dom.document.body, "proj-delete-pop")[0];
       if (!confirmation) throw new Error("shelved removal confirmation missing");
       expect(confirmation.textContent).toContain("Remove this project?");
-      const confirmRemove = descendants(confirmation).find((el) => el.textContent === "Remove project");
+      const cancelRemove = descendants(confirmation).find((el) => el.textContent === "Cancel");
+      if (!cancelRemove) throw new Error("remove cancellation button missing");
+      await click(cancelRemove);
+      expect(elementsByClass(dom.document.body, "proj-delete-pop")).toHaveLength(0);
+
+      await click(menuButton);
+      const ellipsisMenu = elementsByClass(dom.document.body, "project-menu")[0];
+      if (!ellipsisMenu) throw new Error("shelved project ellipsis menu did not stay open");
+      const ellipsisRemoveItem = descendants(ellipsisMenu).find((el) => el.getAttribute("data-menu-action") === "remove");
+      if (!ellipsisRemoveItem) throw new Error("shelved ellipsis remove item missing");
+      await click(ellipsisRemoveItem);
+      const ellipsisConfirmation = elementsByClass(dom.document.body, "proj-delete-pop")[0];
+      if (!ellipsisConfirmation) throw new Error("shelved ellipsis removal confirmation missing");
+      expect(ellipsisConfirmation.textContent).toContain("Remove this project?");
+      const confirmRemove = descendants(ellipsisConfirmation).find((el) => el.textContent === "Remove project");
       if (!confirmRemove) throw new Error("remove confirmation button missing");
       await click(confirmRemove);
       expect(calls).toContainEqual({
         channel: "projects:delete",
         payload: { id: "proj-shelf" },
+      });
+    } finally {
+      await unmount(root, dom);
+    }
+  });
+
+  it("keeps a shelf thread delete confirmation open outside the thread list rect", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const shelfThread = { ...makeThread("thr-shelf-row", "Shelf thread"), projectId: "proj-shelf" };
+    const snapshot = makeSnapshot([shelfThread]);
+    snapshot.projects = [
+      {
+        id: "proj-shelf",
+        name: "Shelved synthetic project",
+        createdAt: 1000,
+        expanded: true,
+        isShelved: true,
+      } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      await click(elementByClass(container, "shelf-toggle"));
+      const row = descendants(container).find((el) => el.getAttribute("data-thread-id") === "thr-shelf-row");
+      const threadList = elementByClass(container, "thread-list");
+      const shelfPop = elementByClass(container, "shelf-pop");
+      if (!row) throw new Error("shelf thread row missing");
+      setRect(threadList, 0, 60, 270, 440);
+      setRect(shelfPop, 0, 508, 270, 150);
+      setRect(row, 8, 558, 252, 32);
+      const menuButton = descendants(row).find((el) => el.getAttribute("title") === "Thread actions");
+      if (!menuButton) throw new Error("shelf thread actions button missing");
+      setRect(menuButton, 228, 562, 24, 24);
+
+      await click(menuButton);
+      const menu = elementsByClass(dom.document.body, "row-menu")[0];
+      if (!menu) throw new Error("shelf thread menu did not stay open");
+      const deleteItem = descendants(menu).find((el) => el.getAttribute("data-menu-action") === "delete");
+      if (!deleteItem) throw new Error("shelf thread delete item missing");
+      await click(deleteItem);
+      const confirmation = elementsByClass(dom.document.body, "thread-delete-pop")[0];
+      if (!confirmation) throw new Error("shelf thread delete confirmation missing");
+      expect(confirmation.textContent).toContain("Delete this thread?");
+      const plainDelete = descendants(confirmation).find((el) => el.textContent === "Delete thread");
+      if (!plainDelete) throw new Error("plain shelf thread delete button missing");
+      await click(plainDelete);
+      expect(calls).toContainEqual({
+        channel: "threads:delete",
+        payload: { id: "thr-shelf-row", removeWorktree: false },
       });
     } finally {
       await unmount(root, dom);
