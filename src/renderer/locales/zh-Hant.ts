@@ -259,6 +259,7 @@ export const zhHant: Record<string, string> = {
   "Command palette": "命令面板",
   "Search threads, projects and actions": "搜尋對話、專案與操作",
   "Nothing matches “%@”": "沒有與「%@」相符的項目",
+  "Show all %@ archived matches": "顯示全部 %@ 個已封存相符項目",
   "Toggle terminal": "顯示或隱藏終端機",
   "Toggle changes": "顯示或隱藏變更",
   "Switch to plan mode": "切換到計畫模式",

@@ -52,6 +52,7 @@ describe("main thread search", () => {
 
       const result = engine.searchThreads("nebula", 10);
       expect(result.orderedIDs).toContain(thread.id);
+      expect(result.snippets?.[thread.id]).toContain("released nebula body");
       expect(store.isThreadHistoryReleased(thread.id)).toBe(true);
       expect(thread.messages).toHaveLength(0);
     } finally {
@@ -95,12 +96,14 @@ describe("main thread search", () => {
 
       engine.archiveThread(thread.id);
       expect(engine.searchThreads("renamedtarget", 10).orderedIDs).not.toContain(thread.id);
+      expect(engine.searchThreads("renamedtarget", 10, true).orderedIDs).toContain(thread.id);
 
       engine.unarchiveThread(thread.id);
       expect(engine.searchThreads("renamedtarget", 10).orderedIDs).toContain(thread.id);
 
       engine.deleteThread(thread.id);
       expect(engine.searchThreads("renamedtarget", 10).orderedIDs).not.toContain(thread.id);
+      expect(engine.searchThreads("renamedtarget", 10, true).orderedIDs).not.toContain(thread.id);
     } finally {
       engine.shutdown();
       store.close();

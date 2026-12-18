@@ -7,8 +7,8 @@
 // memory pressure can release message history from the renderer snapshot.
 
 import type { AppEvent } from "../shared/ipc";
-import { ThreadSearchIndex, type ThreadSearchResult } from "../shared/threadSearchIndex";
-import type { ChatThread } from "../shared/types";
+import { searchSnippet, ThreadSearchIndex, type ThreadSearchResult } from "../shared/threadSearchIndex";
+import type { ChatThread, Message } from "../shared/types";
 import type { Store } from "./store";
 
 const BACKFILL_BATCH_SIZE = 25;
@@ -50,7 +50,7 @@ export class ThreadSearchService {
   /** Body-aware sidebar search over the persisted library. Indexing is
    *  best-effort: a transient store/segment fault must never make the sidebar
    *  search IPC fail or take the main process down. */
-  search(query: string, limit = 50): ThreadSearchResult {
+  search(query: string, limit = 50, includeArchived = false): ThreadSearchResult {
     let index = this.ensureIndex();
     try {
       index = this.sync();
@@ -58,7 +58,42 @@ export class ThreadSearchService {
     } catch (err) {
       this.noteFailure(err);
     }
-    return index.search(query, this.scopeIDs(), Math.max(0, limit));
+    const result = index.search(query, this.scopeIDs(includeArchived), Math.max(0, limit));
+    const snippets: Record<string, string> = {};
+    for (const threadID of result.orderedIDs) {
+      const snippet = this.snippetForThread(threadID, query);
+      if (snippet) snippets[threadID] = snippet;
+    }
+    if (Object.keys(snippets).length > 0) result.snippets = snippets;
+    return result;
+  }
+
+  /** Frozen newest-first snippet extraction over the same bounded content
+   *  kinds that populate the FTS columns. */
+  private snippetForThread(threadID: string, query: string): string | null {
+    const thread = this.store.state.threads.find((candidate) => candidate.id === threadID);
+    if (!thread) return null;
+    const indexed = this.threadForIndex(thread);
+    const candidates: string[] = [];
+    for (let i = indexed.messages.length - 1; i >= 0; i -= 1) {
+      const message = indexed.messages[i]!;
+      if (message.status === "streaming") continue;
+      if (message.role === "user") candidates.push(message.content);
+      else if (message.role === "assistant" && message.kind === undefined) {
+        candidates.push(message.content);
+      } else if (message.kind === "plan") {
+        candidates.push(message.content);
+      } else if (message.kind === "tool" && message.tool) {
+        candidates.push(message.tool.title ?? "");
+        if (message.tool.detail) candidates.push(message.tool.detail);
+        candidates.push(...(message.tool.paths ?? []));
+      }
+      for (const text of candidates.splice(0)) {
+        const found = searchSnippet(text, query);
+        if (found) return found;
+      }
+    }
+    return null;
   }
 
   private metadataKey(): string {
@@ -104,10 +139,10 @@ export class ThreadSearchService {
   /** Frozen SidebarView popover scope: ordinary unarchived project threads,
    *  standalone tasks, and their closed helpers. Open-panel helpers and
    *  Hydra heads stay out of the sidebar result set. */
-  private scopeIDs(): Set<string> {
+  private scopeIDs(includeArchived = false): Set<string> {
     const ids = new Set<string>();
     for (const thread of this.store.state.threads) {
-      if (thread.isArchived || thread.hydraHead) continue;
+      if ((!includeArchived && thread.isArchived) || thread.hydraHead) continue;
       if (thread.isInPanel && thread.parentThreadId) continue;
       ids.add(thread.id);
     }

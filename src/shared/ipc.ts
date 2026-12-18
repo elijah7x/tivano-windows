@@ -552,7 +552,11 @@ export const requestValidators = {
   "threads:reorder": vObject({ id: vId, targetId: vId, placeAfter: vBoolean }),
   // P0-05 frozen popover search: the query is bounded here and again by the
   // tokenizer; the result cap can cover the whole sidebar scope.
-  "threads:search": vObject({ query: vMaxString(1000), limit: vOptional(vInt(1, 50_000)) }),
+  "threads:search": vObject({
+    query: vMaxString(1000),
+    limit: vOptional(vInt(1, 50_000)),
+    includeArchived: vOptional(vBoolean),
+  }),
   "threads:move-affiliation": vObject({ id: vId, projectId: vNullable(vId) }),
   "projects:reorder": vObject({ id: vId, targetId: vId, placeAfter: vBoolean }),
   "folder:reveal": vObject({ threadId: vId }),

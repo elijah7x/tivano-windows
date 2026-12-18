@@ -259,6 +259,7 @@ export const fr: Record<string, string> = {
   "Command palette": "Palette de commandes",
   "Search threads, projects and actions": "Rechercher conversations, projets et actions",
   "Nothing matches “%@”": "Aucun résultat pour « %@ »",
+  "Show all %@ archived matches": "Afficher toutes les %@ correspondances archivées",
   "Toggle terminal": "Afficher/masquer le terminal",
   "Toggle changes": "Afficher/masquer les modifications",
   "Switch to plan mode": "Passer en mode plan",
