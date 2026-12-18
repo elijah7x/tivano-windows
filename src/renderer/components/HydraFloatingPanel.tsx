@@ -293,6 +293,7 @@ export function HydraFloatingPanel(props: {
   const info = selected.hydraHead;
   const waiting = hydraHeadWaitingKind(selected);
   const runningCount = props.heads.filter((head) => head.hydraHead?.status === "running").length;
+  const finishedCount = props.heads.filter((head) => head.hydraHead && head.hydraHead.status !== "running").length;
   const waits = waitingCount(props.heads);
   const activeLabel = props.heads.length === 1
     ? t("1 sub-agent")
@@ -339,6 +340,13 @@ export function HydraFloatingPanel(props: {
       }}
       data-panel-key={props.panelKey}
       data-popped={isPoppedOut ? "true" : "false"}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !headsMenu && !panelMenu) {
+          event.preventDefault();
+          event.stopPropagation();
+          props.onDismiss();
+        }
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         setHeadsMenu(null);
@@ -490,6 +498,7 @@ export function HydraFloatingPanel(props: {
             <PopoverItem
               title={t("Stop %@", info.name)}
               role="menuitem"
+              className="hydra-stop"
               onClick={() => {
                 void callApi("hydra:stop", { threadId: selected.id }).catch(() => {});
                 setPanelMenu(null);
@@ -542,13 +551,18 @@ export function HydraFloatingPanel(props: {
           style={anchoredPopoverStyle(headsPopover.position, { zIndex: 1200 })}
         >
           <PopoverSectionHeader
-            title={
-              runningCount === 0
+            title={(() => {
+              const header = runningCount === 0
                 ? t("Sub-agents")
                 : runningCount === 1
                   ? t("1 sub-agent working")
-                  : t("%d sub-agents working", String(runningCount))
-            }
+                  : t("%d sub-agents working", String(runningCount));
+              return waits > 0
+                ? waits === 1
+                  ? t("%@, 1 waiting", header)
+                  : t("%@, %d waiting", header, String(waits))
+                : header;
+            })()}
           />
           {props.heads.map((head) => {
             const headInfo = head.hydraHead!;
@@ -578,11 +592,14 @@ export function HydraFloatingPanel(props: {
                 {headInfo.status === "running" && (
                   <button
                     type="button"
-                    className="hydra-head-menu-stop"
+                    className="hydra-head-menu-stop hydra-stop"
                     title={t("Stop %@", headInfo.name)}
                     aria-label={t("Stop %@", headInfo.name)}
                     disabled={props.readOnly === true}
-                    onClick={() => void callApi("hydra:stop", { threadId: head.id }).catch(() => {})}
+                    onClick={() => {
+                      void callApi("hydra:stop", { threadId: head.id }).catch(() => {});
+                      setHeadsMenu(null);
+                    }}
                   >
                     ■
                   </button>
@@ -590,23 +607,33 @@ export function HydraFloatingPanel(props: {
               </div>
             );
           })}
+          {(runningCount > 1 || finishedCount > 0) && <PopoverDivider />}
           {runningCount > 1 && (
-            <>
-              <PopoverDivider />
-              <PopoverItem
-                title={t("Stop all sub-agents")}
-                role="menuitem"
-                disabled={props.readOnly === true}
-                onClick={() => {
-                  for (const head of props.heads) {
-                    if (head.hydraHead?.status === "running") {
-                      void callApi("hydra:stop", { threadId: head.id }).catch(() => {});
-                    }
+            <PopoverItem
+              title={t("Stop all sub-agents")}
+              role="menuitem"
+              disabled={props.readOnly === true}
+              onClick={() => {
+                for (const head of props.heads) {
+                  if (head.hydraHead?.status === "running") {
+                    void callApi("hydra:stop", { threadId: head.id }).catch(() => {});
                   }
-                  setHeadsMenu(null);
-                }}
-              />
-            </>
+                }
+                setHeadsMenu(null);
+              }}
+            />
+          )}
+          {finishedCount > 0 && (
+            <PopoverItem
+              title={t("Clear finished sub-agents")}
+              role="menuitem"
+              className="hydra-clear-finished"
+              disabled={props.readOnly === true}
+              onClick={() => {
+                void callApi("hydra:clear-finished", { threadId: info.leadId }).catch(() => {});
+                setHeadsMenu(null);
+              }}
+            />
           )}
         </PopoverMenu>,
         document.body,

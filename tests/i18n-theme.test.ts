@@ -81,7 +81,7 @@ describe("i18n", () => {
   });
 
   it("translates notices and parameters across all four new languages", () => {
-    const en = "Hydra: C:\\Windows is a system folder, so Hank did not start.";
+    const en = "Sub-agents: C:\\Windows is a system folder, so Hank did not start.";
     for (const lang of ["zh-Hant", "ja", "ko", "fr"] as const) {
       const t = (k: string, ...v: string[]) => translate(lang, k, v);
       const out = translateNotice(t, en);
@@ -127,11 +127,11 @@ describe("i18n", () => {
     // must still reach the parameterized zh-Hans key (frozen notices
     // localise — a zh UI never reads English refusals).
     const en =
-      "Hydra: C:\\Windows is a system folder, so Hank did not start.";
+      "Sub-agents: C:\\Windows is a system folder, so Hank did not start.";
     expect(translateNotice(t, en)).toBe(
       translate(
         "zh-Hans",
-        "Hydra: %@ is a system folder, so %@ did not start.",
+        "Sub-agents: %@ is a system folder, so %@ did not start.",
         ["C:\\Windows", "Hank"],
       ),
     );

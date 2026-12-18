@@ -104,6 +104,7 @@ type WorktreeSlice = Pick<
   | "hydraCopyAdd"
   | "hydraEndTree"
   | "hydraLand"
+  | "hydraCopyPatch"
   | "hydraCopyRemove"
   | "hydraReviewDiff"
   | "hydraBackupDiff"
@@ -136,6 +137,7 @@ function hydraWorktreeDouble(dataRoot: string): WorktreeSlice {
     },
     hydraEndTree: async () => fail,
     hydraLand: async () => fail,
+    hydraCopyPatch: async () => ({ kind: "ok" as const, endTree: "0".repeat(40) }),
     hydraCopyRemove: async () => fail,
     hydraReviewDiff: async () => fail,
     hydraBackupDiff: async () => fail,
@@ -293,7 +295,7 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     const head3 = heads(engine, lead3.id)[0]!;
     await waitFor(() => head3.hydraHead!.status !== "running");
     expect(head3.hydraHead!.status).toBe("failed");
-    expect(head3.hydraHead!.summary).toContain(`Hydra: ${typedMissing} is not a folder`);
+    expect(head3.hydraHead!.summary).toContain(`Sub-agents: ${typedMissing} is not a folder`);
     expect(head3.hydraHead!.summary).not.toContain(homedir());
   });
 
@@ -500,6 +502,41 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     expect(head.hydraHead!.baseTree).toBe("0".repeat(40));
     expect(head.hydraHead!.landingCheckout).toBe(realpathSync(repo));
     expect(head.worktreeDir!.replace(/\\/g, "/")).toContain("/worktrees/");
+  });
+
+  it("clearing finished heads removes them from the panel and releases their copies", async () => {
+    const { engine, dataRoot } = rig();
+    const worktrees = hydraWorktreeDouble(dataRoot);
+    worktrees.hydraCopyRemove = async (_projectId, directory) => {
+      rmSync(directory, { recursive: true, force: true });
+      return { kind: "removed" as const };
+    };
+    engine.attachWorktrees(worktrees);
+    engine.setSettings({ hydraIsolateHeads: true });
+    const repo = join(tmp("tivano-clear-copy-"), "repo");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, `do it [mock:hydra-path]${repo}`);
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    await waitFor(() => head.worktreeDir !== undefined && head.hydraHead!.baseTree !== undefined);
+    engine.stopHydraHead(head.id);
+    await waitFor(() => head.hydraHead!.status === "stopped");
+    const copy = head.worktreeDir!;
+    expect(head.isInPanel).toBe(true);
+    expect(existsSync(copy)).toBe(true);
+
+    engine.clearFinishedHydraHeads(lead.id);
+    expect(head.isInPanel).toBe(false);
+    await waitFor(() => head.worktreeDir === undefined);
+    expect(existsSync(copy)).toBe(false);
+    expect(head.hydraHead!.baseTree).toBeUndefined();
+    expect(head.hydraHead!.copyKept).toBe(false);
+    // Frozen parity: clearing is not deletion — the finished head remains
+    // in the store, where the sidebar nests it under its lead.
+    expect(head.isArchived).not.toBe(true);
+    expect(heads(engine, lead.id)).toHaveLength(1);
   });
 
   it("a routed folder whose repo top is protected is still refused", async () => {
@@ -1614,6 +1651,7 @@ function fakeWorktreesStub() {
     hydraCopyAdd: async () => fail,
     hydraEndTree: async () => fail,
     hydraLand: async () => fail,
+    hydraCopyPatch: async () => ({ kind: "ok" as const, endTree: "0".repeat(40) }),
     hydraCopyRemove: async () => fail,
     hydraReviewDiff: async () => fail,
     hydraBackupDiff: async (_p: string | undefined, before: string, after: string) => {

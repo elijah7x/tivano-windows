@@ -6543,7 +6543,9 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   flex: none;
 }
 .hydra-panel { align-items: flex-start; position: relative; }
+.chat > .hydra-strip,
 .chat > .hydra-panel:not(.floating) {
+  position: relative;
   z-index: 20;
   margin-top: var(--caption-h);
 }
@@ -9449,6 +9451,97 @@ html[data-paused="1"] .welcome-strip-chev {
 }
 .row.helper-row > .title::before {
   content: none;
+}
+
+/* Frozen Sidebar HeadCardsRow: the sub-agent team rides as one nested
+   avatar card under its lead; tiles use the frozen 14px glyph / 8px gap. */
+.sidebar-head-cards {
+  position: relative;
+  display: flex;
+  width: calc(100% - 24px);
+  margin: 1px 0 1px 24px;
+  min-height: 26px;
+}
+.sidebar-head-card-connector {
+  flex: 0 0 14px;
+  position: relative;
+}
+.sidebar-head-card-connector::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -5px;
+  bottom: 50%;
+  width: 9px;
+  border-left: 1px dotted color-mix(in srgb, var(--text-2) 55%, transparent);
+  border-bottom: 1px dotted color-mix(in srgb, var(--text-2) 55%, transparent);
+  border-bottom-left-radius: 5px;
+  pointer-events: none;
+}
+.sidebar-head-card-grid {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.sidebar-head-avatar,
+.sidebar-head-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.sidebar-head-avatar:hover,
+.sidebar-head-avatar.selected,
+.sidebar-head-more:hover {
+  transform: scale(1.18);
+}
+.sidebar-head-persona {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 24%), 0 0 0 1px rgb(0 0 0 / 10%);
+}
+.sidebar-head-avatar.completed .sidebar-head-persona {
+  opacity: 0.62;
+}
+.sidebar-head-avatar.failed .sidebar-head-persona,
+.sidebar-head-avatar.stopped .sidebar-head-persona {
+  opacity: 0.42;
+  filter: grayscale(0.45);
+}
+.sidebar-head-avatar .spin-grid {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  transform: scale(0.55);
+  transform-origin: bottom right;
+}
+.sidebar-head-status-mark {
+  position: absolute;
+  right: -4px;
+  bottom: -5px;
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 700;
+}
+.sidebar-head-more {
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 1;
 }
 
 /* P0-05 refinement — the v3.2.2 tray keeps the window toggle in its own

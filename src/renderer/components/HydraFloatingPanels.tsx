@@ -103,6 +103,27 @@ export function HydraFloatingPanels(props: {
     setStackOrder([]);
   }, [props.threadId]);
 
+  // Frozen finishHydraHead/clearFinishedHydraHeads cleanup: once a head
+  // leaves the panel roster it also leaves the selection, pop-out roster,
+  // and column stack. If that same head is later steered back into the
+  // panel it returns through the team card rather than a stale pop-out.
+  useEffect(() => {
+    const live = new Set(props.heads.map((head) => head.id));
+    setSelectedHeadId((id) => (id !== null && !live.has(id) ? null : id));
+    setPoppedIds((ids) => {
+      const next = ids.filter((id) => live.has(id));
+      return next.length === ids.length ? ids : next;
+    });
+    setAutoHeldIds((ids) => {
+      const next = new Set([...ids].filter((id) => live.has(id)));
+      return next.size === ids.size ? ids : next;
+    });
+    setStackOrder((order) => {
+      const next = order.filter((key) => key === "hydra" || live.has(key.slice("popped:".length)));
+      return sameKeys(next, order) ? order : next;
+    });
+  }, [props.heads]);
+
   // P2-40 compatibility mapped onto the frozen v3.4.0 column: the legacy
   // Independent preference automatically pops running heads after the first,
   // while vertical capacity still decides how many cards are visible. This is

@@ -318,6 +318,7 @@ export const REQUEST_CHANNELS = [
   "hydra:catalog",
   "hydra:stop",
   "hydra:continue",
+  "hydra:clear-finished",
   "hydra:confirm-casting",
   "threads:set-model",
   "questions:answer",
@@ -877,6 +878,9 @@ export const requestValidators = {
   // P1-35: continue a failed or stopped head in its own session/copy
   // (frozen continueFailedHydraHead).
   "hydra:continue": vObject({ threadId: vId }),
+  // Frozen clearFinishedHydraHeads: clear one lead's finished heads from
+  // its floating panel and release their safely preserved copies.
+  "hydra:clear-finished": vObject({ threadId: vId }),
   // P2-76: confirm or skip adaptive roles waiting for model assignment.
   "hydra:confirm-casting": vObject({
     threadId: vId,

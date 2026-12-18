@@ -795,6 +795,7 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("threads:predict-next", (p) => engine.predictNextPrompt(p.threadId, p.turnId));
   handle("hydra:stop", (p) => engine.stopHydraHead(p.threadId));
   handle("hydra:continue", (p) => engine.continueHydraHead(p.threadId));
+  handle("hydra:clear-finished", (p) => engine.clearFinishedHydraHeads(p.threadId));
   handle("hydra:confirm-casting", (p) =>
     engine.confirmChimeraCasting(p.threadId, p.picks),
   );

@@ -1449,7 +1449,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
           {hydraPanelLayout(settings) === "off"
             ? t("Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.")
             : hydraPanelLayout(settings) === "independent"
-              ? t("When multiple sub-agents run, each sub-agent after the first automatically opens its own floating panel: on both sides of the chat when wide enough, or stacked on one side when narrow.")
+              ? t("When multiple sub-agents run, each sub-agent after the first automatically opens its own floating card in the trailing column when there is room.")
               : t("Keeps all running sub-agents in one floating panel; switch between them from its top-left menu, or pop individual sub-agents out manually.")}
         </p>
         <ToggleRow
@@ -1490,7 +1490,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         <ToggleRow
           title="Independent review"
           icon={<CheckmarkSealIcon />}
-          detail="Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead, before auto-merge when that is on."
+          detail="Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead."
           on={on(settings.hydraReviewEnabled, true)}
           onFlip={(v) => toggle("hydraReviewEnabled", v)}
         />

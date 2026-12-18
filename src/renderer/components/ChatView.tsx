@@ -910,16 +910,20 @@ export function ChatView(props: {
     setTimelineVisible(nextVisible);
   };
 
-  // F22: the lead's resolved heads for the mark and the panel (frozen
-  // HydraButton.panelHeads). Runtime-only panel visibility — a new head
-  // auto-shows it (frozen AppModel+Hydra spawn parity).
-  const heads = useMemo(
+  // F22: the lead's resolved heads. The mark is the durable team control
+  // while any sub-agent exists; the floating roster is the narrower frozen
+  // panelHeads(of:) set, from which finished heads clear after the hold.
+  const teamHeads = useMemo(
     () =>
       (props.threads ?? [])
         .filter((x) => x.hydraHead?.leadId === threadId && !x.isArchived)
         .slice()
         .sort((a, b) => a.hydraHead!.spawnedAt - b.hydraHead!.spawnedAt),
     [props.threads, threadId],
+  );
+  const panelHeads = useMemo(
+    () => teamHeads.filter((x) => x.isInPanel !== false),
+    [teamHeads],
   );
   // Frozen ThreadRuntime init: isHydraPanelHidden = !hydraAutoOpensPanels
   // — under Off a fresh thread starts with the panel hidden (the working
@@ -1001,7 +1005,7 @@ export function ChatView(props: {
     // existing heads as "new" and reopen a panel the user dismissed
     // when switching between same-count threads (frozen parity: only
     // a genuinely new head opens the panel).
-    headCount.current = heads.length;
+    headCount.current = panelHeads.length;
     veilRef.current.clear();
     mdCoordRef.current.forEach((c) => c.dispose());
     mdCoordRef.current.clear();
@@ -1072,11 +1076,11 @@ export function ChatView(props: {
   // Only a new head count may auto-open — the layout flip alone never
   // re-opens a dismissed panel (frozen ThreadRuntime parity).
   useEffect(() => {
-    if (heads.length > headCount.current && props.settings?.hydraAutoOpensPanels !== false) {
+    if (panelHeads.length > headCount.current && props.settings?.hydraAutoOpensPanels !== false) {
       setPanelState((s) => nextHydraPanelState(s, "auto-open", true));
     }
-    headCount.current = heads.length;
-  }, [heads.length]);
+    headCount.current = panelHeads.length;
+  }, [panelHeads.length]);
 
   // P2-40 "One per sub-agent" (frozen hydraAutoPopsHeads +
   // hydraAutoPopHeld): under Independent with the panels allowed to
@@ -1145,7 +1149,7 @@ export function ChatView(props: {
       }
     }
   }
-  const headsLayoutKey = `${heads.length}:${heads.filter((h) => h.hydraHead?.status === "running").length}:${hydraPanelHidden ? 1 : 0}`;
+  const headsLayoutKey = `${panelHeads.length}:${panelHeads.filter((h) => h.hydraHead?.status === "running").length}:${hydraPanelHidden ? 1 : 0}`;
 
   const runReplyHealRef = useRef<(repaintVisible: boolean) => void>(() => {});
   runReplyHealRef.current = (repaintVisible: boolean) => {
@@ -1394,10 +1398,10 @@ export function ChatView(props: {
         </div>
         <div className="chat-head-drag-space" aria-hidden="true" />
         <div className="chat-top-controls">
-          {heads.length > 0 && (
+          {teamHeads.length > 0 && (
             <HydraMark
               thread={thread}
-              heads={heads}
+              heads={teamHeads}
               settings={props.settings}
               buttonRef={hydraMarkBtnRef}
               readOnly={props.readOnly === true}
@@ -1499,11 +1503,11 @@ export function ChatView(props: {
           }}
         />
       )}
-      {thread && props.threads && !thread.hydraHead && !hydraPanelHidden && heads.length > 0 && (
+      {thread && props.threads && !thread.hydraHead && !hydraPanelHidden && panelHeads.length > 0 && (
         <HydraFloatingPanels
           key={`hydra-floating:${thread.id}`}
           threadId={thread.id}
-          heads={heads}
+          heads={panelHeads}
           readOnly={props.readOnly === true}
           settings={props.settings}
           focusSeq={panelFocusSeq}

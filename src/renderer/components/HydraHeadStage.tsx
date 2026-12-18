@@ -18,6 +18,7 @@ import { watchSelectionResidue } from "../selectionRepaint";
 import { watchStreamingSelection, watchTextCursorHygiene } from "../textSelection";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
+import { hydraLandingLabel } from "./HydraPanel";
 import { HydraStaveBar, stavesOf } from "./HydraStaveBar";
 import { ToolMsgRow, WorkingElapsedTime, WorkingIndicator } from "./WorkingIndicator";
 
@@ -188,6 +189,7 @@ export function HydraHeadCompact(props: {
   }, [events, t]);
   const startedAt = info?.spawnedAt ?? thread.createdAt;
   const finishedAt = info?.finishedAt ?? undefined;
+  const landing = info ? hydraLandingLabel(info, t) : null;
   const task = info?.task.trim() || thread.title;
   return (
     <div className="hydra-compact" data-status={status}>
@@ -219,6 +221,7 @@ export function HydraHeadCompact(props: {
               ) : finishedAt !== undefined ? (
                 <span className="work-elapsed">{formatElapsed(Math.max(0, finishedAt - startedAt))}</span>
               ) : null}
+              {landing && <span className="hydra-land">{landing}</span>}
             </>
           )}
         </div>

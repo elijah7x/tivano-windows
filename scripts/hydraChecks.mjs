@@ -18,16 +18,20 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
+import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
 
-const GIT = "/usr/bin/git";
+const gitConfigDir = mkdtempSync(join(tmpdir(), "tivano-e2e-gitconfig-"));
+const gitConfigGlobal = join(gitConfigDir, "empty");
+writeFileSync(gitConfigGlobal, "");
+const GIT = process.platform === "win32" ? "git.exe" : "/usr/bin/git";
 function git(cwd, args) {
   return execFileSync(GIT, args, {
     cwd,
     env: {
-      PATH: "/usr/bin:/bin",
+      PATH: process.platform === "win32" ? process.env.PATH : "/usr/bin:/bin",
       HOME: cwd,
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: gitConfigGlobal,
     },
     encoding: "utf8",
   });
@@ -133,7 +137,7 @@ export async function runHydraChecks({
   // HY-04: add a pair through the editor; it lands in the store verbatim.
   await page.locator('.hydra-pairs .kv button[title="One per provider is enough."]').click();
   await page.waitForSelector(".hydra-editor", { timeout: 5000 });
-  await chooseChromeSelect(page, '[aria-label="Sub-agents at once per chat"]', "8");
+  await chooseChromeSelect(page, '.hydra-editor [aria-label="Sub-agents at once per chat"]', "8");
   await page.locator(".hydra-editor-actions .chrome-btn").first().click(); // Save combo
   const pairStored = (await waitStore((s) => (s.hydraPairs?.length ?? 0) >= 1)).hydraPairs?.[0];
   verify(
@@ -141,9 +145,10 @@ export async function runHydraChecks({
     pairStored?.provider === "mock" && pairStored.maxHeads === 8,
     pairStored,
   );
+  await page.waitForSelector(".hydra-pairs .hydra-pair", { timeout: 5000 });
   verify(
     "HY-04b pair shows in the list",
-    (await page.locator(".hydra-pair").count()) === 1,
+    (await page.locator(".hydra-pairs .hydra-pair").count()) === 1,
   );
 
   // HY-05: absent optional fields stay absent — no undefined keys serialized.
@@ -325,6 +330,11 @@ export async function runHydraChecks({
     snapState.threads
       .filter((t) => t.hydraHead?.leadId === leadId)
       .sort((a, b) => a.hydraHead.spawnedAt - b.hydraHead.spawnedAt);
+  const stopFirstHeadFromRoster = async () => {
+    await page2.locator(".hydra-count-capsule").click();
+    await page2.waitForSelector(".hydra-heads-menu .hydra-stop", { timeout: 5000 });
+    await page2.locator(".hydra-heads-menu .hydra-stop").first().click();
+  };
 
   const leadId = await newThread(page2);
   // Observe the dot-field lifecycle before the turn starts: the working
@@ -335,7 +345,7 @@ export async function runHydraChecks({
     new MutationObserver(() => {
       if (document.querySelector(".composer .work-dots"))
         window.__dots.workSeen = true;
-      const el = document.querySelector(".hydra-panel .sweep-dots");
+      const el = document.querySelector(".hydra-float-panel .sweep-dots");
       if (el) {
         window.__dots.sweepSeen = true;
         window.__dots.sweepTint = el.style.getPropertyValue("--sweep-tint");
@@ -357,20 +367,37 @@ export async function runHydraChecks({
     team.map((t) => t.hydraHead.name),
   );
   const sidebarText = await page2.locator(".sidebar").textContent();
+  const sidebarNested = await page2.evaluate((lead) => {
+    const rows = [...document.querySelectorAll(".sidebar [data-thread-id]")];
+    const ids = rows.map((row) => row.getAttribute("data-thread-id"));
+    const leadIndex = ids.indexOf(lead);
+    const hydraRows = rows.filter((row) => row.classList.contains("hydra-row"));
+    const hydraIndexes = hydraRows.map((row) => ids.indexOf(row.getAttribute("data-thread-id")));
+    return {
+      count: hydraRows.length,
+      contiguous: leadIndex >= 0 && hydraIndexes.every((index, offset) => index === leadIndex + offset + 1),
+      text: hydraRows.map((row) => row.getAttribute("aria-label") ?? row.getAttribute("title") ?? row.textContent ?? "").join("\n"),
+    };
+  }, leadId);
   verify(
-    "HY-21 heads stay out of the sidebar",
-    !sidebarText.includes("Draft the outline") &&
-      !sidebarText.includes("Verify the numbers"),
-    sidebarText.slice(0, 120),
+    "HY-21 heads nest under the lead in the sidebar",
+    sidebarNested.count === 2 && sidebarNested.contiguous &&
+      sidebarNested.text.includes("Draft the outline") &&
+      sidebarNested.text.includes("Verify the numbers"),
+    { ...sidebarNested, sidebar: sidebarText.slice(0, 160) },
   );
-  await page2.waitForSelector(".hydra-panel", { timeout: 10000 });
-  const rowCount = await page2.locator(".hydra-panel li").count();
-  const panelText = await page2.locator(".hydra-panel").textContent();
+  await page2.waitForSelector(".hydra-float-panel", { timeout: 10000 });
+  const capsuleCount = await page2.locator(".hydra-count-capsule .hydra-count-number").innerText();
+  await page2.locator(".hydra-count-capsule").click();
+  await page2.waitForSelector(".hydra-heads-menu", { timeout: 5000 });
+  const rowCount = await page2.locator(".hydra-heads-menu .hydra-head-menu-row").count();
+  const panelText = await page2.locator(".hydra-heads-menu").textContent();
   verify(
-    "HY-22 lead chat shows the head panel",
-    rowCount === 2 && panelText.includes("Hank") && panelText.includes("Walter"),
-    { rowCount },
+    "HY-22 lead chat shows the floating head panel and roster",
+    capsuleCount === "2" && rowCount === 2 && panelText.includes("Hank") && panelText.includes("Walter"),
+    { capsuleCount, rowCount },
   );
+  await page2.locator(".hydra-count-capsule").click();
   // HY-22b: while the lead's turn runs the composer carries the frozen
   // working-dots field (accent dot wave along the pill's bottom) —
   // recorded by the pre-send observer.
@@ -399,8 +426,8 @@ export async function runHydraChecks({
       report.content.includes("already"),
     report?.content.slice(0, 160),
   );
-  const panelDone = await page2.locator(".hydra-panel").textContent();
-  verify("HY-24 panel marks heads done", panelDone.includes("Done"), panelDone.slice(0, 120));
+  const panelDone = await page2.locator(".hydra-float-panel").textContent();
+  verify("HY-24 panel marks heads done", panelDone.includes("done"), panelDone.slice(0, 120));
 
   // HY-24b: the head-finish sweep fired in the finishing head's persona
   // tint (Hank leads the roster), and the dots field left the composer
@@ -473,7 +500,7 @@ export async function runHydraChecks({
       s.threads.find((t) => t.hydraHead?.leadId === lead2)?.turn?.status ===
         "waiting-approval",
   );
-  await page2.locator(".hydra-stop").click();
+  await stopFirstHeadFromRoster();
   const sStop = await waitSnap2(
     (s) =>
       teamOf(s, lead2)[0]?.hydraHead.status === "stopped" &&
@@ -489,9 +516,9 @@ export async function runHydraChecks({
 
   // HY-26b: head rows carry the frozen stave progress bar — one stave
   // per tool call/reply in the head's persona tint (A72).
-  const headBars = await page2.locator(".hydra-panel .hydra-row .stave-bar").count();
+  const headBars = await page2.locator(".hydra-float-panel .hydra-compact .stave-bar").count();
   const headStaves = await page2
-    .locator(".hydra-panel .hydra-row .stave-bar svg rect.stave")
+    .locator(".hydra-float-panel .hydra-compact .stave-bar svg rect.stave")
     .count();
   verify(
     "HY-26c head rows draw stave bars",
@@ -500,13 +527,44 @@ export async function runHydraChecks({
   );
   await page2.screenshot({ path: `${outDir}/hydra-staves.png` });
 
-  // HY-26: head thread view — banner + back-to-lead navigation.
-  await page2.locator(".hydra-open").first().click();
+  // HY-27: zh locale — the panel is translated.
+  await page2.evaluate(() =>
+    window.tivano.invoke("settings:set", { language: "zh-Hans" }),
+  );
+  await page2.waitForSelector(".hydra-float-panel", { timeout: 10000 });
+  await page2.locator(".hydra-count-capsule").click();
+  await page2.waitForSelector(".hydra-heads-menu", { timeout: 5000 });
+  const zhPanel = await page2.locator(".hydra-heads-menu").textContent();
+  verify(
+    "HY-27 zh panel localized",
+    zhPanel.includes("子代理"),
+    zhPanel.slice(0, 120),
+  );
+  await page2.locator(".hydra-count-capsule").click();
+  await page2.evaluate(() =>
+    window.tivano.invoke("settings:set", { language: "en" }),
+  );
+
+  // HY-26: after the floating finish hold expires, the frozen sidebar head
+  // card is the durable route back into the head thread. This is the sidebar
+  // counterpart to HydraPanel.finishHold in the macOS source.
+  const stoppedHeadId = teamOf(sStop, lead2)[0]?.id;
+  await page2.waitForTimeout(2400);
+  verify(
+    "HY-26a finished head leaves the card but stays in the sidebar",
+    (await page2.locator(".hydra-float-panel").count()) === 0 &&
+      (await page2.locator(`.sidebar-head-avatar[data-thread-id="${stoppedHeadId}"]`).count()) === 1,
+    {
+      panels: await page2.locator(".hydra-float-panel").count(),
+      sidebarCards: await page2.locator(`.sidebar-head-avatar[data-thread-id="${stoppedHeadId}"]`).count(),
+    },
+  );
+  await page2.locator(`.sidebar-head-avatar[data-thread-id="${stoppedHeadId}"]`).click();
   await page2.waitForSelector(".hydra-strip", { timeout: 10000 });
   const stripText = await page2.locator(".hydra-strip").textContent();
   verify(
     "HY-26 head view shows the banner and way back",
-    stripText.includes("Hydra head") && stripText.includes("Back to lead"),
+    stripText.includes("sub-agent") && stripText.includes("Back to lead"),
     stripText.slice(0, 120),
   );
   await page2.locator(".hydra-back").click();
@@ -517,19 +575,46 @@ export async function runHydraChecks({
     backSnap.selectedThreadId,
   );
 
-  // HY-27: zh locale — the panel is translated.
-  await page2.evaluate(() =>
-    window.tivano.invoke("settings:set", { language: "zh-Hans" }),
+  // HY-26d: frozen Clear finished sub-agents — the roster menu action clears
+  // the finished head immediately while its sidebar card remains durable.
+  const leadClear = await newThread(page2);
+  await page2.evaluate(
+    (a) => window.tivano.invoke("turns:send", a),
+    { threadId: leadClear, text: "go [mock:hydra-wait]" },
   );
-  await page2.waitForSelector(".hydra-panel", { timeout: 10000 });
-  const zhPanel = await page2.locator(".hydra-panel").textContent();
+  const sClearRun = await waitSnap2(
+    (s) =>
+      teamOf(s, leadClear).length === 1 &&
+      teamOf(s, leadClear)[0]?.turn?.status === "waiting-approval",
+  );
+  const clearHeadId = teamOf(sClearRun, leadClear)[0].id;
+  await page2.evaluate(
+    (id) => window.tivano.invoke("hydra:stop", { threadId: id }),
+    clearHeadId,
+  );
+  await waitSnap2(
+    (s) => teamOf(s, leadClear)[0]?.hydraHead.status === "stopped",
+    5000,
+  );
+  await page2.locator(".hydra-count-capsule").click();
+  await page2.waitForSelector(".hydra-clear-finished", { timeout: 1500 });
+  const clearLabel = await page2.locator(".hydra-clear-finished").innerText();
+  await page2.locator(".hydra-clear-finished").click();
+  const sCleared = await waitSnap2(
+    (s) => teamOf(s, leadClear)[0]?.isInPanel === false,
+    5000,
+  );
   verify(
-    "HY-27 zh panel localized",
-    zhPanel.includes("子智能体"),
-    zhPanel.slice(0, 120),
-  );
-  await page2.evaluate(() =>
-    window.tivano.invoke("settings:set", { language: "en" }),
+    "HY-26d Clear finished sub-agents clears the card but keeps the sidebar head",
+    clearLabel.includes("Clear finished sub-agents") &&
+      teamOf(sCleared, leadClear)[0]?.isInPanel === false &&
+      (await page2.locator(".hydra-float-panel").count()) === 0 &&
+      (await page2.locator(`.sidebar-head-avatar[data-thread-id="${clearHeadId}"]`).count()) === 1,
+    {
+      clearLabel,
+      panels: await page2.locator(".hydra-float-panel").count(),
+      sidebarCards: await page2.locator(`.sidebar-head-avatar[data-thread-id="${clearHeadId}"]`).count(),
+    },
   );
 
   // HY-28: Hydra off — no heads; the refusal lands in the lead's queue.
@@ -580,7 +665,7 @@ export async function runHydraChecks({
     teamOf(sCap, lead4).map((t) => t.hydraHead.status),
   );
   // Stopping the held head drains the queue; all three report in one batch.
-  await page2.locator(".hydra-stop").click();
+  await stopFirstHeadFromRoster();
   const sDrain = await waitSnap2(
     (s) =>
       teamOf(s, lead4).length === 3 &&
@@ -624,7 +709,7 @@ export async function runHydraChecks({
     teamOf(sPairCap, lead5).length === 1,
     teamOf(sPairCap, lead5).length,
   );
-  await page2.locator(".hydra-stop").click();
+  await stopFirstHeadFromRoster();
   await waitSnap2((s) => teamOf(s, lead5).length === 3, 25000);
 
   // HY-31: a routed profile marks the head and seeds its model fields.
@@ -780,6 +865,16 @@ export async function runHydraChecks({
     !!badReport && badReport.content.includes("no project named ghost-proj"),
     badReport?.content.slice(0, 160),
   );
+  // HY-55: the failed head's row shows in the Hydra panel.
+  const badPanel = await page2.locator(".hydra-float-panel").textContent();
+  verify(
+    "HY-55 panel shows the failed head",
+    !!badPanel &&
+      badPanel.includes("failed") &&
+      badPanel.includes(badTeam[0].hydraHead.name),
+    badPanel?.slice(0, 160),
+  );
+
   // The routing error is a one-time note — a later lead turn must not
   // re-show it. Wait for the report turn to settle before sending.
   await waitSnap2(
@@ -801,16 +896,6 @@ export async function runHydraChecks({
     "HY-54c routing note shows once, never again per message",
     routeNotes.length === 1,
     routeNotes.length,
-  );
-
-  // HY-55: the failed head's row shows in the Hydra panel.
-  const badPanel = await page2.locator(".hydra-panel").textContent();
-  verify(
-    "HY-55 panel shows the failed head",
-    !!badPanel &&
-      badPanel.includes("Failed") &&
-      badPanel.includes(badTeam[0].hydraHead.name),
-    badPanel?.slice(0, 160),
   );
 
   // HY-56: a delegation routed to a real sidebar project whose checkout
@@ -870,13 +955,24 @@ export async function runHydraChecks({
     directory: realpathSync(repoDir),
   });
   writeFileSync(join(dataRoot, "store.json"), JSON.stringify(hyDoc));
-  const hyGrants = JSON.parse(
-    readFileSync(join(dataRoot, "workspace-grants.json"), "utf8"),
-  );
+  const hyGrantsPath = join(dataRoot, "workspace-grants.json");
+  const hyGrants = existsSync(hyGrantsPath)
+    ? JSON.parse(readFileSync(hyGrantsPath, "utf8"))
+    : { version: 1, grants: {}, userGrants: {} };
   hyGrants.userGrants[hyProj] = realpathSync(repoDir);
   writeFileSync(join(dataRoot, "workspace-grants.json"), JSON.stringify(hyGrants));
 
-  const s3 = await launchApp({ TIVANO_MOCK_TICK_MS: "120" }, "hydra-iso");
+  const inheritedHelperRoot = process.env.TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT;
+  const helperArtifacts =
+    process.platform === "win32" && !inheritedHelperRoot ? buildPackagedHelperTestLayout() : null;
+  const helperRoot = inheritedHelperRoot ?? helperArtifacts?.layoutRoot;
+  const s3 = await launchApp(
+    {
+      TIVANO_MOCK_TICK_MS: "120",
+      ...(helperRoot ? { TIVANO_TEST_PACKAGED_JOB_HELPER_ROOT: helperRoot } : {}),
+    },
+    "hydra-iso",
+  );
   instances.push(s3);
   const page3 = await s3.app.firstWindow();
   await page3.waitForSelector(".sidebar-head", { timeout: 15000 });
@@ -924,7 +1020,7 @@ export async function runHydraChecks({
       ),
   );
   const copyTeam = teamOf(sCopy, leadIso);
-  const wtRoot = realpathSync(join(dataRoot, "worktrees")) + sep;
+  const wtRoot = join(realpathSync(dataRoot), "worktrees") + sep;
   verify(
     "HY-35 isolated heads hold app-owned copies",
     copyTeam.every(
@@ -981,7 +1077,13 @@ export async function runHydraChecks({
   );
 
   // HY-39: an unsafe landing (checkout mid-merge) keeps the work as a
-  // patch — the head's record and the report both say so honestly.
+  // patch — the head's record and the report both say so honestly. Let
+  // the first lead's report turn settle first: the same-checkout busy
+  // gate otherwise (correctly) tries to move the next first send into an
+  // auto worktree, which a mid-merge checkout cannot provide.
+  await waitSnap3(
+    (s) => s.threads.find((t) => t.id === leadIso)?.turn?.status === "done",
+  );
   rmSync(join(repoDir, "hydra-alpha.txt"), { force: true });
   rmSync(join(repoDir, "hydra-beta.txt"), { force: true });
   writeFileSync(
@@ -1025,9 +1127,9 @@ export async function runHydraChecks({
     (a) => window.tivano.invoke("threads:select", a),
     { id: leadPatch },
   );
-  await page3.waitForSelector(".hydra-panel .hydra-land", { timeout: 10000 });
+  await page3.waitForSelector(".hydra-float-panel .hydra-land", { timeout: 10000 });
   const landBadges = await page3
-    .locator(".hydra-panel .hydra-land")
+    .locator(".hydra-float-panel .hydra-land")
     .allTextContents();
   verify(
     "HY-40 panel exposes the kept-patch state",
@@ -1146,20 +1248,20 @@ export async function runHydraChecks({
   // ---- HY-45..50: the Hydra mark — frozen HydraButton. The read-once
   // intro, the idle explainer, the right-click per-chat switch and the
   // heads-panel toggle. ---------------------------------------------
-  // A lead with finished heads stays selected — the mark click toggles
-  // its panel (frozen runtime.isHydraPanelHidden).
+  // A lead with only finished heads keeps the mark, while the floating
+  // finish hold has expired. The durable finished-head surface is the
+  // nested sidebar card (frozen SidebarView.orderedHeads), not a resurrected
+  // team card.
+  await page3.waitForTimeout(2400);
   await page3.locator('.hydra-mark').waitFor({ timeout: 10000 });
-  const hasPanel = async () => (await page3.locator(".hydra-panel").count()) > 0;
+  const finishedSidebarCards = await page3.locator(".sidebar-head-avatar").count();
   verify(
-    "HY-45 mark present and the heads panel starts visible",
-    (await page3.locator(".hydra-mark").count()) === 1 && (await hasPanel()),
+    "HY-45 finished heads keep the mark and sidebar cards after the floating card clears",
+    (await page3.locator(".hydra-mark").count()) === 1 &&
+      (await page3.locator(".hydra-float-panel").count()) === 0 &&
+      finishedSidebarCards >= 1,
+    { finishedSidebarCards },
   );
-  await page3.locator(".hydra-mark").click();
-  await page3.waitForSelector(".hydra-panel", { state: "detached", timeout: 8000 });
-  verify("HY-45b mark click hides the heads panel", !(await hasPanel()));
-  await page3.locator(".hydra-mark").click();
-  await page3.waitForSelector(".hydra-panel", { timeout: 8000 });
-  verify("HY-45c mark click shows the panel again", await hasPanel());
 
   // HY-46: unread → the mark opens the read-once intro; dismissing it
   // persists hasSeenHydraIntro.
@@ -1313,13 +1415,21 @@ export async function runHydraChecks({
     chimeraAutoDispatch: false,
     weatherWindowMode: "porthole",
   });
-  const leadCast = await mkLead3();
+  // The frozen attention section is part of the standalone Tasks list;
+  // project threads keep the same state on their project row instead.
+  const mkTask3 = async () => {
+    const t = await page3.evaluate(() =>
+      window.tivano.invoke("threads:create", { projectId: null }),
+    );
+    return t.id;
+  };
+  const leadCast = await mkTask3();
   await page3.evaluate(
     (a) => window.tivano.invoke("threads:set-subagent-mode", a),
     { threadId: leadCast, mode: "adaptive" },
   );
   // Creating a second thread moves selection away so leadCast is unseen.
-  const leadViewer = await mkLead3();
+  const leadViewer = await mkTask3();
   await page3.evaluate((a) => window.tivano.invoke("turns:send", a), {
     threadId: leadCast,
     text: "cast models [mock:hydra-identity]",
@@ -1378,4 +1488,9 @@ export async function runHydraChecks({
   void leadViewer;
 
   await boundedClose(s3.app, s3.proc);
+  if (helperArtifacts) {
+    for (const dir of [helperArtifacts.buildDir, helperArtifacts.layoutRoot]) {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
+  }
 }

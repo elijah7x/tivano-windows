@@ -299,7 +299,7 @@ const zhHans: Record<string, string> = {
   "Task": "任务",
   "Sleep": "睡眠",
   "Off": "关闭",
-  "Floating panel layout": "悬浮面板排布",
+  "Floating panel layout": "悬浮卡片排布",
   "Single panel": "单个面板",
   "One per sub-agent": "独立面板",
   "%@ is working": "%@ 正在工作",
@@ -308,7 +308,7 @@ const zhHans: Record<string, string> = {
   "Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.":
     "不自动打开悬浮面板。对话中仍会显示子代理的运行状态，需要时可手动打开面板。",
   "When multiple sub-agents run, later running sub-agents automatically open their own floating panels in the chat area.": "多个子代理并行时，后续正在运行的子代理会在对话区域中自动打开各自的悬浮面板。",
-  "When multiple sub-agents run, each sub-agent after the first automatically opens its own floating panel: on both sides of the chat when wide enough, or stacked on one side when narrow.": "多个子代理并行时，第一个之后的每个子代理都会自动打开自己的悬浮面板：窗口足够宽时位于对话两侧，较窄时堆叠在一侧。",
+  "When multiple sub-agents run, each sub-agent after the first automatically opens its own floating card in the trailing column when there is room.": "多个子代理并行时，第一个之后的每个子代理都会在空间足够时自动打开自己的悬浮卡片，并堆叠在末尾列中。",
   "Opens one team panel; use its rows to open a sub-agent's chat.": "打开一个团队面板；通过其中的行打开子代理的对话。",
   "Keeps all running sub-agents in one floating panel; switch between them from its top-left menu, or pop individual sub-agents out manually.": "所有运行中的子代理都集中在一个悬浮面板中；可通过面板左上角菜单切换，或手动将单个子代理弹出。",
   "When sub-agents finish": "子代理完成后",
@@ -1113,26 +1113,26 @@ const zhHans: Record<string, string> = {
   "%@ failed": "%@ 失败",
   "Restart stopped sub-agent %@ before it finished.": "重启使子代理 %@ 在完成前停止。",
   "Restart stopped sub-agents %@ before they finished.": "重启使子代理 %@ 在完成前停止。",
-  "Hydra: no project named %@ is in the sidebar, so %@ did not start.":
-    "Hydra：侧边栏中没有名为 %@ 的项目，因此 %@ 未启动。",
-  "Hydra: %@ did not start because its checkout could not be read.":
-    "Hydra：无法读取 %@ 的检出目录，因此未启动。",
-  "Hydra: %@ did not start because its backup could not finish (%@).":
-    "Hydra：%@ 的备份未能完成（%@），因此未启动。",
-  "Hydra: routed a head into %@, which joined the sidebar as project %@.":
-    "Hydra：将一个 head 路由至 %@，该文件夹已作为项目 %@ 加入侧边栏。",
-  "Hydra: %@ is a system folder, so %@ did not start.":
-    "Hydra：%@ 是系统文件夹，因此 %@ 未启动。",
-  "Hydra: %@ lists files outside %@, so %@ did not start.":
-    "Hydra：列出的路径 %@ 位于 %@ 之外，因此 %@ 未启动。",
-  "Hydra: %@ is not a folder on this PC, so %@ did not start.":
-    "Hydra：%@ 不是这台电脑上的文件夹，因此 %@ 未启动。",
-  "Hydra: %@ is not a Git checkout Tivano can read, so %@ did not start.":
-    "Hydra：%@ 不是 Tivano 可读取的 Git 检出目录，因此 %@ 未启动。",
-  "Hydra: the rework of %@ could not start: %@":
-    "Hydra：%@ 的返工无法启动：%@",
-  "Hydra: the rework of %@ could not start because its backup could not finish (%@).":
-    "Hydra：%@ 的备份未能完成（%@），因此其返工无法启动。",
+  "Sub-agents: no project named %@ is in the sidebar, so %@ did not start.":
+    "子代理：侧边栏中没有名为 %@ 的项目，因此 %@ 未启动。",
+  "Sub-agents: %@ did not start because its checkout could not be read.":
+    "子代理：无法读取 %@ 的检出目录，因此未启动。",
+  "Sub-agents: %@ did not start because its backup could not finish (%@).":
+    "子代理：%@ 的备份未能完成（%@），因此未启动。",
+  "Sub-agents: routed a sub-agent into %@, which joined the sidebar as project %@.":
+    "子代理：将一个子代理路由至 %@，该文件夹已作为项目 %@ 加入侧边栏。",
+  "Sub-agents: %@ is a system folder, so %@ did not start.":
+    "子代理：%@ 是系统文件夹，因此 %@ 未启动。",
+  "Sub-agents: %@ lists files outside %@, so %@ did not start.":
+    "子代理：列出的路径 %@ 位于 %@ 之外，因此 %@ 未启动。",
+  "Sub-agents: %@ is not a folder on this PC, so %@ did not start.":
+    "子代理：%@ 不是这台电脑上的文件夹，因此 %@ 未启动。",
+  "Sub-agents: %@ is not a Git checkout Tivano can read, so %@ did not start.":
+    "子代理：%@ 不是 Tivano 可读取的 Git 检出目录，因此 %@ 未启动。",
+  "Sub-agents: the rework of %@ could not start: %@":
+    "子代理：%@ 的返工无法启动：%@",
+  "Sub-agents: the rework of %@ could not start because its backup could not finish (%@).":
+    "子代理：%@ 的备份未能完成（%@），因此其返工无法启动。",
   "The turn failed without a recorded error.": "这一轮失败了，但没有记录下错误。",
   "Partial output before the failure:\n\n%@": "失败前的部分输出：\n\n%@",
   " and ": " 和 ",
@@ -1151,7 +1151,7 @@ const zhHans: Record<string, string> = {
   "Remove this pair": "移除此组合",
   "Save pair": "保存组合",
   "Heads": "子代理",
-  "A Hydra head working for the lead": "为主对话工作的 Hydra 子代理",
+  "A sub-agent working for the lead": "为主对话工作的子代理",
   "Back to lead": "返回主对话",
   // P1-31: frozen panel menu rows (upstream HydraPanel.panelMenu) —
   // zh-Hans verbatim from the frozen catalog; "Dock the panel" is
@@ -1227,6 +1227,8 @@ const zhHans: Record<string, string> = {
   "Sub-agents": "子代理",
   "1 sub-agent": "1 个子代理",
   "%d sub-agents": "%d 个子代理",
+  "Show fewer sub-agents": "显示较少子代理",
+  "Show all %d sub-agents": "显示全部 %d 个子代理",
   "%@, 1 waiting": "%@，1 个等待处理",
   "%@, %d waiting": "%@，%d 个等待处理",
   "Pop %@ out into its own panel": "将 %@ 弹出为独立卡片",
@@ -1234,6 +1236,7 @@ const zhHans: Record<string, string> = {
   "Not enough vertical space for another panel": "垂直空间不足，无法再显示一张卡片",
   "Waiting for a task": "等待任务",
   "Stop all sub-agents": "停止所有子代理",
+  "Clear finished sub-agents": "清空已完成的子代理",
   "Drag to resize": "拖动以调整大小",
   "Progress bar": "进度条",
   "Live steps": "实时步骤",
@@ -1283,8 +1286,8 @@ const zhHans: Record<string, string> = {
   // P1-38/P1-09: independent review — title/detail use the upstream
   // canonical zh-Hans verbatim.
   "Independent review": "独立审查",
-  "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead, before auto-merge when that is on.":
-    "主代理和子代理完成后，由你选择的模型审查团队改动，并把发现发给主代理；开启自动合并时会在合并前进行。",
+  "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead.":
+    "主代理和子代理完成后，由你选择的模型审查团队改动，并把发现发给主代理。",
   "Review models": "审查模型",
   "First choice": "首选",
   "Second choice": "次选",
@@ -2215,7 +2218,7 @@ const zhHans: Record<string, string> = {
   "approval answer %@ — the request was expired unanswered": "审批回答%@ — 请求未作答已过期",
   "Compact failed.": "压缩上下文失败。",
   "The head could not start: %@": "子代理无法启动：%@",
-  "%@ is waiting for your answer. Open it from the Hydra panel to reply.": "%@ 在等你回答，可在 Hydra 面板中打开它作答。",
+  "%@ is waiting for your answer. Open it from the sub-agent card to reply.": "%@ 在等你回答，可在子代理卡片中打开它作答。",
   "the app closed before the landing finished": "应用在工作落地完成前关闭",
   "the copy was gone before its work could land": "工作区副本在工作落地前已不存在",
   "Conversation rewound to before this turn. File changes were kept — restoring files isn't available in this build.": "对话已回退到此轮之前。文件更改已保留 — 当前版本暂不支持还原文件。",
@@ -2758,7 +2761,7 @@ const EXTRA_NOTICE_KEYS = [
   "%@'s work landed; the lead is settling a conflict in %d files.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in these files. The lead resolves them before the work goes out; nothing to do on your side.",
   "%@'s work did not land and was kept as a patch.\n%@\n\n%@Apply it with `git apply --3way %@` and settle what conflicts.",
   "Why it did not land: %@.\n\n",
-  "%@ is waiting for your answer. Open it from the Hydra panel to reply.",
+  "%@ is waiting for your answer. Open it from the sub-agent card to reply.",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.",
   "Sub-agent limit reached (%d)\n%d tasks are queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.",
@@ -2855,7 +2858,7 @@ function buildNoticeTemplates(): { key: string; re: RegExp }[] {
 
 /**
  * Engine-emitted notices carry already-substituted English — a catalog
- * key like "Hydra: %@ is a system folder, so %@ did not start." never
+ * key like "Sub-agents: %@ is a system folder, so %@ did not start." never
  * matches the literal text, so a zh-Hans UI would read English. Recover
  * the template by matching every parameterized key against the message,
  * then translate with the captured values. Falls back to the prefix
