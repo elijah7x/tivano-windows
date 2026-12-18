@@ -105,6 +105,7 @@ export function HydraFloatingPanel(props: {
   /** Team: dismiss while work continues. Popped out: put the head back. */
   onDismiss: () => void;
   readOnly?: boolean | undefined;
+  mode?: "mock" | "synthetic-stdio" | "codex" | undefined;
   settings?: Settings | undefined;
   placement: Point & Size & { zIndex?: number | undefined };
   panelKey: HydraColumnPanelKey;
@@ -451,7 +452,7 @@ export function HydraFloatingPanel(props: {
         )}
       </div>
       <div className="hydra-float-composer">
-        <Composer key={selected.id} thread={selected} readOnly={props.readOnly === true} />
+        <Composer key={selected.id} thread={selected} mode={props.mode} readOnly={props.readOnly === true} />
       </div>
       {finishSweep && (
         <span

@@ -1930,6 +1930,7 @@ export const zhHant: Record<string, string> = {
   "%@'s work landed; the lead is settling a conflict in 1 file.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in this file. The lead resolves them before the work goes out; nothing to do on your side.": "%@ 的工作已合併；主代理正在處理 1 個檔案中的衝突。\n%@\n\n%@ 工作期間檢出目錄已有新進度，因此本次採用三方合併，並在這個檔案中留下衝突標記。主代理會在結果送出前解決衝突，你無須進行任何操作。",
   "%@'s work landed; the lead is settling a conflict in %d files.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in these files. The lead resolves them before the work goes out; nothing to do on your side.": "%@ 的工作已合併；主代理正在處理 %d 個檔案中的衝突。\n%@\n\n%@ 工作期間檢出目錄已有新進度，因此本次採用三方合併，並在這些檔案中留下衝突標記。主代理會在結果送出前解決衝突，你無須進行任何操作。",
   "%@'s work did not land and was kept as a patch.\n%@\n\n%@Apply it with `git apply --3way %@` and settle what conflicts.": "%@ 的工作尚未合併，已保留為修補檔。\n%@\n\n%@請使用 `git apply --3way %@` 套用並解決衝突。",
+  "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.": "%@ 尚未完成的工作已保留為復原修補檔。\n%@\n\n其工作複本隨即移除。請先對照檢出目錄檢查修補檔，再使用 `git apply --3way %@` 套用。",
   "Why it did not land: %@.\n\n": "未併入的原因：%@。\n\n",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": "%@ 正在等待你的回覆，請從子代理面板開啟並回覆。",
   "Landing sub-agent work": "正在合併子代理工作",

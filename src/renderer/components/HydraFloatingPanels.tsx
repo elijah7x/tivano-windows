@@ -45,6 +45,7 @@ const sameMetrics = (a: Metrics, b: Metrics): boolean =>
 export function HydraFloatingPanels(props: {
   threadId: string;
   heads: ChatThread[];
+  mode: "mock" | "synthetic-stdio" | "codex";
   settings?: Settings | undefined;
   readOnly?: boolean | undefined;
   focusSeq?: number | undefined;
@@ -351,6 +352,7 @@ export function HydraFloatingPanels(props: {
               }}
               onDismiss={dismissTeam}
               readOnly={props.readOnly}
+              mode={props.mode}
               settings={props.settings}
               placement={placement}
               panelKey="hydra"
@@ -374,6 +376,7 @@ export function HydraFloatingPanels(props: {
               setSelectedHeadId(head.id);
             }}
             readOnly={props.readOnly}
+            mode={props.mode}
             settings={props.settings}
             placement={placement}
             panelKey={key as HydraColumnPanelKey}

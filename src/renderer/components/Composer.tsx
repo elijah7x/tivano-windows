@@ -36,7 +36,7 @@ import { AttachChip } from "./AttachChip";
 import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
-import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { anchoredPopoverPortal, anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
 type MentionFilter = "all" | "files" | "chats";
@@ -98,7 +98,10 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
       setOpen(false);
     };
     const key = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
     };
     const blur = (): void => setOpen(false);
     document.addEventListener("mousedown", down, true);
@@ -147,7 +150,7 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
           )}
         </svg>
       </button>
-      {open && (
+      {open && anchoredPopoverPortal(
         <div
           ref={ctxPopRef}
           className="ctx-pop"
@@ -174,7 +177,7 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
 
 export function Composer(props: {
   thread: ChatThread;
-  mode?: "mock" | "synthetic-stdio" | "codex";
+  mode?: "mock" | "synthetic-stdio" | "codex" | undefined;
   readOnly?: boolean;
   /** Horizontal room reserved for docked floating sub-agent panels
    *  (frozen PanelReserve); undefined leaves the composer's base padding. */
@@ -568,7 +571,12 @@ export function Composer(props: {
       setCtxOpen(false);
     };
     const key = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setCtxOpen(false);
+      if (event.key !== "Escape") return;
+      const target = event.target as Node | null;
+      if (target && ctxMenuRef.current?.contains(target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setCtxOpen(false);
     };
     const blur = (): void => setCtxOpen(false);
     document.addEventListener("mousedown", down, true);
@@ -740,7 +748,7 @@ export function Composer(props: {
           )}
           {attachNote && <div className="composer-note">{attachNote}</div>}
           <div className="composer-input-wrap">
-            {suggestOpen && (
+            {suggestOpen && anchoredPopoverPortal(
               <div
                 ref={suggestMenuRef}
                 className="suggest-menu"
@@ -895,6 +903,7 @@ export function Composer(props: {
               }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
+                if (e.key === "Escape" && (suggestOpen || showsPrediction || ctxOpen)) e.stopPropagation();
                 if (suggestOpen) {
                   if (e.key === "ArrowUp") {
                     e.preventDefault();
@@ -1017,6 +1026,9 @@ export function Composer(props: {
                 aria-haspopup="menu"
                 aria-expanded={ctxOpen}
                 disabled={readOnly}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && ctxOpen) event.stopPropagation();
+                }}
                 onClick={() => void toggleContextMenu()}
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -1024,7 +1036,7 @@ export function Composer(props: {
                   <path d="M10.25 5.65V8.8A1.75 1.75 0 0 0 13.75 8.8V8A5.75 5.75 0 1 0 11.38 12.65" />
                 </svg>
               </button>
-              {ctxOpen && (
+              {ctxOpen && anchoredPopoverPortal(
                 <ComposerContextMenu
                   menuRef={ctxMenuRef}
                   snapshot={clientStore.snapshot}

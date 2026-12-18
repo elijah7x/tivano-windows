@@ -464,6 +464,12 @@ export function ComposerContextMenu(props: {
       aria-label={t("Add files, chats, or skills")}
       style={props.style}
       onMouseDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeToEditor();
+      }}
     >
       <div className="quick-context-top">
         <div className="quick-context-tabs" role="tablist">
@@ -507,6 +513,7 @@ export function ComposerContextMenu(props: {
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
+              event.stopPropagation();
               if (query) setQuery("");
               else closeToEditor();
             }

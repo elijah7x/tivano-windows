@@ -1508,6 +1508,7 @@ export function ChatView(props: {
           key={`hydra-floating:${thread.id}`}
           threadId={thread.id}
           heads={panelHeads}
+          mode={props.mode}
           readOnly={props.readOnly === true}
           settings={props.settings}
           focusSeq={panelFocusSeq}

@@ -1930,6 +1930,7 @@ export const ja: Record<string, string> = {
   "%@'s work landed; the lead is settling a conflict in 1 file.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in this file. The lead resolves them before the work goes out; nothing to do on your side.": "%@ の作業を取り込みました。リードエージェントが 1 個のファイルの競合を解消しています。\n%@\n\n%@ の作業中にチェックアウト先が進んでいたため、3方向マージが実行され、このファイルにマーカーが残りました。結果を反映する前にリードが解消するため、操作は不要です。",
   "%@'s work landed; the lead is settling a conflict in %d files.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in these files. The lead resolves them before the work goes out; nothing to do on your side.": "%@ の作業を取り込みました。リードエージェントが %d 個のファイルの競合を解消しています。\n%@\n\n%@ の作業中にチェックアウト先が進んでいたため、3方向マージが実行され、これらのファイルにマーカーが残りました。結果を反映する前にリードが解消するため、操作は不要です。",
   "%@'s work did not land and was kept as a patch.\n%@\n\n%@Apply it with `git apply --3way %@` and settle what conflicts.": "%@ の作業は統合されず、パッチとして保存されました。\n%@\n\n%@`git apply --3way %@` で適用し、競合を解消してください。",
+  "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.": "%@ の未完了の作業はリカバリパッチとして保存されました。\n%@\n\n作業コピーは削除されます。`git apply --3way %@` で適用する前に、チェックアウトと照らし合わせてパッチを確認してください。",
   "Why it did not land: %@.\n\n": "統合されなかった理由：%@。\n\n",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": "%@ が回答を待っています。サブエージェントパネルから開いて返信してください。",
   "Landing sub-agent work": "サブエージェントの作業を統合中",

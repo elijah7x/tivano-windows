@@ -52,16 +52,78 @@ export async function runOffHelperInteractionChecks({
       hydraAutoPopsHeads: true,
     }),
   );
-  const waitSnap = async (predicate, timeout = 25000) => {
+  const waitSnapFor = async (targetPage, predicate, timeout = 25000) => {
     const deadline = Date.now() + timeout;
     let last;
     while (Date.now() < deadline) {
-      last = await snap(page);
+      last = await snap(targetPage);
       if (predicate(last)) return last;
       await new Promise((r) => setTimeout(r, 60));
     }
     return last;
   };
+  const waitSnap = (predicate, timeout = 25000) => waitSnapFor(page, predicate, timeout);
+  const measureAnchoredPopover = async (targetPage, panelSelector, anchorSelector, menuSelector) =>
+    targetPage.evaluate(({ panelSelector, anchorSelector, menuSelector }) => {
+      const panel = document.querySelector(panelSelector);
+      const anchor = panel?.querySelector(anchorSelector);
+      if (!panel || !anchor) return { missing: true, panel: !!panel, anchor: !!anchor };
+      const anchorRect = anchor.getBoundingClientRect();
+      let best = null;
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (const candidate of Array.from(document.querySelectorAll(menuSelector))) {
+        const rect = candidate.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const horizontalGap = Math.max(0, anchorRect.left - rect.right, rect.left - anchorRect.right);
+        const verticalGap = rect.bottom <= anchorRect.top
+          ? anchorRect.top - rect.bottom
+          : rect.top >= anchorRect.bottom
+            ? rect.top - anchorRect.bottom
+            : 0;
+        const score = horizontalGap * 2 + verticalGap;
+        if (score < bestScore) {
+          best = candidate;
+          bestScore = score;
+        }
+      }
+      if (!best) return { missing: true, panel: true, anchor: true, menu: false };
+      const rect = best.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      const verticalGap = rect.bottom <= anchorRect.top
+        ? anchorRect.top - rect.bottom
+        : rect.top >= anchorRect.bottom
+          ? rect.top - anchorRect.bottom
+          : 0;
+      return {
+        directBody: best.parentElement === document.body,
+        visible: rect.width >= 100 && rect.height >= 24,
+        withinViewport:
+          rect.left >= -1 &&
+          rect.top >= -1 &&
+          rect.right <= window.innerWidth + 1 &&
+          rect.bottom <= window.innerHeight + 1,
+        hitInside: !!hit && best.contains(hit),
+        horizontalOverlap: rect.left < anchorRect.right && anchorRect.left < rect.right,
+        verticalNear: verticalGap <= 80,
+        menuParent: best.parentElement?.tagName ?? null,
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+        anchorLeft: anchorRect.left,
+        anchorRight: anchorRect.right,
+        verticalGap,
+      };
+    }, { panelSelector, anchorSelector, menuSelector });
+  const popoverGeometryOk = (geometry) =>
+    geometry.directBody === true &&
+    geometry.visible === true &&
+    geometry.withinViewport === true &&
+    geometry.hitInside === true &&
+    geometry.horizontalOverlap === true &&
+    geometry.verticalNear === true;
 
   const leadOff = await newThread(page);
   const spawned = await page.evaluate(
@@ -593,6 +655,155 @@ export async function runOffHelperInteractionChecks({
   );
   await page.screenshot({ path: join(outDir, "hydra-pill-reopened.png") });
   await closeInstance(s.app, s.proc);
+
+  // Composer-popover clipping is a floating-card bug, while the fused model
+  // picker exists only in Codex mode. The offline Codex fixture therefore
+  // emits one explicit synthetic delegation block with two sleeping heads;
+  // nothing here claims real-provider evidence.
+  const moduleRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+  const codex = await launchApp(
+    {
+      TIVANO_PROVIDER: "codex",
+      TIVANO_CODEX_FIXTURE: join(moduleRoot, "tests", "fixtures", "codex-app-server.mjs"),
+      TIVANO_CODEX_NODE: process.execPath,
+    },
+    "offhelper-codex-popovers",
+  );
+  instances.push(codex);
+  const cpage = await codex.app.firstWindow();
+  await cpage.waitForSelector(".sidebar-head", { timeout: 15000 });
+  await cpage.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      language: "en",
+      hasSeenHydraIntro: true,
+      hydraEnabled: true,
+      hydraDefaultEnabled: true,
+      hydraMaxHeads: 3,
+      hydraAutoOpensPanels: true,
+      hydraAutoPopsHeads: true,
+    }),
+  );
+  const leadCodex = await newThread(cpage);
+  await cpage.evaluate(
+    (a) => window.tivano.invoke("turns:send", a),
+    { threadId: leadCodex, text: "float popovers [fixture:hydra-waitmany]" },
+  );
+  await waitSnapFor(
+    cpage,
+    (state) =>
+      state.threads.filter((t) => t.hydraHead?.leadId === leadCodex).length >= 2,
+    25000,
+  );
+  await cpage.waitForSelector(popPanels, { timeout: 10000 });
+  const codexPoppedKey = await cpage.locator(popPanels).first().getAttribute("data-panel-key");
+  const codexPoppedId = codexPoppedKey?.startsWith("popped:") ? codexPoppedKey.slice("popped:".length) : "";
+  const cardPanelSelector = ".hydra-floating-layer .hydra-float-panel[data-panel-key='popped:" + codexPoppedId + "']";
+  const cardPanel = cpage.locator(cardPanelSelector);
+  verify(
+    "P40-E2E-22 Codex floating card mounts the fused model picker",
+    codexPoppedId.length > 0 &&
+      (await cardPanel.locator(".model-effort-chip").count()) === 1,
+    { codexPoppedKey, pickerCount: await cardPanel.locator(".model-effort-chip").count() },
+  );
+
+  const cardTextarea = cardPanel.locator(".composer textarea");
+  await cardTextarea.fill("/");
+  await cpage.waitForSelector("body > .suggest-menu", { timeout: 5000 });
+  const cardSlash = await measureAnchoredPopover(
+    cpage,
+    cardPanelSelector,
+    ".composer textarea",
+    "body > .suggest-menu",
+  );
+  verify(
+    "P40-E2E-23 typed slash suggestions portal out of a floating card and stay usable",
+    popoverGeometryOk(cardSlash),
+    cardSlash,
+  );
+
+  await cpage.keyboard.press("Escape");
+  await cpage.waitForSelector("body > .suggest-menu", { state: "detached", timeout: 5000 });
+  const cardAfterEscape = await cpage.evaluate((selector) => ({
+    cardCount: document.querySelectorAll(selector).length,
+    panelCount: document.querySelectorAll(".hydra-floating-layer .hydra-float-panel").length,
+  }), cardPanelSelector);
+  verify(
+    "P40-E2E-24 Escape closes a card suggestion without dismissing the card",
+    cardAfterEscape.cardCount === 1 && cardAfterEscape.panelCount >= 2,
+    cardAfterEscape,
+  );
+
+  await cardTextarea.fill("@");
+  await cpage.waitForSelector("body > .suggest-menu", { timeout: 5000 });
+  const cardMention = await measureAnchoredPopover(
+    cpage,
+    cardPanelSelector,
+    ".composer textarea",
+    "body > .suggest-menu",
+  );
+  verify(
+    "P40-E2E-25 typed @ mention suggestions portal out of a floating card and stay usable",
+    popoverGeometryOk(cardMention),
+    cardMention,
+  );
+  await cpage.keyboard.press("Escape");
+  await cpage.waitForSelector("body > .suggest-menu", { state: "detached", timeout: 5000 });
+  await cardTextarea.fill("");
+
+  await cardPanel.locator(".ctx-add-btn").click();
+  await cpage.waitForSelector("body > .ctx-add-menu", { timeout: 5000 });
+  const cardContext = await measureAnchoredPopover(
+    cpage,
+    cardPanelSelector,
+    ".ctx-add-btn",
+    "body > .ctx-add-menu",
+  );
+  verify(
+    "P40-E2E-26 the card context menu portals out and stays usable",
+    popoverGeometryOk(cardContext),
+    cardContext,
+  );
+  await cpage.keyboard.press("Escape");
+  await cpage.waitForSelector("body > .ctx-add-menu", { state: "detached", timeout: 5000 });
+
+  await cardPanel.locator(".model-effort-chip").click();
+  await cpage.waitForSelector("body > .model-picker-pop", { timeout: 5000 });
+  const cardModel = await measureAnchoredPopover(
+    cpage,
+    cardPanelSelector,
+    ".model-effort-chip",
+    "body > .model-picker-pop",
+  );
+  verify(
+    "P40-E2E-27 the card model picker portals out and stays usable",
+    popoverGeometryOk(cardModel),
+    cardModel,
+  );
+  await cpage.keyboard.press("Escape");
+  await cpage.waitForSelector("body > .model-picker-pop", { state: "detached", timeout: 5000 });
+
+  await cardPanel.locator(".runtime-mode-chip").click();
+  await cpage.waitForSelector("body > .runtime-mode-menu", { timeout: 5000 });
+  const cardRuntime = await measureAnchoredPopover(
+    cpage,
+    cardPanelSelector,
+    ".runtime-mode-chip",
+    "body > .runtime-mode-menu",
+  );
+  verify(
+    "P40-E2E-28 the card permissions picker portals out and stays usable",
+    popoverGeometryOk(cardRuntime),
+    cardRuntime,
+  );
+  await cpage.keyboard.press("Escape");
+  await cpage.waitForSelector("body > .runtime-mode-menu", { state: "detached", timeout: 5000 });
+  verify(
+    "P40-E2E-29 closing every card picker leaves the floating card mounted",
+    (await cardPanel.count()) === 1,
+    { codexPoppedKey },
+  );
+
+  await closeInstance(codex.app, codex.proc);
 }
 
 /** Standalone runner used by `npm run test:e2e -- --only=offhelper`. */

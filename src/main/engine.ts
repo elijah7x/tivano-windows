@@ -9586,7 +9586,7 @@ export class Engine {
         if (lead && !lead.hydraHead) {
           this.appendNotice(
             lead,
-            `${info.name}'s unfinished work was kept as a recovery patch.\n${kept.patchPath}\n\nIts copy was then removed. Review the patch against your checkout before applying it with \`git apply --3way ${kept.patchPath}\`.`,
+            `${info.name}'s unfinished work was kept as a recovery patch.\n${kept.patchPath}\n\nIts copy is then removed. Review the patch against your checkout before applying it with \`git apply --3way ${kept.patchPath}\`.`,
             "info",
           );
         }
