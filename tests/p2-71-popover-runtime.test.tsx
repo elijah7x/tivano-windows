@@ -1066,4 +1066,91 @@ describe("P2-71 runtime anchored-popover coverage", () => {
       await unmount(mounted.root, mounted.dom);
     }
   });
+
+  it("opens the frozen project menu from a shelved project and anchors removal beside that row", async () => {
+    const dom = installMountedDom();
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    const snapshot = makeSnapshot([]);
+    snapshot.projects = [
+      {
+        id: "proj-shelf",
+        name: "Shelved synthetic project",
+        createdAt: 1000,
+        expanded: true,
+        isShelved: true,
+      } as Snapshot["projects"][number],
+    ];
+    const apiHolder = (globalThis.window as { tivano: TivanoApi }).tivano;
+    const calls: Array<{ channel: Parameters<TivanoApi["invoke"]>[0]; payload: unknown }> = [];
+    apiHolder.invoke = async (channel, payload) => {
+      calls.push({ channel, payload });
+      return {};
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" },
+            createElement(Sidebar, {
+              snapshot,
+              onOpenSettings: () => {},
+              onOpenPalette: () => {},
+            }),
+          ),
+        );
+      });
+      const shelfToggle = elementByClass(container, "shelf-toggle");
+      await click(shelfToggle);
+      const row = descendants(container).find((el) => el.getAttribute("data-project-id") === "proj-shelf");
+      const threadList = elementByClass(container, "thread-list");
+      if (!row || !threadList) throw new Error("shelved project row or thread list missing");
+      setRect(threadList, 0, 60, 270, 440);
+      setRect(row, 8, 120, 252, 32);
+
+      const onContextMenu = reactProps(row).onContextMenu as ((event: object) => void) | undefined;
+      expect(onContextMenu).toBeTypeOf("function");
+      await act(async () => {
+        onContextMenu?.({
+          currentTarget: row,
+          target: row,
+          clientX: 180,
+          clientY: 132,
+          preventDefault: () => {},
+          stopPropagation: () => {},
+        });
+      });
+      const menu = elementsByClass(dom.document.body, "project-menu")[0];
+      if (!menu) throw new Error("shelved project menu did not open");
+      const labels = descendants(menu)
+        .filter((el) => el.getAttribute("role") === "menuitem")
+        .map((el) => el.textContent);
+      expect(labels).toEqual([
+        "New thread",
+        "New thread in worktree",
+        "Reveal in File Explorer",
+        "Change icon…",
+        "Unshelve project",
+        "Remove project",
+      ]);
+
+      const removeItem = descendants(menu).find((el) => el.getAttribute("data-menu-action") === "remove");
+      if (!removeItem) throw new Error("shelved remove item missing");
+      await click(removeItem);
+      const confirmation = elementsByClass(dom.document.body, "proj-delete-pop")[0];
+      if (!confirmation) throw new Error("shelved removal confirmation missing");
+      expect(confirmation.textContent).toContain("Remove this project?");
+      const confirmRemove = descendants(confirmation).find((el) => el.textContent === "Remove project");
+      if (!confirmRemove) throw new Error("remove confirmation button missing");
+      await click(confirmRemove);
+      expect(calls).toContainEqual({
+        channel: "projects:delete",
+        payload: { id: "proj-shelf" },
+      });
+    } finally {
+      await unmount(root, dom);
+    }
+  });
 });

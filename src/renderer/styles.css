@@ -7325,6 +7325,10 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   padding: 3px 4px; font-size: 12px; font-weight: 600;
 }
 .shelf-proj-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-proj-head:hover .project-row-actions,
+.shelf-proj-head:focus-within .project-row-actions,
+.shelf-project-actions.menu-open { opacity: 1; }
+.shelf-proj-head .icon-btn { padding: 1px 3px; font-size: 11px; line-height: 1.25; }
 .shelf-empty { padding: 2px 8px 6px; font-size: 11px; opacity: 0.55; }
 
 /* P0-21 quick chat — frozen QuickChatView/QuickChatPanel form:

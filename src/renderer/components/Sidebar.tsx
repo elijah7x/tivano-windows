@@ -387,6 +387,30 @@ export function Sidebar(props: {
     rowEl: HTMLElement | null;
     rowTopAtOpen: number;
   } | null>(null);
+  const openProjectMenu = (
+    project: Snapshot["projects"][number],
+    triggerEl: HTMLElement | null,
+    rowEl: HTMLElement | null,
+    point: { x: number; y: number } | null = null,
+  ): void => {
+    const triggerRect = triggerEl?.getBoundingClientRect();
+    const rowRect = rowEl?.getBoundingClientRect();
+    const anchor = point
+      ? pointToAnchor(point.x, point.y)
+      : triggerRect
+        ? rectToAnchor(triggerRect)
+        : rowRect
+          ? rectToAnchor(rowRect)
+          : pointToAnchor(18, 80);
+    setProjectMenu((m) => (!point && triggerEl && m?.projectId === project.id ? null : {
+      projectId: project.id,
+      anchor,
+      alignEnd: triggerEl !== null,
+      triggerEl,
+      rowEl,
+      rowTopAtOpen: rowRect?.top ?? triggerRect?.top ?? anchor.top,
+    }));
+  };
   const getThreadMenuAnchor = useCallback((): AnchorRect | null => {
     if (!threadMenu) return null;
     if (!threadMenu.triggerEl) return threadMenu.anchor;
@@ -998,7 +1022,7 @@ export function Sidebar(props: {
   const pendingProject = useMemo(
     () =>
       pendingProjectId
-        ? (snapshot.projects.find((p) => p.id === pendingProjectId && !p.isShelved) ?? null)
+        ? (snapshot.projects.find((p) => p.id === pendingProjectId) ?? null)
         : null,
     [snapshot.projects, pendingProjectId],
   );
@@ -1642,7 +1666,20 @@ export function Sidebar(props: {
               <div className="shelf-pop">
                 {groups.shelf.map(({ project, threads }) => (
                   <div key={project.id} className="shelf-proj">
-                    <div className="shelf-proj-head">
+                    <div
+                      className="shelf-proj-head"
+                      data-project-id={project.id}
+                      ref={(el) => {
+                        if (el) projectRowRefs.current.set(project.id, el);
+                        else projectRowRefs.current.delete(project.id);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const rowEl = e.currentTarget;
+                        openProjectMenu(project, null, rowEl, { x: e.clientX, y: e.clientY });
+                      }}
+                    >
                       <span className="shelf-proj-icon" aria-hidden="true">
                         {project.icon ?? (
                   <svg className="project-folder-glyph" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
@@ -1653,7 +1690,9 @@ export function Sidebar(props: {
                       <span className="shelf-proj-name" title={project.name}>
                         {project.name}
                       </span>
+                      <span className={`project-row-actions shelf-project-actions${projectMenu?.projectId === project.id ? " menu-open" : ""}`}>
                       <button
+                        type="button"
                         className="icon-btn"
                         title={t("Unshelve project")}
                         aria-label={`${t("Unshelve project")}: ${project.name}`}
@@ -1664,6 +1703,35 @@ export function Sidebar(props: {
                       >
                         ⇧
                       </button>
+                      <button
+                        ref={(el) => {
+                          if (el) projectDeleteBtnRefs.current.set(project.id, el);
+                          else projectDeleteBtnRefs.current.delete(project.id);
+                        }}
+                        type="button"
+                        className="icon-btn"
+                        title={t("Project actions")}
+                        aria-label={`${t("Project actions")}: ${project.name}`}
+                        aria-haspopup="menu"
+                        disabled={snapshot.readOnly === true}
+                        onClick={(e) => {
+                          const rowEl = e.currentTarget.closest(".shelf-proj-head") as HTMLElement | null;
+                          openProjectMenu(project, e.currentTarget, rowEl);
+                        }}
+                      >
+                        ⋯
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={t("New thread")}
+                        aria-label={`${t("New thread")}: ${project.name}`}
+                        disabled={snapshot.readOnly === true}
+                        onClick={() => tryCall("threads:create", { projectId: project.id })}
+                      >
+                        ＋
+                      </button>
+                      </span>
                     </div>
                     {threads.length === 0 && (
                       <div className="shelf-empty">{t("No shelved projects")}</div>
@@ -1875,7 +1943,11 @@ export function Sidebar(props: {
             <DeleteThreadPopover
               threadId={pendingThread.id}
               threadTitle={chatTitle(pendingThread, t)}
-              hasWorktree={!pendingThread.parentThreadId && pendingThread.hydraHead?.baseTree === undefined && pendingThread.worktreeDir !== undefined}
+              hasWorktree={
+                pendingThread.worktreeDir !== undefined &&
+                ((pendingThread.parentThreadId === undefined && pendingThread.hydraHead === undefined) ||
+                  pendingThread.hydraHead?.baseTree !== undefined)
+              }
               anchor={pendingThreadDelete.anchor}
               getAnchorRect={getPendingThreadAnchorRect}
               scrollContainer={threadListRef.current}
