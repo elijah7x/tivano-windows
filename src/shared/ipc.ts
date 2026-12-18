@@ -1034,6 +1034,13 @@ type AppEventPayload =
       reason: string;
     }
   | {
+      /** Frozen deletionCleanup alert: removal of a deleted thread's owned
+       *  worktree/copy was refused after preservation could not make it safe. */
+      type: "worktree-removal-failed";
+      threadId: string;
+      reason: string;
+    }
+  | {
       type: "slash-recorded";
       recentCommands: Record<string, string[]>;
     }

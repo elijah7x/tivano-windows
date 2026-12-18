@@ -2440,4 +2440,8 @@ export const ja: Record<string, string> = {
   "Revert this turn and everything after it?": "このターン以降をすべて元に戻しますか？",
   "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "ファイルはこのターンの前の状態に戻り、このターンとそれ以降は会話から削除されます。",
   "Revert": "元に戻す",
+  "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.": "%@ の未完了の作業はリカバリパッチとして保存されました。\n%@\n\n作業コピーは削除されます。`git apply --3way %@` で適用する前に、チェックアウトと照らし合わせてパッチを確認してください。",
+  "Could not remove worktree": "worktree を削除できませんでした",
+  "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.": "このサブエージェントの未完了の作業を保持できませんでした。再試行できるようコピーは保持されています。",
+  "The worktree has changes or could not be inspected. Its files were kept.": "worktree に変更があるか、確認できませんでした。ファイルは保持されています。",
 };

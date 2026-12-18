@@ -2440,4 +2440,8 @@ export const zhHant: Record<string, string> = {
   "Revert this turn and everything after it?": "要從這一輪開始還原嗎？",
   "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "檔案會恢復到本輪之前的狀態，本輪及之後的內容都會從對話中移除。",
   "Revert": "還原",
+  "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.": "%@ 尚未完成的工作已保留為復原修補檔。\n%@\n\n其工作複本隨即移除。請先對照檢出目錄檢查修補檔，再使用 `git apply --3way %@` 套用。",
+  "Could not remove worktree": "無法移除 worktree",
+  "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.": "無法保留此子代理尚未完成的工作。已保留其副本，方便你重试。",
+  "The worktree has changes or could not be inspected. Its files were kept.": "worktree 有變更或無法檢查，已保留其中的檔案。",
 };

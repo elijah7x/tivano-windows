@@ -725,7 +725,7 @@ export class Engine {
     | "hydraReviewDiff"
     | "autoWorktreeEligibility"
   > &
-    Partial<Pick<import("./gitService").GitService, "hydraBackupDiff">>;
+    Partial<Pick<import("./gitService").GitService, "hydraBackupDiff" | "hydraCopyPreserve" | "worktreeStatus">>;
   attachWorktrees(w: NonNullable<Engine["worktrees"]>): void {
     this.worktrees = w;
   }
@@ -1944,6 +1944,112 @@ export class Engine {
     this.emit({ type: "thread-updated", thread });
   }
 
+  /** Frozen deletionCleanup's preservation tail, run after the row has
+   *  left the store: unfinished head work is first kept as a patch, a dirty
+   *  or uninspectable checkout is never force-removed blindly, and every
+   *  failure is surfaced instead of swallowed. */
+  private async cleanupDeletedWorktree(job: {
+    threadId: string;
+    projectId: string;
+    directory: string;
+    preserve?: {
+      baseTree: string;
+      leadId: string;
+      name: string;
+      slug: string;
+      headTag: string;
+    } | undefined;
+  }): Promise<void> {
+    const worktrees = this.worktrees;
+    if (!worktrees) return;
+    let force = false;
+    let patchPath: string | undefined;
+    if (job.preserve) {
+      if (worktrees.hydraCopyPreserve === undefined) {
+        this.emitWorktreeRemovalFailure(
+          job.threadId,
+          "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.",
+        );
+        return;
+      }
+      let preserved: Awaited<ReturnType<NonNullable<typeof worktrees.hydraCopyPreserve>>>;
+      try {
+        preserved = await worktrees.hydraCopyPreserve(
+          job.projectId,
+          job.directory,
+          job.preserve.slug,
+          job.preserve.headTag,
+          job.preserve.baseTree,
+        );
+      } catch {
+        this.emitWorktreeRemovalFailure(
+          job.threadId,
+          "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.",
+        );
+        return;
+      }
+      if (preserved.kind !== "preserved") {
+        this.emitWorktreeRemovalFailure(
+          job.threadId,
+          "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.",
+        );
+        return;
+      }
+      force = true;
+      patchPath = preserved.patchPath;
+      if (patchPath !== undefined) {
+        const lead = this.store.state.threads.find((t) => t.id === job.preserve!.leadId);
+        if (lead && !lead.hydraHead) {
+          this.appendNotice(
+            lead,
+            job.preserve.name +
+              "'s unfinished work was kept as a recovery patch.\n" +
+              patchPath +
+              "\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way " +
+              patchPath +
+              "`.",
+            "info",
+          );
+        }
+      }
+    }
+    if (!force) {
+      if (worktrees.worktreeStatus === undefined) {
+        this.emitWorktreeRemovalFailure(
+          job.threadId,
+          "The worktree has changes or could not be inspected. Its files were kept.",
+        );
+        return;
+      }
+      const inspected = await worktrees
+        .worktreeStatus(job.projectId, job.directory)
+        .catch(() => ({ kind: "unavailable" as const, reason: "inspection failed" }));
+      if (inspected.kind !== "ok" || inspected.changedFiles !== 0) {
+        this.emitWorktreeRemovalFailure(
+          job.threadId,
+          "The worktree has changes or could not be inspected. Its files were kept.",
+        );
+        return;
+      }
+    }
+    const removed = await (force
+      ? worktrees.hydraCopyRemove(job.projectId, job.directory)
+      : worktrees.worktreeRemove(job.projectId, job.directory)
+    ).catch(() => ({ kind: "failed" as const, reason: "removal failed" }));
+    if (removed.kind !== "removed") {
+      const reason =
+        removed.kind === "failed" || removed.kind === "unavailable"
+          ? removed.reason
+          : "removal failed";
+      this.emitWorktreeRemovalFailure(job.threadId, reason);
+      return;
+    }
+  }
+
+  private emitWorktreeRemovalFailure(threadId: string, reason: string): void {
+    this.emit({ type: "worktree-removal-failed", threadId, reason });
+  }
+
   deleteThread(id: string, opts?: { removeWorktree?: boolean }): string[] {
     this.assertMutable();
     const rootThread = this.mustThread(id);
@@ -1988,18 +2094,51 @@ export class Engine {
     const wt = del.worktreeDir;
     const sharedWorktree =
       wt !== undefined &&
-      this.store.state.threads.some((t) => t.id !== id && t.worktreeDir === wt);
+      this.store.state.threads.some(
+        (t) => t.id !== id && t.worktreeDir !== undefined && sameDirectoryPath(t.worktreeDir, wt),
+      );
     const isHelperLike = del.parentThreadId !== undefined || del.hydraHead !== undefined;
     const ownsCopy =
       del.hydraHead?.baseTree !== undefined ||
       (!isHelperLike && opts?.removeWorktree === true);
-    if (wt !== undefined && this.worktrees && !sharedWorktree && ownsCopy) {
-      const projectId = del.projectId;
-      if (projectId) {
-        if (del.hydraHead)
-          void this.worktrees.hydraCopyRemove(projectId, wt).catch(() => {});
-        else void this.worktrees.worktreeRemove(projectId, wt).catch(() => {});
-      }
+    if (
+      wt !== undefined &&
+      this.worktrees &&
+      !sharedWorktree &&
+      ownsCopy &&
+      del.projectId !== null &&
+      !(del.hydraHead?.targetCheckout !== undefined && sameDirectoryPath(del.hydraHead.targetCheckout, wt))
+    ) {
+      const info = del.hydraHead;
+      const landing = info?.landing;
+      const landed =
+        landing !== undefined &&
+        landing.files.length !== 0 &&
+        landing.patchPath === undefined &&
+        landing.error === undefined;
+      const empty =
+        landing !== undefined &&
+        landing.files.length === 0 &&
+        landing.patchPath === undefined &&
+        landing.error === undefined;
+      const finished = info !== undefined && info.status !== "running";
+      const needsPatch = info?.baseTree !== undefined && (!finished || !(landed || empty));
+      const preserve =
+        needsPatch && info?.baseTree !== undefined
+          ? {
+              baseTree: info.baseTree,
+              leadId: info.leadId,
+              name: info.name,
+              slug: info.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "head",
+              headTag: id.replace(/[^a-z0-9]/gi, "").slice(0, 8).toLowerCase() || "head",
+            }
+          : undefined;
+      void this.cleanupDeletedWorktree({
+        threadId: id,
+        projectId: del.projectId,
+        directory: wt,
+        preserve,
+      });
     }
     // Upstream `AppModel.delete` / `Storage.deleteDocuments` removes only the
     // thread records and leaves `<dataRoot>/task-workspaces/<id>` intact so
@@ -8947,9 +9086,7 @@ export class Engine {
       // was kept as a patch — then the copy can go (frozen release).
       const preserved =
         landing !== undefined &&
-        (landing.files.length === 0 ||
-          landing.patchPath !== undefined ||
-          landing.error === undefined);
+        (landing.error === undefined || landing.patchPath !== undefined);
       const sharedCopy = this.store.state.threads.some(
         (t) => t.id !== head.id && t.worktreeDir === copy,
       );

@@ -22,6 +22,7 @@ import { MockProvider } from "../src/main/mockProvider";
 import type { ProviderAdapter, TurnContext } from "../src/main/provider";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import { Store } from "../src/main/store";
+import type { AppEvent } from "../src/shared/ipc";
 
 const GIT = process.platform === "win32" ? "git.exe" : "/usr/bin/git";
 const haveGit = (() => {
@@ -100,6 +101,8 @@ function fakeWorktrees(
   | "hydraEndTree"
   | "hydraLand"
   | "hydraCopyRemove"
+  | "hydraCopyPreserve"
+  | "worktreeStatus"
   | "hydraReviewDiff"
   | "hydraBackupDiff"
   | "autoWorktreeEligibility"
@@ -137,6 +140,8 @@ function fakeWorktrees(
     },
     hydraEndTree: async () => ({ kind: "ok" as const, tree: "2222222222222222222222222222222222222222" }),
     hydraLand: async () => ({ kind: "landed" as const, files: [], conflicts: [] }),
+    hydraCopyPreserve: async () => ({ kind: "preserved" as const, patchPath: join(dataRoot, "hydra-patches", "synthetic.patch") }),
+    worktreeStatus: async () => ({ kind: "ok" as const, changedFiles: 0 }),
     hydraCopyRemove: async (projectId, directory) => {
       removed?.push({ projectId, directory });
       return { kind: "removed" as const };
@@ -165,8 +170,9 @@ function rig(
   const provider = providerOverride ?? execProvider(seen, providerOpts);
   const engine = new Engine(store, provider, dataRoot, "0.0.0-test", paths);
   const { project } = engine.openUserDirectory(repoDir);
-  engine.attachWorktrees(fakeWorktrees(dataRoot, eligibility, removedWorktrees));
-  return { engine, projectId: project.id, repoDir, dataRoot };
+  const worktrees = fakeWorktrees(dataRoot, eligibility, removedWorktrees);
+  engine.attachWorktrees(worktrees);
+  return { engine, projectId: project.id, repoDir, dataRoot, worktrees };
 }
 
 async function waitFor(cond: () => boolean, ms = 9_000): Promise<void> {
@@ -381,6 +387,177 @@ describe("P1-39 workspace auto mode", () => {
     expect(remaining.has(shared.id)).toBe(false);
     await waitFor(() => removed.some((x) => x.directory === ownedDir));
     expect(removed.some((x) => x.directory === sharedDir)).toBe(false);
+  });
+
+  it("preserves unfinished hydra work before force-removing its owned copy", async () => {
+    const seen: TurnContext[] = [];
+    const removed: Array<{ projectId: string; directory: string }> = [];
+    const r = rig("eligible", seen, undefined, undefined, removed);
+    const lead = r.engine.createThread(r.projectId);
+    const head = r.engine.createThread(r.projectId);
+    const copyDir = join(r.dataRoot, "unfinished-head-copy");
+    mkdirSync(copyDir, { recursive: true });
+    writeFileSync(join(copyDir, "work.txt"), "unfinished\n");
+    head.hydraHead = {
+      leadId: lead.id,
+      headIndex: 0,
+      name: "hank",
+      task: "copy",
+      batchId: head.id,
+      status: "running",
+      spawnedAt: Date.now(),
+      baseTree: "0".repeat(40),
+    };
+    head.worktreeDir = copyDir;
+    const patchPath = join(r.dataRoot, "hydra-patches", "hank-unlanded.patch");
+    const order: string[] = [];
+    r.worktrees.hydraCopyPreserve = async () => {
+      order.push("preserve");
+      return { kind: "preserved" as const, patchPath };
+    };
+    r.worktrees.hydraCopyRemove = async (projectId, directory) => {
+      order.push("remove");
+      removed.push({ projectId, directory });
+      return { kind: "removed" as const };
+    };
+
+    r.engine.deleteThread(head.id);
+    await waitFor(() => order.includes("remove"));
+    expect(order).toEqual(["preserve", "remove"]);
+    expect(removed[0]).toEqual({ projectId: r.projectId, directory: copyDir });
+    await waitFor(() =>
+      thread(r.engine, lead.id).messages.some((m) =>
+        m.content.includes("was kept as a recovery patch") && m.content.includes(patchPath),
+      ),
+    );
+  });
+
+  it("keeps the copy and surfaces a visible failure when hydra patch preservation fails", async () => {
+    const seen: TurnContext[] = [];
+    const removed: Array<{ projectId: string; directory: string }> = [];
+    const r = rig("eligible", seen, undefined, undefined, removed);
+    const lead = r.engine.createThread(r.projectId);
+    const head = r.engine.createThread(r.projectId);
+    const copyDir = join(r.dataRoot, "unpreserved-head-copy");
+    mkdirSync(copyDir, { recursive: true });
+    writeFileSync(join(copyDir, "work.txt"), "unfinished\n");
+    head.hydraHead = {
+      leadId: lead.id,
+      headIndex: 0,
+      name: "hank",
+      task: "copy",
+      batchId: head.id,
+      status: "running",
+      spawnedAt: Date.now(),
+      baseTree: "0".repeat(40),
+    };
+    head.worktreeDir = copyDir;
+    r.worktrees.hydraCopyPreserve = async () => ({
+      kind: "unavailable" as const,
+      reason: "synthetic preservation failure",
+    });
+    const events: AppEvent[] = [];
+    const off = r.engine.onEvent((e) => events.push(e));
+
+    r.engine.deleteThread(head.id);
+    await waitFor(() => events.some((e) => e.type === "worktree-removal-failed"));
+    const failure = events.find((e) => e.type === "worktree-removal-failed");
+    expect(failure?.type).toBe("worktree-removal-failed");
+    if (failure?.type === "worktree-removal-failed") {
+      expect(failure.threadId).toBe(head.id);
+      expect(failure.reason).toBe(
+        "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.",
+      );
+    }
+    expect(removed).toEqual([]);
+    off();
+  });
+
+  it("never removes a dirty explicitly deleted worktree and surfaces the frozen notice", async () => {
+    const seen: TurnContext[] = [];
+    const r = rig("eligible", seen);
+    const chat = r.engine.createThread(r.projectId);
+    expect((await r.engine.createThreadWorktree(chat.id)).kind).toBe("created");
+    r.worktrees.worktreeStatus = async () => ({ kind: "ok" as const, changedFiles: 1 });
+    let removeCalls = 0;
+    r.worktrees.worktreeRemove = async () => {
+      removeCalls += 1;
+      return { kind: "removed" as const };
+    };
+    const events: AppEvent[] = [];
+    const off = r.engine.onEvent((e) => events.push(e));
+
+    r.engine.deleteThread(chat.id, { removeWorktree: true });
+    await waitFor(() => events.some((e) => e.type === "worktree-removal-failed"));
+    expect(removeCalls).toBe(0);
+    const failure = events.find((e) => e.type === "worktree-removal-failed");
+    if (failure?.type === "worktree-removal-failed") {
+      expect(failure.reason).toBe(
+        "The worktree has changes or could not be inspected. Its files were kept.",
+      );
+    }
+    off();
+  });
+
+  it("never removes an uninspectable explicitly deleted worktree", async () => {
+    const seen: TurnContext[] = [];
+    const r = rig("eligible", seen);
+    const chat = r.engine.createThread(r.projectId);
+    expect((await r.engine.createThreadWorktree(chat.id)).kind).toBe("created");
+    r.worktrees.worktreeStatus = async () => ({
+      kind: "unavailable" as const,
+      reason: "synthetic inspection failure",
+    });
+    let removeCalls = 0;
+    r.worktrees.worktreeRemove = async () => {
+      removeCalls += 1;
+      return { kind: "removed" as const };
+    };
+    const events: AppEvent[] = [];
+    const off = r.engine.onEvent((e) => events.push(e));
+
+    r.engine.deleteThread(chat.id, { removeWorktree: true });
+    await waitFor(() => events.some((e) => e.type === "worktree-removal-failed"));
+    expect(removeCalls).toBe(0);
+    off();
+  });
+
+
+  it("keeps a hydra copy when its end state cannot be inspected during landing", async () => {
+    const seen: TurnContext[] = [];
+    const r = rig("eligible", seen);
+    const lead = r.engine.createThread(r.projectId);
+    const head = r.engine.createThread(r.projectId);
+    const copyDir = join(r.dataRoot, "uninspectable-landing-copy");
+    mkdirSync(copyDir, { recursive: true });
+    writeFileSync(join(copyDir, "work.txt"), "unfinished\n");
+    head.hydraHead = {
+      leadId: lead.id,
+      headIndex: 0,
+      name: "hank",
+      task: "copy",
+      batchId: head.id,
+      status: "completed",
+      spawnedAt: Date.now(),
+      baseTree: "0".repeat(40),
+      landingCheckout: r.repoDir,
+      landingPending: true,
+    };
+    head.worktreeDir = copyDir;
+    r.worktrees.hydraEndTree = async () => ({
+      kind: "unavailable" as const,
+      reason: "synthetic inspection failure",
+    });
+    let forceRemoveCalls = 0;
+    r.worktrees.hydraCopyRemove = async () => {
+      forceRemoveCalls += 1;
+      return { kind: "removed" as const };
+    };
+
+    await (r.engine as unknown as { doLandHead(id: string): Promise<void> }).doLandHead(head.id);
+    expect(forceRemoveCalls).toBe(0);
+    expect(head.hydraHead.copyKept).toBe(true);
+    expect(head.worktreeDir).toBe(copyDir);
   });
 
   // #103 (audit follow-up on #98): the busy check also counts the

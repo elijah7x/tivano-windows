@@ -2440,4 +2440,8 @@ export const ko: Record<string, string> = {
   "Revert this turn and everything after it?": "이 차례와 그 이후를 모두 되돌릴까요?",
   "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "파일은 이 차례 이전 상태로 돌아가고, 이 차례와 그 이후는 대화에서 제거됩니다.",
   "Revert": "되돌리기",
+  "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.": "%@의 미완료 작업이 복구 패치로 저장되었습니다.\n%@\n\n이후 작업 사본은 삭제됩니다. `git apply --3way %@` 명령으로 적용하기 전에 체크아웃 상태와 패치 내용을 검토하세요.",
+  "Could not remove worktree": "worktree를 제거할 수 없습니다",
+  "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.": "이 하위 에이전트의 완료되지 않은 작업을 보존할 수 없습니다. 다시 시도할 수 있도록 사본을 유지했습니다.",
+  "The worktree has changes or could not be inspected. Its files were kept.": "worktree에 변경 사항이 있거나 확인할 수 없어 파일을 유지했습니다.",
 };

@@ -347,6 +347,19 @@ describe("per-thread drafts", () => {
     expect(invoke).not.toHaveBeenCalled();
     expect(store.draft("t1")).toBe("quick body");
   });
+
+  it("surfaces a deletion cleanup failure in the error banner state", () => {
+    const store = new ClientStore(async () => ({}));
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.apply({
+      type: "worktree-removal-failed",
+      threadId: "t1",
+      reason: "The worktree has changes or could not be inspected. Its files were kept.",
+    });
+    expect(store.lastError).toBe(
+      "Could not remove worktree: The worktree has changes or could not be inspected. Its files were kept.",
+    );
+  });
 });
 
 describe("finish-signal notification visibility (P2-62)", () => {

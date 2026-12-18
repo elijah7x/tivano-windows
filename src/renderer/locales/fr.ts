@@ -2440,4 +2440,8 @@ export const fr: Record<string, string> = {
   "Revert this turn and everything after it?": "Restaurer ce tour et tout ce qui suit ?",
   "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "Les fichiers reviennent à leur état avant ce tour, et ce tour ainsi que tout ce qui suit quittent la conversation.",
   "Revert": "Restaurer",
+  "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.": "Le travail inachevé de %@ a été conservé en tant que correctif de récupération.\n%@\n\nSa copie est ensuite supprimée. Vérifiez le correctif par rapport à votre copie de travail avant de l’appliquer avec `git apply --3way %@`.",
+  "Could not remove worktree": "Impossible de supprimer le worktree",
+  "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.": "Le travail inachevé du sous-agent n’a pas pu être préservé. Sa copie a été conservée pour vous permettre de réessayer.",
+  "The worktree has changes or could not be inspected. Its files were kept.": "Le worktree contient des modifications ou n’a pas pu être inspecté. Ses fichiers ont été conservés.",
 };
