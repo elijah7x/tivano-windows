@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Application service layer: owns projects, threads, turns and approvals.
 // Every mutation flows through the Store; every stream event is checked
@@ -136,7 +136,7 @@ import {
   inferredLegacyUserTurnIds,
 } from "../shared/messageTurns";
 import type { AppEvent } from "../shared/ipc";
-import { INTERRUPTED_MARKER, supportedRuntimeMode } from "../shared/types";
+import { INTERRUPTED_MARKER, RUNTIME_MODES, supportedRuntimeMode } from "../shared/types";
 import {
   activityTimestamp,
   compareThreadsByActivity,
@@ -173,13 +173,6 @@ import type {
   Turn,
   WorktreeResult,
 } from "../shared/types";
-
-const RUNTIME_MODES: readonly RuntimeMode[] = [
-  "supervised",
-  "autoAcceptEdits",
-  "auto",
-  "fullAccess",
-];
 
 /** Bound on any single message's persisted content. */
 const MAX_MESSAGE_CHARS = 256 * 1024;

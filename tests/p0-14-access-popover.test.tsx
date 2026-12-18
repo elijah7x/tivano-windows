@@ -17,7 +17,8 @@ import type {
   ProviderTurnHandle,
   TurnContext,
 } from "../src/main/provider";
-import { Store } from "../src/main/store";
+import { Store, emptyStore } from "../src/main/store";
+import { validateStoreFile } from "../src/main/storeDoc";
 import {
   RUNTIME_MODE_SYMBOL,
   RUNTIME_MODES,
@@ -129,13 +130,20 @@ describe("P0-14 permission mode matrix", () => {
     for (const mode of RUNTIME_MODES) {
       expect(html).toContain(`data-icon="${RUNTIME_MODE_SYMBOL[mode]}"`);
     }
-    expect(html.indexOf("Supervised")).toBeLessThan(html.indexOf("Auto-accept edits"));
-    expect(html.indexOf("Auto-accept edits")).toBeLessThan(html.indexOf("The provider&#x27;s reviewer"));
-    expect(html.indexOf("The provider&#x27;s reviewer")).toBeLessThan(html.indexOf("Full access"));
-    expect(html).toContain("Asks before commands and file changes");
-    expect(html).toContain("Edits files freely, asks before other actions");
-    expect(html).toContain("The provider&#x27;s reviewer approves routine actions");
-    expect(html).toContain("Runs commands and edits without asking");
+    const iconPositions = RUNTIME_MODES.map((mode) =>
+      html.indexOf(`data-icon="${RUNTIME_MODE_SYMBOL[mode]}"`),
+    );
+    expect(iconPositions.every((pos) => pos >= 0)).toBe(true);
+    expect([...iconPositions].sort((a, b) => a - b)).toEqual(iconPositions);
+    expect(html).toContain("Supervised");
+    expect(html).toContain("Auto-accept edits");
+    expect(html).toContain("Full access");
+    // Frozen PermissionMenu rows carry only the title, symbol and checkmark;
+    // the one-line explanations live in the composer chip's help text.
+    expect(html).not.toContain("Asks before commands and file changes");
+    expect(html).not.toContain("Edits files freely, asks before other actions");
+    expect(html).not.toContain("reviewer approves routine actions");
+    expect(html).not.toContain("Runs commands and edits without asking");
   });
 
   it("filters rows the provider does not support", () => {
@@ -165,16 +173,40 @@ describe("P0-14 permission mode matrix", () => {
     expect(html).not.toContain('data-icon="wand.and.sparkles"');
   });
 
+  it("keeps the frozen explanation in the composer chip help text", () => {
+    const html = renderInLang(
+      "en",
+      createElement(RuntimeModePicker, {
+        thread: makeThread({ runtimeMode: "supervised" }),
+        readOnly: false,
+      }),
+    );
+    expect(html).toContain("Supervised · Asks before commands and file changes");
+  });
+
   it("uses the frozen zh-Hans permission titles and explanations", () => {
     const html = menuHtml("codex", "supervised", "zh-Hans");
     expect(html).toContain("需确认");
     expect(html).toContain("自动接受编辑");
     expect(html).toContain("自动");
     expect(html).toContain("完全访问");
-    expect(html).toContain("命令和文件修改前均需确认");
-    expect(html).toContain("自动接受文件修改，其他操作前确认");
-    expect(html).toContain("提供方自动批准常规操作");
-    expect(html).toContain("直接执行命令和修改，不再确认");
+
+    const summaries: Record<RuntimeMode, string> = {
+      supervised: "执行命令和修改文件前先征求确认",
+      autoAcceptEdits: "直接编辑文件，执行其他操作前先征求确认",
+      auto: "由服务商的审核机制批准常规操作",
+      fullAccess: "执行命令和编辑文件时无需确认",
+    };
+    for (const mode of RUNTIME_MODES) {
+      const chip = renderInLang(
+        "zh-Hans",
+        createElement(RuntimeModePicker, {
+          thread: makeThread({ runtimeMode: mode }),
+          readOnly: false,
+        }),
+      );
+      expect(chip).toContain(summaries[mode]);
+    }
   });
 });
 
@@ -207,6 +239,17 @@ describe("P0-14 engine persistence and fallback", () => {
     expect(reloaded.provider).toBe("dsh");
     expect(reloaded.runtimeMode).toBe("fullAccess");
     reopened.close();
+  });
+
+  it("decodes a missing or unreadable stored mode as supervised", () => {
+    for (const runtimeMode of [undefined, "not-a-mode", 7]) {
+      const doc = emptyStore();
+      const thread = makeThread({ runtimeMode: runtimeMode as never });
+      if (runtimeMode === undefined) delete thread.runtimeMode;
+      doc.threads = [thread];
+      const decoded = validateStoreFile(JSON.parse(JSON.stringify(doc)));
+      expect(decoded.threads[0]!.runtimeMode).toBe("supervised");
+    }
   });
 
   it("normalizes an unsupported stored mode when the store loads", () => {

@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Explicit IPC contract: the only channels the preload bridge may expose and
 // the only payload shapes main will accept. There is intentionally no channel
@@ -22,7 +22,7 @@ import {
   ValidationError,
   type Validator,
 } from "./validate";
-import { APPEARANCE_MODES, LANGUAGE_IDS, THEME_IDS, TURN_TEXT_LIMIT, WEATHER_WINDOW_MODES } from "./types";
+import { APPEARANCE_MODES, LANGUAGE_IDS, RUNTIME_MODES, THEME_IDS, TURN_TEXT_LIMIT, WEATHER_WINDOW_MODES } from "./types";
 import { SHORTCUT_COMMANDS, type KeyChord } from "./shortcuts";
 import type { ModelPreference } from "./modelList";
 
@@ -470,7 +470,7 @@ export const requestValidators = {
   "threads:unarchive": vObject({ id: vId }),
   "threads:set-runtime-mode": vObject({
     threadId: vId,
-    mode: vEnum(["supervised", "autoAcceptEdits", "auto", "fullAccess"] as const),
+    mode: vEnum(RUNTIME_MODES),
   }),
   "threads:set-pinned": vObject({ threadId: vId, pinned: vBoolean }),
   "threads:set-hydra": vObject({ threadId: vId, enabled: vBoolean }),
@@ -594,9 +594,7 @@ export const requestValidators = {
     // F01: frozen General defaults — new-thread location, runtime mode,
     // workspace mode, thinking visibility, working-line style.
     newThreadLocation: vOptional(vEnum(["recent", "standalone"] as const)),
-    defaultRuntimeMode: vOptional(
-      vEnum(["supervised", "autoAcceptEdits", "auto", "fullAccess"] as const),
-    ),
+    defaultRuntimeMode: vOptional(vEnum(RUNTIME_MODES)),
     defaultWorkspaceMode: vOptional(vEnum(["local", "worktree", "auto"] as const)),
     showReasoning: vOptional(vBoolean),
     showsWorkingCard: vOptional(vBoolean),

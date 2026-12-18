@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F06 runtime-mode picker — the four frozen modes (Provider.swift @
 // v3.4.0), ported as the composer's PermissionMenu chip
@@ -62,7 +62,6 @@ export function RuntimeModeMenuContent(props: {
             </span>
           }
           title={<span className="suggest-name">{t(RUNTIME_MODE_TITLE[m])}</span>}
-          detail={<span className="suggest-detail">{t(RUNTIME_MODE_SUMMARY[m])}</span>}
           onMouseDown={(e) => {
             e.preventDefault();
             props.onChoose(m);

@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // English source is the key (upstream convention). zh-Hans values follow the
 // frozen baseline's Localizable.xcstrings where the key exists upstream;
@@ -451,10 +451,10 @@ const zhHans: Record<string, string> = {
   "Auto-accept edits": "自动接受编辑",
   "Auto": "自动",
   "Full access": "完全访问",
-  "Asks before commands and file changes": "命令和文件修改前均需确认",
-  "Edits files freely, asks before other actions": "自动接受文件修改，其他操作前确认",
-  "The provider's reviewer approves routine actions": "提供方自动批准常规操作",
-  "Runs commands and edits without asking": "直接执行命令和修改，不再确认",
+  "Asks before commands and file changes": "执行命令和修改文件前先征求确认",
+  "Edits files freely, asks before other actions": "直接编辑文件，执行其他操作前先征求确认",
+  "The provider's reviewer approves routine actions": "由服务商的审核机制批准常规操作",
+  "Runs commands and edits without asking": "执行命令和编辑文件时无需确认",
   "Untitled project": "未命名项目",
   "No threads yet": "还没有对话",
   "This thread had an interrupted turn. It was not resumed automatically.":

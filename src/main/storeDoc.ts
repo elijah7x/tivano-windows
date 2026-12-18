@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-11.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Full structural + relational validation of the persisted store document.
 // A file written by a NEWER schema is refused (fail closed — never wipe a
@@ -27,6 +27,7 @@ import {
   APPEARANCE_MODES,
   LANGUAGE_IDS,
   PROVIDER_KINDS,
+  RUNTIME_MODES,
   SCHEMA_VERSION,
   THEME_IDS,
   WEATHER_WINDOW_MODES,
@@ -34,6 +35,7 @@ import {
   migrateLegacyTheme,
   supportedRuntimeMode,
   type ChatThread,
+  type RuntimeMode,
   type StoreFile,
   type ThreadContinuation,
 } from "../shared/types";
@@ -247,6 +249,14 @@ const vBranchOrigin = vObject({
   lastCopiedMessageId: vOptional(vNonEmptyString(120)),
 });
 
+/** Frozen ChatThread decoding: a missing or unreadable runtime mode falls
+ *  back to Supervised, never to a broader permission lane. */
+const vStoredRuntimeMode: Validator<RuntimeMode> = (v) => {
+  if (typeof v === "string" && (RUNTIME_MODES as readonly string[]).includes(v))
+    return v as RuntimeMode;
+  return "supervised";
+};
+
 const vThread = vObject({
   id: vNonEmptyString(120),
   projectId: vNullable(vNonEmptyString(120)),
@@ -323,9 +333,7 @@ const vThread = vObject({
     })(v);
     return o as ThreadContinuation;
   }),
-  runtimeMode: vOptional(
-    vEnum(["supervised", "autoAcceptEdits", "auto", "fullAccess"] as const),
-  ),
+  runtimeMode: vOptional(vStoredRuntimeMode),
   // F21: per-chat Hydra choice + chosen pair — inert until F22 scheduling.
   hydraEnabled: vOptional(vBoolean),
   hydraPairId: vOptional(vNonEmptyString(120)),
@@ -596,9 +604,7 @@ const vSettings = vObject({
   // frozen defaults: recent location, fullAccess mode, auto workspace,
   // thinking hidden, working card on.
   newThreadLocation: vOptional(vEnum(["recent", "standalone"] as const)),
-  defaultRuntimeMode: vOptional(
-    vEnum(["supervised", "autoAcceptEdits", "auto", "fullAccess"] as const),
-  ),
+  defaultRuntimeMode: vOptional(vEnum(RUNTIME_MODES)),
   defaultWorkspaceMode: vOptional(vEnum(["local", "worktree", "auto"] as const)),
   showReasoning: vOptional(vBoolean),
   showsWorkingCard: vOptional(vBoolean),
@@ -828,9 +834,7 @@ const vThreadHead = vObject({
     })(v);
     return o as ThreadContinuation;
   }),
-  runtimeMode: vOptional(
-    vEnum(["supervised", "autoAcceptEdits", "auto", "fullAccess"] as const),
-  ),
+  runtimeMode: vOptional(vStoredRuntimeMode),
   // F21: per-chat Hydra choice + chosen pair — inert until F22 scheduling.
   hydraEnabled: vOptional(vBoolean),
   hydraPairId: vOptional(vNonEmptyString(120)),
@@ -1070,8 +1074,7 @@ export function validateStoreHead(parsed: unknown): StoreHead {
   // Frozen ChatThread decoding clamps every stored permission choice
   // through the provider's support matrix before the thread can run again.
   for (const t of doc.threads) {
-    if (t.runtimeMode !== undefined)
-      t.runtimeMode = supportedRuntimeMode(t.provider ?? "codex", t.runtimeMode);
+    t.runtimeMode = supportedRuntimeMode(t.provider ?? "codex", t.runtimeMode ?? "supervised");
   }
 
   const projectIds = new Set<string>();
@@ -1154,8 +1157,7 @@ export function validateStoreFile(parsed: unknown): StoreFile {
   // Frozen ChatThread decoding clamps every stored permission choice
   // through the provider's support matrix before the thread can run again.
   for (const t of doc.threads) {
-    if (t.runtimeMode !== undefined)
-      t.runtimeMode = supportedRuntimeMode(t.provider ?? "codex", t.runtimeMode);
+    t.runtimeMode = supportedRuntimeMode(t.provider ?? "codex", t.runtimeMode ?? "supervised");
   }
 
   // ---- relational integrity ---------------------------------------------
