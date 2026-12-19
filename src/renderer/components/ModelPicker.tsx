@@ -20,7 +20,7 @@ import {
 } from "react";
 import type { ChatThread, CodexModelCatalog, CodexModelOption } from "../../shared/types";
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
-import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { anchoredPopoverPortal, anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import {
   ChromeSlider,
   ChromeSwitch,
@@ -139,7 +139,7 @@ export interface ModelPickerProps {
 /** The provider's leading icon on the fused chip (frozen
  *  ModelEffortButton's ProviderIcon, size 14). Mirrors the codex glyph
  *  used on the welcome providers list. */
-function ChipProviderGlyph({ size = 14 }: { size?: number }): React.JSX.Element {
+export function ChipProviderGlyph({ size = 14 }: { size?: number }): React.JSX.Element {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <rect
@@ -255,16 +255,16 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   useEffect(() => {
     if (!popOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setPopOpen(false);
-        focusTrigger();
-      }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPopOpen(false);
+      focusTrigger();
     };
     const onDown = (e: MouseEvent) => {
-      if (popRef.current && !popRef.current.contains(e.target as Node)) {
-        setPopOpen(false);
-      }
+      const target = e.target as Node;
+      if (popRef.current?.contains(target) || dialogRef.current?.contains(target)) return;
+      setPopOpen(false);
     };
     const onBlur = (): void => setPopOpen(false);
     document.addEventListener("keydown", onKey, true);
@@ -1210,6 +1210,9 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           aria-expanded={popOpen}
           aria-label={chipAriaLabel}
           title={chipAriaLabel}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && popOpen) event.stopPropagation();
+          }}
           onClick={() => {
             if (popOpen) {
               setPopOpen(false);
@@ -1235,7 +1238,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           )}
           <span className="chip-chev" aria-hidden="true">▾</span>
         </button>
-        {popOpen && (
+        {popOpen && anchoredPopoverPortal(
           <div
             ref={dialogRef}
             className={`model-picker-pop${

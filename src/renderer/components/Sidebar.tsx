@@ -22,6 +22,7 @@ import {
 } from "../../shared/popoverAnchor";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import { useMinuteNow } from "../minuteClock";
+import { personaAt } from "../../shared/hydraDelegation";
 import { compareThreads, compareThreadsByActivity, sameActivityGroup } from "../../shared/threadOrder";
 import { useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
@@ -337,6 +338,68 @@ export function SettingsTray(props: {
         onSelectPage={props.onSelectPage}
       />
     </nav>
+  );
+}
+
+/** Frozen HeadCardsRow: one nested card under a lead, with persona tiles for
+ *  its sub-agents and a twelve-tile cap behind the chevron. */
+function SidebarHeadCards(props: {
+  heads: ChatThread[];
+  selectedId?: string | null | undefined;
+  onOpen: (id: string) => void;
+  onContextMenu: (head: ChatThread, x: number, y: number) => void;
+}): React.JSX.Element {
+  const t = useT();
+  const [showsAll, setShowsAll] = useState(false);
+  const capped = props.heads.length > 12;
+  const visible = showsAll ? props.heads : props.heads.slice(0, 12);
+  return (
+    <div className="sidebar-head-cards" data-head-count={props.heads.length}>
+      <span className="sidebar-head-card-connector" aria-hidden="true" />
+      <div className="sidebar-head-card-grid">
+        {visible.map((head) => {
+          const info = head.hydraHead!;
+          const persona = personaAt(info.headIndex);
+          const tint = `#${persona.hex.toString(16).padStart(6, "0")}`;
+          const label = `${info.name}, ${info.task || t("Waiting for a task")}`;
+          return (
+            <button
+              key={head.id}
+              type="button"
+              data-thread-id={head.id}
+              className={`sidebar-head-avatar hydra-row ${info.status}${props.selectedId === head.id ? " selected" : ""}${head.turn?.approval?.status === "pending" ? " waiting-approval" : ""}${head.turn?.question?.status === "pending" ? " waiting-question" : ""}`}
+              title={label}
+              aria-label={label}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onOpen(head.id);
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                props.onContextMenu(head, event.clientX, event.clientY);
+              }}
+            >
+              <span className="sidebar-head-persona" style={{ background: tint }} aria-hidden="true" />
+              {info.status === "running" && <MiniSpinner />}
+              {(info.status === "failed" || info.status === "stopped") && <span className="sidebar-head-status-mark" aria-hidden="true">!</span>}
+            </button>
+          );
+        })}
+        {capped && (
+          <button
+            type="button"
+            className="sidebar-head-more"
+            title={showsAll ? t("Show fewer sub-agents") : t("Show all %d sub-agents", String(props.heads.length))}
+            aria-label={showsAll ? t("Show fewer sub-agents") : t("Show all %d sub-agents", String(props.heads.length))}
+            aria-expanded={showsAll}
+            onClick={() => setShowsAll((value) => !value)}
+          >
+            {showsAll ? "⌃" : "⌄"}
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -793,6 +856,22 @@ export function Sidebar(props: {
   };
 
   const visibleThreads = snapshot.threads;
+  const hydraChildren = useMemo(() => {
+    const byLead = new Map<string, ChatThread[]>();
+    for (const th of visibleThreads) {
+      if (!th.hydraHead || th.isArchived) continue;
+      byLead.set(th.hydraHead.leadId, [...(byLead.get(th.hydraHead.leadId) ?? []), th]);
+    }
+    for (const children of byLead.values()) {
+      children.sort((a, b) => {
+        const aRunning = a.hydraHead?.status === "running";
+        const bRunning = b.hydraHead?.status === "running";
+        if (aRunning !== bRunning) return aRunning ? -1 : 1;
+        return b.createdAt - a.createdAt;
+      });
+    }
+    return byLead;
+  }, [visibleThreads]);
   const retainedFocusIds = useMemo(() => {
     const ids = new Set<string>(snapshot.activeTaskThreadIds ?? []);
     for (const id of snapshot.attentionThreadIds ?? []) ids.add(id);
@@ -1421,7 +1500,7 @@ export function Sidebar(props: {
           else threadRowRefs.current.delete(th.id);
         }}
         data-thread-id={th.id}
-        className={`row thread-row${focusTag ? " has-tag" : ""}${th.parentThreadId ? " helper-row" : ""}${snapshot.selectedThreadId === th.id ? " selected" : ""}${th.isPinned ? " pinned" : ""}${drag?.kind === "thread" && drag.id === th.id ? " dragging" : ""}${dropHint?.id === th.id ? (dropHint.after ? " drop-after" : " drop-before") : ""}`}
+        className={`row thread-row${focusTag ? " has-tag" : ""}${th.parentThreadId || th.hydraHead ? " helper-row" : ""}${th.hydraHead ? " hydra-row" : ""}${snapshot.selectedThreadId === th.id ? " selected" : ""}${th.isPinned ? " pinned" : ""}${drag?.kind === "thread" && drag.id === th.id ? " dragging" : ""}${dropHint?.id === th.id ? (dropHint.after ? " drop-after" : " drop-before") : ""}`}
         role="button"
         tabIndex={0}
         onClick={() => select(th.id)}
@@ -1516,6 +1595,24 @@ export function Sidebar(props: {
           </>
         )}
       </div>
+    );
+  };
+
+  const threadRowWithHeads = (th: ChatThread) => {
+    const heads = focusOnly ? [] : (hydraChildren.get(th.id) ?? []);
+    if (heads.length === 0) return threadRow(th);
+    return (
+      <Fragment key={th.id}>
+        {threadRow(th)}
+        <SidebarHeadCards
+          heads={heads}
+          selectedId={snapshot.selectedThreadId}
+          onOpen={select}
+          onContextMenu={(head, x, y) =>
+            setThreadMenu({ th: head, anchor: pointToAnchor(x, y), alignEnd: false, triggerEl: null, rowEl: null, rowTopAtOpen: 0 })
+          }
+        />
+      </Fragment>
     );
   };
 
@@ -1693,7 +1790,7 @@ export function Sidebar(props: {
                     </button>
                   </span>
                 </div>
-                {result.threads.map(threadRow)}
+                {result.threads.map(threadRowWithHeads)}
               </div>
             ) : (
               <div key="search-tasks" className={`search-tasks-result${index === 0 ? " first" : ""}`}>
@@ -1703,7 +1800,7 @@ export function Sidebar(props: {
                   </button>
                   <button type="button" className="sidebar-section-add" title={t("New task")} aria-label={t("New task")} onClick={() => tryCall("threads:create", { projectId: null })}>＋</button>
                 </div>
-                {!tasksCollapsed && result.threads.map(threadRow)}
+                {!tasksCollapsed && result.threads.map(threadRowWithHeads)}
               </div>
             ))}
           </>
@@ -1713,7 +1810,7 @@ export function Sidebar(props: {
               <div className="sidebar-section-title sidebar-section-static">{t("Current focus")}</div>
             </div>
             {focusThreads.length === 0 && <div className="sidebar-empty">{t("Nothing active in the last 24 hours")}</div>}
-            {focusThreads.map(threadRow)}
+            {focusThreads.map(threadRowWithHeads)}
           </>
         ) : (
           <>
@@ -1850,7 +1947,7 @@ export function Sidebar(props: {
             {/* While searching, matching child rows show regardless of the
                 saved collapsed state; the stored expanded flag is never
                 mutated by the filter. */}
-            {(project.expanded || q !== "") && threads.map(threadRow)}
+            {(project.expanded || q !== "") && threads.map(threadRowWithHeads)}
             {project.expanded && threads.length === 0 && !q && (
               <div className="group-empty">{t("No threads yet")}</div>
             )}
@@ -1868,7 +1965,7 @@ export function Sidebar(props: {
         {groups.attention.length > 0 && (
           <div className="attention-group" role="group" aria-label={t("Needs attention")}>
             <div className="sidebar-section-header">{t("Needs attention")}</div>
-            {groups.attention.map(threadRow)}
+            {groups.attention.map(threadRowWithHeads)}
           </div>
         )}
         <div
@@ -1887,18 +1984,18 @@ export function Sidebar(props: {
           onDrop={dropOnUngrouped}
         >
           {q !== ""
-            ? groups.ungrouped.map(threadRow)
+            ? groups.ungrouped.map(threadRowWithHeads)
             : (
               <>
                 {taskSections.pinned.length > 0 && (
                   <div className="task-activity-group" data-task-group="pinned" role="group" aria-label={t("Pinned")}>
                     <div className="sidebar-section-header">{t("Pinned")}</div>
-                    {taskSections.pinned.map(threadRow)}
+                    {taskSections.pinned.map(threadRowWithHeads)}
                   </div>
                 )}
                 {taskSections.dayGroups.map((group) => (
                   <div className="task-activity-group" data-task-group={group.key} key={group.key}>
-                    {group.threads.map(threadRow)}
+                    {group.threads.map(threadRowWithHeads)}
                   </div>
                 ))}
               </>
@@ -2091,7 +2188,7 @@ export function Sidebar(props: {
                     {threads.length === 0 && (
                       <div className="shelf-empty">{t("No shelved projects")}</div>
                     )}
-                    {threads.map(threadRow)}
+                    {threads.map(threadRowWithHeads)}
                   </div>
                 ))}
               </div>

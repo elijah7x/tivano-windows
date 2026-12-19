@@ -725,7 +725,7 @@ export class Engine {
     | "hydraReviewDiff"
     | "autoWorktreeEligibility"
   > &
-    Partial<Pick<import("./gitService").GitService, "hydraBackupDiff" | "hydraCopyPreserve" | "worktreeStatus">>;
+    Partial<Pick<import("./gitService").GitService, "hydraCopyPatch" | "hydraBackupDiff" | "hydraCopyPreserve" | "worktreeStatus">>;
   attachWorktrees(w: NonNullable<Engine["worktrees"]>): void {
     this.worktrees = w;
   }
@@ -2560,6 +2560,9 @@ export class Engine {
     if (steeredHead?.hydraHead) {
       const info = steeredHead.hydraHead;
       info.status = "running";
+      // Frozen continueHydraHead / steer: a head at work again returns
+      // to the lead's panel even after it was cleared while finished.
+      steeredHead.isInPanel = true;
       // Frozen: a running head carries no stop reason; the stall note it
       // already reported must not be prepended to the next turn's report.
       info.stopReason = undefined;
@@ -6395,7 +6398,7 @@ export class Engine {
     if (!lead || lead.hydraHead) return;
     this.appendNotice(
       lead,
-      `${info.name} is waiting for your answer. Open it from the Hydra panel to reply.`,
+      `${info.name} is waiting for your answer. Open it from the sub-agent card to reply.`,
       "info",
     );
   }
@@ -7159,6 +7162,7 @@ export class Engine {
       // brief, even for a head first sent with none (frozen). The head
       // is at work again from here — the slot it holds is real.
       info.status = "running";
+      target.isInPanel = true;
       info.finishedAt = undefined;
       info.stopReason = undefined;
       info.stalledNote = undefined;
@@ -7202,7 +7206,7 @@ export class Engine {
           // concurrency slot forever unless the head ends honestly.
           this.failHydraStart(
             cur,
-            `Hydra: the rework of ${name} could not start: ${(err as Error)?.message ?? String(err)}`,
+            `Sub-agents: the rework of ${name} could not start: ${(err as Error)?.message ?? String(err)}`,
             { note: true },
           );
           return;
@@ -7218,7 +7222,7 @@ export class Engine {
         if (cur?.hydraHead?.status === "running")
           this.failHydraStart(
             cur,
-            `Hydra: the rework of ${name} could not start because its backup could not finish (${
+            `Sub-agents: the rework of ${name} could not start because its backup could not finish (${
               e instanceof Error ? e.message : "unknown error"
             }).`,
             { note: true },
@@ -7640,7 +7644,7 @@ export class Engine {
         this.hydraFallbackNoted.add(noteKey);
         this.appendNotice(
           lead,
-          `Hydra: ${launch.headsFallbackNote}`,
+          `Sub-agents: ${launch.headsFallbackNote}`,
           "info",
         );
       }
@@ -7745,7 +7749,7 @@ export class Engine {
       if (!isAbsolute(expanded)) {
         return this.failHydraStart(
           head,
-          `Hydra: no project named ${routeRef} is in the sidebar, so ${persona.name} did not start.`,
+          `Sub-agents: no project named ${routeRef} is in the sidebar, so ${persona.name} did not start.`,
           { note: true },
         );
       }
@@ -7786,7 +7790,7 @@ export class Engine {
         if (cur?.hydraHead?.status === "running")
           this.failHydraStart(
             cur,
-            `Hydra: ${persona.name} did not start because its backup could not finish (${
+            `Sub-agents: ${persona.name} did not start because its backup could not finish (${
               e instanceof Error ? e.message : "unknown error"
             }).`,
             { note: true },
@@ -7812,7 +7816,7 @@ export class Engine {
     if (!this.hydraCheckoutUsable(head)) {
       return this.failHydraStart(
         head,
-        `Hydra: ${persona.name} did not start because its checkout could not be read.`,
+        `Sub-agents: ${persona.name} did not start because its checkout could not be read.`,
         { note: true },
       );
     }
@@ -7870,6 +7874,9 @@ export class Engine {
       sessionGrants: [],
       hasStartedTurn: false,
       hydraEnabled: false,
+      // Frozen spawnHydraHead: every new head starts in the lead's panel;
+      // the panel's hidden/shown runtime state is separate.
+      isInPanel: true,
       hydraHead: {
         leadId: lead.id,
         headIndex,
@@ -8516,7 +8523,7 @@ export class Engine {
     // than fail later at exec-verify.
     if (!this.paths) {
       return refuse(
-        `Hydra: ${personaName} did not start because its checkout could not be read.`,
+        `Sub-agents: ${personaName} did not start because its checkout could not be read.`,
       );
     }
     // HydraPaths.canonical: normalized absolute, realpath when live.
@@ -8530,7 +8537,7 @@ export class Engine {
     // it would fall through to mkdirSync in the process CWD.
     if (!isAbsolute(raw)) {
       return refuse(
-        `Hydra: ${display} is not a folder on this PC, so ${personaName} did not start.`,
+        `Sub-agents: ${display} is not a folder on this PC, so ${personaName} did not start.`,
       );
     }
     // HydraPaths.canonical resolves symlinks in the EXISTING prefix —
@@ -8568,7 +8575,7 @@ export class Engine {
     const homeLower = sepFold(home);
     if (lower !== homeLower && this.hydraTouchesProtectedRoot(canonical)) {
       return refuse(
-        `Hydra: ${display} is a system folder, so ${personaName} did not start.`,
+        `Sub-agents: ${display} is a system folder, so ${personaName} did not start.`,
       );
     }
     // Frozen home route: every owned file must stay under home and out
@@ -8580,7 +8587,7 @@ export class Engine {
       for (const file of files) {
         if (!hydraOwnedPathIsSafe(file, home)) {
           return refuse(
-            `Hydra: ${file} lists files outside ${home}, so ${personaName} did not start.`,
+            `Sub-agents: ${file} lists files outside ${home}, so ${personaName} did not start.`,
           );
         }
       }
@@ -8591,7 +8598,7 @@ export class Engine {
           this.hydraTouchesProtectedRoot(resolved)
         ) {
           return refuse(
-            `Hydra: ${file} is a system folder, so ${personaName} did not start.`,
+            `Sub-agents: ${file} is a system folder, so ${personaName} did not start.`,
           );
         }
       }
@@ -8608,7 +8615,7 @@ export class Engine {
       this.hydraTouchesProtectedRoot(canonical)
     ) {
       return refuse(
-        `Hydra: ${canonical} is a system folder, so ${personaName} did not start.`,
+        `Sub-agents: ${canonical} is a system folder, so ${personaName} did not start.`,
       );
     }
     // Missing folder → created only when its parent is a live folder
@@ -8629,7 +8636,7 @@ export class Engine {
       }
       if (exists)
         return refuse(
-          `Hydra: ${display} is not a folder on this PC, so ${personaName} did not start.`,
+          `Sub-agents: ${display} is not a folder on this PC, so ${personaName} did not start.`,
         );
       let parentIsDir = false;
       try {
@@ -8639,13 +8646,13 @@ export class Engine {
       }
       if (!parentIsDir)
         return refuse(
-          `Hydra: ${display} is not a folder on this PC, so ${personaName} did not start.`,
+          `Sub-agents: ${display} is not a folder on this PC, so ${personaName} did not start.`,
         );
       try {
         mkdirSync(canonical);
       } catch {
         return refuse(
-          `Hydra: ${display} is not a folder on this PC, so ${personaName} did not start.`,
+          `Sub-agents: ${display} is not a folder on this PC, so ${personaName} did not start.`,
         );
       }
       // The folder was born this instant — its canonical form is itself.
@@ -8660,7 +8667,7 @@ export class Engine {
     const probe = this.hydraGitProbe(canonical);
     if (probe.state === "broken")
       return refuse(
-        `Hydra: ${display} is not a Git checkout Tivano can read, so ${personaName} did not start.`,
+        `Sub-agents: ${display} is not a Git checkout Tivano can read, so ${personaName} did not start.`,
       );
     // Frozen applyHydraRoute(checkout: identity.checkout): a routed
     // subdir's checkout is the enclosing repo's top-level — the head
@@ -8680,7 +8687,7 @@ export class Engine {
         this.hydraTouchesProtectedRoot(probe.root)
       ) {
         return refuse(
-          `Hydra: ${display} is a system folder, so ${personaName} did not start.`,
+          `Sub-agents: ${display} is a system folder, so ${personaName} did not start.`,
         );
       }
       canonical = probe.root;
@@ -8731,7 +8738,7 @@ export class Engine {
         this.paths.registerUser(project.id, attachDir);
       } catch {
         return refuse(
-          `Hydra: ${personaName} did not start because its checkout could not be read.`,
+          `Sub-agents: ${personaName} did not start because its checkout could not be read.`,
         );
       }
     }
@@ -8763,7 +8770,7 @@ export class Engine {
         lead.messages.push({
           id: `hydranote-${randomUUID()}`,
           role: "system",
-          content: `Hydra: routed a head into ${canonical}, which joined the sidebar as project ${project.name}.`,
+          content: `Sub-agents: routed a sub-agent into ${canonical}, which joined the sidebar as project ${project.name}.`,
           status: "done",
           ts: Date.now(),
           kind: "notice",
@@ -8786,7 +8793,7 @@ export class Engine {
         });
         project = undefined;
         return refuse(
-          `Hydra: ${personaName} did not start because its checkout could not be read.`,
+          `Sub-agents: ${personaName} did not start because its checkout could not be read.`,
         );
       }
     }
@@ -8897,7 +8904,7 @@ export class Engine {
     if (!this.hydraCheckoutUsable(cur)) {
       return this.failHydraStart(
         cur,
-        `Hydra: ${persona.name} did not start because its checkout could not be read.`,
+        `Sub-agents: ${persona.name} did not start because its checkout could not be read.`,
         { note: true },
       );
     }
@@ -8963,7 +8970,7 @@ export class Engine {
     if (!this.hydraCheckoutUsable(head)) {
       return this.failHydraStart(
         head,
-        `Hydra: ${persona.name} did not start because its checkout could not be read.`,
+        `Sub-agents: ${persona.name} did not start because its checkout could not be read.`,
         { note: true },
       );
     }
@@ -9156,6 +9163,14 @@ export class Engine {
       this.emit({ type: "thread-updated", thread: head });
       return;
     }
+    // Frozen hydraHeadTurnFinished order: for an isolated completion the
+    // landing has resolved by the time finishHydraHead records finishedAt.
+    // The finish hold therefore starts here rather than while the copy was
+    // still being merged. In-place backup finishes already carry the stamp.
+    if (head.hydraHead.finishedAt === undefined) {
+      head.hydraHead.finishedAt = Date.now();
+      this.scheduleHydraPanelClear(head.id, head.hydraHead.finishedAt);
+    }
     this.queueHydraReport(head);
     this.spawnWaitingHeads(head.hydraHead.leadId);
     this.store.update(() => {});
@@ -9188,6 +9203,29 @@ export class Engine {
     this.hydraWatchdogs.set(head.id, timer);
   }
 
+  /** Frozen finishHydraHead tail: the finish wave holds the stage for
+   *  HydraPanel.finishHold (+0.2s), then a still-finished head leaves the
+   *  panel and remains reachable from the lead's sidebar head cards. */
+  private scheduleHydraPanelClear(headId: string, finishedAt: number): void {
+    const timer = setTimeout(() => {
+      const head = this.store.state.threads.find((t) => t.id === headId);
+      const info = head?.hydraHead;
+      if (
+        !head ||
+        !info ||
+        info.status === "running" ||
+        info.finishedAt !== finishedAt ||
+        head.isInPanel === false
+      )
+        return;
+      head.isInPanel = false;
+      head.updatedAt = Date.now();
+      this.store.update(() => {});
+      this.emit({ type: "thread-updated", thread: head });
+    }, 2200);
+    timer.unref?.();
+  }
+
   /** Frozen failHydraRoute plus the failed tail of startTivanoHead: a
    *  head that cannot start ends failed — never left running without a
    *  turn, never left with an armed watchdog. Route-style failures also
@@ -9216,6 +9254,7 @@ export class Engine {
     info.status = "failed";
     info.finishedAt = Date.now();
     info.summary = summary;
+    this.scheduleHydraPanelClear(head.id, info.finishedAt);
     this.queueHydraReport(head);
     this.spawnWaitingHeads(info.leadId);
     this.store.update(() => {});
@@ -9263,8 +9302,18 @@ export class Engine {
     info.toolCalls = head.messages.filter(
       (m) => m.kind === "tool" && m.turnId === head.turn?.id,
     ).length;
-    info.finishedAt = Date.now();
-    info.elapsedMs = head.turn ? info.finishedAt - head.turn.startedAt : undefined;
+    const turnFinishedAt = Date.now();
+    info.elapsedMs = head.turn ? turnFinishedAt - head.turn.startedAt : undefined;
+    // Frozen hydraHeadTurnFinished: a completed copy lands BEFORE
+    // finishHydraHead stamps finishedAt. The Windows landing is async, so
+    // keep that timestamp open while landingPending; finishHydraLanding
+    // starts the two-second panel hold once the copy's result is visible.
+    const landsBeforeFinish =
+      outcome === "completed" && info.baseTree !== undefined && head.worktreeDir !== undefined;
+    if (!landsBeforeFinish) {
+      info.finishedAt = turnFinishedAt;
+      this.scheduleHydraPanelClear(head.id, info.finishedAt);
+    }
     // F22 isolation: a COMPLETED head with its own copy lands its diff
     // BEFORE its report queues (frozen — the report names where the
     // work went). landingPending holds the batch open until the
@@ -9641,6 +9690,108 @@ export class Engine {
         ...flushable,
       ]);
     }
+  }
+
+  /** Frozen clearFinishedHydraHeads: finished heads leave the lead's
+   *  floating panel but remain nested under it in the sidebar. Their
+   *  retained copies are released only after any unlanded work is kept
+   *  as a recovery patch. */
+  clearFinishedHydraHeads(leadId: string): void {
+    this.assertMutable();
+    const lead = this.mustThread(leadId);
+    if (lead.hydraHead) throw new EngineError("not a hydra lead");
+    let changed = false;
+    const now = Date.now();
+    for (const head of this.store.state.threads) {
+      const info = head.hydraHead;
+      if (
+        !info ||
+        info.leadId !== leadId ||
+        head.isArchived ||
+        info.status === "running" ||
+        info.landingPending === true
+      )
+        continue;
+      if (head.isInPanel !== false) {
+        head.isInPanel = false;
+        head.updatedAt = now;
+        changed = true;
+        this.emit({ type: "thread-updated", thread: head });
+      }
+      this.releaseFinishedHydraCopy(head.id);
+    }
+    if (changed) this.store.update(() => {});
+  }
+
+  /** Frozen releaseHydraCopy, bounded to the app-owned detached-copy
+   *  implementation: preserve the copy's current diff first, then remove
+   *  the copy. A head that starts again while preservation is underway
+   *  keeps its copy and wins the race. */
+  private releaseFinishedHydraCopy(headId: string): void {
+    const head = this.store.state.threads.find((t) => t.id === headId);
+    const info = head?.hydraHead;
+    const copy = head?.worktreeDir;
+    const baseTree = info?.baseTree;
+    if (
+      !head ||
+      !info ||
+      info.status === "running" ||
+      info.landingPending === true ||
+      copy === undefined ||
+      baseTree === undefined ||
+      head.projectId === null ||
+      !this.worktrees
+    )
+      return;
+    if (
+      this.store.state.threads.some(
+        (t) => t.id !== head.id && t.worktreeDir === copy,
+      )
+    )
+      return;
+    const slug = info.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "head";
+    const headTag = head.id.replace(/[^a-z0-9]/gi, "").slice(0, 8).toLowerCase() || "head";
+    const projectId = head.projectId;
+    const worktrees = this.worktrees;
+    if (!worktrees.hydraCopyPatch) return;
+    const copyPatch = worktrees.hydraCopyPatch.bind(worktrees);
+    void (async () => {
+      const current = (): ChatThread | undefined => {
+        const cur = this.store.state.threads.find((t) => t.id === headId);
+        return cur?.hydraHead?.status !== "running" &&
+          cur?.hydraHead?.landingPending !== true &&
+          cur?.worktreeDir === copy &&
+          cur.hydraHead?.baseTree === baseTree
+          ? cur
+          : undefined;
+      };
+      if (!current()) return;
+      const kept = await copyPatch(projectId, copy, slug, headTag, baseTree);
+      if (kept.kind !== "ok" || !current()) return;
+      const removed = await worktrees.hydraCopyRemove(projectId, copy);
+      if (removed.kind !== "removed") return;
+      const cur = current();
+      if (!cur?.hydraHead) return;
+      cur.worktreeDir = undefined;
+      cur.hydraHead.baseTree = undefined;
+      cur.hydraHead.landingCheckout = undefined;
+      cur.hydraHead.copyKept = false;
+      cur.updatedAt = Date.now();
+      this.store.update(() => {});
+      this.emit({ type: "thread-updated", thread: cur });
+      if (kept.patchPath !== undefined) {
+        const lead = this.store.state.threads.find((t) => t.id === info.leadId);
+        if (lead && !lead.hydraHead) {
+          this.appendNotice(
+            lead,
+            `${info.name}'s unfinished work was kept as a recovery patch.\n${kept.patchPath}\n\nIts copy is then removed. Review the patch against your checkout before applying it with \`git apply --3way ${kept.patchPath}\`.`,
+            "info",
+          );
+        }
+      }
+    })().catch(() => {
+      // A copy that cannot be preserved is deliberately kept on disk.
+    });
   }
 
   /** User stop on a head (frozen Stop) — routed through the normal

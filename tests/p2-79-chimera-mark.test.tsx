@@ -259,7 +259,7 @@ describe("P2-79 Chimera mark and sub-agent panel button", () => {
     );
     expect(openHtml).toContain('class="hydra-mark chimera"');
     expect(openHtml).toContain('<span class="hydra-mark-badge">1</span>');
-    expect(openHtml).toContain('class="hydra-panel" tabindex="-1"');
+    expect(openHtml).toContain('class="hydra-float-panel"');
 
     // Discriminate on props.settings vs clientStore.snapshot: global off in props overrides enabled store.
     const propsOffHtml = renderToStaticMarkup(

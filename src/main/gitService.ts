@@ -1964,6 +1964,43 @@ export class GitService {
     }
   }
 
+  /** Preserve a finished head copy's current work as a recovery patch
+   *  without applying it anywhere (frozen keepHydraCopyAsPatch, bounded).
+   *  No patch is written when the copy's tree still equals its base. */
+  async hydraCopyPatch(
+    projectId: string,
+    cwd: string,
+    slug: string,
+    headTag: string,
+    baseTree: string,
+  ): Promise<
+    | { kind: "ok"; endTree: string; patchPath?: string }
+    | { kind: "unavailable"; reason: string }
+  > {
+    const fail = (r: string) => ({ kind: "unavailable" as const, reason: r });
+    if (this.unavailableReason) return fail(this.unavailableReason);
+    if (!/^[0-9a-f]{40,64}$/.test(baseTree)) return fail("invalid-base");
+    const op = this.newOp(projectId, OP_DEADLINE_MS * 2);
+    let acquired = false;
+    try {
+      await this.acquire(op);
+      acquired = true;
+      const grant = this.gate(op);
+      const dir = this.hydraCwdDir(op, grant, cwd);
+      const end = await this.hydraWriteTree(op, dir, baseTree);
+      if (end.kind !== "ok") return fail(end.reason);
+      if (end.tree === baseTree) return { kind: "ok", endTree: end.tree };
+      const patchPath = await this.keepPatch(op, dir, slug, headTag, baseTree, end.tree);
+      if (patchPath === null) return fail("patch-keep-failed");
+      return { kind: "ok", endTree: end.tree, patchPath };
+    } catch (e) {
+      return fail(reason(e));
+    } finally {
+      if (acquired) this.release();
+      op.settle();
+    }
+  }
+
   /** Release a head's copy once its work is preserved (landed, empty or
    *  kept as a patch) — force-removes the dirty worktree; refuses any
    *  dir outside the app-owned root like worktreeRemove. */

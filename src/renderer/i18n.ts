@@ -103,7 +103,7 @@ const zhHans: Record<string, string> = {
   "Stop": "停止",
   "Retry": "重试",
   "Continue": "继续",
-  "Continue this head in its own session": "在该子智能体自己的会话中继续",
+  "Continue this head in its own session": "在该子代理自己的会话中继续",
   "Error": "错误",
   "Today": "今日",
   "Yesterday": "昨天",
@@ -312,7 +312,7 @@ const zhHans: Record<string, string> = {
   "Does not open floating panels automatically. The chat still shows which sub-agents are running, and you can open a panel yourself.":
     "不自动打开悬浮面板。对话中仍会显示子代理的运行状态，需要时可手动打开面板。",
   "When multiple sub-agents run, later running sub-agents automatically open their own floating panels in the chat area.": "多个子代理并行时，后续正在运行的子代理会在对话区域中自动打开各自的悬浮面板。",
-  "When multiple sub-agents run, each sub-agent after the first automatically opens its own floating panel: on both sides of the chat when wide enough, or stacked on one side when narrow.": "多个子代理并行时，第一个之后的每个子代理都会自动打开自己的悬浮面板：窗口足够宽时位于对话两侧，较窄时堆叠在一侧。",
+  "When multiple sub-agents run, each sub-agent after the first automatically opens its own floating card in the trailing column when there is room.": "多个子代理并行时，第一个之后的每个子代理都会在空间足够时自动打开自己的悬浮卡片，并堆叠在末尾列中。",
   "Opens one team panel; use its rows to open a sub-agent's chat.": "打开一个团队面板；通过其中的行打开子代理的对话。",
   "Keeps all running sub-agents in one floating panel; switch between them from its top-left menu, or pop individual sub-agents out manually.": "所有运行中的子代理都集中在一个悬浮面板中；可通过面板左上角菜单切换，或手动将单个子代理弹出。",
   "When sub-agents finish": "子代理完成后",
@@ -526,7 +526,7 @@ const zhHans: Record<string, string> = {
   "Turn already running": "已有轮次在运行",
   "A turn is already running on this thread": "此对话已有轮次在运行",
   "a turn is already running on this thread": "此对话已有轮次在运行",
-  "heads have no sub-agent mode": "子智能体没有子代理模式",
+  "heads have no sub-agent mode": "子代理没有子代理模式",
   "switch modes when no sub-agents are at work": "请在没有子代理正在工作时切换模式",
   "Open link": "打开链接",
   "Tivano Windows": "Tivano Windows",
@@ -1086,9 +1086,9 @@ const zhHans: Record<string, string> = {
   "Turn diff": "本轮差异",
   "Files": "文件",
   // F21 Hydra (A41) — frozen HydraSettingsPage zh where upstream defines it
-  "One chat leads a team of heads on big jobs.": "遇到大任务时，由一个对话带领一组子智能体协作完成。",
+  "One chat leads a team of heads on big jobs.": "遇到大任务时，由一个对话带领一组子代理协作完成。",
   "With “Own copy” each head works in a disposable worktree of the checkout and Tivano lands its changes back when it reports; checkouts that cannot be copied stay shared. Merge requests and review gating are not wired in this build yet.":
-    "选择“独立副本”后，每个子智能体在检出目录的一次性 worktree 中工作，汇报时 Tivano 将其改动落回检出目录；无法复制的检出目录仍为共用。合并请求与评审门在本版本中尚未接通。",
+    "选择“独立副本”后，每个子代理在检出目录的一次性 worktree 中工作，汇报时 Tivano 将其改动落回检出目录；无法复制的检出目录仍为共用。合并请求与评审门在本版本中尚未接通。",
   "Commits and pushes the team's changes, opens a pull/merge request, and attempts to merge it. Requires a configured remote and access. Not wired in this build yet.":
     "提交并推送团队改动，发起 pull/merge 请求并尝试合并。需要已配置的远端与访问权限。本版本尚未接通。",
   "Landing…": "正在落回…",
@@ -1104,6 +1104,8 @@ const zhHans: Record<string, string> = {
   "diff n/a": "无 diff",
   "done": "完成",
   "stopped": "已停止",
+  "stalled": "卡住",
+  "working": "工作中",
   "waiting": "等待中",
   "Landed in your checkout": "已落回你的检出",
   "Did not land": "未能落回",
@@ -1115,45 +1117,45 @@ const zhHans: Record<string, string> = {
   "%@ failed": "%@ 失败",
   "Restart stopped sub-agent %@ before it finished.": "重启使子代理 %@ 在完成前停止。",
   "Restart stopped sub-agents %@ before they finished.": "重启使子代理 %@ 在完成前停止。",
-  "Hydra: no project named %@ is in the sidebar, so %@ did not start.":
-    "Hydra：侧边栏中没有名为 %@ 的项目，因此 %@ 未启动。",
-  "Hydra: %@ did not start because its checkout could not be read.":
-    "Hydra：无法读取 %@ 的检出目录，因此未启动。",
-  "Hydra: %@ did not start because its backup could not finish (%@).":
-    "Hydra：%@ 的备份未能完成（%@），因此未启动。",
-  "Hydra: routed a head into %@, which joined the sidebar as project %@.":
-    "Hydra：将一个 head 路由至 %@，该文件夹已作为项目 %@ 加入侧边栏。",
-  "Hydra: %@ is a system folder, so %@ did not start.":
-    "Hydra：%@ 是系统文件夹，因此 %@ 未启动。",
-  "Hydra: %@ lists files outside %@, so %@ did not start.":
-    "Hydra：列出的路径 %@ 位于 %@ 之外，因此 %@ 未启动。",
-  "Hydra: %@ is not a folder on this PC, so %@ did not start.":
-    "Hydra：%@ 不是这台电脑上的文件夹，因此 %@ 未启动。",
-  "Hydra: %@ is not a Git checkout Tivano can read, so %@ did not start.":
-    "Hydra：%@ 不是 Tivano 可读取的 Git 检出目录，因此 %@ 未启动。",
-  "Hydra: the rework of %@ could not start: %@":
-    "Hydra：%@ 的返工无法启动：%@",
-  "Hydra: the rework of %@ could not start because its backup could not finish (%@).":
-    "Hydra：%@ 的备份未能完成（%@），因此其返工无法启动。",
+  "Sub-agents: no project named %@ is in the sidebar, so %@ did not start.":
+    "子代理：侧边栏中没有名为 %@ 的项目，因此 %@ 未启动。",
+  "Sub-agents: %@ did not start because its checkout could not be read.":
+    "子代理：无法读取 %@ 的检出目录，因此未启动。",
+  "Sub-agents: %@ did not start because its backup could not finish (%@).":
+    "子代理：%@ 的备份未能完成（%@），因此未启动。",
+  "Sub-agents: routed a sub-agent into %@, which joined the sidebar as project %@.":
+    "子代理：将一个子代理路由至 %@，该文件夹已作为项目 %@ 加入侧边栏。",
+  "Sub-agents: %@ is a system folder, so %@ did not start.":
+    "子代理：%@ 是系统文件夹，因此 %@ 未启动。",
+  "Sub-agents: %@ lists files outside %@, so %@ did not start.":
+    "子代理：列出的路径 %@ 位于 %@ 之外，因此 %@ 未启动。",
+  "Sub-agents: %@ is not a folder on this PC, so %@ did not start.":
+    "子代理：%@ 不是这台电脑上的文件夹，因此 %@ 未启动。",
+  "Sub-agents: %@ is not a Git checkout Tivano can read, so %@ did not start.":
+    "子代理：%@ 不是 Tivano 可读取的 Git 检出目录，因此 %@ 未启动。",
+  "Sub-agents: the rework of %@ could not start: %@":
+    "子代理：%@ 的返工无法启动：%@",
+  "Sub-agents: the rework of %@ could not start because its backup could not finish (%@).":
+    "子代理：%@ 的备份未能完成（%@），因此其返工无法启动。",
   "The turn failed without a recorded error.": "这一轮失败了，但没有记录下错误。",
   "Partial output before the failure:\n\n%@": "失败前的部分输出：\n\n%@",
   " and ": " 和 ",
   ", ": "、",
-  "Heads' reports": "子智能体报告",
+  "Heads' reports": "子代理报告",
   "Thread changes": "本对话的改动",
   "Changes in this thread": "本对话的改动",
   "copy kept": "副本已保留",
   "own copy": "独立副本",
   "Pairs": "组合",
   "No pairs yet": "还没有组合",
-  "Heads run on the chat's own model until a chat joins a pair.": "在对话加入某个组合之前，子智能体使用该对话自己的模型运行。",
+  "Heads run on the chat's own model until a chat joins a pair.": "在对话加入某个组合之前，子代理使用该对话自己的模型运行。",
   "Another pair": "再添加一个组合",
   "One per provider is enough.": "每个服务商一个就够了。",
   "Edit this pair": "编辑此组合",
   "Remove this pair": "移除此组合",
   "Save pair": "保存组合",
-  "Heads": "子智能体",
-  "A Hydra head working for the lead": "为主对话工作的 Hydra 子智能体",
+  "Heads": "子代理",
+  "A sub-agent working for the lead": "为主对话工作的子代理",
   "Back to lead": "返回主对话",
   // P1-31: frozen panel menu rows (upstream HydraPanel.panelMenu) —
   // zh-Hans verbatim from the frozen catalog; "Dock the panel" is
@@ -1174,15 +1176,15 @@ const zhHans: Record<string, string> = {
   "Turn Hydra on": "开启 Hydra",
   "Turn Hydra on for this chat": "为此对话开启 Hydra",
   "Turn Hydra off for this chat": "为此对话关闭 Hydra",
-  "Heads run on this chat's model": "子智能体使用此对话的模型",
-  "Heads run on this chat's model and effort.": "子智能体使用此对话的模型与推理强度。",
-  "No heads out yet": "尚未派出子智能体",
+  "Heads run on this chat's model": "子代理使用此对话的模型",
+  "Heads run on this chat's model and effort.": "子代理使用此对话的模型与推理强度。",
+  "No heads out yet": "尚未派出子代理",
   "Show the panel": "显示面板",
   "Show the sub-agent panel": "显示子代理面板",
   "Sub-agent working": "子代理运行中",
   "Hide the panel": "隐藏面板",
-  "1 head working": "1 个子智能体正在工作",
-  "%d heads working": "%d 个子智能体正在工作",
+  "1 head working": "1 个子代理正在工作",
+  "%d heads working": "%d 个子代理正在工作",
   "Sub-agents are on": "子代理已开启",
   "Sub-agents run on this chat's model": "子代理使用本对话的模型",
   "Sub-agents run on this chat's model and effort.": "子代理使用本对话的模型和强度。",
@@ -1212,21 +1214,36 @@ const zhHans: Record<string, string> = {
 
   "Meet Hydra": "认识 Hydra",
   "How Hydra works": "Hydra 的工作方式",
-  "How heads work": "子智能体的工作方式",
-  "About Codex head history": "关于 Codex 子智能体历史",
+  "How heads work": "子代理的工作方式",
+  "About Codex head history": "关于 Codex 子代理历史",
   "The helpers a chat sends out, one brief each.": "对话派出的助手，每个领一份简报。",
-  "Archive completed heads and keep the option to continue.": "归档已完成的子智能体会话，仍可继续对话。",
+  "Archive completed heads and keep the option to continue.": "归档已完成的子代理会话，仍可继续对话。",
   "One brief, one panel": "一份简报，一个面板",
   "A head gets a self-contained brief and its own panel beside the chat, on the model its pair names or the chat's own.":
-    "每个子智能体会收到一份独立完整的任务简报，并在对话旁拥有自己的面板，使用其组合指定的模型或本对话的模型。",
+    "每个子代理会收到一份独立完整的任务简报，并在对话旁拥有自己的面板，使用其组合指定的模型或本对话的模型。",
   "Its own copy of the checkout": "独立的检出目录副本",
   "With the switch on, each head works in a copy of the project so heads never trip over each other; its changes land in the chat's checkout when it reports.":
-    "开启后，每个子智能体会在项目副本中工作，互不干扰；它汇报时，改动会合入对话的检出目录。",
+    "开启后，每个子代理会在项目副本中工作，互不干扰；它汇报时，改动会合入对话的检出目录。",
   "Reports back to the lead": "向主代理汇报",
   "A finished head hands its report to the lead, which checks the work and answers you. Completed heads collapse automatically; their reports stay in completion cards in the chat.":
-    "子智能体完成后将报告交给主导模型，由它检查工作并回复你。完成的子智能体会自动收起，工作报告保留在聊天里的完成卡片中。",
+    "子代理完成后将报告交给主导模型，由它检查工作并回复你。完成的子代理会自动收起，工作报告保留在聊天里的完成卡片中。",
   // P1-36: sub-agent modes — frozen verbatim zh-Hans.
   "Sub-agents": "子代理",
+  "1 sub-agent": "1 个子代理",
+  "%d sub-agents": "%d 个子代理",
+  "Show fewer sub-agents": "显示较少子代理",
+  "Show all %d sub-agents": "显示全部 %d 个子代理",
+  "%@, 1 waiting": "%@，1 个等待处理",
+  "%@, %d waiting": "%@，%d 个等待处理",
+  "Pop %@ out into its own panel": "将 %@ 弹出为独立面板",
+  "Put %@ back in the team panel": "将 %@ 放回团队面板",
+  "Not enough vertical space for another panel": "纵向空间不足，无法继续弹出面板",
+  "Waiting for a task": "等待任务",
+  "Stop all sub-agents": "停止所有子代理",
+  "Clear finished sub-agents": "清除已完成的子代理",
+  "Drag to resize": "拖动以调整大小",
+  "Progress bar": "进度条",
+  "Live steps": "实时步骤",
   "Sub-agent mode": "子代理模式",
   "Sub-agent mode — applies to the next turn": "子代理模式 — 下一轮生效",
   "Same-model sub-agents": "同模型子代理",
@@ -1273,8 +1290,8 @@ const zhHans: Record<string, string> = {
   // P1-38/P1-09: independent review — title/detail use the upstream
   // canonical zh-Hans verbatim.
   "Independent review": "独立审查",
-  "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead, before auto-merge when that is on.":
-    "主代理和子代理完成后，由你选择的模型审查团队改动，并把发现发给主代理；开启自动合并时会在合并前进行。",
+  "Once the lead and sub-agents finish, the model you choose reviews the team's changes and sends any findings to the lead.":
+    "主代理和子代理完成后，由你选择的模型审查团队改动，并把发现发给主代理。",
   "Review models": "审查模型",
   "First choice": "首选",
   "Second choice": "次选",
@@ -1293,10 +1310,10 @@ const zhHans: Record<string, string> = {
   // canonical zh-Hans verbatim.
   "Sub-agent identities": "子代理身份",
   "Adaptive sub-agents pick from these identities; a head runs on the identity's model or follows the lead.":
-    "自适应子代理从这些身份中挑选；子智能体使用身份的模型，或跟随主代理。",
+    "自适应子代理从这些身份中挑选；子代理使用身份的模型，或跟随主代理。",
   "Auto-dispatch": "自动派发",
   "Adaptive heads go out at once; off, each role's model is confirmed first.":
-    "开启后自适应子智能体立即派发；关闭则先确认每个角色的模型。",
+    "开启后自适应子代理立即派发；关闭则先确认每个角色的模型。",
   "Follow the lead": "跟随主代理",
   "%@ cannot run here; the identity follows the lead": "%@ 无法在此运行；该身份将跟随主代理",
   "Edit this identity": "编辑此身份",
@@ -1311,9 +1328,9 @@ const zhHans: Record<string, string> = {
   "Designer": "设计",
   "Researcher": "调研",
   "Writer": "文案",
-  "Only newly dispatched heads": "仅限新派发的子智能体",
+  "Only newly dispatched heads": "仅限新派发的子代理",
   "Only newly dispatched Codex heads managed by Tivano can be archived after successful completion. Lead chats, older sessions, heads with user follow-ups or descendant sessions, and heads not confirmed idle stay visible.":
-    "仅新派发且由 Tivano 管理的 Codex 子智能体会在成功完成后归档。主会话、较早会话，以及收到用户后续消息、有后代会话或尚未确认空闲的子智能体会话，均保持可见。",
+    "仅新派发且由 Tivano 管理的 Codex 子代理会在成功完成后归档。主会话、较早会话，以及收到用户后续消息、有后代会话或尚未确认空闲的子代理会话，均保持可见。",
   "Continue when needed": "需要时继续",
   "Archived sessions keep their IDs and can be resumed. Archiving does not affect Tivano's sidebar or history on provider websites.": "归档后的会话保留原 ID，可恢复并继续。归档不影响 Tivano 侧边栏或服务商网站上的历史记录。",
   "Codex only, no permanent deletion": "仅支持 Codex，不提供永久删除",
@@ -1321,30 +1338,30 @@ const zhHans: Record<string, string> = {
   "Right-click the Hydra mark in a chat to switch it off or on for that chat.":
     "在对话中右键点击 Hydra 标记，可为该对话关闭或开启 Hydra。",
   "Hydra is on. Big jobs go out to a team of heads, so this chat leads instead of doing everything itself.":
-    "Hydra 已开启。较大的任务会分派给一组子智能体，此对话负责统筹，而不是独自完成所有工作。",
+    "Hydra 已开启。较大的任务会分派给一组子代理，此对话负责统筹，而不是独自完成所有工作。",
   "You ask, the chat leads": "你提需求，主对话统筹",
   "Ask as you always do. Small things it does itself; anything bigger it splits into briefs.":
     "像平常一样提问。小事它自己完成，较大的任务会拆分成简报。",
-  "Heads go out in parallel": "子智能体并行出发",
+  "Heads go out in parallel": "子代理并行出发",
   "Each head gets one brief and a panel of its own beside the chat. Hank, Walter, Ada and the rest work at the same time.":
-    "每个子智能体领取一份简报，并在对话旁拥有自己的面板。Hank、Walter、Ada 等会同时工作。",
+    "每个子代理领取一份简报，并在对话旁拥有自己的面板。Hank、Walter、Ada 等会同时工作。",
   "Reports come back, the lead finishes": "汇报回来，由主代理收尾",
   "The lead checks their work, fixes what needs fixing and answers you. Their changes land back in this chat's working folder for the lead to review and verify.": "主代理会核查结果、修补需要完善之处并回复你。子代理的改动会合并回当前对话的工作目录，由主代理统筹校验。",
   "A pair says which model leads and which model, or which provider, runs the heads. Without one, the heads run on this chat's model at a working effort. Pairs live in the model picker and in Settings › Hydra.":
-    "组合指定哪个模型统筹、哪个模型或服务商运行子智能体。没有组合时，子智能体以工作强度使用此对话的模型。组合在模型选择器和「设置 › Hydra」中配置。",
+    "组合指定哪个模型统筹、哪个模型或服务商运行子代理。没有组合时，子代理以工作强度使用此对话的模型。组合在模型选择器和「设置 › Hydra」中配置。",
   "Right-click the mark to switch Hydra off or on per chat.": "右键点击标记可按对话开关 Hydra。",
   "Right-click the mark to switch Hydra off for this chat.": "右键点击标记可为此对话关闭 Hydra。",
   "No heads are out yet. Ask for something big enough to split up and this chat sends them out, each with a panel of its own.":
-    "尚未派出子智能体。提出大到值得拆分的任务，此对话就会把它们派出去，各自拥有面板。",
+    "尚未派出子代理。提出大到值得拆分的任务，此对话就会把它们派出去，各自拥有面板。",
   "Set up in Settings": "前往设置",
   "Got it": "知道了",
-  "Summoning heads": "正在召唤子智能体",
+  "Summoning heads": "正在召唤子代理",
   "Summoning %@": "正在召唤 %@",
   "Summoned %@": "已召唤 %@",
-  "Summoning a head": "正在召唤一个子智能体",
-  "Summoned a head": "已召唤一个子智能体",
-  "Summoning %d heads": "正在召唤 %d 个子智能体",
-  "Summoned %d heads": "已召唤 %d 个子智能体",
+  "Summoning a head": "正在召唤一个子代理",
+  "Summoned a head": "已召唤一个子代理",
+  "Summoning %d heads": "正在召唤 %d 个子代理",
+  "Summoned %d heads": "已召唤 %d 个子代理",
   "Sent": "已派出",
   "Writing the next brief…": "正在写下一份简报…",
   "%@ is starting to cook…": "%@ 开始动工…",
@@ -1355,69 +1372,69 @@ const zhHans: Record<string, string> = {
   "Awaiting approval": "待批准",
   "Awaiting your answer": "待回答",
   "Stalled": "卡住",
-  "Stop this head": "停止此子智能体",
+  "Stop this head": "停止此子代理",
   "Checkout": "检出目录",
   "Own copy": "独立副本",
   "Shared": "共用",
   "Each head gets its own copy of the checkout; its work lands back when it reports.":
-    "每个子智能体获得检出目录的独立副本，其改动在汇报时落回原检出目录。",
-  "Heads work directly in the chat's checkout.": "子智能体直接在对话的检出目录中工作。",
-  "Heads at once per chat": "每个对话的并发子智能体数",
+    "每个子代理获得检出目录的独立副本，其改动在汇报时落回原检出目录。",
+  "Heads work directly in the chat's checkout.": "子代理直接在对话的检出目录中工作。",
+  "Heads at once per chat": "每个对话的并发子代理数",
   "No cap": "不限",
   "The lower of this limit and the preset's limit applies. No cap adds no limit here.":
     "此处与搭配方案中较小的上限生效。“不限”表示此处不额外限制。",
-  "Head panel": "子智能体面板",
+  "Head panel": "子代理面板",
   "Progress": "进度",
   "Every step": "每一步",
-  "The head's progress bar, or each of its steps as it goes.": "显示子智能体的进度条，或其执行的每一步。",
-  "Lower the default reasoning effort for heads": "降低子智能体的默认推理强度",
+  "The head's progress bar, or each of its steps as it goes.": "显示子代理的进度条，或其执行的每一步。",
+  "Lower the default reasoning effort for heads": "降低子代理的默认推理强度",
   "Effort set in a pair is unaffected. When no effort is specified and the head uses the same provider as the lead, the head stays at the standard effort (usually medium); if the lead uses a lower effort, the head inherits it.":
-    "搭配方案中指定的推理强度不受影响。未指定推理强度、且子智能体与主智能体使用同一服务商时，子智能体使用常规推理强度（通常为“中”）；若主智能体使用更低的推理强度，子智能体则沿用。",
+    "搭配方案中指定的推理强度不受影响。未指定推理强度、且子代理与主智能体使用同一服务商时，子代理使用常规推理强度（通常为“中”）；若主智能体使用更低的推理强度，子代理则沿用。",
   "Messages": "消息",
-  "Send queued follow-ups to heads": "用子智能体处理排队的追加消息",
+  "Send queued follow-ups to heads": "用子代理处理排队的追加消息",
   "Each one goes to a head as soon as there is room, instead of waiting for the lead.":
-    "每条都会在有名额时立即交给子智能体，不必等待主智能体。",
-  "Heads are already preferred for messages.": "已优先让子智能体处理消息。",
-  "Prefer heads for messages": "优先让子智能体处理消息",
+    "每条都会在有名额时立即交给子代理，不必等待主智能体。",
+  "Heads are already preferred for messages.": "已优先让子代理处理消息。",
+  "Prefer heads for messages": "优先让子代理处理消息",
   "Use heads when there is room. Commands and messages that cannot be delegated stay with the lead.":
-    "有可用名额时使用子智能体；命令及无法派发的消息仍由主智能体处理。",
+    "有可用名额时使用子代理；命令及无法派发的消息仍由主智能体处理。",
   "When the team is done": "团队完成后",
   "Automatically publish and merge team changes": "自动发布并合并团队改动",
   "Commits and pushes the team's changes, opens a pull/merge request, and attempts to merge it. Requires a configured remote and access.":
     "提交并推送团队改动，创建拉取／合并请求并尝试合并；需要已配置远端及相应权限。",
-  "Codex head history": "Codex 子智能体历史",
+  "Codex head history": "Codex 子代理历史",
   "After completion": "完成后",
   "Keep visible": "保持可见",
   "Auto-archive": "自动归档",
   "Automatically archive head sessions that finish successfully, and restore them when you need to continue. This only affects Codex's local history; it does not clean up existing records or delete sessions.":
-    "自动归档成功完成的子智能体会话，需要继续时可恢复。仅影响 Codex 本地历史，不清理已有记录，也不删除会话。",
+    "自动归档成功完成的子代理会话，需要继续时可恢复。仅影响 Codex 本地历史，不清理已有记录，也不删除会话。",
   "Any model": "任意模型",
   "Default": "默认",
   "Same as the chat": "与对话相同",
   "Up to %d": "最多 %d 个",
-  "Lead: %@ - %@ | Head: %@ - %@ - %@": "主智能体：%@ - %@ | 子智能体：%@ - %@ - %@",
+  "Lead: %@ - %@ | Head: %@ - %@ - %@": "主智能体：%@ - %@ | 子代理：%@ - %@ - %@",
   "Any %@ model": "任意 %@ 模型",
   "Default: %@": "默认：%@",
   "No preset": "无预设",
   "%@ + itself": "%@ + 自身",
   "%@'s default": "%@ 的默认设置",
-  "%@ is not set up, heads stay on %@": "%@ 尚未配置，子智能体仍使用 %@",
+  "%@ is not set up, heads stay on %@": "%@ 尚未配置，子代理仍使用 %@",
   "Same as the lead": "与主智能体相同",
   "Lead": "主智能体",
   "As many as it takes": "按需而定",
   "Lead provider": "主智能体服务商",
   "Lead model": "主智能体模型",
   "Lead effort": "主智能体推理强度",
-  "Heads provider": "子智能体服务商",
-  "Heads model": "子智能体模型",
-  "Heads effort": "子智能体推理强度",
-  "Heads at once": "并发子智能体数",
-  "Head profiles": "子智能体配置",
+  "Heads provider": "子代理服务商",
+  "Heads model": "子代理模型",
+  "Heads effort": "子代理推理强度",
+  "Heads at once": "并发子代理数",
+  "Head profiles": "子代理配置",
   "Profile model": "配置模型",
   "Profile name (for example: quick, deep, docs)": "配置名称（例如：quick、deep、docs）",
-  "Pair's heads provider": "组合的子智能体服务商",
+  "Pair's heads provider": "组合的子代理服务商",
   "Pair's model": "组合的模型",
-  "Add a head profile": "添加子智能体配置",
+  "Add a head profile": "添加子代理配置",
   "Remove this profile": "移除此配置",
   // Frozen cookbook recipe titles/taglines
   "Fable 5.1 leads Opus 5.5": "Fable 5.1 主导 Opus 5.5",
@@ -1433,29 +1450,29 @@ const zhHans: Record<string, string> = {
   "Opus 5.5 max, Opus 5.5 medium": "Opus 5.5 最高强度，Opus 5.5 中强度",
   "Fable 5.1 high, Fable 5.1 medium": "Fable 5.1 高强度，Fable 5.1 中强度",
   "The deepest lead over the strongest builders: Fable plans and checks, Opus sub-agents build. Set the thinking effort of each side yourself.":
-    "最深入的主导搭配最强的执行者：Fable 负责规划与检查，Opus 子智能体负责构建。两侧的推理强度由你自行设定。",
+    "最深入的主导搭配最强的执行者：Fable 负责规划与检查，Opus 子代理负责构建。两侧的推理强度由你自行设定。",
   "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash sub-agents sprint through them.":
-    "谨慎的主导加上阵容庞大、行动迅速的团队：Opus 撰写任务简报，六个 Gemini Flash 子智能体飞速完成。",
+    "谨慎的主导加上阵容庞大、行动迅速的团队：Opus 撰写任务简报，六个 Gemini Flash 子代理飞速完成。",
   "Opus keeps the plan tight; DeepSeek V4.1 Flash sub-agents keep the bill small on the routine parts.":
-    "Opus 把控计划；DeepSeek V4.1 Flash 子智能体负责常规部分，让成本保持低位。",
+    "Opus 把控计划；DeepSeek V4.1 Flash 子代理负责常规部分，让成本保持低位。",
   "Opus keeps the plan tight; GLM-5.3 Flash sub-agents on a Z.ai Coding Plan keep the bill flat.":
-    "Opus 把控计划；使用 Z.ai Coding Plan 的 GLM-5.3 Flash 子智能体让费用保持固定。",
+    "Opus 把控计划；使用 Z.ai Coding Plan 的 GLM-5.3 Flash 子代理让费用保持固定。",
   "Fable thinks; Cursor's Composer sub-agents type at the speed Composer is known for.":
-    "Fable 负责思考；Cursor 的 Composer 子智能体以 Composer 闻名的速度敲出代码。",
+    "Fable 负责思考；Cursor 的 Composer 子代理以 Composer 闻名的速度敲出代码。",
   "GPT-6 Astra orchestrates at high; Muse Spark Contributor sub-agents build at medium.":
-    "GPT-6 Astra 以“高”强度统筹；Muse Spark Contributor 子智能体以“中”强度构建。",
+    "GPT-6 Astra 以“高”强度统筹；Muse Spark Contributor 子代理以“中”强度构建。",
   "OpenAI top to bottom: Astra plans and reviews, Terra does the work at medium.":
     "全程使用 OpenAI：Astra 负责规划与审查，Terra 以“中”强度完成具体工作。",
   "Astra plans and reviews; Sol sub-agents take the complex building at medium.":
-    "Astra 负责规划与审查；Sol 子智能体以“中”强度承担复杂的构建工作。",
+    "Astra 负责规划与审查；Sol 子代理以“中”强度承担复杂的构建工作。",
   "Sol keeps the plan; quick Luna sub-agents get through the routine parts.":
-    "Sol 把控计划；动作迅速的 Luna 子智能体负责处理常规部分。",
+    "Sol 把控计划；动作迅速的 Luna 子代理负责处理常规部分。",
   "One model, two efforts: Astra thinks hard about the plan and the review, and Astra sub-agents build at a working effort.":
-    "同一个模型，两种强度：Astra 深入思考计划与审查，Astra 子智能体以常规强度构建。",
+    "同一个模型，两种强度：Astra 深入思考计划与审查，Astra 子代理以常规强度构建。",
   "Opus thinks as hard as it can where it counts; Opus sub-agents at medium do the building.":
-    "Opus 在关键环节全力思考；中强度的 Opus 子智能体负责构建。",
+    "Opus 在关键环节全力思考；中强度的 Opus 子代理负责构建。",
   "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the sub-agents at medium.":
-    "面向最困难、最耗时的任务：每个席位都用最强的模型，主导用“高”强度，子智能体用“中”强度。",
+    "面向最困难、最耗时的任务：每个席位都用最强的模型，主导用“高”强度，子代理用“中”强度。",
 
   // F18 — MCP settings (frozen Localizable.xcstrings)
   "Servers of your own: a command that runs on this computer, with the variables it needs. Check runs the command for real and lists its tools; servers are not connected to providers yet.":
@@ -2149,9 +2166,9 @@ const zhHans: Record<string, string> = {
   "%@'s work landed; the lead is settling a conflict in 1 file.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in this file. The lead resolves them before the work goes out; nothing to do on your side.": "%@ 的工作已落地；主代理正在处理 1 个文件里的冲突。\n%@\n\n%@ 工作时检出目录已经往前走了，所以这次合并是三方合并，在这个文件里留下了标记。主代理会在工作成果发出前解决它们，你这边无需操作。",
   "%@'s work landed; the lead is settling a conflict in %d files.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in these files. The lead resolves them before the work goes out; nothing to do on your side.": "%@ 的工作已落地；主代理正在处理 %d 个文件里的冲突。\n%@\n\n%@ 工作时检出目录已经往前走了，所以这次合并是三方合并，在这些文件里留下了标记。主代理会在工作成果发出前解决它们，你这边无需操作。",
   "%@'s work did not land and was kept as a patch.\n%@\n\n%@Apply it with `git apply --3way %@` and settle what conflicts.": "%@ 的工作没有落地，已保存为补丁。\n%@\n\n%@用 `git apply --3way %@` 应用它，并处理冲突。",
+  "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.": "%@ 尚未完成的工作已保存为恢复补丁。\n%@\n\n其副本已移除。请先对照检出目录检查补丁，再使用 `git apply --3way %@` 应用。",
   "Why it did not land: %@.\n\n": "没有落地的原因：%@。\n\n",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": "%@ 在等你回答，可在子代理面板中打开它作答。",
-  "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.": "%@ 尚未完成的工作已保存为恢复补丁。\n%@\n\n其副本已移除。请先对照检出目录检查补丁，再使用 `git apply --3way %@` 应用。",
   "Could not remove worktree": "无法移除 worktree",
   "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.": "无法保全此子代理尚未完成的工作。已保留其副本，便于重试。",
   "The worktree has changes or could not be inspected. Its files were kept.": "worktree 有改动或无法检查。已保留其中的文件。",
@@ -2209,7 +2226,7 @@ const zhHans: Record<string, string> = {
   "approval answer %@ — the request was expired unanswered": "审批回答%@ — 请求未作答已过期",
   "Compact failed.": "压缩上下文失败。",
   "The head could not start: %@": "子代理无法启动：%@",
-  "%@ is waiting for your answer. Open it from the Hydra panel to reply.": "%@ 在等你回答，可在 Hydra 面板中打开它作答。",
+  "%@ is waiting for your answer. Open it from the sub-agent card to reply.": "%@ 在等你回答，可在子代理卡片中打开它作答。",
   "the app closed before the landing finished": "应用在工作落地完成前关闭",
   "the copy was gone before its work could land": "工作区副本在工作落地前已不存在",
   "Conversation rewound to before this turn. File changes were kept — restoring files isn't available in this build.": "对话已回退到此轮之前。文件更改已保留 — 当前版本暂不支持还原文件。",
@@ -2751,8 +2768,9 @@ const EXTRA_NOTICE_KEYS = [
   "%@'s work landed; the lead is settling a conflict in 1 file.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in this file. The lead resolves them before the work goes out; nothing to do on your side.",
   "%@'s work landed; the lead is settling a conflict in %d files.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in these files. The lead resolves them before the work goes out; nothing to do on your side.",
   "%@'s work did not land and was kept as a patch.\n%@\n\n%@Apply it with `git apply --3way %@` and settle what conflicts.",
-  "Why it did not land: %@.\n\n",
   "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.",
+  "Why it did not land: %@.\n\n",
+  "%@ is waiting for your answer. Open it from the sub-agent card to reply.",
   "%@ is waiting for your answer. Open it from the Hydra panel to reply.",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.",
   "Sub-agent limit reached (%d)\n1 task is queued: at most %d sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.",
@@ -2850,7 +2868,7 @@ function buildNoticeTemplates(): { key: string; re: RegExp }[] {
 
 /**
  * Engine-emitted notices carry already-substituted English — a catalog
- * key like "Hydra: %@ is a system folder, so %@ did not start." never
+ * key like "Sub-agents: %@ is a system folder, so %@ did not start." never
  * matches the literal text, so a zh-Hans UI would read English. Recover
  * the template by matching every parameterized key against the message,
  * then translate with the captured values. Falls back to the prefix

@@ -287,7 +287,7 @@ describe("F22 Hydra runtime (frozen delegation slice)", () => {
     )!;
     expect(note.kind).toBe("notice");
     expect(note.content).toContain(
-      "Hank is waiting for your answer. Open it from the Hydra panel to reply.",
+      "Hank is waiting for your answer. Open it from the sub-agent card to reply.",
     );
     engine.resolveApproval(head.id, head.turn!.approval!.id, "once");
     await waitFor(() => head.hydraHead!.status === "completed");

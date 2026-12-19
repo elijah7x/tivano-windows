@@ -141,11 +141,47 @@ describe("sidebar Tasks activity grouping", () => {
       title: "Helper task",
       parentThreadId: parent.id,
     });
+    const hydraOne = thread("hydra-one", at(today, 13), {
+      title: "Draft the outline",
+      hydraHead: {
+        leadId: parent.id,
+        headIndex: 0,
+        name: "Hank",
+        task: "Draft the outline",
+        batchId: "batch",
+        status: "running",
+        spawnedAt: at(today, 13),
+      },
+    });
+    const hydraTwo = thread("hydra-two", at(today, 13) + 1, {
+      title: "Verify the numbers",
+      hydraHead: {
+        leadId: parent.id,
+        headIndex: 1,
+        name: "Walter",
+        task: "Verify the numbers",
+        batchId: "batch",
+        status: "running",
+        spawnedAt: at(today, 13) + 1,
+      },
+    });
+    const hydraThree = thread("hydra-three", at(today, 12) + 1, {
+      title: "Review the draft",
+      hydraHead: {
+        leadId: parent.id,
+        headIndex: 2,
+        name: "Gus",
+        task: "Review the draft",
+        batchId: "batch",
+        status: "completed",
+        spawnedAt: at(today, 12) + 1,
+      },
+    });
     const pinned = thread("pinned-task", at(yesterday, 9), { title: "Pinned task", isPinned: true });
     const ordinary = thread("ordinary-task", at(today, 12), { title: "Ordinary task" });
     const snapshot: Snapshot = {
       projects: [],
-      threads: [parent, helper, pinned, ordinary],
+      threads: [parent, helper, hydraOne, hydraTwo, hydraThree, pinned, ordinary],
       selectedThreadId: null,
       settings: defaultSettings(),
       info: {
@@ -191,8 +227,13 @@ describe("sidebar Tasks activity grouping", () => {
     expect(html).not.toContain("Today");
     expect(html).not.toContain("Yesterday");
     expect(html.indexOf("Pinned task")).toBeLessThan(html.indexOf("Ordinary task"));
-    expect(html.indexOf("Parent task")).toBeLessThan(html.indexOf("Helper task"));
+    expect(html.indexOf("Parent task")).toBeLessThan(html.indexOf("Verify the numbers"));
+    expect(html.indexOf("Verify the numbers")).toBeLessThan(html.indexOf("Draft the outline"));
+    expect(html.indexOf("Draft the outline")).toBeLessThan(html.indexOf("Review the draft"));
+    expect(html.indexOf("Review the draft")).toBeLessThan(html.indexOf("Helper task"));
     expect(html).toContain("helper-row");
+    expect(html).toContain("hydra-row");
+    expect(html).toContain("hydra-row completed");
   });
 
 });

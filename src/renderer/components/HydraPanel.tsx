@@ -134,7 +134,7 @@ function waitingLabel(
 }
 
 /** F22 isolation: where an isolated head's work went — one honest word. */
-function landingLabel(
+export function hydraLandingLabel(
   info: NonNullable<ChatThread["hydraHead"]>,
   t: (s: string) => string,
 ): string | null {
@@ -362,7 +362,7 @@ export function HydraPanel(props: {
       <div className="hydra-strip" role="note">
         <span className="hydra-dot" style={{ background: hex(persona.hex) }} />
         <span className="hydra-strip-text">
-          {t("A Hydra head working for the lead")} — {ownHead.name}
+          {t("A sub-agent working for the lead")} — {ownHead.name}
           {waiting && ` · ${waiting}`}
         </span>
         {lead && (
@@ -537,7 +537,7 @@ export function HydraPanel(props: {
         {heads.map((h) => {
           const info = h.hydraHead!;
           const persona = personaAt(info.headIndex);
-          const land = landingLabel(info, t);
+          const land = hydraLandingLabel(info, t);
           const waiting = waitingLabel(h, t);
           return (
             <li key={h.id} data-head={h.id} className={`hydra-row ${info.status}`}>

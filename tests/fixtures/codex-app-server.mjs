@@ -242,6 +242,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
   // ("ask no questions", "failed") would trigger their branches.
   const lower = (prompt.split("---\n\n").pop() ?? prompt).toLowerCase();
 
+  if (lower.includes("[fixture:sleep]")) return;
   if (lower.includes("die")) {
     // Process exception scenario: exit hard before completing.
     process.exit(2);
@@ -300,7 +301,17 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
     // checkboxes, and wrapped code (fixture only, still synthetic).
     // "markdown" → canned rich-markdown reply so the renderer's extended
     // blocks get exercised end to end (fixture only, still synthetic).
-    const text = lower.includes("markdown-lists")
+    const text = lower.includes("[fixture:hydra-waitmany]")
+      ? [
+          "Sending heads out:",
+          "",
+          "```hydra",
+          '[{"task":"Hold alpha","prompt":"[fixture:sleep]","files":[]},{"task":"Hold beta","prompt":"[fixture:sleep]","files":[]}]',
+          "```",
+          "",
+          "Heads dispatched.",
+        ].join("\n")
+      : lower.includes("markdown-lists")
       ? [
           "Reference paragraph",
           "",
