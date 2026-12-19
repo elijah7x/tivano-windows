@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Settings surface: the detail column of the whole-window Settings view.
 // Ported from Tivano for macOS v3.4.0: SettingsDetail, SettingsPageScroll,
@@ -513,7 +513,7 @@ export function SettingsModal(props: {
       case "providers":
         return (
           <>
-            <ProvidersSection settings={settings} info={info} codex={codex} />
+            <ProvidersSection settings={settings} info={info} codex={codex} onRefresh={() => void run("load")} />
             <ChromeSection title={t("Codex CLI")}>
             <ChromeCard>
             <div className="about codex-setup" aria-busy={busy !== null}>

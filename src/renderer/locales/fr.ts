@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // French (fr) translation catalog (P2-49).
 
@@ -2513,4 +2513,42 @@ export const fr: Record<string, string> = {
   "Background models": "Modèles d’arrière-plan",
   "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "Utilisés pour les titres de conversations, les repères de conversation, les suggestions de saisie, les messages de commit et les autres tâches d’arrière-plan.",
 
+
+  "Claude Code CLI": "Claude Code CLI",
+  "OpenCode CLI": "OpenCode CLI",
+  "Grok Build CLI": "Grok Build CLI",
+  "Devin CLI": "Devin CLI",
+  "Antigravity CLI": "Antigravity CLI",
+  "Copilot CLI": "Copilot CLI",
+  "Command Code CLI": "Command Code CLI",
+  "Pi CLI": "Pi CLI",
+  "omp CLI": "omp CLI",
+  "Kimi Code CLI": "Kimi Code CLI",
+  "dsh CLI": "dsh CLI",
+  "MiniMax Code CLI": "MiniMax Code CLI",
+  "ZCode CLI": "ZCode CLI",
+  "Tivano Code": "Tivano Code",
+  "GLM Coding Plan": "GLM Coding Plan",
+  "Show only the providers you use in Settings and the model picker.": "Affiche uniquement les fournisseurs que vous utilisez dans Réglages et le sélecteur de modèle.",
+  "Plan limits and balances in the provider cards below. The usage ring in a chat still shows them.": "Affiche les limites du forfait et les soldes dans les cartes de fournisseur ci-dessous. L’anneau d’utilisation d’une conversation les affiche toujours.",
+  "Check providers again": "Revérifier les fournisseurs",
+  "Checking providers…": "Vérification des fournisseurs…",
+  "Remaining plan limits": "Limites restantes du forfait",
+  "Get %@": "Obtenir %@",
+  "%@ was not found on your PATH. Install it from the link on the right, then click Check providers again.": "%@ n’a pas été trouvé dans votre PATH. Installez-le depuis le lien à droite, puis cliquez sur « Revérifier les fournisseurs » en haut à droite.",
+  "Click Sign in on the right.": "Cliquez sur « Se connecter » à droite.",
+  "Unsupported on Windows yet": "Pas encore pris en charge sous Windows",
+  "Tivano for Windows cannot run this provider yet. The card stays visible for macOS parity; its adapter is not wired on Windows yet.": "Tivano pour Windows ne peut pas encore exécuter ce fournisseur. La carte reste visible pour respecter la parité macOS ; son adaptateur Windows n’est pas encore branché.",
+  "Claude plan or API key": "Forfait Claude ou clé API",
+  "Set up in OpenCode": "Configurer dans OpenCode",
+  "Grok, Cursor or X plan, or API key": "Forfait Grok, Cursor ou X, ou clé API",
+  "API keys": "Clés API",
+  "Devin account": "Compte Devin",
+  "Google account or API key": "Compte Google ou clé API",
+  "Copilot plan or API key": "Forfait Copilot ou clé API",
+  "Subscription or credits": "Abonnement ou crédits",
+  "Set up in Pi": "Configurer dans Pi",
+  "Set up in omp": "Configurer dans omp",
+  "Kimi membership or API key": "Abonnement Kimi ou clé API",
+  "Token Plan or API key": "Token Plan ou clé API",
 };

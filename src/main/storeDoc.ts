@@ -705,6 +705,7 @@ const vSettings = vObject({
   // P2-39: Settings > Providers visibility + default-off card switches.
   hiddenProviders: vOptional(vArray(vNonEmptyString(80), 40)),
   checksCLIUpdates: vOptional(vBoolean),
+  showsProviderUsage: vOptional(vBoolean),
   showsProviderBinaryPaths: vOptional(vBoolean),
   // F18: optional so every pre-A54 store loads verbatim.
   mcpServers: vOptional(vArray(vMcpServer, 32)),

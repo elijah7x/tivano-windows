@@ -270,6 +270,7 @@ describe("P2-62 retired settings migration", () => {
       hideOutdatedModels: false,
       hiddenProviders: ["codex"],
       checksCLIUpdates: true,
+      showsProviderUsage: false,
       showsProviderBinaryPaths: true,
       mcpServers: [
         {

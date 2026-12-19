@@ -3951,6 +3951,7 @@ export class Engine {
     hideOutdatedModels?: boolean | undefined;
     hiddenProviders?: string[] | undefined;
     checksCLIUpdates?: boolean | undefined;
+    showsProviderUsage?: boolean | undefined;
     showsProviderBinaryPaths?: boolean | undefined;
     mcpServers?: import("../shared/mcp").McpServerConfig[] | undefined;
     backdropOpacity?: number | undefined;
@@ -4223,6 +4224,8 @@ export class Engine {
       }
       if (patch.checksCLIUpdates !== undefined)
         d.settings.checksCLIUpdates = patch.checksCLIUpdates;
+      if (patch.showsProviderUsage !== undefined)
+        d.settings.showsProviderUsage = patch.showsProviderUsage;
       if (patch.showsProviderBinaryPaths !== undefined)
         d.settings.showsProviderBinaryPaths = patch.showsProviderBinaryPaths;
       // F18: whole-array write; empty clears (frozen absent = none).

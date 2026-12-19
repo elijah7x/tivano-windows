@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Traditional Chinese (zh-Hant) translation catalog (P2-49).
 
@@ -2513,4 +2513,42 @@ export const zhHant: Record<string, string> = {
   "Background models": "背景模型",
   "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "用於對話標題、對話脈絡、輸入框預測、提交訊息和其他背景工作。",
 
+
+  "Show only the providers you use in Settings and the model picker.": "僅在設定和模型選擇器中顯示你使用的服務商。",
+  "Plan limits and balances in the provider cards below. The usage ring in a chat still shows them.": "在下方各服務商卡片中顯示套餐額度與餘額。對話中的用量圓環仍會顯示。",
+  "Check providers again": "重新檢查服務商",
+  "Checking providers…": "正在檢查服務商…",
+  "Remaining plan limits": "套餐剩餘額度",
+  "Get %@": "取得 %@",
+  "%@ was not found on your PATH. Install it from the link on the right, then click Check providers again.": "未在 PATH 中找到 %@。請透過右側連結安裝，然後按一下右上角的「重新檢查服務商」。",
+  "Click Sign in on the right.": "按一下右側的「登入」按鈕。",
+  "Unsupported on Windows yet": "Windows 版尚不支援",
+  "Tivano for Windows cannot run this provider yet. The card stays visible for macOS parity; its adapter is not wired on Windows yet.": "Windows 版 Tivano 暫時無法執行此服務商。為保持與 macOS 版一致，此卡片仍會顯示；該服務商的 Windows 配接器尚未接入。",
+  "Tivano Code": "Tivano Code",
+  "Claude plan or API key": "Claude 套餐或 API 金鑰",
+  "Set up in OpenCode": "在 OpenCode 中設定",
+  "Grok, Cursor or X plan, or API key": "Grok、Cursor 或 X 套餐，或 API 金鑰",
+  "API keys": "API 金鑰",
+  "Devin account": "Devin 帳號",
+  "Google account or API key": "Google 帳號或 API 金鑰",
+  "Copilot plan or API key": "Copilot 套餐或 API 金鑰",
+  "Subscription or credits": "訂閱或額度",
+  "Set up in Pi": "在 Pi 中設定",
+  "Set up in omp": "在 omp 中設定",
+  "Kimi membership or API key": "Kimi 會員或 API 金鑰",
+  "Token Plan or API key": "Token Plan 或 API 金鑰",
+  "GLM Coding Plan": "GLM Coding Plan",
+  "Claude Code CLI": "Claude Code CLI",
+  "OpenCode CLI": "OpenCode CLI",
+  "Grok Build CLI": "Grok Build CLI",
+  "Devin CLI": "Devin CLI",
+  "Antigravity CLI": "Antigravity CLI",
+  "Copilot CLI": "Copilot CLI",
+  "Command Code CLI": "Command Code CLI",
+  "Pi CLI": "Pi CLI",
+  "omp CLI": "omp CLI",
+  "Kimi Code CLI": "Kimi Code CLI",
+  "dsh CLI": "dsh CLI",
+  "MiniMax Code CLI": "MiniMax Code CLI",
+  "ZCode CLI": "ZCode CLI",
 };

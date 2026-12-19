@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Explicit IPC contract: the only channels the preload bridge may expose and
 // the only payload shapes main will accept. There is intentionally no channel
@@ -681,6 +681,7 @@ export const requestValidators = {
     // P2-39: Settings > Providers visibility + default-off card switches.
     hiddenProviders: vOptional(vArray(vNonEmptyString(80), 40)),
     checksCLIUpdates: vOptional(vBoolean),
+    showsProviderUsage: vOptional(vBoolean),
     showsProviderBinaryPaths: vOptional(vBoolean),
     collapsedModelSections: vOptional(vArray(vNonEmptyString(40), 60)),
     modelPreferences: vOptional(vModelPreferences),

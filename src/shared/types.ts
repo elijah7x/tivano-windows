@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shared contracts between main, preload and renderer. No Node or DOM APIs here.
 
@@ -477,6 +477,8 @@ export interface Settings {
   hiddenProviders?: string[];
   /** P2-39: CLI update checks (default off; saved only on Windows). */
   checksCLIUpdates?: boolean;
+  /** P0-25: frozen showsProviderUsage — plan limits and balances in provider cards. */
+  showsProviderUsage?: boolean;
   /** P2-39: show each provider card's executable path (default off). */
   showsProviderBinaryPaths?: boolean;
   /**

@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Korean (ko) translation catalog (P2-49).
 
@@ -2513,4 +2513,42 @@ export const ko: Record<string, string> = {
   "Background models": "백그라운드 모델",
   "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "스레드 제목, 스레드 단서, 입력창 예측, 커밋 메시지 및 기타 백그라운드 작업에 사용됩니다.",
 
+
+  "Claude Code CLI": "Claude Code CLI",
+  "OpenCode CLI": "OpenCode CLI",
+  "Grok Build CLI": "Grok Build CLI",
+  "Devin CLI": "Devin CLI",
+  "Antigravity CLI": "Antigravity CLI",
+  "Copilot CLI": "Copilot CLI",
+  "Command Code CLI": "Command Code CLI",
+  "Pi CLI": "Pi CLI",
+  "omp CLI": "omp CLI",
+  "Kimi Code CLI": "Kimi Code CLI",
+  "dsh CLI": "dsh CLI",
+  "MiniMax Code CLI": "MiniMax Code CLI",
+  "ZCode CLI": "ZCode CLI",
+  "Tivano Code": "Tivano Code",
+  "GLM Coding Plan": "GLM Coding Plan",
+  "Show only the providers you use in Settings and the model picker.": "설정과 모델 선택기에 사용하는 공급자만 표시합니다.",
+  "Plan limits and balances in the provider cards below. The usage ring in a chat still shows them.": "아래 공급자 카드에 플랜 한도와 잔액을 표시합니다. 채팅의 사용량 링에도 계속 표시됩니다.",
+  "Check providers again": "공급자 다시 확인",
+  "Checking providers…": "공급자 확인 중…",
+  "Remaining plan limits": "남은 플랜 한도",
+  "Get %@": "%@ 받기",
+  "%@ was not found on your PATH. Install it from the link on the right, then click Check providers again.": "PATH에서 %@을(를) 찾을 수 없습니다. 오른쪽 링크에서 설치한 다음 오른쪽 위의 “공급자 다시 확인”을 클릭하세요.",
+  "Click Sign in on the right.": "오른쪽의 “로그인”을 클릭하세요.",
+  "Unsupported on Windows yet": "Windows에서는 아직 지원되지 않음",
+  "Tivano for Windows cannot run this provider yet. The card stays visible for macOS parity; its adapter is not wired on Windows yet.": "Windows용 Tivano에서는 아직 이 공급자를 실행할 수 없습니다. macOS와의 parity를 위해 카드는 계속 표시되지만 Windows 어댑터는 아직 연결되지 않았습니다.",
+  "Claude plan or API key": "Claude 플랜 또는 API 키",
+  "Set up in OpenCode": "OpenCode에서 설정",
+  "Grok, Cursor or X plan, or API key": "Grok, Cursor 또는 X 플랜 또는 API 키",
+  "API keys": "API 키",
+  "Devin account": "Devin 계정",
+  "Google account or API key": "Google 계정 또는 API 키",
+  "Copilot plan or API key": "Copilot 플랜 또는 API 키",
+  "Subscription or credits": "구독 또는 크레딧",
+  "Set up in Pi": "Pi에서 설정",
+  "Set up in omp": "omp에서 설정",
+  "Kimi membership or API key": "Kimi 멤버십 또는 API 키",
+  "Token Plan or API key": "Token Plan 또는 API 키",
 };
