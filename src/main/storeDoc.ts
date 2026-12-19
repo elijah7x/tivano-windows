@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Full structural + relational validation of the persisted store document.
 // A file written by a NEWER schema is refused (fail closed — never wipe a
@@ -700,6 +700,7 @@ const vSettings = vObject({
   // P2-39: Settings > Providers visibility + default-off card switches.
   hiddenProviders: vOptional(vArray(vNonEmptyString(80), 40)),
   checksCLIUpdates: vOptional(vBoolean),
+  showsProviderUsage: vOptional(vBoolean),
   showsProviderBinaryPaths: vOptional(vBoolean),
   // F18: optional so every pre-A54 store loads verbatim.
   mcpServers: vOptional(vArray(vMcpServer, 32)),

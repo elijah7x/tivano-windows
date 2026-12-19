@@ -1,4 +1,4 @@
-/* Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-17.
+/* Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
    Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
    Timeline rules below port v3.4.0 Tivano/App/Views/Chat/TimelineRows.swift,
    Tivano/App/Views/Chat/ThreadTimeline.swift, Tivano/UI/Markdown/MarkdownView.swift,
@@ -8995,12 +8995,16 @@ html[data-paused="1"] .welcome-strip-chev {
   gap: 6px;
 }
 
-/* P2-19 / P2-39: Settings > Providers — management card, floating icon
-   rail, and folded account rows. */
+/* P0-25: Settings > Providers — management card, floating icon rail,
+   provider states, usage placeholders and folded account rows. */
 .providers-section .dim { color: var(--text-2); font-size: calc(12px + var(--fs-ui-off)); }
-.prov-card { border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; margin-bottom: 12px; }
-.prov-row, .prov-card-head { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
-.prov-row + .prov-row, .prov-accounts, .prov-choose { border-top: 1px solid var(--border); }
+.prov-card { margin-bottom: 12px; }
+.prov-row, .prov-card-head { display: flex; align-items: center; gap: 16px; box-sizing: border-box; min-height: 44px; padding: 11px 10px 11px 16px; color: var(--text); }
+.prov-choose { border-top: 1px solid color-mix(in srgb, var(--text) 9%, transparent); }
+.prov-usage { border-top: 1px solid color-mix(in srgb, var(--text) 9%, transparent); padding: 12px 16px; display: flex; flex-direction: column; gap: 14px; }
+.prov-usage-block { display: flex; flex-direction: column; gap: 8px; }
+.prov-usage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-2); font-size: calc(13px + var(--fs-ui-off)); }
+.prov-usage p { margin: 0; }
 .prov-row-text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
 .prov-row-text .mono, .prov-account-list .mono { font-family: var(--mono); overflow-wrap: anywhere; }
 .prov-status { display: inline-flex; align-items: center; gap: 6px; }
@@ -10653,3 +10657,6 @@ button.wp-preview.targeted {
   box-shadow: 0 1px 2px rgba(28, 25, 20, 0.05);
   backdrop-filter: none;
 }
+.prov-card-head { gap: 12px; min-height: 0; padding: 14px 16px; }
+.prov-card-head .prov-icon { width: 28px; height: 28px; }
+.prov-card-head .prov-row-text strong { font-size: calc(15px + var(--fs-ui-off)); line-height: 1.2; }

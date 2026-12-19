@@ -1,8 +1,8 @@
-// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-01.
+// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-19 / P2-39 component tests: Settings > Providers list status dots, All
-// providers, first-card name + route, hover icon rail, in-card provider
-// choosing, default-off update/path switches, folded accounts, en/zh-Hans.
+// P0-25 component tests: all v3.4.0 providers, unsupported Windows cards,
+// status dots, provider choosing and switches, the hover icon rail, folded
+// accounts, en/zh-Hans, plus the original P2-39 rail behavior.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +21,7 @@ import { translate } from "../src/renderer/i18n";
 import { LanguageContext } from "../src/renderer/locale";
 import { requestValidators } from "../src/shared/ipc";
 import {
+  MAC_PROVIDER_IDS,
   groupProviders,
   providerEntries,
   toggleHiddenProvider,
@@ -76,6 +77,10 @@ function setup(over: Partial<CodexSetupState> = {}): CodexSetupState {
     mutable: true,
     ...over,
   };
+}
+
+function codexProvider(info: AppInfo, codex: CodexSetupState | null) {
+  return providerEntries(info, codex).find((e) => e.id === "codex")!;
 }
 
 function section(lang: LanguageId, settings: Settings, info = appInfo(), codex: CodexSetupState | null = null) {
@@ -201,19 +206,19 @@ async function fire(el: Element, handler: string, event: object = {}) {
 
 describe("P2-39 provider model", () => {
   it("maps Codex setup to ready, needs attention and not installed", () => {
-    expect(providerEntries(appInfo({ mode: "codex", providerId: "codex" }), null)[0]!.status).toBe("notInstalled");
-    const configured = providerEntries(appInfo({ mode: "codex", providerId: "codex" }), setup())[0]!;
+    expect(codexProvider(appInfo({ mode: "codex", providerId: "codex" }), null).status).toBe("notInstalled");
+    const configured = codexProvider(appInfo({ mode: "codex", providerId: "codex" }), setup());
     expect(configured).toMatchObject({ id: "codex", status: "attention", version: "0.118.0", runtimeState: "configured-unverified" });
     expect(configured.accounts).toEqual([
       { id: "codex-home", title: "Default account", detail: "home-synthetic-01", active: true },
     ]);
     const unsupported = setup({ runtime: { state: "unsupported", protocolPin: "0.118.0", cliVersion: "unknown", reason: "Unsupported Codex CLI version" } });
-    expect(providerEntries(appInfo(), unsupported)[0]!.status).toBe("attention");
-    expect(providerEntries(appInfo(), setup({ savedInvalidReason: "missing" }))[0]!.status).toBe("attention");
+    expect(codexProvider(appInfo(), unsupported).status).toBe("attention");
+    expect(codexProvider(appInfo(), setup({ savedInvalidReason: "missing" })).status).toBe("attention");
     const bootError = setup({
       runtime: { state: "unconfigured", protocolPin: "0.118.0", cliVersion: "unknown", reason: "invalid executable" },
     });
-    expect(providerEntries(appInfo(), bootError)[0]!.status).toBe("attention");
+    expect(codexProvider(appInfo(), bootError).status).toBe("attention");
     const blocked = setup({
       launchProvider: "mock",
       effectiveSource: null,
@@ -223,7 +228,7 @@ describe("P2-39 provider model", () => {
       savedEffect: "blocked",
       savedBlockReason: "blocked by TIVANO_PROVIDER",
     });
-    expect(providerEntries(appInfo(), blocked)[0]).toMatchObject({ status: "attention", reason: "blocked by TIVANO_PROVIDER" });
+    expect(codexProvider(appInfo(), blocked)).toMatchObject({ status: "attention", reason: "blocked by TIVANO_PROVIDER" });
     const pending = setup({
       launchProvider: "mock",
       effectiveSource: null,
@@ -232,7 +237,7 @@ describe("P2-39 provider model", () => {
       savedExecutable: "C:\\synthetic\\tools\\codex.exe",
       savedEffect: "pending-restart",
     });
-    expect(providerEntries(appInfo(), pending)[0]!.status).toBe("attention");
+    expect(codexProvider(appInfo(), pending).status).toBe("attention");
     expect(renderToStaticMarkup(section("en", defaultSettings(), appInfo(), pending))).toContain("Takes effect on next launch");
     const fixtureBlocked = setup({
       effectiveSource: "fixture",
@@ -242,21 +247,19 @@ describe("P2-39 provider model", () => {
       savedEffect: "blocked",
       savedBlockReason: "TIVANO_CODEX_FIXTURE overrides the saved path for this launch",
     });
-    expect(providerEntries(appInfo(), fixtureBlocked)[0]).toMatchObject({
+    expect(codexProvider(appInfo(), fixtureBlocked)).toMatchObject({
       status: "attention",
       reason: "TIVANO_CODEX_FIXTURE overrides the saved path for this launch",
     });
   });
 
   it("labels the Codex offline fixture instead of presenting it as a real CLI", () => {
-    const fixture = providerEntries(
-      appInfo({ mode: "codex", providerId: "codex" }),
-      setup({
-        effectiveSource: "fixture",
-        effectiveExecutable: null,
-        runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
-      }),
-    )[0]!;
+    const fixtureSetupForLookup = setup({
+      effectiveSource: "fixture",
+      effectiveExecutable: null,
+      runtime: { state: "fixture", protocolPin: "0.118.0", cliVersion: "unknown", codexHomeId: "home-fixture" },
+    });
+    const fixture = codexProvider(appInfo({ mode: "codex", providerId: "codex" }), fixtureSetupForLookup);
     expect(fixture).toMatchObject({
       id: "codex",
       name: "Codex (offline fixture)",
@@ -274,11 +277,17 @@ describe("P2-39 provider model", () => {
     expect(html).not.toContain("Version unknown");
   });
 
-  it("lists the launch's offline provider in its own group and filters hidden ids", () => {
+  it("lists every v3.4.0 provider alphabetically by group, keeps the offline provider, and filters hidden ids", () => {
     const entries = providerEntries(appInfo(), null);
-    expect(entries.map((e) => e.id)).toEqual(["codex", "mock"]);
-    expect(groupProviders(entries).map((g) => g.group)).toEqual(["agentCLI", "offline"]);
-    expect(visibleProviders(entries, ["codex"]).map((e) => e.id)).toEqual(["mock"]);
+    expect(entries.filter((e) => e.group !== "offline").map((e) => e.id)).toEqual([...MAC_PROVIDER_IDS]);
+    expect(entries).toHaveLength(16);
+    expect(entries.at(-1)).toMatchObject({ id: "mock", group: "offline", windowsSupported: true });
+    expect(groupProviders(entries).map((g) => g.group)).toEqual(["agentCLI", "tivanoCode", "offline"]);
+    const withoutCodex = visibleProviders(entries, ["codex"]).map((e) => e.id);
+    expect(withoutCodex).not.toContain("codex");
+    expect(withoutCodex).toContain("mock");
+    expect(withoutCodex).toHaveLength(15);
+    expect(visibleProviders(entries, ["cursor"]).map((e) => e.id)).not.toContain("grok");
     expect(toggleHiddenProvider(undefined, "codex")).toEqual(["codex"]);
     expect(toggleHiddenProvider(["codex", "mock"], "codex")).toEqual(["mock"]);
   });
@@ -287,8 +296,9 @@ describe("P2-39 provider model", () => {
     const s = defaultSettings();
     expect(s.checksCLIUpdates).toBeUndefined();
     expect(s.showsProviderBinaryPaths).toBeUndefined();
+    expect(s.showsProviderUsage).toBeUndefined();
     expect(() =>
-      requestValidators["settings:set"]({ hiddenProviders: ["mock"], checksCLIUpdates: true, showsProviderBinaryPaths: false }),
+      requestValidators["settings:set"]({ hiddenProviders: ["mock"], checksCLIUpdates: true, showsProviderUsage: false, showsProviderBinaryPaths: false }),
     ).not.toThrow();
     expect(() => requestValidators["settings:set"]({ checksCLIUpdates: "yes" })).toThrow();
   });
@@ -303,12 +313,17 @@ describe("P2-39 Settings > Providers view", () => {
     expect(html).toContain('aria-label="All providers"');
     expect(html).toContain('data-status="notInstalled"');
     expect(html).toContain('data-status="ready"');
-    expect(html).toMatch(/data-provider-card="codex".*<strong>Codex<\/strong><span class="dim">Codex CLI<\/span>/);
+    expect(html).toContain('<strong>Codex</strong><span class="dim">Codex CLI · ChatGPT plan or API key</span>');
     expect(html).toContain('aria-checked="false" aria-label="Check for updates"');
     expect(html).toContain('aria-checked="false" aria-label="Show executable paths"');
     expect(html).not.toContain("Automatic update checks are off.");
     expect(html).not.toContain("provider-executable");
     expect(html).not.toContain("provider-rail-card");
+    for (const id of MAC_PROVIDER_IDS) expect(html).toContain(`data-provider-card="${id}"`);
+    expect(html).toContain("Unsupported on Windows yet");
+    expect(html).toContain("its adapter is not wired on Windows yet");
+    expect(html).toContain('data-testid="provider-refresh"');
+    expect(html).toContain('aria-checked="true" aria-label="Show remaining usage"');
     expect(html).not.toContain("1,200 tokens today");
   });
 
@@ -317,7 +332,6 @@ describe("P2-39 Settings > Providers view", () => {
     expect(html).toContain('data-provider-card="codex"');
     expect(html).toContain('data-status="notInstalled"');
     expect(html).toContain("Not installed");
-    expect(html).toContain("Not configured");
     expect(html).not.toContain("Needs attention");
     expect(html).not.toContain("Automatic update checks are off.");
   });
@@ -332,7 +346,7 @@ describe("P2-39 Settings > Providers view", () => {
 
   it("localizes the providers page in zh-Hans", () => {
     const html = renderToStaticMarkup(section("zh-Hans", defaultSettings()));
-    for (const s of ["启用的服务商", "选择要启用的服务商", "选择服务商", "全部服务商", "检查更新", "显示可执行文件路径", "账号", "未安装", "已就绪"]) {
+    for (const s of ["启用的服务商", "选择要启用的服务商", "选择服务商", "全部服务商", "显示剩余额度", "检查更新", "显示可执行文件路径", "重新检查服务商", "Windows 版尚不支持", "账号", "未安装", "已就绪"]) {
       expect(html).toContain(s);
     }
     expect(translate("zh-Hans", "Needs attention")).toBe("需要关注");
