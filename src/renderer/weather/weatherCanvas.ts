@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 //
-// Line-by-line port of Tivano/UI/Common/WeatherCanvas.swift (macOS v3.2.2): the
+// Line-by-line port of Tivano/UI/Common/WeatherCanvas.swift (macOS v3.4.0): the
 // full-window weather drawn behind the sidebar and the conversation. Function
 // order, descriptors, seeds, colours and timings follow the Swift file. Times
 // are seconds since the Apple reference date (2001-01-01), as on macOS, so the

@@ -406,6 +406,7 @@ function SidebarHeadCards(props: {
 export function Sidebar(props: {
   snapshot: Snapshot;
   finishFlashes?: Readonly<Record<string, WeatherFlashStatus>> | undefined;
+  limitResumesAt?: Readonly<Record<string, number>> | undefined;
   settingsOpen?: boolean | undefined;
   /** The sidebar's edge is being dragged. */
   isDragging?: boolean | undefined;
@@ -1631,8 +1632,11 @@ export function Sidebar(props: {
           threads={snapshot.threads}
           projects={snapshot.projects}
           finishFlashes={props.finishFlashes}
+          limitResumesAt={props.limitResumesAt ?? snapshot.limitResumesAt}
+          activeTaskThreadIds={snapshot.activeTaskThreadIds}
           settingsOpen={props.settingsOpen}
           isDragging={props.isDragging}
+          revision={snapshot.rev}
         />
       )}
       {props.inPopover ? (

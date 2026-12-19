@@ -1,7 +1,8 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 //
-// Port of SidebarPorthole.swift and PortholeWeatherCard (macOS v3.2.2): the small
+// Port of SidebarPorthole.swift and PortholeWeatherCard in
+// Tivano/UI/Common/PortholeWeatherView.swift (macOS v3.4.0): the small
 // scene at the top of the sidebar. The scene itself is ../weather.
 
 import type React from "react";
@@ -10,19 +11,22 @@ import type { ChatThread, Project } from "../../shared/types";
 import {
   PortholeHold,
   portholeWeatherFromSnapshot,
-  resolveGlobalWeatherSnapshot,
   type HeroWeather,
 } from "../../shared/skylight";
 import type { WeatherFlashStatus } from "../client";
 import { useAppPaused, useInView, usePrefersReducedMotion } from "../appActivity";
 import { PortholeCanvas } from "../weather/portholeCanvas";
+import { useGlobalWeatherSnapshot } from "../weather/globalWeatherCenter";
 
 export function SidebarPorthole(props: {
   threads: readonly ChatThread[];
   projects?: readonly Project[] | undefined;
   finishFlashes?: Readonly<Record<string, WeatherFlashStatus>> | undefined;
+  limitResumesAt?: Readonly<Record<string, number>> | undefined;
+  activeTaskThreadIds?: readonly string[] | undefined;
   settingsOpen?: boolean | undefined;
   isDragging?: boolean | undefined;
+  revision?: unknown;
 }): React.JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
   const appPaused = useAppPaused();
@@ -33,22 +37,31 @@ export function SidebarPorthole(props: {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
   const isActive = !props.settingsOpen;
-  const live = portholeWeatherFromSnapshot(
-    resolveGlobalWeatherSnapshot(props.threads, props.projects, props.finishFlashes),
-  );
-  const weather = hold.effectiveWeather(isActive, live, performance.now());
+  const observed = useGlobalWeatherSnapshot(isActive, {
+    threads: props.threads,
+    projects: props.projects,
+    finishFlashes: props.finishFlashes,
+    limitResumesAt: props.limitResumesAt,
+    activeTaskThreadIds: props.activeTaskThreadIds,
+    revision: props.revision,
+  });
+  const observing = isActive && observed.ready;
+  const live = observing
+    ? portholeWeatherFromSnapshot(observed.snapshot)
+    : hold.lastLiveWeather;
+  const weather = hold.effectiveWeather(observing, live, performance.now());
   const animating = isActive && !appPaused && inView && !reduceMotion && !props.isDragging;
 
   useEffect(() => {
-    hold.sync(isActive, { kind: live.kind, count: live.count }, performance.now());
+    hold.sync(observing, { kind: live.kind, count: live.count }, performance.now());
     const { deadline } = hold;
     if (deadline === null) return;
     const timer = window.setTimeout(() => {
-      hold.expire(deadline, isActive);
+      hold.expire(deadline, observing);
       refresh();
     }, Math.max(0, deadline - performance.now()));
     return () => window.clearTimeout(timer);
-  }, [hold, isActive, live.kind, live.count]);
+  }, [hold, observing, live.kind, live.count]);
 
   return (
     <div

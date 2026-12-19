@@ -836,6 +836,10 @@ export function App(): React.JSX.Element {
             threads={snapshot.threads}
             projects={snapshot.projects}
             finishFlashes={weatherFlashes}
+            limitResumesAt={store.limitResumes}
+            activeTaskThreadIds={snapshot.activeTaskThreadIds}
+            settingsOpen={settingsOpen}
+            revision={snapshot.rev}
             backdropOpacity={snapshot.settings.backdropOpacity ?? DEFAULT_BACKDROP_OPACITY}
           />
         )}
@@ -844,6 +848,7 @@ export function App(): React.JSX.Element {
             <Sidebar
               snapshot={snapshot}
               finishFlashes={weatherFlashes}
+              limitResumesAt={store.limitResumes}
               settingsOpen={settingsOpen}
               hiddenForSettings={settingsOpen}
               isDragging={edgeDrag !== null}
