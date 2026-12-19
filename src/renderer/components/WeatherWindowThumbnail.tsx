@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 //
-// Port of WeatherWindowThumbnail.swift (macOS v3.2.2): the miniature window in the
+// Port of WeatherWindowThumbnail.swift (macOS v3.4.0): the miniature window in the
 // Weather window picker. Both rounded rectangles are SwiftUI's own `.continuous`
 // paths. macOS sets the base opacity per drawing operation, so overlaps darken;
 // each element carries its own opacity here for the same result.

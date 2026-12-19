@@ -33,7 +33,7 @@ import { LinkPopover, type LinkPopoverState } from "./components/LinkPopover";
 import { HelperPanel } from "./components/HelperPanel";
 import { ensureTerminalBridge, setCodeFontOffset } from "./terminalRegistry";
 import { fontSizeOffsets, resolveFontSizes, TYPE_DEFAULT } from "../shared/typeScale";
-import { DEFAULT_BACKDROP_OPACITY, wallpaperBlurPx, wallpaperOpacity } from "../shared/wallpaper";
+import { wallpaperBlurPx, wallpaperOpacity } from "../shared/wallpaper";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { GitPanel } from "./components/GitPanel";
 import { INITIAL_PLACEMENT, placementReducer } from "./terminalPlacement";
@@ -854,6 +854,10 @@ export function App(): React.JSX.Element {
             threads={snapshot.threads}
             projects={snapshot.projects}
             finishFlashes={weatherFlashes}
+            limitResumesAt={store.limitResumes}
+            activeTaskThreadIds={snapshot.activeTaskThreadIds}
+            settingsOpen={settingsOpen}
+            revision={snapshot.rev}
             backdropOpacity={backdropOpacity}
           />
         )}
@@ -862,6 +866,7 @@ export function App(): React.JSX.Element {
             <Sidebar
               snapshot={snapshot}
               finishFlashes={weatherFlashes}
+              limitResumesAt={store.limitResumes}
               settingsOpen={settingsOpen}
               hiddenForSettings={settingsOpen}
               isDragging={edgeDrag !== null}

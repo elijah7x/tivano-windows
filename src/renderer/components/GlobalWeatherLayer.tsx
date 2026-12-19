@@ -1,22 +1,21 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 //
-// Port of GlobalWeatherLayer.swift (macOS v3.2.2): one pulse of wind, sun or rain
+// Port of GlobalWeatherLayer.swift (macOS v3.4.0): one pulse of wind, sun or rain
 // behind the sidebar and the conversation. The drawing is ../weather/weatherCanvas.
 
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { ChatThread, Project } from "../../shared/types";
 import {
-  IDLE_WEATHER_SNAPSHOT,
   globalWeatherAction,
-  resolveGlobalWeatherSnapshot,
   type GlobalWeatherInput,
   type WeatherKind,
 } from "../../shared/skylight";
 import type { WeatherFlashStatus } from "../client";
 import { useAppPaused, usePrefersReducedMotion } from "../appActivity";
 import { isDarkAppearance, observeCanvasSize } from "../weather/canvasDisplay";
+import { useGlobalWeatherSnapshot } from "../weather/globalWeatherCenter";
 import type { Size } from "../weather/coreAnimation";
 import {
   WeatherCanvasRenderer,
@@ -47,15 +46,24 @@ export function GlobalWeatherLayer(props: {
   threads: readonly ChatThread[];
   projects?: readonly Project[] | undefined;
   finishFlashes?: Readonly<Record<string, WeatherFlashStatus>> | undefined;
+  limitResumesAt?: Readonly<Record<string, number>> | undefined;
+  activeTaskThreadIds?: readonly string[] | undefined;
   backdropOpacity: number;
+  settingsOpen?: boolean | undefined;
+  revision?: unknown;
 }): React.JSX.Element | null {
   const appPaused = useAppPaused();
   const reduceMotion = usePrefersReducedMotion();
-  const canAnimate = !appPaused && !reduceMotion;
-  const snapshot = canAnimate
-    ? resolveGlobalWeatherSnapshot(props.threads, props.projects, props.finishFlashes)
-    : IDLE_WEATHER_SNAPSHOT;
-  const { kind, count, hasRunningWork } = snapshot;
+  const canAnimate = !appPaused && !reduceMotion && !props.settingsOpen;
+  const observed = useGlobalWeatherSnapshot(canAnimate, {
+    threads: props.threads,
+    projects: props.projects,
+    finishFlashes: props.finishFlashes,
+    limitResumesAt: props.limitResumesAt,
+    activeTaskThreadIds: props.activeTaskThreadIds,
+    revision: props.revision,
+  });
+  const { kind, count, hasRunningWork } = observed.snapshot;
 
   const [playback, setPlayback] = useState<Playback | null>(null);
   const previousRef = useRef<GlobalWeatherInput>(STILL);

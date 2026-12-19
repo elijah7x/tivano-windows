@@ -5,7 +5,7 @@
 // version-guarded clearing and consumed rejections.
 
 import { describe, expect, it, vi } from "vitest";
-import { ClientStore } from "../src/renderer/client";
+import { ClientStore, WEATHER_FLASH_MS } from "../src/renderer/client";
 import type { Snapshot } from "../src/shared/types";
 
 function snap(rev: number, threads: Snapshot["threads"] = []): Snapshot {
@@ -538,6 +538,55 @@ describe("finish-signal notification visibility (P2-62)", () => {
       expect(mocks.sent).toHaveLength(0);
     } finally {
       mocks.restore();
+    }
+  });
+});
+
+describe("P0-22 finish weather flashes", () => {
+  it("expire and clear with selection, running updates, removal and snapshot replacement", () => {
+    vi.useFakeTimers();
+    try {
+      const makeStore = (): ClientStore => {
+        const store = new ClientStore(async () => ({}));
+        const s = snap(1, [streamingThread("t1", "u1", "m1")]);
+        s.selectedThreadId = "t1";
+        store.hydrate(s, store.beginHydration());
+        store.apply({
+          type: "finish-signal",
+          threadId: "t1",
+          status: "done",
+          chime: false,
+          notify: "done",
+          silent: false,
+        });
+        expect(store.view.weatherFlashes).toEqual({ t1: "done" });
+        return store;
+      };
+
+      const expiring = makeStore();
+      vi.advanceTimersByTime(WEATHER_FLASH_MS - 1);
+      expect(expiring.view.weatherFlashes).toEqual({ t1: "done" });
+      vi.advanceTimersByTime(1);
+      expect(expiring.view.weatherFlashes).toEqual({});
+
+      const selected = makeStore();
+      selected.apply({ type: "thread-selected", threadId: "t1" });
+      expect(selected.view.weatherFlashes).toEqual({});
+
+      const runningAgain = makeStore();
+      const runningThread = streamingThread("t1", "u1", "m1");
+      runningAgain.apply({ type: "thread-updated", thread: runningThread });
+      expect(runningAgain.view.weatherFlashes).toEqual({});
+
+      const removed = makeStore();
+      removed.apply({ type: "thread-removed", threadId: "t1" });
+      expect(removed.view.weatherFlashes).toEqual({});
+
+      const replaced = makeStore();
+      replaced.apply({ type: "snapshot", snapshot: snap(2, [streamingThread("t1", "u1", "m1")]) });
+      expect(replaced.view.weatherFlashes).toEqual({});
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
