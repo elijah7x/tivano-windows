@@ -1,8 +1,9 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 //
-// Port of GlobalWeatherCenter.swift (macOS v3.4.0): the single shared,
-// interest-driven weather snapshot. Observation changes are coalesced by one
+// Port of the GlobalWeatherCenter in Tivano/App/AppModel+Weather.swift
+// (macOS v3.4.0): the single shared, interest-driven weather snapshot.
+// Observation changes are coalesced by one
 // hundred milliseconds and no scan runs while no weather view is active.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";

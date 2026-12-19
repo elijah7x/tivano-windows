@@ -1,7 +1,8 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 //
-// Port of SidebarPorthole.swift and PortholeWeatherCard (macOS v3.4.0): the small
+// Port of SidebarPorthole.swift and PortholeWeatherCard in
+// Tivano/UI/Common/PortholeWeatherView.swift (macOS v3.4.0): the small
 // scene at the top of the sidebar. The scene itself is ../weather.
 
 import type React from "react";
