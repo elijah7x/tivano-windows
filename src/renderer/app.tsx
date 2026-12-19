@@ -836,7 +836,7 @@ export function App(): React.JSX.Element {
             threads={snapshot.threads}
             projects={snapshot.projects}
             finishFlashes={weatherFlashes}
-            limitResumesAt={snapshot.limitResumesAt}
+            limitResumesAt={store.limitResumes}
             activeTaskThreadIds={snapshot.activeTaskThreadIds}
             settingsOpen={settingsOpen}
             revision={snapshot.rev}
@@ -848,6 +848,7 @@ export function App(): React.JSX.Element {
             <Sidebar
               snapshot={snapshot}
               finishFlashes={weatherFlashes}
+              limitResumesAt={store.limitResumes}
               settingsOpen={settingsOpen}
               hiddenForSettings={settingsOpen}
               isDragging={edgeDrag !== null}
