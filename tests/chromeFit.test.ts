@@ -161,6 +161,10 @@ describe("window chrome fit geometry", () => {
       join(__dirname, "..", "src", "renderer", "components", "ChatView.tsx"),
       "utf8",
     );
+    const floatingPanels = readFileSync(
+      join(__dirname, "..", "src", "renderer", "components", "HydraFloatingPanels.tsx"),
+      "utf8",
+    );
 
     expect(component).not.toContain("<ThreadChangesTab");
     expect(component).not.toContain("<BranchMenu");
@@ -182,7 +186,7 @@ describe("window chrome fit geometry", () => {
     const hydraPanel = css.match(/\.chat > \.hydra-panel:not\(\.floating\)\s*\{[^}]+\}/)?.[0] ?? "";
     expect(hydraPanel).toContain("margin-top: var(--caption-h)");
     expect(css).toContain(".chat > .hydra-panel:not(.floating) ~ .banner");
-    expect(component).toContain("Math.max(headerHeight, measuredChromeTop)");
+    expect(floatingPanels).toContain("Math.max(headerHeight, measuredChromeTop)");
   });
 
 });

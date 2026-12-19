@@ -13,18 +13,12 @@
 // shows, so the frozen stack depth is honestly 1.
 
 import { useEffect, useRef, useState } from "react";
-import type { ChatThread, Message, Settings } from "../../shared/types";
+import type { ChatThread, Settings } from "../../shared/types";
 import { useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
-import { renderMarkdown } from "../markdown";
 import { tryCall } from "../client";
-import { watchSelectionResidue } from "../selectionRepaint";
-import { watchStreamingSelection, watchTextCursorHygiene } from "../textSelection";
-import { translateNotice } from "../i18n";
-import { ApprovalCard } from "./ApprovalCard";
-import { QuestionCard } from "./QuestionCard";
-import { ToolMsgRow, WorkingIndicator } from "./WorkingIndicator";
 import { Composer } from "./Composer";
+import { HydraHeadCompact, HydraHeadTimeline } from "./HydraHeadStage";
 import { hydraPanelDragBegun } from "./HydraPanel";
 import {
   HELPER_PANEL_GAP,
@@ -91,7 +85,6 @@ export function HelperPanel(props: {
 }): React.JSX.Element {
   const t = useT();
   const { thread, parentTitle, readOnly, onClose } = props;
-  const timelineRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [pane, setPane] = useState({ w: 0, h: 0 });
   const [corner, setCorner] = useState<Corner>(props.initialCorner ?? "tr");
@@ -133,35 +126,6 @@ export function HelperPanel(props: {
     const ro = new ResizeObserver(read);
     ro.observe(paneEl);
     return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const el = timelineRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [thread.messages.length, thread.turn?.seq]);
-
-  // P2-34: same selection-residue repaint as the main timeline.
-  useEffect(() => {
-    const el = timelineRef.current;
-    if (!el) return;
-    return watchSelectionResidue(el);
-  }, []);
-
-  // P2-45: the floating helper has a second live reply timeline, so it uses
-  // the same hit-tested cursor hygiene as the main chat rather than leaving
-  // Chromium's inherited auto cursor over its prose and gaps.
-  useEffect(() => {
-    const el = timelineRef.current;
-    if (!el) return;
-    return watchTextCursorHygiene(el);
-  }, []);
-
-  // Match the main timeline: selections crossing an already streaming helper
-  // row are reconciled live, not only when a streaming id first appears.
-  useEffect(() => {
-    const el = timelineRef.current;
-    if (!el) return;
-    return watchStreamingSelection(el);
   }, []);
 
   const fitted = helperPanelSizeForPane(pane.w, pane.h, props.size);
@@ -286,49 +250,6 @@ export function HelperPanel(props: {
     window.addEventListener("pointerup", up);
   };
 
-  const renderMessage = (m: Message): React.JSX.Element | null => {
-    if (m.role === "system")
-      return (
-        <article key={m.id} className={`msg system ${m.status}`}>
-          <div className="msg-body">{translateNotice(t, m.content)}</div>
-        </article>
-      );
-    // Frozen TimelineGroup.build: thinking never renders as a row — it
-    // only lives behind the running indicator's chevron below.
-    if (m.kind === "reasoning") return null;
-    if (m.kind === "tool" && m.tool) {
-      // Frozen: running tools fold into the indicator's chevron.
-      if (thread.turn?.status === "running" && m.turnId === thread.turn.id)
-        return null;
-      return <ToolMsgRow key={m.id} m={m} />;
-    }
-    if (m.kind === "notice") {
-      const lv = m.noticeLevel ?? "info";
-      return (
-        <div key={m.id} className={`msg notice-row lv-${lv}`}>
-          <span className="notice-glyph" aria-hidden="true">
-            {lv === "error" ? "⛔" : lv === "warning" ? "⚠" : "ⓘ"}
-          </span>
-          <span className="notice-text">{translateNotice(t, m.content)}</span>
-        </div>
-      );
-    }
-    return (
-      <article key={m.id} className={`msg ${m.role} ${m.status}`}>
-        <div className="msg-body">
-          {m.role === "assistant" ? (
-            <div className="md">
-              {renderMarkdown(m.content, { copy: t("Copy"), copied: t("Copied") }, m.status === "streaming")}
-            </div>
-          ) : (
-            m.content
-          )}
-        </div>
-        {m.status === "streaming" && <span className="dots" aria-hidden="true" />}
-      </article>
-    );
-  };
-
   return (
     <div
       ref={rootRef}
@@ -378,23 +299,11 @@ export function HelperPanel(props: {
           ×
         </button>
       </div>
-      <div className="helper-timeline" ref={timelineRef} role="log" aria-live="polite" data-chat-id={thread.id}>
-        {thread.messages.map(renderMessage)}
-        {thread.turn?.status === "running" && (
-          <WorkingIndicator
-            thread={thread}
-            turn={thread.turn}
-            showsCard={props.settings?.showsWorkingCard !== false}
-            showReasoning={props.settings?.showReasoning === true}
-          />
-        )}
-        {thread.turn?.approval && (
-          <ApprovalCard threadId={thread.id} approval={thread.turn.approval} />
-        )}
-        {thread.turn?.question && (
-          <QuestionCard threadId={thread.id} question={thread.turn.question} />
-        )}
-      </div>
+      {thread.hydraHead && props.settings?.hydraShowsHeadDetails !== true ? (
+        <HydraHeadCompact thread={thread} />
+      ) : (
+        <HydraHeadTimeline thread={thread} settings={props.settings} />
+      )}
       {/* Frozen SubagentPanel.swift uses the same ComposerArea as the main
           chat (compact model chip, no changes row). Reusing Composer keeps
           files/chats/skills, attachments, plan mode, follow-up queueing and

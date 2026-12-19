@@ -128,25 +128,25 @@ export async function runP279ChimeraChecks({
   );
 
   await page.locator(".hydra-mark.chimera").click();
-  await page.waitForSelector(".hydra-panel", { state: "detached", timeout: 8000 });
+  await page.waitForSelector(".hydra-float-panel", { state: "detached", timeout: 8000 });
   const afterHideSnap = await snap(page);
   verify(
     "P279-E2E-04 clicking Chimera mark hides sub-agent panel without switching mode back to Hydra",
-    (await page.locator(".hydra-panel").count()) === 0 &&
+    (await page.locator(".hydra-float-panel").count()) === 0 &&
       (await page.locator(".hydra-intro-pop").count()) === 0 &&
       afterHideSnap.threads.find((t) => t.id === leadId)?.subagentMode === "adaptive",
   );
 
   await page.locator(".hydra-mark.chimera").click();
-  await page.waitForSelector(".hydra-panel", { timeout: 8000 });
+  await page.waitForSelector(".hydra-float-panel", { timeout: 8000 });
   await waitIdle(page);
   const panelFocused = await page.evaluate(
-    () => document.activeElement?.classList.contains("hydra-panel") === true,
+    () => document.activeElement?.classList.contains("hydra-float-panel") === true,
   );
   verify("P279-E2E-05 clicking Chimera mark re-shows and focuses the sub-agent panel", panelFocused);
 
   await page.keyboard.press("Escape");
-  await page.waitForSelector(".hydra-panel", { state: "detached", timeout: 5000 });
+  await page.waitForSelector(".hydra-float-panel", { state: "detached", timeout: 5000 });
   await waitIdle(page);
   const focusReturned = await page.evaluate(
     () => document.activeElement?.classList.contains("hydra-mark") === true,
@@ -169,7 +169,7 @@ export async function runP279ChimeraChecks({
     (a) => window.tivano.invoke("turns:send", a),
     { threadId: leadId, text: "second adaptive [mock:hydra-wait]" },
   );
-  await page.waitForSelector(".hydra-panel", { timeout: 12000 });
+  await page.waitForSelector(".hydra-float-panel", { timeout: 12000 });
   const sRun2 = await waitSnap(
     (st) => teamOf(st, leadId).filter((t) => t.hydraHead.status === "running").length >= 1,
   );
@@ -190,14 +190,14 @@ export async function runP279ChimeraChecks({
   );
   await page.waitForSelector(".hydra-mark.off", { timeout: 5000 });
   await page.locator(".hydra-mark.off").click();
-  await page.waitForSelector(".hydra-panel", { state: "detached", timeout: 5000 });
+  await page.waitForSelector(".hydra-float-panel", { state: "detached", timeout: 5000 });
   verify(
     "P279-E2E-08 disabled-with-heads and unseen intro toggles the panel instead of opening Meet Hydra",
-    (await page.locator(".hydra-panel").count()) === 0 &&
+    (await page.locator(".hydra-float-panel").count()) === 0 &&
       (await page.locator(".hydra-intro-pop").count()) === 0,
   );
   await page.locator(".hydra-mark.off").click();
-  await page.waitForSelector(".hydra-panel", { timeout: 5000 });
+  await page.waitForSelector(".hydra-float-panel", { timeout: 5000 });
 
   await page.evaluate(
     (id) => window.tivano.invoke("threads:set-hydra", { threadId: id, enabled: true }),

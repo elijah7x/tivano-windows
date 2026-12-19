@@ -19,7 +19,7 @@ import { useT } from "../locale";
 import { tryCall } from "../client";
 import { RUNTIME_MODE_SYMBOL, RuntimeModeIcon } from "./StatusIcons";
 import { PopoverItem, PopoverMenu, PopoverSectionHeader } from "./ChromeControls";
-import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { anchoredPopoverPortal, anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 export { RUNTIME_MODE_SYMBOL, RUNTIME_MODES };
 
@@ -102,7 +102,10 @@ export function RuntimeModePicker(props: {
       setOpen(false);
     };
     const key = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
     };
     const blur = (): void => setOpen(false);
     document.addEventListener("mousedown", down, true);
@@ -134,19 +137,25 @@ export function RuntimeModePicker(props: {
         aria-label={t("Permissions")}
         title={`${t(RUNTIME_MODE_TITLE[mode])} · ${t(RUNTIME_MODE_SUMMARY[mode])}`}
         disabled={props.readOnly}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && open) event.stopPropagation();
+        }}
         onClick={() => setOpen((o) => !o)}
       >
         <RuntimeModeIcon mode={mode} label={t(RUNTIME_MODE_TITLE[mode])} />
         <span className="runtime-mode-chip-label">{t(RUNTIME_MODE_TITLE[mode])}</span>
         <span className="chip-chev" aria-hidden="true">▾</span>
       </button>
-      {open && (
+      {open && anchoredPopoverPortal(
         <PopoverMenu
           ref={popRef}
           className="runtime-mode-menu"
           role="menu"
           aria-label={t("Permissions")}
-          style={anchoredPopoverStyle(position)}
+          style={anchoredPopoverStyle(position, { zIndex: 40 })}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") event.stopPropagation();
+          }}
         >
           <RuntimeModeMenuContent provider={provider} mode={mode} onChoose={choose} />
         </PopoverMenu>

@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
+import { createPortal } from "react-dom";
 import {
   anchorPopover,
   rectToAnchor,
@@ -51,6 +52,11 @@ export function anchoredPopoverStyle(
     maxHeight: pos.maxHeight,
     transform: "none",
   };
+}
+
+export function anchoredPopoverPortal(children: React.ReactNode): React.ReactNode {
+  if (typeof document === "undefined") return children;
+  return createPortal(children, document.body);
 }
 
 export interface UseAnchoredPopoverOptions {
@@ -162,7 +168,7 @@ export function useAnchoredPopover<T extends HTMLElement = HTMLDivElement>(
     if (!options.open) {
       stableRef.current = null;
       targetKeyRef.current = undefined;
-      setPosState((prev) => (prev === null ? prev : null));
+      if (posState !== null) setPosState(null);
       return;
     }
     if (options.targetKey !== targetKeyRef.current) {

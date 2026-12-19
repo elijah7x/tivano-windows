@@ -40,7 +40,7 @@ import { CheckpointPreviewDialog } from "./CheckpointPreviewDialog";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { HydraMark } from "./HydraMark";
 import { HydraPanel, HydraReviewCard } from "./HydraPanel";
-import { HelperPanel } from "./HelperPanel";
+import { HydraFloatingPanels } from "./HydraFloatingPanels";
 import { ScriptsDialog } from "./ScriptsDialog";
 import { Composer } from "./Composer";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -72,14 +72,6 @@ import type { MessagePopoverState } from "./MessagePopover";
 import { peelQuotes, quoteExcerpt } from "../../shared/replyQuote";
 import { hydraPanelLayout } from "../../shared/hydra";
 import { personaAt } from "../../shared/hydraDelegation";
-import {
-  helperPopDockedLayout,
-  helperPopLayout,
-  helperPopReserve,
-  visibleHelperPopPanels,
-  type HelperPopCorner,
-  type HelperPopPlacement,
-} from "../../shared/helperPopLayout";
 import {
   groupMessages,
   partitionGroup,
@@ -275,284 +267,6 @@ function statusLabel(t: (k: string) => string, m: Message): string | null {
  *  (frozen HydraDelegationBlock) — injected so markdown stays pure. */
 const delegationCard = (body: string, sent: boolean): React.ReactNode =>
   createElement(HydraDelegationCard, { body, sent });
-
-/** P2-40 "One per sub-agent": automatic panels for running heads after
- *  the first. The layer measures the chat pane and keeps the pure layout
- *  outside the header and composer; panels themselves stay pointer-active
- *  while the layer lets the timeline behind it receive the other events. */
-function AutoPopPanels(props: {
-  heads: ChatThread[];
-  parentTitle: string;
-  readOnly: boolean;
-  settings?: Settings | undefined;
-  popHeld: ReadonlySet<string>;
-  onHold: (id: string) => void;
-  onReserve: (
-    reserve: { left: number; right: number },
-    occupiedSides: { left: boolean; right: boolean },
-  ) => void;
-}): React.JSX.Element | null {
-  const layerRef = useRef<HTMLDivElement | null>(null);
-  const [metrics, setMetrics] = useState({
-    width: 0,
-    height: 0,
-    chromeTop: 0,
-    composerBottom: 0,
-  });
-  const [manualSides, setManualSides] = useState<Record<string, "left" | "right">>({});
-  const [manualCorners, setManualCorners] = useState<Record<string, HelperPopCorner>>({});
-  const updateManualSide = useCallback(
-    (id: string, dock: { side: "left" | "right"; px: number } | null) => {
-      setManualSides((prev) => {
-        if (!dock) {
-          if (!(id in prev)) return prev;
-          const next = { ...prev };
-          delete next[id];
-          return next;
-        }
-        if (prev[id] === dock.side) return prev;
-        return { ...prev, [id]: dock.side };
-      });
-    },
-    [],
-  );
-  const updateManualCorner = useCallback(
-    (id: string, corner: HelperPopCorner | null) => {
-      setManualCorners((prev) => {
-        if (!corner) {
-          if (!(id in prev)) return prev;
-          const next = { ...prev };
-          delete next[id];
-          return next;
-        }
-        if (prev[id] === corner) return prev;
-        return { ...prev, [id]: corner };
-      });
-    },
-    [],
-  );
-
-  useEffect(() => {
-    const chat = layerRef.current?.parentElement;
-    if (!chat) return;
-    const read = () => {
-      const header = chat.querySelector<HTMLElement>(":scope > .chat-head");
-      const team = chat.querySelector<HTMLElement>(":scope > .hydra-panel:not(.floating)");
-      const timeline = chat.querySelector<HTMLElement>(":scope > .timeline-wrap");
-      const composer = chat.querySelector<HTMLElement>(":scope > .composer");
-      const chatRect = chat.getBoundingClientRect();
-      const timelineRect = timeline?.getBoundingClientRect();
-      // Measure the timeline's real top so intermittent chrome (banners
-      // and helper strips) stays inside the safe area instead of requiring
-      // every such row to be enumerated here.
-      const measuredChromeTop = timelineRect
-        ? Math.max(0, timelineRect.top - chatRect.top)
-        : 0;
-      const headerHeight = header?.offsetHeight ?? 0;
-      const next = {
-        width: chat.clientWidth,
-        height: chat.clientHeight,
-        chromeTop: timelineRect
-          ? Math.max(headerHeight, measuredChromeTop)
-          : headerHeight + (team?.offsetHeight ?? 0),
-        composerBottom: composer?.offsetHeight ?? 0,
-      };
-      setMetrics((prev) =>
-        prev.width === next.width &&
-        prev.height === next.height &&
-        prev.chromeTop === next.chromeTop &&
-        prev.composerBottom === next.composerBottom
-          ? prev
-          : next,
-      );
-    };
-    const ro =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
-    const observe = () => {
-      ro?.disconnect();
-      ro?.observe(chat);
-      const header = chat.querySelector<HTMLElement>(":scope > .chat-head");
-      const team = chat.querySelector<HTMLElement>(":scope > .hydra-panel:not(.floating)");
-      const timeline = chat.querySelector<HTMLElement>(":scope > .timeline-wrap");
-      const composer = chat.querySelector<HTMLElement>(":scope > .composer");
-      if (header) ro?.observe(header);
-      if (team) ro?.observe(team);
-      if (timeline) ro?.observe(timeline);
-      if (composer) ro?.observe(composer);
-      read();
-    };
-    const mo =
-      typeof MutationObserver === "undefined"
-        ? null
-        : new MutationObserver(() => observe());
-    observe();
-    mo?.observe(chat, { childList: true });
-    window.addEventListener("resize", read);
-    return () => {
-      mo?.disconnect();
-      ro?.disconnect();
-      window.removeEventListener("resize", read);
-    };
-  }, []);
-
-  const runningHeads = useMemo(
-    () =>
-      props.heads.filter(
-        (h) => h.hydraHead?.status === "running" && !h.isArchived,
-      ),
-    [props.heads],
-  );
-  const layout = useMemo(
-    () =>
-      helperPopLayout({
-        paneWidth: metrics.width,
-        paneHeight: metrics.height,
-        chromeTop: metrics.chromeTop,
-        composerBottom: metrics.composerBottom,
-        runningHeads: runningHeads.length,
-        preferredSize: props.settings?.helperPanelSize,
-      }),
-    [metrics, runningHeads.length, props.settings?.helperPanelSize],
-  );
-  // The layout keeps every running head's slot stable while one pop is
-  // held closed, but only visible panels take room from the column. Once
-  // a drag overrides a side, that real side — not the automatic slot —
-  // owns the reservation.
-  const visiblePanels = useMemo(
-    () =>
-      visibleHelperPopPanels({
-        headIds: runningHeads.slice(1).map((h) => h.id),
-        automaticPlacements: layout.placements,
-        heldIds: props.popHeld,
-        manualCorners,
-        manualSides,
-        panelWidth: layout.panelWidth,
-        mode: layout.mode,
-      }),
-    [runningHeads, props.popHeld, layout, manualSides, manualCorners],
-  );
-  // Narrow panes cannot afford panels on both sides. A lone dragged pop
-  // may keep the side the user chose, but once several pops would split
-  // across the chat they collapse back onto the automatic trailing-side
-  // column instead of reserving two gutters and crushing the composer.
-  const narrowLockSide = useMemo((): "left" | "right" | undefined => {
-    if (layout.fitsBothSides || visiblePanels.length <= 1) return undefined;
-    const sides = new Set(visiblePanels.map((p) => p.side));
-    return sides.size === 1 ? visiblePanels[0]!.side : "right";
-  }, [layout.fitsBothSides, visiblePanels]);
-  const occupiedSides = useMemo((): { left: boolean; right: boolean } => {
-    const sides = { left: false, right: false };
-    for (const panel of visiblePanels) {
-      sides[narrowLockSide ?? panel.side] = true;
-    }
-    return sides;
-  }, [visiblePanels, narrowLockSide]);
-  // Manual docking changes the corner set after the pure automatic layout has
-  // already run. Once any panel has been dropped manually, re-slot the whole
-  // visible set across each occupied side. This keeps a dragged panel from
-  // exactly covering another panel's title strip, drag handle, or controls.
-  const coordinatedLayout = useMemo(() => {
-    if (!visiblePanels.some(({ id }) => manualCorners[id])) return null;
-    const panels = visiblePanels.map(({ id, placement }) => {
-      const baseCorner = manualCorners[id] ?? placement.corner;
-      const baseSide = baseCorner === "tl" || baseCorner === "bl" ? "left" : "right";
-      const effectiveSide = narrowLockSide ?? baseSide;
-      const vertical = baseCorner === "tl" || baseCorner === "tr" ? "t" : "b";
-      return {
-        id,
-        corner: `${vertical}${effectiveSide === "left" ? "l" : "r"}` as HelperPopCorner,
-      };
-    });
-    return helperPopDockedLayout({
-      paneWidth: metrics.width,
-      paneHeight: metrics.height,
-      chromeTop: metrics.chromeTop,
-      composerBottom: metrics.composerBottom,
-      preferredSize: props.settings?.helperPanelSize,
-      panels,
-    });
-  }, [
-    visiblePanels,
-    manualCorners,
-    narrowLockSide,
-    metrics,
-    props.settings?.helperPanelSize,
-  ]);
-  const coordinatedById = useMemo(
-    () => new Map(coordinatedLayout?.placements.map((p) => [p.id, p]) ?? []),
-    [coordinatedLayout],
-  );
-  const visiblePlacements = useMemo(
-    () =>
-      visiblePanels.map(({ placement, side }): HelperPopPlacement => {
-        const effectiveSide = narrowLockSide ?? side;
-        return {
-          ...placement,
-          corner: effectiveSide === "left" ? "tl" : "tr",
-        };
-      }),
-    [visiblePanels, narrowLockSide],
-  );
-  const reserve = useMemo(
-    () =>
-      helperPopReserve(
-        visiblePlacements,
-        layout.panelWidth,
-        layout.sitsBesideComposer,
-      ),
-    [visiblePlacements, layout.panelWidth, layout.sitsBesideComposer],
-  );
-  useEffect(() => {
-    props.onReserve(reserve, occupiedSides);
-  }, [props.onReserve, reserve, occupiedSides]);
-  useEffect(
-    () => () =>
-      props.onReserve({ left: 0, right: 0 }, { left: false, right: false }),
-    [props.onReserve],
-  );
-  return (
-    <div
-      ref={layerRef}
-      className="helper-pop-layer"
-      style={metrics.width > 0 ? undefined : { visibility: "hidden" }}
-    >
-      {runningHeads.slice(1).map((h, i) => {
-        if (props.popHeld.has(h.id)) return null;
-        const automaticPlacement = layout.placements[i];
-        // Vertical space is a finite automatic-pop budget. Heads beyond the
-        // reachable slot capacity stay available in the team panel instead of
-        // stacking over another pop's controls — unless the user docked the
-        // panel by hand, in which case the coordinated layout compacts it
-        // instead of letting it vanish on a vertical resize.
-        if (metrics.width > 0 && !automaticPlacement && !manualCorners[h.id]) return null;
-        const placement = coordinatedById.get(h.id) ?? automaticPlacement;
-        return (
-          <HelperPanel
-            key={h.id}
-            thread={h}
-            parentTitle={props.parentTitle}
-            readOnly={props.readOnly}
-            settings={props.settings}
-            size={props.settings?.helperPanelSize}
-            initialCorner={placement?.corner ?? "tr"}
-            cascadeIndex={placement?.cascadeIndex ?? i}
-            placement={metrics.width > 0 ? placement : undefined}
-            chromeTop={metrics.chromeTop}
-            composerBottom={metrics.composerBottom}
-            overlay
-            lockSide={narrowLockSide}
-            onDock={(dock) => updateManualSide(h.id, dock)}
-            onUserDockCorner={(corner) => updateManualCorner(h.id, corner)}
-            onClose={() => {
-              updateManualCorner(h.id, null);
-              props.onHold(h.id);
-            }}
-          />
-        );
-      })}
-    </div>
-  );
-}
 
 export type HydraPanelEvent =
   | "toggle"
@@ -1196,16 +910,20 @@ export function ChatView(props: {
     setTimelineVisible(nextVisible);
   };
 
-  // F22: the lead's resolved heads for the mark and the panel (frozen
-  // HydraButton.panelHeads). Runtime-only panel visibility — a new head
-  // auto-shows it (frozen AppModel+Hydra spawn parity).
-  const heads = useMemo(
+  // F22: the lead's resolved heads. The mark is the durable team control
+  // while any sub-agent exists; the floating roster is the narrower frozen
+  // panelHeads(of:) set, from which finished heads clear after the hold.
+  const teamHeads = useMemo(
     () =>
       (props.threads ?? [])
         .filter((x) => x.hydraHead?.leadId === threadId && !x.isArchived)
         .slice()
         .sort((a, b) => a.hydraHead!.spawnedAt - b.hydraHead!.spawnedAt),
     [props.threads, threadId],
+  );
+  const panelHeads = useMemo(
+    () => teamHeads.filter((x) => x.isInPanel !== false),
+    [teamHeads],
   );
   // Frozen ThreadRuntime init: isHydraPanelHidden = !hydraAutoOpensPanels
   // — under Off a fresh thread starts with the panel hidden (the working
@@ -1287,8 +1005,7 @@ export function ChatView(props: {
     // existing heads as "new" and reopen a panel the user dismissed
     // when switching between same-count threads (frozen parity: only
     // a genuinely new head opens the panel).
-    headCount.current = heads.length;
-    setPopHeld(new Set());
+    headCount.current = panelHeads.length;
     veilRef.current.clear();
     mdCoordRef.current.forEach((c) => c.dispose());
     mdCoordRef.current.clear();
@@ -1359,19 +1076,17 @@ export function ChatView(props: {
   // Only a new head count may auto-open — the layout flip alone never
   // re-opens a dismissed panel (frozen ThreadRuntime parity).
   useEffect(() => {
-    if (heads.length > headCount.current && props.settings?.hydraAutoOpensPanels !== false) {
+    if (panelHeads.length > headCount.current && props.settings?.hydraAutoOpensPanels !== false) {
       setPanelState((s) => nextHydraPanelState(s, "auto-open", true));
     }
-    headCount.current = heads.length;
-  }, [heads.length]);
+    headCount.current = panelHeads.length;
+  }, [panelHeads.length]);
 
   // P2-40 "One per sub-agent" (frozen hydraAutoPopsHeads +
   // hydraAutoPopHeld): under Independent with the panels allowed to
   // open, every head after the first pops its own floating panel.
   // Dismissing one holds it closed until the team panel is dismissed;
   // the head stays reachable in the team panel.
-  const [popHeld, setPopHeld] = useState<ReadonlySet<string>>(new Set());
-  const popsOn = hydraPanelLayout(props.settings ?? {}) === "independent";
   // Frozen PanelReserve: while automatic pops sit beside the column,
   // the timeline and composer leave their side room instead of sliding
   // underneath them. The measured pop layer owns the value because the
@@ -1434,7 +1149,7 @@ export function ChatView(props: {
       }
     }
   }
-  const headsLayoutKey = `${heads.length}:${heads.filter((h) => h.hydraHead?.status === "running").length}:${hydraPanelHidden ? 1 : 0}:${popsOn ? 1 : 0}`;
+  const headsLayoutKey = `${panelHeads.length}:${panelHeads.filter((h) => h.hydraHead?.status === "running").length}:${hydraPanelHidden ? 1 : 0}`;
 
   const runReplyHealRef = useRef<(repaintVisible: boolean) => void>(() => {});
   runReplyHealRef.current = (repaintVisible: boolean) => {
@@ -1683,10 +1398,10 @@ export function ChatView(props: {
         </div>
         <div className="chat-head-drag-space" aria-hidden="true" />
         <div className="chat-top-controls">
-          {heads.length > 0 && (
+          {teamHeads.length > 0 && (
             <HydraMark
               thread={thread}
-              heads={heads}
+              heads={teamHeads}
               settings={props.settings}
               buttonRef={hydraMarkBtnRef}
               readOnly={props.readOnly === true}
@@ -1768,17 +1483,13 @@ export function ChatView(props: {
           )}
         </div>
       </header>
-      {thread && props.threads && (!hydraPanelHidden || !!thread.hydraHead) && (
+      {thread && props.threads && !!thread.hydraHead && (
         <HydraPanel
           thread={thread}
           threads={props.threads}
           readOnly={props.readOnly === true}
           focusSeq={panelFocusSeq}
           onDismiss={() => {
-            // Frozen dismissHydraHeads: dismissing the team panel releases
-            // every automatic-pop hold, so the held heads pop again when
-            // the team panel returns.
-            setPopHeld(new Set());
             setPanelState((s) =>
               nextHydraPanelState(
                 s,
@@ -1792,14 +1503,27 @@ export function ChatView(props: {
           }}
         />
       )}
-      {thread && !thread.hydraHead && popsOn && !hydraPanelHidden && (
-        <AutoPopPanels
-          heads={heads}
-          parentTitle={threadDisplayTitle(thread.title, t)}
-          readOnly={!!props.readOnly}
+      {thread && props.threads && !thread.hydraHead && !hydraPanelHidden && panelHeads.length > 0 && (
+        <HydraFloatingPanels
+          key={`hydra-floating:${thread.id}`}
+          threadId={thread.id}
+          heads={panelHeads}
+          mode={props.mode}
+          readOnly={props.readOnly === true}
           settings={props.settings}
-          popHeld={popHeld}
-          onHold={(id) => setPopHeld((s) => new Set(s).add(id))}
+          focusSeq={panelFocusSeq}
+          onDismissTeam={() => {
+            setPanelState((s) =>
+              nextHydraPanelState(
+                s,
+                "dismiss",
+                props.settings?.hydraAutoOpensPanels !== false,
+              ),
+            );
+            requestAnimationFrame(() =>
+              hydraMarkBtnRef.current?.focus({ preventScroll: true }),
+            );
+          }}
           onReserve={updatePopReserve}
         />
       )}
@@ -2538,8 +2262,8 @@ export function ChatView(props: {
         mode={props.mode}
         readOnly={!!props.readOnly}
         style={{
-          paddingLeft: popReserve.left ? `${popReserve.left}px` : undefined,
-          paddingRight: popReserve.right ? `${popReserve.right}px` : undefined,
+          paddingLeft: popReserve.left ? `${popReserve.left + 20}px` : undefined,
+          paddingRight: popReserve.right ? `${popReserve.right + 20}px` : undefined,
         }}
       />
       {msgMenu && (
