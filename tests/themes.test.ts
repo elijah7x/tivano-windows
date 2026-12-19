@@ -21,6 +21,7 @@ import {
   legacyAppearanceOfTheme,
   migrateLegacyTheme,
   normalizeOsAccentHex,
+  defaultBackdropOpacityForThemeStyle,
 } from "../src/shared/types";
 
 describe("P2-51 12-accent catalog", () => {
@@ -136,6 +137,46 @@ describe("resolveTheme", () => {
   it("picks accent-contrast ink by luminance", () => {
     expect(resolveTheme("matrix", true, "dark").accentContrast).toBe("#10201a");
     expect(resolveTheme("nightOwl", true, "dark").accentContrast).toBe("#ffffff");
+  });
+
+  it("resolves Creation as the exact solid light surface ladder", () => {
+    expect(defaultBackdropOpacityForThemeStyle("liquidGlass")).toBe(0.85);
+    expect(defaultBackdropOpacityForThemeStyle("texture")).toBe(0.5);
+    expect(defaultBackdropOpacityForThemeStyle("create")).toBe(0.5);
+
+    const creation = resolveTheme("claude", true, "dark", null, "create", 0.5);
+    expect(creation.scheme).toBe("light");
+    expect(creation.surface).toBe("#FEFEFD");
+    expect(creation.sidebarSurface).toBe("#F8F8F6");
+    expect(creation.elevatedSurface).toBe("#FFFFFF");
+    expect(creation.cardSurface).toBe("#F9F9F7");
+    expect(creation.userBubbleFill).toBe("#F5F5F2");
+    expect(creation.selectionSurface).toBe("#EFEEEA");
+    expect(creation.border).toBe("#EAE8E4");
+    expect(creation.borderStrong).toBe("#D6D3CD");
+    expect(creation.text).toBe("#24221E");
+    expect(creation.text2).toBe("#6E685F");
+    expect(creation.faintText).toBe("#A49D93");
+    expect(creation.accent).toBe("#B5654A");
+    expect(creation.serif).toBe(true);
+    expect(creation.solid).toBe(true);
+
+    const clear = resolveTheme("claude", true, "dark", null, "create", 0);
+    expect(clear.surface).toBe("rgba(254, 254, 253, 0.800)");
+    expect(clear.sidebarSurface).toBe("rgba(248, 248, 246, 0.800)");
+    const solid = resolveTheme("claude", true, "dark", null, "create", 1);
+    expect(solid.surface).toBe("#f1f0ec");
+    expect(solid.sidebarSurface).toBe("#eae8e3");
+  });
+
+  it("keeps Liquid Glass and Texture on the glass surface derivation", () => {
+    for (const style of ["liquidGlass", "texture"] as const) {
+      const t = resolveTheme("nord", true, "dark", null, style, 0.5);
+      expect(t.scheme).toBe("dark");
+      expect(t.surface).toBe("#1E1E20");
+      expect(t.serif).toBe(false);
+      expect(t.solid).toBe(false);
+    }
   });
 
   it("derives hue-preserving surface steps", () => {

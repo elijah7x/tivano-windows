@@ -15,8 +15,17 @@ import {
   WALLPAPER_DIR,
   WALLPAPER_FILE_RE,
   WALLPAPER_MAX_BYTES,
+  hasWallpaperImageSignature,
   isWallpaperName,
 } from "../shared/wallpaper";
+
+function hasImageSignatureAtPath(path: string): boolean {
+  try {
+    return hasWallpaperImageSignature(readFileSync(path));
+  } catch {
+    return false;
+  }
+}
 
 export type WallpaperInstall =
   | { status: "installed"; file: string }
@@ -45,6 +54,7 @@ export class WallpaperService {
     } catch {
       return { status: "error", reason: "Could not use that picture." };
     }
+    if (!hasImageSignatureAtPath(sourcePath)) return { status: "notImage" };
     const ext = sourcePath.slice(sourcePath.lastIndexOf(".") + 1).toLowerCase();
     const file = `wallpaper-${randomUUID()}.${ext}`;
     try {
@@ -62,6 +72,7 @@ export class WallpaperService {
     if (!isWallpaperName(name)) return { status: "notImage" };
     if (data.byteLength > WALLPAPER_MAX_BYTES) return { status: "tooLarge" };
     if (data.byteLength === 0) return { status: "error", reason: "Could not use that picture." };
+    if (!hasWallpaperImageSignature(data)) return { status: "notImage" };
     const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
     const file = `wallpaper-${randomUUID()}.${ext}`;
     try {

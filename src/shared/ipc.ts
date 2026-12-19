@@ -22,7 +22,7 @@ import {
   ValidationError,
   type Validator,
 } from "./validate";
-import { APPEARANCE_MODES, LANGUAGE_IDS, RUNTIME_MODES, THEME_IDS, TURN_TEXT_LIMIT, WEATHER_WINDOW_MODES } from "./types";
+import { APPEARANCE_MODES, APP_LANGUAGE_IDS, RUNTIME_MODES, THEME_IDS, THEME_STYLE_IDS, TURN_TEXT_LIMIT, WEATHER_WINDOW_MODES } from "./types";
 import { SHORTCUT_COMMANDS, type KeyChord } from "./shortcuts";
 import type { ModelPreference } from "./modelList";
 
@@ -340,7 +340,7 @@ export type RequestChannel = (typeof REQUEST_CHANNELS)[number];
 export const EVENT_CHANNEL = "tivano:event";
 
 const vTheme = vEnum(THEME_IDS);
-const vLanguage = vEnum(LANGUAGE_IDS);
+const vLanguage = vEnum(APP_LANGUAGE_IDS);
 
 /** Bounded dynamic record {questionId: answer[]} — the ONLY map-shaped
  *  payload in the contract. Question ids are re-validated against the
@@ -587,6 +587,7 @@ export const requestValidators = {
   "approvals:resolve": vObject({ threadId: vId, approvalId: vId, optionId: vString }),
   "settings:set": vObject({
     theme: vOptional(vTheme),
+    themeStyle: vOptional(vEnum(THEME_STYLE_IDS)),
     appearanceMode: vOptional(vEnum(APPEARANCE_MODES)),
     language: vOptional(vLanguage),
     // F28: frozen chimeWhenFinished (default on) — a soft chime when a

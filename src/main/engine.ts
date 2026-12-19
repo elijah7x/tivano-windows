@@ -3861,8 +3861,9 @@ export class Engine {
 
   setSettings(patch: {
     theme?: import("../shared/types").ThemeId | undefined;
+    themeStyle?: import("../shared/types").ThemeStyleId | undefined;
     appearanceMode?: import("../shared/types").AppearanceMode | undefined;
-    language?: import("../shared/types").LanguageId | undefined;
+    language?: import("../shared/types").AppLanguageId | undefined;
     chimeWhenFinished?: boolean | undefined;
     autoContinueAfterLimit?: boolean | undefined;
     confirmBeforeDeleting?: boolean | undefined;
@@ -3941,6 +3942,21 @@ export class Engine {
     this.assertMutable();
     this.store.update((d) => {
       if (patch.theme) d.settings.theme = patch.theme;
+      // v3.4.0 AppSettings.syncCreationTheme: entering Creation remembers the
+      // live accent and selects Coral Red; leaving it restores the remembered
+      // accent (Breeze when no restore slot exists). Creation itself forces a
+      // light scheme in the renderer, while the user's mode stays persisted.
+      if (patch.themeStyle !== undefined) {
+        const previousStyle = d.settings.themeStyle ?? "liquidGlass";
+        if (patch.themeStyle === "create" && previousStyle !== "create") {
+          d.settings.accentThemeBeforeCreation = d.settings.theme;
+          d.settings.theme = "claude";
+        } else if (previousStyle === "create" && patch.themeStyle !== "create") {
+          d.settings.theme = d.settings.accentThemeBeforeCreation ?? "breeze";
+          delete d.settings.accentThemeBeforeCreation;
+        }
+        d.settings.themeStyle = patch.themeStyle;
+      }
       if (patch.appearanceMode !== undefined) d.settings.appearanceMode = patch.appearanceMode;
       else if (patch.theme && d.settings.appearanceMode === undefined)
         d.settings.appearanceMode = "system";

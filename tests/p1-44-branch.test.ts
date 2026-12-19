@@ -75,6 +75,7 @@ function makeEngine(root: string) {
   const store = new Store(root);
   store.open();
   const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test");
+  engine.setSettings({ language: "en" });
   return { store, engine };
 }
 

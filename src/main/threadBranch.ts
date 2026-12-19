@@ -9,7 +9,8 @@ import {
   effectiveMessageTurnId,
   inferredLegacyUserTurnIds,
 } from "../shared/messageTurns";
-import type { AttachmentRef, LanguageId, Message, Turn } from "../shared/types";
+import type { AppLanguageId, AttachmentRef, LanguageId, Message, Turn } from "../shared/types";
+import { resolveAppLanguage } from "../shared/types";
 
 export type ThreadBranchPoint = "before" | "through";
 
@@ -98,8 +99,8 @@ const BRANCH_TITLE_FORMATS: Partial<Record<LanguageId, string>> = {
   "zh-Hans": "分叉：%@",
 };
 
-export function branchTitle(sourceTitle: string, language: LanguageId = "en"): string {
-  const format = BRANCH_TITLE_FORMATS[language] ?? "Branch: %@";
+export function branchTitle(sourceTitle: string, language: AppLanguageId = "en"): string {
+  const format = BRANCH_TITLE_FORMATS[resolveAppLanguage(language)] ?? "Branch: %@";
   const prefix = format.replace("%@", "");
   const titled = prefix !== "" && sourceTitle.startsWith(prefix)
     ? sourceTitle

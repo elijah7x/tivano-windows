@@ -17,6 +17,7 @@ import { MockProvider } from "../src/main/mockProvider";
 import {
   WALLPAPER_FILE_RE,
   WALLPAPER_MAX_BYTES,
+  hasWallpaperImageSignature,
   wallpaperBlurPx,
   wallpaperOpacity,
 } from "../src/shared/wallpaper";
@@ -31,7 +32,7 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 
 function source(dir: string, name = "pic.png", data: Buffer = PNG): string {
   const p = join(dir, name);
@@ -108,10 +109,27 @@ describe("WallpaperService library (F26)", () => {
     expect(left).toEqual(["keep-me.txt", next.file]);
   });
 
-  it("installBytes rejects empty data and bad names", () => {
+  it("installBytes rejects empty data, bad names and non-image bytes", () => {
     const { s } = svc();
     expect(s.installBytes("x.png", new Uint8Array(0)).status).toBe("error");
     expect(s.installBytes("x.txt", PNG).status).toBe("notImage");
+    expect(s.installBytes("x.png", new TextEncoder().encode("not an image")).status).toBe("notImage");
+  });
+
+  it("recognizes the accepted image family signatures", () => {
+    expect(hasWallpaperImageSignature(PNG)).toBe(true);
+    expect(hasWallpaperImageSignature(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toBe(true);
+    expect(hasWallpaperImageSignature(Buffer.from("GIF89a", "ascii"))).toBe(true);
+    expect(hasWallpaperImageSignature(Buffer.from("BMxxxx", "ascii"))).toBe(true);
+    expect(hasWallpaperImageSignature(Buffer.from("RIFFxxxxWEBP", "ascii"))).toBe(true);
+    expect(hasWallpaperImageSignature(Buffer.from("not an image", "ascii"))).toBe(false);
+  });
+
+  it("a picture-named text file is rejected before it reaches the library", () => {
+    const { dir, s } = svc();
+    const r = s.install(source(dir, "fake.png", Buffer.from("not an image")));
+    expect(r.status).toBe("notImage");
+    expect(existsSync(join(dir, "wallpaper"))).toBe(false);
   });
 
   it("chooseAndInstall maps a cancelled pick and installs a real one", async () => {

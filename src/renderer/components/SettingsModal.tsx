@@ -10,18 +10,21 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
-  LANGUAGE_IDS,
+  APP_LANGUAGE_IDS,
   LANGUAGE_LABELS,
+  THEME_STYLE_IDS,
   WEATHER_WINDOW_MODES,
+  defaultBackdropOpacityForThemeStyle,
   type AppInfo,
   type ChatThread,
   type CodexSetupState,
   type CodexChooseResult,
   type CodexWriteResult,
-  type LanguageId,
+  type AppLanguageId,
   type LocalControlStatus,
   type Project,
   type Settings,
+  type ThemeStyleId,
 } from "../../shared/types";
 import {
   WEATHER_WINDOW_DETAIL,
@@ -46,7 +49,8 @@ import {
 import { McpSection } from "./McpSection";
 import { RemoteMcpSection } from "./RemoteMcpSection";
 import { ForgeSection } from "./ForgeSection";
-import { WallpaperSection } from "./WallpaperSection";
+import { BackdropOpacityControl, WallpaperSection } from "./WallpaperSection";
+import { ThemeStyleThumbnail } from "./ThemeStyleThumbnail";
 import { ModelListSettings } from "./ModelListSettings";
 import { ProvidersSection } from "./ProvidersSection";
 import { TextGenerationPicker } from "./TextGenerationPicker";
@@ -104,6 +108,12 @@ export const SETTINGS_PAGES: readonly { id: SettingsPageId; label: string }[] = 
 ];
 
 /** P1-39: frozen per-mode Workspace summaries (upstream verbatim). */
+const THEME_STYLE_LABELS: Record<ThemeStyleId, string> = {
+  liquidGlass: "Liquid Glass",
+  texture: "Texture",
+  create: "Creation",
+};
+
 const WORKSPACE_MODE_SUMMARY = {
   auto: "Edits your project folder directly, and creates a Git worktree when another chat is already active there.",
   local: "Edits files directly in your project folder.",
@@ -294,7 +304,9 @@ export function SettingsModal(props: {
   const setTheme = (theme: Settings["theme"]) => tryCall("settings:set", { theme });
   const setAppearanceMode = (appearanceMode: NonNullable<Settings["appearanceMode"]>) =>
     tryCall("settings:set", { appearanceMode });
-  const setLanguage = (language: LanguageId) => tryCall("settings:set", { language });
+  const setLanguage = (language: AppLanguageId) => tryCall("settings:set", { language });
+  const setThemeStyle = (themeStyle: NonNullable<Settings["themeStyle"]>) =>
+    tryCall("settings:set", { themeStyle });
   const [osDark, setOsDark] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -312,6 +324,16 @@ export function SettingsModal(props: {
   const canWrite = !!codex?.mutable && !loadErr && !busy && !codex.chooserBusy;
 
   const renderPage = (): React.JSX.Element => {
+    const themeStyle = settings.themeStyle ?? "liquidGlass";
+    const isCreation = themeStyle === "create";
+    const backdropStock = defaultBackdropOpacityForThemeStyle(themeStyle);
+    const backdropOpacity = settings.backdropOpacity ?? backdropStock;
+    const weatherMode = resolveWeatherWindowMode(settings);
+    const weatherDetail = isCreation
+      ? "Available in the Liquid Glass and Texture themes."
+      : weatherMode === "full" && themeStyle === "texture"
+        ? "Full window is available in the Liquid Glass theme."
+        : WEATHER_WINDOW_DETAIL[weatherMode];
     switch (page) {
       case "appearance":
         return (
@@ -320,15 +342,17 @@ export function SettingsModal(props: {
               <ChromeCard>
                 <ChromeRow
                   title={t("App language")}
+                  detail={t("Changes apply immediately.")}
                   control={
                     <ChromeSelect
                       aria-label={t("App language")}
+                      data-settings-field="app-language"
                       value={settings.language}
-                      onChange={(e) => setLanguage(e.target.value as LanguageId)}
+                      onChange={(e) => setLanguage(e.target.value as AppLanguageId)}
                     >
-                      {LANGUAGE_IDS.map((l) => (
+                      {APP_LANGUAGE_IDS.map((l) => (
                         <option key={l} value={l}>
-                          {LANGUAGE_LABELS[l]}
+                          {l === "system" ? t("System default") : LANGUAGE_LABELS[l]}
                         </option>
                       ))}
                     </ChromeSelect>
@@ -337,20 +361,62 @@ export function SettingsModal(props: {
               </ChromeCard>
             </ChromeSection>
 
-            <ChromeSection title={t("Appearance & accent")}>
+            <ChromeSection title={t("Theme and style")}>
               <ChromeCard>
                 <ChromeRow
+                  title={t("Theme")}
+                  detail={isCreation ? t("Light · Solid · Serif") : undefined}
+                  control={
+                    <ChromeVisualPicker
+                      className="theme-style-picker"
+                      ariaLabel={t("Theme")}
+                      value={themeStyle}
+                      options={THEME_STYLE_IDS.map((style) => ({
+                        value: style,
+                        label: t(THEME_STYLE_LABELS[style]),
+                        dataAttributes: { "data-theme-style": style },
+                      }))}
+                      renderPreview={(style, selected) => (
+                        <ThemeStyleThumbnail style={style} selected={selected} />
+                      )}
+                      onChange={setThemeStyle}
+                    />
+                  }
+                />
+                <ChromeRowDivider />
+                <ChromeRow
+                  title={t("Transparency")}
+                  detail={
+                    isCreation
+                      ? t("Left lets the window base through a little; right deepens the page tone.")
+                      : t("How much shows through the window")
+                  }
+                  control={
+                    <BackdropOpacityControl
+                      value={backdropOpacity}
+                      stock={backdropStock}
+                      onChange={(backdropOpacity) => tryCall("settings:set", { backdropOpacity })}
+                    />
+                  }
+                />
+                <ChromeRowDivider />
+                <ChromeRow
                   title={t("Appearance & accent")}
-                  detail={t("Colors controls and highlighted text.")}
+                  detail={
+                    isCreation
+                      ? t("Creation starts on Coral Red each time and stays light.")
+                      : t("Colors controls and highlighted text.")
+                  }
                   control={
                     <span className="theme-line">
                       <AppearanceSplitCircleButton
-                        mode={settings.appearanceMode ?? "system"}
+                        mode={isCreation ? "light" : (settings.appearanceMode ?? "system")}
+                        disabled={isCreation}
                         onChange={setAppearanceMode}
                       />
                       <ThemePicker
                         value={settings.theme}
-                        appearanceMode={settings.appearanceMode ?? "system"}
+                        appearanceMode={isCreation ? "light" : (settings.appearanceMode ?? "system")}
                         osDark={osDark}
                         systemAccentHex={info.systemAccentColor ?? null}
                         onChange={setTheme}
@@ -359,38 +425,33 @@ export function SettingsModal(props: {
                   }
                 />
               </ChromeCard>
+              <WallpaperSection settings={settings} disabled={isCreation} />
             </ChromeSection>
 
-            {(() => {
-              const weatherMode = resolveWeatherWindowMode(settings);
-              return (
-                <ChromeSection title={t("Weather window")}>
-                  <ChromeCard>
-                    <ChromeRow
-                      title={t("Weather window")}
-                      detail={t(WEATHER_WINDOW_DETAIL[weatherMode])}
-                      control={
-                        <ChromeVisualPicker
-                          className="weather-picker"
-                          ariaLabel={t("Weather window")}
-                          value={weatherMode}
-                          options={WEATHER_WINDOW_MODES.map((mode) => ({
-                            value: mode,
-                            label: t(WEATHER_WINDOW_LABEL[mode]),
-                            dataAttributes: { "data-weather-mode": mode },
-                          }))}
-                          renderPreview={(mode) => <WeatherWindowThumbnail mode={mode} />}
-                          onChange={(mode) => tryCall("settings:set", { weatherWindowMode: mode })}
-                        />
-                      }
+            <ChromeSection title={t("Weather window")}>
+              <ChromeCard>
+                <ChromeRow
+                  className={isCreation ? "creation-disabled-row" : undefined}
+                  title={t("Weather window")}
+                  detail={t(weatherDetail)}
+                  control={
+                    <ChromeVisualPicker
+                      className="weather-picker"
+                      ariaLabel={t("Weather window")}
+                      value={weatherMode}
+                      disabled={isCreation}
+                      options={WEATHER_WINDOW_MODES.map((mode) => ({
+                        value: mode,
+                        label: t(WEATHER_WINDOW_LABEL[mode]),
+                        dataAttributes: { "data-weather-mode": mode },
+                      }))}
+                      renderPreview={(mode) => <WeatherWindowThumbnail mode={mode} />}
+                      onChange={(mode) => tryCall("settings:set", { weatherWindowMode: mode })}
                     />
-                  </ChromeCard>
-                </ChromeSection>
-              );
-            })()}
-
-            {/* F26: frozen WallpaperCard + Transparency slider — opaque window, honest semantics. */}
-            <WallpaperSection settings={settings} />
+                  }
+                />
+              </ChromeCard>
+            </ChromeSection>
 
             <ChromeSection
               title={t("Font sizes")}
@@ -461,6 +522,7 @@ export function SettingsModal(props: {
                     </Fragment>
                   );
                 })}
+
               </ChromeCard>
             </ChromeSection>
           </>

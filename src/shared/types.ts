@@ -42,9 +42,21 @@ export const THEME_IDS = [
 ] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
-/** P2-51: appearance mode (AppearanceMode.swift), paired with the 12 named accent colors. */
+/** P2-51: appearance mode (v3.4.0 ThemeStyle.swift AppearanceMode), paired with the 12 named accent colors. */
 export const APPEARANCE_MODES = ["system", "light", "dark"] as const;
 export type AppearanceMode = (typeof APPEARANCE_MODES)[number];
+
+/** P0-23: v3.4.0 ThemeStyle.swift — the three window treatments. On Windows
+ *  Liquid Glass is the app's translucent-glass visual style rather than a
+ *  version-gated macOS material, so all three choices are available. */
+export const THEME_STYLE_IDS = ["liquidGlass", "texture", "create"] as const;
+export type ThemeStyleId = (typeof THEME_STYLE_IDS)[number];
+
+/** v3.4.0 AppSettings.defaultBackdropOpacity(for:): Liquid Glass starts on
+ *  a firmer base; Texture and Creation start at the midpoint. */
+export function defaultBackdropOpacityForThemeStyle(style: ThemeStyleId | undefined): number {
+  return style === "liquidGlass" ? 0.85 : 0.5;
+}
 
 /** P2-47: v3.0.0 Weather window mode (AppSettings.swift WeatherWindowMode). */
 export const WEATHER_WINDOW_MODES = ["porthole", "full", "off"] as const;
@@ -136,6 +148,53 @@ export function normalizeOsAccentHex(raw: unknown): string | null {
 export const LANGUAGE_IDS = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "fr"] as const;
 export type LanguageId = (typeof LANGUAGE_IDS)[number];
 
+/** v3.4.0 AppSettings.swift AppLanguage — the concrete UI languages plus
+ *  System default. The renderer resolves System against the host locale. */
+export const APP_LANGUAGE_IDS = ["system", ...LANGUAGE_IDS] as const;
+export type AppLanguageId = (typeof APP_LANGUAGE_IDS)[number];
+
+/** Windows counterpart of macOS AppleLanguages resolution: use the host
+ *  locale's primary language when it is one of Tivano's UI languages, with
+ *  Chinese script region fallbacks, and English otherwise. */
+function hostSystemLocales(): string[] {
+  if (typeof navigator !== "undefined") {
+    const preferred = Array.isArray(navigator.languages) ? navigator.languages.filter(Boolean) : [];
+    if (preferred.length > 0) return preferred;
+    if (navigator.language) return [navigator.language];
+  }
+  try {
+    const locale = Intl.DateTimeFormat().resolvedOptions().locale;
+    return locale ? [locale] : [];
+  } catch {
+    return [];
+  }
+}
+
+function concreteLanguageForLocale(systemLocale: string | null | undefined): LanguageId | null {
+  const tag = (systemLocale ?? "").replace("_", "-").toLowerCase();
+  if (!tag) return null;
+  if (tag.startsWith("zh")) {
+    return tag.includes("hant") || tag.includes("tw") || tag.includes("hk") || tag.includes("mo")
+      ? "zh-Hant"
+      : "zh-Hans";
+  }
+  if (tag.startsWith("ja")) return "ja";
+  if (tag.startsWith("ko")) return "ko";
+  if (tag.startsWith("fr")) return "fr";
+  if (tag.startsWith("en")) return "en";
+  return null;
+}
+
+export function resolveAppLanguage(language: AppLanguageId, systemLocale?: string | null): LanguageId {
+  if (language !== "system") return language;
+  if (systemLocale != null) return concreteLanguageForLocale(systemLocale) ?? "en";
+  for (const locale of hostSystemLocales()) {
+    const concrete = concreteLanguageForLocale(locale);
+    if (concrete) return concrete;
+  }
+  return "en";
+}
+
 export const LANGUAGE_LABELS: Record<LanguageId, string> = {
   en: "English",
   "zh-Hans": "简体中文",
@@ -149,9 +208,14 @@ export type TextGenerationChoice = "automatic" | "codex" | "off";
 
 export interface Settings {
   theme: ThemeId;
+  /** P0-23: v3.4.0 window treatment (absent = Liquid Glass). */
+  themeStyle?: ThemeStyleId;
   /** P2-51: light / dark / match-system appearance mode (absent = "system"). */
   appearanceMode?: AppearanceMode;
-  language: LanguageId;
+  /** Internal restore slot for the frozen Creation style transition: entering
+   *  Creation remembers the accent here, selects Coral Red, and leaving restores it. */
+  accentThemeBeforeCreation?: ThemeId;
+  language: AppLanguageId;
   /** Mock-scope "always allow" grants, keyed by synthetic action kind. */
   alwaysAllow: string[];
   /** F28: frozen chimeWhenFinished (default TRUE) — a soft chime when a
@@ -423,9 +487,10 @@ export interface Settings {
    */
   wallpaper?: WallpaperSetting;
   /**
-   * F26 transparency slider, frozen 0..1 / default 0.5. On this opaque
-   * window it honestly modulates the wallpaper picture's own opacity;
-   * real desktop show-through is out of slice.
+   * v3.4.0 transparency slider, frozen 0..1. Absent means the current theme
+   * style's stock value (0.85 for Liquid Glass, 0.5 for Texture/Creation).
+   * On this opaque window it honestly modulates surfaces and the wallpaper
+   * picture's own opacity; real desktop show-through is never claimed.
    */
   backdropOpacity?: number;
   /**

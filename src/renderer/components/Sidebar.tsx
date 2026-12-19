@@ -1627,7 +1627,9 @@ export function Sidebar(props: {
           </button>
         </div>
       )}
-      {!props.inPopover && resolveWeatherWindowMode(snapshot.settings) === "porthole" && (
+      {!props.inPopover &&
+        (snapshot.settings.themeStyle ?? "liquidGlass") !== "create" &&
+        resolveWeatherWindowMode(snapshot.settings) === "porthole" && (
         <SidebarPorthole
           threads={snapshot.threads}
           projects={snapshot.projects}

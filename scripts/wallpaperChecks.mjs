@@ -1,13 +1,13 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-02.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// A55 e2e — F26 bounded slice: wallpaper (frozen WallpaperCard — choose
-// copies the picture into the app library under a generated basename,
-// preview + edge-to-edge layer at backdropOpacity, softness → blur,
-// remove deletes the library copy) and the Transparency slider. The
-// Electron window is OPAQUE — the honest note states the slider drives
-// the picture's own show-through, never the desktop behind the window.
-// TIVANO_TEST_WALLPAPER is the main-owned dialog seam; the renderer
-// never names a path (settings:set wallpaper is ignored — WP-08).
+// P0-23 e2e — v3.4.0 WallpaperCard inside the Appearance page's Theme and
+// style section: choose copies the picture into the app library under a
+// generated basename, the preview uses bytes over wallpaper:data, softness
+// maps to blur, remove deletes the library copy, and the transparency slider
+// resets to the current style's stock value. The Electron window is opaque,
+// so the assertions require honest app-surface wording and never desktop
+// show-through. TIVANO_TEST_WALLPAPER is the main-owned dialog seam; the
+// renderer never names a path (settings:set wallpaper is ignored — WP-08).
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -78,14 +78,22 @@ export async function runWallpaperChecks({
   };
   await openSettings();
 
-  // ---- WP-01..03: section, honest transparency row -------------------
-  verify("WP-01 wallpaper section + Choose", (await page.locator(".wp-card .chrome-btn").count()) >= 1);
+  // ---- WP-01..03: placement in Theme and style, honest Windows wording ----
+  verify("WP-01 wallpaper card + Choose", (await page.locator(".wp-card .chrome-btn").count()) >= 1);
   const heads = await page.locator(".settings-modal h3").allTextContents();
-  verify("WP-02 Wallpaper + Transparency headings",
-    heads.includes("Wallpaper") && heads.includes("Transparency"), heads);
+  const themeSection = page.locator(".chrome-section", { hasText: "Theme and style" }).first();
   verify(
-    "WP-03 honest opaque-window note",
-    (await page.locator(".chrome-row-detail", { hasText: "stays opaque" }).last().textContent()).includes("stays opaque"),
+    "WP-02 WallpaperCard sits inside Theme and style",
+    heads.includes("Theme and style") &&
+      (await themeSection.locator(".wp-card").count()) === 1 &&
+      (await themeSection.locator(".chrome-row-title", { hasText: "Transparency" }).count()) === 1,
+    heads,
+  );
+  const emptyDetail = (await page.locator(".wp-card .chrome-row-detail").first().textContent()) ?? "";
+  verify(
+    "WP-03 honest opaque-window wording",
+    emptyDetail.includes("interface") && !emptyDetail.includes("desktop"),
+    emptyDetail,
   );
 
   // ---- WP-04..07: choose → library install → layer --------------------
@@ -97,21 +105,27 @@ export async function runWallpaperChecks({
     /^wallpaper-[0-9a-f-]{36}\.png$/.test(file) && file !== pic, file);
   await waitFor(page.locator(".wp-backdrop"));
   verify(
-    "WP-05 backdrop layer painted at the frozen 0.5 default",
+    "WP-05 backdrop layer painted at the Liquid Glass 0.85 stock value",
     (await page.locator(".wp-backdrop").evaluate((el) => getComputedStyle(el).opacity)) ===
-      "0.5",
+      "0.85",
   );
   verify(
     "WP-06 preview shows the picture (data URL, no path leak)",
-    (await page.locator(".wp-preview").evaluate((el) => el.style.backgroundImage)).startsWith(
+    (await page.locator(".wp-preview-image").evaluate((el) => el.style.backgroundImage)).startsWith(
       'url("data:image/',
     ),
   );
   verify(
-    "WP-07 Change + Remove + Softness controls appear",
+    "WP-07 Change + Remove + softness/transparency controls appear",
     (await page.locator(".wp-card .chrome-btn").count()) === 2 &&
-      (await page.locator('input[aria-label="Softness"]').count()) === 1 &&
-      (await page.locator('input[aria-label="Backdrop opacity"]').count()) === 1,
+      (await page.locator('input[aria-label="Wallpaper softness"]').count()) === 1 &&
+      (await page.locator('input[aria-label="Window transparency"]').count()) === 1,
+  );
+  const filledDetail = (await page.locator(".wp-card .chrome-row-detail").first().textContent()) ?? "";
+  verify(
+    "WP-07b installed wording names app surfaces, not the desktop",
+    filledDetail.includes("app surfaces") && !filledDetail.includes("desktop"),
+    filledDetail,
   );
 
   // ---- WP-08: settings:set cannot plant a wallpaper path -------------
@@ -130,7 +144,7 @@ export async function runWallpaperChecks({
   );
 
   // ---- WP-09/10: opacity + softness sliders reach the layer ----------
-  const opacitySlider = page.locator('input[aria-label="Backdrop opacity"]');
+  const opacitySlider = page.locator('input[aria-label="Window transparency"]');
   await setRange(opacitySlider, 0.9);
   await waitSnap(page, (s) => s.settings.backdropOpacity === 0.9);
   verify(
@@ -138,7 +152,7 @@ export async function runWallpaperChecks({
     (await page.locator(".wp-backdrop").evaluate((el) => getComputedStyle(el).opacity)) ===
       "0.9",
   );
-  const softness = page.locator('input[aria-label="Softness"]');
+  const softness = page.locator('input[aria-label="Wallpaper softness"]');
   await setRange(softness, 1);
   await waitSnap(page, (s) => s.settings.wallpaper?.softness === 1);
   verify(
@@ -148,11 +162,11 @@ export async function runWallpaperChecks({
   );
   await page.screenshot({ path: join(outDir, "70-wallpaper-en.png") });
 
-  // ---- WP-11/12: Reset + a rejected pick keeps the wallpaper ---------
-  await page.locator('.chrome-row:has(input[aria-label="Backdrop opacity"]) .chrome-btn').click(); // Reset
-  await waitSnap(page, (s) => s.settings.backdropOpacity === 0.5);
-  verify("WP-11 Reset restores the frozen 0.5",
-    (await snap(page)).settings.backdropOpacity === 0.5);
+  // ---- WP-11/12: stock reset + a rejected pick keeps the wallpaper ---
+  await page.locator('.backdrop-opacity-control button[aria-label="Back to the stock look"]').click();
+  await waitSnap(page, (s) => s.settings.backdropOpacity === 0.85);
+  verify("WP-11 reset restores the Liquid Glass 0.85 stock value",
+    (await snap(page)).settings.backdropOpacity === 0.85);
   await app.evaluate((_electron, v) => {
     process.env.TIVANO_TEST_WALLPAPER = v;
   }, notPic);
@@ -160,7 +174,7 @@ export async function runWallpaperChecks({
   await page.waitForSelector(".wp-card .chrome-row-detail", { timeout: 8000 });
   verify(
     "WP-12 a non-image pick reports and keeps the current wallpaper",
-    (await page.locator(".wp-card .chrome-row-detail").textContent()).includes("isn't a supported image") &&
+    ((await page.locator(".wp-card .chrome-row-detail").first().textContent()) ?? "").includes("That is not a picture.") &&
       (await snap(page)).settings.wallpaper?.file === file,
   );
 
@@ -201,7 +215,7 @@ export async function runWallpaperChecks({
     await (async () => {
       const s = await waitSnap(page2, (x) => !!x.settings.wallpaper?.file);
       return (
-        s.settings.backdropOpacity === 0.5 &&
+        s.settings.backdropOpacity === 0.85 &&
         /^wallpaper-[0-9a-f-]{36}\.png$/.test(s.settings.wallpaper.file) &&
         s.settings.wallpaper.softness === 0 // fresh install: slot was cleared first
       );
@@ -215,13 +229,14 @@ export async function runWallpaperChecks({
   await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".settings-modal", { timeout: 8000 });
   await page2.locator(".wp-card").scrollIntoViewIfNeeded();
-  const zhHeads = await page2.locator(".settings-modal h3").allTextContents();
+  const zhRows = await page2.locator(".wp-card .chrome-row-title").allTextContents();
   verify(
-    "WP-16 zh-Hans wallpaper + transparency + buttons",
-    zhHeads.includes("壁纸") &&
-      zhHeads.includes("透明度") &&
+    "WP-16 zh-Hans wallpaper, blur and buttons",
+    zhRows.includes("壁纸") &&
+      zhRows.includes("模糊") &&
+      (await page2.locator('.chrome-row-title', { hasText: "透明度" }).count()) === 1 &&
       (await page2.locator(".wp-card .chrome-btn", { hasText: "更换…" }).count()) === 1,
-    zhHeads,
+    zhRows,
   );
   await page2.screenshot({ path: join(outDir, "71-wallpaper-zh.png") });
   await boundedClose(s2.app, s2.proc);

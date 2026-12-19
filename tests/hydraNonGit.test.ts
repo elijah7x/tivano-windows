@@ -86,6 +86,7 @@ function rig(tickMs = 1, provider?: ProviderAdapter) {
     "0.0.0-test",
     paths,
   );
+  engine.setSettings({ language: "en" });
   const leadDir = tmp("tivano-lead-");
   const { project } = engine.openUserDirectory(leadDir);
   return { engine, paths, projectId: project.id, dataRoot };

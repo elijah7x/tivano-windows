@@ -297,6 +297,10 @@ try {
 
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   check("app boots into the product shell", true);
+  // v3.4.0 defaults to System default; pin English once so the deterministic
+  // selectors below do not depend on the host Windows display language.
+  await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
+  await page.waitForSelector('button[title="Add project"]', { timeout: 10000 });
   await page.screenshot({ path: join(outDir, "01-empty-state.png") });
 
   // create a project through the project IPC (the native folder picker is not driven)

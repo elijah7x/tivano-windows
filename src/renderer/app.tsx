@@ -6,11 +6,13 @@
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { api, clientStore, tryCall } from "./client";
 import { setModalCovered } from "./appActivity";
-import type {
-  OpenDirectoryResult,
-  RemoteMcpApprovalRequest,
-  RemoteMcpStatus,
-  Snapshot,
+import {
+  defaultBackdropOpacityForThemeStyle,
+  resolveAppLanguage,
+  type OpenDirectoryResult,
+  type RemoteMcpApprovalRequest,
+  type RemoteMcpStatus,
+  type Snapshot,
 } from "../shared/types";
 import {
   SHORTCUT_COMMANDS,
@@ -31,7 +33,7 @@ import { LinkPopover, type LinkPopoverState } from "./components/LinkPopover";
 import { HelperPanel } from "./components/HelperPanel";
 import { ensureTerminalBridge, setCodeFontOffset } from "./terminalRegistry";
 import { fontSizeOffsets, resolveFontSizes, TYPE_DEFAULT } from "../shared/typeScale";
-import { DEFAULT_BACKDROP_OPACITY, wallpaperBlurPx, wallpaperOpacity } from "../shared/wallpaper";
+import { wallpaperBlurPx, wallpaperOpacity } from "../shared/wallpaper";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { GitPanel } from "./components/GitPanel";
 import { INITIAL_PLACEMENT, placementReducer } from "./terminalPlacement";
@@ -581,7 +583,7 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     if (snapshot) {
-      document.documentElement.lang = snapshot.settings.language;
+      document.documentElement.lang = resolveAppLanguage(snapshot.settings.language);
     }
   }, [snapshot?.settings.language]);
 
@@ -590,12 +592,14 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     if (!snapshot) return;
     const theme = snapshot.settings.theme;
+    const themeStyle = snapshot.settings.themeStyle ?? "liquidGlass";
     const appearanceMode = snapshot.settings.appearanceMode ?? "system";
+    const backdropOpacity = snapshot.settings.backdropOpacity ?? defaultBackdropOpacityForThemeStyle(themeStyle);
     const systemAccentHex = snapshot.info.systemAccentColor ?? null;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     let chromeSeq = 0;
     const apply = () => {
-      const t = applyTheme(document.documentElement, theme, mq.matches, appearanceMode, systemAccentHex);
+      const t = applyTheme(document.documentElement, theme, mq.matches, appearanceMode, systemAccentHex, themeStyle, backdropOpacity);
       const seq = ++chromeSeq;
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
@@ -612,7 +616,13 @@ export function App(): React.JSX.Element {
       chromeSeq += 1;
       mq.removeEventListener("change", apply);
     };
-  }, [snapshot?.settings.theme, snapshot?.settings.appearanceMode, snapshot?.info.systemAccentColor]);
+  }, [
+    snapshot?.settings.theme,
+    snapshot?.settings.themeStyle,
+    snapshot?.settings.appearanceMode,
+    snapshot?.settings.backdropOpacity,
+    snapshot?.info.systemAccentColor,
+  ]);
 
   // F26: push the frozen TypeScale offsets into the three CSS vars; the
   // code offset also reaches live xterm instances (terminals scale with
@@ -774,9 +784,16 @@ export function App(): React.JSX.Element {
   // glass on a TRANSPARENT window. Ours is opaque — honest mapping: the
   // picture fills the app at that opacity over the solid base and softness
   // becomes a CSS blur.
+  const themeStyle = snapshot.settings.themeStyle ?? "liquidGlass";
+  const backdropOpacity = snapshot.settings.backdropOpacity ?? defaultBackdropOpacityForThemeStyle(themeStyle);
   const wp = snapshot.settings.wallpaper;
-  const wpOn = !!wp && !!wpUrl;
-  const weatherFull = resolveWeatherWindowMode(snapshot.settings) === "full";
+  // v3.4.0 ChromeBackdrop: solid Creation ignores the wallpaper and glass.
+  const wpOn = themeStyle !== "create" && !!wp && !!wpUrl;
+  // Texture keeps a visible floor under its frosted finish; Liquid Glass paints
+  // the picture at the slider value itself.
+  const wpOpacity = themeStyle === "texture" ? 0.35 + 0.65 * wallpaperOpacity(backdropOpacity) : wallpaperOpacity(backdropOpacity);
+  const weatherMode = resolveWeatherWindowMode(snapshot.settings);
+  const weatherFull = themeStyle === "liquidGlass" && weatherMode === "full";
 
   // A81 frozen SidebarLayout: default 268, bounds 210–440, drag past
   // 110 collapses (session-only, like ⌘B); a collapsed edge drags back
@@ -813,7 +830,7 @@ export function App(): React.JSX.Element {
   };
 
   return (
-    <LanguageContext.Provider value={snapshot.settings.language}>
+    <LanguageContext.Provider value={resolveAppLanguage(snapshot.settings.language)}>
       <div
         className={`app${wpOn ? " has-wp" : ""}${weatherFull ? " has-weather" : ""}`}
         style={{
@@ -826,11 +843,12 @@ export function App(): React.JSX.Element {
             className="wp-backdrop"
             style={{
               backgroundImage: `url(${wpUrl})`,
-              opacity: wallpaperOpacity(snapshot.settings.backdropOpacity),
+              opacity: wpOpacity,
               filter: `blur(${wallpaperBlurPx(wp?.softness ?? 0)}px)`,
             }}
           />
         )}
+        {wpOn && themeStyle === "texture" && <div className="wp-veil" aria-hidden="true" />}
         {weatherFull && (
           <GlobalWeatherLayer
             threads={snapshot.threads}
@@ -840,7 +858,7 @@ export function App(): React.JSX.Element {
             activeTaskThreadIds={snapshot.activeTaskThreadIds}
             settingsOpen={settingsOpen}
             revision={snapshot.rev}
-            backdropOpacity={snapshot.settings.backdropOpacity ?? DEFAULT_BACKDROP_OPACITY}
+            backdropOpacity={backdropOpacity}
           />
         )}
         {sidebarLayoutWidth > 0 && (

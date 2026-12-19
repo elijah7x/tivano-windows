@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { Engine } from "./engine";
 import { ControlFailure, type LocalControlService } from "./localControl";
 import { mainT } from "./mainStrings";
+import { resolveAppLanguage } from "../shared/types";
 import type {
   LanguageId,
   RemoteMcpApprovalRequest,
@@ -1333,7 +1334,7 @@ export class RemoteMcpService {
     this.authority = new RemoteMcpAuthority(
       opts.dataRoot,
       () => this.notify(),
-      () => this.opts.engine.snapshot().settings.language ?? "en",
+      () => resolveAppLanguage(this.opts.engine.snapshot().settings.language ?? "en"),
       { deferLoad: opts.deferLoad === true },
     );
     this.endpoint = new RemoteMcpEndpoint(opts.localControl, opts.appVersion);
