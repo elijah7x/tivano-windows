@@ -1,7 +1,15 @@
-// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-02.
+// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-19 / P2-39: pure Settings > Providers model — the providers this
-// Windows build knows, their status dots, routes, executables and accounts.
+// P0-25: pure Settings > Providers model. The provider registry, ordering,
+// names, groups, routes, install/sign-in commands and retired-provider ids are
+// translated from Tivano for macOS v3.4.0
+// (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/Core/Models/Provider.swift
+//   Tivano/Services/Providers/ProviderRegistry.swift
+//   Tivano/App/Views/Settings/SettingsView.swift
+// Windows runtime detection is intentionally narrower than the macOS registry:
+// providers without a Windows adapter remain visible and explain that support
+// is not wired yet instead of being hidden.
 
 import type { AppInfo, CodexSetupState } from "./types";
 
@@ -13,10 +21,11 @@ export const PROVIDER_STATUS_TITLE: Record<ProviderListStatus, string> = {
   notInstalled: "Not installed",
 };
 
-export type ProviderGroupId = "agentCLI" | "offline";
+export type ProviderGroupId = "agentCLI" | "tivanoCode" | "offline";
 
 export const PROVIDER_GROUP_TITLE: Record<ProviderGroupId, string> = {
   agentCLI: "Agent CLIs",
+  tivanoCode: "Tivano Code",
   offline: "Offline providers",
 };
 
@@ -36,11 +45,240 @@ export interface ProviderEntry {
   reason?: string | undefined;
   version?: string | undefined;
   executable: string | null;
-  runtimeState?: string | undefined; savedEffect?: CodexSetupState["savedEffect"] | undefined;
+  runtimeState?: string | undefined;
+  savedEffect?: CodexSetupState["savedEffect"] | undefined;
   accounts: ProviderAccountEntry[];
+  agentName?: string | undefined;
+  accountLabel?: string | undefined;
+  executableName?: string | undefined;
+  loginCommand?: string | undefined;
+  installCommand?: string | undefined;
+  installUrl?: string | undefined;
+  supportsSignIn?: boolean | undefined;
+  acceptsAPIKey?: boolean | undefined;
+  windowsSupported: boolean;
+  unsupportedReason?: string | undefined;
+  signedOut?: boolean | undefined;
+}
+
+interface ProviderSpec {
+  id: string;
+  name: string;
+  agentName: string;
+  accountLabel: string;
+  executableName: string;
+  loginCommand: string;
+  installCommand?: string | undefined;
+  installUrl: string;
+  supportsSignIn: boolean;
+  acceptsAPIKey?: boolean | undefined;
+}
+
+const AGENT_PROVIDER_SPECS: readonly ProviderSpec[] = [
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    agentName: "Antigravity CLI",
+    accountLabel: "Google account or API key",
+    executableName: "agy",
+    loginCommand: "agy",
+    installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    installUrl: "https://antigravity.google/docs/cli/overview",
+    supportsSignIn: true,
+  },
+  {
+    id: "claude",
+    name: "Claude Code",
+    agentName: "Claude Code CLI",
+    accountLabel: "Claude plan or API key",
+    executableName: "claude",
+    loginCommand: "claude auth login",
+    installCommand: "curl -fsSL https://claude.ai/install.sh | bash",
+    installUrl: "https://claude.com/product/claude-code",
+    supportsSignIn: true,
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    agentName: "Codex CLI",
+    accountLabel: "ChatGPT plan or API key",
+    executableName: "codex",
+    loginCommand: "codex login",
+    installCommand: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    installUrl: "https://developers.openai.com/codex/cli",
+    supportsSignIn: true,
+  },
+  {
+    id: "commandcode",
+    name: "Command Code",
+    agentName: "Command Code CLI",
+    accountLabel: "Subscription or credits",
+    executableName: "cmd",
+    loginCommand: "cmd login",
+    installCommand: "npm install -g command-code",
+    installUrl: "https://commandcode.ai/docs/quickstart",
+    supportsSignIn: true,
+    acceptsAPIKey: true,
+  },
+  {
+    id: "copilot",
+    name: "Copilot",
+    agentName: "Copilot CLI",
+    accountLabel: "Copilot plan or API key",
+    executableName: "copilot",
+    loginCommand: "copilot login",
+    installCommand: "npm install -g @github/copilot",
+    installUrl: "https://github.com/github/copilot-cli",
+    supportsSignIn: true,
+  },
+  {
+    id: "dsh",
+    name: "DeepSeek Harness",
+    agentName: "dsh CLI",
+    accountLabel: "API key",
+    executableName: "dsh",
+    loginCommand: "",
+    installUrl: "https://www.deepseek.com/en/harness/",
+    supportsSignIn: true,
+  },
+  {
+    id: "devin",
+    name: "Devin",
+    agentName: "Devin CLI",
+    accountLabel: "Devin account",
+    executableName: "devin",
+    loginCommand: "devin auth login",
+    installCommand: "curl -fsSL https://cli.devin.ai/install.sh | sh",
+    installUrl: "https://cli.devin.ai",
+    supportsSignIn: true,
+  },
+  {
+    id: "grok",
+    name: "Grok Build",
+    agentName: "Grok Build CLI",
+    accountLabel: "Grok, Cursor or X plan, or API key",
+    executableName: "grok",
+    loginCommand: "grok login",
+    installCommand: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+    installUrl: "https://docs.grok.com/build/whats-new",
+    supportsSignIn: true,
+  },
+  {
+    id: "kimi",
+    name: "Kimi Code",
+    agentName: "Kimi Code CLI",
+    accountLabel: "Kimi membership or API key",
+    executableName: "kimi",
+    loginCommand: "kimi login",
+    installCommand: "npm install -g @moonshot-ai/kimi-code",
+    installUrl: "https://www.kimi.com/code/docs/en/kimi-code-cli/",
+    supportsSignIn: true,
+  },
+  {
+    id: "minimaxCode",
+    name: "MiniMax Code",
+    agentName: "MiniMax Code CLI",
+    accountLabel: "Token Plan or API key",
+    executableName: "mcode",
+    loginCommand: "mcode login",
+    installUrl: "https://code.minimax.io/docs/cli/quick-start",
+    supportsSignIn: true,
+  },
+  {
+    id: "omp",
+    name: "omp",
+    agentName: "omp CLI",
+    accountLabel: "Set up in omp",
+    executableName: "omp",
+    loginCommand: "omp login",
+    installUrl: "https://omp.sh",
+    supportsSignIn: true,
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    agentName: "OpenCode CLI",
+    accountLabel: "Set up in OpenCode",
+    executableName: "opencode",
+    loginCommand: "opencode auth login",
+    installCommand: "curl -fsSL https://opencode.ai/install | bash",
+    installUrl: "https://opencode.ai",
+    supportsSignIn: true,
+  },
+  {
+    id: "pi",
+    name: "Pi",
+    agentName: "Pi CLI",
+    accountLabel: "Set up in Pi",
+    executableName: "pi",
+    loginCommand: "pi",
+    installCommand: "curl -fsSL https://pi.dev/install.sh | sh",
+    installUrl: "https://pi.dev/docs/latest",
+    supportsSignIn: true,
+  },
+  {
+    id: "zcode",
+    name: "ZCode",
+    agentName: "ZCode CLI",
+    accountLabel: "GLM Coding Plan",
+    executableName: "zcode",
+    loginCommand: "",
+    installUrl: "https://zcode.z.ai",
+    supportsSignIn: false,
+  },
+];
+
+const TIVANO_CODE_SPEC = {
+  id: "tivanoCode",
+  name: "Tivano Code",
+  agentName: "Tivano Code",
+  accountLabel: "API keys",
+  executableName: "",
+  loginCommand: "",
+  installUrl: "https://openrouter.ai/keys",
+  supportsSignIn: false,
+} satisfies ProviderSpec;
+
+/** ProviderKind.alphabetical at v3.4.0: display-name order, not raw-value order. */
+export const MAC_PROVIDER_IDS = [
+  ...AGENT_PROVIDER_SPECS.map((p) => p.id),
+  TIVANO_CODE_SPEC.id,
+] as const;
+
+/** Stored ids retired by v3.4.0 and the provider each one now means. */
+export const RETIRED_PROVIDER_IDS: Record<string, string> = {
+  opencodeGo: "opencode",
+  cursor: "grok",
+  deepseek: "tivanoCode",
+  meta: "tivanoCode",
+  zai: "tivanoCode",
+};
+
+function specEntry(spec: ProviderSpec, group: ProviderGroupId): ProviderEntry {
+  return {
+    id: spec.id,
+    name: spec.name,
+    route: `${spec.agentName} · ${spec.accountLabel}`,
+    group,
+    status: "notInstalled",
+    executable: null,
+    accounts: [],
+    agentName: spec.agentName,
+    accountLabel: spec.accountLabel,
+    executableName: spec.executableName,
+    loginCommand: spec.loginCommand,
+    installCommand: spec.installCommand,
+    installUrl: spec.installUrl,
+    supportsSignIn: spec.supportsSignIn,
+    acceptsAPIKey: spec.acceptsAPIKey,
+    windowsSupported: false,
+    unsupportedReason:
+      "Tivano for Windows cannot run this provider yet. The card stays visible for macOS parity; its adapter is not wired on Windows yet.",
+  };
 }
 
 function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry {
+  const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "codex")!;
   const runtime = setup ? setup.runtime : (info.codex ?? null);
   const state = runtime?.state ?? (setup?.savedExecutable ? "configured-unverified" : "unconfigured");
   const fixture = runtime?.state === "fixture" || setup?.effectiveSource === "fixture";
@@ -56,24 +294,38 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
   const reason = runtime?.reason ?? setup?.savedInvalidReason ?? (savedBlocked ? setup?.savedBlockReason : undefined);
   const version = runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined;
   return {
-    id: "codex",
-    name: fixture ? "Codex (offline fixture)" : "Codex",
-    route: fixture ? "Offline Codex protocol fixture — deterministic, no real CLI or model" : "Codex CLI",
+    id: spec.id,
+    name: fixture ? "Codex (offline fixture)" : spec.name,
+    route: fixture
+      ? "Offline Codex protocol fixture — deterministic, no real CLI or model"
+      : `${spec.agentName} · ${spec.accountLabel}`,
     group: "agentCLI",
     status,
     reason,
     version,
     executable: setup?.effectiveExecutable ?? runtime?.executable ?? setup?.savedExecutable ?? null,
-    runtimeState: state, savedEffect: setup?.savedEffect,
+    runtimeState: state,
+    savedEffect: setup?.savedEffect,
     accounts:
       state === "unconfigured" && !setup?.savedExecutable
         ? []
         : [{ id: "codex-home", title: "Default account", detail: runtime?.codexHomeId, active: true }],
+    agentName: spec.agentName,
+    accountLabel: spec.accountLabel,
+    executableName: spec.executableName,
+    loginCommand: spec.loginCommand,
+    installCommand: spec.installCommand,
+    installUrl: spec.installUrl,
+    supportsSignIn: spec.supportsSignIn,
+    windowsSupported: true,
   };
 }
 
 export function providerEntries(info: AppInfo, setup: CodexSetupState | null): ProviderEntry[] {
-  const entries = [codexEntry(info, setup)];
+  const entries: ProviderEntry[] = AGENT_PROVIDER_SPECS.map((spec) =>
+    spec.id === "codex" ? codexEntry(info, setup) : specEntry(spec, "agentCLI"),
+  );
+  entries.push(specEntry(TIVANO_CODE_SPEC, "tivanoCode"));
   if (info.mode !== "codex" && info.providerId !== "codex") {
     entries.push({
       id: info.providerId,
@@ -84,32 +336,42 @@ export function providerEntries(info: AppInfo, setup: CodexSetupState | null): P
       version: info.syntheticRuntime?.version,
       executable: info.syntheticRuntime?.executable ?? null,
       accounts: [{ id: `${info.providerId}-local`, title: "Default account", active: true }],
+      windowsSupported: true,
     });
   }
   return entries;
+}
+
+export function normalizeHiddenProviderIds(hidden: readonly string[] | undefined): string[] {
+  const out: string[] = [];
+  for (const stored of hidden ?? []) {
+    const id = RETIRED_PROVIDER_IDS[stored] ?? stored;
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 export function visibleProviders(
   entries: readonly ProviderEntry[],
   hidden: readonly string[] | undefined,
 ): ProviderEntry[] {
-  const set = new Set(hidden ?? []);
+  const set = new Set(normalizeHiddenProviderIds(hidden));
   return entries.filter((e) => !set.has(e.id));
 }
 
 export function toggleHiddenProvider(hidden: readonly string[] | undefined, id: string): string[] {
-  const list = hidden ?? [];
+  const list = normalizeHiddenProviderIds(hidden);
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
 }
 
 export function groupProviders(
   entries: readonly ProviderEntry[],
 ): { group: ProviderGroupId; entries: ProviderEntry[] }[] {
+  const order: ProviderGroupId[] = ["agentCLI", "tivanoCode", "offline"];
   const out: { group: ProviderGroupId; entries: ProviderEntry[] }[] = [];
-  for (const e of entries) {
-    const g = out.find((x) => x.group === e.group);
-    if (g) g.entries.push(e);
-    else out.push({ group: e.group, entries: [e] });
+  for (const group of order) {
+    const grouped = entries.filter((e) => e.group === group);
+    if (grouped.length) out.push({ group, entries: grouped });
   }
   return out;
 }

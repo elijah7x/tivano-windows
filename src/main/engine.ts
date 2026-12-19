@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Application service layer: owns projects, threads, turns and approvals.
 // Every mutation flows through the Store; every stream event is checked
@@ -3928,6 +3928,7 @@ export class Engine {
     hideOutdatedModels?: boolean | undefined;
     hiddenProviders?: string[] | undefined;
     checksCLIUpdates?: boolean | undefined;
+    showsProviderUsage?: boolean | undefined;
     showsProviderBinaryPaths?: boolean | undefined;
     mcpServers?: import("../shared/mcp").McpServerConfig[] | undefined;
     backdropOpacity?: number | undefined;
@@ -4195,6 +4196,8 @@ export class Engine {
       }
       if (patch.checksCLIUpdates !== undefined)
         d.settings.checksCLIUpdates = patch.checksCLIUpdates;
+      if (patch.showsProviderUsage !== undefined)
+        d.settings.showsProviderUsage = patch.showsProviderUsage;
       if (patch.showsProviderBinaryPaths !== undefined)
         d.settings.showsProviderBinaryPaths = patch.showsProviderBinaryPaths;
       // F18: whole-array write; empty clears (frozen absent = none).

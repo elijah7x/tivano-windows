@@ -1,6 +1,6 @@
-// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-02.
+// Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-39 persistence tests for Settings > Providers visibility and switches.
+// P0-25/P2-39 persistence tests for Settings > Providers visibility and switches.
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,11 +30,13 @@ describe("P2-39 provider settings persistence", () => {
         ...doc.settings,
         hiddenProviders: ["codex", "mock"],
         checksCLIUpdates: true,
+        showsProviderUsage: true,
         showsProviderBinaryPaths: false,
       },
     };
     expect(validateStoreFile(good).settings.hiddenProviders).toEqual(["codex", "mock"]);
     expect(validateStoreFile(good).settings.checksCLIUpdates).toBe(true);
+    expect(validateStoreFile(good).settings.showsProviderUsage).toBe(true);
     for (const bad of [["codex", 3], "", null]) {
       expect(() => validateStoreFile({ ...doc, settings: { ...doc.settings, hiddenProviders: bad } })).toThrow();
     }
@@ -48,14 +50,16 @@ describe("P2-39 provider settings persistence", () => {
     engine.setSettings({
       hiddenProviders: ["codex", "mock", "codex"],
       checksCLIUpdates: true,
+      showsProviderUsage: false,
       showsProviderBinaryPaths: true,
     });
     store.flushNow();
     const written = JSON.parse(readFileSync(join(root, "store.json"), "utf8")) as {
-      settings: { hiddenProviders?: string[]; checksCLIUpdates?: boolean; showsProviderBinaryPaths?: boolean };
+      settings: { hiddenProviders?: string[]; checksCLIUpdates?: boolean; showsProviderUsage?: boolean; showsProviderBinaryPaths?: boolean };
     };
     expect(written.settings.hiddenProviders).toEqual(["codex", "mock"]);
     expect(written.settings.checksCLIUpdates).toBe(true);
+    expect(written.settings.showsProviderUsage).toBe(false);
     expect(written.settings.showsProviderBinaryPaths).toBe(true);
     engine.setSettings({ hiddenProviders: [] });
     store.flushNow();
