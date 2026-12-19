@@ -74,6 +74,7 @@ function SettingsSwitchRow(props: {
       control={
         <ChromeSwitch
           aria-label={t(props.title)}
+          title={props.detail ? t(props.detail) : undefined}
           checked={props.checked}
           disabled={props.disabled}
           onChange={props.onFlip}

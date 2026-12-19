@@ -1353,7 +1353,8 @@ describe("P2-42 preset picker UI", () => {
     expect(html.indexOf("Thread list")).toBeLessThan(html.indexOf("Quick chat"));
     expect(html).toContain("Turn on a background model in Settings › Model selection to use composer predictions.");
     expect(html).toContain("settings-row-dimmed");
-    expect(html).toContain("aria-label=\"Composer predictions\" disabled=\"\"");
+    expect(html).toMatch(/aria-label="Composer predictions"[^>]*disabled=""/);
+    expect(html).toContain("title=\"A soft chime, whether or not the thread is in view\"");
     expect(html).not.toContain("Token activity");
     expect(html).not.toContain("Codex realtime voice");
     expect(html).not.toContain("Thread cues");
