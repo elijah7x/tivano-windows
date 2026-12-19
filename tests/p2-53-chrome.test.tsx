@@ -481,7 +481,7 @@ describe("P2-53 window chrome simplification", () => {
 
     for (const [pageId, expectedText] of [
       ["conversation", "New thread defaults"],
-      ["models", "Models"],
+      ["models", "Your models"],
       ["hydra", "Sub-agent"],
     ] as const) {
       const pageHtml = renderInLang(

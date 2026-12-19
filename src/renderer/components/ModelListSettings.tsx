@@ -1133,7 +1133,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
         </p>
       )}
 
-      {props.middleSection}
+      {!isSearching && props.middleSection}
 
       <div className="ml-head">
         <span className="ml-head-title">{t("Browse all models")}</span>
