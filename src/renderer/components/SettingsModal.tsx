@@ -444,6 +444,7 @@ export function SettingsModal(props: {
         );
 
       case "conversation":
+        // v3.4.0 ConversationSettingsPage.swift owns the page's sections here.
         return <ConversationSettingsPage settings={settings} info={info} />;
 
       case "providers":

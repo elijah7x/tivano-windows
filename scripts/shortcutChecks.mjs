@@ -274,7 +274,9 @@ export async function runShortcutChecks({
   // Shared store is handed to downstream modules: restore en + defaults,
   // and bring back the threads this module archived.
   await pageB.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
-  await pageB.evaluate(() => window.tivano.invoke("settings:set", { shortcuts: {} }));
+  await pageB.evaluate(() =>
+    window.tivano.invoke("settings:set", { shortcuts: {}, quickChatEnabled: false }),
+  );
   await pageB.evaluate((ids) =>
     Promise.all(ids.map((id) => window.tivano.invoke("threads:unarchive", { id }))),
   [t3.id, t4.id]);

@@ -232,7 +232,7 @@ export async function runGeneralSettingsChecks({
     s5.threads.find((x) => x.id === thSa.id)?.worktreeDir === undefined,
   );
   await page.evaluate(() =>
-    window.tivano.invoke("settings:set", { defaultWorkspaceMode: "local" }),
+    window.tivano.invoke("settings:set", { defaultWorkspaceMode: "auto" }),
   );
 
   await page.screenshot({ path: `${outDir}/general-settings.png` });

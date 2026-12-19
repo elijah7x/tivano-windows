@@ -91,7 +91,7 @@ export async function runTitleChecks({
   const popText = await pop.innerText();
   verify(
     "TITLE-05 zh text-generation Model picker renders",
-    heads.includes("文本生成") &&
+    heads.includes("后台模型") &&
       btnText.includes("自动") &&
       popText.includes("自动") &&
       popText.includes("关闭") &&
@@ -101,6 +101,7 @@ export async function runTitleChecks({
   await page.screenshot({ path: join(outDir, "91-title-gen-zh.png") });
   await page.locator('[data-testid="tg-choice-automatic"]').click();
   await page.locator(".settings-back-row").click();
+  await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   let c = await boundedClose(app, proc);
   ledger.exited = c.exited;
   ledger.outcome = c.outcome;
