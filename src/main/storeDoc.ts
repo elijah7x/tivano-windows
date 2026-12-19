@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Full structural + relational validation of the persisted store document.
 // A file written by a NEWER schema is refused (fail closed — never wipe a
@@ -270,6 +270,7 @@ const vThread = vObject({
   turn: vNullable(vTurn),
   sessionGrants: vArray(vString, PERSIST_MAX_GRANTS),
   providerThread: vOptional(vProviderThread),
+  compactReplyTranscriptOverride: vOptional(vEnum(["on", "off"] as const)),
   // Optional so every pre-F17 store loads verbatim. Structural check
   // only — the provider decides whether an id is usable.
   codexModel: vOptional(vNonEmptyString(200)),
@@ -596,6 +597,10 @@ const vSettings = vObject({
   // Optional so every pre-A49 store loads verbatim — absent means the
   // frozen default (on).
   chimeWhenFinished: vOptional(vBoolean),
+  // Optional so existing stores load verbatim — absent means the frozen
+  // default (on), while textGeneration=off still wins generation-wide.
+  promptPredictionsEnabled: vOptional(vBoolean),
+  compactReplies: vOptional(vBoolean),
   autoContinueAfterLimit: vOptional(vBoolean),
   // Optional so every pre-A43 store loads verbatim — absent means the
   // frozen default (on).
@@ -778,6 +783,7 @@ const vThreadHead = vObject({
   turn: vOptional(vNullable(vTurn)),
   sessionGrants: vArray(vString, PERSIST_MAX_GRANTS),
   providerThread: vOptional(vProviderThread),
+  compactReplyTranscriptOverride: vOptional(vEnum(["on", "off"] as const)),
   codexModel: vOptional(vNonEmptyString(200)),
   codexEffort: vOptional(vNonEmptyString(100)),
   codexServiceTier: vOptional(vNonEmptyString(100)),

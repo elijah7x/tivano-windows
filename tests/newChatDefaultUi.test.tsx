@@ -1313,4 +1313,53 @@ describe("P2-42 preset picker UI", () => {
     expect(html).toContain("Last selection");
     expect(html).toContain("The selected pairing is unavailable. New chats will use Last selection.");
   });
+
+  it("Settings > Conversation renders the frozen rows in order and dims composer predictions when generation is off", () => {
+    const settings: Settings = {
+      ...defaultSettings(),
+      textGeneration: "off",
+    };
+    const html = renderToStaticMarkup(
+      createElement(
+        LanguageContext.Provider,
+        { value: "en" },
+        createElement(SettingsModal, {
+          settings,
+          info: syntheticInfo("codex", "fixture"),
+          threads: [],
+          projects: [],
+          tokenActivity: {},
+          initialPage: "conversation",
+          onClose: () => {},
+        }),
+      ),
+    );
+    for (const text of [
+      "New thread defaults",
+      "Workspace",
+      "Conversation interface",
+      "Chime when a turn finishes",
+      "Composer predictions",
+      "Compact replies",
+      "Continue after the usage limit resets",
+      "Prevent sleep while tasks are running",
+      "Thread list",
+      "Thread titles",
+      "Confirm before deleting threads",
+      "Auto-shelve projects",
+      "Quick chat",
+    ]) {
+      expect(html).toContain(text);
+    }
+    expect(html.indexOf("New thread defaults")).toBeLessThan(html.indexOf("Conversation interface"));
+    expect(html.indexOf("Conversation interface")).toBeLessThan(html.indexOf("Thread list"));
+    expect(html.indexOf("Thread list")).toBeLessThan(html.indexOf("Quick chat"));
+    expect(html).toContain("Turn on a background model in Settings › Model selection to use composer predictions.");
+    expect(html).toContain("settings-row-dimmed");
+    expect(html).toMatch(/aria-label="Composer predictions"[^>]*disabled=""/);
+    expect(html).toContain("title=\"A soft chime, whether or not the thread is in view\"");
+    expect(html).not.toContain("Token activity");
+    expect(html).not.toContain("Codex realtime voice");
+    expect(html).not.toContain("Thread cues");
+  });
 });

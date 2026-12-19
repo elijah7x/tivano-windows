@@ -222,6 +222,13 @@ export interface Settings {
    *  turn finishes, whether or not the thread is in view. Optional so
    *  pre-A49 stores load verbatim; absent means the frozen default. */
   chimeWhenFinished?: boolean;
+  /** Frozen promptPredictionsEnabled (default TRUE) — after a reply, a
+   *  background model may suggest the next message in the empty composer.
+   *  textGeneration=off still disables generation even when this is on. */
+  promptPredictionsEnabled?: boolean;
+  /** Frozen compactReplies (default FALSE) — asks ordinary chats for short,
+   *  direct answers through the provider's session instructions. */
+  compactReplies?: boolean;
   // F02: frozen confirmBeforeDeleting (default true) — gates whether a
   // thread delete asks first. Optional so pre-A43 stores load verbatim.
   confirmBeforeDeleting?: boolean;
@@ -859,6 +866,10 @@ export interface ChatThread {
   sessionGrants: string[];
   /** Provider-side thread identity for resume (Codex only). */
   providerThread?: ProviderThreadBinding;
+  /** Frozen compactReplyTranscriptOverride: the last compact-reply reminder
+   *  embedded in a resumable provider transcript. Reconstructed on launch so
+   *  a contrary session baseline does not send the same override twice. */
+  compactReplyTranscriptOverride?: "on" | "off";
   /**
    * User-chosen Codex model override for this thread (F17). Sent verbatim
    * to the provider on thread/start|resume and every turn/start until

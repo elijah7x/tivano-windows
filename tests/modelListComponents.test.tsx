@@ -187,6 +187,31 @@ describe("ModelListSettings (P2-56 / P2-20)", () => {
     expect(html).toContain("新建分组");
     expect(html).toContain("点击任意模型跳到所在分组");
   });
+
+  it("renders the v3.4 background-models section only outside search", () => {
+    setMockSettings({});
+    const middle = createElement("div", { "data-testid": "background-models-marker" }, "Background marker");
+    const plain = renderLang(
+      "en",
+      createElement(ModelListSettings, {
+        initialGroup: { kind: "all" },
+        initialCatalog: SAMPLE_CATALOG,
+        middleSection: middle,
+      }),
+    );
+    expect(plain).toContain("background-models-marker");
+
+    const searching = renderLang(
+      "en",
+      createElement(ModelListSettings, {
+        initialGroup: { kind: "all" },
+        initialCatalog: SAMPLE_CATALOG,
+        initialQuery: "gpt",
+        middleSection: middle,
+      }),
+    );
+    expect(searching).not.toContain("background-models-marker");
+  });
 });
 
 describe("ModelPicker (P2-56 group-aware picker)", () => {

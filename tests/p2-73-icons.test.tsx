@@ -217,22 +217,22 @@ describe("P2-73 distinct full-access and review icons", () => {
   it("uses distinct full-access and independent-review icons in SettingsModal pages", () => {
     const { settings, snapshot, thread, info } = mockEnv("en");
 
-    const convHtml = renderInLang(
-      "en",
-      createElement(SettingsModal, {
-        settings,
-        info,
-        threads: [thread],
-        projects: snapshot.projects,
-        tokenActivity: {},
-        initialPage: "conversation",
-        onClose: () => {},
-      }),
-    );
     for (const mode of RUNTIME_MODES as readonly RuntimeMode[]) {
+      const convHtml = renderInLang(
+        "en",
+        createElement(SettingsModal, {
+          settings: { ...settings, defaultRuntimeMode: mode },
+          info,
+          threads: [thread],
+          projects: snapshot.projects,
+          tokenActivity: {},
+          initialPage: "conversation",
+          onClose: () => {},
+        }),
+      );
       expect(convHtml).toContain(`data-icon="${RUNTIME_MODE_SYMBOL[mode]}"`);
+      expect(convHtml).not.toContain('data-icon="checkmark.seal"');
     }
-    expect(convHtml).not.toContain('data-icon="checkmark.seal"');
 
     const hydraHtml = renderInLang(
       "en",

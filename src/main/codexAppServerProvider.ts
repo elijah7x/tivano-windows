@@ -86,6 +86,12 @@ import type {
   WorkspaceGrant,
 } from "./provider";
 import {
+  combineCompactReplyInstructions,
+  compactReplyReminderText,
+  CompactReplySessionState,
+  type CompactReplyPendingReminder,
+} from "../shared/compactReplies";
+import {
   buildCommitMessagePrompt,
   buildNextPromptRequest,
   buildRefreshedTitlePrompt,
@@ -280,6 +286,9 @@ interface ActiveTurn {
   cancelOptionId?: string;
   terminal: boolean;
   noticeCount: number;
+  /** Compact-reply override prefixed into THIS turn's input; committed only
+   *  when the successful turn/start response admits the provider turn. */
+  compactReminder?: CompactReplyPendingReminder;
 }
 
 interface ApprovalTicket {
@@ -697,6 +706,13 @@ class CodexSession {
    *  sub-agents are off or on a head. A change forces a reconnect via
    *  thread/resume so the new developerInstructions take effect. */
   private desiredHydraPolicy: string | undefined;
+  /** Frozen compactReplies for ordinary chats — folded into newly bound
+   *  developer instructions; mid-session changes ride as bracketed turn
+   *  reminders so a toggle does not restart the provider conversation. */
+  private desiredCompactReplies = false;
+  private compactState: CompactReplySessionState | null = null;
+  private compactStateInstallPending = true;
+  private latestCompactTranscriptOverride: CompactReplyPendingReminder | undefined;
   /** Server-reported bound pair (frozen activeModel). */
   private boundModel: string | undefined;
   private boundEffort: string | undefined;
@@ -854,6 +870,8 @@ class CodexSession {
     this.desiredEffort = ctx.effort;
     this.desiredMode = ctx.runtimeMode ?? "supervised";
     this.desiredHydraPolicy = ctx.hydraPolicy;
+    this.desiredCompactReplies = ctx.compactReplies === true;
+    this.latestCompactTranscriptOverride = ctx.compactReplyTranscriptOverride;
     void this.driveTurn(ctx).catch(() => {
       /* driveTurn reports every failure through terminate() itself */
     });
@@ -885,7 +903,7 @@ class CodexSession {
     try {
       if (
         this.phase === "ready" &&
-        this.boundHydraPolicy !== this.desiredHydraPolicy
+        this.boundHydraPolicy !== this.desiredBaseDeveloperInstructions()
       ) {
         await this.disconnectForRebind();
       }
@@ -904,6 +922,13 @@ class CodexSession {
         }
       }
       await this.ensureBound();
+      if (this.compactStateInstallPending) {
+        this.compactState = CompactReplySessionState.create(
+          this.desiredCompactReplies,
+          this.latestCompactTranscriptOverride,
+        );
+        this.compactStateInstallPending = false;
+      }
     } catch (err) {
       // Bind failure must still terminate THIS turn — the generation check
       // below belongs only to the post-bind phase (a spawn legitimately
@@ -931,11 +956,22 @@ class CodexSession {
         this.terminate("interrupted");
         return;
       }
+      let wirePrompt = ctx.prompt;
+      delete turn.compactReminder;
+      if (ctx.compactReminderEligible === true) {
+        const reminder = this.compactState?.nextReminder(this.desiredCompactReplies) ?? null;
+        if (reminder) {
+          wirePrompt = wirePrompt
+            ? `${compactReplyReminderText(reminder)}\n\n${wirePrompt}`
+            : compactReplyReminderText(reminder);
+          turn.compactReminder = reminder;
+        }
+      }
       const result = await rpc!.request(
         "turn/start",
         {
           threadId: this.codexThreadId,
-          input: codexTurnInput(ctx.prompt, skill),
+          input: codexTurnInput(wirePrompt, skill),
           // Frozen CodexSession.swift @ d31e093b: summary always "auto";
           // model/effort are per-turn overrides sent verbatim — the
           // server also applies them to subsequent turns on this thread.
@@ -1034,6 +1070,13 @@ class CodexSession {
     }
     turn.providerTurnId = providerTurnId;
     turn.cb.onTurnStarted?.(providerTurnId);
+    if (turn.compactReminder) {
+      const reminder = turn.compactReminder;
+      delete turn.compactReminder;
+      this.compactState?.recordSent(reminder);
+      this.latestCompactTranscriptOverride = reminder;
+      turn.cb.onCompactReplyOverride?.(reminder);
+    }
     const queued = this.preAdmission;
     this.preAdmission = [];
     for (const f of queued) {
@@ -1354,6 +1397,21 @@ class CodexSession {
     return this.bindPromise;
   }
 
+  /** Hydra policy (or the ordinary-chat reset) without the compact-reply
+   *  contract. Only this session-shaping layer forces a rebind. */
+  private desiredBaseDeveloperInstructions(): string {
+    return this.desiredHydraPolicy ?? ORDINARY_CODEX_THREAD_INSTRUCTIONS;
+  }
+
+  /** Frozen developerInstructions composition: the Hydra policy (or the
+   *  ordinary-chat reset text) first, then the compact-reply contract. */
+  private desiredDeveloperInstructions(): string {
+    return combineCompactReplyInstructions(
+      this.desiredBaseDeveloperInstructions(),
+      this.desiredCompactReplies,
+    )!;
+  }
+
   private threadParameters(): Record<string, unknown> {
     const params: Record<string, unknown> = {
       cwd: this.workspace.directory,
@@ -1364,10 +1422,8 @@ class CodexSession {
       params.config = {
         features: { multi_agent: false, multi_agent_v2: false },
       };
-      params.developerInstructions = this.desiredHydraPolicy;
-    } else {
-      params.developerInstructions = ORDINARY_CODEX_THREAD_INSTRUCTIONS;
     }
+    params.developerInstructions = this.desiredDeveloperInstructions();
     return params;
   }
 
@@ -1621,11 +1677,14 @@ class CodexSession {
         // Persist BEFORE the thread is usable — a restart must be able to
         // resume exactly this codex thread.
         await this.provider.bindThread(this.localThreadId, newBinding);
+        this.latestCompactTranscriptOverride = undefined;
+        this.turn?.cb.onCompactReplyOverride?.(null);
       }
       this.codexThreadId = threadId;
       this.reportThreadModel(res);
     }
-    this.boundHydraPolicy = this.desiredHydraPolicy;
+    this.boundHydraPolicy = this.desiredBaseDeveloperInstructions();
+    this.compactStateInstallPending = true;
     this.phase = "ready";
     } catch (err) {
       // A half-bound connection must not linger until the next request

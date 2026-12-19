@@ -66,35 +66,6 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommandId[] = [
   "quickChat",
 ];
 
-/** Frozen Section grouping (Threads / Window and panels). */
-export const SHORTCUT_SECTIONS: Record<
-  "threads" | "window",
-  readonly ShortcutCommandId[]
-> = {
-  threads: [
-    "newThread",
-    "newWorktreeThread",
-    "addProject",
-    "stopTurn",
-    "queueChat",
-    "togglePlanMode",
-    "previousThread",
-    "nextThread",
-    "runScript",
-    "archiveThreadDirect",
-    "archiveThread",
-  ],
-  window: [
-    "commandPalette",
-    "toggleSidebar",
-    "toggleTerminal",
-    "toggleChanges",
-    "showMainWindow",
-    "openSettings",
-    "quickChat",
-  ],
-};
-
 const c = (
   key: string,
   mod = false,
@@ -381,26 +352,4 @@ export const SHORTCUT_TITLES: Record<ShortcutCommandId, string> = {
   showMainWindow: "Show Tivano",
   openSettings: "Settings",
   quickChat: "Quick chat",
-};
-
-/** Frozen AppShortcut details — English keys for i18n. */
-export const SHORTCUT_DETAILS: Record<ShortcutCommandId, string> = {
-  newThread: "Starts a thread in the current project.",
-  newWorktreeThread: "Starts a thread in its own git worktree.",
-  addProject: "Opens a folder as a project.",
-  stopTurn: "Interrupts the agent while it works.",
-  queueChat: "While a turn runs, lines the draft up behind it.",
-  togglePlanMode: "Plans before building.",
-  previousThread: "Selects the thread above in the sidebar.",
-  nextThread: "Selects the thread below in the sidebar.",
-  runScript: "Runs the first project script in the selected thread's terminal.",
-  archiveThreadDirect: "Archives the selected thread without asking for confirmation.",
-  archiveThread: "Asks to archive the selected thread; Return archives it, and Delete is a click away.",
-  commandPalette: "Searches threads, projects and actions.",
-  toggleSidebar: "Shows or hides the sidebar.",
-  toggleTerminal: "Shows or hides the thread's terminal.",
-  toggleChanges: "Shows or hides the changes panel.",
-  showMainWindow: "Brings the main window to the front.",
-  openSettings: "Opens this window.",
-  quickChat: "Opens or hides the quick chat box.",
 };

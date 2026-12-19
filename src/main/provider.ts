@@ -159,6 +159,12 @@ export interface ProviderCallbacks {
    */
   onModelReport?(model: string | null, effort: string | null): void;
   /**
+   * Codex only: a compact-reply override reminder was admitted with the
+   * turn and is now part of the resumable provider transcript. The engine
+   * persists it so a later launch reconstructs the same session state.
+   */
+  onCompactReplyOverride?(override: "on" | "off" | null): void;
+  /**
    * Codex only: the provider admitted a turn with `providerTurnId`
    * (frozen turnStarted(providerTurnID:)). Persisted on the turn/message
    * so conversation rewind can target the exact Codex turn.
@@ -266,6 +272,16 @@ export interface TurnContext {
    * resumed conversation drops any earlier sub-agent policy.
    */
   hydraPolicy?: string;
+  /** Frozen compactReplies for ordinary chats. Codex folds the contract into
+   *  newly bound developer instructions and uses bracketed turn reminders
+   *  for mid-session changes; adapters without instructions ignore it. */
+  compactReplies?: boolean;
+  /** True only for an ordinary user/body turn eligible for a compact-reply
+   *  reminder — never a slash command, helper/head, or final report. */
+  compactReminderEligible?: boolean;
+  /** Last compact-reply override already embedded in the persisted provider
+   *  transcript (frozen compactReplyTranscriptOverride). */
+  compactReplyTranscriptOverride?: "on" | "off";
   /**
    * P1-45: ephemeral agent turn (EphemeralAgentRunner) — starts an
    * ephemeral provider thread and skips ChatThread store binding.
