@@ -16,6 +16,7 @@ switch (a["--case"]) {
   case "late-close": {
     const cp = spawn(process.execPath, ["-e", "setTimeout(()=>{},400)"], {
       stdio: ["ignore", process.stdout, process.stderr],
+      detached: true,
     });
     cp.unref();
     emit({ pass: true });

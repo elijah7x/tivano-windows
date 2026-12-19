@@ -21,6 +21,10 @@ import { Engine } from "../src/main/engine";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import { Store } from "../src/main/store";
 import type { ProviderThreadBinding } from "../src/shared/types";
+import {
+  COMPACT_REPLY_TURN_OFF_REMINDER,
+  COMPACT_REPLY_TURN_ON_REMINDER,
+} from "../src/shared/compactReplies";
 
 const FIXTURE = fileURLToPath(
   new URL("./fixtures/codex-app-server.mjs", import.meta.url),
@@ -567,6 +571,62 @@ describe("P2-58 Drop sub-agent instructions on resume (scripted wire)", () => {
       expect(turn2Prompt).not.toContain("[Hydra");
       expect(turn2Prompt).toContain("second without hydra");
       await waitFor(() => getThread(r.engine, r.threadId).turn?.status === "done");
+    } finally {
+      await r.provider.dispose();
+      r.store.close();
+    }
+  }, 15000);
+
+  it("appends the compact-reply contract to Codex developerInstructions without dropping the ordinary-chat reset", async () => {
+    const c1 = new ScriptedChild();
+    const r = makeScriptedRig([c1]);
+    try {
+      r.engine.setThreadHydra(r.threadId, false);
+      r.engine.setSettings({ compactReplies: true });
+      r.engine.sendTurn(r.threadId, "answer compactly");
+      const ts = await driveInit(c1, "thread/start", "cx-compact");
+      const params = ts.params as { developerInstructions?: string; config?: unknown };
+      expect(params.developerInstructions).toContain(ORDINARY_CODEX_THREAD_INSTRUCTIONS);
+      expect(params.developerInstructions).toContain("[Tivano compact replies]");
+      expect(params.developerInstructions!.indexOf(ORDINARY_CODEX_THREAD_INSTRUCTIONS)).toBeLessThan(
+        params.developerInstructions!.indexOf("[Tivano compact replies]"),
+      );
+      expect(params.config).toBeUndefined();
+      await completeTurn(c1, "cx-compact", "pt-compact", "compact ok");
+      await waitFor(() => getThread(r.engine, r.threadId).turn?.status === "done");
+    } finally {
+      await r.provider.dispose();
+      r.store.close();
+    }
+  }, 15000);
+
+  it("uses bracketed compact-reply reminders for mid-session toggles without rebinding Codex", async () => {
+    const c1 = new ScriptedChild();
+    const r = makeScriptedRig([c1]);
+    try {
+      r.engine.setThreadHydra(r.threadId, false);
+      r.engine.sendTurn(r.threadId, "ordinary first");
+      const start = await driveInit(c1, "thread/start", "cx-compact-live");
+      expect((start.params as { developerInstructions?: string }).developerInstructions)
+        .not.toContain("[Tivano compact replies]");
+      await completeTurn(c1, "cx-compact-live", "pt-compact-1", "first ok");
+      await waitFor(() => getThread(r.engine, r.threadId).turn?.status === "done");
+
+      r.engine.setSettings({ compactReplies: true });
+      r.engine.sendTurn(r.threadId, "now compact");
+      const onTurn = await completeTurn(c1, "cx-compact-live", "pt-compact-2", "compact ok");
+      const onInput = (onTurn.params as { input: Array<{ text: string }> }).input;
+      expect(onInput[0]?.text).toBe(`${COMPACT_REPLY_TURN_ON_REMINDER}\n\nnow compact`);
+      await waitFor(() => getThread(r.engine, r.threadId).turn?.status === "done");
+      expect(getThread(r.engine, r.threadId).compactReplyTranscriptOverride).toBe("on");
+
+      r.engine.setSettings({ compactReplies: false });
+      r.engine.sendTurn(r.threadId, "back to normal");
+      const offTurn = await completeTurn(c1, "cx-compact-live", "pt-compact-3", "normal ok");
+      const offInput = (offTurn.params as { input: Array<{ text: string }> }).input;
+      expect(offInput[0]?.text).toBe(`${COMPACT_REPLY_TURN_OFF_REMINDER}\n\nback to normal`);
+      await waitFor(() => getThread(r.engine, r.threadId).turn?.status === "done");
+      expect(getThread(r.engine, r.threadId).compactReplyTranscriptOverride).toBe("off");
     } finally {
       await r.provider.dispose();
       r.store.close();
