@@ -291,6 +291,29 @@ describe("threadActivityStatus & weather fold (P2-47)", () => {
       done: 0,
     });
 
+    const waitingLimit = resolveGlobalWeatherSnapshot(
+      [thread({ id: "limit-1", hasUnread: true, unreadStatus: "done" })],
+      undefined,
+      undefined,
+      { limitResumesAt: { "limit-1": 2000 } },
+    );
+    expect(waitingLimit).toEqual({
+      kind: "idle",
+      count: 0,
+      hasRunningWork: true,
+      failed: 0,
+      awaiting: 0,
+      done: 0,
+    });
+    const backgroundWork = resolveGlobalWeatherSnapshot(
+      [thread({ id: "task-1", hasUnread: true, unreadStatus: "done" })],
+      undefined,
+      undefined,
+      { activeTaskThreadIds: ["task-1"] },
+    );
+    expect(backgroundWork.kind).toBe("idle");
+    expect(backgroundWork.hasRunningWork).toBe(true);
+
     // finishFlashes surfaces sun/rain on the viewed thread without double-counting unread.
     const viewedDone = resolveGlobalWeatherSnapshot(
       [thread({ id: "sel-1" }), thread({ id: "bg-1", hasUnread: true, unreadStatus: "done" })],
@@ -329,7 +352,7 @@ describe("threadActivityStatus & weather fold (P2-47)", () => {
 });
 
 describe("Weather window components (P2-47)", () => {
-  it("renders a non-interactive porthole for each weather and stills it when covered", () => {
+  it("renders a non-interactive porthole shell and stills it when covered", () => {
     setWindowActive(true);
     setModalCovered(false);
 
@@ -356,14 +379,8 @@ describe("Weather window components (P2-47)", () => {
     const wind = porthole([lead, headWaiting]);
     expect(wind).not.toContain("<button");
     expect(wind).toContain('aria-hidden="true"');
-    expect(wind).toContain('data-weather="awaiting"');
+    expect(wind).toContain('data-weather="idle"');
     expect(wind).toContain('data-paused="false"');
-    expect(porthole([thread({ hasUnread: true, unreadStatus: "done" })])).toContain(
-      'data-weather="done"',
-    );
-    expect(porthole([thread({ hasUnread: true, unreadStatus: "error" })])).toContain(
-      'data-weather="failed"',
-    );
 
     expect(porthole([lead, headWaiting], true)).toContain('data-paused="true"');
     setModalCovered(true);

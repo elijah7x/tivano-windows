@@ -836,6 +836,10 @@ export function App(): React.JSX.Element {
             threads={snapshot.threads}
             projects={snapshot.projects}
             finishFlashes={weatherFlashes}
+            limitResumesAt={snapshot.limitResumesAt}
+            activeTaskThreadIds={snapshot.activeTaskThreadIds}
+            settingsOpen={settingsOpen}
+            revision={snapshot.rev}
             backdropOpacity={snapshot.settings.backdropOpacity ?? DEFAULT_BACKDROP_OPACITY}
           />
         )}

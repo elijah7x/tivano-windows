@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 //
-// P2-47 — v3.0.0 Weather window (AppModel+Weather.swift, HeroWeather.swift,
+// P0-22 — macOS v3.4.0 Weather window (AppModel+Weather.swift, HeroWeather.swift,
 // ThreadActivityStatus.swift, SidebarPorthole.swift, AppSettings.swift):
 // replaces the interactive v2 Skylight card with a three-mode Weather window
 // (Porthole / Full window / Off) whose sky follows the time of day and whose
@@ -156,8 +156,15 @@ export function resolveGlobalWeatherSnapshot(
   threads: readonly ChatThread[],
   projects?: readonly Project[],
   finishFlashes?: Readonly<Record<string, "done" | "error" | "interrupted">>,
+  activity?: {
+    readonly limitResumesAt?: Readonly<Record<string, number>> | undefined;
+    readonly activeTaskThreadIds?: readonly string[] | undefined;
+  },
 ): HeroWeatherSnapshot {
   const shelvedIds = new Set<string>();
+  const activeTaskIds = new Set(activity?.activeTaskThreadIds ?? []);
+  const waitsForLimit = (id: string): boolean => activity?.limitResumesAt?.[id] !== undefined;
+  const hasRuntimeWork = (th: ChatThread): boolean => activeTaskIds.has(th.id) || waitsForLimit(th.id);
   if (projects) {
     for (const p of projects) {
       if (p.isShelved) shelvedIds.add(p.id);
@@ -184,7 +191,7 @@ export function resolveGlobalWeatherSnapshot(
     if (th.turn?.question?.status === "pending") {
       questionParents.add(parentId);
     }
-    if (th.turn?.status === "running" || th.hydraHead?.status === "running") {
+    if (th.turn?.status === "running" || th.hydraHead?.status === "running" || hasRuntimeWork(th)) {
       workingParents.add(parentId);
     }
   }
@@ -199,7 +206,7 @@ export function resolveGlobalWeatherSnapshot(
       threadActivityStatus(th, {
         needsApproval: approvalParents.has(th.id),
         needsAnswer: questionParents.has(th.id),
-        isWorking: workingParents.has(th.id),
+        isWorking: workingParents.has(th.id) || hasRuntimeWork(th),
         flashStatus: finishFlashes?.[th.id],
       }),
     );
@@ -303,6 +310,11 @@ export class PortholeHold {
   private lastLive: HeroWeather = IDLE_WEATHER;
   private hasSeeded = false;
   private wasActive = false;
+
+  /** The most recent observed input, even while a stronger result is held. */
+  get lastLiveWeather(): HeroWeather {
+    return this.lastLive;
+  }
 
   /** `isActive`: the sidebar is on screen and Settings does not cover it. */
   effectiveWeather(isActive: boolean, live: HeroWeather, now: number): HeroWeather {

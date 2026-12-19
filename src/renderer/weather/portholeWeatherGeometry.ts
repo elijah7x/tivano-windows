@@ -2,7 +2,7 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 //
 // Line-by-line port of Tivano/UI/Common/PortholeWeatherGeometry.swift
-// (macOS v3.2.2). Every path, constant and spec is the macOS value.
+// (macOS v3.4.0). Every path, constant and spec is the macOS value.
 
 import { CGPath, pt, rect, rotationAffine, rounded, scaleAffine, type Point, type Rect } from "./coreAnimation";
 

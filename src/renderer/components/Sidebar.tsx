@@ -1534,8 +1534,11 @@ export function Sidebar(props: {
           threads={snapshot.threads}
           projects={snapshot.projects}
           finishFlashes={props.finishFlashes}
+          limitResumesAt={snapshot.limitResumesAt}
+          activeTaskThreadIds={snapshot.activeTaskThreadIds}
           settingsOpen={props.settingsOpen}
           isDragging={props.isDragging}
+          revision={snapshot.rev}
         />
       )}
       {props.inPopover ? (
