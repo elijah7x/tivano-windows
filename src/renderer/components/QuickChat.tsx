@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
-import { TURN_TEXT_LIMIT } from "../../shared/types";
+import { TURN_TEXT_LIMIT, defaultBackdropOpacityForThemeStyle, resolveAppLanguage } from "../../shared/types";
 import type {
   AppInfo,
   ChatThread,
@@ -345,11 +345,19 @@ function QuickChatInner() {
         mq?.matches ?? false,
         snapshot.settings.appearanceMode ?? "system",
         snapshot.info?.systemAccentColor ?? null,
+        snapshot.settings.themeStyle ?? "liquidGlass",
+        snapshot.settings.backdropOpacity ?? defaultBackdropOpacityForThemeStyle(snapshot.settings.themeStyle ?? "liquidGlass"),
       );
     apply();
     mq?.addEventListener("change", apply);
     return () => mq?.removeEventListener("change", apply);
-  }, [snapshot?.settings.theme, snapshot?.settings.appearanceMode, snapshot?.info?.systemAccentColor]);
+  }, [
+    snapshot?.settings.theme,
+    snapshot?.settings.themeStyle,
+    snapshot?.settings.appearanceMode,
+    snapshot?.settings.backdropOpacity,
+    snapshot?.info?.systemAccentColor,
+  ]);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -1925,7 +1933,7 @@ export function QuickChat() {
       void api()
         .invoke("state:get", {})
         .then((r) => {
-          if (!cancelled) setLang((r as Snapshot).settings.language);
+          if (!cancelled) setLang(resolveAppLanguage((r as Snapshot).settings.language));
         })
         .catch(() => undefined);
     };

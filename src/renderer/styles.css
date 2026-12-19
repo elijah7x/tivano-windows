@@ -6514,6 +6514,20 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   background-position: center;
   pointer-events: none;
 }
+/* v3.4.0 WindowBackdrop.wallpaperVeil: Texture keeps a light veil over
+   wallpaper so its frosted finish survives the picture. */
+.wp-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: #fff;
+  opacity: 0.1;
+  pointer-events: none;
+}
+:root[data-appearance="dark"] .wp-veil {
+  background: #000;
+  opacity: 0.14;
+}
 .app > .sidebar,
 .app > .chat-stack { position: relative; z-index: 1; }
 /* Behind a wallpaper or the full-window weather, surfaces go translucent like
@@ -10428,4 +10442,214 @@ html[data-paused="1"] .settings-back-mark {
 .hydra-stage-capsule:hover .hydra-chevron.right,
 .hydra-stage-capsule:focus-visible .hydra-chevron.right {
   opacity: 1;
+}
+
+/* P0-23 — v3.4.0 AppearanceSettingsPage/WallpaperCard theme-style surfaces. */
+:root {
+  --sidebar-canvas: var(--surface-2);
+  --elevated-surface: var(--surface-2);
+  --card-surface: var(--surface-2);
+  --user-bubble-fill: color-mix(in srgb, var(--accent) 14%, transparent);
+  --selection-surface: var(--surface-3);
+  --border-strong: var(--border);
+  --text-faint: color-mix(in srgb, var(--text) 45%, transparent);
+}
+
+.sidebar {
+  background: var(--sidebar-canvas);
+}
+
+.user-bubble-shape path {
+  fill: var(--user-bubble-fill);
+}
+
+:root[data-theme-style="create"] .chrome-card {
+  background: var(--card-surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgba(28, 25, 20, 0.05);
+}
+
+:root[data-theme-style="create"] .chrome-popover-menu,
+:root[data-theme-style="create"] .modal,
+:root[data-theme-style="create"] .settings-tray-popover {
+  background: var(--elevated-surface);
+}
+
+:root[data-theme-style="create"] .chrome-row-divider,
+:root[data-theme-style="create"] .chrome-card .chrome-row + .chrome-row {
+  border-color: var(--border);
+  background: var(--border);
+}
+
+.theme-style-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.chrome-section > .chrome-card + .wp-card {
+  margin-top: 12px;
+}
+
+.creation-disabled-row,
+.wp-card.disabled {
+  opacity: 0.5;
+}
+
+.backdrop-opacity-control,
+.wp-softness-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.backdrop-opacity-slider,
+.wp-softness-slider {
+  width: 140px;
+  flex: 0 0 140px;
+}
+
+.slider-end-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--text-2);
+  flex: 0 0 auto;
+}
+
+.slider-end {
+  width: 12px;
+  height: 12px;
+}
+
+.drop-sharp::before,
+.drop-blurred::before {
+  content: "";
+  width: 7px;
+  height: 9px;
+  border: 1.2px solid currentColor;
+  border-radius: 5px 5px 6px 6px;
+  border-top-left-radius: 6px 8px;
+  transform: rotate(45deg);
+  box-sizing: border-box;
+}
+
+.drop-blurred::before {
+  background: currentColor;
+}
+
+.stock-reset {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.stock-reset:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.wp-card {
+  display: block;
+}
+
+button.wp-preview {
+  position: relative;
+  display: block;
+  width: calc(100% - 32px);
+  height: 150px;
+  min-height: 150px;
+  margin: 16px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text-2);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+button.wp-preview:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+button.wp-preview.targeted {
+  transform: scale(1.02);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.wp-preview-image {
+  position: absolute;
+  inset: -28px;
+  background-size: cover;
+  background-position: center;
+}
+
+.wp-mock-window {
+  position: absolute;
+  left: 20%;
+  top: 20%;
+  width: 60%;
+  height: 60%;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 5px 20px rgba(0, 0, 0, 0.16);
+}
+
+.wp-mock-dots {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  display: flex;
+  gap: 4px;
+}
+
+.wp-mock-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.48);
+}
+
+.wp-empty-copy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: calc(12px + var(--fs-ui-off));
+}
+
+.wp-empty-copy svg {
+  width: 25px;
+  height: 25px;
+}
+
+.wp-installing {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--surface) 48%, transparent);
+  color: var(--text);
+  font-size: 22px;
+}
+
+:root[data-theme-style="create"] .sidebar.sidebar-tray {
+  background: var(--sidebar-canvas);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgba(28, 25, 20, 0.05);
+  backdrop-filter: none;
 }

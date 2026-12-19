@@ -4,7 +4,8 @@
 // row (upstream VersionSettingsPage.swift + WhatsNewViews.swift).
 
 import { useState } from "react";
-import type { LanguageId, Settings, WhatsNewDigest, WhatsNewInfo } from "../../shared/types";
+import type { AppLanguageId, Settings, WhatsNewDigest, WhatsNewInfo } from "../../shared/types";
+import { resolveAppLanguage } from "../../shared/types";
 import {
   RELEASE_NOTE_CATEGORIES,
   hasWhatsNewContent,
@@ -28,10 +29,10 @@ const CATEGORY_META: Record<
 
 export function selectWhatsNewDigest(
   info: WhatsNewInfo | undefined,
-  language: LanguageId,
+  language: AppLanguageId,
 ): WhatsNewDigest | undefined {
   if (!info) return undefined;
-  return language === "zh-Hans" ? info["zh-Hans"] : info.en;
+  return resolveAppLanguage(language) === "zh-Hans" ? info["zh-Hans"] : info.en;
 }
 
 export function WhatsNewBanner(props: {

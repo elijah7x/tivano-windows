@@ -45,6 +45,7 @@ function Swatch({
 export function AppearanceSplitCircleButton(props: {
   mode: AppearanceMode;
   onChange: (mode: AppearanceMode) => void;
+  disabled?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();
   const title = t(appearanceModeTitle(props.mode));
@@ -57,6 +58,7 @@ export function AppearanceSplitCircleButton(props: {
       title={title}
       aria-label={title}
       data-appearance-mode={props.mode}
+      disabled={props.disabled}
       onClick={() => props.onChange(nextAppearanceMode(props.mode))}
     >
       <span

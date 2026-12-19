@@ -1,7 +1,8 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 
-import type { LanguageId } from "../shared/types";
+import type { AppLanguageId, LanguageId } from "../shared/types";
+import { resolveAppLanguage } from "../shared/types";
 
 export const MAIN_STRINGS = {
   "Tivano Windows Dev — Terminal validation candidate": {
@@ -175,11 +176,12 @@ export const MAIN_STRINGS = {
 } as const satisfies Record<string, Record<Exclude<LanguageId, "en">, string>>;
 
 export function mainT(
-  lang: LanguageId,
+  lang: AppLanguageId,
   key: keyof typeof MAIN_STRINGS,
   vars?: string[],
 ): string {
-  let s = lang === "en" ? (key as string) : MAIN_STRINGS[key][lang];
+  const concrete = resolveAppLanguage(lang);
+  let s = concrete === "en" ? (key as string) : MAIN_STRINGS[key][concrete];
   if (vars?.length) {
     let i = 0;
     s = s.replace(/%@|%d/g, (m) => (i < vars.length ? vars[i++]! : m));

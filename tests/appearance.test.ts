@@ -24,7 +24,8 @@ type InternalSettingsKeys =
   | "controlLeftAlpha"
   | "wallpaper"
   | "whatsNewInstalledVersion"
-  | "whatsNewPreviousVersion";
+  | "whatsNewPreviousVersion"
+  | "accentThemeBeforeCreation";
 type AssertNever<T> = [T] extends [never] ? true : never;
 const setSettingsKeysAreSettings: AssertNever<Exclude<keyof SetSettingsPatch, keyof Settings>> = true;
 const writableSettingsAreSettable: AssertNever<
@@ -153,11 +154,34 @@ describe("P2-62 retired settings migration", () => {
     store3.close();
   });
 
+  it("syncs Creation with Coral Red and restores the prior accent when leaving it", () => {
+    const root = freshRoot();
+    const { store, engine } = makeEngine(root);
+    engine.setSettings({ theme: "github" });
+    engine.setSettings({ themeStyle: "create" });
+    expect(engine.snapshot().settings.theme).toBe("claude");
+    expect(engine.snapshot().settings.accentThemeBeforeCreation).toBe("github");
+    engine.setSettings({ themeStyle: "texture" });
+    expect(engine.snapshot().settings.theme).toBe("github");
+    expect(engine.snapshot().settings.accentThemeBeforeCreation).toBeUndefined();
+
+    engine.setSettings({ themeStyle: "create" });
+    engine.setSettings({ themeStyle: "liquidGlass" });
+    expect(engine.snapshot().settings.theme).toBe("github");
+    store.close();
+
+    const again = makeEngine(root);
+    expect(again.engine.snapshot().settings.theme).toBe("github");
+    expect(again.engine.snapshot().settings.themeStyle).toBe("liquidGlass");
+    again.store.close();
+  });
+
   it("round-trips every Engine.setSettings field through a clean reopen", () => {
     const root = freshRoot();
     const { store, engine } = makeEngine(root);
     const patch: Required<SetSettingsPatch> = {
       theme: "nord",
+      themeStyle: "texture",
       appearanceMode: "dark",
       language: "zh-Hans",
       chimeWhenFinished: false,

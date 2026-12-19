@@ -5,6 +5,8 @@
 // Merge row needs a forge target, intentionally absent) and P2-62
 // retired Performance Mode absence.
 
+import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
+
 export async function runAppearanceChecks({
   launch,
   instances,
@@ -112,6 +114,67 @@ export async function runAppearanceChecks({
   await page.waitForSelector(".settings-modal", { timeout: 8000 });
   const pmBtn = page.locator('button[role="switch"]', { hasText: "Performance Mode" });
   verify("PM-01 retired Performance Mode switch absent", (await pmBtn.count()) === 0);
+
+  // ---- P0-23: v3.4.0 AppearanceSettingsPage -----------------------------
+  const languageSelect = page.locator('[data-settings-field="app-language"]');
+  await languageSelect.waitFor({ timeout: 5000 });
+  await languageSelect.click();
+  const languagePopover = page.locator(".chrome-select-popover").last();
+  await languagePopover.waitFor({ state: "visible", timeout: 5000 });
+  const languageValues = await languagePopover.evaluate((root) =>
+    [...root.querySelectorAll("[data-select-value]")].map((el) => el.getAttribute("data-select-value")),
+  );
+  await page.keyboard.press("Escape");
+  verify(
+    "AP-01 language picker leads with System default",
+    languageValues.join("|") === "system|en|zh-Hans|zh-Hant|ja|ko|fr",
+    languageValues,
+  );
+
+  await chooseChromeSelect(page, languageSelect, "zh-Hans");
+  await page.waitForFunction(() => document.documentElement.lang === "zh-Hans", null, { timeout: 5000 });
+  verify(
+    "AP-02 explicit language applies without restart",
+    (await page.locator(".settings-pane", { hasText: "外观" }).count()) > 0,
+  );
+  await chooseChromeSelect(page, languageSelect, "en");
+  await page.waitForFunction(() => document.documentElement.lang === "en", null, { timeout: 5000 });
+
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { theme: "breeze", appearanceMode: "dark" }),
+  );
+  await page.locator('[data-theme-style="create"]').click();
+  await waitSnap(
+    page,
+    (s) => s.settings.themeStyle === "create" && s.settings.theme === "claude",
+  );
+  await page.waitForFunction(() =>
+    document.documentElement.dataset.themeStyle === "create" &&
+    document.documentElement.dataset.appearance === "light" &&
+    document.documentElement.style.getPropertyValue("--surface") === "#FEFEFD",
+    null,
+    { timeout: 5000 },
+  );
+  verify("AP-03 Creation selects Coral Red, forces light and paints the frozen canvas", true);
+  verify(
+    "AP-04 Creation disables wallpaper and weather controls",
+    (await page.locator(".wp-card.disabled").count()) === 1 &&
+      (await page.locator('.weather-picker button[data-weather-mode="porthole"]').isDisabled()),
+  );
+
+  await page.locator('[data-theme-style="texture"]').click();
+  const afterTexture = await waitSnap(
+    page,
+    (s) => s.settings.themeStyle === "texture" && s.settings.theme === "breeze",
+  );
+  verify(
+    "AP-05 leaving Creation restores the remembered accent",
+    afterTexture.settings.accentThemeBeforeCreation === undefined,
+    {
+      theme: afterTexture.settings.theme,
+      restoreSlot: afterTexture.settings.accentThemeBeforeCreation,
+    },
+  );
   await page.keyboard.press("Escape");
 
   const c1 = await boundedClose(app, proc);

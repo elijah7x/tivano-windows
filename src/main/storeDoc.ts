@@ -25,11 +25,12 @@ import { SHORTCUT_COMMANDS, type KeyChord } from "../shared/shortcuts";
 import { MODEL_LIST_LIMIT, type ModelPreference } from "../shared/modelList";
 import {
   APPEARANCE_MODES,
-  LANGUAGE_IDS,
+  APP_LANGUAGE_IDS,
   PROVIDER_KINDS,
   RUNTIME_MODES,
   SCHEMA_VERSION,
   THEME_IDS,
+  THEME_STYLE_IDS,
   WEATHER_WINDOW_MODES,
   legacyAppearanceOfTheme,
   migrateLegacyTheme,
@@ -587,8 +588,10 @@ function stripRetiredSettings(raw: Record<string, unknown>): Record<string, unkn
 
 const vSettings = vObject({
   theme: vEnum(THEME_IDS),
+  themeStyle: vOptional(vEnum(THEME_STYLE_IDS)),
   appearanceMode: vOptional(vEnum(APPEARANCE_MODES)),
-  language: vEnum(LANGUAGE_IDS),
+  accentThemeBeforeCreation: vOptional(vEnum(THEME_IDS)),
+  language: vEnum(APP_LANGUAGE_IDS),
   alwaysAllow: vArray(vString, PERSIST_MAX_GRANTS),
   // Optional so every pre-A49 store loads verbatim — absent means the
   // frozen default (on).

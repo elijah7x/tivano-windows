@@ -262,6 +262,7 @@ describe("P2-42 preset picker UI", () => {
     const pair = { ...newHydraPair("mock"), name: "Synthetic team" };
     const settings: Settings = {
       ...defaultSettings(),
+      language: "en",
       hydraEnabled: true,
       hydraPairs: [pair],
       newThreadDefaultPairId: pair.id,
@@ -303,7 +304,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("P0-21 renders the frozen quick-chat card composition", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const snapshot = {
       projects: [],
       threads: [],
@@ -344,7 +345,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("P0-21 resizes Quick chat when provider slash rows arrive after the menu opens", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const info = { ...syntheticInfo("codex", "fixture"), supportsCompact: true as const };
     const project = {
       id: "11111111-1111-4111-8111-111111111111",
@@ -435,7 +436,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("P0-21 moves Quick chat slash selection to a hovered row", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const info = { ...syntheticInfo("codex", "fixture"), supportsCompact: true as const };
     const project = {
       id: "11111111-1111-4111-8111-111111111111",
@@ -524,7 +525,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("P0-21 refreshes, coalesces, and retries provider commands in the Quick chat skills chest", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const info = { ...syntheticInfo("codex", "fixture"), supportsCompact: true as const };
     const snapshot = quickCatalogSnapshot(settings, info);
     type SlashListResult = {
@@ -725,7 +726,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("shows a visible limit notice and keeps an over-limit Quick chat draft", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const snapshot = {
       projects: [],
       threads: [],
@@ -780,7 +781,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("shows localized failure notices and keeps Quick chat drafts when send or expand fails", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const snapshot = {
       projects: [],
       threads: [],
@@ -863,7 +864,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("restores the caret after removing a context-row token through requestAnimationFrame", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const info = syntheticInfo("mock");
     const snapshot = quickCatalogSnapshot(settings, info);
     const filePath = "src/alpha.ts";
@@ -980,7 +981,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("restores Quick chat editor focus when failed download sends keep the panel open", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const snapshot = {
       projects: [],
       threads: [],
@@ -1095,7 +1096,7 @@ describe("P2-42 preset picker UI", () => {
   });
 
   it("restores Quick chat editor focus after panel actions so Escape and typing still work", async () => {
-    const settings: Settings = { ...defaultSettings(), hydraEnabled: true };
+    const settings: Settings = { ...defaultSettings(), language: "en", hydraEnabled: true };
     const snapshot = {
       projects: [],
       threads: [],
@@ -1288,6 +1289,7 @@ describe("P2-42 preset picker UI", () => {
     const pair = { ...newHydraPair("codex"), name: "Codex team" };
     const settings: Settings = {
       ...defaultSettings(),
+      language: "en",
       hydraEnabled: true,
       hydraPairs: [pair],
       newThreadDefaultPairId: pair.id,

@@ -222,12 +222,12 @@ describe("store document validation", () => {
     const s = new Store(root);
     const res = s.open();
     expect(res.recoveredFrom).toBeTruthy();
-    expect(res.data.settings.language).toBe("en");
+    expect(res.data.settings.language).toBe("system");
     s.close();
   });
 
   it("persists all supported P2-49 languages and rejects unknown language values", () => {
-    for (const lang of ["zh-Hant", "ja", "ko", "fr"] as const) {
+    for (const lang of ["system", "zh-Hant", "ja", "ko", "fr"] as const) {
       const root = fresh();
       const doc = emptyStore();
       doc.settings.language = lang;
@@ -245,7 +245,7 @@ describe("store document validation", () => {
     const badStore = new Store(badRoot);
     const badRes = badStore.open();
     expect(badRes.recoveredFrom).toBeTruthy();
-    expect(badRes.data.settings.language).toBe("en");
+    expect(badRes.data.settings.language).toBe("system");
     badStore.close();
   });
 

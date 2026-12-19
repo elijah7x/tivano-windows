@@ -4,7 +4,8 @@
 // frozen baseline's Localizable.xcstrings where the key exists upstream;
 // phase-1-only keys are translated faithfully in the same style.
 
-import type { LanguageId } from "../shared/types";
+import type { AppLanguageId, LanguageId } from "../shared/types";
+import { resolveAppLanguage } from "../shared/types";
 import { hydraBackupMessageTemplate } from "../shared/hydraBackupMessages";
 import { zhHant } from "./locales/zh-Hant";
 import { ja } from "./locales/ja";
@@ -2656,6 +2657,34 @@ const zhHans: Record<string, string> = {
   "Revert this turn and everything after it?": "要从这一轮开始还原吗？",
   "Files go back to how they were before this turn, and this turn and anything after it leave the conversation.": "文件会恢复到本轮之前的状态，本轮及之后的内容都会从对话中移除。",
   "Revert": "还原",
+  // P0-23 appearance page (v3.4.0 AppearanceSettingsPage/WallpaperCard).
+  "System default": "系统默认",
+  "Changes apply immediately.": "更改会立即生效。",
+  "Theme and style": "主题和样式",
+  "Light · Solid · Serif": "浅色 · 纯色 · 衬线",
+  "Left lets the window base through a little; right deepens the page tone.": "左侧让窗口底色稍微透出；右侧加深页面色调。",
+  "How much shows through the window": "窗口透出的程度",
+  "Creation starts on Coral Red each time and stays light.": "创作每次都会从珊瑚红开始，并保持浅色。",
+  "Window transparency": "窗口透明度",
+  "Back to the stock look": "恢复默认外观",
+  "Transparent": "透明",
+  "Solid": "纯色",
+  "Drop a picture here, or choose one": "把图片拖到这里，或选择一张",
+  "That is not a picture.": "这不是图片。",
+  "Fills the window edge to edge under the interface; the transparency slider controls how strongly it shows through the app surfaces": "图片会在界面下铺满整个窗口；透明度滑块控制它透过应用表面的程度",
+  "A picture of your own behind the interface, mixed into the window by the transparency slider": "在界面后使用你自己的图片，并通过透明度滑块融入窗口",
+  "Blur": "模糊",
+  "Blurs the picture so text stays easy to read": "模糊图片，让文字保持清晰易读",
+  "Back to sharp": "恢复清晰",
+  "Sharp": "清晰",
+  "Blurred": "模糊",
+  "Wallpaper softness": "壁纸柔和度",
+  "Wallpaper picture": "壁纸图片",
+  "Available in the Liquid Glass and Texture themes.": "可在液态玻璃和质感主题中使用。",
+  "Full window is available in the Liquid Glass theme.": "全窗口天气可在液态玻璃主题中使用。",
+  "Liquid Glass": "液态玻璃",
+  "Texture": "质感",
+  "Creation": "创作",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -2670,8 +2699,9 @@ const dictionaries: Record<LanguageId, Record<string, string>> = {
   fr
 };
 
-export function translate(lang: LanguageId, key: string, vars?: string[]): string {
-  let s = dictionaries[lang][key] ?? hydraBackupMessageTemplate(lang, key) ?? key;
+export function translate(lang: AppLanguageId, key: string, vars?: string[]): string {
+  const concrete = resolveAppLanguage(lang);
+  let s = dictionaries[concrete][key] ?? hydraBackupMessageTemplate(concrete, key) ?? key;
   // Upstream uses %@ for objects and %d for counts — both are positional.
   if (vars?.length) {
     let i = 0;

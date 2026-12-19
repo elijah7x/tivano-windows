@@ -16,7 +16,7 @@ import {
 import { MCP_CATALOG } from "../src/shared/mcpCatalog";
 import { MAIN_STRINGS, mainT } from "../src/main/mainStrings";
 import { formatReset } from "../src/main/usageLimit";
-import { LANGUAGE_IDS, LANGUAGE_LABELS } from "../src/shared/types";
+import { APP_LANGUAGE_IDS, LANGUAGE_IDS, LANGUAGE_LABELS, resolveAppLanguage } from "../src/shared/types";
 import { THEMES } from "../src/renderer/theme";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,32 @@ describe("i18n", () => {
     for (const k of zhHansKeys()) {
       const v = translate("zh-Hans", k);
       expect(v.length, k).toBeGreaterThan(0);
+    }
+  });
+
+  it("models System default as a persisted app language and resolves host locales", () => {
+    expect(APP_LANGUAGE_IDS).toEqual(["system", ...LANGUAGE_IDS]);
+    expect(resolveAppLanguage("system", "zh-CN")).toBe("zh-Hans");
+    expect(resolveAppLanguage("system", "zh-Hant-TW")).toBe("zh-Hant");
+    expect(resolveAppLanguage("system", "zh-HK")).toBe("zh-Hant");
+    expect(resolveAppLanguage("system", "ja-JP")).toBe("ja");
+    expect(resolveAppLanguage("system", "ko-KR")).toBe("ko");
+    expect(resolveAppLanguage("system", "fr-CA")).toBe("fr");
+    expect(resolveAppLanguage("system", "de-DE")).toBe("en");
+    expect(resolveAppLanguage("zh-Hans", "en-US")).toBe("zh-Hans");
+  });
+
+  it("follows the host language preference list for System default", () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { languages: ["de-DE", "zh-Hant-HK", "fr-FR"], language: "de-DE" },
+    });
+    try {
+      expect(resolveAppLanguage("system")).toBe("zh-Hant");
+    } finally {
+      if (original) Object.defineProperty(globalThis, "navigator", original);
+      else delete (globalThis as { navigator?: unknown }).navigator;
     }
   });
 
