@@ -690,7 +690,21 @@ describe("P2-01 ClientStore composer predictions", () => {
     expect(store.prediction("t1")).toBe("Suggested");
     store.apply({
       type: "settings-changed",
-      settings: { ...s.settings, textGeneration: "off" },
+      settings: { ...s.settings, textGeneration: "automatic", promptPredictionsEnabled: false },
+    });
+    expect(store.prediction("t1")).toBeUndefined();
+
+    store.apply({
+      type: "settings-changed",
+      settings: { ...s.settings, textGeneration: "automatic", promptPredictionsEnabled: true },
+    });
+    store.apply({ type: "turn-status", threadId: "t1", turnId: "u1", status: "done" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.prediction("t1")).toBe("Suggested");
+    store.apply({
+      type: "settings-changed",
+      settings: { ...s.settings, textGeneration: "off", promptPredictionsEnabled: true },
     });
     expect(store.prediction("t1")).toBeUndefined();
   });

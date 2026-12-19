@@ -1730,6 +1730,8 @@ export const ja: Record<string, string> = {
   "Shortcut": "ショートカット",
   "Another app or macOS is using this shortcut. Choose another.": "別のアプリまたは macOS がこのショートカットを使用しています。別のキーを選択してください。",
   "Add ⌘, ⌃ or ⌥ so the shortcut works in every app.": "すべてのアプリでショートカットが機能するよう、⌘、⌃、または ⌥ を含めてください。",
+  "Add Ctrl or Alt so the shortcut works in every app.": "すべてのアプリでショートカットが機能するよう、Ctrl または Alt を含めてください。",
+  "Press keys…": "キーを押してください…",
   "%@ already uses this shortcut.": "%@ ではすでにこのショートカットが使用されています。",
   "Sign in": "サインイン",
   "Connect": "接続",
@@ -2461,4 +2463,26 @@ export const ja: Record<string, string> = {
   "Could not remove worktree": "worktree を削除できませんでした",
   "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.": "このサブエージェントの未完了の作業を保持できませんでした。再試行できるようコピーは保持されています。",
   "The worktree has changes or could not be inspected. Its files were kept.": "worktree に変更があるか、確認できませんでした。ファイルは保持されています。",
+  "Place in: %@": "配置先：%@",
+  "Where new threads go": "新しいスレッドの配置場所",
+  "Default permission": "デフォルトの権限",
+  "Project combos take priority. Otherwise, Last selection uses the current or most recent model; a selected model stays fixed.": "プロジェクトのコンボが優先されます。それ以外の場合、「前回の選択」では現在または直近のモデルが使われ、指定したモデルは固定されます。",
+  "Default model and sub-agents": "デフォルトモデルとサブエージェント",
+  "New thread defaults": "新規スレッドの既定値",
+  "This is how a new thread opens. Click any control to change its default.": "新しいスレッドを開いたときの初期状態です。各コントロールをクリックしてデフォルトを変更できます。",
+  "Conversation interface": "会話インターフェース",
+  "Prevents idle sleep while tasks run; “Keep computer and screen awake” also keeps the display lit. Closing the lid still sleeps unless the computer is plugged in with an external display.": "タスク実行中のアイドルスリープを防ぎます。「コンピューターと画面をスリープさせない」では画面も点灯したままになります。外部ディスプレイに接続し電源に接続している場合を除き、蓋を閉じるとスリープします。",
+
+  "Compact replies": "簡潔な返答",
+  "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats.": "短く直接的な回答を求め、冗長な表現、繰り返しの要約、要求されていない大きなコード出力を省きます。既存のチャットをリセットせず、次のメッセージからすぐ有効になります。",
+
+  "Composer predictions": "入力欄の予測",
+  "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "応答の後、空の入力欄に次のメッセージ候補を提案します。Tab または → キーで採用できます。",
+  "Turn on a background model in Settings › Model selection to use composer predictions.": "入力欄の予測を使うには、「設定 › モデル選択」でバックグラウンドモデルをオンにしてください。",
+  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "「初回のみ命名」は最初のメッセージからスレッド名を付けます。「継続的に更新」は作業が進むにつれて数ターンごとに名前を更新します。手動で設定したタイトルは変更されません。",
+  "Turn on a background model in Settings › Model selection to name threads automatically.": "スレッドを自動命名するには、「設定 › モデル選択」でバックグラウンドモデルをオンにしてください。",
+
+  "Background models": "バックグラウンドモデル",
+  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "スレッドタイトル、スレッドの手がかり、入力欄の予測、コミットメッセージ、その他のバックグラウンド処理に使われます。",
+
 };

@@ -1730,6 +1730,8 @@ export const fr: Record<string, string> = {
   "Shortcut": "Raccourci",
   "Another app or macOS is using this shortcut. Choose another.": "Une autre app ou macOS utilise déjà ce raccourci. Choisissez-en un autre.",
   "Add ⌘, ⌃ or ⌥ so the shortcut works in every app.": "Ajoutez ⌘, ⌃ ou ⌥ pour que le raccourci fonctionne dans toutes les apps.",
+  "Add Ctrl or Alt so the shortcut works in every app.": "Ajoutez Ctrl ou Alt pour que le raccourci fonctionne dans toutes les apps.",
+  "Press keys…": "Appuyez sur les touches…",
   "%@ already uses this shortcut.": "%@ utilise déjà ce raccourci.",
   "Sign in": "Se connecter",
   "Connect": "Connecter",
@@ -2461,4 +2463,26 @@ export const fr: Record<string, string> = {
   "Could not remove worktree": "Impossible de supprimer le worktree",
   "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.": "Le travail inachevé du sous-agent n’a pas pu être préservé. Sa copie a été conservée pour vous permettre de réessayer.",
   "The worktree has changes or could not be inspected. Its files were kept.": "Le worktree contient des modifications ou n’a pas pu être inspecté. Ses fichiers ont été conservés.",
+  "Place in: %@": "Placer dans : %@",
+  "Where new threads go": "Emplacement des nouvelles conversations",
+  "Default permission": "Autorisation par défaut",
+  "Project combos take priority. Otherwise, Last selection uses the current or most recent model; a selected model stays fixed.": "Les combinaisons du projet ont priorité. Sinon, « Dernière sélection » utilise le modèle actuel ou le plus récent ; un modèle choisi reste fixe.",
+  "Default model and sub-agents": "Modèle et sous-agents par défaut",
+  "New thread defaults": "Réglages par défaut des nouvelles conversations",
+  "This is how a new thread opens. Click any control to change its default.": "Voici comment s’ouvre une nouvelle conversation. Cliquez sur n’importe quel réglage pour modifier sa valeur par défaut.",
+  "Conversation interface": "Interface de conversation",
+  "Prevents idle sleep while tasks run; “Keep computer and screen awake” also keeps the display lit. Closing the lid still sleeps unless the computer is plugged in with an external display.": "Empêche la mise en veille pendant l’exécution des tâches ; « Maintenir l’ordinateur et l’écran actifs » garde aussi l’écran allumé. La fermeture du capot met en veille sauf si l’ordinateur est branché avec un écran externe.",
+
+  "Compact replies": "Réponses compactes",
+  "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats.": "Demande des réponses courtes et directes, sans formules superflues, résumés répétés ni longs blocs de code non sollicités. Les conversations existantes ne sont pas réinitialisées ; le réglage s’applique dès le message suivant.",
+
+  "Composer predictions": "Suggestions de saisie",
+  "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "Après une réponse, suggère votre prochain message probable dans la zone de saisie vide ; appuyez sur Tab ou → pour l’utiliser.",
+  "Turn on a background model in Settings › Model selection to use composer predictions.": "Activez un modèle en arrière-plan dans Réglages › Sélection du modèle pour utiliser les suggestions de saisie.",
+  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "« Nommer une fois » nomme la conversation d’après son premier message. « Mettre à jour en continu » la renomme tous les quelques tours lorsque le travail évolue. Les titres que vous définissez ne changent jamais.",
+  "Turn on a background model in Settings › Model selection to name threads automatically.": "Activez un modèle en arrière-plan dans Réglages › Sélection du modèle pour nommer automatiquement les conversations.",
+
+  "Background models": "Modèles d’arrière-plan",
+  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "Utilisés pour les titres de conversations, les repères de conversation, les suggestions de saisie, les messages de commit et les autres tâches d’arrière-plan.",
+
 };

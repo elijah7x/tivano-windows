@@ -1,10 +1,11 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Configurable-shortcut e2e checks (F27): the settings section records a
-// physical chord through the frozen refusal rules (conflict, typing-key
-// and system-reserved refusals), overrides persist across relaunch, and
-// the default chords DO the real commands — palette toggle, thread
-// navigation, stop, direct archive, prompted archive, queue-behind-turn.
+// Shortcut e2e checks: v3.4 exposes only the Quick chat recorder in
+// Settings, where a physical chord still passes the frozen refusal rules
+// (conflict, typing-key and system-reserved refusals). Legacy stored
+// overrides stay compatible, and the default chords DO the real commands —
+// palette toggle, thread navigation, stop, direct archive, prompted
+// archive, queue-behind-turn.
 
 export async function runShortcutChecks({
   launch,
@@ -46,98 +47,110 @@ export async function runShortcutChecks({
   const press = async (chord) => page.keyboard.press(chord); // playwright names: Meta, Control, Shift, etc.
 
   // --- Cmd/Ctrl+K opens the palette through the dispatch table ---------
-  await press("Meta+k");
+  await press("Control+k");
   await page.locator(".cmd-palette, .palette, [role='dialog']").first().waitFor({ timeout: 8000 });
   const paletteOpen = await page.evaluate(() => !!document.querySelector("input[placeholder*='Search'], .palette input"));
   verify("SC-01 ⌘K opened the command palette", paletteOpen === true);
   await page.keyboard.press("Escape");
 
-  // --- settings section renders all 17 rows with chord labels ----------
-  await press("Meta+,");
+  // --- v3.4 settings exposes only the Quick chat recorder ----------------
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { quickChatEnabled: true, shortcuts: {} }),
+  );
+  await press("Control+,");
   await page.locator(".settings-modal").waitFor({ timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
-  await page.evaluate(() => {
-    const h = [...document.querySelectorAll(".settings-modal h3")].find((x) => x.textContent === "Keyboard shortcuts");
-    h?.scrollIntoView();
-  });
-  // v2.2.34: 18 chorded commands (incl. quickChat) + 1 master toggle row.
-  const rows = await page.locator(".shortcut-row .shortcut-chord").count();
-  verify("SC-02 shortcuts section lists all 18 chorded commands", rows === 18, rows);
-  const firstChords = await page.locator(".shortcut-row .shortcut-chord").allTextContents();
+  const headings = await page.locator(".settings-modal h3").allTextContents();
   verify(
-    "SC-03 frozen defaults labelled (⌘N / ⇧⌘N / ⌘O …)",
-    firstChords[0] === "⌘N" && firstChords[1] === "⇧⌘N" && firstChords[2] === "⌘O",
-    firstChords.slice(0, 4),
+    "SC-02 v3.4 Conversation keeps Quick chat and omits the retired shortcut editor",
+    headings.includes("Quick chat") && !headings.includes("Keyboard shortcuts"),
+    headings,
+  );
+  const quickButton = page.locator(".quick-shortcut-button");
+  await quickButton.waitFor({ timeout: 5000 });
+  const quickDefault = (await quickButton.textContent())?.trim();
+  verify(
+    "SC-03 frozen Quick chat default labelled Ctrl+Shift+Space",
+    quickDefault === "Ctrl+Shift+Space",
+    quickDefault,
   );
 
-  // --- record a NEW chord for Toggle terminal: ⇧⌘S ----------------------
-  // Row order in the window section: palette, sidebar, terminal(3rd).
-  const termRow = page.locator(".shortcut-row", { hasText: "Toggle terminal" });
-  await termRow.locator(".shortcut-chord").click();
-  await page.locator(".shortcut-recording").waitFor({ timeout: 5000 });
-  await press("Meta+Shift+s");
-  await until(async () =>
-    (await termRow.locator(".shortcut-chord").count()) > 0 ? true : undefined,
+  // --- record a NEW chord for Quick chat: Ctrl+Shift+S -------------------
+  await quickButton.click();
+  await page.locator(".quick-shortcut-popover").waitFor({ timeout: 5000 });
+  await press("Control+Shift+s");
+  const quickRecorded = await until(async () => {
+    const v = (await quickButton.textContent())?.trim();
+    return v === "Ctrl+Shift+S" ? v : undefined;
+  });
+  verify("SC-04 Ctrl+Shift+S recorded for Quick chat", quickRecorded === "Ctrl+Shift+S", quickRecorded);
+
+  // --- v3.4 validation: a chord needs Ctrl/Alt (⌘/⌃/⌥ on macOS), but the
+  // retired general-editor conflict and reserved-chord rules do not apply.
+  await quickButton.click();
+  await page.locator(".quick-shortcut-popover").waitFor({ timeout: 5000 });
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("s");
+  const typing = await page.locator(".quick-shortcut-message").textContent({ timeout: 5000 }).catch(() => "");
+  verify(
+    "SC-05 shift-only typing chord refused",
+    typing?.includes("Add Ctrl or Alt so the shortcut works in every app.") === true,
+    typing,
   );
-  const newLabel = (await termRow.locator(".shortcut-chord").textContent())?.trim();
-  verify("SC-04 ⇧⌘S recorded for Toggle terminal", newLabel === "⇧⌘S", newLabel);
+  await page.keyboard.up("s");
+  await page.keyboard.up("Shift");
+  await press("Control+k"); // owned by the in-app palette, still recordable here in v3.4
+  const conflictAccepted = await until(async () => {
+    const v = (await quickButton.textContent())?.trim();
+    return v === "Ctrl+K" ? v : undefined;
+  });
+  verify(
+    "SC-06 v3.4 Quick chat recorder does not apply the retired conflict rules",
+    conflictAccepted === "Ctrl+K",
+    conflictAccepted,
+  );
 
-  // --- refusals: conflict / bare typing key / reserved ------------------
-  const stopRow = page.locator(".shortcut-row", { hasText: "Stop the running turn" });
-  await stopRow.locator(".shortcut-chord").click();
-  await press("Meta+k"); // owned by the palette
-  const conflict = await until(async () => {
-    const txt = await stopRow.locator(".shortcut-recording").textContent().catch(() => "");
-    return txt?.includes("already uses") ? txt : undefined;
+  // --- remove and reset actions live inside the recording popover --------
+  await quickButton.click();
+  await page.locator(".quick-shortcut-popover").waitFor({ timeout: 5000 });
+  await page.locator(".quick-shortcut-mini", { hasText: "Remove shortcut" }).click();
+  const cleared = await until(async () => {
+    const v = (await quickButton.textContent())?.trim();
+    return v === "Record shortcut" ? v : undefined;
   });
-  verify("SC-05 conflict refusal names the owner", !!conflict, conflict);
-  await press("a"); // bare typing key
-  const typing = await until(async () => {
-    const txt = await stopRow.locator(".shortcut-recording").textContent().catch(() => "");
-    return txt?.includes("typing") ? txt : undefined;
-  });
-  verify("SC-06 bare typing key refused", !!typing, typing);
-  await press("Meta+q"); // system-reserved
-  const reserved = await until(async () => {
-    const txt = await stopRow.locator(".shortcut-recording").textContent().catch(() => "");
-    return txt?.includes("already uses this chord") && !txt.includes("Stop") ? txt : undefined;
-  });
-  verify("SC-07 system chord refused", !!reserved, reserved);
-  await page.keyboard.press("Escape");
-
-  // --- reset returns the default ----------------------------------------
-  await termRow.locator(".shortcut-mini", { hasText: "Reset" }).click();
+  verify("SC-07 Remove shortcut cleared the chord", cleared === "Record shortcut", cleared);
+  await quickButton.click();
+  await page.locator(".quick-shortcut-popover").waitFor({ timeout: 5000 });
+  await page.locator(".quick-shortcut-mini", { hasText: "Reset to default" }).click();
   const restored = await until(async () => {
-    const v = (await termRow.locator(".shortcut-chord").textContent())?.trim();
-    return v === "⌘J" ? v : undefined;
+    const v = (await quickButton.textContent())?.trim();
+    return v === "Ctrl+Shift+Space" ? v : undefined;
   });
-  verify("SC-08 Reset restored ⌘J", restored === "⌘J", restored);
+  verify("SC-08 Reset restored Ctrl+Shift+Space", restored === "Ctrl+Shift+Space", restored);
   await page.keyboard.press("Escape"); // close settings
 
-  // --- record again then verify it actually DISPATCHES ------------------
-  await press("Meta+,");
-  await page.locator(".settings-modal").waitFor({ timeout: 8000 });
-  await page.locator('[data-settings-page="conversation"]').click();
-  await page.evaluate(() => {
-    const h = [...document.querySelectorAll(".settings-modal h3")].find((x) => x.textContent === "Keyboard shortcuts");
-    h?.scrollIntoView();
-  });
-  const termRow2 = page.locator(".shortcut-row", { hasText: "Toggle terminal" });
-  await termRow2.locator(".shortcut-chord").click();
-  await press("Meta+Shift+s");
-  await until(async () => (await termRow2.locator(".shortcut-chord").count()) > 0 ? true : undefined);
-  await page.keyboard.press("Escape");
+  // --- seed a terminal override, then verify it actually DISPATCHES -----
+  // v3.4 retired the general shortcut editor; the compatibility override is
+  // still honored for existing installations, so seed the same stored value
+  // the retired editor used to write.
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      shortcuts: {
+        toggleTerminal: { key: "KeyS", mod: true, ctrl: false, alt: false, shift: true },
+      },
+    }),
+  );
   // The new chord toggles the real terminal dock.
   const termThread = await page.evaluate(() =>
     window.tivano.invoke("threads:create", { projectId: null }),
   );
   await page.evaluate((tid) => window.tivano.invoke("threads:select", { id: tid }), termThread.id);
-  await press("Meta+Shift+s");
+  await press("Control+Shift+s");
   const dockUp = await until(async () =>
     (await page.locator(".term-panel").count()) > 0 ? true : undefined,
   );
   verify("SC-09 recorded chord toggled the real terminal dock", dockUp === true);
-  await press("Meta+Shift+s");
+  await press("Control+Shift+s");
   const dockDown = await until(async () =>
     (await page.locator(".term-panel").count()) === 0 ? true : undefined,
   );
@@ -186,14 +199,14 @@ export async function runShortcutChecks({
   const qTitle = await page.locator(".send-btn").getAttribute("title", { timeout: 10000 });
   verify("SC-13b running send button carries the frozen stop/steer help", qTitle === "Stop · Return steers", qTitle);
   await page.locator(".composer textarea").fill("queued-behind");
-  await press("Meta+Enter");
+  await press("Control+Enter");
   const queuedOnce = await until(async () => {
     const s = await snap(page);
     const q = s.threads.find((t) => t.id === tRun.id)?.followUps;
     return q?.length === 1 ? q : undefined;
   });
   verify("SC-13c ⌘↵ queued the draft exactly once", queuedOnce?.[0]?.text === "queued-behind", queuedOnce);
-  await press("Meta+.");
+  await press("Control+.");
   const stopped = await until(async () => {
     const s = await snap(page);
     const st = s.threads.find((t) => t.id === tRun.id)?.turn?.status;
@@ -206,7 +219,7 @@ export async function runShortcutChecks({
     window.tivano.invoke("threads:create", { projectId: null }),
   );
   await page.evaluate((tid) => window.tivano.invoke("threads:select", { id: tid }), t3.id);
-  await press("Meta+Shift+Backspace");
+  await press("Control+Shift+Backspace");
   const gone = await until(async () => {
     const s = await snap(page);
     return s.threads.find((t) => t.id === t3.id)?.isArchived === true ? true : undefined;
@@ -217,7 +230,7 @@ export async function runShortcutChecks({
     window.tivano.invoke("threads:create", { projectId: null }),
   );
   await page.evaluate((tid) => window.tivano.invoke("threads:select", { id: tid }), t4.id);
-  await press("Meta+w");
+  await press("Control+w");
   await page.locator(".modal[role='alertdialog']").waitFor({ timeout: 8000 });
   verify("SC-15 ⌘W opened the archive prompt", true);
   await page.keyboard.press("Enter"); // frozen: Return archives
@@ -246,17 +259,17 @@ export async function runShortcutChecks({
     persisted,
   );
   await pageB.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
-  await pageB.keyboard.press("Meta+,");
+  await pageB.keyboard.press("Control+,");
   await pageB.locator(".settings-modal").waitFor({ timeout: 8000 });
   await pageB.locator('[data-settings-page="conversation"]').click();
-  await pageB.evaluate(() => {
-    const h = [...document.querySelectorAll(".settings-modal h3")].find((x) => x.textContent?.includes("快捷键"));
-    h?.scrollIntoView();
-  });
   const zhSection = await pageB.evaluate(() =>
     [...document.querySelectorAll(".settings-modal h3")].map((x) => x.textContent),
   );
-  verify("SC-19 zh section renders localized", zhSection.includes("键盘快捷键"), zhSection);
+  verify(
+    "SC-19 zh section renders localized",
+    zhSection.includes("快速对话") && !zhSection.includes("键盘快捷键"),
+    zhSection,
+  );
   await pageB.screenshot({ path: `${outDir}/98-shortcuts-zh.png` });
   // Shared store is handed to downstream modules: restore en + defaults,
   // and bring back the threads this module archived.

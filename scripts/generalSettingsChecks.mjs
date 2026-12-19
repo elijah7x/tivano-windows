@@ -1,7 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F01 frozen General settings e2e — the "New threads" + "Conversation"
-// rows: Default location lands ordinary threads in the current project or
+// F01 frozen General settings e2e — the v3.4 "New thread defaults" and
+// "Conversation interface" rows: Default location lands ordinary threads in the current project or
 // Tasks; defaultWorkspaceMode=worktree binds a REAL worktree at create;
 // showsWorkingCard picks the working indicator's card/line surface.
 // defaultRuntimeMode's wire coverage lives in runtimeModeChecks;
@@ -14,15 +14,15 @@ import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const GIT = "/usr/bin/git";
+const GIT = process.platform === "win32" ? "git" : "/usr/bin/git";
 function git(cwd, args) {
   return execFileSync(GIT, args, {
     cwd,
     env: {
-      PATH: "/usr/bin:/bin",
+      ...(process.platform === "win32" ? process.env : { PATH: "/usr/bin:/bin" }),
       HOME: cwd,
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
     },
     encoding: "utf8",
   });
@@ -103,32 +103,29 @@ export async function runGeneralSettingsChecks({
   // transformed text; compare on the source casing via textContent.
   const h3s = await page.locator(".settings-modal h3").allTextContents();
   verify(
-    "GEN-01 New threads + Conversation sections render",
-    h3s.includes("New threads") && h3s.includes("Conversation"),
+    "GEN-01 v3.4 Conversation sections render",
+    h3s.includes("New thread defaults") && h3s.includes("Conversation interface"),
     h3s.slice(0, 6),
   );
   verify(
     "GEN-01b location/permissions/workspace pickers present",
-    (await page.locator('div[aria-label="Default location"]').count()) === 1 &&
-      (await page.locator('div[aria-label="Permissions"]').count()) === 1 &&
-      (await page.locator('div[aria-label="Workspace"]').count()) === 1 &&
-      (await page.locator('div[aria-label="Working line"]').count()) === 1,
+    (await page.locator('button[aria-label="Where new threads go"]').count()) === 1 &&
+      (await page.locator('button[aria-label="Default permission"]').count()) === 1 &&
+      (await page.locator('[role="radiogroup"][aria-label="Workspace"]').count()) === 1 &&
+      (await page.locator('[aria-label="Working line"]').count()) === 0,
   );
   const permActive = await page
-    .locator('div[aria-label="Permissions"] .chrome-segment.selected')
+    .locator('button[aria-label="Default permission"]')
     .innerText();
   verify(
-    "GEN-01c Permissions defaults to Full access (frozen)",
-    permActive.trim() === "Full access" &&
-      (await page
-        .locator('div[aria-label="Permissions"] .chrome-segment.selected [data-icon="exclamationmark.shield"]')
-        .count()) === 1,
+    "GEN-01c Default permission defaults to Full access (frozen)",
+    permActive.includes("Full access"),
     permActive,
   );
-  const wlActive = await page
-    .locator('div[aria-label="Working line"] .chrome-segment.selected')
-    .innerText();
-  verify("GEN-01d Working line defaults to Card", wlActive.trim() === "Card", wlActive);
+  verify(
+    "GEN-01d v3.4 retires the Working line settings control",
+    (await page.locator('[aria-label="Working line"]').count()) === 0,
+  );
   await page.keyboard.press("Escape");
 
   // ---- GEN-02: working indicator card/line while a turn runs ------------
@@ -185,7 +182,7 @@ export async function runGeneralSettingsChecks({
     window.tivano.invoke("settings:set", { newThreadLocation: "standalone" }),
   );
   // A project thread is selected; the ordinary shortcut still lands standalone.
-  await page.keyboard.press("Meta+n");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+n" : "Control+n");
   const s3 = await waitSnap(
     page,
     (s) =>

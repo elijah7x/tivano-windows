@@ -32,17 +32,8 @@ import { WeatherWindowThumbnail } from "./WeatherWindowThumbnail";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
 import { api, tryCall } from "../client";
-import { playFinishChime } from "../finishChime";
 import { AppearanceSplitCircleButton, ThemePicker } from "./ThemePicker";
-import { TokenActivitySection } from "./TokenActivitySection";
-import { ShortcutsSection } from "./ShortcutsSection";
 import { HydraSection } from "./HydraSection";
-import {
-  newChatPresetChoices,
-  newChatPresetStatus,
-  newChatPresetTitle,
-  newChatProviderAvailable,
-} from "../../shared/newChatDefault";
 import { McpSection } from "./McpSection";
 import { RemoteMcpSection } from "./RemoteMcpSection";
 import { ForgeSection } from "./ForgeSection";
@@ -50,15 +41,10 @@ import { WallpaperSection } from "./WallpaperSection";
 import { ModelListSettings } from "./ModelListSettings";
 import { ProvidersSection } from "./ProvidersSection";
 import { TextGenerationPicker } from "./TextGenerationPicker";
+import { ConversationSettingsPage } from "./ConversationSettingsPage";
 import { ArchiveSection } from "./ArchiveSection";
 import { VersionSection } from "./WhatsNewViews";
 import { CreditsSection } from "./CreditsSection";
-import {
-  RUNTIME_MODES,
-  RUNTIME_MODE_TITLE,
-  RUNTIME_MODE_SUMMARY,
-} from "./RuntimeModePicker";
-import { RuntimeModeIcon } from "./StatusIcons";
 import {
   fontSizesAreDefault,
   resolveFontSizes,
@@ -71,7 +57,6 @@ import {
   ChromeRow,
   ChromeRowDivider,
   ChromeSection,
-  ChromeSegmentedPicker,
   ChromeSelect,
   ChromeSwitch,
   ChromeTooltip,
@@ -90,8 +75,8 @@ export type SettingsPageId =
 
 /** SettingsPage order at the current v3.4.0 reference, minus pages whose
  *  feature areas do not exist on Windows yet (Token usage, Experimental,
- *  Extensions and Credits). The retired Shortcuts page is folded into
- *  Conversation, as v3.4.0 does for Quick Chat. */
+ *  Extensions and Credits). v3.4.0 no longer has a general Shortcuts
+ *  settings page; only the Quick Chat shortcut remains inside Conversation. */
 export const SETTINGS_PAGES: readonly { id: SettingsPageId; label: string }[] = [
   { id: "appearance", label: "Appearance" },
   { id: "conversation", label: "Conversation" },
@@ -102,14 +87,6 @@ export const SETTINGS_PAGES: readonly { id: SettingsPageId; label: string }[] = 
   { id: "storage", label: "Storage" },
   { id: "about", label: "Version" },
 ];
-
-/** P1-39: frozen per-mode Workspace summaries (upstream verbatim). */
-const WORKSPACE_MODE_SUMMARY = {
-  auto: "Edits your project folder directly, and creates a Git worktree when another chat is already active there.",
-  local: "Edits files directly in your project folder.",
-  worktree:
-    "Isolates each chat in its own Git worktree copy. Non-Git folders stay local.",
-} as const;
 
 /** Human-readable launch source: what produced this run's codex runtime. */
 function sourceLabel(
@@ -467,200 +444,7 @@ export function SettingsModal(props: {
         );
 
       case "conversation":
-        return (
-          <>
-            <TokenActivitySection daily={props.tokenActivity} />
-
-            <ChromeSection title={t("New threads")}>
-              <ChromeCard>
-
-            <ChromeRow
-              title={t("Default location")}
-              detail={t("By default, follow the latest chat's location, including Tasks. Applies only to ordinary new chats; creating a chat from a project still places it in that project.")}
-              control={
-                <ChromeSegmentedPicker
-                  ariaLabel={t("Default location")}
-                  value={settings.newThreadLocation ?? "recent"}
-                  options={[
-                    { value: "recent", label: t("Follow the latest chat") },
-                    { value: "standalone", label: t("Tasks (no project)") },
-                  ]}
-                  onChange={(value) => tryCall("settings:set", { newThreadLocation: value })}
-                />
-              }
-            />
-            <ChromeRow
-              title={t("Permissions")}
-              detail={t(RUNTIME_MODE_SUMMARY[settings.defaultRuntimeMode ?? "fullAccess"])}
-              control={
-                <ChromeSegmentedPicker
-                  ariaLabel={t("Permissions")}
-                  value={settings.defaultRuntimeMode ?? "fullAccess"}
-                  options={RUNTIME_MODES.map((m) => ({
-                    value: m,
-                    title: t(RUNTIME_MODE_SUMMARY[m]),
-                    label: (
-                      <>
-                        <RuntimeModeIcon mode={m} />
-                        {t(RUNTIME_MODE_TITLE[m])}
-                      </>
-                    ),
-                  }))}
-                  onChange={(value) => tryCall("settings:set", { defaultRuntimeMode: value })}
-                />
-              }
-            />
-            <ChromeRow
-              title={t("Workspace")}
-              detail={t(WORKSPACE_MODE_SUMMARY[settings.defaultWorkspaceMode ?? "auto"])}
-              control={
-                <ChromeSegmentedPicker
-                  ariaLabel={t("Workspace")}
-                  value={settings.defaultWorkspaceMode ?? "auto"}
-                  options={[
-                    { value: "auto", label: t("Auto") },
-                    { value: "local", label: t("Local") },
-                    { value: "worktree", label: t("New worktree") },
-                  ]}
-                  onChange={(value) => tryCall("settings:set", { defaultWorkspaceMode: value })}
-                />
-              }
-            />
-
-              </ChromeCard>
-            </ChromeSection>
-
-            <ChromeSection title={t("Conversation")}>
-              <ChromeCard>
-
-            <NewChatDefaultField settings={settings} info={info} />
-            <SettingsSwitchRow
-              title="Show thinking"
-              detail="The working line opens to the agent's thinking"
-              checked={settings.showReasoning === true}
-              onFlip={(next) => tryCall("settings:set", { showReasoning: next })}
-            />
-            <ChromeRow
-              title={t("Working line")}
-              detail={t("A card with the turn's progress bar, or a plain line")}
-              control={
-                <ChromeSegmentedPicker
-                  ariaLabel={t("Working line")}
-                  value={settings.showsWorkingCard !== false}
-                  options={[
-                    { value: true, label: t("Card") },
-                    { value: false, label: t("Line") },
-                  ]}
-                  onChange={(value) => tryCall("settings:set", { showsWorkingCard: value })}
-                />
-              }
-            />
-            <ChromeRow
-              title={t("Auto-shelve projects")}
-              detail={t("Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.")}
-              control={
-                <ChromeSegmentedPicker
-                  ariaLabel={t("Auto-shelve projects")}
-                  value={settings.autoShelveDays ?? 0}
-                  options={[
-                    { value: 0, label: t("Never") },
-                    { value: 3, label: t("3 days") },
-                    { value: 7, label: t("7 days") },
-                    { value: 14, label: t("14 days") },
-                  ]}
-                  onChange={(value) => tryCall("settings:set", { autoShelveDays: value })}
-                />
-              }
-            />
-
-              </ChromeCard>
-            </ChromeSection>
-
-            <ChromeSection title={t("Notifications")}>
-              <ChromeCard>
-
-            <SettingsSwitchRow
-              title="Recent downloads"
-              detail="The attach button offers recent downloads first"
-              checked={settings.recentDownloadsPicker !== false}
-              onFlip={(next) => tryCall("settings:set", { recentDownloadsPicker: next })}
-            />
-            <SettingsSwitchRow
-              title="Chime when a turn finishes"
-              detail="A soft chime, whether or not the thread is in view"
-              checked={settings.chimeWhenFinished !== false}
-              onFlip={(next) => {
-                if (next) playFinishChime();
-                tryCall("settings:set", { chimeWhenFinished: next });
-              }}
-            />
-            <SettingsSwitchRow
-              title="Confirm before deleting threads"
-              checked={settings.confirmBeforeDeleting !== false}
-              onFlip={(next) => tryCall("settings:set", { confirmBeforeDeleting: next })}
-            />
-            <SettingsSwitchRow
-              title="Continue after the usage limit resets"
-              detail="When a provider's usage limit stops a turn, wait for the advertised reset and send the continue message itself — a real request that spends from the account."
-              checked={settings.autoContinueAfterLimit === true}
-              onFlip={(next) => tryCall("settings:set", { autoContinueAfterLimit: next })}
-            />
-
-              </ChromeCard>
-            </ChromeSection>
-
-            <ChromeSection title={t("Sleep")}>
-              <ChromeCard>
-
-            <ChromeRow
-              title={t("Prevent sleep while tasks are running")}
-              detail={t("While tasks run, the computer won't doze off. Keep computer awake lets the screen turn off on its own; Keep computer and screen awake leaves it lit too, which helps when an agent needs to see a front end. Manual sleep and closing the lid still work.")}
-              control={
-                <ChromeSegmentedPicker
-                  ariaLabel={t("Prevent sleep while tasks are running")}
-                  value={settings.taskSleepMode ?? "off"}
-                  options={[
-                    { value: "off", label: t("Off") },
-                    { value: "system", label: t("Keep computer awake") },
-                    { value: "display", label: t("Keep computer and screen awake") },
-                  ]}
-                  onChange={(value) => tryCall("settings:set", { taskSleepMode: value })}
-                />
-              }
-            />
-
-              </ChromeCard>
-            </ChromeSection>
-
-            <ChromeSection title={t("Text generation")}>
-              <ChromeCard>
-
-            <TextGenerationPicker settings={settings} providerMode={info.mode} />
-            <ChromeRow
-              title={t("Thread titles")}
-              control={
-                <ChromeSegmentedPicker
-                  ariaLabel={t("Thread titles")}
-                  value={settings.threadTitles ?? "once"}
-                  disabled={(settings.textGeneration ?? "automatic") === "off"}
-                  options={[
-                    { value: "once", label: t("Name once") },
-                    { value: "updated", label: t("Keep updated") },
-                  ]}
-                  onChange={(value) => tryCall("settings:set", { threadTitles: value })}
-                />
-              }
-            />
-              </ChromeCard>
-            </ChromeSection>
-
-            <ShortcutsSection
-              shortcuts={settings.shortcuts}
-              quickChatEnabled={settings.quickChatEnabled === true}
-            />
-
-          </>
-        );
+        return <ConversationSettingsPage settings={settings} info={info} />;
 
       case "providers":
         return (
@@ -785,6 +569,14 @@ export function SettingsModal(props: {
       case "models":
         return (
           <>
+            <ChromeSection title={t("Background models")}>
+              <ChromeCard>
+                <TextGenerationPicker settings={settings} providerMode={info.mode} />
+              </ChromeCard>
+              <p className="conversation-settings-intro">
+                {t("Used for thread titles, thread cues, composer predictions, commit messages and other background work.")}
+              </p>
+            </ChromeSection>
             <h3>{t("Models")}</h3>
             <ModelListSettings />
           </>
@@ -1065,56 +857,5 @@ export function SettingsModal(props: {
         </div>
       </div>
     </div>
-  );
-}
-
-/** P2-42: Settings › Conversation default for new chats — Last selection
- *  or a sub-agent preset (its lead model and sub-agents). */
-function NewChatDefaultField(props: { settings: Settings; info: AppInfo }) {
-  const t = useT();
-  const { settings, info } = props;
-  const pairs = settings.hydraPairs ?? [];
-  const ctx = {
-    hydraOn: settings.hydraEnabled !== false,
-    providerId: info.mode,
-    providerAvailable: newChatProviderAvailable(info.mode, info.codex),
-  };
-  const chosen = settings.newThreadDefaultPairId;
-  const status = newChatPresetStatus(chosen, pairs, ctx);
-  const usable = new Set(newChatPresetChoices(pairs, ctx).map((p) => p.id));
-  const title = (p: (typeof pairs)[number]) =>
-    newChatPresetTitle(
-      p,
-      (prov) => t("Any %@ model", prov),
-      (lead) => t("%@ + itself", lead),
-    );
-  return (
-    <ChromeRow
-      title={t("Default model")}
-      detail={
-        status === "unavailable"
-          ? t("The selected pairing is unavailable. New chats will use Last selection.")
-          : undefined
-      }
-      control={
-        <ChromeSelect
-          className="model-select"
-          aria-label={t("Default model")}
-          value={chosen ?? ""}
-          onChange={(e) =>
-            tryCall("settings:set", { newThreadDefaultPairId: e.target.value || null })
-          }
-        >
-          <option value="">{t("Last selection")}</option>
-          {pairs
-            .filter((p) => usable.has(p.id) || p.id === chosen)
-            .map((p) => (
-              <option key={p.id} value={p.id}>
-                {usable.has(p.id) ? title(p) : t("%@ (unavailable)", title(p))}
-              </option>
-            ))}
-        </ChromeSelect>
-      }
-    />
   );
 }

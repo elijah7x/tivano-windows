@@ -592,6 +592,8 @@ export const requestValidators = {
     // F28: frozen chimeWhenFinished (default on) — a soft chime when a
     // turn finishes, whether or not the thread is in view.
     chimeWhenFinished: vOptional(vBoolean),
+    promptPredictionsEnabled: vOptional(vBoolean),
+    compactReplies: vOptional(vBoolean),
     autoContinueAfterLimit: vOptional(vBoolean),
     confirmBeforeDeleting: vOptional(vBoolean),
     // F05: the attach button offers recent downloads first (frozen

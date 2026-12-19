@@ -1730,6 +1730,8 @@ export const zhHant: Record<string, string> = {
   "Shortcut": "快速鍵",
   "Another app or macOS is using this shortcut. Choose another.": "其他應用程式或 macOS 正在使用此快速鍵，請改用其他組合。",
   "Add ⌘, ⌃ or ⌥ so the shortcut works in every app.": "請加入 ⌘、⌃ 或 ⌥，讓快速鍵在所有應用程式中都能運作。",
+  "Add Ctrl or Alt so the shortcut works in every app.": "請加入 Ctrl 或 Alt，讓快速鍵在所有應用程式中都能運作。",
+  "Press keys…": "請按下按鍵…",
   "%@ already uses this shortcut.": "%@ 已使用此快速鍵。",
   "Sign in": "登入",
   "Connect": "連線",
@@ -2461,4 +2463,26 @@ export const zhHant: Record<string, string> = {
   "Could not remove worktree": "無法移除 worktree",
   "The sub-agent's unfinished work could not be preserved. Its copy was kept so you can retry.": "無法保留此子代理尚未完成的工作。已保留其副本，方便你重试。",
   "The worktree has changes or could not be inspected. Its files were kept.": "worktree 有變更或無法檢查，已保留其中的檔案。",
+  "Place in: %@": "放置於：%@",
+  "Where new threads go": "新對話存放位置",
+  "Default permission": "預設權限",
+  "Project combos take priority. Otherwise, Last selection uses the current or most recent model; a selected model stays fixed.": "專案指定的模型搭配優先；否則，「上次選擇」會沿用目前或最近的模型；「指定模型」則固定使用該模型。",
+  "Default model and sub-agents": "預設模型與子代理",
+  "New thread defaults": "新對話預設設定",
+  "This is how a new thread opens. Click any control to change its default.": "這就是新對話開啟時的樣貌。點擊任意控制項即可變更預設值。",
+  "Conversation interface": "對話介面互動",
+  "Prevents idle sleep while tasks run; “Keep computer and screen awake” also keeps the display lit. Closing the lid still sleeps unless the computer is plugged in with an external display.": "工作執行時防止閒置睡眠；「保持電腦與螢幕喚醒」也會保持螢幕亮起。除非電腦接上電源並連接外接顯示器，否則闔上螢幕仍會睡眠。",
+
+  "Compact replies": "精簡回覆",
+  "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats.": "要求模型給出簡短直接的答案，省略贅言、重複摘要或未要求的大型程式碼片段；不重置現有對話，從下一則訊息起立即生效。",
+
+  "Composer predictions": "輸入框預測",
+  "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "回覆結束後，會在空白輸入框中預測你接下來可能傳送的訊息；按 Tab 或 → 即可採用。",
+  "Turn on a background model in Settings › Model selection to use composer predictions.": "請在「設定 › 模型選擇 › 背景模型」中開啟模型以使用輸入框預測。",
+  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "「首次命名」會根據第一則訊息為對話命名；「持續更新」會在工作方向改變時，每隔幾輪重新命名。你自行設定的標題永遠不會被更改。",
+  "Turn on a background model in Settings › Model selection to name threads automatically.": "請在「設定 › 模型選擇 › 背景模型」中開啟模型以自動命名對話。",
+
+  "Background models": "背景模型",
+  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "用於對話標題、對話脈絡、輸入框預測、提交訊息和其他背景工作。",
+
 };
