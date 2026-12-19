@@ -675,6 +675,16 @@ const zhHans: Record<string, string> = {
   // F17 — model pin/section management (frozen ModelsSettingsPage)
   "Models": "模型",
   "Hide outdated models": "隐藏过时模型",
+  "Add a model": "添加模型",
+  "Background models": "后台模型",
+  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "用于对话标题、对话提示、输入预测、提交信息和其他后台工作。",
+  "Turn on a background model in Settings › Model selection to name threads automatically.": "在「设置 › 模型选择」中开启后台模型，以自动命名对话。",
+  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "“命名一次”会根据第一条消息为对话命名。“保持更新”会在内容变化后每隔几轮重新命名。你自己设置的标题永远不会改变。",
+  "Show the three newest versions of each model, one row per model instead of one per effort, and the newest Fusion pairings. Chosen and in-use models always show.": "每个模型只显示最新的三个版本，每个模型占一行而不是每种强度一行，并显示最新的 Fusion 搭配。已选用和使用中的模型始终显示。",
+  "Loading models…": "正在加载模型…",
+  "Remove %@ from the model picker": "将 %@ 从模型选择器中移除",
+  "Add %@ to the model picker": "将 %@ 添加到模型选择器",
+  "The model picker holds up to %d models": "模型选择器最多容纳 %d 个模型",
   "Show the three newest versions of each model and one row per model instead of one per effort. Chosen and in-use models always show.":
     "每个模型只显示最新的三个版本，每个模型占一行而不是每种强度一行。已选用和使用中的模型始终显示。",
   "Search models": "搜索模型",
@@ -682,6 +692,7 @@ const zhHans: Record<string, string> = {
   "New group": "新建分组",
   "Group name": "分组名称",
   "No models chosen yet": "还没有选定的模型",
+  "Until you add some below, the model picker shows every model from your providers.": "在下方添加之前，模型选择器会显示来自各服务商的全部模型。",
   "Until you add some below, the picker shows every model from your providers.":
     "在下方添加之前，选择器会显示来自各服务商的全部模型。",
   "Drag to reorder or into another group": "拖拽以重新排序或移入其他分组",
