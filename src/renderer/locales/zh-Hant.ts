@@ -286,7 +286,7 @@ export const zhHant: Record<string, string> = {
   "3 days": "3 天",
   "7 days": "7 天",
   "14 days": "14 天",
-  "Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.": "當專案的最新對話閒置超過這段時間後自動擱置專案。有執行中、未讀或開啟中對話的專案不會被擱置。",
+  "Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.": "專案的最新對話閒置超過這段時間後自動擱置。有正在執行、未讀或已選取對話的專案會保持原位。",
   "Thread titles": "對話標題",
   "Automatic": "自動",
   "Automatic uses the thread's own provider to write a title for a new thread and a draft for a commit message. Provider-specific picks are not supported yet.": "「自動」使用對話自身的服務商為新對話命名標題並撰寫提交訊息草稿。暫不支援指定特定服務商。",

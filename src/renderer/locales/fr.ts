@@ -286,7 +286,7 @@ export const fr: Record<string, string> = {
   "3 days": "3 jours",
   "7 days": "7 jours",
   "14 days": "14 jours",
-  "Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.": "Met un projet en retrait lorsque sa dernière conversation est inactive pendant cette durée. Un projet ayant une conversation en cours, non lue ou ouverte n’est jamais mis en retrait.",
+  "Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.": "Met un projet en retrait lorsque son dernier fil est resté inactif pendant cette durée. Les projets dont un fil est en cours, non lu ou sélectionné restent en place.",
   "Thread titles": "Titres des conversations",
   "Automatic": "Automatique",
   "Automatic uses the thread's own provider to write a title for a new thread and a draft for a commit message. Provider-specific picks are not supported yet.": "« Automatique » utilise le fournisseur propre à la conversation pour rédiger un titre et un brouillon de message de commit. La sélection d’un fournisseur spécifique n’est pas encore prise en charge.",

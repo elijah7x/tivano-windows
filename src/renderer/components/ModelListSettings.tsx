@@ -6,7 +6,7 @@
 // models" (persistent provider list with selected-model counts, All
 // models entry, non-folding catalog card).
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   CodexModelCatalog,
   CodexModelOption,
@@ -58,6 +58,9 @@ export interface ModelListSettingsProps {
   initialGroup?: SettingsGroupSelection;
   initialCatalog?: CodexModelCatalog | null;
   initialQuery?: string;
+  /** v3.4 Models page section rendered between Your models and Browse all
+   *  models. Optional so isolated model-list tests keep their fixture shape. */
+  middleSection?: ReactNode;
 }
 
 const SELECTED_GROUP_STORAGE_KEY = "tivano.modelsSettingsSelectedGroup";
@@ -1129,6 +1132,8 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
           )}
         </p>
       )}
+
+      {props.middleSection}
 
       <div className="ml-head">
         <span className="ml-head-title">{t("Browse all models")}</span>

@@ -331,7 +331,7 @@ const zhHans: Record<string, string> = {
   "3 days": "3 天",
   "7 days": "7 天",
   "14 days": "14 天",
-  "Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.": "最近的对话闲置超过这段时间后自动搁置项目。有对话正在运行、未读或正打开的项目不会被搁置。",
+  "Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.": "项目的最新对话闲置超过这段时间后自动搁置。有正在运行、未读或已选中对话的项目会保持原位。",
   "Thread titles": "对话标题",
   "Automatic": "自动",
   "Automatic uses the thread's own provider to write a title for a new thread and a draft for a commit message. Provider-specific picks are not supported yet.": "“自动”使用对话自己的服务商为新对话起标题、为提交信息打草稿。指定服务商选项暂不支持。",

@@ -286,7 +286,7 @@ export const ko: Record<string, string> = {
   "3 days": "3일",
   "7 days": "7일",
   "14 days": "14일",
-  "Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.": "최신 채팅이 이 기간 동안 유휴 상태이면 프로젝트를 보류합니다. 실행 중이거나 읽지 않았거나 열려 있는 채팅이 있는 프로젝트는 보류되지 않습니다.",
+  "Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.": "프로젝트의 최신 스레드가 이 기간 동안 유휴 상태이면 프로젝트를 보류합니다. 실행 중이거나 읽지 않았거나 선택된 스레드가 있는 프로젝트는 그대로 유지됩니다.",
   "Thread titles": "스레드 제목",
   "Automatic": "자동",
   "Automatic uses the thread's own provider to write a title for a new thread and a draft for a commit message. Provider-specific picks are not supported yet.": "「자동」은 스레드 자체 제공자를 사용하여 새 스레드의 제목과 커밋 메시지 초안을 작성합니다. 특정 제공자 선택은 아직 지원되지 않습니다.",

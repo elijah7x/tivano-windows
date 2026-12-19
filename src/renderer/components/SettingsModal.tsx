@@ -568,18 +568,18 @@ export function SettingsModal(props: {
 
       case "models":
         return (
-          <>
-            <ChromeSection title={t("Background models")}>
-              <ChromeCard>
-                <TextGenerationPicker settings={settings} providerMode={info.mode} />
-              </ChromeCard>
-              <p className="conversation-settings-intro">
-                {t("Used for thread titles, thread cues, composer predictions, commit messages and other background work.")}
-              </p>
-            </ChromeSection>
-            <h3>{t("Models")}</h3>
-            <ModelListSettings />
-          </>
+          <ModelListSettings
+            middleSection={(
+              <ChromeSection title={t("Background models")}>
+                <ChromeCard>
+                  <TextGenerationPicker settings={settings} providerMode={info.mode} />
+                </ChromeCard>
+                <p className="conversation-settings-intro">
+                  {t("Used for thread titles, thread cues, composer predictions, commit messages and other background work.")}
+                </p>
+              </ChromeSection>
+            )}
+          />
         );
 
       case "hydra":

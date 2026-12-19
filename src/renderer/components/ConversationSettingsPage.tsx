@@ -782,7 +782,7 @@ export function ConversationSettingsPage(props: {
           <ChromeRowDivider />
           <ChromeRow
             title={t("Auto-shelve projects")}
-            detail={t("Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.")}
+            detail={t("Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.")}
             control={
               <ChromeSelect
                 className="auto-shelve-select"

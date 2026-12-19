@@ -286,7 +286,7 @@ export const ja: Record<string, string> = {
   "3 days": "3 日",
   "7 days": "7 日",
   "14 days": "14 日",
-  "Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.": "最新のチャットがこの期間アイドル状態になるとプロジェクトを棚上げします。実行中、未読、または開いているチャットがあるプロジェクトは棚上げされません。",
+  "Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.": "プロジェクトは、最新のスレッドがこの期間アイドル状態になった後に棚上げします。実行中、未読、または選択中のスレッドがあるプロジェクトはそのまま残ります。",
   "Thread titles": "スレッドタイトル",
   "Automatic": "自動",
   "Automatic uses the thread's own provider to write a title for a new thread and a draft for a commit message. Provider-specific picks are not supported yet.": "「自動」では、スレッド自身のプロバイダーを使用して新しいスレッドのタイトルやコミットメッセージの下書きを作成します。プロバイダー別の指定はまだサポートされていません。",
