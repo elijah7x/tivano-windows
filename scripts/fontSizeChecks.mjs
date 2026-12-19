@@ -150,7 +150,7 @@ export async function runFontSizeChecks({ launch: launchApp, instances, snap, ch
   await page2.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page2.waitForSelector(".settings-modal", { timeout: 8000 });
-  const heads = await page2.locator(".fs-title").allInnerTexts();
+  const heads = await page2.locator(".fs-row .chrome-row-title").allInnerTexts();
   verify(
     "FS-08 zh row titles localized",
     heads.join("|") === "界面字号|内容字号|代码字号",

@@ -37,6 +37,7 @@ export async function runAppearanceChecks({
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "en" }),
   );
+  const initialTheme = (await snap(page)).settings.theme;
 
   // A link-bearing turn — the mock reply echoes the prompt verbatim, so
   // the URL lands inside a rendered assistant markdown link.
@@ -174,6 +175,20 @@ export async function runAppearanceChecks({
       theme: afterTexture.settings.theme,
       restoreSlot: afterTexture.settings.accentThemeBeforeCreation,
     },
+  );
+
+  await page.evaluate((theme) =>
+    window.tivano.invoke("settings:set", {
+      theme,
+      themeStyle: "liquidGlass",
+      appearanceMode: "system",
+    }), initialTheme);
+  await waitSnap(
+    page,
+    (s) =>
+      s.settings.theme === initialTheme &&
+      (s.settings.themeStyle ?? "liquidGlass") === "liquidGlass" &&
+      (s.settings.appearanceMode ?? "system") === "system",
   );
   await page.keyboard.press("Escape");
 
