@@ -286,7 +286,7 @@ export const ja: Record<string, string> = {
   "3 days": "3 日",
   "7 days": "7 日",
   "14 days": "14 日",
-  "Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.": "最新のチャットがこの期間アイドル状態になるとプロジェクトを棚上げします。実行中、未読、または開いているチャットがあるプロジェクトは棚上げされません。",
+  "Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.": "プロジェクトは、最新のスレッドがこの期間アイドル状態になった後に棚上げします。実行中、未読、または選択中のスレッドがあるプロジェクトはそのまま残ります。",
   "Thread titles": "スレッドタイトル",
   "Automatic": "自動",
   "Automatic uses the thread's own provider to write a title for a new thread and a draft for a commit message. Provider-specific picks are not supported yet.": "「自動」では、スレッド自身のプロバイダーを使用して新しいスレッドのタイトルやコミットメッセージの下書きを作成します。プロバイダー別の指定はまだサポートされていません。",
@@ -1743,6 +1743,8 @@ export const ja: Record<string, string> = {
   "Shortcut": "ショートカット",
   "Another app or macOS is using this shortcut. Choose another.": "別のアプリまたは macOS がこのショートカットを使用しています。別のキーを選択してください。",
   "Add ⌘, ⌃ or ⌥ so the shortcut works in every app.": "すべてのアプリでショートカットが機能するよう、⌘、⌃、または ⌥ を含めてください。",
+  "Add Ctrl or Alt so the shortcut works in every app.": "すべてのアプリでショートカットが機能するよう、Ctrl または Alt を含めてください。",
+  "Press keys…": "キーを押してください…",
   "%@ already uses this shortcut.": "%@ ではすでにこのショートカットが使用されています。",
   "Sign in": "サインイン",
   "Connect": "接続",
@@ -2506,6 +2508,25 @@ export const ja: Record<string, string> = {
   "Liquid Glass": "リキッドグラス",
   "Texture": "テクスチャ",
   "Creation": "クリエーション",
+  "Place in: %@": "配置先：%@",
+  "Where new threads go": "新しいスレッドの配置場所",
+  "Default permission": "デフォルトの権限",
+  "Project combos take priority. Otherwise, Last selection uses the current or most recent model; a selected model stays fixed.": "プロジェクトのコンボが優先されます。それ以外の場合、「前回の選択」では現在または直近のモデルが使われ、指定したモデルは固定されます。",
+  "Default model and sub-agents": "デフォルトモデルとサブエージェント",
+  "New thread defaults": "新規スレッドの既定値",
+  "This is how a new thread opens. Click any control to change its default.": "新しいスレッドを開いたときの初期状態です。各コントロールをクリックしてデフォルトを変更できます。",
+  "Conversation interface": "会話インターフェース",
+  "Prevents idle sleep while tasks run; “Keep computer and screen awake” also keeps the display lit. Closing the lid still sleeps unless the computer is plugged in with an external display.": "タスク実行中のアイドルスリープを防ぎます。「コンピューターと画面をスリープさせない」では画面も点灯したままになります。外部ディスプレイに接続し電源に接続している場合を除き、蓋を閉じるとスリープします。",
+
+  "Compact replies": "簡潔な返答",
+  "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats.": "短く直接的な回答を求め、冗長な表現、繰り返しの要約、要求されていない大きなコード出力を省きます。既存のチャットをリセットせず、次のメッセージからすぐ有効になります。",
+
+  "Composer predictions": "入力欄の予測",
+  "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "応答の後、空の入力欄に次のメッセージ候補を提案します。Tab または → キーで採用できます。",
+  "Turn on a background model in Settings › Model selection to use composer predictions.": "入力欄の予測を使うには、「設定 › モデル選択」でバックグラウンドモデルをオンにしてください。",
+
+
+
   "Claude Code CLI": "Claude Code CLI",
   "OpenCode CLI": "OpenCode CLI",
   "Grok Build CLI": "Grok Build CLI",

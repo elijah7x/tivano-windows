@@ -3100,6 +3100,18 @@ export class Engine {
             live.runtimeMode ?? "supervised",
           ),
           interactionMode: live.interactionMode ?? "build",
+          compactReplies:
+            this.store.state.settings.compactReplies === true &&
+            !live.hydraHead &&
+            live.parentThreadId === undefined,
+          compactReminderEligible:
+            !live.hydraHead &&
+            live.parentThreadId === undefined &&
+            opts?.hydraReport === undefined &&
+            this.slashCommandName(text) === null,
+          ...(live.providerThread && live.compactReplyTranscriptOverride
+            ? { compactReplyTranscriptOverride: live.compactReplyTranscriptOverride }
+            : {}),
           ...(this.provider.descriptor.mode === "codex"
             ? {
                 ...(live.codexModel ? { model: live.codexModel } : {}),
@@ -3134,6 +3146,15 @@ export class Engine {
           onQuestionAnswered: (key) => { this.noteTurnEvent(turn.id); this.onQuestionAnswered(threadId, turn.id, key); },
           onQuestionWithdrawn: (key) => { this.noteTurnEvent(turn.id); this.onQuestionWithdrawn(threadId, turn.id, key); },
           onModelReport: (model, effort) => { this.noteTurnEvent(turn.id); this.onModelReport(threadId, model, effort); },
+          onCompactReplyOverride: (override) => {
+            this.noteTurnEvent(turn.id);
+            this.store.update(() => {
+              const cur = this.store.state.threads.find((t) => t.id === threadId);
+              if (!cur) return;
+              if (override === null) delete cur.compactReplyTranscriptOverride;
+              else cur.compactReplyTranscriptOverride = override;
+            });
+          },
           onTurnStarted: (providerTurnId) => { this.noteTurnEvent(turn.id); this.onProviderTurnStarted(threadId, turn.id, providerTurnId); },
         },
       );
@@ -3866,6 +3887,8 @@ export class Engine {
     chimeWhenFinished?: boolean | undefined;
     autoContinueAfterLimit?: boolean | undefined;
     confirmBeforeDeleting?: boolean | undefined;
+    promptPredictionsEnabled?: boolean | undefined;
+    compactReplies?: boolean | undefined;
     recentDownloadsPicker?: boolean | undefined;
     newThreadLocation?: "recent" | "standalone" | undefined;
     defaultRuntimeMode?: import("../shared/types").RuntimeMode | undefined;
@@ -3971,6 +3994,10 @@ export class Engine {
         d.settings.autoContinueAfterLimit = patch.autoContinueAfterLimit;
       if (patch.confirmBeforeDeleting !== undefined)
         d.settings.confirmBeforeDeleting = patch.confirmBeforeDeleting;
+      if (patch.promptPredictionsEnabled !== undefined)
+        d.settings.promptPredictionsEnabled = patch.promptPredictionsEnabled;
+      if (patch.compactReplies !== undefined)
+        d.settings.compactReplies = patch.compactReplies;
       if (patch.recentDownloadsPicker !== undefined)
         d.settings.recentDownloadsPicker = patch.recentDownloadsPicker;
       // F01: the frozen General defaults write verbatim.
@@ -4024,7 +4051,8 @@ export class Engine {
       if (
         patch.textGeneration !== undefined ||
         patch.textGenerationModelID !== undefined ||
-        patch.textGenerationEffort !== undefined
+        patch.textGenerationEffort !== undefined ||
+        patch.promptPredictionsEnabled !== undefined
       ) {
         for (const tid of this.predictionGen.keys()) this.bumpPredictionGen(tid);
       }
@@ -6298,8 +6326,11 @@ export class Engine {
     return next;
   }
 
-  private isTextGenerationOff(): boolean {
-    return this.store.state.settings.textGeneration === "off";
+  /** Frozen isPromptPredictionsEnabled: the user switch and the
+   *  generation-wide background-model switch must both allow work. */
+  private isPromptPredictionOff(): boolean {
+    const settings = this.store.state.settings;
+    return settings.textGeneration === "off" || settings.promptPredictionsEnabled === false;
   }
 
   /**
@@ -6314,7 +6345,7 @@ export class Engine {
     turnId?: string,
   ): Promise<{ prediction: string | null }> {
     const opts = this.textGenOptions();
-    if (this.workGate !== "open" || !opts) {
+    if (this.workGate !== "open" || !opts || this.isPromptPredictionOff()) {
       return { prediction: null };
     }
     const thread = this.store.state.threads.find((t) => t.id === threadId);
@@ -6344,7 +6375,7 @@ export class Engine {
     const seq = this.bumpPredictionGen(threadId);
     try {
       const raw = await gen(context, { ...opts, allowsDefaultModel: false });
-      if (this.workGate !== "open" || this.isTextGenerationOff()) return { prediction: null };
+      if (this.workGate !== "open" || this.isPromptPredictionOff()) return { prediction: null };
       if (this.predictionGen.get(threadId) !== seq) return { prediction: null };
       const cur = this.store.state.threads.find((t) => t.id === threadId);
       if (!cur || cur.isArchived || cur.hydraHead || cur.isInPanel) return { prediction: null };

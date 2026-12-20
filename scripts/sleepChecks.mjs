@@ -5,6 +5,7 @@
 // sleepPreventionActive mirrors held state honestly.
 
 import { join } from "node:path";
+import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
 
 export async function runSleepChecks({ launch: launchApp, instances, snap, outDir, check, boundedClose }) {
   const launch = (label) => launchApp({}, label);
@@ -33,19 +34,21 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector('.settings-modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
-  const modes = await page
-    .locator('.settings-modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment')
-    .allInnerTexts();
+  const sleepTrigger = page.locator('.settings-modal .chrome-select-trigger[aria-label="Prevent sleep while tasks are running"]');
+  await sleepTrigger.click();
+  const sleepPopover = page.locator(".chrome-select-popover").last();
+  await sleepPopover.waitFor({ state: "visible", timeout: 8000 });
+  const modes = await sleepPopover.locator(".chrome-select-option-label").allInnerTexts();
   verify(
     "SLP-01 sleep picker renders off/system/display",
     modes.join("|") === "Off|Keep computer awake|Keep computer and screen awake",
     modes,
   );
+  await page.keyboard.press("Escape");
+  await sleepPopover.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
 
   // SLP-02: choosing system holds no token while nothing runs.
-  await page
-    .locator('.settings-modal [role="group"][aria-label="Prevent sleep while tasks are running"] .chrome-segment', { hasText: "Keep computer awake" })
-    .click();
+  await chooseChromeSelect(page, sleepTrigger, "system");
   await page.locator(".settings-back-row").click();
   await page.waitForSelector(".settings-modal", { state: "detached", timeout: 8000 });
   let s = await waitSnap(page, (x) => x.settings.taskSleepMode === "system");
@@ -109,15 +112,19 @@ export async function runSleepChecks({ launch: launchApp, instances, snap, outDi
   await page.locator(".settings-corner-btn, .chat-settings-btn").click();
   await page.waitForSelector('.settings-modal', { timeout: 8000 });
   await page.locator('[data-settings-page="conversation"]').click();
-  const zhModes = await page
-    .locator('.settings-modal [role="group"][aria-label="任务运行时阻止睡眠"] .chrome-segment')
-    .allInnerTexts();
+  const zhSleepTrigger = page.locator('.settings-modal .chrome-select-trigger[aria-label="任务运行时阻止睡眠"]');
+  await zhSleepTrigger.click();
+  const zhSleepPopover = page.locator(".chrome-select-popover").last();
+  await zhSleepPopover.waitFor({ state: "visible", timeout: 8000 });
+  const zhModes = await zhSleepPopover.locator(".chrome-select-option-label").allInnerTexts();
   await page.screenshot({ path: join(outDir, "92-sleep-setting-zh.png") });
   verify(
     "SLP-07 zh-Hans sleep picker renders",
     zhModes.join("|") === "关闭|保持电脑唤醒|保持电脑与屏幕唤醒",
     zhModes,
   );
+  await page.keyboard.press("Escape");
+  await zhSleepPopover.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
   await page.locator(".settings-back-row").click();
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 

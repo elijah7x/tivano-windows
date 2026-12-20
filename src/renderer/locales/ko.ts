@@ -286,7 +286,7 @@ export const ko: Record<string, string> = {
   "3 days": "3일",
   "7 days": "7일",
   "14 days": "14일",
-  "Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.": "최신 채팅이 이 기간 동안 유휴 상태이면 프로젝트를 보류합니다. 실행 중이거나 읽지 않았거나 열려 있는 채팅이 있는 프로젝트는 보류되지 않습니다.",
+  "Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.": "프로젝트의 최신 스레드가 이 기간 동안 유휴 상태이면 프로젝트를 보류합니다. 실행 중이거나 읽지 않았거나 선택된 스레드가 있는 프로젝트는 그대로 유지됩니다.",
   "Thread titles": "스레드 제목",
   "Automatic": "자동",
   "Automatic uses the thread's own provider to write a title for a new thread and a draft for a commit message. Provider-specific picks are not supported yet.": "「자동」은 스레드 자체 제공자를 사용하여 새 스레드의 제목과 커밋 메시지 초안을 작성합니다. 특정 제공자 선택은 아직 지원되지 않습니다.",
@@ -1743,6 +1743,8 @@ export const ko: Record<string, string> = {
   "Shortcut": "단축키",
   "Another app or macOS is using this shortcut. Choose another.": "다른 앱이나 macOS에서 이 단축키를 사용 중입니다. 다른 단축키를 선택하세요.",
   "Add ⌘, ⌃ or ⌥ so the shortcut works in every app.": "모든 앱에서 단축키가 작동하도록 ⌘, ⌃ 또는 ⌥ 키를 함께 지정하세요.",
+  "Add Ctrl or Alt so the shortcut works in every app.": "모든 앱에서 단축키가 작동하도록 Ctrl 또는 Alt를 포함하세요.",
+  "Press keys…": "키를 누르세요…",
   "%@ already uses this shortcut.": "%@에서 이미 이 단축키를 사용 중입니다.",
   "Sign in": "로그인",
   "Connect": "연결",
@@ -2506,6 +2508,25 @@ export const ko: Record<string, string> = {
   "Liquid Glass": "리퀴드 글래스",
   "Texture": "텍스처",
   "Creation": "크리에이션",
+  "Place in: %@": "배치 위치: %@",
+  "Where new threads go": "새 스레드 위치",
+  "Default permission": "기본 권한",
+  "Project combos take priority. Otherwise, Last selection uses the current or most recent model; a selected model stays fixed.": "프로젝트 콤보가 우선 적용됩니다. 그렇지 않으면 ‘마지막 선택’은 현재 또는 가장 최근 모델을 사용하며, 특정 모델을 지정하면 해당 모델로 고정됩니다.",
+  "Default model and sub-agents": "기본 모델 및 하위 에이전트",
+  "New thread defaults": "새 스레드 기본값",
+  "This is how a new thread opens. Click any control to change its default.": "새 스레드가 열릴 때의 초기 화면입니다. 각 컨트롤을 클릭해 기본값을 변경하세요.",
+  "Conversation interface": "대화 인터페이스",
+  "Prevents idle sleep while tasks run; “Keep computer and screen awake” also keeps the display lit. Closing the lid still sleeps unless the computer is plugged in with an external display.": "작업 실행 중 절전을 방지합니다. “컴퓨터와 화면 깨우기”는 화면도 켜둡니다. 전원에 연결되고 외부 디스플레이가 연결된 경우를 제외하면 덮개를 닫으면 절전됩니다.",
+
+  "Compact replies": "간결한 답변",
+  "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats.": "불필요한 말, 반복 요약, 요청하지 않은 대량 코드 출력 없이 짧고 직접적인 답변을 요청합니다. 기존 채팅을 재설정하지 않고 다음 메시지부터 즉시 적용됩니다.",
+
+  "Composer predictions": "입력창 예측",
+  "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "응답이 끝난 후 빈 입력창에 다음에 보낼 만한 메시지를 제안합니다. Tab 또는 → 키를 눌러 사용하세요.",
+  "Turn on a background model in Settings › Model selection to use composer predictions.": "입력창 예측을 사용하려면 설정 › 모델 선택에서 백그라운드 모델을 켜세요.",
+
+
+
   "Claude Code CLI": "Claude Code CLI",
   "OpenCode CLI": "OpenCode CLI",
   "Grok Build CLI": "Grok Build CLI",

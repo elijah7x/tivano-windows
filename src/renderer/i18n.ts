@@ -332,7 +332,7 @@ const zhHans: Record<string, string> = {
   "3 days": "3 天",
   "7 days": "7 天",
   "14 days": "14 天",
-  "Shelve a project when its latest chat is idle for this long. A project with a running, unread or open chat is never shelved.": "最近的对话闲置超过这段时间后自动搁置项目。有对话正在运行、未读或正打开的项目不会被搁置。",
+  "Shelve a project after its latest thread has been idle this long. Projects with running, unread or selected threads stay put.": "项目的最新对话闲置超过这段时间后自动搁置。有正在运行、未读或已选中对话的项目会保持原位。",
   "Thread titles": "对话标题",
   "Automatic": "自动",
   "Automatic uses the thread's own provider to write a title for a new thread and a draft for a commit message. Provider-specific picks are not supported yet.": "“自动”使用对话自己的服务商为新对话起标题、为提交信息打草稿。指定服务商选项暂不支持。",
@@ -2065,6 +2065,8 @@ const zhHans: Record<string, string> = {
   "Shortcut": "快捷键",
   "Another app or macOS is using this shortcut. Choose another.": "该快捷键已被其他应用或 macOS 占用，请换一个。",
   "Add ⌘, ⌃ or ⌥ so the shortcut works in every app.": "请加上 ⌘、⌃ 或 ⌥，快捷键才能在所有应用中使用。",
+  "Add Ctrl or Alt so the shortcut works in every app.": "请加上 Ctrl 或 Alt，快捷键才能在所有应用中使用。",
+  "Press keys…": "请按下按键…",
   "%@ already uses this shortcut.": "%@ 已使用此快捷键。",
   "Sign in": "登录",
   "Connect": "连接",
@@ -2824,6 +2826,20 @@ const zhHans: Record<string, string> = {
   "Liquid Glass": "液态玻璃",
   "Texture": "质感",
   "Creation": "创作",
+  "Place in: %@": "放在：%@",
+  "Where new threads go": "新对话放在哪",
+  "Default permission": "默认权限",
+  "Project combos take priority. Otherwise, Last selection uses the current or most recent model; a selected model stays fixed.": "项目指定的模型搭配优先；否则，“上一次选择”沿用当前或最近的模型；“指定模型”则固定使用该模型。",
+  "Default model and sub-agents": "默认模型与子代理",
+  "New thread defaults": "新对话默认配置",
+  "This is how a new thread opens. Click any control to change its default.": "这是新对话打开时的样子，点击任意控件修改默认值。",
+  "Conversation interface": "对话界面交互",
+  "Prevents idle sleep while tasks run; “Keep computer and screen awake” also keeps the display lit. Closing the lid still sleeps unless the computer is plugged in with an external display.": "任务运行时防止闲置休眠；“保持计算机和屏幕唤醒”还会保持屏幕点亮。除非计算机接通电源并连接外接显示器，否则合上盖子仍会睡眠。",
+  "Compact replies": "极简回复",
+  "Ask models for short, direct answers without filler, repeated summaries, or unsolicited code dumps. Takes effect immediately on your next message without resetting existing chats.": "要求模型先给结论、少废话，省略寒暄、重复总结与未要求的大段代码；不重置当前会话，从下一条消息起立即生效。",
+  "Composer predictions": "输入框预测",
+  "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "回复结束后，在空输入框里给出你可能要发的下一条消息；按 Tab 或 → 采用。",
+  "Turn on a background model in Settings › Model selection to use composer predictions.": "请在“设置 › 模型选择 › 后台模型”中开启模型以使用输入框预测。",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -2835,7 +2851,7 @@ const dictionaries: Record<LanguageId, Record<string, string>> = {
   "zh-Hant": zhHant,
   ja,
   ko,
-  fr
+  fr,
 };
 
 export function translate(lang: AppLanguageId, key: string, vars?: string[]): string {

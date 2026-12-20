@@ -869,7 +869,7 @@ describe("P1-35 continue (frozen sendContinuation)", () => {
 });
 
 describe("P2-01 composer next-prompt predictions", () => {
-  it("returns scripted prediction after a completed turn and respects textGeneration=off", async () => {
+  it("returns scripted prediction after a completed turn and respects the text-generation and prediction switches", async () => {
     const root = freshRoot();
     const { engine } = makeEngine(root);
     const t = engine.createThread(null, "Predict");
@@ -878,6 +878,12 @@ describe("P2-01 composer next-prompt predictions", () => {
     await Promise.resolve();
     const res = await engine.predictNextPrompt(t.id);
     expect(res).toEqual({ prediction: "Run the unit tests" });
+
+    engine.setSettings({ promptPredictionsEnabled: false });
+    expect(await engine.predictNextPrompt(t.id)).toEqual({ prediction: null });
+
+    engine.setSettings({ promptPredictionsEnabled: true });
+    expect(await engine.predictNextPrompt(t.id)).toEqual({ prediction: "Run the unit tests" });
 
     engine.setSettings({ textGeneration: "off" });
     expect(await engine.predictNextPrompt(t.id)).toEqual({ prediction: null });
@@ -932,7 +938,7 @@ describe("P2-01 composer next-prompt predictions", () => {
     pump();
 
     const p2 = engine.predictNextPrompt(t.id);
-    engine.setSettings({ textGeneration: "off" });
+    engine.setSettings({ promptPredictionsEnabled: false });
     resolvePred(JSON.stringify({ suggestion: "Disabled suggestion" }));
     expect(await p2).toEqual({ prediction: null });
   });

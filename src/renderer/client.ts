@@ -345,7 +345,14 @@ export class ClientStore {
 
   private canShowPrediction(threadId: string, turnId: string): boolean {
     const s = this.snapshot;
-    if (!s || s.readOnly || s.settings.textGeneration === "off") return false;
+    if (
+      !s ||
+      s.readOnly ||
+      s.settings.textGeneration === "off" ||
+      s.settings.promptPredictionsEnabled === false
+    ) {
+      return false;
+    }
     const t = this.thread(threadId);
     if (!t || t.isArchived || t.hydraHead || t.isInPanel) return false;
     if (t.turn?.id !== turnId || t.turn.status !== "done") return false;
@@ -910,7 +917,12 @@ export class ClientStore {
         break;
       case "settings-changed":
         s.settings = event.settings;
-        if (event.settings.textGeneration === "off") this.clearAllPredictions();
+        if (
+          event.settings.textGeneration === "off" ||
+          event.settings.promptPredictionsEnabled === false
+        ) {
+          this.clearAllPredictions();
+        }
         break;
       case "app-state":
         if (event.readOnly) s.readOnly = true;
