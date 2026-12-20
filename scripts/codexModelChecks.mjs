@@ -261,7 +261,7 @@ export async function runCodexModelChecks({
   await page.locator('[data-settings-page="models"]').click();
   await page.locator('[data-testid="text-generation-model-button"]').click();
   await page.waitForSelector('[data-testid="text-generation-model-popover"]', { timeout: 10000 });
-  await chooseChromeSelect(page, '[data-testid="tg-model-select"]', "fixture-max");
+  await chooseChromeSelect(page, '.tg-editor-select[aria-label="Model"]', "fixture-max");
   await waitSnapshot(
     page,
     (s) => s.settings.textGeneration === "codex" && s.settings.textGenerationModelID === "fixture-max",

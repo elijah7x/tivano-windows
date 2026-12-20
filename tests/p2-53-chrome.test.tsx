@@ -480,8 +480,8 @@ describe("P2-53 window chrome simplification", () => {
     expect(openInHtml).toContain("Copy path");
 
     for (const [pageId, expectedText] of [
-      ["conversation", "Keyboard shortcuts"],
-      ["models", "Models"],
+      ["conversation", "New thread defaults"],
+      ["models", "Your models"],
       ["hydra", "Sub-agent"],
     ] as const) {
       const pageHtml = renderInLang(
