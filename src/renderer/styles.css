@@ -6100,7 +6100,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .ml-detail-head .ml-group-actions { opacity: 0; transition: opacity 0.12s; }
 .ml-detail-head:hover .ml-group-actions { opacity: 1; }
 .ml-detail-body { padding: 8px; }
-.ml-detail-list { display: flex; flex-direction: column; }
+.ml-detail-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 8px; }
 .ml-wall { display: flex; flex-direction: column; gap: 12px; padding: 2px 4px; }
 .ml-wall-group {
   display: flex;
@@ -6243,6 +6243,81 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   font-size: calc(11px + var(--fs-ui-off));
   user-select: none;
 }
+.ml-detail-list .ml-pin {
+  display: grid;
+  grid-template-columns: 14px 16px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "grip provider name actions"
+    "grip provider summary summary"
+    "grip provider controls controls";
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.ml-detail-list .ml-pin.first { border-top: 1px solid var(--border); }
+.ml-detail-list .ml-grip { grid-area: grip; }
+.ml-detail-list .ml-provider { grid-area: provider; }
+.ml-detail-list .ml-name { grid-area: name; font-weight: 600; }
+.ml-detail-list .ml-summary { grid-area: summary; margin-left: 0; }
+.ml-pin-controls { grid-area: controls; display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ml-pin-actions { grid-area: actions; display: inline-flex; align-items: center; gap: 2px; }
+.ml-effort-select {
+  max-width: 126px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: calc(11.5px + var(--fs-ui-off));
+  padding: 2px 5px;
+}
+.ml-effort-none { color: var(--text-2); font-size: calc(11.5px + var(--fs-ui-off)); }
+.ml-fast-inline { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 12px; }
+.ml-add-model-btn {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(12px + var(--fs-ui-off));
+  font-weight: 500;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.ml-add-model-btn:hover { background: var(--hover); border-color: var(--accent); }
+.ml-add-pop { width: 340px; max-width: calc(100vw - 24px); padding: 8px; gap: 6px; }
+.ml-add-search {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: calc(12.5px + var(--fs-ui-off));
+  padding: 5px 8px;
+}
+.ml-add-search:focus { outline: none; border-color: var(--accent); }
+.ml-add-pop-list { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; }
+.ml-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 6px;
+  border-radius: 7px;
+}
+.ml-add-row:hover { background: var(--hover); }
+.ml-add-row-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.ml-add-row-detail, .ml-add-empty { color: var(--text-2); font-size: calc(11px + var(--fs-ui-off)); }
+.ml-add-empty { padding: 10px 8px; }
+.ml-background-section { margin-top: 18px; }
+.ml-background-note { margin: 8px 4px 0; }
+
 /* Frozen EffortSliderCard. */
 .effort-pop { min-width: 260px; max-width: 330px; gap: 2px; box-sizing: border-box; overflow-y: auto; }
 .effort-title { padding: 6px 10px; font-weight: 600; font-size: calc(13px + var(--fs-ui-off)); }

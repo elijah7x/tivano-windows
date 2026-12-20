@@ -139,6 +139,10 @@ describe("ModelListSettings (P2-56 / P2-20)", () => {
     expect(html).toContain('data-pin-id="codex/gpt-a1"');
     expect(html).toContain("GPT-5.4 Sol");
     expect(html).toContain("Click a model to jump to its group");
+    // v3.4.0 places the group-targeted add popover trigger and background-model picker on this page.
+    expect(html).toContain("Add a model");
+    expect(html).toContain("Background models");
+    expect(html).toContain("Used for thread titles, thread cues, composer predictions, commit messages and other background work.");
     // Browse all models shows All models + provider counts + non-folding Codex card.
     expect(html).toContain("Browse all models");
     expect(html).toContain("All models");
@@ -159,6 +163,8 @@ describe("ModelListSettings (P2-56 / P2-20)", () => {
     expect(detailPart).toContain("GPT-5.4 Sol");
     expect(detailPart).toContain("High effort");
     expect(detailPart).toContain("Fast");
+    expect(detailPart).toContain("ml-effort-select");
+    expect(detailPart).toContain("ml-fast-inline");
     expect(detailPart).not.toContain("GPT-5.4 Codex");
 
     const emptyHtml = renderLang(
@@ -920,6 +926,30 @@ describe("ModelListSettings P2-33 controller & component regressions", () => {
     expect(catUnpinWrite.modelSections.find((s) => s.id === "sec-a")?.name).toBe(
       "Reasoning Menu",
     );
+
+    // ModelAddPopover's group target inserts a new pin at the end of that group,
+    // not at the end of the whole list.
+    rig.ctrl.toggleCatalogPin({ provider: "codex", modelID: "gpt-new" }, false, "sec-a");
+    const catGroupAddWrite = rig.writes[7] as {
+      modelList: ModelPin[];
+      modelSections: ModelSection[];
+    };
+    const groupAddIds = catGroupAddWrite.modelList.map((p) => p.modelID);
+    expect(groupAddIds.indexOf("gpt-new")).toBeGreaterThan(groupAddIds.indexOf("gpt-a1"));
+    expect(groupAddIds.indexOf("gpt-new")).toBeLessThan(groupAddIds.indexOf("gpt-b1"));
+    expect(catGroupAddWrite.modelSections.find((s) => s.id === "sec-a")?.position).toBe(1);
+
+    // An explicit nil/ungrouped ModelAddPopover target lands at the end of the
+    // ungrouped head, before the first group — unlike an ordinary catalog add.
+    rig.ctrl.toggleCatalogPin({ provider: "codex", modelID: "gpt-top" }, false, null);
+    const catUngroupedAddWrite = rig.writes[8] as {
+      modelList: ModelPin[];
+      modelSections: ModelSection[];
+    };
+    const ungroupedAddIds = catUngroupedAddWrite.modelList.map((p) => p.modelID);
+    expect(ungroupedAddIds.indexOf("gpt-top")).toBe(1);
+    expect(ungroupedAddIds.indexOf("gpt-top")).toBeLessThan(ungroupedAddIds.indexOf("gpt-a1"));
+    expect(catUngroupedAddWrite.modelSections.find((s) => s.id === "sec-a")?.position).toBe(2);
   });
 
   it("guards mid-drag removal of sections and pins without crashing or writing stale data", () => {

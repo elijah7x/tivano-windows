@@ -3,7 +3,8 @@
 // Settings surface: the detail column of the whole-window Settings view.
 // Ported from Tivano for macOS v3.4.0: SettingsDetail, SettingsPageScroll,
 // SettingsPageChrome, and the page switch in
-// Tivano/App/Views/Settings/SettingsView.swift.
+// Tivano/App/Views/Settings/SettingsView.swift; the Thread list rows port
+// Tivano/App/Views/Settings/ConversationSettingsPage.swift.
 // The window owns navigation; this file keeps the settings controls already
 // ported for Windows, including the Codex CLI setup block and the About block
 // carrying the AGPL attribution this derivative owes upstream.
@@ -44,7 +45,6 @@ import { BackdropOpacityControl, WallpaperSection } from "./WallpaperSection";
 import { ThemeStyleThumbnail } from "./ThemeStyleThumbnail";
 import { ModelListSettings } from "./ModelListSettings";
 import { ProvidersSection } from "./ProvidersSection";
-import { TextGenerationPicker } from "./TextGenerationPicker";
 import { ConversationSettingsPage } from "./ConversationSettingsPage";
 import { ArchiveSection } from "./ArchiveSection";
 import { VersionSection } from "./WhatsNewViews";
@@ -632,18 +632,10 @@ export function SettingsModal(props: {
 
       case "models":
         return (
-          <ModelListSettings
-            middleSection={(
-              <ChromeSection title={t("Background models")}>
-                <ChromeCard>
-                  <TextGenerationPicker settings={settings} providerMode={info.mode} />
-                </ChromeCard>
-                <p className="conversation-settings-intro">
-                  {t("Used for thread titles, thread cues, composer predictions, commit messages and other background work.")}
-                </p>
-              </ChromeSection>
-            )}
-          />
+          <>
+            <h3>{t("Models")}</h3>
+            <ModelListSettings />
+          </>
         );
 
       case "hydra":
