@@ -1,10 +1,14 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-56 / P2-20: frozen ModelsSettingsPage — two-column master-detail
+// P0-26 / P2-56 / P2-20: frozen ModelsSettingsPage — two-column master-detail
 // "Your models" (All chip wall with drag-to-reorder/move chips, group
-// rail drop targets, per-group EffortCard) + two-column "Browse all
+// rail drop targets, per-group effort/fast controls) + two-column "Browse all
 // models" (persistent provider list with selected-model counts, All
-// models entry, non-folding catalog card).
+// models entry, non-folding catalog card). Ported from Tivano for macOS
+// v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/App/Views/Settings/ModelsSettingsPage.swift
+//   Tivano/App/Views/Settings/ModelAddPopover.swift
+//   Tivano/App/Views/Settings/TextGenerationModelRows.swift
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -43,11 +47,13 @@ import { api, tryCall, clientStore } from "../client";
 import {
   ChromeCheckbox,
   ChromeSwitch,
+  ChromeSelect,
   ChromeTextInput,
   PopoverItem,
   PopoverMenu,
   PopoverSectionHeader,
 } from "./ChromeControls";
+import { TextGenerationPicker } from "./TextGenerationPicker";
 
 export type SettingsGroupSelection =
   | { kind: "all" }
@@ -316,12 +322,26 @@ export function createModelListController(ctx: ModelListControllerContext) {
     }
   };
 
-  const toggleCatalogPin = (pin: ModelPin, isPinned: boolean) => {
+  const toggleCatalogPin = (
+    pin: ModelPin,
+    isPinned: boolean,
+    targetSectionId?: string | null,
+  ) => {
     const f = freshLists();
     if (isPinned) {
       writeItems(removePin(f.pins, foldRename(f.sections), pin));
+      return;
+    }
+    const nextPins = addPin(f.pins, pin);
+    if (targetSectionId !== undefined) {
+      writeItems(
+        movePinToSection(nextPins, foldRename(f.sections), pin, targetSectionId) ?? {
+          modelList: nextPins,
+          modelSections: foldRename(f.sections),
+        },
+      );
     } else {
-      ctx.write({ modelList: addPin(f.pins, pin) });
+      ctx.write({ modelList: nextPins });
     }
   };
 
@@ -400,6 +420,13 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
   const [highlightedPin, setHighlightedPin] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [effortPop, setEffortPop] = useState<EffortState | null>(null);
+  const [addPop, setAddPop] = useState<{
+    x: number;
+    y: number;
+    sectionId: string | null;
+    sectionName: string | null;
+  } | null>(null);
+  const [addQuery, setAddQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pendingNewId, setPendingNewId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -438,24 +465,27 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
   }, []);
 
   useEffect(() => {
-    if (menu === null && effortPop === null) return;
+    if (menu === null && effortPop === null && addPop === null) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         setMenu(null);
         setEffortPop(null);
+        setAddPop(null);
       }
     };
     const onDown = (e: MouseEvent) => {
       const el = e.target as HTMLElement;
-      if (!el.closest(".msg-menu") && !el.closest(".effort-pop")) {
+      if (!el.closest(".msg-menu") && !el.closest(".effort-pop") && !el.closest(".ml-add-pop") && !el.closest(".ml-add-model-btn")) {
         setMenu(null);
         setEffortPop(null);
+        setAddPop(null);
       }
     };
     const onBlur = () => {
       setMenu(null);
       setEffortPop(null);
+      setAddPop(null);
     };
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown, true);
@@ -465,7 +495,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
       document.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [menu !== null || effortPop !== null]);
+  }, [menu !== null || effortPop !== null || addPop !== null]);
 
   const write = (patch: Record<string, unknown>) => tryCall("settings:set", patch);
 
@@ -596,6 +626,15 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
       (m.detail?.toLowerCase().includes(trimmed) ?? false) ||
       "codex".includes(trimmed),
   );
+  const addTrimmed = addQuery.trim().toLowerCase();
+  const addMatches = visibleCatalog.filter(
+    (m) =>
+      addTrimmed === "" ||
+      m.name.toLowerCase().includes(addTrimmed) ||
+      m.id.toLowerCase().includes(addTrimmed) ||
+      (m.detail?.toLowerCase().includes(addTrimmed) ?? false) ||
+      "codex".includes(addTrimmed),
+  );
 
   const onChipOrPinDrop = (e: React.DragEvent, targetPin: ModelPin) => {
     e.preventDefault();
@@ -656,6 +695,10 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
     const name = opt?.name ?? pin.modelID;
     const id = pinId(pin);
     const isHi = highlightedPin === id;
+    const pref = prefs[prefKey(pin.provider, pin.modelID)];
+    const pinEfforts = orderedEfforts(opt?.efforts ?? []);
+    const pinEffort = pref?.effort ?? opt?.defaultEffort ?? (pinEfforts.includes("medium") ? "medium" : pinEfforts[0] ?? "");
+    const pinFast = pref?.fastMode === true;
     return (
       <div
         key={id}
@@ -701,6 +744,46 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
         <span className="ml-provider" aria-hidden="true">◆</span>
         <span className="ml-name">{name}</span>
         <span className="ml-summary">{summary(pin)}</span>
+        <span className="ml-pin-controls" onClick={(e) => e.stopPropagation()}>
+          {pinEfforts.length === 0 ? (
+            <span className="ml-effort-none">{t("Default effort")}</span>
+          ) : (
+            <ChromeSelect
+              className="ml-effort-select"
+              aria-label={t("Reasoning effort")}
+              value={pinEffort}
+              onChange={(e) =>
+                ctrl.updatePref(pin, {
+                  effort: e.target.value === "" ? undefined : e.target.value,
+                  fastMode: pinFast,
+                })
+              }
+            >
+              {pinEfforts.map((eff) => (
+                <option key={eff} value={eff}>
+                  {t(effortTitle(eff))}
+                </option>
+              ))}
+            </ChromeSelect>
+          )}
+          {opt?.fastTier && (
+            <label className="ml-fast-inline" title={t("Fast mode")}>
+              <ChromeCheckbox
+                type="checkbox"
+                checked={pinFast}
+                aria-label={t("Fast mode")}
+                onChange={(e) =>
+                  ctrl.updatePref(pin, {
+                    effort: pref?.effort,
+                    fastMode: e.target.checked,
+                  })
+                }
+              />
+              <span aria-hidden="true">⚡</span>
+            </label>
+          )}
+        </span>
+        <span className="ml-pin-actions">
         <button
           className="ml-tune"
           title={t("Default effort and fast mode")}
@@ -731,6 +814,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
         >
           ⊖
         </button>
+        </span>
       </div>
     );
   };
@@ -977,6 +1061,26 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
               </div>
               <span className="ml-detail-sub">{headerSubtitle}</span>
             </div>
+            {!isSearching && (
+              <button
+                type="button"
+                className="ml-add-model-btn"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setMenu(null);
+                  setEffortPop(null);
+                  setAddQuery("");
+                  setAddPop({
+                    x: Math.max(8, Math.min(rect.right - 340, window.innerWidth - 352)),
+                    y: rect.bottom + 4,
+                    sectionId: activeSection?.id ?? null,
+                    sectionName: activeSection?.name ?? null,
+                  });
+                }}
+              >
+                + {t("Add a model")}
+              </button>
+            )}
           </div>
 
           <div className="ml-detail-body">
@@ -985,7 +1089,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
                 <div className="ml-row-main">
                   <span className="ml-name">{t("No models chosen yet")}</span>
                   <span className="ml-detail">
-                    {t("Until you add some below, the picker shows every model from your providers.")}
+                    {t("Until you add some below, the model picker shows every model from your providers.")}
                   </span>
                 </div>
               </div>
@@ -1122,6 +1226,23 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
         </div>
       </div>
 
+      {settings && !isSearching && (
+        <section className="chrome-section ml-background-section">
+          <div className="chrome-section-head">
+            <h3 className="chrome-section-title">{t("Background models")}</h3>
+          </div>
+          <div className="chrome-card">
+            <TextGenerationPicker
+              settings={settings}
+              providerMode={clientStore.snapshot?.info?.mode ?? "codex"}
+            />
+          </div>
+          <p className="codex-note ml-background-note">
+            {t("Used for thread titles, thread cues, composer predictions, commit messages and other background work.")}
+          </p>
+        </section>
+      )}
+
       {!isSearching && (
         <p className="codex-note">
           {t(
@@ -1146,7 +1267,7 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
           </div>
           <p className="codex-note">
             {t(
-              "Show the three newest versions of each model and one row per model instead of one per effort. Chosen and in-use models always show.",
+              "Show the three newest versions of each model, one row per model instead of one per effort, and the newest Fusion pairings. Chosen and in-use models always show.",
             )}
           </p>
         </>
@@ -1248,6 +1369,80 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
           )}
         </div>
       </div>
+
+      {addPop !== null && (
+        <div
+          className="link-pop ml-add-pop"
+          role="dialog"
+          aria-label={t("Add a model")}
+          style={{ left: addPop.x, top: addPop.y }}
+        >
+          <ChromeTextInput
+            className="ml-add-search"
+            type="search"
+            autoFocus
+            placeholder={t("Search models")}
+            aria-label={t("Search models")}
+            value={addQuery}
+            onChange={(e) => setAddQuery(e.target.value)}
+          />
+          <div className="ml-add-pop-list">
+            <PopoverSectionHeader
+              title={
+                addPop.sectionName
+                  ? t("Codex") + " · " + addPop.sectionName
+                  : t("Codex")
+              }
+            />
+            {catalog === null ? (
+              <div className="ml-add-empty">{t("Loading models…")}</div>
+            ) : catalog.state !== "ready" ? (
+              <div className="ml-add-empty">{translateError(t, catalog.reason)}</div>
+            ) : addMatches.length === 0 ? (
+              <div className="ml-add-empty">{t("No matching models")}</div>
+            ) : (
+              addMatches.map((m) => {
+                const pin: ModelPin = { provider: "codex", modelID: m.id };
+                const pid = pinId(pin);
+                const isPinned = pinnedIds.has(pid);
+                const full = pins.length >= MODEL_LIST_LIMIT;
+                return (
+                  <div key={m.id} className="ml-add-row">
+                    <span className="ml-provider" aria-hidden="true">◆</span>
+                    <span className="ml-add-row-text">
+                      <span className="ml-name">{m.name}{m.isDefault ? " ★" : ""}</span>
+                      <span className="ml-add-row-detail">
+                        {m.detail ? t(m.detail) : t("Codex")}
+                        {m.efforts.length > 0 ? " · " + m.efforts.length + " " + t("efforts") : ""}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className={"ml-add" + (isPinned ? " pinned" : "")}
+                      disabled={!isPinned && full}
+                      title={
+                        isPinned
+                          ? t("Remove %@ from the model picker", m.name)
+                          : full
+                            ? t("The model picker holds up to %d models", String(MODEL_LIST_LIMIT))
+                            : t("Add %@ to the model picker", m.name)
+                      }
+                      aria-label={
+                        isPinned
+                          ? t("Remove %@ from the model picker", m.name)
+                          : t("Add %@ to the model picker", m.name)
+                      }
+                      onClick={() => ctrl.toggleCatalogPin(pin, isPinned, addPop.sectionId)}
+                    >
+                      {isPinned ? "✓" : "+"}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
 
       {menu !== null && (
         <PopoverMenu

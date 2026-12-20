@@ -3,7 +3,8 @@
 // Settings surface: the detail column of the whole-window Settings view.
 // Ported from Tivano for macOS v3.4.0: SettingsDetail, SettingsPageScroll,
 // SettingsPageChrome, and the page switch in
-// Tivano/App/Views/Settings/SettingsView.swift.
+// Tivano/App/Views/Settings/SettingsView.swift; the Thread list rows port
+// Tivano/App/Views/Settings/ConversationSettingsPage.swift.
 // The window owns navigation; this file keeps the settings controls already
 // ported for Windows, including the Codex CLI setup block and the About block
 // carrying the AGPL attribution this derivative owes upstream.
@@ -53,7 +54,6 @@ import { BackdropOpacityControl, WallpaperSection } from "./WallpaperSection";
 import { ThemeStyleThumbnail } from "./ThemeStyleThumbnail";
 import { ModelListSettings } from "./ModelListSettings";
 import { ProvidersSection } from "./ProvidersSection";
-import { TextGenerationPicker } from "./TextGenerationPicker";
 import { ArchiveSection } from "./ArchiveSection";
 import { VersionSection } from "./WhatsNewViews";
 import { CreditsSection } from "./CreditsSection";
@@ -694,12 +694,16 @@ export function SettingsModal(props: {
               </ChromeCard>
             </ChromeSection>
 
-            <ChromeSection title={t("Text generation")}>
+            <ChromeSection title={t("Thread list")}>
               <ChromeCard>
 
-            <TextGenerationPicker settings={settings} providerMode={info.mode} />
             <ChromeRow
               title={t("Thread titles")}
+              detail={
+                (settings.textGeneration ?? "automatic") === "off"
+                  ? t("Turn on a background model in Settings › Model selection to name threads automatically.")
+                  : t("Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.")
+              }
               control={
                 <ChromeSegmentedPicker
                   ariaLabel={t("Thread titles")}

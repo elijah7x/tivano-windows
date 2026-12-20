@@ -80,7 +80,7 @@ export async function runTitleChecks({
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
   await page.locator(".settings-corner-btn, .chat-settings-btn").last().click();
   await page.waitForSelector(".settings-modal", { timeout: 10000 });
-  await page.locator('[data-settings-page="conversation"]').click();
+  await page.locator('[data-settings-page="models"]').click();
   const modelBtn = page.locator('[data-testid="text-generation-model-button"]');
   await modelBtn.waitFor({ timeout: 10000 });
   const heads = await page.locator(".settings-modal h3").allInnerTexts();
@@ -91,7 +91,7 @@ export async function runTitleChecks({
   const popText = await pop.innerText();
   verify(
     "TITLE-05 zh text-generation Model picker renders",
-    heads.includes("文本生成") &&
+    heads.includes("后台模型") &&
       btnText.includes("自动") &&
       popText.includes("自动") &&
       popText.includes("关闭") &&

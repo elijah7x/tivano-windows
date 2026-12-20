@@ -1,8 +1,11 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-26.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-18: single Model picker for Settings › Text generation (mirrors
-// TextGenerationModelRows + NewThreadModelPicker for the Windows Codex
-// provider: Automatic, Specific model + effort, and Off).
+// P0-26 / P2-18: single Model picker for Settings › Model selection ›
+// Background models (Automatic, Specific model + effort, and Off) for the
+// Windows Codex provider. Ported from Tivano for macOS v3.4.0
+// (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/App/Views/Settings/TextGenerationModelRows.swift
+//   Tivano/App/Views/NewThreadModelPicker.swift
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
