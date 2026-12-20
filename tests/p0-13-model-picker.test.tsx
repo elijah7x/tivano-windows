@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-18.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P0-13 fused model/effort/sub-agent popover (frozen
 // Composer/ModelEffortButton.swift and Composer/EffortSlider.swift @ v3.4.0).
@@ -218,7 +218,7 @@ describe("ModelPicker (P0-13 unified effort and sub-agent popover)", () => {
     expect(html).toContain("同模型子代理");
     expect(html).toContain("模型搭配");
     expect(html).toContain("自适应子代理");
-    expect(html).toContain("在「设置 › 子代理模式」中配置模型搭配。");
+    expect(html).toContain("在「设置 › 子代理与组合」中配置模型搭配。");
     expect(html).toContain("主代理强度 · 子代理沿用各自强度");
   });
 });

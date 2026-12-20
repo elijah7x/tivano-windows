@@ -1,18 +1,33 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P1-37 (v3.0.0 parity): adaptive sub-agent identities — the bounded
-// port of upstream Chimera.swift: six built-in identities plus custom
-// presets, identity prompts that ride the delegation into the head's
-// brief, and the auto-dispatch switch. Casting cards and cross-provider
-// picks are out of this build's scope (see docs/parity.md P1-37).
+// P0-27/P1-37 adaptive sub-agent identities. Ported from Tivano for macOS
+// v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/Core/Models/Chimera.swift
+// Eight default core identities, eight role-library specialists, custom
+// presets, per-role model picks, pinned routing columns and auto-dispatch are
+// modeled here; provider execution itself remains bounded by the providers
+// available to this Windows build.
 
 export type ChimeraBuiltinId =
   | "scout"
-  | "builder"
-  | "reviewer"
-  | "designer"
+  | "writer"
   | "researcher"
-  | "writer";
+  | "tester"
+  | "builder"
+  | "designer"
+  | "reviewer"
+  | "solver"
+  | "secops"
+  | "data"
+  | "performance"
+  | "migrator"
+  | "media3D"
+  | "localizer"
+  | "product"
+  | "redTeam";
+
+export type ChimeraDifficulty = "light" | "standard" | "deep";
+export type ChimeraCategory = "engineering" | "creative" | "product";
 
 export interface ChimeraBuiltin {
   id: ChimeraBuiltinId;
@@ -20,46 +35,30 @@ export interface ChimeraBuiltin {
   title: string;
   /** English catalog prompt; sent to heads verbatim. */
   defaultPrompt: string;
+  difficulty: ChimeraDifficulty;
+  difficultyRank: number;
+  isDefaultCore: boolean;
+  libraryCategory?: ChimeraCategory | undefined;
 }
 
 /** Frozen `ChimeraBuiltin.allCases` order and default prompts. */
 export const CHIMERA_BUILTINS: readonly ChimeraBuiltin[] = [
-  {
-    id: "scout",
-    title: "Scout",
-    defaultPrompt:
-      "You explore the codebase fast. Read only, edit nothing. Return the relevant files, entry points and a short summary.",
-  },
-  {
-    id: "builder",
-    title: "Builder",
-    defaultPrompt:
-      "You implement a clearly specified feature or fix. Keep the change narrow and follow the project's existing patterns.",
-  },
-  {
-    id: "reviewer",
-    title: "Reviewer",
-    defaultPrompt:
-      "You review changes before merge. Read only, edit nothing. List real bugs by severity with file and line.",
-  },
-  {
-    id: "designer",
-    title: "Designer",
-    defaultPrompt:
-      "You build and polish UI and interactions. Reuse the project's existing components and styles.",
-  },
-  {
-    id: "researcher",
-    title: "Researcher",
-    defaultPrompt:
-      "You research libraries and APIs from source code and official docs. Read only. Answer with sources.",
-  },
-  {
-    id: "writer",
-    title: "Writer",
-    defaultPrompt:
-      "You polish copy, summarize and organize reasoning. Keep it clear and concise.",
-  },
+  { id: "scout", title: "Scout", defaultPrompt: "You explore the codebase fast. Read only, edit nothing. Return the relevant files, entry points and a short summary.", difficulty: "light", difficultyRank: 0, isDefaultCore: true },
+  { id: "writer", title: "Writer", defaultPrompt: "You polish copy, summarize and organize reasoning. Keep it clear and concise.", difficulty: "light", difficultyRank: 1, isDefaultCore: true },
+  { id: "researcher", title: "Researcher", defaultPrompt: "You research libraries and APIs from source code and official docs. Read only. Answer with sources.", difficulty: "light", difficultyRank: 2, isDefaultCore: true },
+  { id: "tester", title: "Tester", defaultPrompt: "You write regression checks, edge-case tests and mock fixtures. Add or update verification code only; leave production logic untouched.", difficulty: "standard", difficultyRank: 10, isDefaultCore: true },
+  { id: "builder", title: "Builder", defaultPrompt: "You implement a clearly specified feature or fix. Keep the change narrow and follow the project's existing patterns.", difficulty: "standard", difficultyRank: 11, isDefaultCore: true },
+  { id: "designer", title: "Designer", defaultPrompt: "You build and polish UI and interactions. Reuse the project's existing components and styles.", difficulty: "standard", difficultyRank: 12, isDefaultCore: true },
+  { id: "reviewer", title: "Reviewer", defaultPrompt: "You review changes before merge. Read only, edit nothing. List real bugs by severity with file and line.", difficulty: "deep", difficultyRank: 20, isDefaultCore: true },
+  { id: "solver", title: "Solver", defaultPrompt: "You tackle ambiguous root-cause bugs, concurrency or performance bottlenecks, and cross-module architecture decisions.", difficulty: "deep", difficultyRank: 21, isDefaultCore: true },
+  { id: "secops", title: "SecOps", defaultPrompt: "You handle network diagnostics, SSH or container deployment scripts, and security or permission audits. Redact local secrets first.", difficulty: "standard", difficultyRank: 13, isDefaultCore: false, libraryCategory: "engineering" },
+  { id: "data", title: "Data & SQL", defaultPrompt: "You write and optimize SQL queries, data migration or cleaning scripts, and metrics checks. Inspect sample data read-only before mutating.", difficulty: "standard", difficultyRank: 14, isDefaultCore: false, libraryCategory: "engineering" },
+  { id: "performance", title: "Performance", defaultPrompt: "You profile latency, memory and rendering bottlenecks. Measure baselines first and make minimal optimizations without visual or behavioral regression.", difficulty: "deep", difficultyRank: 22, isDefaultCore: false, libraryCategory: "engineering" },
+  { id: "migrator", title: "Migration", defaultPrompt: "You port features across platforms or perform structured batch API upgrades, matching behavior and edge cases against the source implementation.", difficulty: "standard", difficultyRank: 15, isDefaultCore: false, libraryCategory: "engineering" },
+  { id: "media3D", title: "3D & Graphics", defaultPrompt: "You build 3D scene scripts, shaders, vector graphics and media rendering pipelines.", difficulty: "standard", difficultyRank: 16, isDefaultCore: false, libraryCategory: "creative" },
+  { id: "localizer", title: "Localization", defaultPrompt: "You translate UI strings and check terminology consistency across languages, preserving product names, technical terms and format placeholders.", difficulty: "light", difficultyRank: 3, isDefaultCore: false, libraryCategory: "creative" },
+  { id: "product", title: "Product", defaultPrompt: "You surface unverified assumptions, real user flows, failure states and acceptance boundaries in product specs.", difficulty: "standard", difficultyRank: 17, isDefaultCore: false, libraryCategory: "product" },
+  { id: "redTeam", title: "Red Team", defaultPrompt: "You stress-test technical designs and migration plans before implementation. Read only; expose fatal assumptions and rollback blind spots.", difficulty: "deep", difficultyRank: 23, isDefaultCore: false, libraryCategory: "product" },
 ];
 
 /** Frozen `ChimeraPick` — the model/effort a role runs on; absent means
@@ -92,6 +91,64 @@ export function chimeraBuiltin(id: string): ChimeraBuiltin | undefined {
   return CHIMERA_BUILTINS.find((b) => b.id === id);
 }
 
+/** Frozen `ChimeraPreset.ordered`: one row per builtin in the catalog's
+ *  difficulty rank order, followed by custom roles in their authored order. */
+export function chimeraOrderedPresets(presets: ChimeraPreset[]): ChimeraPreset[] {
+  const seen = new Set<string>();
+  const builtins: ChimeraPreset[] = [];
+  const customs: ChimeraPreset[] = [];
+  for (const preset of presets) {
+    if (preset.builtin) {
+      if (!seen.has(preset.builtin)) {
+        seen.add(preset.builtin);
+        builtins.push(preset);
+      }
+    } else customs.push(preset);
+  }
+  builtins.sort(
+    (a, b) =>
+      (chimeraBuiltin(a.builtin ?? "")?.difficultyRank ?? Number.MAX_SAFE_INTEGER) -
+      (chimeraBuiltin(b.builtin ?? "")?.difficultyRank ?? Number.MAX_SAFE_INTEGER),
+  );
+  return [...builtins, ...customs];
+}
+
+export function chimeraIsLibraryRole(p: ChimeraPreset): boolean {
+  const builtin = chimeraBuiltin(p.builtin ?? "");
+  return builtin !== undefined && !builtin.isDefaultCore;
+}
+
+export function chimeraIsRemovable(p: ChimeraPreset): boolean {
+  return p.builtin === undefined || chimeraIsLibraryRole(p);
+}
+
+/** Frozen normalized pick key: provider plus trimmed optional model/effort. */
+export function chimeraPickKey(pick: ChimeraPick | undefined): string {
+  if (!pick?.provider) return "";
+  return [
+    pick.provider,
+    pick.model?.trim() || "",
+    pick.effort?.trim() || "",
+  ].join("\u001f");
+}
+
+/** Frozen normalized pinned-column array: exactly three slots, absent slots null. */
+export function normalizedChimeraPinnedColumns(
+  stored: readonly (ChimeraPick | null | undefined)[] | undefined,
+): (ChimeraPick | null)[] {
+  const out = (stored ?? []).slice(0, 3).map((pick) =>
+    pick?.provider
+      ? {
+          provider: pick.provider,
+          model: pick.model?.trim() || undefined,
+          effort: pick.effort?.trim() || undefined,
+        }
+      : null,
+  );
+  while (out.length < 3) out.push(null);
+  return out;
+}
+
 /** Frozen `effectivePrompt`. */
 export function chimeraEffectivePrompt(p: ChimeraPreset): string {
   return (
@@ -109,18 +166,21 @@ export function chimeraBriefName(p: ChimeraPreset): string {
   return p.name?.trim() || chimeraBuiltin(p.builtin ?? "")?.title || "";
 }
 
-/** Frozen `briefLabel` on the pick — Follow the lead reads as your own
- *  model in the identity list (upstream "your own model"). */
+/** Frozen `ChimeraPick.briefLabel` — an absent pick means Follow the lead
+ *  ("your own model"), while a provider-only pick still names that provider
+ *  because upstream `provider` is mandatory whenever a pick exists. */
 export function chimeraPickLabel(pick: ChimeraPick | undefined): string {
-  if (!pick?.model?.trim()) return "your own model";
-  return pick.provider?.trim()
-    ? `${pick.model} on ${pick.provider}`
-    : pick.model;
+  if (!pick || (!pick.provider?.trim() && !pick.model?.trim())) return "your own model";
+  const model = pick.model?.trim();
+  const provider = pick.provider?.trim();
+  if (model && provider) return `${model} on ${provider}`;
+  return model || provider || "your own model";
 }
 
 /** How the engine resolves an identity pick for the one provider this
- *  build runs. A saved foreign provider discards the whole pick, while
- *  an absent or matching provider lets the model/effort ride the head. */
+ *  build runs. A saved foreign provider is unavailable whether or not it
+ *  names a model; an absent or matching provider lets the pick ride the
+ *  head. Only a wholly empty legacy pick follows the lead. */
 export type ChimeraPickProviderResolution =
   | { kind: "follow" }
   | { kind: "runs"; providerId: string }
@@ -130,21 +190,24 @@ export function chimeraPickProviderResolution(
   pick: ChimeraPick | undefined,
   activeProviderId: string,
 ): ChimeraPickProviderResolution {
-  if (!pick?.model?.trim()) return { kind: "follow" };
-  if (pick.provider === undefined || pick.provider === activeProviderId) {
-    return { kind: "runs", providerId: activeProviderId };
+  if (!pick || (!pick.provider?.trim() && !pick.model?.trim())) return { kind: "follow" };
+  if (pick.provider?.trim() && pick.provider !== activeProviderId) {
+    return { kind: "unavailable", providerId: pick.provider };
   }
-  return { kind: "unavailable", providerId: pick.provider };
+  return { kind: "runs", providerId: activeProviderId };
 }
 
-/** The list the lead and the editor see: the six built-ins whenever no
- *  stored list exists, custom rows appended after (frozen seed
- *  semantics — an absent settings field means the default roster). */
+/** The list the lead and the editor see: the default core built-ins whenever
+ *  no stored list exists, custom rows appended after (frozen seed semantics —
+ *  an absent settings field means the default roster). */
 export function chimeraPresets(
   stored: ChimeraPreset[] | undefined,
 ): ChimeraPreset[] {
   if (stored === undefined)
-    return CHIMERA_BUILTINS.map((b) => ({ id: `builtin-${b.id}`, builtin: b.id }));
+    return CHIMERA_BUILTINS.filter((b) => b.isDefaultCore).map((b) => ({
+      id: `builtin-${b.id}`,
+      builtin: b.id,
+    }));
   return stored;
 }
 

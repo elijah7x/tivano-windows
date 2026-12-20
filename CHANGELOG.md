@@ -9,12 +9,14 @@ All notable changes to Tivano Windows are documented here, newest first. The for
 ### Refinements
 
 - New chats ask what to build in the selected project, can change location before the first message, show localized untitled titles, and no longer open the sub-agent guide over the empty prompt.
+- Settings gains the Sub-agent Modes page for same-model helpers, reusable model combinations, adaptive roles, concurrency, working-copy isolation, delegation style, floating progress, and review choices.
 
 ### 简体中文
 
 ### 优化改进
 
 - 新对话会询问要在所选项目中构建什么，可在发送第一条消息前调整位置，未命名对话标题会随语言显示，且子代理指南不再自动盖住空白提示。
+- 设置新增「子代理与组合」页面，可配置同模型助手、可复用模型组合、自适应角色、并发、独立工作副本、委派倾向、悬浮进度与审查选择。
 
 ## [0.1.0] - 2026-10-23
 

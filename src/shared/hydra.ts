@@ -1,11 +1,13 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-//
-// F21 Hydra configuration layer — frozen `Tivano/Core/Models/Hydra.swift`,
-// `HydraCookbook.swift` and `HydraCookbook+Resolve.swift` port. Pure data and
-// rules only: no runtime, no provider process, no store. Scheduling, reports
-// and landing (F22–F24) consume these models; nothing here claims heads can
-// run.
+// P0-27/F21 Hydra configuration layer. Ported from Tivano for macOS v3.4.0
+// (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/Core/Models/Hydra.swift
+//   Tivano/Core/Models/HydraCookbook.swift
+//   Tivano/App/HydraCookbook+Resolve.swift
+// Pure data and rules only: no provider process or store lives here. Runtime
+// scheduling, reports and landing consume these models; nothing here claims a
+// provider can run merely because a recipe names it.
 //
 // Provider identity: frozen `ProviderKind` is a closed enum; this build only
 // has the bound adapter's id ("codex", "mock", "synthetic-stdio"). Pair
@@ -67,6 +69,79 @@ export function headProfileMatches(p: HydraHeadProfile, name: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// HydraConcurrencyTier — how aggressively a lead may parallelize. Legacy
+// numeric caps migrate exactly as HydraConcurrencyTier.fromLegacyMaxHeads:
+// 1–4 conservative, 5–8 relaxed, no cap unlimited.
+
+export type HydraConcurrencyTier = "conservative" | "relaxed" | "unlimited";
+export const HYDRA_CONCURRENCY_TIERS = ["conservative", "relaxed", "unlimited"] as const;
+export const HYDRA_CONCURRENCY_TIER_TITLES: Record<HydraConcurrencyTier, string> = {
+  conservative: "Conservative (1–4)",
+  relaxed: "Relaxed (4–8)",
+  unlimited: "Unlimited",
+};
+export const HYDRA_CONCURRENCY_TIER_DETAILS: Record<HydraConcurrencyTier, string> = {
+  conservative:
+    "Guides the lead to run 1–4 sub-agents at once, keeping token usage and system load low. If a combo sets a stricter tier, the stricter one applies.",
+  relaxed:
+    "Guides the lead to run 4–8 sub-agents at once for broader parallel work without overwhelming your computer. If a combo sets a stricter tier, the stricter one applies.",
+  unlimited:
+    "Lets the lead decide how many sub-agents to run at once with no fixed cap. If a combo sets a stricter tier, the stricter one applies.",
+};
+export const HYDRA_CONCURRENCY_TIER_MAX_HEADS: Record<HydraConcurrencyTier, number | undefined> = {
+  conservative: 4,
+  relaxed: 8,
+  unlimited: undefined,
+};
+
+export function hydraConcurrencyTierFromLegacyMaxHeads(count: number | undefined): HydraConcurrencyTier {
+  if (count === undefined) return "unlimited";
+  return count <= 4 ? "conservative" : "relaxed";
+}
+
+export function stricterHydraConcurrencyTier(
+  lhs: HydraConcurrencyTier,
+  rhs: HydraConcurrencyTier,
+): HydraConcurrencyTier {
+  const rank = (tier: HydraConcurrencyTier) =>
+    tier === "conservative" ? 0 : tier === "relaxed" ? 1 : 2;
+  return rank(lhs) <= rank(rhs) ? lhs : rhs;
+}
+
+/** Frozen AppModel.hydraHeadsEffort: heads work at the model scale's
+ *  working rung when the lead thinks above it; at or below that rung they
+ *  inherit the lead's effort. `medium` is the working rung when present,
+ *  otherwise the scale's own middle rung. */
+export function hydraHeadsEffort(
+  leadEffort: string | undefined,
+  scale: readonly string[],
+): string | undefined {
+  if (!leadEffort) return undefined;
+  const lead = scale.indexOf(leadEffort);
+  if (lead < 0) return leadEffort;
+  const working = scale.includes("medium")
+    ? scale.indexOf("medium")
+    : scale.length === 0
+      ? undefined
+      : Math.floor((scale.length - 1) / 2);
+  if (working === undefined) return leadEffort;
+  return lead > working ? scale[working] : leadEffort;
+}
+
+/** The pair's tier, decoding a legacy maxHeads value when no tier is stored. */
+export function hydraPairConcurrencyTier(pair: HydraPair): HydraConcurrencyTier {
+  return pair.concurrencyTier ?? hydraConcurrencyTierFromLegacyMaxHeads(pair.maxHeads);
+}
+
+/** Effective tier for a launch: the pair's and the page's stricter tier. */
+export function hydraEffectiveConcurrencyTier(
+  pair: HydraPair | undefined,
+  pageTier: HydraConcurrencyTier,
+): HydraConcurrencyTier {
+  return pair ? stricterHydraConcurrencyTier(hydraPairConcurrencyTier(pair), pageTier) : pageTier;
+}
+
+// ---------------------------------------------------------------------------
 // HydraPair — which model runs the heads when a chat on this provider leads.
 // orchestratorModel undefined = any model on the provider; a missing worker
 // field means the heads inherit the chat's own model/effort; workerProvider
@@ -80,18 +155,22 @@ export interface HydraPair {
   workerProvider?: string | undefined;
   workerModel?: string | undefined;
   workerEffort?: string | undefined;
-  /** How many heads may work at once; undefined puts no cap on them. */
+  /** Legacy numeric cap retained for migration/backward compatibility. */
   maxHeads?: number | undefined;
+  /** Concurrency tier for parallel heads; unlimited places no pair-specific cap. */
+  concurrencyTier?: HydraConcurrencyTier | undefined;
   /** The user's name for the pair; undefined or blank is none. */
   name?: string | undefined;
-  /** The pair's purpose-tuned heads (its advanced mode). */
+  /** The pair's purpose-tuned heads (legacy advanced mode; v3.4.0 keeps saved values but no longer edits them here). */
   headProfiles: HydraHeadProfile[];
+  /** What the pair's heads are good at, in the user's words. */
+  headsNote?: string | undefined;
 }
 
 export const HYDRA_MAX_HEADS_RANGE = { lower: 1, upper: 8 } as const;
 
 export function newHydraPair(provider: string): HydraPair {
-  return { id: newId(), provider, headProfiles: [] };
+  return { id: newId(), provider, concurrencyTier: "unlimited", headProfiles: [] };
 }
 
 /** A cap kept inside the range, or none. */
@@ -170,15 +249,18 @@ export function hydraPairForProvider(
  * worker model/effort mean nothing — the heads inherit the chat's own.
  */
 export interface ResolvedHydraLaunch {
-  /** The lower of the pair's cap and the Hydra page's; undefined = the
-   *  uncapped bound the engine applies itself. */
+  /** Runtime concurrency cap resolved from the effective tier (or a legacy
+   *  replay override); undefined places no artificial runtime cap. */
   maxHeads?: number | undefined;
   /** Heads' model/effort on the lead's provider; dropped when the pair
    *  sends heads elsewhere, which this build cannot run (frozen
    *  keepsModel). */
   workerModel?: string | undefined;
   workerEffort?: string | undefined;
+  concurrencyTier: HydraConcurrencyTier;
   headProfiles: HydraHeadProfile[];
+  /** What the pair's heads are good at, when the heads keep their configured provider. */
+  headsNote?: string | undefined;
   /** One line for the lead's timeline when the pair's heads would run
    *  on a provider this build cannot (frozen hydraHeadsFallbackNote). */
   headsFallbackNote?: string | undefined;
@@ -193,33 +275,45 @@ export function resolveHydraLaunch(
   providerId: string,
   providerLabel: (id: string) => string,
   isolatesHeads = false,
+  pageTier?: HydraConcurrencyTier,
 ): ResolvedHydraLaunch {
-  const caps = [
-    pair ? clampedHydraCap(pair.maxHeads) : undefined,
-    clampedHydraCap(pageCap),
-  ].filter((x): x is number => x !== undefined);
-  // The heads' provider as far as this build can run it: only the bound
-  // provider exists, so a pair that sends heads elsewhere falls back to
-  // the lead's — exactly the frozen not-installed/switched-off path.
+  // v3.4 stores tiers; the optional pageCap argument keeps older call sites
+  // lossless and migrates through HydraConcurrencyTier.fromLegacyMaxHeads.
+  const tier = hydraEffectiveConcurrencyTier(
+    pair,
+    pageTier ?? hydraConcurrencyTierFromLegacyMaxHeads(pageCap),
+  );
+  // v3.4 resolves caps from the effective tier. A page-level legacy integer
+  // is the control-replay/backward-compatibility override whenever one is
+  // present (ordinary tier writes delete it); pair maxHeads values have
+  // already been interpreted through hydraPairConcurrencyTier rather than
+  // staying exact.
+  const legacyPageOverride =
+    pageTier === undefined ? clampedHydraCap(pageCap) : undefined;
+  const maxHeads = legacyPageOverride ?? HYDRA_CONCURRENCY_TIER_MAX_HEADS[tier];
   const foreign =
     pair !== undefined &&
     pairSendsHeadsElsewhere(pair) &&
     pairHeadsProvider(pair) !== providerId;
   const keepsModel = !foreign;
   return {
-    ...(caps.length ? { maxHeads: Math.min(...caps) } : {}),
+    ...(maxHeads !== undefined ? { maxHeads } : {}),
+    concurrencyTier: tier,
     workerModel: keepsModel ? pair?.workerModel : undefined,
     workerEffort: keepsModel ? pair?.workerEffort : undefined,
-    headProfiles: pair?.headProfiles ?? [],
+    // v3.4.0 withdraws purpose-tuned head profiles: saved values remain in
+    // the pair for file compatibility, but AppModel+Hydra routes nothing
+    // through them.
+    headProfiles: [],
+    headsNote: keepsModel ? pair?.headsNote?.trim() || undefined : undefined,
     ...(foreign && pair
       ? {
-          headsFallbackNote: `The pair's heads run on ${providerLabel(pair.provider)} for now: ${providerLabel(pairHeadsProvider(pair))} is not available in this build.`,
+          headsFallbackNote: "The combo's sub-agents run on " + providerLabel(pair.provider) + " for now: " + providerLabel(pairHeadsProvider(pair)) + " is not installed on this PC.",
         }
       : {}),
     isolatesHeads,
   };
 }
-
 // ---------------------------------------------------------------------------
 // HydraLaunch — what a session launches with while Hydra is on: where the
 // heads run and on what, resolved from the pair, and how many may run at once.
@@ -231,8 +325,8 @@ export interface HydraLaunch {
   headsLabel?: string | undefined;
   workerModel?: string | undefined;
   workerEffort?: string | undefined;
-  /** The lower of the pair's and the Hydra page's caps; undefined = uncapped
-   *  (bounded by uncappedConcurrency below). */
+  /** The runtime cap resolved from the effective concurrency tier (or a
+   *  legacy replay override); undefined places no artificial cap. */
   maxHeads?: number | undefined;
   headProfiles: HydraHeadProfile[];
   /** Whether Tivano-run heads get copies of the checkout of their own. */
@@ -242,13 +336,10 @@ export interface HydraLaunch {
   projects: HydraProjectRef[];
 }
 
-/** How many Tivano-run heads may work at once for a pair with no cap of its
- *  own (frozen: 21 at once kept the main thread and GPU busy past answering;
- *  the app had to be force quit). */
-export const HYDRA_UNCAPPED_CONCURRENCY = 8;
-
+/** Frozen HydraLaunch.hasRoom: an absent cap means unlimited, not a hidden
+ *  fixed fan-out limit. */
 export function hydraHasRoom(launch: HydraLaunch, running: number): boolean {
-  return running < (launch.maxHeads ?? HYDRA_UNCAPPED_CONCURRENCY);
+  return launch.maxHeads === undefined || running < launch.maxHeads;
 }
 
 /** The profile a delegation asked for; undefined when the name matches none —
@@ -613,12 +704,18 @@ export interface HydraRecipeSide {
   effort?: string | undefined;
 }
 
+export type HydraRecipeCategory = "hardest" | "everyday" | "fast";
+
 export interface HydraPairRecipe {
   id: string;
+  category: HydraRecipeCategory;
   title: string;
   tagline: string;
   lead: HydraRecipeSide;
   heads: HydraRecipeSide;
+  concurrencyTier?: HydraConcurrencyTier | undefined;
+  headsNote?: string | undefined;
+  /** Legacy numeric cap retained for pre-v3.4 stored recipes/tests. */
   maxHeads?: number | undefined;
 }
 
@@ -641,109 +738,49 @@ export interface HydraCatalog {
 export const HYDRA_RECIPES: readonly HydraPairRecipe[] = [
   {
     id: "claude-fable-opus",
-    title: "Fable 5.1 leads Opus 5.5",
-    tagline:
-      "The deepest lead over the strongest builders: Fable plans and checks, Opus sub-agents build. Set the thinking effort of each side yourself.",
-    lead: { providers: ["claude", "commandcode"], models: ["Fable"] },
+    category: "hardest",
+    title: "Fable leads Opus",
+    tagline: "The strongest model plans and reviews, the all-rounder builds.",
+    lead: { providers: ["claude", "commandcode"], models: ["Fable"], effort: "high" },
     heads: { providers: ["claude", "commandcode"], models: ["Opus"] },
   },
   {
-    id: "claude-opus-gemini-flash",
-    title: "Opus 5.5 leads Gemini 3.8 Flash",
-    tagline:
-      "A careful lead and a wide, fast team: Opus writes the briefs, six Gemini Flash sub-agents sprint through them.",
-    lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "high" },
-    heads: {
-      providers: ["antigravity", "commandcode"],
-      models: ["Gemini 3.8 Flash", "Gemini", "Flash"],
-      effort: "medium",
-    },
-    maxHeads: 6,
-  },
-  {
-    id: "claude-opus-deepseek",
-    title: "Opus 5.5 leads DeepSeek V4.1",
-    tagline:
-      "Opus keeps the plan tight; DeepSeek V4.1 Flash sub-agents keep the bill small on the routine parts.",
-    lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "high" },
-    heads: {
-      providers: ["deepseek", "commandcode"],
-      models: ["V4.1 Flash", "V4.1", "DeepSeek"],
-      effort: "high",
-    },
-  },
-  {
-    id: "claude-opus-glm",
-    title: "Opus 5.5 leads GLM-5.3 Flash",
-    tagline:
-      "Opus keeps the plan tight; GLM-5.3 Flash sub-agents on a Z.ai Coding Plan keep the bill flat.",
-    lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "high" },
-    heads: {
-      providers: ["zai", "commandcode"],
-      models: ["5.3 Flash", "GLM"],
-      effort: "high",
-    },
-  },
-  {
-    id: "claude-fable-composer",
-    title: "Fable 5.1 leads Composer 2.5",
-    tagline: "Fable thinks; Cursor's Composer sub-agents type at the speed Composer is known for.",
-    lead: { providers: ["claude", "commandcode"], models: ["Fable"], effort: "high" },
-    heads: { providers: ["cursor"], models: ["Composer"] },
-  },
-  {
-    id: "astra-spark",
-    title: "Astra 6 leads Spark 1.3 Contributor",
-    tagline:
-      "GPT-6 Astra orchestrates at high; Muse Spark Contributor sub-agents build at medium.",
-    lead: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "high" },
-    heads: { providers: ["meta", "commandcode"], models: ["Contributor"], effort: "medium" },
-  },
-  {
-    id: "astra-terra",
-    title: "Astra 6 leads Terra 5.6",
-    tagline:
-      "OpenAI top to bottom: Astra plans and reviews, Terra does the work at medium.",
-    lead: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "high" },
-    heads: { providers: ["codex", "commandcode"], models: ["Terra"], effort: "medium" },
-  },
-  {
     id: "astra-sol",
-    title: "Astra 6 leads Sol 5.6",
-    tagline: "Astra plans and reviews; Sol sub-agents take the complex building at medium.",
+    category: "hardest",
+    title: "Astra leads Sol",
+    tagline: "Astra plans and reviews; Sol handles the implementation.",
     lead: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "high" },
     heads: { providers: ["codex", "commandcode"], models: ["Sol"], effort: "medium" },
   },
   {
-    id: "sol-luna",
-    title: "Sol 5.6 leads Luna 5.6",
-    tagline: "Sol keeps the plan; quick Luna sub-agents get through the routine parts.",
-    lead: { providers: ["codex", "commandcode"], models: ["Sol"], effort: "high" },
-    heads: { providers: ["codex", "commandcode"], models: ["Luna"], effort: "medium" },
+    id: "claude-opus-sonnet",
+    category: "everyday",
+    title: "Opus leads Sonnet",
+    tagline: "Opus sets the plan, and Sonnet handles everyday coding.",
+    lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "high" },
+    heads: { providers: ["claude", "commandcode"], models: ["Sonnet"], effort: "medium" },
   },
   {
-    id: "astra-astra",
-    title: "Astra 6 high, Astra 6 medium",
-    tagline:
-      "One model, two efforts: Astra thinks hard about the plan and the review, and Astra sub-agents build at a working effort.",
-    lead: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "high" },
-    heads: { providers: ["codex", "commandcode"], models: ["Astra"], effort: "medium" },
+    id: "gemini-carbon-hydrogen",
+    category: "everyday",
+    title: "Gemini Carbon leads Hydrogen",
+    tagline: "Carbon leads the design, and Hydrogen carries out the everyday work.",
+    lead: { providers: ["antigravity", "commandcode"], models: ["Carbon"], effort: "high" },
+    heads: { providers: ["antigravity", "commandcode"], models: ["Hydrogen"], effort: "medium" },
   },
   {
-    id: "claude-opus-opus",
-    title: "Opus 5.5 max, Opus 5.5 medium",
-    tagline:
-      "Opus thinks as hard as it can where it counts; Opus sub-agents at medium do the building.",
-    lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "max" },
-    heads: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "medium" },
-  },
-  {
-    id: "claude-fable-fable",
-    title: "Fable 5.1 high, Fable 5.1 medium",
-    tagline:
-      "For the hardest, longest jobs: every seat on the most capable model, the lead at high and the sub-agents at medium.",
-    lead: { providers: ["claude", "commandcode"], models: ["Fable"], effort: "high" },
-    heads: { providers: ["claude", "commandcode"], models: ["Fable"], effort: "medium" },
+    id: "claude-opus-gemini-flash",
+    category: "fast",
+    title: "Opus leads Flash",
+    tagline: "Opus writes the briefs, and Flash sub-agents run them in parallel.",
+    lead: { providers: ["claude", "commandcode"], models: ["Opus"], effort: "high" },
+    heads: {
+      providers: ["antigravity", "commandcode"],
+      models: ["Gemini Flash", "Flash"],
+      effort: "medium",
+    },
+    concurrencyTier: "relaxed",
+    headsNote: "fast",
   },
 ];
 
@@ -818,7 +855,9 @@ export function resolveRecipe(
     recipe.heads.effort,
     heads ?? catalogModel(catalog, headsProvider, catalog.defaultModel(headsProvider)),
   );
+  pair.concurrencyTier = recipe.concurrencyTier ?? hydraConcurrencyTierFromLegacyMaxHeads(recipe.maxHeads);
   pair.maxHeads = recipe.maxHeads;
+  pair.headsNote = recipe.headsNote;
   return pair;
 }
 
@@ -840,11 +879,13 @@ export function recipeModel(
 ): { id: string; name: string; efforts: string[] } | undefined {
   const options = catalog.models(provider);
   for (const name of names) {
-    const needle = name.toLowerCase();
-    const matches = options.filter(
-      (o) =>
-        o.name.toLowerCase().includes(needle) ||
-        o.id.toLowerCase().includes(needle),
+    const tokens = name.toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = options.filter((o) =>
+      tokens.every(
+        (needle) =>
+          o.name.toLowerCase().includes(needle) ||
+          o.id.toLowerCase().includes(needle),
+      ),
     );
     if (matches.length === 0) continue;
     return matches.reduce((best, cur) => {

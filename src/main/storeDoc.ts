@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Full structural + relational validation of the persisted store document.
 // A file written by a NEWER schema is refused (fail closed — never wipe a
@@ -444,7 +444,11 @@ const vHydraPair = vObject({
   workerModel: vOptional(vNonEmptyString(200)),
   workerEffort: vOptional(vNonEmptyString(100)),
   maxHeads: vOptional(vInt(1, 8)),
+  concurrencyTier: vOptional(
+    vEnum(["conservative", "relaxed", "unlimited"] as const),
+  ),
   name: vOptional(vMaxString(200)),
+  headsNote: vOptional(vMaxString(500)),
   headProfiles: vArray(vHydraHeadProfile, PERSIST_MAX_HEAD_PROFILES),
 });
 
@@ -460,10 +464,34 @@ const vChimeraPreset = vObject({
   specialty: vOptional(vMaxString(1000)),
   pick: vOptional(vChimeraPick),
   builtin: vOptional(
-    vEnum(["scout", "builder", "reviewer", "designer", "researcher", "writer"] as const),
+    vEnum([
+      "scout", "writer", "researcher", "tester", "builder", "designer",
+      "reviewer", "solver", "secops", "data", "performance", "migrator",
+      "media3D", "localizer", "product", "redTeam",
+    ] as const),
   ),
   enabled: vOptional(vBoolean),
 });
+const vChimeraPickMap: Validator<Record<string, import("../shared/chimera").ChimeraPick>> = (v) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new ValidationError("expected object");
+  const entries = Object.entries(v);
+  if (entries.length > 64) throw new ValidationError("too many chimera role picks");
+  const out: Record<string, import("../shared/chimera").ChimeraPick> = {};
+  for (const [key, value] of entries) {
+    if (
+      !key ||
+      key.length > 120 ||
+      key === "__proto__" ||
+      key === "constructor" ||
+      key === "prototype"
+    ) {
+      throw new ValidationError("invalid chimera role id");
+    }
+    out[key] = vChimeraPick(value) as import("../shared/chimera").ChimeraPick;
+  }
+  return out;
+};
 
 // F17 model-list slices — provider fixed to the one adapter this build
 // ships; preference keys carry the pin-id shape "provider/modelID" and
@@ -658,6 +686,9 @@ const vSettings = vObject({
   hydraAlwaysHeads: vOptional(vBoolean),
   hydraIsolateHeads: vOptional(vBoolean),
   hydraMaxHeads: vOptional(vInt(1, 8)),
+  hydraConcurrencyTier: vOptional(
+    vEnum(["conservative", "relaxed", "unlimited"] as const),
+  ),
   hydraAutoMerge: vOptional(vBoolean),
   // Legacy key from before the switch was removed: accepted on load so
   // stores carrying it still open, ignored everywhere else.
@@ -681,6 +712,9 @@ const vSettings = vObject({
   // P1-37: adaptive identities + auto-dispatch — optional so every
   // pre-P1-37 store loads verbatim; absent presets = the six built-ins.
   chimeraPresets: vOptional(vArray(vChimeraPreset, 64)),
+  chimeraPinnedColumns: vOptional(vArray(vNullable(vChimeraPick), 3)),
+  chimeraRoleOtherPicks: vOptional(vChimeraPickMap),
+  chimeraRoleUsesOtherSlot: vOptional(vArray(vNonEmptyString(120), 64)),
   chimeraAutoDispatch: vOptional(vBoolean),
   // P1-12: the delegation level — optional so every pre-P1-12 store
   // loads verbatim; absent = "active".

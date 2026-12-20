@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Application service layer: owns projects, threads, turns and approvals.
 // Every mutation flows through the Store; every stream event is checked
@@ -33,12 +33,11 @@ import { buildWhatsNewInfo, recordWhatsNewLaunch } from "../shared/whatsNew";
 import {
   canSkipHydraMergeRecovery,
   clampedHydraCap,
-  headProfileMatches,
+  hydraHeadsEffort,
   hydraPairForLead,
   resolveHydraLaunch,
   HYDRA_BUDGET,
   HYDRA_PERSONAS,
-  HYDRA_UNCAPPED_CONCURRENCY,
   type HydraCatalog,
   type HydraPair,
   type HydraPersona,
@@ -3923,6 +3922,7 @@ export class Engine {
     hydraAlwaysHeads?: boolean | undefined;
     hydraIsolateHeads?: boolean | undefined;
     hydraMaxHeads?: number | null | undefined;
+    hydraConcurrencyTier?: import("../shared/hydra").HydraConcurrencyTier | undefined;
     hydraAutoMerge?: boolean | undefined;
     hydraArchivesCodexHeads?: boolean | undefined;
     hydraShowsHeadDetails?: boolean | undefined;
@@ -3937,6 +3937,9 @@ export class Engine {
     newThreadDefaultPairId?: string | null | undefined;
     subagentModeDefault?: SubagentMode | undefined;
     chimeraPresets?: import("../shared/chimera").ChimeraPreset[] | undefined;
+    chimeraPinnedColumns?: (import("../shared/chimera").ChimeraPick | null)[] | undefined;
+    chimeraRoleOtherPicks?: Record<string, import("../shared/chimera").ChimeraPick> | undefined;
+    chimeraRoleUsesOtherSlot?: string[] | undefined;
     chimeraAutoDispatch?: boolean | undefined;
     hydraTilt?: import("../shared/hydraDelegation").HydraTilt | undefined;
     hydraReviewEnabled?: boolean | undefined;
@@ -4119,6 +4122,11 @@ export class Engine {
           else d.settings.hydraMaxHeads = cap;
         }
       }
+      if (patch.hydraConcurrencyTier !== undefined) {
+        d.settings.hydraConcurrencyTier = patch.hydraConcurrencyTier;
+        // v3.4.0's tiered setting replaces the retired numeric page cap.
+        delete d.settings.hydraMaxHeads;
+      }
       if (patch.hydraAutoMerge !== undefined)
         d.settings.hydraAutoMerge = patch.hydraAutoMerge;
       if (patch.hydraArchivesCodexHeads !== undefined)
@@ -4139,6 +4147,7 @@ export class Engine {
           d.settings.hydraPairs = patch.hydraPairs.map((p) => ({
             ...p,
             maxHeads: clampedHydraCap(p.maxHeads),
+            headsNote: p.headsNote?.trim() || undefined,
           }));
       }
       if (patch.lastHydraPairId !== undefined) {
@@ -4183,6 +4192,16 @@ export class Engine {
       if (patch.chimeraPresets !== undefined) {
         if (patch.chimeraPresets.length === 0) delete d.settings.chimeraPresets;
         else d.settings.chimeraPresets = patch.chimeraPresets;
+      }
+      if (patch.chimeraPinnedColumns !== undefined)
+        d.settings.chimeraPinnedColumns = patch.chimeraPinnedColumns;
+      if (patch.chimeraRoleOtherPicks !== undefined) {
+        if (Object.keys(patch.chimeraRoleOtherPicks).length === 0) delete d.settings.chimeraRoleOtherPicks;
+        else d.settings.chimeraRoleOtherPicks = patch.chimeraRoleOtherPicks;
+      }
+      if (patch.chimeraRoleUsesOtherSlot !== undefined) {
+        if (patch.chimeraRoleUsesOtherSlot.length === 0) delete d.settings.chimeraRoleUsesOtherSlot;
+        else d.settings.chimeraRoleUsesOtherSlot = patch.chimeraRoleUsesOtherSlot;
       }
       if (patch.chimeraAutoDispatch !== undefined)
         d.settings.chimeraAutoDispatch = patch.chimeraAutoDispatch;
@@ -6825,11 +6844,12 @@ export class Engine {
 
   /** P1-36: the pair as the chat's mode allows — Same-model mode never
    *  consults a saved pair (frozen selectCurrentModelHydra); Preset
-   *  and Adaptive resolve it, a missing one degrading to the
-   *  same-model launch (bounded — the combo editor lives in
+   *  resolves it, a missing one degrading to the same-model launch;
+   *  Adaptive consults no pair because its roles own model routing
+   *  (bounded — the combo editor lives in
    *  Settings › Hydra). */
   private hydraPairForMode(lead: ChatThread): HydraPair | undefined {
-    if (this.subagentModeFor(lead) === "same") return undefined;
+    if (this.subagentModeFor(lead) !== "preset") return undefined;
     const s = this.store.state.settings;
     return hydraPairForLead(
       lead.hydraPairId,
@@ -6843,13 +6863,48 @@ export class Engine {
     if (s.hydraEnabled === false || lead.hydraEnabled === false) return undefined;
     const mode = this.provider.descriptor.mode;
     const pair = this.hydraPairForMode(lead);
-    return resolveHydraLaunch(
+    const launch = resolveHydraLaunch(
       pair,
       s.hydraMaxHeads ?? undefined,
       mode,
       (id) => (id === mode ? this.provider.descriptor.label : id),
       s.hydraIsolateHeads !== false,
+      s.hydraConcurrencyTier,
     );
+    // Frozen hydraTempersHeadEffort: when the pair leaves effort open, a
+    // lead thinking above the model's working rung sends heads at that
+    // rung. The scale is provider-owned catalog state; with no delivered
+    // scale the frozen helper leaves the lead's own effort unchanged.
+    const catalog = this.provider.cachedModelCatalog?.() ?? null;
+    const wantedModel = launch.workerModel ?? lead.codexModel;
+    const option =
+      (wantedModel ? catalog?.find((m) => m.id === wantedModel) : undefined) ??
+      (wantedModel === undefined ? catalog?.find((m) => m.isDefault) : undefined);
+    let workerEffort = launch.workerEffort;
+    if (
+      workerEffort === undefined &&
+      s.hydraTempersHeadEffort !== false &&
+      launch.headsFallbackNote === undefined
+    ) {
+      workerEffort = hydraHeadsEffort(lead.codexEffort, option?.efforts ?? []);
+    }
+    // Frozen effort validation: once the provider-owned catalog names the
+    // worker model, an effort outside that model's scale is dropped rather
+    // than sent as a confident launch override. Without catalog knowledge
+    // the candidate stays verbatim, exactly as upstream's nil-option path.
+    if (
+      workerEffort !== undefined &&
+      option !== undefined &&
+      !option.efforts.includes(workerEffort)
+    )
+      workerEffort = undefined;
+    if (workerEffort !== launch.workerEffort) {
+      const resolved = { ...launch };
+      delete resolved.workerEffort;
+      if (workerEffort !== undefined) resolved.workerEffort = workerEffort;
+      return resolved;
+    }
+    return launch;
   }
 
   /** The lead's team as the frozen teamStatus line, or undefined. */
@@ -6924,11 +6979,8 @@ export class Engine {
         ? (this.hydraWaiting.get(lead.id)?.length ?? 0)
         : 0;
     const queuedNote =
-      queued > 0
-        ? hydraQueuedHeadsNote(
-            queued,
-            launch.maxHeads ?? HYDRA_UNCAPPED_CONCURRENCY,
-          )
+      queued > 0 && launch.maxHeads !== undefined
+        ? hydraQueuedHeadsNote(queued, launch.maxHeads)
         : "";
     if (isReport) {
       const canDelegate =
@@ -7060,18 +7112,13 @@ export class Engine {
         fresh.add(id);
       }
     }
-    if (!fresh.size) return;
+    if (!fresh.size || launch.maxHeads === undefined) return;
     const queuedCount = queue.filter((w) => fresh.has(w.batchId)).length;
-    const cap = launch.maxHeads ?? HYDRA_UNCAPPED_CONCURRENCY;
-    const hasCap = launch.maxHeads !== undefined;
+    const cap = launch.maxHeads;
     const msg =
       queuedCount === 1
-        ? hasCap
-          ? `Sub-agent limit reached (${cap})\n1 task is queued: at most ${cap} sub-agents run at once (Settings › Sub-agents & Combos). It goes out on its own as a running sub-agent finishes.`
-          : `Sub-agent limit reached (${cap})\n1 task is queued: at most ${cap} sub-agents run at once. It goes out on its own as a running sub-agent finishes.`
-        : hasCap
-          ? `Sub-agent limit reached (${cap})\n${queuedCount} tasks are queued: at most ${cap} sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.`
-          : `Sub-agent limit reached (${cap})\n${queuedCount} tasks are queued: at most ${cap} sub-agents run at once. They go out on their own as running sub-agents finish.`;
+        ? `Queued 1 sub-agent task (up to ${cap} run in parallel per Settings › Sub-agent Modes; it starts automatically as a running one finishes).`
+        : `Queued ${queuedCount} sub-agent tasks (up to ${cap} run in parallel per Settings › Sub-agent Modes; queued tasks start automatically as running ones finish).`;
     this.appendNotice(lead, msg, "info");
   }
 
@@ -7092,8 +7139,7 @@ export class Engine {
       const running = this.store.state.threads.filter(
         (t) => t.hydraHead?.leadId === leadId && t.hydraHead.status === "running",
       ).length;
-      const cap = launch.maxHeads ?? HYDRA_UNCAPPED_CONCURRENCY;
-      if (running >= cap) break;
+      if (launch.maxHeads !== undefined && running >= launch.maxHeads) break;
       const next = queue.shift()!;
       if (next.continueThreadId) {
         this.sendBackHydraHead(lead, next.d, next.batchId, next.continueThreadId);
@@ -7540,10 +7586,11 @@ export class Engine {
       };
       return true;
     }
-    const cap = launch?.maxHeads ?? HYDRA_UNCAPPED_CONCURRENCY;
-    // The pair's cap paces the rest through hydraWaiting (frozen
-    // parity): over-cap entries wait for room, they are never refused.
-    if (running >= cap || (lead.chimeraCasting?.rows.length ?? 0) > 0) {
+    const atCap = launch?.maxHeads !== undefined && running >= launch.maxHeads;
+    // A tier's cap paces the rest through hydraWaiting (frozen parity):
+    // over-cap entries wait for room, they are never refused. An unlimited
+    // launch has no artificial cap at all.
+    if (atCap || (lead.chimeraCasting?.rows.length ?? 0) > 0) {
       const queue = this.hydraWaiting.get(lead.id) ?? [];
       queue.push({ d, batchId, queuedAt: Date.now() });
       this.hydraWaiting.set(lead.id, queue);
@@ -7699,17 +7746,9 @@ export class Engine {
         );
       }
     }
-    // A delegation routed to one of the pair's head profiles runs on that
-    // profile's model and effort — but only when the profile stays on
-    // this build's provider; a foreign-provider profile falls back to
-    // the shared fields like an unrouted one.
-    const routed = d.profile
-      ? launch?.headProfiles.find(
-          (p) =>
-            headProfileMatches(p, d.profile!) &&
-            (p.provider === undefined || p.provider === mode),
-        )
-      : undefined;
+    // v3.4 withdraws saved purpose-tuned pair profiles from execution: a
+    // legacy delegation's `profile` word is inert, and every unrouted head
+    // uses the pair's shared worker fields or follows the lead.
     // P1-37: adaptive mode resolves the entry's 1-based `identity`
     // against the usable presets the policy numbered (frozen
     // delegation.preset); its prompt rides the head's brief and its
@@ -7765,22 +7804,17 @@ export class Engine {
     // delegation streamed) never persisted the head — there is nothing
     // to start or fail, and threadDirectory would throw on the ghost id.
     if (!this.store.state.threads.some((t) => t.id === head.id)) return;
-    if (routed) {
-      head.hydraHead!.profile = routed.name;
-      head.title += ` · ${routed.name}`;
-    }
-    // The head's model/effort (frozen): cast pick when confirmed, else routed
-    // profile's, else the pair's worker fields when it keeps them, else the
-    // chat's own. Codex-only fields — adapters without per-thread models
-    // ignore them.
+    // The head's model/effort (frozen): cast pick when confirmed, else the
+    // pair's worker fields when it keeps them, else the chat's own.
+    // Codex-only fields — adapters without per-thread models ignore them.
     const headModel =
       castOverride?.pick !== undefined
         ? (identityPick?.model ?? lead.codexModel)
-        : (identityPick?.model ?? routed?.model ?? launch?.workerModel ?? lead.codexModel);
+        : (identityPick?.model ?? launch?.workerModel ?? lead.codexModel);
     const headEffort =
       castOverride?.pick !== undefined
         ? (identityPick?.model ? identityPick.effort : lead.codexEffort)
-        : (identityPick?.effort ?? routed?.effort ?? launch?.workerEffort ?? lead.codexEffort);
+        : (identityPick?.effort ?? launch?.workerEffort ?? lead.codexEffort);
     if (headModel) head.codexModel = headModel;
     if (headEffort) head.codexEffort = headEffort;
     // Frozen hydraRouteReference + routeHydraHead: a "project" naming a
