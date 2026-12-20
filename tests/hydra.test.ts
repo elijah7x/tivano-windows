@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F21 Hydra configuration layer: frozen model semantics (pair/profile
 // matching, cap clamp, roster naming, launch room, cookbook resolve) plus
@@ -13,11 +13,12 @@ import { MockProvider } from "../src/main/mockProvider";
 import { Store } from "../src/main/store";
 import {
   HYDRA_RECIPES,
-  HYDRA_UNCAPPED_CONCURRENCY,
   clampedHydraCap,
   headProfileAgentSlug,
   headProfileBriefLabel,
   headProfileMatches,
+  hydraEffectiveConcurrencyTier,
+  hydraHeadsEffort,
   hydraHasRoom,
   hydraIndexNamed,
   hydraPersonaAt,
@@ -35,6 +36,7 @@ import {
   recipeMissingProvider,
   recipeModel,
   recipeSideProvider,
+  resolveHydraLaunch,
   resolveRecipe,
   type HydraCatalog,
   type HydraLaunch,
@@ -113,7 +115,60 @@ describe("F21 Hydra model (frozen Hydra.swift)", () => {
     expect(clampedHydraCap(4.9)).toBe(4);
   });
 
-  it("launch room uses the pair cap or the frozen uncapped 8", () => {
+  it("tempers head effort at the working rung exactly as v3.4 does", () => {
+    expect(hydraHeadsEffort("high", ["low", "medium", "high", "xhigh"])).toBe("medium");
+    expect(hydraHeadsEffort("low", ["low", "medium", "high"])).toBe("low");
+    expect(hydraHeadsEffort("max", ["low", "high", "max"])).toBe("high");
+    expect(hydraHeadsEffort("custom", ["low", "medium", "high"])).toBe("custom");
+    expect(hydraHeadsEffort(undefined, ["low", "medium"])).toBeUndefined();
+  });
+
+  it("resolves v3.4 concurrency tiers and withdraws saved head profiles from launches", () => {
+    const pair = {
+      ...newHydraPair("mock"),
+      concurrencyTier: "conservative" as const,
+      headProfiles: [{ id: "h1", name: "deep", model: "fixture-deep" }],
+    };
+    expect(hydraEffectiveConcurrencyTier(pair, "relaxed")).toBe("conservative");
+    expect(hydraEffectiveConcurrencyTier(pair, "unlimited")).toBe("conservative");
+    const launch = resolveHydraLaunch(pair, undefined, "mock", (id) => id, true, "relaxed");
+    expect(launch.concurrencyTier).toBe("conservative");
+    expect(launch.maxHeads).toBe(4);
+    expect(launch.headProfiles).toEqual([]);
+    const unlimited = resolveHydraLaunch(undefined, undefined, "mock", (id) => id, true, "unlimited");
+    expect(unlimited.concurrencyTier).toBe("unlimited");
+    expect(unlimited.maxHeads).toBeUndefined();
+    const legacyPair = resolveHydraLaunch(
+      { ...newHydraPair("mock"), concurrencyTier: undefined, maxHeads: 1 },
+      undefined,
+      "mock",
+      (id) => id,
+      true,
+      "unlimited",
+    );
+    expect(legacyPair.concurrencyTier).toBe("conservative");
+    expect(legacyPair.maxHeads).toBe(4);
+    const staleNumericCap = resolveHydraLaunch(
+      { ...newHydraPair("mock"), concurrencyTier: "unlimited", maxHeads: 1 },
+      1,
+      "mock",
+      (id) => id,
+      true,
+      "unlimited",
+    );
+    expect(staleNumericCap.maxHeads).toBeUndefined();
+    const replayOverride = resolveHydraLaunch(
+      undefined,
+      1,
+      "mock",
+      (id) => id,
+      true,
+      undefined,
+    );
+    expect(replayOverride.maxHeads).toBe(1);
+  });
+
+  it("launch room is unlimited without a cap and bounded by a tier cap", () => {
     const launch = {
       headsProvider: "codex",
       headProfiles: [
@@ -125,8 +180,9 @@ describe("F21 Hydra model (frozen Hydra.swift)", () => {
       reviewsHeads: false,
       projects: [],
     } as HydraLaunch;
-    expect(hydraHasRoom(launch, HYDRA_UNCAPPED_CONCURRENCY - 1)).toBe(true);
-    expect(hydraHasRoom(launch, HYDRA_UNCAPPED_CONCURRENCY)).toBe(false);
+    expect(hydraHasRoom(launch, 7)).toBe(true);
+    expect(hydraHasRoom(launch, 8)).toBe(true);
+    expect(hydraHasRoom(launch, 64)).toBe(true);
     launch.maxHeads = 2;
     expect(hydraHasRoom(launch, 1)).toBe(true);
     expect(hydraHasRoom(launch, 2)).toBe(false);
@@ -151,14 +207,31 @@ describe("F21 Hydra model (frozen Hydra.swift)", () => {
   });
 });
 
-describe("F21 Hydra cookbook (frozen HydraCookbook+Resolve)", () => {
-  const recipe = HYDRA_RECIPES.find((r) => r.id === "astra-terra")!;
+describe("F21 Hydra cookbook (frozen v3.4.0 HydraCookbook+Resolve)", () => {
+  const recipe = HYDRA_RECIPES.find((r) => r.id === "astra-sol")!;
+
+  it("keeps the frozen recipe ids, categories and purposes", () => {
+    expect(HYDRA_RECIPES.map((r) => r.id)).toEqual([
+      "claude-fable-opus",
+      "astra-sol",
+      "claude-opus-sonnet",
+      "gemini-carbon-hydrogen",
+      "claude-opus-gemini-flash",
+    ]);
+    expect(HYDRA_RECIPES.map((r) => r.category)).toEqual([
+      "hardest",
+      "hardest",
+      "everyday",
+      "everyday",
+      "fast",
+    ]);
+    expect(recipe.title).toBe("Astra leads Sol");
+  });
 
   it("offers nothing while a side has no ready provider", () => {
     const cat = catalogOf({});
     expect(recipeSideProvider(recipe.lead, cat)).toBeUndefined();
     expect(resolveRecipe(recipe, cat)).toBeUndefined();
-    // lead side's first choice is reported as the one to set up
     expect(recipeMissingProvider(recipe, cat)).toBe("codex");
   });
 
@@ -169,29 +242,27 @@ describe("F21 Hydra cookbook (frozen HydraCookbook+Resolve)", () => {
         models: [
           { id: "astra-5", name: "Astra 5.9", efforts: ["low", "medium", "high"] },
           { id: "astra-6", name: "Astra 6", efforts: ["medium", "high"] },
-          { id: "terra-56", name: "Terra 5.6", efforts: ["medium"] },
+          { id: "sol-56", name: "Sol 5.6", efforts: ["medium"] },
         ],
         defaultModel: "astra-6",
       },
       commandcode: { ready: false },
     });
     expect(recipeMissingProvider(recipe, cat)).toBeUndefined();
-    // newest matching catalog member wins
     expect(recipeModel(["Astra"], "codex", cat)?.id).toBe("astra-6");
     const pair = resolveRecipe(recipe, cat)!;
     expect(pair.provider).toBe("codex");
     expect(pair.orchestratorModel).toBe("astra-6");
-    // recipe effort kept only when the resolved model offers it
     expect(pair.orchestratorEffort).toBe("high");
-    expect(pair.workerProvider).toBeUndefined(); // same provider → not elsewhere
-    expect(pair.workerModel).toBe("terra-56");
+    expect(pair.workerProvider).toBeUndefined();
+    expect(pair.workerModel).toBe("sol-56");
     expect(pair.workerEffort).toBe("medium");
-    // an already-added pair is detected on providers+models, not id
+    expect(pair.concurrencyTier).toBe("unlimited");
     expect(isPairAdded(pair, [pair])).toBe(true);
     expect(isPairAdded(pair, [newHydraPair("codex")])).toBe(false);
   });
 
-  it("cross-provider recipes keep workerProvider and drop unoffered efforts", () => {
+  it("cross-provider recipes keep tier/note and drop unoffered efforts", () => {
     const gemini = HYDRA_RECIPES.find((r) => r.id === "claude-opus-gemini-flash")!;
     const cat = catalogOf({
       claude: {
@@ -208,29 +279,46 @@ describe("F21 Hydra cookbook (frozen HydraCookbook+Resolve)", () => {
     expect(pair.provider).toBe("claude");
     expect(pair.workerProvider).toBe("antigravity");
     expect(pair.workerModel).toBe("g38f");
-    // "medium" not advertised by the resolved model → kept default (nil)
     expect(pair.workerEffort).toBeUndefined();
-    expect(pair.maxHeads).toBe(6);
-    // effort() itself: offered → kept, missing → nil
+    expect(pair.concurrencyTier).toBe("relaxed");
+    expect(pair.headsNote).toBe("fast");
     expect(recipeEffort("high", { efforts: ["high"] })).toBe("high");
     expect(recipeEffort("high", { efforts: [] })).toBeUndefined();
     expect(recipeEffort(undefined, { efforts: ["high"] })).toBeUndefined();
   });
 
-  it("falls back to a later provider when the first is not ready", () => {
+  it("matches every word in a multi-word recipe name and falls back to a later provider", () => {
+    const gemini = HYDRA_RECIPES.find((r) => r.id === "claude-opus-gemini-flash")!;
     const cat = catalogOf({
+      claude: {
+        ready: true,
+        models: [{ id: "opus-55", name: "Opus 5.5", efforts: ["high"] }],
+      },
+      antigravity: {
+        ready: true,
+        models: [
+          { id: "plain-flash", name: "Flash", efforts: ["medium"] },
+          { id: "g38f", name: "Gemini 3.8 Flash", efforts: ["medium"] },
+        ],
+      },
+    });
+    expect(recipeModel(["Gemini Flash"], "antigravity", cat)?.id).toBe("g38f");
+    const pair = resolveRecipe(gemini, cat)!;
+    expect(pair.workerModel).toBe("g38f");
+
+    const fallback = catalogOf({
       codex: { ready: false },
       commandcode: {
         ready: true,
         models: [
           { id: "astra-6x", name: "Astra 6", efforts: ["high"] },
-          { id: "terra-56x", name: "Terra 5.6", efforts: ["medium"] },
+          { id: "sol-56x", name: "Sol 5.6", efforts: ["medium"] },
         ],
       },
     });
-    const pair = resolveRecipe(recipe, cat)!;
-    expect(pair.provider).toBe("commandcode");
-    expect(pair.orchestratorModel).toBe("astra-6x");
+    const resolved = resolveRecipe(recipe, fallback)!;
+    expect(resolved.provider).toBe("commandcode");
+    expect(resolved.orchestratorModel).toBe("astra-6x");
   });
 });
 

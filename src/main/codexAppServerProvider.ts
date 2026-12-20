@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-24.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Codex app-server adapter — speaks the pinned protocol (Codex CLI 0.164.0,
 // schema 6aaac694) over the shared byte transport with an injected
@@ -3362,6 +3362,12 @@ export class CodexAppServerProvider implements ProviderAdapter {
       this.cachedCatalog = models;
       this.catalogFetchedAt = Date.now();
     }
+  }
+
+  /** The last delivered catalog for synchronous policy decisions; null when
+   *  no provider-owned catalog has arrived. */
+  cachedModelCatalog(): CodexModelOption[] | null {
+    return this.cachedCatalog;
   }
 
   /** Session visibility for tests/diagnostics. */

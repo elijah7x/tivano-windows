@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-62 settings migration: v2.x stores carrying retired v3.0.0 fields
 // (performanceMode, notifyOnDone, commitInstructions, antiSlopEnabled)
@@ -220,6 +220,7 @@ describe("P2-62 retired settings migration", () => {
       hydraAlwaysHeads: true,
       hydraIsolateHeads: false,
       hydraMaxHeads: 4,
+      hydraConcurrencyTier: "relaxed",
       hydraAutoMerge: true,
       hydraArchivesCodexHeads: true,
       hydraShowsHeadDetails: true,
@@ -237,8 +238,11 @@ describe("P2-62 retired settings migration", () => {
           workerModel: "gpt-5.4-mini",
           workerEffort: "low",
           maxHeads: 2,
+
+          concurrencyTier: "conservative",
           name: "Roundtrip",
           headProfiles: [],
+          headsNote: "fast, mechanical edits",
         },
       ],
       lastHydraPairId: "pair-roundtrip",
@@ -256,6 +260,15 @@ describe("P2-62 retired settings migration", () => {
           enabled: true,
         },
       ],
+      chimeraPinnedColumns: [
+        { provider: "codex", model: "gpt-5.4", effort: "medium" },
+        null,
+        { provider: "codex", model: "gpt-5.4-mini" },
+      ],
+      chimeraRoleOtherPicks: {
+        "custom-roundtrip": { provider: "codex", model: "gpt-5.4-mini", effort: "low" },
+      },
+      chimeraRoleUsesOtherSlot: ["custom-roundtrip"],
       chimeraAutoDispatch: true,
       hydraTilt: "aggressive",
       hydraReviewEnabled: true,
@@ -297,9 +310,13 @@ describe("P2-62 retired settings migration", () => {
     expect(store2.recoveredFrom).toBeUndefined();
     const after = JSON.parse(JSON.stringify(engine2.snapshot().settings)) as Record<string, unknown>;
     for (const key of Object.keys(patch)) {
+      // v3.4.0 tier writes retire the legacy numeric page cap.
+      if (key === "hydraMaxHeads") continue;
       expect(before, key).toHaveProperty(key);
       expect(after[key], key).toEqual(before[key]);
     }
+    expect(before.hydraMaxHeads).toBeUndefined();
+    expect(after.hydraMaxHeads).toBeUndefined();
     store2.close();
   });
 

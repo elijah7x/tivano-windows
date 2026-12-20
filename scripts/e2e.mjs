@@ -58,7 +58,7 @@ import { runPaletteChecks } from "./paletteChecks.mjs";
 import { runSleepChecks } from "./sleepChecks.mjs";
 import { runFontSizeChecks } from "./fontSizeChecks.mjs";
 import { runLocalControlChecks } from "./localControlChecks.mjs";
-import { runHydraChecks } from "./hydraChecks.mjs";
+import { runHydraChecks, runHydraStandalone } from "./hydraChecks.mjs";
 import {
   runOffHelperInteractionChecks,
   runOffHelperInteractionStandalone,
@@ -124,6 +124,9 @@ const onlySuite = onlyArgIndex >= 0
     : process.argv[onlyArgIndex].slice("--only=".length)
   : undefined;
 if (onlySuite) {
+  if (onlySuite === "hydra") {
+    process.exit(await runHydraStandalone());
+  }
   if (onlySuite === "offhelper") {
     process.exit(await runOffHelperInteractionStandalone());
   }

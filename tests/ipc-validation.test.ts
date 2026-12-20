@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // IPC schema hardening: malformed shapes, missing fields, unknown keys and
 // non-UUID identifiers (incl. traversal attempts) are all rejected before
 // reaching the engine.
@@ -695,5 +695,34 @@ describe("checkpoints:turn-changes payload (P0-11)", () => {
       expect(() => requestValidators["checkpoints:turn-changes"](bad), JSON.stringify(bad)).toThrow(
         ValidationError,
       );
+  });
+});
+
+describe("settings:set hydra pair payload (P0-27)", () => {
+  it("accepts the v3.4 concurrency tier and heads note with the persisted pair shape", () => {
+    const pair = {
+      id: "pair-ipc-1",
+      provider: "mock",
+      concurrencyTier: "relaxed",
+      name: "Fixture combo",
+      headsNote: "fast, mechanical edits",
+      headProfiles: [],
+    };
+    const validated = requestValidators["settings:set"]({ hydraPairs: [pair] });
+    expect(validated.hydraPairs?.[0]).toEqual(pair);
+  });
+
+  it("rejects malformed v3.4 pair fields and unknown keys", () => {
+    const base = { id: "pair-ipc-1", provider: "mock", headProfiles: [] };
+    for (const bad of [
+      { ...base, concurrencyTier: "maximum" },
+      { ...base, concurrencyTier: 8 },
+      { ...base, headsNote: "x".repeat(501) },
+      { ...base, concurrencyTier: "relaxed", unexpected: true },
+    ]) {
+      expect(() => requestValidators["settings:set"]({ hydraPairs: [bad] }), JSON.stringify(bad)).toThrow(
+        ValidationError,
+      );
+    }
   });
 });

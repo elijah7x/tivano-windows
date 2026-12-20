@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Explicit IPC contract: the only channels the preload bridge may expose and
 // the only payload shapes main will accept. There is intentionally no channel
@@ -47,7 +47,11 @@ const vHydraPair = vObject({
   workerModel: vOptional(vNonEmptyString(200)),
   workerEffort: vOptional(vNonEmptyString(100)),
   maxHeads: vOptional(vInt(1, 8)),
+  concurrencyTier: vOptional(
+    vEnum(["conservative", "relaxed", "unlimited"] as const),
+  ),
   name: vOptional(vMaxString(200)),
+  headsNote: vOptional(vMaxString(500)),
   headProfiles: vArray(vHydraHeadProfile, 32),
 });
 
@@ -86,10 +90,34 @@ const vChimeraPreset = vObject({
   specialty: vOptional(vMaxString(1000)),
   pick: vOptional(vChimeraPick),
   builtin: vOptional(
-    vEnum(["scout", "builder", "reviewer", "designer", "researcher", "writer"] as const),
+    vEnum([
+      "scout", "writer", "researcher", "tester", "builder", "designer",
+      "reviewer", "solver", "secops", "data", "performance", "migrator",
+      "media3D", "localizer", "product", "redTeam",
+    ] as const),
   ),
   enabled: vOptional(vBoolean),
 });
+const vChimeraRoleOtherPicks: Validator<Record<string, import("./chimera").ChimeraPick>> = (v) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new ValidationError("expected object");
+  const entries = Object.entries(v as Record<string, unknown>);
+  if (entries.length > 64) throw new ValidationError("too many chimera role picks");
+  const out: Record<string, import("./chimera").ChimeraPick> = {};
+  for (const [key, val] of entries) {
+    if (
+      !key ||
+      key.length > 120 ||
+      key === "__proto__" ||
+      key === "constructor" ||
+      key === "prototype"
+    ) {
+      throw new ValidationError("bad chimera role id");
+    }
+    out[key] = vChimeraPick(val);
+  }
+  return out;
+};
 
 // P1-38: the independent review's reviewer pick (null clears the slot).
 const vHydraReviewChoice = vObject({
@@ -645,6 +673,9 @@ export const requestValidators = {
     hydraAlwaysHeads: vOptional(vBoolean),
     hydraIsolateHeads: vOptional(vBoolean),
     hydraMaxHeads: vOptional(vNullable(vInt(1, 8))),
+    hydraConcurrencyTier: vOptional(
+      vEnum(["conservative", "relaxed", "unlimited"] as const),
+    ),
     hydraAutoMerge: vOptional(vBoolean),
     hydraArchivesCodexHeads: vOptional(vBoolean),
     hydraShowsHeadDetails: vOptional(vBoolean),
@@ -657,6 +688,9 @@ export const requestValidators = {
       vEnum(["same", "preset", "adaptive"] as const),
     ),
     chimeraPresets: vOptional(vArray(vChimeraPreset, 64)),
+    chimeraPinnedColumns: vOptional(vArray(vNullable(vChimeraPick), 3)),
+    chimeraRoleOtherPicks: vOptional(vChimeraRoleOtherPicks),
+    chimeraRoleUsesOtherSlot: vOptional(vArray(vNonEmptyString(120), 64)),
     chimeraAutoDispatch: vOptional(vBoolean),
     // P1-12: "How much sub-agents take on" — the delegation level.
     hydraTilt: vOptional(
