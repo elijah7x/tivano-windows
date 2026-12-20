@@ -2518,11 +2518,7 @@ export const ja: Record<string, string> = {
   "Composer predictions": "入力欄の予測",
   "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "応答の後、空の入力欄に次のメッセージ候補を提案します。Tab または → キーで採用できます。",
   "Turn on a background model in Settings › Model selection to use composer predictions.": "入力欄の予測を使うには、「設定 › モデル選択」でバックグラウンドモデルをオンにしてください。",
-  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "「初回のみ命名」は最初のメッセージからスレッド名を付けます。「継続的に更新」は作業が進むにつれて数ターンごとに名前を更新します。手動で設定したタイトルは変更されません。",
-  "Turn on a background model in Settings › Model selection to name threads automatically.": "スレッドを自動命名するには、「設定 › モデル選択」でバックグラウンドモデルをオンにしてください。",
 
-  "Background models": "バックグラウンドモデル",
-  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "スレッドタイトル、スレッドの手がかり、入力欄の予測、コミットメッセージ、その他のバックグラウンド処理に使われます。",
 
 
   "Claude Code CLI": "Claude Code CLI",

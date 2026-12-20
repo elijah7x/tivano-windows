@@ -2518,11 +2518,7 @@ export const zhHant: Record<string, string> = {
   "Composer predictions": "輸入框預測",
   "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "回覆結束後，會在空白輸入框中預測你接下來可能傳送的訊息；按 Tab 或 → 即可採用。",
   "Turn on a background model in Settings › Model selection to use composer predictions.": "請在「設定 › 模型選擇 › 背景模型」中開啟模型以使用輸入框預測。",
-  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "「首次命名」會根據第一則訊息為對話命名；「持續更新」會在工作方向改變時，每隔幾輪重新命名。你自行設定的標題永遠不會被更改。",
-  "Turn on a background model in Settings › Model selection to name threads automatically.": "請在「設定 › 模型選擇 › 背景模型」中開啟模型以自動命名對話。",
 
-  "Background models": "背景模型",
-  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "用於對話標題、對話脈絡、輸入框預測、提交訊息和其他背景工作。",
 
 
   "Show only the providers you use in Settings and the model picker.": "僅在設定和模型選擇器中顯示你使用的服務商。",

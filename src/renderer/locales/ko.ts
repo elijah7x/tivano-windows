@@ -2518,11 +2518,7 @@ export const ko: Record<string, string> = {
   "Composer predictions": "입력창 예측",
   "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "응답이 끝난 후 빈 입력창에 다음에 보낼 만한 메시지를 제안합니다. Tab 또는 → 키를 눌러 사용하세요.",
   "Turn on a background model in Settings › Model selection to use composer predictions.": "입력창 예측을 사용하려면 설정 › 모델 선택에서 백그라운드 모델을 켜세요.",
-  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "'한 번만 이름 지정'은 첫 번째 메시지를 바탕으로 스레드 이름을 정합니다. '계속 업데이트'는 작업이 진행됨에 따라 몇 턴마다 이름을 다시 짓습니다. 사용자가 직접 설정한 제목은 변경되지 않습니다.",
-  "Turn on a background model in Settings › Model selection to name threads automatically.": "스레드 이름을 자동으로 지정하려면 설정 › 모델 선택에서 백그라운드 모델을 켜세요.",
 
-  "Background models": "백그라운드 모델",
-  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "스레드 제목, 스레드 단서, 입력창 예측, 커밋 메시지 및 기타 백그라운드 작업에 사용됩니다.",
 
 
   "Claude Code CLI": "Claude Code CLI",

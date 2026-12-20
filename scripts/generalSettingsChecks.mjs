@@ -111,8 +111,7 @@ export async function runGeneralSettingsChecks({
     "GEN-01b location/permissions/workspace pickers present",
     (await page.locator('button[aria-label="Where new threads go"]').count()) === 1 &&
       (await page.locator('button[aria-label="Default permission"]').count()) === 1 &&
-      (await page.locator('[role="radiogroup"][aria-label="Workspace"]').count()) === 1 &&
-      (await page.locator('[aria-label="Working line"]').count()) === 0,
+      (await page.locator('[role="radiogroup"][aria-label="Workspace"]').count()) === 1,
   );
   const permActive = await page
     .locator('button[aria-label="Default permission"]')
@@ -123,8 +122,10 @@ export async function runGeneralSettingsChecks({
     permActive,
   );
   verify(
-    "GEN-01d v3.4 retires the Working line settings control",
-    (await page.locator('[aria-label="Working line"]').count()) === 0,
+    "GEN-01d preserved thinking, working-line and downloads controls remain reachable",
+    (await page.locator('[aria-label="Show thinking"]').count()) === 1 &&
+      (await page.locator('[aria-label="Working line"]').count()) === 1 &&
+      (await page.locator('[aria-label="Recent downloads"]').count()) === 1,
   );
   await page.keyboard.press("Escape");
 

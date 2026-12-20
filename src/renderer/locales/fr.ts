@@ -2518,11 +2518,7 @@ export const fr: Record<string, string> = {
   "Composer predictions": "Suggestions de saisie",
   "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "Après une réponse, suggère votre prochain message probable dans la zone de saisie vide ; appuyez sur Tab ou → pour l’utiliser.",
   "Turn on a background model in Settings › Model selection to use composer predictions.": "Activez un modèle en arrière-plan dans Réglages › Sélection du modèle pour utiliser les suggestions de saisie.",
-  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "« Nommer une fois » nomme la conversation d’après son premier message. « Mettre à jour en continu » la renomme tous les quelques tours lorsque le travail évolue. Les titres que vous définissez ne changent jamais.",
-  "Turn on a background model in Settings › Model selection to name threads automatically.": "Activez un modèle en arrière-plan dans Réglages › Sélection du modèle pour nommer automatiquement les conversations.",
 
-  "Background models": "Modèles d’arrière-plan",
-  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "Utilisés pour les titres de conversations, les repères de conversation, les suggestions de saisie, les messages de commit et les autres tâches d’arrière-plan.",
 
 
   "Claude Code CLI": "Claude Code CLI",

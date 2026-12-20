@@ -4,11 +4,14 @@
 // (13d5b6355dba04b3bdf15579fd2918e0666885bb):
 //   Tivano/App/Views/Settings/ConversationSettingsPage.swift
 //   Tivano/App/Views/Settings/QuickChatSettingsSection.swift
+//   Tivano/App/Views/Composer/DownloadsPopover.swift (recent-downloads switch)
 //   Tivano/Core/Models/Provider.swift (WorkspaceMode)
 // The Windows translation keeps the frozen section order, row copy,
 // miniature new-thread stage, picker values and one-shot guidance shimmer.
 // SwiftUI menus become small DOM popovers; the model chip exposes the
 // preset choices the Windows new-thread default engine already implements.
+// Show thinking, Working line and Recent downloads stay reachable because
+// their backing Windows behavior still ships.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AppInfo, Settings } from "../../shared/types";
@@ -52,6 +55,23 @@ const WORKSPACE_MODE_SUMMARY = {
   local: "Edits files directly in your project folder.",
   worktree: "Isolates each chat in its own Git worktree copy. Non-Git folders stay local.",
 } as const;
+
+function WorkingLinePreview(props: { card: boolean }): React.JSX.Element {
+  if (!props.card) {
+    return (
+      <svg width="42" height="28" viewBox="0 0 42 28" focusable="false">
+        <line x1="8" y1="14" x2="34" y2="14" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="42" height="28" viewBox="0 0 42 28" focusable="false">
+      <rect x="6" y="4" width="30" height="20" rx="4" fill="currentColor" opacity="0.24" />
+      <rect x="10" y="10" width="22" height="3" rx="1.5" fill="currentColor" opacity="0.72" />
+      <rect x="10" y="16" width="14" height="3" rx="1.5" fill="currentColor" opacity="0.42" />
+    </svg>
+  );
+}
 
 function setSettings(patch: Record<string, unknown>): void {
   tryCall("settings:set", patch);
@@ -709,6 +729,30 @@ export function ConversationSettingsPage(props: {
       <ChromeSection title={t("Conversation interface")}>
         <ChromeCard>
           <SettingsSwitchRow
+            title="Show thinking"
+            detail="The working line opens to the agent's thinking"
+            checked={settings.showReasoning === true}
+            onFlip={(next) => setSettings({ showReasoning: next })}
+          />
+          <ChromeRowDivider />
+          <ChromeRow
+            title={t("Working line")}
+            detail={t("A card with the turn's progress bar, or a plain line")}
+            control={
+              <ChromeVisualPicker
+                ariaLabel={t("Working line")}
+                value={settings.showsWorkingCard !== false}
+                options={[
+                  { value: true, label: t("Card") },
+                  { value: false, label: t("Line") },
+                ]}
+                renderPreview={(card) => <WorkingLinePreview card={card} />}
+                onChange={(next) => setSettings({ showsWorkingCard: next })}
+              />
+            }
+          />
+          <ChromeRowDivider />
+          <SettingsSwitchRow
             title="Chime when a turn finishes"
             detail="A soft chime, whether or not the thread is in view"
             checked={settings.chimeWhenFinished !== false}
@@ -727,6 +771,13 @@ export function ConversationSettingsPage(props: {
             disabled={textGenOff}
             dimmed={textGenOff}
             onFlip={(next) => setSettings({ promptPredictionsEnabled: next })}
+          />
+          <ChromeRowDivider />
+          <SettingsSwitchRow
+            title="Recent downloads"
+            detail="The attach button offers recent downloads first"
+            checked={settings.recentDownloadsPicker !== false}
+            onFlip={(next) => setSettings({ recentDownloadsPicker: next })}
           />
           <ChromeRowDivider />
           <SettingsSwitchRow

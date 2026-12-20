@@ -62,6 +62,7 @@ function installQuickDom(invoke: (channel: string, payload: unknown) => Promise<
   setRuntimeProp(doc, "createElement", (tag: string) => {
     const el = originalCreateElement(tag);
     patchEventTarget(el);
+    setRuntimeProp(el, "style", { setProperty: () => {}, removeProperty: () => {} });
     setRuntimeProp(el, "focus", () => {
       activeElement = el;
     });
@@ -1338,8 +1339,11 @@ describe("P2-42 preset picker UI", () => {
       "New thread defaults",
       "Workspace",
       "Conversation interface",
+      "Show thinking",
+      "Working line",
       "Chime when a turn finishes",
       "Composer predictions",
+      "Recent downloads",
       "Compact replies",
       "Continue after the usage limit resets",
       "Prevent sleep while tasks are running",
@@ -1354,6 +1358,10 @@ describe("P2-42 preset picker UI", () => {
     expect(html.indexOf("New thread defaults")).toBeLessThan(html.indexOf("Conversation interface"));
     expect(html.indexOf("Conversation interface")).toBeLessThan(html.indexOf("Thread list"));
     expect(html.indexOf("Thread list")).toBeLessThan(html.indexOf("Quick chat"));
+    expect(html.indexOf("Show thinking")).toBeLessThan(html.indexOf("Working line"));
+    expect(html.indexOf("Working line")).toBeLessThan(html.indexOf("Chime when a turn finishes"));
+    expect(html.indexOf("Composer predictions")).toBeLessThan(html.indexOf("Recent downloads"));
+    expect(html.indexOf("Recent downloads")).toBeLessThan(html.indexOf("Compact replies"));
     expect(html).toContain("Turn on a background model in Settings › Model selection to use composer predictions.");
     expect(html).toContain("settings-row-dimmed");
     expect(html).toMatch(/aria-label="Composer predictions"[^>]*disabled=""/);
@@ -1361,5 +1369,62 @@ describe("P2-42 preset picker UI", () => {
     expect(html).not.toContain("Token activity");
     expect(html).not.toContain("Codex realtime voice");
     expect(html).not.toContain("Thread cues");
+  });
+
+  it("Settings > Conversation writes the preserved thinking, working-line and downloads keys", async () => {
+    const writes: unknown[] = [];
+    const settings: Settings = {
+      ...defaultSettings(),
+      language: "en",
+    };
+    const dom = installQuickDom(async (channel, payload) => {
+      if (channel === "settings:set") {
+        writes.push(payload);
+        return undefined;
+      }
+      if (channel === "quick:state") return { shortcutFailed: false };
+      if (channel === "codex:setup-state") return { mutable: false, chooserBusy: false };
+      if (channel === "control:status") return { enabled: false, listening: false, failure: null };
+      if (channel === "cli:status") return { state: "unavailable" };
+      throw new Error(`unexpected IPC channel ${channel}`);
+    });
+    try {
+      const container = patchMountContainer(dom.document.createElement("div"));
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(createElement(
+          LanguageContext.Provider,
+          { value: "en" },
+          createElement(SettingsModal, {
+            settings,
+            info: syntheticInfo("codex", "fixture"),
+            threads: [],
+            projects: [],
+            tokenActivity: {},
+            initialPage: "conversation",
+            onClose: () => {},
+          }),
+        ));
+      });
+      await act(async () => {
+        clickElement(buttonByAria(container, "Show thinking"));
+        clickElement(buttonByAria(container, "Recent downloads"));
+        const lineTile = Array.from(container.getElementsByTagName("button")).find(
+          (el) => el.getAttribute("title") === "Line",
+        );
+        if (!lineTile) throw new Error("missing Working line Line tile");
+        clickElement(lineTile);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(writes).toContainEqual({ showReasoning: true });
+      expect(writes).toContainEqual({ recentDownloadsPicker: false });
+      expect(writes).toContainEqual({ showsWorkingCard: false });
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.cleanup();
+    }
   });
 });

@@ -2750,10 +2750,6 @@ const zhHans: Record<string, string> = {
   "Composer predictions": "输入框预测",
   "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "回复结束后，在空输入框里给出你可能要发的下一条消息；按 Tab 或 → 采用。",
   "Turn on a background model in Settings › Model selection to use composer predictions.": "请在“设置 › 模型选择 › 后台模型”中开启模型以使用输入框预测。",
-  "Name once titles a chat from its first message. Keep updated renames it every few turns when the work moves on. Titles you set yourself never change.": "首次命名：根据第一条消息为对话起名。持续更新：工作方向变化时每隔几个回合重新命名。你自己设置的标题不会被改动。",
-  "Turn on a background model in Settings › Model selection to name threads automatically.": "请在“设置 › 模型选择 › 后台模型”中开启模型以自动命名对话。",
-  "Background models": "后台模型",
-  "Used for thread titles, thread cues, composer predictions, commit messages and other background work.": "用于对话标题、会话脉络、输入框预测、提交信息和其他后台工作。",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
