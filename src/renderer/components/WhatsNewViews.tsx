@@ -1,10 +1,22 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-24.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P2-55: Settings › Version "Updated to" banner and expandable "What's new"
-// row (upstream VersionSettingsPage.swift + WhatsNewViews.swift).
+// P0-31/P2-55: Settings › Version. Ported from Tivano for macOS v3.4.0
+// (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/App/Views/Settings/VersionSettingsPage.swift
+//   Tivano/App/Views/Settings/AboutUpdateViews.swift
+//   Tivano/App/Views/Settings/WhatsNewViews.swift
+//   Tivano/App/UpdateChannel+Display.swift
+// Windows cannot sign or fetch app updates yet (W-07/W-08), so the frozen
+// update rows keep their shape but truthfully disable their controls.
 
 import { useState } from "react";
-import type { AppLanguageId, Settings, WhatsNewDigest, WhatsNewInfo } from "../../shared/types";
+import type {
+  AppLanguageId,
+  AppUpdateInfo,
+  Settings,
+  WhatsNewDigest,
+  WhatsNewInfo,
+} from "../../shared/types";
 import { resolveAppLanguage } from "../../shared/types";
 import {
   RELEASE_NOTE_CATEGORIES,
@@ -15,6 +27,15 @@ import {
 } from "../../shared/whatsNew";
 import { useT } from "../locale";
 import { tryCall } from "../client";
+import {
+  ChromeButton,
+  ChromeCard,
+  ChromeRow,
+  ChromeRowDivider,
+  ChromeSection,
+  ChromeSelect,
+  ChromeSwitch,
+} from "./ChromeControls";
 
 export const RELEASES_PAGE_URL = "https://github.com/elijah7x/tivano-windows/releases";
 
@@ -162,8 +183,108 @@ export function WhatsNewRow(props: {
   );
 }
 
+export const WINDOWS_UPDATE_UNAVAILABLE_KEY =
+  "Windows builds are not signed and no update feed is available yet, so update checks are unavailable.";
+
+const DEFAULT_WINDOWS_UPDATE_INFO: AppUpdateInfo = {
+  state: "unavailable",
+  reason: "missing-signing-and-feed",
+  lastCheckedAt: null,
+  channel: "stable",
+  automatic: false,
+};
+
+function updateChannelSummaryKey(channel: AppUpdateInfo["channel"]): string {
+  switch (channel) {
+    case "preview":
+      return "Early builds of upcoming releases, plus newer Stable releases when available.";
+    case "beta":
+      return "Fastest, least stable builds with experimental features that may not reach the next Stable release. Also receives newer Preview and Stable releases.";
+    default:
+      return "Official releases only. Recommended for everyday use.";
+  }
+}
+
+function UpdateStatusIcon(props: {
+  state: AppUpdateInfo["state"];
+}): React.JSX.Element {
+  if (props.state === "up-to-date") {
+    return (
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+        <circle cx="8" cy="8" r="6.4" fill="currentColor" opacity="0.18" />
+        <path d="M5.1 8.2l1.9 1.9 3.9-4.1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (props.state === "failed") {
+    return (
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+        <path d="M8 2.2l6 10.6H2L8 2.2z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M8 6v3.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="8" cy="11" r="0.9" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+      <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M8 4.7V8l2.2 1.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** v3.4.0 AboutUpdateChromeAccessory: the installed-version pill beside the
+ *  last-check standing pill in the Settings page chrome. On Windows the
+ *  standing pill is informational only while no signed update feed exists. */
+export function VersionUpdateAccessory(props: {
+  appVersion: string;
+  update?: AppUpdateInfo | undefined;
+}): React.JSX.Element {
+  const t = useT();
+  const update = props.update ?? DEFAULT_WINDOWS_UPDATE_INFO;
+  const standingKey =
+    update.state === "failed"
+      ? "Check failed"
+      : update.state === "up-to-date"
+        ? "No update found"
+        : "Not checked yet";
+  const help =
+    update.state === "unavailable"
+      ? t(WINDOWS_UPDATE_UNAVAILABLE_KEY)
+      : update.lastCheckedAt === null
+        ? t("No update check has completed yet.")
+        : t(standingKey);
+
+  return (
+    <div className="version-chrome-accessory">
+      <span
+        className="chrome-capsule version-chrome-capsule"
+        aria-label={t("Tivano %@", props.appVersion)}
+      >
+        <span className="version-pill-content">
+          <span className="version-app-mini-icon" aria-hidden="true">T</span>
+          <span className="version-pill-strong mono">v{props.appVersion}</span>
+        </span>
+      </span>
+      <span
+        className={`chrome-capsule version-chrome-capsule version-status-${update.state}`}
+        title={help}
+        aria-label={`${t("Tivano %@", props.appVersion)}, ${t(standingKey)}`}
+      >
+        <span className="version-pill-content">
+          <UpdateStatusIcon state={update.state} />
+          <span className="version-pill-strong">{t(standingKey)}</span>
+        </span>
+      </span>
+    </div>
+  );
+}
+
 export function VersionSection(props: {
   appVersion: string;
+  baselineTag?: string | undefined;
+  baselineCommit?: string | undefined;
+  update?: AppUpdateInfo | undefined;
   settings: Settings;
   whatsNew?: WhatsNewInfo | undefined;
   initialExpanded?: boolean;
@@ -175,6 +296,13 @@ export function VersionSection(props: {
   const digest = selectWhatsNewDigest(props.whatsNew, props.settings.language);
   const hasContent = hasWhatsNewContent(digest);
   const unread = isWhatsNewUnread(digest, props.settings);
+  const update = props.update ?? DEFAULT_WINDOWS_UPDATE_INFO;
+  const updatesUnavailable = update.state === "unavailable";
+  const unavailableDetail = updatesUnavailable ? t(WINDOWS_UPDATE_UNAVAILABLE_KEY) : "";
+  const lastCheckDetail =
+    update.lastCheckedAt === null
+      ? t("Not checked yet.")
+      : t("Checked %@.", new Date(update.lastCheckedAt).toLocaleString());
 
   const markSeen = (version: string) => {
     if (props.onMarkSeen) props.onMarkSeen(version);
@@ -188,7 +316,6 @@ export function VersionSection(props: {
 
   return (
     <div className="version-section">
-      <h3>{t("Version")}</h3>
       {unread && digest && (
         <WhatsNewBanner
           digest={digest}
@@ -201,22 +328,134 @@ export function VersionSection(props: {
           }}
         />
       )}
-      <div className="version-card" aria-label={t("Version information")}>
-        <div className="version-card-head">
-          <div className="version-card-name">{t("Tivano Windows")}</div>
-          <div className="version-card-ver mono">
-            {t("Version %@", props.appVersion)}
+      <ChromeSection title={t("Version information")}>
+        <ChromeCard className="version-card">
+          <div className="version-app-head">
+            <div className="version-app-icon" aria-hidden="true">T</div>
+            <div className="version-app-copy">
+              <div className="version-card-name">Tivano</div>
+              <div className="version-card-ver">
+                {t("Version %@", props.appVersion)}
+              </div>
+            </div>
           </div>
-        </div>
-        {hasContent && digest && (
-          <WhatsNewRow
-            digest={digest}
-            expanded={expanded}
-            onToggle={() => setExpanded((v) => !v)}
-            onOpenReleases={openReleases}
+          {hasContent && digest && (
+            <>
+              <ChromeRowDivider />
+              <WhatsNewRow
+                digest={digest}
+                expanded={expanded}
+                onToggle={() => setExpanded((v) => !v)}
+                onOpenReleases={openReleases}
+              />
+            </>
+          )}
+          <ChromeRowDivider />
+          <ChromeRow
+            title={t("Software update")}
+            detail={
+              <>
+                {updatesUnavailable && (
+                  <>
+                    {unavailableDetail}
+                    <br />
+                  </>
+                )}
+                {lastCheckDetail}
+              </>
+            }
+            control={
+              <ChromeButton
+                size="compact"
+                disabled={updatesUnavailable}
+                title={updatesUnavailable ? unavailableDetail : undefined}
+                aria-label={t("Check now")}
+              >
+                {t("Check now")}
+              </ChromeButton>
+            }
           />
-        )}
-      </div>
+          <ChromeRowDivider />
+          <ChromeRow
+            title={t("Update channel")}
+            detail={
+              <>
+                {t(updateChannelSummaryKey(update.channel))}
+                {updatesUnavailable && (
+                  <>
+                    <br />
+                    {unavailableDetail}
+                  </>
+                )}
+              </>
+            }
+            control={
+              <ChromeSelect
+                value={update.channel}
+                disabled={updatesUnavailable}
+                aria-label={t("Update channel")}
+              >
+                <option value="stable">{t("Stable")}</option>
+                <option value="preview">{t("Preview")}</option>
+                <option value="beta">{t("Beta")}</option>
+              </ChromeSelect>
+            }
+          />
+          <ChromeRowDivider />
+          <ChromeRow
+            title={t("Automatically update")}
+            detail={
+              <>
+                {t("Downloads new versions in the background and installs them while you're away.")}
+                {updatesUnavailable && (
+                  <>
+                    <br />
+                    {unavailableDetail}
+                  </>
+                )}
+              </>
+            }
+            control={
+              <ChromeSwitch
+                aria-label={t("Automatically update")}
+                checked={update.automatic}
+                disabled={updatesUnavailable}
+                onChange={() => {}}
+              />
+            }
+          />
+          <ChromeRowDivider />
+          <ChromeRow
+            className="version-attribution-row"
+            title={t("Original work:")}
+            detail={
+              <>
+                <span>
+                  Droppy Code by Jordy Spruit (Droppy),{" "}
+                  <span className="mono">https://getdroppycode.app</span>
+                </span>
+                <br />
+                {t("Licensed under AGPL-3.0 with the section-7 attribution terms; see LICENSE and THIRD_PARTY_NOTICES.md.")}
+              </>
+            }
+          />
+          {props.baselineTag && (
+            <>
+              <ChromeRowDivider />
+              <ChromeRow
+                className="version-baseline-row"
+                title={t("Baseline")}
+                detail={
+                  <span className="mono">
+                    macOS {props.baselineTag}
+                    {props.baselineCommit ? ` (${props.baselineCommit.slice(0, 12)})` : ""}
+                  </span>
+                }
+              />
+            </>
+          )}
+        </ChromeCard>
+      </ChromeSection>
     </div>
   );
 }

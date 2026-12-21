@@ -8046,21 +8046,71 @@ html[data-appearance="dark"] .quick-stage {
   top: -10px;
 }
 
-/* P2-55: Settings > Version What's new banner and expandable card */
+/* P0-31/P2-55: Settings > Version, translated from v3.4.0
+   VersionSettingsPage.swift, AboutUpdateViews.swift and WhatsNewViews.swift. */
 .version-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+}
+
+.version-chrome-accessory {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.version-pill-content {
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: calc(12px + var(--fs-ui-off));
+  line-height: 1;
+  white-space: nowrap;
+}
+.version-pill-strong {
+  font-weight: 650;
+}
+.version-app-mini-icon {
+  width: 20px;
+  height: 20px;
+  margin-left: -4px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--accent) 34%, transparent),
+    color-mix(in srgb, var(--accent) 13%, transparent));
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 750;
+}
+.version-status-unavailable,
+.version-status-unchecked {
+  color: var(--text-2);
+}
+.version-status-up-to-date svg {
+  color: var(--success);
+}
+.version-status-failed svg {
+  color: var(--warning);
 }
 
 .whatsnew-banner {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 11px 12px 11px 14px;
-  background: var(--surface-3);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  margin-bottom: 44px;
+  padding: 11px 10px 11px 16px;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  border: 0;
+  border-radius: 16px;
 }
 
 .whatsnew-banner-icon {
@@ -8071,7 +8121,7 @@ html[data-appearance="dark"] .quick-stage {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--accent);
 }
 
@@ -8107,39 +8157,66 @@ html[data-appearance="dark"] .quick-stage {
 }
 
 .version-card {
-  background: var(--surface-3);
-  border: 1px solid var(--border);
-  border-radius: 12px;
   overflow: hidden;
 }
 
-.version-card-head {
-  padding: 12px 14px;
+.version-app-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+}
+.version-app-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--accent) 34%, transparent),
+    color-mix(in srgb, var(--accent) 13%, transparent));
+  color: var(--accent);
+  font-size: 25px;
+  font-weight: 750;
+}
+.version-app-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .version-card-name {
-  font-size: calc(14px + var(--fs-ui-off));
-  font-weight: 600;
+  font-size: calc(15px + var(--fs-ui-off));
+  line-height: 1.2;
+  font-weight: 650;
   color: var(--text);
 }
 
 .version-card-ver {
   font-size: calc(12px + var(--fs-ui-off));
+  line-height: 1.25;
   color: var(--text-2);
-  margin-top: 2px;
+}
+.version-recovery-path {
+  word-break: break-all;
 }
 
 .whatsnew-row-wrap {
-  border-top: 1px solid var(--border);
+  border-top: 0;
 }
 
 .whatsnew-row-btn {
   width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 16px;
+  padding: 11px 10px 11px 16px;
   background: transparent;
   border: none;
   color: inherit;
@@ -8179,10 +8256,10 @@ html[data-appearance="dark"] .quick-stage {
 }
 
 .whatsnew-body {
-  padding: 4px 14px 14px;
+  padding: 4px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .whatsnew-cat {
@@ -8551,78 +8628,6 @@ html[data-paused="1"] .welcome-strip-chev {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* P1-11: Credits card matching v3.0.0 CreditsSettingsPage compact layout. */
-.credits-section {
-  margin-top: 18px;
-}
-
-.credits-card {
-  background: var(--surface-3);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-.credits-attribution {
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.credits-origin {
-  font-size: calc(11.5px + var(--fs-ui-off));
-  color: var(--text-2);
-}
-
-.credits-upstream {
-  font-size: calc(14px + var(--fs-ui-off));
-  font-weight: 600;
-  color: var(--text);
-}
-
-.credits-meta,
-.credits-license {
-  font-size: calc(12.5px + var(--fs-ui-off));
-  color: var(--text-2);
-  line-height: 1.5;
-}
-
-.credits-meta .mono {
-  font-family: var(--mono);
-  word-break: break-all;
-}
-
-.credits-entries {
-  border-top: 1px solid var(--border);
-  padding: 12px 14px;
-}
-
-.credits-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 16px;
-}
-
-.credits-entry {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.credits-entry-name {
-  font-size: calc(13px + var(--fs-ui-off));
-  font-weight: 600;
-  color: var(--text);
-}
-
-.credits-entry-role {
-  font-size: calc(11.5px + var(--fs-ui-off));
-  color: var(--text-2);
-  line-height: 1.4;
 }
 
 /* P1-41 Toolbox: fixed-size floating outputs panel anchored under the top
@@ -9715,10 +9720,28 @@ button.danger:hover:not(:disabled),.chrome-btn.destructive:hover:not(:disabled),
   min-height: 0;
 }
 .settings-detail {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
+}
+/* v3.4.0 SettingsPageChrome: page-specific capsules float over the scrolling
+   detail, 12px from the top and 14px in from the trailing edge. */
+.settings-chrome-accessory {
+  position: absolute;
+  z-index: 8;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  min-height: 32px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  pointer-events: none;
+}
+.settings-chrome-accessory > * {
+  pointer-events: auto;
 }
 .settings-detail .settings-pane {
   flex: 1;
