@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Application service layer: owns projects, threads, turns and approvals.
 // Every mutation flows through the Store; every stream event is checked
@@ -58,6 +58,7 @@ import {
   HydraDelegationStreamParser,
   MAX_DELEGATED_TASKS,
   MAX_DELEGATION_ROUNDS,
+  MAX_IDLE_ROUNDS,
   MAX_REFUNDED_ROUNDS,
   QUIET_STALL_NOTE,
   STALLED_NOTE,
@@ -81,12 +82,15 @@ import {
   type HydraReport,
 } from "../shared/hydraDelegation";
 import {
+  evaluateHydraFileClaims,
+  type HydraExistingClaim,
+} from "./hydraClaims";
+import {
   copyHydraOwnedFiles,
   hydraBackupReport,
   hydraCanonical,
   hydraOwnedDirectory,
   hydraOwnedPathIsSafe,
-  hydraOwnershipPath,
 } from "./hydraBackup";
 import {
   chimeraAdaptivePolicy,
@@ -389,6 +393,9 @@ export class Engine {
     { batchIds: string[]; request: string; leadGens: number[] }
   >();
   private readonly hydraReviewRunning = new Set<string>();
+  /** P1-53: bumped when a revert supersedes a job, invalidating any
+   *  review already reading its checkout before the card/finding turn lands. */
+  private readonly hydraReviewGens = new Map<string, number>();
   /** P1-38: the review whose findings turn the lead is answering — its
    *  verdicts fold into that card only (never a later ordinary reply). */
   private readonly hydraReviewAwaiting = new Map<string, string>();
@@ -411,6 +418,16 @@ export class Engine {
    *  head invalidates every diff still in flight, so a stale report can
    *  never rewrite the fresh turn's summary, notes, or landing state. */
   private readonly hydraBackupReportGens = new Map<string, number>();
+  /** P1-53 frozen HydraDelegationBudget.idleRounds: consecutive
+   *  non-refunded rounds without file changes or intervening lead
+   *  progress close delegation early. */
+  private readonly hydraIdleRounds = new Map<string, number>();
+  /** P1-53 frozen ThreadRuntime.backgroundTasks: provider-reported
+   *  background command descriptions per thread. A lead's report/job
+   *  waits for them, but only up to the frozen 30-minute hold. */
+  private readonly hydraBackgroundTasks = new Map<string, string[]>();
+  private readonly hydraBackgroundHolds = new Map<string, { key: string; timer: NodeJS.Timeout }>();
+  private readonly hydraBackgroundHoldExpired = new Map<string, string>();
   /**
    * F05: draft attachments pending on a thread — main-side records
    * holding the library copy path; the renderer only ever sees the
@@ -2294,6 +2311,9 @@ export class Engine {
     for (const k of [...this.hydraRounds.keys()])
       if (k.startsWith(id + ":")) this.hydraRounds.delete(k);
     this.hydraRefunds.delete(id);
+    this.hydraIdleRounds.delete(id);
+    this.cancelHydraBackgroundHold(id);
+    this.clearHydraBackgroundTasks(id);
     this.hydraBudgetGen.delete(id);
     for (const k of [...this.hydraCaptures.keys()])
       if (k.startsWith(id + ":")) this.hydraCaptures.delete(k);
@@ -2459,6 +2479,116 @@ export class Engine {
     ].join("\n");
   }
 
+  /** Frozen 30-minute Hydra background-command hold. The test override
+   *  keeps the timing itself frozen while making the expiry path fast
+   *  and deterministic. */
+  private hydraBackgroundHoldMs(): number {
+    const raw = Number(process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS ?? "");
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 30 * 60_000;
+  }
+
+  private hydraBackgroundKey(leadId: string): string {
+    return `${leadId}:${this.hydraBudgetGen.get(leadId) ?? 0}`;
+  }
+
+  private cancelHydraBackgroundHold(leadId: string): void {
+    const hold = this.hydraBackgroundHolds.get(leadId);
+    if (hold) clearTimeout(hold.timer);
+    this.hydraBackgroundHolds.delete(leadId);
+    this.hydraBackgroundHoldExpired.delete(leadId);
+  }
+
+  private clearHydraBackgroundTasks(leadId: string): void {
+    this.hydraBackgroundTasks.delete(leadId);
+    for (const head of this.store.state.threads)
+      if (head.hydraHead?.leadId === leadId) this.hydraBackgroundTasks.delete(head.id);
+  }
+
+  private hydraLeadBackgroundTasks(leadId: string): string[] {
+    const ids = [
+      leadId,
+      ...this.store.state.threads.filter((t) => t.hydraHead?.leadId === leadId).map((t) => t.id),
+    ];
+    return [...new Set(ids.flatMap((id) => this.hydraBackgroundTasks.get(id) ?? []))].slice(0, 20);
+  }
+
+  /** Frozen closeJob's background deadline: while commands are still
+   *  marked running the report stays pending; when the deadline expires
+   *  the job wraps up and names those commands in the report. */
+  private armHydraBackgroundHold(leadId: string): void {
+    const key = this.hydraBackgroundKey(leadId);
+    if (this.hydraBackgroundHoldExpired.get(leadId) === key) return;
+    const existing = this.hydraBackgroundHolds.get(leadId);
+    if (existing?.key === key) return;
+    if (existing) clearTimeout(existing.timer);
+    const timer = setTimeout(() => {
+      if (this.hydraBackgroundHolds.get(leadId)?.timer !== timer) return;
+      this.hydraBackgroundHolds.delete(leadId);
+      this.hydraBackgroundHoldExpired.set(leadId, key);
+      this.flushHydraReports(leadId);
+    }, this.hydraBackgroundHoldMs());
+    timer.unref?.();
+    this.hydraBackgroundHolds.set(leadId, { key, timer });
+  }
+
+  /** Provider background-task lifecycle, scoped to the owning lead. An
+   *  empty update releases the hold and lets the deferred report/job
+   *  settle; a new authored turn has already cleared stale state. */
+  private onProviderBackgroundTasks(
+    threadId: string,
+    descriptions: readonly string[],
+  ): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    if (!thread) return;
+    const leadId = thread.hydraHead?.leadId ?? thread.id;
+    const clean = descriptions.map((d) => d.trim()).filter(Boolean).slice(0, 20);
+    if (clean.length) {
+      this.hydraBackgroundTasks.set(threadId, [...new Set(clean)].slice(0, 20));
+    } else {
+      this.hydraBackgroundTasks.delete(threadId);
+      if (this.hydraLeadBackgroundTasks(leadId).length === 0) {
+        const hold = this.hydraBackgroundHolds.get(leadId);
+        if (hold) clearTimeout(hold.timer);
+        this.hydraBackgroundHolds.delete(leadId);
+        this.flushHydraReports(leadId);
+      }
+    }
+  }
+
+  /** Frozen hydraTurnActivity/turnMadeLeadProgress, bounded to the tool
+   *  rows this port keeps: post-report builds, checks and completed edits
+   *  reset the consecutive idle-round counter as soon as the lead uses
+   *  them. Command matching intentionally follows the frozen substring
+   *  rules rather than trying to parse shell syntax. */
+  private hydraTurnMadeLeadProgress(thread: ChatThread, turnId: string): boolean {
+    const user = thread.messages.find((m) => m.role === "user" && m.turnId === turnId);
+    const postReport = user?.hydraHeads !== undefined || user?.content.startsWith("[Hydra] Review:");
+    if (!postReport) return false;
+    const calls = thread.messages
+      .filter((m) => m.turnId === turnId && m.tool)
+      .map((m) => m.tool!);
+    const buildCommands = [
+      "xcodebuild", "swift build", "npm run build", "pnpm build", "yarn build",
+      "cargo build", "go build", "make", "gradle", "package_local.sh", "quick_run.sh",
+    ];
+    const checkCommands = [
+      "swift test", "pytest", "cargo test", "go test", "npm test", "pnpm test",
+      "yarn test", "verify.py", "_checks.py",
+    ];
+    const text = (call: NonNullable<(typeof calls)[number]>) =>
+      `${call.title ?? ""} ${call.detail ?? ""}`;
+    const built = calls.some(
+      (call) => call.kind === "command" && buildCommands.some((cmd) => text(call).includes(cmd)),
+    );
+    const verified = calls.some(
+      (call) => call.kind === "command" && checkCommands.some((cmd) => text(call).includes(cmd)),
+    );
+    const edits = calls.some(
+      (call) => call.state === "completed" && (call.kind === "edit" || (call.paths?.length ?? 0) > 0),
+    );
+    return built || verified || edits;
+  }
+
   sendTurn(
     threadId: string,
     text: string,
@@ -2471,7 +2601,10 @@ export class Engine {
     // delegation-round budget; Hydra report/refusal turns don't. The
     // generation bump voids refunds charged under earlier requests.
     if (opts?.authored !== false) {
+      this.cancelHydraBackgroundHold(threadId);
+      this.clearHydraBackgroundTasks(threadId);
       this.hydraRounds.delete(threadId);
+      this.hydraIdleRounds.delete(threadId);
       this.hydraRefunds.delete(threadId);
       this.hydraBudgetGen.set(
         threadId,
@@ -3207,6 +3340,7 @@ export class Engine {
           onTodos: (steps) => { this.noteTurnEvent(turn.id); this.onTodos(threadId, turn.id, steps); },
           onUsage: (u) => { this.noteTurnEvent(turn.id); this.onUsage(threadId, turn.id, u); },
           onFileChanges: (paths) => { this.noteTurnEvent(turn.id); this.onProviderFileChanges(threadId, turn.id, paths); },
+          onBackgroundTasks: (descriptions) => { this.noteTurnEvent(turn.id); this.onProviderBackgroundTasks(threadId, descriptions); },
           onNotice: (text, level) => { this.noteTurnEvent(turn.id); this.onProviderNotice(threadId, turn.id, text, level); },
           onApprovalWithdrawn: (key) => { this.noteTurnEvent(turn.id); this.onApprovalWithdrawn(threadId, turn.id, key); },
           onApprovalAnswerWritten: (key) => { this.noteTurnEvent(turn.id); this.onApprovalAnswerWritten(threadId, turn.id, key); },
@@ -3359,6 +3493,7 @@ export class Engine {
     this.checkpoints?.turnCancelled(threadId, turn.id);
     this.handles.get(threadId)?.cancel();
     this.handles.delete(threadId);
+    this.onProviderBackgroundTasks(threadId, []);
     this.endTurn(thread, turn, "cancelled");
   }
 
@@ -4602,7 +4737,7 @@ export class Engine {
    *  Bounded: the match is same-project only — upstream's
    *  `workspacePathsOverlap` also catches a DIFFERENT project nested
    *  inside this folder, which this port does not track. Upstream's
-   *  backgroundTasks/externalSubmission have no port surface yet. */
+   *  externalSubmission has no port surface yet. */
   private isLocalCheckoutBusy(projectId: string, excludingThreadId: string): boolean {
     for (const t of this.store.state.threads) {
       if (t.id === excludingThreadId || t.isArchived) continue;
@@ -4613,6 +4748,7 @@ export class Engine {
         this.pendingSends.has(t.id) ||
         this.limitWaits.has(t.id) ||
         (t.followUps?.length ?? 0) > 0 ||
+        (this.hydraBackgroundTasks.get(t.id)?.length ?? 0) > 0 ||
         this.hydraLeadBusy(t.id) ||
         this.hydraReviewPending.has(t.id)
       )
@@ -7439,7 +7575,8 @@ export class Engine {
         : "";
     if (isReport) {
       const canDelegate =
-        (this.hydraRounds.get(lead.id) ?? 0) < MAX_DELEGATION_ROUNDS;
+        (this.hydraRounds.get(lead.id) ?? 0) < MAX_DELEGATION_ROUNDS &&
+        (this.hydraIdleRounds.get(lead.id) ?? 0) < MAX_IDLE_ROUNDS;
       if (keepsInSystemPrompt) {
         return queuedNote + hydraReportNote(team, canDelegate);
       }
@@ -7534,16 +7671,6 @@ export class Engine {
   /** Frozen hydraLanding queue — landings into one lead's checkout
    *  serialize, so two returning heads never merge onto each other. */
   private readonly hydraLandings = new Map<string, Promise<void>>();
-  /** P2-05 (frozen `owners`): which entry of a delegation batch owns
-   *  each resolved path — a second claim refuses at its own dispatch
-   *  (bounded: entries already out cannot un-start, so an overlapping
-   *  LATER entry is the one refused). */
-  private readonly hydraOwners = new Map<
-    string,
-    Map<string, { path: string; names: string[] }>
-  >();
-
-
   /** P1-36 (frozen noteQueuedHeads): announce once per dispatch in the
    *  lead's chat when tasks wait on the concurrency cap. */
   private noteQueuedHeads(lead: ChatThread, batchIds: Iterable<string>): void {
@@ -7811,12 +7938,21 @@ export class Engine {
     const leadTurn = lead.turn;
     const roundKey = leadTurn ? `${lead.id}:${leadTurn.id}` : null;
     const batchId = leadTurn?.id ?? "batch";
+    if (leadTurn && this.hydraTurnMadeLeadProgress(lead, leadTurn.id))
+      this.hydraIdleRounds.set(lead.id, 0);
     if (roundKey && !this.hydraRounds.has(roundKey)) {
       const rounds = this.hydraRounds.get(lead.id) ?? 0;
       if (rounds >= MAX_DELEGATION_ROUNDS) {
         this.refuseDelegation(
           lead,
           `this request used all ${MAX_DELEGATION_ROUNDS} of its rounds of heads`,
+        );
+        return false;
+      }
+      if ((this.hydraIdleRounds.get(lead.id) ?? 0) >= MAX_IDLE_ROUNDS) {
+        this.refuseDelegation(
+          lead,
+          `this request had ${MAX_IDLE_ROUNDS} rounds in a row with no file changes or lead progress`,
         );
         return false;
       }
@@ -7940,7 +8076,7 @@ export class Engine {
           this.threadDirectory(target.id) ??
           undefined;
         if (
-          !this.hydraAdmitOwnership(lead, batchId, d, d.continue, continueBase)
+          !this.hydraAdmitOwnership(lead, batchId, d, d.continue, continueBase, target.id)
         )
           return false;
         const queue = this.hydraWaiting.get(lead.id) ?? [];
@@ -8341,7 +8477,7 @@ export class Engine {
     // A non-Git head already returned through prepareBackedUpHead; any
     // head reaching here is not in-place.
     const copySource = this.hydraCopySource(lead, head);
-    if (launch?.isolatesHeads && copySource && this.worktrees) {
+    if ((d.files?.length ?? 0) > 0 && launch?.isolatesHeads && copySource && this.worktrees) {
       void this.prepareIsolatedHead(head.id, lead, d, persona, copySource, batchId, identityPrompt);
       return;
     }
@@ -8661,63 +8797,105 @@ export class Engine {
       : resolve(leadCheckout, expanded);
   }
 
-  /** Frozen ownership pass over one admitted entry (`v2OwnershipPath` +
-   *  the invalid-paths and overlap refusals), bounded per entry: every
-   *  owned path must resolve inside the entry's checkout, and a path
-   *  already claimed by an earlier entry of this batch refuses here —
-   *  entries already out cannot un-start, so the LATER entry is the one
-   *  refused rather than the whole block. */
+  /** Frozen HydraFileClaims.evaluate ownership pass. Running and queued
+   *  heads of the same request hold their claims across batches; equality,
+   *  folder/file ancestry, Windows case-only spelling and slash direction
+   *  all collide. A continuation without a files array inherits the
+   *  continued head's files and never collides with that head itself. */
   private hydraAdmitOwnership(
     lead: ChatThread,
     batchId: string,
     d: HydraDelegation,
     name: string,
     checkoutOverride?: string,
+    continueHeadId?: string,
   ): boolean {
-    const checkout = checkoutOverride ?? this.hydraOwnershipCheckout(lead, d);
-    const owners =
-      this.hydraOwners.get(batchId) ??
-      new Map<string, { path: string; names: string[] }>();
-    const invalid: string[] = [];
-    const pending: { key: string; path: string; held: string[] }[] = [];
-    const seen = new Set<string>();
-    for (const file of d.files ?? []) {
-      const expanded = this.hydraExpandTilde(file) ?? "";
-      const path = checkout
-        ? hydraOwnershipPath(expanded, checkout)
+    const jobGen = this.hydraBudgetGen.get(lead.id) ?? 0;
+    const existing: HydraExistingClaim[] = [];
+    const headCheckout = (head: ChatThread): string | undefined => {
+      const info = head.hydraHead;
+      if (!info) return undefined;
+      if (info.filesBase !== undefined) return info.filesBase;
+      if (info.targetCheckout !== undefined) return info.targetCheckout;
+      if (head.projectId && head.projectId !== lead.projectId)
+        return this.store.state.projects.find((p) => p.id === head.projectId)?.directory;
+      return this.threadDirectory(head.id) ?? undefined;
+    };
+    for (const head of this.store.state.threads.filter((t) => t.hydraHead?.leadId === lead.id)) {
+      const info = head.hydraHead!;
+      const state =
+        info.status === "running"
+          ? "running"
+          : info.status === "completed"
+            ? "completed"
+            : info.status === "failed"
+              ? "failed"
+              : "stopped";
+      if (state !== "running" && this.hydraBatchJob.get(info.batchId) !== jobGen) continue;
+      existing.push({
+        headId: head.id,
+        name: info.name,
+        checkout: headCheckout(head),
+        files: info.files ?? [],
+        state,
+      });
+    }
+    for (const queued of this.hydraWaiting.get(lead.id) ?? []) {
+      if (this.hydraBatchJob.get(queued.batchId) !== jobGen) continue;
+      const continued = queued.continueThreadId
+        ? this.store.state.threads.find((t) => t.id === queued.continueThreadId)
         : undefined;
-      if (path === undefined) {
-        invalid.push(`${name}: ${expanded === "" ? "<empty path>" : file}`);
-        continue;
-      }
-      const key = sepFold(path);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      pending.push({ key, path, held: owners.get(key)?.names ?? [] });
+      existing.push({
+        headId: queued.continueThreadId,
+        name: queued.d.name ?? queued.d.task,
+        checkout:
+          queued.continueThreadId && continued
+            ? headCheckout(continued)
+            : this.hydraOwnershipCheckout(lead, queued.d),
+        files:
+          queued.continueThreadId && queued.d.filesGiven !== true
+            ? (continued?.hydraHead?.files ?? [])
+            : (queued.d.files ?? []),
+        state: "queued",
+      });
     }
-    if (invalid.length) {
+    const candidateCheckout = checkoutOverride ?? this.hydraOwnershipCheckout(lead, d);
+    const continuedHead = continueHeadId;
+    const verdict = evaluateHydraFileClaims(
+      [{
+        name,
+        continueHeadId: continuedHead,
+        checkout: candidateCheckout,
+        files: (d.files ?? []).map((file) => this.hydraExpandTilde(file) ?? file),
+        filesGiven: d.filesGiven === true,
+      }],
+      existing,
+    );
+    if (verdict.invalidPaths.length) {
       this.refuseDelegation(
         lead,
-        `these ownership paths are empty, outside their target checkout, or have no resolvable checkout:\n${invalid.join("\n")}\nTo work in a folder outside your checkout, set "project" to that folder's absolute path and list "files" relative to it. Resend the block as a \`\`\`hydra fenced JSON array.`,
+        `these ownership paths are empty, outside their target checkout, or have no resolvable checkout:
+${verdict.invalidPaths.join("\n")}
+To work in a folder outside your checkout, set "project" to that folder's absolute path and list "files" relative to it. Resend the block as a \`\`\`hydra fenced JSON array.`,
       );
       return false;
     }
-    const overlaps = pending.filter((p) => p.held.length > 0);
-    if (overlaps.length) {
+    if (verdict.conflicts.length) {
       this.refuseDelegation(
         lead,
-        `more than one task claims the same path.\n${overlaps.map((c) => `- ${c.path}: ${[...c.held, name].join(", ")}`).join("\n")}\nResend one whole block as a \`\`\`hydra fenced JSON array with each path owned once.`,
+        `more than one task claims the same path.
+${verdict.conflicts
+          .map((c) => `- ${c.path}: ${c.holders.map((h) => h.name).join(", ")}`)
+          .join("\n")}
+Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned once.`,
       );
       return false;
     }
-    // Claims land only after the verdict — a refused entry's names
-    // must not linger as dead claims a later same-batch entry trips on.
-    for (const p of pending) {
-      const claim = owners.get(p.key) ?? { path: p.path, names: [] };
-      claim.names.push(name);
-      owners.set(p.key, claim);
-    }
-    this.hydraOwners.set(batchId, owners);
+    // Admitted paths are normalized back to checkout-relative form, so a
+    // later continuation or backup cannot double-prefix ./ or absolute
+    // spellings of the same file (frozen normalizedClaims write-back).
+    d.files = verdict.resolvedFiles[0] ?? [];
+    d.filesGiven = true;
     return true;
   }
 
@@ -9961,6 +10139,7 @@ export class Engine {
       elapsedMs: info.elapsedMs,
       toolCalls: info.toolCalls,
       provider: this.provider.descriptor.label,
+      ...((info.files?.length ?? 0) === 0 ? { readOnly: true } : {}),
       ...(startupFailure ? { startupFailure: true } : {}),
       ...(info.stopReason !== undefined ? { stopReason: info.stopReason } : {}),
       ...(info.landing !== undefined ? { landing: info.landing } : {}),
@@ -10010,6 +10189,16 @@ export class Engine {
           (t.hydraHead.status === "running" || t.hydraHead.landingPending === true),
       );
       if (hasActiveHead || pendingReports.some((r) => r.batchId === batchId)) continue;
+      const chargedGen = this.hydraBatchGen.get(batchId);
+      if (chargedGen !== undefined && chargedGen === (this.hydraBudgetGen.get(lead.id) ?? 0)) {
+        const rounds = this.hydraRounds.get(lead.id) ?? 0;
+        if (rounds > 0) this.hydraRounds.set(lead.id, rounds - 1);
+        // A cancelled charge does not consume a refund slot. The per-turn
+        // marker is released too: in this streaming port a casting can be
+        // cancelled while the rest of the same block is still arriving, and
+        // a later admitted entry must charge its own round honestly.
+        this.hydraRounds.delete(`${lead.id}:${batchId}`);
+      }
       this.hydraBatchRequest.delete(batchId);
       this.hydraBatchGen.delete(batchId);
       this.hydraBatchJob.delete(batchId);
@@ -10110,6 +10299,21 @@ export class Engine {
       runningBatches.add(w.batchId);
     const flushable = pending.filter((r) => !runningBatches.has(r.batchId ?? ""));
     if (!flushable.length) return;
+    const backgroundRunning = this.hydraLeadBackgroundTasks(leadId);
+    if (backgroundRunning.length) {
+      const key = this.hydraBackgroundKey(leadId);
+      if (this.hydraBackgroundHoldExpired.get(leadId) !== key) {
+        this.armHydraBackgroundHold(leadId);
+        return;
+      }
+      // Frozen closeJob timer report footer: the job wraps at the
+      // deadline and honestly names the commands still running.
+      const footer = `\n\n[Tivano] This Hydra job wrapped up while background tasks are still running: ${backgroundRunning.join(", ")}.`;
+      if (!flushable[0]!.text.includes("wrapped up while background tasks are still running"))
+        flushable[0]!.text += footer;
+      this.clearHydraBackgroundTasks(leadId);
+      this.hydraBackgroundHoldExpired.delete(leadId);
+    }
     this.hydraPendingReports.set(
       leadId,
       pending.filter((r) => runningBatches.has(r.batchId ?? "")),
@@ -10153,8 +10357,6 @@ export class Engine {
     for (const r of flushable) {
       for (const k of [...this.hydraCaptures.keys()])
         if (k.startsWith(`${leadId}:${r.batchId}:`)) this.hydraCaptures.delete(k);
-      // P2-05: the batch's ownership claims die with it too.
-      this.hydraOwners.delete(r.batchId ?? "");
     }
     try {
       // Frozen refundRound: a flushed batch whose every head provably
@@ -10175,9 +10377,25 @@ export class Engine {
           (r) =>
             (r.status === "failed" || r.status === "stopped") &&
             r.landing === undefined &&
-            (r.copyPath !== undefined || r.startupFailure === true),
+            (r.copyPath !== undefined || r.startupFailure === true || r.readOnly === true),
         );
         if (!nothing) {
+          const touched = rs.some(
+            (r) =>
+              r.status === "completed" &&
+              ((r.landing?.files.length ?? 0) > 0 ||
+                this.store.state.threads.some(
+                  (t) =>
+                    t.hydraHead?.leadId === leadId &&
+                    t.hydraHead.batchId === batchId &&
+                    t.hydraHead.status === "completed" &&
+                    (t.hydraHead.files?.length ?? 0) > 0 &&
+                    (this.hydraTouched.get(`${t.id}\0${batchId}`)?.size ?? 0) > 0,
+                )),
+          );
+          const gen = this.hydraBudgetGen.get(leadId) ?? 0;
+          if (this.hydraBatchGen.get(batchId) === gen)
+            this.hydraIdleRounds.set(leadId, touched ? 0 : (this.hydraIdleRounds.get(leadId) ?? 0) + 1);
           this.hydraBatchGen.delete(batchId);
           continue;
         }
@@ -10188,10 +10406,13 @@ export class Engine {
           continue;
         }
         this.hydraBatchGen.delete(batchId);
-        if (refunds >= MAX_REFUNDED_ROUNDS) continue;
         const rounds = this.hydraRounds.get(leadId) ?? 0;
-        if (rounds > 0) this.hydraRounds.set(leadId, rounds - 1);
-        this.hydraRefunds.set(leadId, refunds + 1);
+        if (refunds < MAX_REFUNDED_ROUNDS && rounds > 0) {
+          this.hydraRounds.set(leadId, rounds - 1);
+          this.hydraRefunds.set(leadId, refunds + 1);
+        } else {
+          this.hydraIdleRounds.set(leadId, (this.hydraIdleRounds.get(leadId) ?? 0) + 1);
+        }
       }
       this.sendTurn(leadId, reportMessage(flushable, stillWorking), {
         authored: false,
@@ -10350,6 +10571,7 @@ export class Engine {
       this.checkpoints?.turnCancelled(threadId, turn.id);
       this.handles.get(threadId)?.cancel();
       this.handles.delete(threadId);
+      this.onProviderBackgroundTasks(threadId, []);
       this.endTurn(thread, turn, "cancelled");
     } else {
       this.finishHydraHead(thread, "cancelled");
@@ -10492,6 +10714,9 @@ export class Engine {
         this.emit({ type: "thread-updated", thread });
       }
     }
+    if (this.hydraTurnMadeLeadProgress(thread, turn.id))
+      this.hydraIdleRounds.set(thread.id, 0);
+    this.closeEmptyHydraBatches(thread, [turn.id]);
     this.noteQueuedHeads(thread, [turn.id]);
     this.flushHydraReports(thread.id);
     if (!thread.hydraHead) this.maybeReviewHydra(thread);
@@ -10540,12 +10765,18 @@ export class Engine {
     }
     this.hydraReviewRunning.add(lead.id);
     this.publishFocusActivity();
-    void this.runHydraReview(lead.id, pending)
+    const reviewGen = this.hydraReviewGens.get(lead.id) ?? 0;
+    void this.runHydraReview(lead.id, pending, reviewGen)
       .catch(() => {})
       .finally(() => {
         this.hydraReviewRunning.delete(lead.id);
         this.publishFocusActivity();
         this.clearHydraTouched(lead.id, pending);
+        // A job that settled while this review occupied the one-review gate
+        // stays pending; finishing the older review is its next settle trigger
+        // (frozen repeated settleHydraJob outcome).
+        const current = this.store.state.threads.find((t) => t.id === lead.id);
+        if (current && !current.hydraHead) this.maybeReviewHydra(current);
       });
   }
 
@@ -10581,6 +10812,7 @@ export class Engine {
   private async runHydraReview(
     leadId: string,
     job: { batchIds: string[]; request: string; leadGens: number[] },
+    reviewGen: number,
   ): Promise<void> {
     const lead = this.store.state.threads.find((t) => t.id === leadId);
     const git = this.worktrees;
@@ -10651,7 +10883,13 @@ export class Engine {
       findings = null;
     }
     const current = this.store.state.threads.find((t) => t.id === leadId);
-    if (!current || findings === null || this.workGate !== "open") return;
+    if (
+      !current ||
+      findings === null ||
+      this.workGate !== "open" ||
+      (this.hydraReviewGens.get(leadId) ?? 0) !== reviewGen
+    )
+      return;
     findings = findings.trim().slice(0, 40_000);
     // Clamped to the strict storeDoc range (vInt 0..1000): a reviewer
     // emitting more Finding lines inside the findings cap must never
@@ -11293,6 +11531,36 @@ export class Engine {
       }
     }
     thread.followUps = [];
+    const hydraOwnerId = thread.hydraHead?.leadId ?? thread.id;
+    this.cancelHydraBackgroundHold(hydraOwnerId);
+    this.clearHydraBackgroundTasks(hydraOwnerId);
+    if (!thread.hydraHead) {
+      // A delegation batch is keyed by the lead turn that sent it. Once that
+      // turn is rewound away its unflushed reports and queued entries belong
+      // to the removed branch; keeping them would let the superseded job
+      // report or review inside the replacement request.
+      const pendingReports = this.hydraPendingReports.get(thread.id);
+      if (pendingReports) {
+        const keptReports = pendingReports.filter((r) => !removed.has(r.batchId ?? ""));
+        if (keptReports.length) this.hydraPendingReports.set(thread.id, keptReports);
+        else this.hydraPendingReports.delete(thread.id);
+      }
+      const queued = this.hydraWaiting.get(thread.id);
+      if (queued) {
+        const keptQueued = queued.filter((q) => !removed.has(q.batchId));
+        if (keptQueued.length) this.hydraWaiting.set(thread.id, keptQueued);
+        else this.hydraWaiting.delete(thread.id);
+      }
+      const pendingReview = this.hydraReviewPending.get(thread.id);
+      if (pendingReview) {
+        const batchIds = pendingReview.batchIds.filter((id) => !removed.has(id));
+        if (!batchIds.length) this.hydraReviewPending.delete(thread.id);
+        else if (batchIds.length !== pendingReview.batchIds.length)
+          this.hydraReviewPending.set(thread.id, { ...pendingReview, batchIds });
+      }
+      this.closeEmptyHydraBatches(thread, [...removed]);
+      this.hydraReviewGens.set(thread.id, (this.hydraReviewGens.get(thread.id) ?? 0) + 1);
+    }
     this.cancelPendingThreadCue(thread.id);
     if (thread.cue && !validThreadCue(thread.cue, threadCueConversationTurns(thread.messages))) {
       delete thread.cue;

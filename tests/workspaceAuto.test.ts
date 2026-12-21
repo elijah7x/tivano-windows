@@ -643,7 +643,7 @@ describe("P1-39 workspace auto mode", () => {
     mkdirSync(join(r.repoDir, ".git"));
     writeFileSync(join(r.repoDir, ".git", "HEAD"), "ref: refs/heads/main\n");
     const lead = r.engine.createThread(r.projectId);
-    r.engine.sendTurn(lead.id, "go [mock:hydra-wait]");
+    r.engine.sendTurn(lead.id, "go [mock:hydra-wait-files]");
     const headOfLead = () =>
       r.engine.snapshot().threads.find((t) => t.hydraHead?.leadId === lead.id);
 

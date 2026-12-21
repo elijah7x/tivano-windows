@@ -35,11 +35,14 @@ async function waitFor(cond: () => boolean, ms = 9_000): Promise<void> {
   }
 }
 
-function make(tickMs = 1) {
+function make(tickMs = 1, workspaceGrants = false) {
   const root = tmp();
   const store = new Store(root);
   store.open();
-  const engine = new Engine(store, new MockProvider({ tickMs }), root, "0.0.0-test");
+  const paths = workspaceGrants
+    ? new ProjectRuntimePaths([], join(root, "grants.json"), root)
+    : undefined;
+  const engine = new Engine(store, new MockProvider({ tickMs }), root, "0.0.0-test", paths);
   return { store, engine, root };
 }
 
@@ -886,9 +889,127 @@ describe("P1-21 startup failures (frozen startupFailure + per-provider cause)", 
 });
 
 // ---------------------------------------------------------------------------
+// P1-53 (v3.4.0 parity): background commands hold an otherwise finished
+// Hydra job open, the frozen 30-minute cap wraps it with the commands named,
+// and a quick resend retires the hold cleanly instead of producing a second
+// stale job report.
+describe("P1-53 Hydra background commands", () => {
+  const reportText = (engine: Engine, leadId: string) =>
+    thread(engine, leadId)
+      .messages.filter((m) => m.content.includes("Hydra reports:"))
+      .map((m) => m.content)
+      .join("\n");
+
+  it("a background command that finishes before the head report does not hold the job", async () => {
+    const { engine, store } = make();
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, "watch [mock:hydra-background]");
+    await waitFor(() => reportText(engine, lead.id).includes("Short watcher"));
+    expect(reportText(engine, lead.id)).not.toContain("wrapped up while background tasks are still running");
+    expect(thread(engine, lead.id).hydraJobs?.every((j) => !j.isOpen)).toBe(true);
+    store.close();
+  });
+
+  it("a still-running background command wraps at the hold deadline and is listed", async () => {
+    const old = process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS;
+    process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS = "500";
+    try {
+      const { engine, store } = make();
+      const lead = engine.createThread(null, "lead");
+      engine.sendTurn(lead.id, "watch [mock:hydra-background-hold]");
+      await waitFor(() =>
+        heads(engine, lead.id).length === 1 &&
+        heads(engine, lead.id).every((h) => h.hydraHead!.status === "completed") &&
+        thread(engine, lead.id).turn?.status === "done",
+      );
+      expect(reportText(engine, lead.id)).toBe("");
+      engine.clearFinishedHydraHeads(lead.id);
+      expect(heads(engine, lead.id)[0]!.isInPanel).toBe(false);
+      await waitFor(() => reportText(engine, lead.id).includes("wrapped up while background tasks are still running"));
+      expect(reportText(engine, lead.id)).toContain("Start-Sleep 60 (synthetic background command)");
+      expect(thread(engine, lead.id).hydraJobs?.every((j) => !j.isOpen)).toBe(true);
+      store.close();
+    } finally {
+      if (old === undefined) delete process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS;
+      else process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS = old;
+    }
+  }, 15_000);
+
+  it("stopping a head releases its background hold and settles one honest report", async () => {
+    const { engine, store } = make();
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, "watch [mock:hydra-background-hold]");
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    await waitFor(
+      () =>
+        ((engine as unknown as { hydraBackgroundTasks: Map<string, string[]> })
+          .hydraBackgroundTasks.get(head.id)?.length ?? 0) === 1,
+    );
+    engine.stopHydraHead(head.id);
+    await waitFor(() => reportText(engine, lead.id).includes("Long watcher"));
+    expect(reportText(engine, lead.id)).toContain("stopped by the user");
+    expect(reportText(engine, lead.id)).not.toContain("wrapped up while background tasks are still running");
+    expect(thread(engine, lead.id).hydraJobs?.every((j) => !j.isOpen)).toBe(true);
+    store.close();
+  }, 15_000);
+
+  it("reverting a held job retires its pending report before the hold can fire", async () => {
+    const old = process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS;
+    process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS = "80";
+    try {
+      const { engine, store } = make();
+      const lead = engine.createThread(null, "lead");
+      const firstTurn = engine.sendTurn(lead.id, "watch [mock:hydra-background-hold]");
+      await waitFor(() =>
+        heads(engine, lead.id).length === 1 &&
+        heads(engine, lead.id).every((h) => h.hydraHead!.status === "completed") &&
+        thread(engine, lead.id).turn?.status === "done",
+      );
+      expect(reportText(engine, lead.id)).toBe("");
+      await engine.revertTurn(lead.id, firstTurn.id);
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      expect(reportText(engine, lead.id)).toBe("");
+      expect(thread(engine, lead.id).hydraJobs?.every((j) => !j.isOpen)).toBe(true);
+      store.close();
+    } finally {
+      if (old === undefined) delete process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS;
+      else process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS = old;
+    }
+  }, 15_000);
+
+  it("a quick resend retires the held job cleanly with one report and no stale footer", async () => {
+    const old = process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS;
+    process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS = "5000";
+    try {
+      const { engine, store } = make();
+      const lead = engine.createThread(null, "lead");
+      const firstTurn = engine.sendTurn(lead.id, "watch [mock:hydra-background-hold]");
+      await waitFor(() =>
+        heads(engine, lead.id).length === 1 &&
+        heads(engine, lead.id).every((h) => h.hydraHead!.status === "completed") &&
+        thread(engine, lead.id).turn?.status === "done",
+      );
+      expect(reportText(engine, lead.id)).toBe("");
+      await engine.resendTurn(lead.id, firstTurn.id, "split again [mock:hydra]");
+      await waitFor(() => reportText(engine, lead.id).includes("Draft the outline"));
+      expect(reportText(engine, lead.id)).not.toContain("wrapped up while background tasks are still running");
+      expect(reportText(engine, lead.id)).not.toContain("Long watcher");
+      expect(thread(engine, lead.id).messages.filter((m) => m.content.includes("Hydra reports:"))).toHaveLength(1);
+      expect(thread(engine, lead.id).hydraJobs?.every((j) => !j.isOpen)).toBe(true);
+      store.close();
+    } finally {
+      if (old === undefined) delete process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS;
+      else process.env.TIVANO_HYDRA_BACKGROUND_HOLD_MS = old;
+    }
+  }, 15_000);
+});
+
+// ---------------------------------------------------------------------------
 // P1-36 (v3.0.0 parity): sub-agent modes + the delegation budget —
-// five rounds per request, at most two refunded all-empty batches, the
+// twenty rounds per request, three consecutive no-progress rounds,
 // queued-heads note on the lead's wire prompt, and an authored message
+// at most four refunded all-empty batches, and an authored message
 // (never a report/refusal turn) restarting the count.
 
 const budget = (engine: Engine) =>
@@ -899,7 +1020,7 @@ const budget = (engine: Engine) =>
   };
 
 describe("P1-36 sub-agent modes and the delegation budget", () => {
-  it("the 5-round budget refuses the 6th delegation round", { timeout: 20000 }, async () => {
+  it("stops delegating after 3 consecutive rounds without file changes or lead progress", { timeout: 20000 }, async () => {
     const { engine, store } = make();
     const lead = engine.createThread(null, "lead");
     engine.sendTurn(lead.id, "split [mock:hydra-loop]");
@@ -907,12 +1028,9 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
       thread(engine, lead.id).messages.some(
         (m) =>
           m.role === "user" &&
-          m.content.includes("used all 5 of its rounds of heads"),
+          m.content.includes("3 rounds in a row with no file changes or lead progress"),
       ),
     );
-    // The refusal drains as a non-authored turn: the spent budget and
-    // the request's generation both survive it (frozen refuse-turn
-    // semantics — a refusal never restarts the count).
     await waitFor(() =>
       thread(engine, lead.id).messages.some(
         (m) =>
@@ -920,12 +1038,56 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
           m.content.includes("Fixed reply from the **Mock Provider**"),
       ),
     );
-    expect(budget(engine).hydraRounds.get(lead.id)).toBe(5);
+    expect(heads(engine, lead.id)).toHaveLength(3);
+    expect(budget(engine).hydraRounds.get(lead.id)).toBe(3);
     expect(budget(engine).hydraBudgetGen.get(lead.id)).toBe(1);
     store.close();
   });
 
-  it("all-empty batches refund their round — at most twice a request", { timeout: 20000 }, async () => {
+  it("lead build progress resets the consecutive idle-round count once", { timeout: 20000 }, async () => {
+    const { engine, store } = make();
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, "split [mock:hydra-loop-lead-build]");
+    await waitFor(() =>
+      thread(engine, lead.id).messages.some(
+        (m) =>
+          m.role === "user" &&
+          m.content.includes("3 rounds in a row with no file changes or lead progress"),
+      ),
+    );
+    // Round 1 idles, the first report turn's build resets the count, and
+    // rounds 2–4 then accumulate the three consecutive idle outcomes.
+    expect(heads(engine, lead.id)).toHaveLength(4);
+    expect(budget(engine).hydraRounds.get(lead.id)).toBe(4);
+    store.close();
+  });
+
+  it("the 20-round budget refuses the 21st delegation round when every round makes progress", { timeout: 30000 }, async () => {
+    const { engine, store } = make(1, true);
+    const { project } = engine.openUserDirectory(tmp());
+    const lead = engine.createThread(project.id, "lead");
+    engine.sendTurn(lead.id, "split [mock:hydra-loop-touch]");
+    await waitFor(() =>
+      thread(engine, lead.id).messages.some(
+        (m) =>
+          m.role === "user" &&
+          m.content.includes("used all 20 of its rounds of heads"),
+      ),
+    );
+    await waitFor(() =>
+      thread(engine, lead.id).messages.some(
+        (m) =>
+          m.role === "assistant" &&
+          m.content.includes("Fixed reply from the **Mock Provider**"),
+      ),
+    );
+    expect(heads(engine, lead.id)).toHaveLength(20);
+    expect(budget(engine).hydraRounds.get(lead.id)).toBe(20);
+    expect(budget(engine).hydraBudgetGen.get(lead.id)).toBe(1);
+    store.close();
+  });
+
+  it("all-empty batches refund their round — at most four times a request", { timeout: 30000 }, async () => {
     const { engine, store } = make();
     const lead = engine.createThread(null, "lead");
     engine.sendTurn(lead.id, "split [mock:hydra-loop-fail]");
@@ -933,14 +1095,33 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
       thread(engine, lead.id).messages.some(
         (m) =>
           m.role === "user" &&
-          m.content.includes("used all 5 of its rounds of heads"),
+          m.content.includes("3 rounds in a row with no file changes or lead progress"),
       ),
     );
-    // Rounds 1+2 refunded (7 heads spawned over 5 net rounds), then
-    // the refund tap closed and the budget refused the next block.
-    await waitFor(() => budget(engine).hydraRefunds.get(lead.id) === 2);
+    // The first four rounds come back, so they never start the idle
+    // streak. Once the refund tap closes, the next three empty rounds
+    // stay charged and stop delegation after seven heads total.
     expect(heads(engine, lead.id)).toHaveLength(7);
-    expect(budget(engine).hydraRounds.get(lead.id)).toBe(5);
+    expect(budget(engine).hydraRounds.get(lead.id)).toBe(3);
+    expect(budget(engine).hydraRefunds.get(lead.id)).toBe(4);
+    store.close();
+  });
+
+  it("all-empty rounds count toward the idle stop once the refund cap is spent", { timeout: 20000 }, async () => {
+    const { engine, store } = make();
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, "split [mock:hydra-loop-fail]");
+    budget(engine).hydraRefunds.set(lead.id, 4);
+    await waitFor(() =>
+      thread(engine, lead.id).messages.some(
+        (m) =>
+          m.role === "user" &&
+          m.content.includes("3 rounds in a row with no file changes or lead progress"),
+      ),
+    );
+    expect(heads(engine, lead.id)).toHaveLength(3);
+    expect(budget(engine).hydraRounds.get(lead.id)).toBe(3);
+    expect(budget(engine).hydraRefunds.get(lead.id)).toBe(4);
     store.close();
   });
 
@@ -961,14 +1142,24 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
     store.close();
   });
 
+  it("a block whose entries never went out cancels its round without using a refund", async () => {
+    const { engine, store } = make();
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, "do it [mock:hydra-nofiles]");
+    await waitFor(() => thread(engine, lead.id).turn?.status === "done");
+    expect(budget(engine).hydraRounds.get(lead.id) ?? 0).toBe(0);
+    expect(budget(engine).hydraRefunds.get(lead.id) ?? 0).toBe(0);
+    store.close();
+  });
+
   it("the report-turn prompt sees the refunded round", async () => {
     const { engine, store } = make();
     const lead = engine.createThread(null, "lead");
     const e = engine as any;
-    // A lead that spent its 5th round on an all-fail batch: the refund
+    // A lead that spent its 20th round on an all-fail batch: the refund
     // lands BEFORE the report turn's prompt is built, so the lead is
     // told it may delegate again, not "no more heads".
-    budget(engine).hydraRounds.set(lead.id, 5);
+    budget(engine).hydraRounds.set(lead.id, 20);
     e.hydraBudgetGen.set(lead.id, 1);
     e.hydraBatchGen.set("b1", 1);
     e.hydraPendingReports.set(lead.id, [
@@ -988,7 +1179,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
       .at(-1)!.content;
     expect(reply).toContain("send heads out again for exactly that");
     expect(reply).not.toContain("Send out no more heads");
-    expect(budget(engine).hydraRounds.get(lead.id)).toBe(4);
+    expect(budget(engine).hydraRounds.get(lead.id)).toBe(19);
     store.close();
   });
 

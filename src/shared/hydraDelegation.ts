@@ -1,5 +1,7 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-02.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Ported from Tivano macOS v3.4.0: Tivano/Core/Models/Hydra.swift,
+//   Tivano/Core/Models/HydraPrompts+V2.swift.
 // F22 bounded slice: frozen HydraDelegationStream.swift + the Hydra.swift
 // prompt/report/roster pieces the spawn path needs. A ```hydra fenced
 // block in a lead's streaming reply holds JSON delegation entries; heads
@@ -577,6 +579,8 @@ export interface HydraReport {
   /** Frozen HydraReport.provider — the provider's display name the head
    *  ran on; heads that failed to start group their cause by it. */
   provider?: string | undefined;
+  /** Frozen HydraReport.readOnly — dispatched with an explicit empty files list. */
+  readOnly?: boolean | undefined;
   /** Frozen HydraReport.startupFailure — the head failed with a
    *  non-transient error before it said anything or ran a tool. */
   startupFailure?: boolean | undefined;
@@ -797,11 +801,14 @@ export function reportMessage(
 }
 
 /** Frozen `maxDelegationRounds` — rounds of heads per user request. */
-export const MAX_DELEGATION_ROUNDS = 5;
+export const MAX_DELEGATION_ROUNDS = 20;
 /** Frozen `maxRefundedRounds` — a request refunds at most this many
  *  rounds whose every head provably did nothing (all failed/stopped
  *  with no landing, on a kept copy or a startup failure). */
-export const MAX_REFUNDED_ROUNDS = 2;
+export const MAX_REFUNDED_ROUNDS = 4;
+/** Frozen `HydraDelegationBudget.maxIdleRounds` — consecutive non-refunded
+ * rounds without file changes or lead progress close delegation early. */
+export const MAX_IDLE_ROUNDS = 3;
 /** Frozen `HydraPrompts.maxDelegatedTasks` — entries per delegation block. */
 export const MAX_DELEGATED_TASKS = 32;
 /** Frozen `HydraWatchdog.stalledNote` lead-in for budget-stopped heads. */
@@ -1037,4 +1044,3 @@ export function hydraQueuedHeadsNote(queued: number, maxHeads: number): string {
   const heads = maxHeads === 1 ? "1 head" : `${maxHeads} heads`;
   return `[Hydra] ${tasks} queued, not lost: the cap allows ${heads} at once. They start automatically as heads finish; do not send them again.\n\n---\n\n`;
 }
-
