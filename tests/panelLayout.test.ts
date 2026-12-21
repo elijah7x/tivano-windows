@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-24.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-40/P0-20 component coverage (frozen floating_panel_checks and the
 // v3.4.0 panel scene): the three panel layouts render their frozen surfaces —
@@ -249,23 +249,29 @@ describe("P0-08 sub-agent settings terminology", () => {
     const html = renderToStaticMarkup(
       createElement(HydraSection, { settings: defaultSettings() }),
     );
-    expect(html).toContain("Sub-agent mode");
+    expect(html).toContain("Same-model sub-agents");
     expect(html).toContain("Preset sub-agents");
     expect(html).toContain("No combos yet");
     expect(html).toContain("Suggested combos");
+    expect(html).toContain("Add combo");
     expect(html).toContain("Execution &amp; panels");
-    expect(html).toContain("Sub-agents at once per chat");
-    expect(html).toContain("Send queued follow-ups to sub-agents");
-    expect(html).toContain("Prefer sub-agents for messages");
+    expect(html).toContain("Concurrent sub-agents");
+    expect(html).toContain("When sub-agents finish");
+    expect(html).not.toContain("Sub-agent mode");
+    expect(html).not.toContain("Send queued follow-ups to sub-agents");
+    expect(html).not.toContain("Prefer sub-agents for messages");
+    expect(html).not.toContain("Floating panel layout");
     expect(html).not.toContain("Preset pairs");
     expect(html).not.toContain("Heads at once per chat");
   });
 });
 
-describe("P2-40 compact sub-agent model pickers", () => {
-  it("a head profile shows model + effort and carries its provider on hover", () => {
+describe("v3.4 combo editor", () => {
+  it("edits the combo purpose, lead/sub-agent models and concurrency tier without exposing withdrawn profiles", () => {
     const pair = {
       ...newHydraPair("mock"),
+      workerProvider: "other",
+      workerModel: "o-fast",
       headProfiles: [
         { id: "h1", name: "quick", provider: "other", model: "o-fast", effort: "high" },
       ],
@@ -287,20 +293,21 @@ describe("P2-40 compact sub-agent model pickers", () => {
             models: [{ id: "o-fast", name: "Other Fast", efforts: ["low", "high"] }],
           },
         ],
-        onSave: () => {},
-        onCancel: () => {},
+        onChange: () => {},
       }),
     );
+    expect(html).toContain("What the sub-agents are good at");
+    expect(html).toContain("The lead is told this");
     expect(html).toContain('aria-label="Sub-agents provider"');
     expect(html).toContain('aria-label="Sub-agents model"');
     expect(html).toContain('aria-label="Sub-agents effort"');
-    expect(html).toContain('aria-label="Sub-agents at once per chat"');
-    expect(html).toContain("Sub-agent profiles");
-    expect(html).toContain("Save combo");
-    expect(html).not.toContain('aria-label="Profile provider"');
-    expect(html).toContain('aria-label="Profile model"');
-    expect(html).toContain('aria-label="Profile effort"');
-    expect(html).toContain('title="Provider: Other"');
+    expect(html).toContain('aria-label="Concurrent sub-agents"');
+    expect(html).toContain("Chat&#x27;s model");
+    expect(html).toContain("Chat&#x27;s effort");
+    expect(html).toContain("Automatic");
     expect(html).toContain("Other Fast");
+    expect(html).not.toContain("Sub-agent profiles");
+    expect(html).not.toContain("Save combo");
+    expect(html).not.toContain('aria-label="Profile model"');
   });
 });

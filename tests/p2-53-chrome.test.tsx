@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-53 component tests: floating tray sidebar, lean top bar (capsule +
 // overflow menu + top-bar changes popover anchor), 8 consolidated Settings
@@ -1186,7 +1186,7 @@ describe("P2-53 window chrome simplification", () => {
     expect(zhNav).toContain("对话");
     expect(zhNav).toContain("服务商配置");
     expect(zhNav).toContain("模型选择");
-    expect(zhNav).toContain("子代理模式");
+    expect(zhNav).toContain("子代理与组合");
     expect(zhNav).toContain("连接");
     expect(zhNav).toContain("版本");
 

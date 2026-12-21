@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F22 Hydra runtime — engine slice (frozen delegation loop): streamed
 // delegation spawns rostered heads, heads report back as a batched
@@ -375,8 +375,8 @@ describe("F22 Hydra runtime (frozen delegation slice)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// A58 — F22 pair binding: the stored pair's cap/profiles/provider now
-// participate in dispatch; over-cap delegations queue (frozen
+// A58 — F22 pair binding: the stored pair's tier/provider now
+// participates in dispatch; over-cap delegations queue (frozen
 // hydraWaiting) instead of refusing; a finished turn marks its block
 // hydra-sent; the lead's policy rides its turns.
 
@@ -417,23 +417,38 @@ describe("A58 pair binding (frozen hydraLaunch slice)", () => {
     store.close();
   });
 
-  it("a pair's own cap applies even without a page cap", async () => {
+  it("an uncapped launch admits more than the retired eight-head synthetic ceiling", async () => {
     const { engine, store } = make();
-    const pair = { ...newHydraPair("mock"), maxHeads: 1 };
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, "go [mock:hydra-waitmany:10]");
+    await waitFor(() => heads(engine, lead.id).length === 10);
+    expect(heads(engine, lead.id)).toHaveLength(10);
+    engine.stopHydraHead(heads(engine, lead.id)[0]!.id);
+    await waitFor(() =>
+      heads(engine, lead.id).every((h) =>
+        ["completed", "stopped"].includes(h.hydraHead!.status),
+      ),
+    );
+    store.close();
+  }, 15000);
+
+  it("a pair's conservative tier applies even without a page cap", async () => {
+    const { engine, store } = make();
+    const pair = { ...newHydraPair("mock"), concurrencyTier: "conservative" as const };
     engine.setSettings({ hydraPairs: [pair], lastHydraPairId: pair.id });
     const lead = engine.createThread(null, "lead");
-    engine.sendTurn(lead.id, "go [mock:hydra-waitmany]");
+    engine.sendTurn(lead.id, "go [mock:hydra-waitmany:5]");
     await waitFor(
       () =>
-        heads(engine, lead.id).length === 1 &&
+        heads(engine, lead.id).length === 4 &&
         heads(engine, lead.id)[0]!.turn?.status === "waiting-approval",
     );
-    // The pair's cap is honoured: one held, two queued.
-    expect(heads(engine, lead.id)).toHaveLength(1);
+    // The pair's tier-derived cap is honoured: four run, one queues.
+    expect(heads(engine, lead.id)).toHaveLength(4);
     engine.stopHydraHead(heads(engine, lead.id)[0]!.id);
-    await waitFor(() => heads(engine, lead.id).length === 3);
+    await waitFor(() => heads(engine, lead.id).length === 5);
     store.close();
-  });
+  }, 15000);
 
   // #102 (audit follow-up on #95): the adaptive lock also counts the
   // cap-held waiting queue — frozen canSwitchChimeraMode requires
@@ -527,29 +542,34 @@ describe("A58 pair binding (frozen hydraLaunch slice)", () => {
     store.close();
   });
 
-  it("a profile-routed head wears the profile name and its model fields", async () => {
+  it("withdrawn pair profiles do not route heads away from the shared worker fields", async () => {
     const { engine, store } = make();
     const profile = {
       ...newHeadProfile("deep"),
       model: "fixture-deep",
       effort: "high",
     };
-    const pair = { ...newHydraPair("mock"), headProfiles: [profile] };
+    const pair = {
+      ...newHydraPair("mock"),
+      workerModel: "shared-worker",
+      workerEffort: "low",
+      headProfiles: [profile],
+    };
     engine.setSettings({ hydraPairs: [pair], lastHydraPairId: pair.id });
     const lead = engine.createThread(null, "lead");
     engine.sendTurn(lead.id, "go [mock:hydra-profile]");
     await waitFor(() => heads(engine, lead.id).length === 2);
-    const [routed, plain] = heads(engine, lead.id);
-    expect(routed!.hydraHead!.profile).toBe("deep");
-    expect(routed!.title).toContain("· deep");
-    expect(routed!.codexModel).toBe("fixture-deep");
-    expect(routed!.codexEffort).toBe("high");
-    expect(plain!.hydraHead!.profile).toBeUndefined();
+    for (const head of heads(engine, lead.id)) {
+      expect(head!.hydraHead!.profile).toBeUndefined();
+      expect(head!.title).not.toContain("· deep");
+      expect(head!.codexModel).toBe("shared-worker");
+      expect(head!.codexEffort).toBe("low");
+    }
     await waitFor(() => thread(engine, lead.id).turn?.status === "done");
     store.close();
   });
 
-  it("a foreign-provider profile falls back to the shared fields", async () => {
+  it("a saved foreign-provider profile stays inert as well", async () => {
     const { engine, store } = make();
     const profile = {
       ...newHeadProfile("deep"),
@@ -562,10 +582,51 @@ describe("A58 pair binding (frozen hydraLaunch slice)", () => {
     engine.sendTurn(lead.id, "go [mock:hydra-profile]");
     await waitFor(() => heads(engine, lead.id).length === 2);
     const [first] = heads(engine, lead.id);
-    // Unrunnable profile → unrouted: no profile mark, no foreign model.
+    // v3.4 withdraws profile routing entirely: no profile mark or model.
     expect(first!.hydraHead!.profile).toBeUndefined();
     expect(first!.codexModel).toBeUndefined();
     await waitFor(() => thread(engine, lead.id).turn?.status === "done");
+    store.close();
+  });
+
+  it("the same-model effort tempering setting lowers heads to the working rung", async () => {
+    const { engine, store } = make();
+    const internal = engine as any;
+    internal.provider.cachedModelCatalog = () => [
+      { id: "fixture-model", name: "Fixture", efforts: ["low", "medium", "high"], isDefault: true },
+    ];
+    const lead = engine.createThread(null, "lead");
+    engine.setThreadModel(lead.id, "fixture-model", "high");
+    engine.sendTurn(lead.id, "go [mock:hydra]");
+    await waitFor(() => heads(engine, lead.id).length === 2);
+    expect(heads(engine, lead.id).every((h) => h.codexEffort === "medium")).toBe(true);
+
+    engine.setSettings({ hydraTempersHeadEffort: false });
+    const leadUntempered = engine.createThread(null, "leadUntempered");
+    engine.setThreadModel(leadUntempered.id, "fixture-model", "high");
+    engine.sendTurn(leadUntempered.id, "go [mock:hydra]");
+    await waitFor(() => heads(engine, leadUntempered.id).length === 2);
+    expect(heads(engine, leadUntempered.id).every((h) => h.codexEffort === "high")).toBe(true);
+    store.close();
+  });
+
+  it("a pair effort outside the worker model's catalog scale is dropped", async () => {
+    const { engine, store } = make();
+    const internal = engine as any;
+    internal.provider.cachedModelCatalog = () => [
+      { id: "fixture-model", name: "Fixture", efforts: ["low", "medium", "high"], isDefault: true },
+    ];
+    const pair = {
+      ...newHydraPair("mock"),
+      workerModel: "fixture-model",
+      workerEffort: "xhigh",
+    };
+    engine.setSettings({ hydraPairs: [pair], lastHydraPairId: pair.id });
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, "go [mock:hydra]");
+    await waitFor(() => heads(engine, lead.id).length === 2);
+    expect(heads(engine, lead.id).every((h) => h.codexModel === "fixture-model")).toBe(true);
+    expect(heads(engine, lead.id).every((h) => h.codexEffort === undefined)).toBe(true);
     store.close();
   });
 
@@ -586,7 +647,7 @@ describe("A58 pair binding (frozen hydraLaunch slice)", () => {
       true,
     );
     const notes = thread(engine, lead.id).messages.filter((m) =>
-      m.content.includes("is not available in this build"),
+      m.content.includes("is not installed on this PC"),
     );
     expect(notes).toHaveLength(1);
     expect(notes[0]!.content).toContain("other-provider");
@@ -595,11 +656,11 @@ describe("A58 pair binding (frozen hydraLaunch slice)", () => {
 
   it("a pair stored for another provider binds nothing", async () => {
     const { engine, store } = make();
-    const pair = { ...newHydraPair("other-provider"), maxHeads: 1 };
+    const pair = { ...newHydraPair("other-provider"), concurrencyTier: "conservative" as const };
     engine.setSettings({ hydraPairs: [pair], lastHydraPairId: pair.id });
     const lead = engine.createThread(null, "lead");
     engine.sendTurn(lead.id, "go [mock:hydra]");
-    // The pair's cap would hold the second head back — it does not.
+    // The pair's tier would bound the heads if it applied — it does not.
     await waitFor(() => heads(engine, lead.id).length === 2);
     store.close();
   });
@@ -964,11 +1025,11 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
     const notices = thread(engine, lead.id).messages.filter(
       (m) =>
         m.kind === "notice" &&
-        m.content.includes("Sub-agent limit reached (1)"),
+        m.content.includes("Queued 2 sub-agent tasks"),
     );
     expect(notices).toHaveLength(1);
-    expect(notices[0]!.content).toContain("2 tasks are queued");
-    expect(notices[0]!.content).toContain("at most 1 sub-agents run at once (Settings › Sub-agents & Combos)");
+    expect(notices[0]!.content).toContain("up to 1 run in parallel");
+    expect(notices[0]!.content).toContain("per Settings › Sub-agent Modes");
     engine.sendTurn(lead.id, "keep going");
     await waitFor(() =>
       thread(engine, lead.id).messages.some(
@@ -987,7 +1048,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
 
   it("Same-model default skips lastHydraPairId on new chats and deleteThread/mismatch clean budget maps", async () => {
     const { engine, store } = make();
-    const pair = { ...newHydraPair("mock"), maxHeads: 1 };
+    const pair = { ...newHydraPair("mock"), concurrencyTier: "conservative" as const };
     engine.setSettings({
       hydraPairs: [pair],
       lastHydraPairId: pair.id,
@@ -1032,27 +1093,46 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
     store.close();
   });
 
-  it("Same-model ignores the saved pair's cap; Preset honours it", async () => {
+  it("Same-model ignores the saved pair's tier; Preset honours it", async () => {
     const { engine, store } = make();
-    const pair = { ...newHydraPair("mock"), maxHeads: 1 };
+    const pair = { ...newHydraPair("mock"), concurrencyTier: "conservative" as const };
     engine.setSettings({ hydraPairs: [pair], lastHydraPairId: pair.id });
-    // Derived Preset: the chat inherits the last pair — cap 1 holds
-    // two of the three delegations back.
+    // Derived Preset: the chat inherits the last pair — the conservative
+    // tier admits four and holds the fifth delegation back.
     const lead = engine.createThread(null, "lead");
     expect(lead.subagentMode).toBeUndefined();
-    engine.sendTurn(lead.id, "go [mock:hydra-waitmany]");
+    engine.sendTurn(lead.id, "go [mock:hydra-waitmany:5]");
     await waitFor(
       () =>
-        heads(engine, lead.id).length === 1 &&
+        heads(engine, lead.id).length === 4 &&
         heads(engine, lead.id)[0]!.turn?.status === "waiting-approval",
     );
-    expect(heads(engine, lead.id)).toHaveLength(1);
-    // Same-model: the pair's cap no longer applies — all three go out.
+    expect(heads(engine, lead.id)).toHaveLength(4);
+    // Same-model: the pair's tier no longer applies — all five go out.
     const lead2 = engine.createThread(null, "lead2");
     engine.setSubagentMode(lead2.id, "same");
     expect(thread(engine, lead2.id).subagentMode).toBe("same");
-    engine.sendTurn(lead2.id, "go [mock:hydra-waitmany]");
-    await waitFor(() => heads(engine, lead2.id).length === 3);
+    engine.sendTurn(lead2.id, "go [mock:hydra-waitmany:5]");
+    await waitFor(() => heads(engine, lead2.id).length === 5);
+    store.close();
+  }, 15000);
+
+  it("adaptive mode ignores a saved combo because roles own model routing", async () => {
+    const { engine, store } = make();
+    const pair = {
+      ...newHydraPair("mock"),
+      workerModel: "pair-worker",
+      workerEffort: "low",
+    };
+    engine.setSettings({ chimeraAutoDispatch: true, hydraPairs: [pair], lastHydraPairId: pair.id });
+    const lead = engine.createThread(null, "adaptivePairLead");
+    expect(thread(engine, lead.id).hydraPairId).toBe(pair.id);
+    engine.setSubagentMode(lead.id, "adaptive");
+    engine.sendTurn(lead.id, "go [mock:hydra]");
+    await waitFor(() => heads(engine, lead.id).length === 2);
+    expect(heads(engine, lead.id).every((h) => h.codexModel === undefined)).toBe(true);
+    expect(heads(engine, lead.id).every((h) => h.codexEffort === undefined)).toBe(true);
+    await waitFor(() => thread(engine, lead.id).turn?.status === "done");
     store.close();
   });
 
@@ -1081,7 +1161,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
 });
 
 // ---------------------------------------------------------------------------
-// P1-37 (v3.0.0 parity): adaptive sub-agent identities — the six built-ins
+// P1-37 (v3.4.0 parity): adaptive sub-agent identities — the eight core built-ins
 // plus custom presets numbered in the policy, "identity" entries resolving
 // to a preset prompt + model pick, and the auto-dispatch note.
 
@@ -1098,7 +1178,7 @@ describe("P1-37 adaptive sub-agent identities", () => {
     )!;
     expect(reply.content).toContain("sub-agent identities");
     expect(reply.content).toContain("1. Scout:");
-    expect(reply.content).toContain("6. Writer:");
+    expect(reply.content).toContain("2. Writer:");
     expect(reply.content).toContain('"identity"');
     expect(reply.content).toContain("Heads go out at once");
     expect(reply.content).toContain("replaces any Hydra delegation rules");

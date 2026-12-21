@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Provider contract for the main process only. An adapter produces turns;
 // the engine owns threading/approvals/persistence and re-validates every
@@ -373,6 +373,9 @@ export interface ProviderAdapter {
    * Optional — adapters without catalogs omit it.
    */
   modelCatalog?(force?: boolean): Promise<CodexModelOption[] | null>;
+  /** Synchronous access to the last delivered model catalog, when the
+   *  adapter keeps one; never a fabricated list. */
+  cachedModelCatalog?(): CodexModelOption[] | null;
   /**
    * Provider-owned slash-command catalog for one authorized working
    * directory (frozen ProviderRegistry.loadCommands / Codex skills/list).

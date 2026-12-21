@@ -1,12 +1,15 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F21 Hydra configuration e2e — the configuration layer only: honest
-// catalog surface, persisted settings, the settings page, per-thread
-// defaults, and IPC boundary discipline. Head scheduling is not
-// implemented and the page must say so.
+// P0-27/F21 Hydra e2e — the honest catalog surface, persisted settings,
+// the v3.4 settings page, per-thread defaults, runtime compatibility and IPC
+// boundary discipline. Unsupported providers must stay visibly unavailable
+// rather than being presented as runnable.
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { _electron as electron } from "playwright-core";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import {
   existsSync,
   mkdtempSync,
@@ -16,8 +19,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { chooseChromeSelect } from "./chromeSelectHelpers.mjs";
+import { resolveEvidenceDir } from "./evidenceDir.mjs";
+import { boundedClose } from "./closeBound.mjs";
 import { buildPackagedHelperTestLayout } from "./packagedHelperTestLayout.mjs";
 
 const gitConfigDir = mkdtempSync(join(tmpdir(), "tivano-e2e-gitconfig-"));
@@ -109,46 +114,137 @@ export async function runHydraChecks({
 
   await openSettings(page);
 
-  // HY-02: the section states honestly what isolation does and what is
-  // still missing (merge requests, review gating).
-  const status = await page.locator('[data-testid="hydra-status"]').textContent();
+  // HY-02: v3.4.0 page structure — the comparison guide, the three
+  // configuration surfaces, execution/delegation controls, and the backed
+  // independent-review surface appear in the Swift source's order.
+  const pageText = await page.locator(".hydra-section").innerText();
+  const sectionOrder = [
+    "How the three sub-agent modes differ",
+    "Same-model sub-agents",
+    "Preset sub-agents",
+    "Adaptive roles",
+    "Execution & panels",
+    "Delegation",
+    "When sub-agents finish",
+  ];
+  const orderPositions = sectionOrder.map((x) => pageText.indexOf(x));
   verify(
-    "HY-02 page states copy+landing, merge/review honestly absent",
-    /lands its changes back/.test(status ?? "") && /not wired in this build/.test(status ?? ""),
-    status,
+    "HY-02 v3.4 settings sections appear in the frozen order",
+    orderPositions.every((x) => x >= 0) &&
+      orderPositions.every((x, i) => i === 0 || x > orderPositions[i - 1]),
+    sectionOrder.map((x, i) => [x, orderPositions[i]]),
   );
   verify(
     "HY-02b Independent review uses checkmark.seal icon",
     (await page.locator('.hydra-section [data-icon="checkmark.seal"]').count()) === 1,
   );
 
-  // HY-03: master switch persists to the store.
-  await page.locator('.hydra-section button[role="switch"]').first().click();
+  // HY-02c: the three-mode guide is an interactive local comparison. It
+  // explains the modes without writing a setting, exactly as the Swift card.
+  const introHead = page.locator(".subagent-intro-head");
   verify(
-    "HY-03 hydraEnabled false persisted",
-    (await waitStore((s) => s.hydraEnabled === false)).hydraEnabled === false,
+    "HY-02c mode guide starts collapsed",
+    (await introHead.getAttribute("aria-expanded")) === "false",
   );
-  await page.locator('.hydra-section button[role="switch"]').first().click();
+  await introHead.click();
+  await page.waitForSelector(".subagent-intro-body", { timeout: 5000 });
   verify(
-    "HY-03b hydraEnabled restored",
-    (await waitStore((s) => s.hydraEnabled === true)).hydraEnabled === true,
+    "HY-02d mode guide shows three stops and four meters",
+    (await page.locator(".subagent-intro-stops button").count()) === 3 &&
+      (await page.locator(".subagent-intro-meter").count()) === 4,
+  );
+  await page.locator(".subagent-intro-stops button").nth(2).click();
+  const adaptiveExplanation = await page.locator(".subagent-intro-explanation").textContent();
+  verify(
+    "HY-02e adaptive mode explanation is selectable",
+    /Assigns specialized models/.test(adaptiveExplanation ?? ""),
+    adaptiveExplanation,
+  );
+  await page.screenshot({ path: join(outDir, "96-subagent-mode-guide.png") });
+  await introHead.click();
+  await page.waitForSelector(".subagent-intro-body", { state: "detached", timeout: 5000 });
+
+  // HY-03: the v3.4.0 page has no retired master switch. Its first backed
+  // control lowers same-model sub-agent effort and persists both directions.
+  const effortSwitch = page.locator('button[role="switch"][aria-label="Lower the default reasoning effort for sub-agents"]');
+  verify("HY-03 same-model effort switch exists", (await effortSwitch.count()) === 1);
+  await effortSwitch.click();
+  verify(
+    "HY-03 hydraTempersHeadEffort false persisted",
+    (await waitStore((s) => s.hydraTempersHeadEffort === false)).hydraTempersHeadEffort === false,
+  );
+  await effortSwitch.click();
+  verify(
+    "HY-03b hydraTempersHeadEffort restored",
+    (await waitStore((s) => s.hydraTempersHeadEffort === true)).hydraTempersHeadEffort === true,
   );
 
-  // HY-04: add a pair through the editor; it lands in the store verbatim.
-  await page.locator('.hydra-pairs .kv button[title="One per provider is enough."]').click();
-  await page.waitForSelector(".hydra-editor", { timeout: 5000 });
-  await chooseChromeSelect(page, '.hydra-editor [aria-label="Sub-agents at once per chat"]', "8");
-  await page.locator(".hydra-editor-actions .chrome-btn").first().click(); // Save combo
-  const pairStored = (await waitStore((s) => (s.hydraPairs?.length ?? 0) >= 1)).hydraPairs?.[0];
+  // HY-04: add a combo through the v3.4 editor; it lands in the store with
+  // its provider and concurrency tier. Writes are live, like the Swift page.
+  await page.locator(".hydra-add-pair").click();
+  await page.waitForSelector('[data-testid="hydra-pair-editor"]', { timeout: 5000 });
+  await chooseChromeSelect(
+    page,
+    page.locator('[data-testid="hydra-pair-editor"] button[aria-label="Concurrent sub-agents"]'),
+    "relaxed",
+  );
+  const pairStored = (await waitStore((s) =>
+    (s.hydraPairs?.length ?? 0) >= 1 && s.hydraPairs[0].concurrencyTier === "relaxed",
+  )).hydraPairs?.[0];
   verify(
-    "HY-04 pair saved with bound provider and cap",
-    pairStored?.provider === "mock" && pairStored.maxHeads === 8,
+    "HY-04 pair saved with bound provider and tier",
+    pairStored?.provider === "mock" &&
+      pairStored.concurrencyTier === "relaxed" &&
+      pairStored.maxHeads === undefined,
     pairStored,
   );
   await page.waitForSelector(".hydra-pairs .hydra-pair", { timeout: 5000 });
   verify(
     "HY-04b pair shows in the list",
     (await page.locator(".hydra-pairs .hydra-pair").count()) === 1,
+  );
+
+  // HY-04c: the page-wide tier persists, retires any legacy numeric cap, and
+  // can return to unlimited without reviving hydraMaxHeads.
+  await page.locator('[data-testid="hydra-pair-editor"] .hydra-editor-actions .chrome-btn').first().click();
+  await page.waitForSelector('[data-testid="hydra-pair-editor"]', { state: "detached", timeout: 5000 });
+  const pageConcurrency = page.locator('.hydra-section button[aria-label="Concurrent sub-agents"]').first();
+  await chooseChromeSelect(page, pageConcurrency, "conservative");
+  verify(
+    "HY-04c page tier persisted without legacy cap",
+    (await waitStore((s) => s.hydraConcurrencyTier === "conservative")).hydraConcurrencyTier === "conservative" &&
+      storedSettings().hydraMaxHeads === undefined,
+    storedSettings().hydraConcurrencyTier,
+  );
+  await chooseChromeSelect(page, pageConcurrency, "unlimited");
+  verify(
+    "HY-04d page tier restored to unlimited",
+    (await waitStore((s) => s.hydraConcurrencyTier === "unlimited")).hydraConcurrencyTier === "unlimited" &&
+      storedSettings().hydraMaxHeads === undefined,
+  );
+
+  // HY-04e: the adaptive roster opens with the eight v3.4 core roles and the
+  // frozen routing shape: role, three fixed model columns, and Other models.
+  verify(
+    "HY-04e adaptive roster shows the eight core roles",
+    (await page.locator('[data-testid="chimera-routing-row"]').count()) === 8 &&
+      (await page.locator(".chimera-routing-header .chimera-column-head").count()) === 3 &&
+      ((await page.locator(".chimera-other-heading").textContent()) ?? "").trim() === "Other models",
+    {
+      rows: await page.locator('[data-testid="chimera-routing-row"]').count(),
+      columns: await page.locator(".chimera-routing-header .chimera-column-head").count(),
+    },
+  );
+  const autoDispatch = page.locator('button[role="switch"][aria-label="Auto-dispatch"]');
+  await autoDispatch.click();
+  verify(
+    "HY-04f auto-dispatch persists",
+    (await waitStore((s) => s.chimeraAutoDispatch === true)).chimeraAutoDispatch === true,
+  );
+  await autoDispatch.click();
+  verify(
+    "HY-04g auto-dispatch restored off",
+    (await waitStore((s) => s.chimeraAutoDispatch === false)).chimeraAutoDispatch === false,
   );
 
   // HY-05: absent optional fields stay absent — no undefined keys serialized.
@@ -158,9 +254,8 @@ export async function runHydraChecks({
     pairStored,
   );
 
-  // HY-06: an out-of-range cap is refused at the IPC boundary — the wire
-  // schema itself enforces the frozen 1..8 range (the engine-side clamp for
-  // store loads is covered by unit tests).
+  // HY-06: an out-of-range legacy cap is refused at the IPC boundary — the
+  // wire schema itself enforces the frozen 1..8 range for compatibility.
   const refusedCap = await page.evaluate(
     (a) =>
       window.tivano
@@ -174,7 +269,9 @@ export async function runHydraChecks({
   verify("HY-06 out-of-range cap refused at IPC", refusedCap);
   verify(
     "HY-06b refused write left the pair untouched",
-    storedSettings().hydraPairs?.[0]?.maxHeads === 8,
+    storedSettings().hydraPairs?.[0]?.concurrencyTier === "relaxed" &&
+      storedSettings().hydraPairs?.[0]?.maxHeads === undefined,
+    storedSettings().hydraPairs?.[0],
   );
 
   // HY-07: malformed pair payloads are refused at the IPC boundary.
@@ -186,10 +283,8 @@ export async function runHydraChecks({
   );
   verify("HY-07 pair without provider refused by IPC validation", refused);
 
-  // HY-07c..f: A76 frozen HydraCookbookPanel — the suggested-combos
-  // popover lists resolvable recipes with Add and waits the rest under
-  // "Needs a provider". On this mock build no recipe's provider is ready,
-  // so all twelve wait and name a provider to set up — honest, not fabricated.
+  // HY-07c..f: v3.4.0 HydraCookbookPanel — suggested combos that cannot
+  // resolve on this mock build wait honestly under "Needs a provider".
   await page.locator(".cook-open").click();
   await page.waitForSelector(".cook-pop", { timeout: 5000 });
   const cookText = await page.locator(".cook-pop").innerText();
@@ -201,8 +296,8 @@ export async function runHydraChecks({
   );
   const waitCount = await page.locator(".cook-row.cook-waiting").count();
   verify(
-    "HY-07d all twelve recipes wait under Needs a provider",
-    waitCount === 12 &&
+    "HY-07d all five v3.4 recipes wait under Needs a provider",
+    waitCount === 5 &&
       cookText.includes("Needs a provider") &&
       /Set up .+ to add this combo\./.test(cookText) &&
       (await page.locator(".cook-add").count()) === 0,
@@ -212,56 +307,33 @@ export async function runHydraChecks({
   await page.keyboard.press("Escape");
   await page.waitForSelector(".cook-pop", { state: "detached", timeout: 5000 });
   verify("HY-07e presets popover closes on Escape", true);
-  // Reopen → outside click closes too.
   await page.locator(".cook-open").click();
   await page.waitForSelector(".cook-pop", { timeout: 5000 });
   await page.locator(".hydra-pairs-head h4").click();
   await page.waitForSelector(".cook-pop", { state: "detached", timeout: 5000 });
   verify("HY-07f presets popover closes on outside click", true);
 
-  // A83: frozen InfoHoverButton — the three section marks open their
-  // explainer on hover and close a beat after the pointer leaves both.
+  // A83: the remaining v3.4 execution/panels InfoHoverButton opens its
+  // explainer on hover and closes a beat after the pointer leaves both.
   const marks = page.locator(".hydra-section .info-mark");
   verify(
-    "HY-07g three section info marks exist",
-    (await marks.count()) === 3,
+    "HY-07g one execution/panels info mark exists",
+    (await marks.count()) === 1,
     { count: await marks.count() },
   );
-  await marks.nth(0).hover();
-  await page.waitForSelector(".info-pop", { timeout: 5000 });
-  const hydraInfo = await page.locator(".info-pop").textContent();
-  verify(
-    "HY-07h Hydra mark opens its explainer on hover",
-    /You ask, the chat leads/.test(hydraInfo ?? "") &&
-      /Sub-agents go out in parallel/.test(hydraInfo ?? ""),
-    hydraInfo?.slice(0, 120),
-  );
-  await page.mouse.move(40, 40);
-  await page.waitForSelector(".info-pop", { state: "detached", timeout: 5000 });
-  verify("HY-07i popover closes after the pointer leaves", true);
-  await marks.nth(1).hover();
+  await marks.first().hover();
   await page.waitForSelector(".info-pop", { timeout: 5000 });
   const headsInfo = await page.locator(".info-pop").textContent();
   verify(
-    "HY-07j Heads mark explains briefs and checkout copies",
+    "HY-07h execution mark explains briefs and checkout copies",
     /One brief, one panel/.test(headsInfo ?? "") &&
       /own copy of the checkout/.test(headsInfo ?? ""),
     headsInfo?.slice(0, 120),
   );
+  await page.screenshot({ path: join(outDir, "hydra-hover.png") });
   await page.mouse.move(40, 40);
   await page.waitForSelector(".info-pop", { state: "detached", timeout: 5000 });
-  await marks.nth(2).hover();
-  await page.waitForSelector(".info-pop", { timeout: 5000 });
-  const histInfo = await page.locator(".info-pop").textContent();
-  await page.screenshot({ path: `${outDir}/hydra-hover.png` });
-  verify(
-    "HY-07k history mark explains the archive limits",
-    /Only newly dispatched sub-agents/.test(histInfo ?? "") &&
-      /no permanent deletion/.test(histInfo ?? ""),
-    histInfo?.slice(0, 120),
-  );
-  await page.mouse.move(40, 40);
-
+  verify("HY-07i popover closes after the pointer leaves", true);
   await closeSettings(page);
 
   // HY-08: per-thread defaults seed from hydraDefaultEnabled + lastHydraPairId.
@@ -295,17 +367,30 @@ export async function runHydraChecks({
   await page.waitForSelector(".settings-modal", { timeout: 10000 });
   await page.locator('[data-settings-page="hydra"]').click();
   await page.waitForSelector(".hydra-section", { timeout: 10000 });
-  const zhTitle = await page.locator(".hydra-section h3").first().textContent();
-  const zhNote = await page.locator('[data-testid="hydra-status"]').textContent();
+  const zhNavTitle = (await page.locator('[data-settings-page="hydra"]').innerText()).trim();
+  const zhText = await page.locator(".hydra-section").innerText();
   verify(
-    "HY-09 zh locale renders translated copy",
-    zhTitle === "子代理" && /尚|未|尚不/.test(zhNote ?? ""),
-    { zhTitle, zhNote },
+    "HY-09 zh locale renders the translated v3.4 page",
+    zhNavTitle === "子代理与组合" &&
+      zhText.includes("三种子代理模式有什么区别？") &&
+      zhText.includes("同模型子代理") &&
+      zhText.includes("模型搭配") &&
+      zhText.includes("独立审查"),
+    { zhNavTitle, sample: zhText.slice(0, 180) },
   );
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
   await page.locator(".settings-back-row").click();
 
   await boundedClose(app, proc);
+
+  // Runtime compatibility starts from a pre-v3.4 legacy settings file: the
+  // tier key is absent, so the numeric cap below is the authoritative
+  // migration/replay override rather than a stale duplicate of an explicit
+  // v3.4 tier. The first instance has provably closed before this fixture
+  // surgery, and all data remains inside this run's isolated root.
+  const legacyDoc = JSON.parse(readFileSync(join(dataRoot, "store.json"), "utf8"));
+  if (legacyDoc.settings) delete legacyDoc.settings.hydraConcurrencyTier;
+  writeFileSync(join(dataRoot, "store.json"), JSON.stringify(legacyDoc));
 
   // ---- HY-20..: F22 runtime slice — real delegation loop over the mock
   // provider: streamed block → head spawn → batched report → stop path.
@@ -641,9 +726,9 @@ export async function runHydraChecks({
     window.tivano.invoke("settings:set", { hydraEnabled: true }),
   );
 
-  // ---- HY-29..: A58 pair binding — caps pace through hydraWaiting,
-  // profiles route, a foreign heads-provider falls back with a note,
-  // finished blocks mark hydra-sent, and the policy reaches the wire.
+  // ---- HY-29..: A58 pair binding — tiers pace through hydraWaiting,
+  // saved profiles stay inert, a foreign heads-provider falls back with a
+  // note, finished blocks mark hydra-sent, and the policy reaches the wire.
 
   // HY-29: page cap paces extra delegations through the waiting queue.
   await page2.evaluate(() =>
@@ -683,11 +768,33 @@ export async function runHydraChecks({
     window.tivano.invoke("settings:set", { hydraMaxHeads: null }),
   );
 
-  // HY-30: a pair's own cap applies with no page cap set.
+  // HY-29c: v3.4 Unlimited is genuinely uncapped — the retired synthetic
+  // eight-head ceiling must not hold delegations back.
+  await page2.evaluate(() =>
+    window.tivano.invoke("settings:set", { hydraPairs: [], hydraConcurrencyTier: "unlimited" }),
+  );
+  const leadUncapped = await newThread(page2);
+  await page2.evaluate(
+    (a) => window.tivano.invoke("turns:send", a),
+    { threadId: leadUncapped, text: "go [mock:hydra-waitmany:10]" },
+  );
+  const sUncapped = await waitSnap2((s) => teamOf(s, leadUncapped).length === 10, 25000);
+  verify(
+    "HY-29c unlimited admits more than eight heads",
+    teamOf(sUncapped, leadUncapped).length === 10,
+    teamOf(sUncapped, leadUncapped).length,
+  );
+  await stopFirstHeadFromRoster();
+  await waitSnap2(
+    (s) => teamOf(s, leadUncapped).every((t) => t.hydraHead.status !== "running"),
+    25000,
+  );
+
+  // HY-30: a pair's conservative tier applies with no page cap set.
   const pair = {
     id: "pair-e2e-1",
     provider: "mock",
-    maxHeads: 1,
+    concurrencyTier: "conservative",
     headProfiles: [],
   };
   await page2.evaluate(
@@ -697,25 +804,51 @@ export async function runHydraChecks({
   const lead5 = await newThread(page2);
   await page2.evaluate(
     (a) => window.tivano.invoke("turns:send", a),
-    { threadId: lead5, text: "go [mock:hydra-waitmany]" },
+    { threadId: lead5, text: "go [mock:hydra-waitmany:5]" },
   );
   const sPairCap = await waitSnap2(
     (s) =>
-      teamOf(s, lead5).length === 1 &&
-      teamOf(s, lead5)[0]?.turn?.status === "waiting-approval",
+      teamOf(s, lead5).length === 5 &&
+      s.threads
+        .find((t) => t.id === lead5)
+        ?.messages.some((m) =>
+          m.content.includes("Queued 1 sub-agent task"),
+        ),
   );
+  // Only the first fixture head waits for approval; the quick middle heads can
+  // finish and free slots before the fifth delegation is read. The durable
+  // evidence that the conservative tier paced the batch is therefore the queue
+  // notice, not a racy instantaneous team length of four.
   verify(
-    "HY-30 the pair's own cap paces the queue",
-    teamOf(sPairCap, lead5).length === 1,
-    teamOf(sPairCap, lead5).length,
+    "HY-30 the pair's conservative tier paces the queue",
+    teamOf(sPairCap, lead5).length === 5 &&
+      sPairCap.threads
+        .find((t) => t.id === lead5)
+        ?.messages.some((m) =>
+          m.content.includes("Queued 1 sub-agent task"),
+        ),
+    {
+      heads: teamOf(sPairCap, lead5).length,
+      queuedNotice: sPairCap.threads
+        .find((t) => t.id === lead5)
+        ?.messages.some((m) =>
+          m.content.includes("Queued 1 sub-agent task"),
+        ),
+    },
   );
   await stopFirstHeadFromRoster();
-  await waitSnap2((s) => teamOf(s, lead5).length === 3, 25000);
+  await waitSnap2(
+    (s) => teamOf(s, lead5).every((t) => t.hydraHead.status !== "running"),
+    25000,
+  );
 
-  // HY-31: a routed profile marks the head and seeds its model fields.
+  // HY-31: v3.4 withdraws saved purpose-tuned profiles from routing; the
+  // pair's shared worker fields seed every head instead.
   const profiled = {
     id: "pair-e2e-2",
     provider: "mock",
+    workerModel: "fixture-worker",
+    workerEffort: "low",
     headProfiles: [
       { id: "hp-1", name: "deep", model: "fixture-deep", effort: "high" },
     ],
@@ -730,19 +863,22 @@ export async function runHydraChecks({
     { threadId: lead6, text: "go [mock:hydra-profile]" },
   );
   const sProfile = await waitSnap2((s) => teamOf(s, lead6).length === 2);
-  const routedHead = teamOf(sProfile, lead6)[0];
+  const profileHeads = teamOf(sProfile, lead6);
   verify(
-    "HY-31 a routed head wears its profile + model fields",
-    routedHead?.hydraHead?.profile === "deep" &&
-      routedHead.title.includes("deep") &&
-      routedHead.codexModel === "fixture-deep" &&
-      routedHead.codexEffort === "high" &&
-      teamOf(sProfile, lead6)[1]?.hydraHead?.profile === undefined,
-    {
-      profile: routedHead?.hydraHead?.profile,
-      title: routedHead?.title,
-      model: routedHead?.codexModel,
-    },
+    "HY-31 withdrawn profiles stay inert and shared worker fields apply",
+    profileHeads.every(
+      (head) =>
+        head?.hydraHead?.profile === undefined &&
+        !head.title.includes("deep") &&
+        head.codexModel === "fixture-worker" &&
+        head.codexEffort === "low",
+    ),
+    profileHeads.map((head) => ({
+      profile: head?.hydraHead?.profile,
+      title: head?.title,
+      model: head?.codexModel,
+      effort: head?.codexEffort,
+    })),
   );
 
   // HY-32: a pair sending heads elsewhere keeps them local, noted once.
@@ -768,12 +904,12 @@ export async function runHydraChecks({
       s.threads
         .find((t) => t.id === lead7)
         ?.messages.some((m) =>
-          m.content.includes("is not available in this build"),
+          m.content.includes("is not installed on this PC"),
         ),
   );
   const fallbackMsgs = sFallback.threads
     .find((t) => t.id === lead7)
-    .messages.filter((m) => m.content.includes("is not available in this build"));
+    .messages.filter((m) => m.content.includes("is not installed on this PC"));
   verify(
     "HY-32 foreign heads-provider falls back with one honest note",
     fallbackMsgs.length === 1 &&
@@ -1493,4 +1629,101 @@ export async function runHydraChecks({
       rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }
   }
+}
+
+/** Standalone runner used by `npm run test:e2e -- --only=hydra`. */
+export async function runHydraStandalone() {
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  const require = createRequire(join(root, "package.json"));
+  const electronBin = require("electron");
+  const outDir = resolveEvidenceDir({ explicit: process.env.E2E_EVIDENCE_DIR, sourceDir: root });
+  const dataRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-hydra-data-"));
+  const results = [];
+  const instances = [];
+  const pageErrors = [];
+  const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
+  delete env.ELECTRON_RUN_AS_NODE;
+
+  const check = (name, ok, detail = "") => {
+    results.push({ name, ok, detail });
+    console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
+  };
+  const launch = async (envOverrides = {}, label = "hydra") => {
+    const app = await electron.launch({
+      executablePath: electronBin,
+      args: [root, `--data-root=${dataRoot}`],
+      env: { ...env, ...envOverrides },
+      timeout: 30000,
+    });
+    let proc = null;
+    try {
+      proc = app.process();
+    } catch {
+      proc = null;
+    }
+    const entry = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+    const attach = (p) => p.on("pageerror", (e) => pageErrors.push(String(e)));
+    app.on("window", attach);
+    for (const p of app.windows()) attach(p);
+    return { app, proc, ledger: entry };
+  };
+  const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
+
+  let runError = null;
+  try {
+    await runHydraChecks({
+      launch,
+      instances,
+      snap,
+      check,
+      boundedClose,
+      dataRoot,
+      outDir,
+    });
+  } catch (err) {
+    runError = err;
+    console.error("hydra e2e failure:", err);
+  }
+
+  let allExited = true;
+  for (const { app, proc, ledger } of instances) {
+    if (!proc) {
+      allExited = false;
+      ledger.exited = false;
+      ledger.outcome = "handle-lost";
+      continue;
+    }
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const r = await boundedClose(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
+      ledger.exited = r.exited;
+      ledger.outcome = `cleanup:${r.outcome}${r.killed ? "+killed" : ""}`;
+      if (!r.exited) allExited = false;
+    } else {
+      ledger.exited = true;
+      ledger.outcome = "exited";
+    }
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  const success = failed.length === 0 && !runError && allExited && pageErrors.length === 0;
+  writeFileSync(
+    join(outDir, "hydra-e2e-results.json"),
+    JSON.stringify(
+      {
+        dataRoot,
+        results,
+        allExited,
+        pageErrors,
+        error: runError ? String(runError) : null,
+        at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  );
+  if (success) rmSync(dataRoot, { recursive: true, force: true });
+  else console.log(`failure evidence kept: data root ${dataRoot}`);
+  console.log(`
+${results.length - failed.length}/${results.length} hydra e2e checks passed`);
+  return success ? 0 : 1;
 }

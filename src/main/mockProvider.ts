@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Deterministic synthetic provider. It runs NO real model, tool or command:
 // every turn is a fixed script whose scenario is selected by a marker in the
@@ -151,10 +151,16 @@ export class MockProvider implements ProviderAdapter {
     const wantsHydraWait = prompt.includes("[mock:hydra-wait]");
     const wantsHydra = prompt.includes("[mock:hydra]");
     // F22 pair-binding fixtures: `[mock:hydra-waitmany]` = a held head
-    // plus two plain ones (cap pacing / hydraWaiting drain);
-    // `[mock:hydra-profile]` = one delegation routed to the `deep`
-    // profile and one unrouted (profile binding parity).
-    const wantsHydraWaitMany = prompt.includes("[mock:hydra-waitmany]");
+    // plus two plain ones (cap pacing / hydraWaiting drain), with an
+    // optional `:N` raising the same fixture to N delegations;
+    // `[mock:hydra-profile]` = one delegation naming the withdrawn `deep`
+    // profile and one plain one (legacy-profile inertness parity).
+    const hydraWaitManyMatch = /\[mock:hydra-waitmany(?::(\d+))?\]/.exec(prompt);
+    const wantsHydraWaitMany = hydraWaitManyMatch !== null;
+    const hydraWaitManyCount = Math.max(
+      2,
+      Math.min(16, Number(hydraWaitManyMatch?.[1] ?? 3)),
+    );
     const wantsHydraProfile = prompt.includes("[mock:hydra-profile]");
     // F22 isolation fixtures: `[mock:hydra-touch]` = two delegations
     // whose prompts each carry `[mock:touch <file>]` — the mock writes
@@ -327,9 +333,21 @@ export class MockProvider implements ProviderAdapter {
       wantsHydraPath || wantsHydraPathFiles || wantsHydraNoFiles ||
       wantsHydraOverlap
     ) {
+      const waitManyEntries = JSON.stringify([
+        { task: "Hold for approval", prompt: "Work then hold. [mock:approval]", files: [] },
+        ...Array.from({ length: hydraWaitManyCount - 1 }, (_, index) => {
+          const ordinal = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][index];
+          const ordinalPrompt = ["Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"][index];
+          return {
+            task: `Part ${ordinal ?? index + 2}`,
+            prompt: `${ordinalPrompt ?? `Part ${index + 2}`} part.`,
+            files: [],
+          };
+        }),
+      ]);
       const entries = wantsHydraWait || wantsHydraWaitMany || wantsHydraWaitRoute || wantsHydraWaitQ
         ? wantsHydraWaitMany
-          ? '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]","files":[]},{"task":"Part two","prompt":"Second part.","files":[]},{"task":"Part three","prompt":"Third part.","files":[]}]'
+          ? waitManyEntries
           : wantsHydraWaitRoute
             ? '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]","files":[]},{"task":"Lost errand","prompt":"Try it.","project":"ghost-proj","files":[]}]'
           : wantsHydraWaitQ

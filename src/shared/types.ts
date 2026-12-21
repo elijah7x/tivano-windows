@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-19.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shared contracts between main, preload and renderer. No Node or DOM APIs here.
 
@@ -8,13 +8,12 @@ import type { ModelPin, ModelSection, ModelPreference } from "./modelList";
 import type { McpServerConfig } from "./mcp";
 import type { WallpaperSetting } from "./wallpaper";
 
-/** P1-36: frozen v3.0.0 sub-agent modes (the picker's SubagentModeRow
- *  set). Same-model = heads on this chat's model; Preset = heads on a
- *  saved lead↔heads combo (a HydraPair); Adaptive = the lead titles
- *  each role and routes it to a head profile (bounded Chimera —
- *  identities, casting cards and cross-provider matching land in
- *  P1-37). Absent on a thread = derived: a saved pair means "preset",
- *  otherwise "same". */
+/** P1-36/P0-27: sub-agent modes translated from the v3.4.0 picker and
+ *  settings model. Same-model = heads on this chat's model; Preset = heads
+ *  on a saved lead↔heads combo (a HydraPair); Adaptive = the lead titles
+ *  each role and routes it through the Chimera role/model configuration.
+ *  Absent on a thread = derived: a saved pair means "preset", otherwise
+ *  "same". Cross-provider execution remains bounded by available providers. */
 export type SubagentMode = "same" | "preset" | "adaptive";
 
 export const SCHEMA_VERSION = 1;
@@ -396,9 +395,12 @@ export interface Settings {
   /** A Tivano-run head gets a copy of the checkout of its own (frozen
    *  default true). */
   hydraIsolateHeads?: boolean;
-  /** The page-wide cap on heads at work at once (1–8); absent = no cap
-   *  here (a pair's own cap still counts where lower). */
+  /** Legacy page-wide cap on heads at work at once (1–8); migrated into
+   *  hydraConcurrencyTier by v3.4.0 settings writes. */
   hydraMaxHeads?: number;
+  /** v3.4.0 AppSettings.hydraConcurrencyTier — how aggressively the lead
+   *  may parallelize across chats; absent = unlimited. */
+  hydraConcurrencyTier?: import("./hydra").HydraConcurrencyTier;
   /** After the team is done, publish+merge its work (frozen default
    *  false — requires a configured remote and access). */
   hydraAutoMerge?: boolean;
@@ -438,6 +440,17 @@ export interface Settings {
   /** P1-37: the adaptive mode's sub-agent identities (frozen
    *  settings.chimeraPresets); absent = the six built-ins. */
   chimeraPresets?: import("./chimera").ChimeraPreset[];
+  /** v3.4.0 AppSettings.chimeraPinnedColumns — the three fixed common
+   *  model slots shown across adaptive roles. Exactly three positions are
+   *  kept; null is an empty slot. */
+  chimeraPinnedColumns?: (import("./chimera").ChimeraPick | null)[];
+  /** v3.4.0 AppSettings.chimeraRoleOtherPicks — remembered dedicated
+   *  Other-model pick by adaptive role id. */
+  chimeraRoleOtherPicks?: Record<string, import("./chimera").ChimeraPick>;
+  /** v3.4.0 AppSettings.chimeraRoleUsesOtherSlot — adaptive role ids whose
+   *  active routing is their dedicated +1 Other slot, even when its model
+   *  matches a fixed slot. */
+  chimeraRoleUsesOtherSlot?: string[];
   /** P1-37: auto-dispatch — adaptive heads go out without the per-role
    *  model confirm (frozen settings.chimeraAutoDispatch). */
   chimeraAutoDispatch?: boolean;

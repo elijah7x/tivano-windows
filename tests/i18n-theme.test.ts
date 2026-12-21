@@ -522,7 +522,7 @@ describe("theme", () => {
 
   it("translates the P1-36 concurrency-limit chat notice in all languages", () => {
     const en =
-      "Sub-agent limit reached (1)\n2 tasks are queued: at most 1 sub-agents run at once (Settings › Sub-agents & Combos). They go out on their own as running sub-agents finish.";
+      "Queued 2 sub-agent tasks (up to 1 run in parallel per Settings › Sub-agent Modes; queued tasks start automatically as running ones finish).";
     for (const lang of TRANSLATED_LANGUAGES) {
       const t = (k: string, ...v: string[]) => translate(lang, k, v);
       const out = translateNotice(t, en);
