@@ -1167,6 +1167,8 @@ export function registerIpc(opts: IpcOptions): () => void {
     return { dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}` };
   });
   handle("hydra:catalog", () => engine.hydraCatalog());
+  handle("chimera:start-role-analysis", () => engine.startChimeraRoleAnalysis());
+  handle("chimera:apply-role-proposal", (p) => engine.applyChimeraRoleProposal(p.items));
   handle("threads:set-model", (p) =>
     engine.setThreadModel(p.threadId, p.model, p.effort, p.fastTier, p.hydraPairId),
   );

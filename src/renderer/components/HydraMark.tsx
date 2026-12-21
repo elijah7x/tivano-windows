@@ -76,7 +76,7 @@ export function scheduleHydraAutoIntro(opts: {
 
 const hex = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
-function ChimeraMarkSvg(): React.JSX.Element {
+export function ChimeraMarkSvg(): React.JSX.Element {
   return (
     <svg
       className="chimera-mark-icon"

@@ -897,6 +897,8 @@ const vThreadHead = vObject({
   hydraPairId: vOptional(vNonEmptyString(120)),
   // P1-36: the chat's sub-agent mode (absent = derived).
   subagentMode: vOptional(vEnum(["same", "preset", "adaptive"] as const)),
+  // v3.4.0 ChatThread.chimeraLastPicks — remembered per-role casting picks.
+  chimeraLastPicks: vOptional(vChimeraPickMap),
   // v2.2.34 keep-updated titles — see ChatThread.
   titleUserSet: vOptional(vBoolean),
   titleReviewTurns: vOptional(vInt(0, 1_000_000)),
@@ -919,6 +921,7 @@ const vThreadHead = vObject({
       headIndex: vInt(0, 10_000),
       name: vNonEmptyString(80),
       task: vNonEmptyString(600),
+      chimeraRole: vOptional(vMaxString(200)),
       batchId: vNonEmptyString(120),
       status: vEnum(["running", "completed", "stopped", "failed"] as const),
       summary: vOptional(vMaxString(64 * 1024)),
