@@ -44,6 +44,8 @@ function stubEvents(target: object): void {
   setProp(target, "addEventListener", () => {});
   setProp(target, "removeEventListener", () => {});
   setProp(target, "dispatchEvent", () => true);
+  setProp(target, "focus", () => {});
+  setProp(target, "blur", () => {});
 }
 function mountDom(invoke: TivanoApi["invoke"]): Document {
   const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
@@ -97,6 +99,11 @@ function changeChecked(el: Element, checked: boolean): void {
   const props = reactProps(el);
   if (props && typeof props === "object" && "onChange" in props)
     (props as { onChange?: (e: { target: { checked: boolean } }) => void }).onChange?.({ target: { checked } });
+}
+function changeValue(el: Element, value: string): void {
+  const props = reactProps(el);
+  if (props && typeof props === "object" && "onChange" in props)
+    (props as { onChange?: (e: { target: { value: string } }) => void }).onChange?.({ target: { value } });
 }
 function buttonByText(root: Element, text: string): Element {
   const hit = Array.from(root.getElementsByTagName("button")).find((b) => b.textContent === text);
@@ -378,10 +385,150 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     expect(m.container.toString()).toContain("Switch the project folder?");
     expect(m.container.toString()).toContain("new chats and worktrees will start from that branch");
 
+    await act(async () => { click(buttonByText(m.container, "Cancel")); });
+    expect(calls.some((c) => c.channel === "git:switch-branch")).toBe(false);
+    expect(m.container.toString()).not.toContain("Switch the project folder?");
+    await act(async () => { click(buttonByText(m.container, "dev")); });
     await act(async () => { click(buttonByText(m.container, "Switch")); });
     expect(calls.filter((c) => c.channel === "git:switch-branch")).toEqual([
       { channel: "git:switch-branch", payload: { threadId: "thread-1", name: "dev", confirmedProjectSwitch: true } },
     ]);
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("asks before creating a branch in a project checkout, and cancel changes nothing", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const m = await mountElement(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "git:branches")
+        return {
+          kind: "ready",
+          detached: false,
+          branches: [{ name: "main", isCurrent: true }],
+        };
+      if (channel === "git:create-branch") return { kind: "ok", branch: "feature-test" };
+      throw new Error("unexpected IPC channel: " + channel);
+    }, createElement(BranchMenu, {
+      threadId: "thread-1",
+      worktree: false,
+      directory: "C:\\synthetic\\repo",
+      running: false,
+      empty: false,
+    }));
+
+    await act(async () => { click(Array.from(m.container.getElementsByTagName("button"))[0]!); });
+    await act(async () => { click(buttonByText(m.container, "New branch…")); });
+    expect(m.container.toString()).toContain(
+      "This chat works in the project folder itself. Creating a branch here moves the folder to it; a worktree keeps the folder where it is.",
+    );
+    expect(m.container.toString()).not.toContain("New worktree");
+    const input = Array.from(m.container.getElementsByTagName("input")).find((el) =>
+      (el.getAttribute("class") ?? "").includes("branch-input"),
+    );
+    expect(input).toBeDefined();
+    await act(async () => { changeValue(input!, "feature test"); });
+    await act(async () => { click(buttonByText(m.container, "Cancel")); });
+    expect(calls.some((c) => c.channel === "git:create-branch")).toBe(false);
+    expect(calls.some((c) => c.channel === "threads:create-worktree")).toBe(false);
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("creates here only after the frozen project-folder branch confirmation", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const m = await mountElement(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "git:branches")
+        return {
+          kind: "ready",
+          detached: false,
+          branches: [{ name: "main", isCurrent: true }],
+        };
+      if (channel === "git:create-branch") return { kind: "ok", branch: "feature-test" };
+      throw new Error("unexpected IPC channel: " + channel);
+    }, createElement(BranchMenu, {
+      threadId: "thread-1",
+      worktree: false,
+      directory: "C:\\synthetic\\repo",
+      running: false,
+      empty: false,
+    }));
+
+    await act(async () => { click(Array.from(m.container.getElementsByTagName("button"))[0]!); });
+    await act(async () => { click(buttonByText(m.container, "New branch…")); });
+    const input = Array.from(m.container.getElementsByTagName("input")).find((el) =>
+      (el.getAttribute("class") ?? "").includes("branch-input"),
+    );
+    await act(async () => { changeValue(input!, "feature test"); });
+    await act(async () => {
+      click(buttonByText(m.container, "Create here"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(calls.filter((c) => c.channel === "git:create-branch")).toEqual([
+      { channel: "git:create-branch", payload: { threadId: "thread-1", name: "feature test" } },
+    ]);
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("offers a new worktree instead to an empty project-folder chat", async () => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const m = await mountElement(async (channel, payload) => {
+      calls.push({ channel, payload });
+      if (channel === "git:branches")
+        return {
+          kind: "ready",
+          detached: false,
+          branches: [{ name: "main", isCurrent: true }],
+        };
+      if (channel === "threads:create-worktree") return { kind: "created", directory: "C:\\synthetic\\wt", branch: "feature-test" };
+      throw new Error("unexpected IPC channel: " + channel);
+    }, createElement(BranchMenu, {
+      threadId: "thread-1",
+      worktree: false,
+      directory: "C:\\synthetic\\repo",
+      running: false,
+      empty: true,
+    }));
+
+    await act(async () => { click(Array.from(m.container.getElementsByTagName("button"))[0]!); });
+    await act(async () => { click(buttonByText(m.container, "New branch…")); });
+    expect(m.container.toString()).toContain("New worktree");
+    const input = Array.from(m.container.getElementsByTagName("input")).find((el) =>
+      (el.getAttribute("class") ?? "").includes("branch-input"),
+    );
+    await act(async () => { changeValue(input!, "feature test"); });
+    await act(async () => {
+      click(buttonByText(m.container, "New worktree"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(calls.filter((c) => c.channel === "threads:create-worktree")).toEqual([
+      { channel: "threads:create-worktree", payload: { threadId: "thread-1", branch: "feature-test" } },
+    ]);
+    expect(calls.some((c) => c.channel === "git:create-branch")).toBe(false);
+    await act(async () => { m.root.unmount(); });
+  });
+
+  it("uses the plain create confirmation inside a worktree-bound thread", async () => {
+    const m = await mountElement(async (channel) => {
+      if (channel === "git:branches")
+        return {
+          kind: "ready",
+          detached: false,
+          branches: [{ name: "main", isCurrent: true }],
+        };
+      throw new Error("unexpected IPC channel: " + channel);
+    }, createElement(BranchMenu, {
+      threadId: "thread-1",
+      worktree: true,
+      directory: "C:\\synthetic\\worktree",
+      running: false,
+      empty: false,
+    }));
+
+    await act(async () => { click(Array.from(m.container.getElementsByTagName("button"))[0]!); });
+    await act(async () => { click(buttonByText(m.container, "New branch…")); });
+    expect(m.container.toString()).not.toContain("This chat works in the project folder itself. Creating a branch here");
+    expect(buttonByText(m.container, "Create")).toBeDefined();
+    expect(m.container.toString()).not.toContain("Create here");
     await act(async () => { m.root.unmount(); });
   });
 

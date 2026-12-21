@@ -748,6 +748,9 @@ export const ko: Record<string, string> = {
   "Switch": "전환",
   "New branch…": "새 브랜치…",
   "New branch": "새 브랜치",
+  "This chat works in the project folder itself. Creating a branch here moves the folder to it; a worktree keeps the folder where it is.":
+    "이 채팅은 프로젝트 폴더 자체에서 작동합니다. 여기에서 브랜치를 만들면 폴더가 해당 브랜치로 이동합니다. worktree를 사용하면 폴더를 현재 위치에 유지할 수 있습니다.",
+  "Create here": "여기에 생성",
   "Rename branch…": "브랜치 이름 변경…",
   "Rename branch": "브랜치 이름 변경",
   "Rename a pushed branch?": "푸시된 브랜치 이름을 변경할까요?",

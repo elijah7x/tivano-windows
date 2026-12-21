@@ -14,7 +14,7 @@
 // wear the worktree glyph and the menu reaches the thread worktree dialog.
 
 import { useEffect, useRef, useState } from "react";
-import type { BranchListResult, BranchOpResult, GitBranchRow } from "../../shared/types";
+import type { BranchListResult, BranchOpResult, GitBranchRow, WorktreeResult } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
 import { translateError } from "../i18n";
@@ -74,6 +74,9 @@ export function BranchMenu(props: {
   directory?: string | null | undefined;
   /** A live turn freezes switch/create (frozen `!runtime.isRunning`). */
   running: boolean;
+  /** Frozen `runtime.turns.isEmpty`: an empty project-folder chat may choose
+   *  a new worktree instead of moving the shared checkout. */
+  empty?: boolean;
   readOnly?: boolean;
   /** Opens the thread worktree dialog. */
   onWorktree?: () => void;
@@ -221,6 +224,36 @@ export function BranchMenu(props: {
       });
   };
 
+  const doCreateWorktree = (): void => {
+    setNote(null);
+    const threadId = props.threadId;
+    const normalized = nameText.trim().replace(/\s+/g, "-");
+    const branch = normalized === "" ? undefined : normalized;
+    callApi("threads:create-worktree", { threadId, branch })
+      .then((r) => {
+        if (threadRef.current !== threadId) return;
+        const res = r as WorktreeResult;
+        if (res.kind === "created") {
+          setOpen(false);
+          setNaming("none");
+          refresh();
+          props.onChanged?.();
+        } else {
+          const reason = res.kind === "unavailable" ? res.reason : "worktree-unavailable";
+          const detail = reason === "branch-exists"
+            ? rejectionText(t, "branch-name-exists")
+            : reason.startsWith("branch-name-")
+              ? rejectionText(t, reason)
+              : translateError(t, reason);
+          setNote(`${t("Could not create a worktree")}: ${detail}`);
+        }
+      })
+      .catch((e) => {
+        if (threadRef.current !== threadId) return;
+        setNote(`${t("Could not create a worktree")}: ${translateError(t, e instanceof Error ? e.message : String(e))}`);
+      });
+  };
+
   const doRename = (confirmedPushed: boolean, name: string): void => {
     setNote(null);
     const threadId = props.threadId;
@@ -243,6 +276,8 @@ export function BranchMenu(props: {
         setNote(`${t("Could not rename branch")}: ${translateError(t, e instanceof Error ? e.message : String(e))}`);
       });
   };
+
+  const projectCreate = naming === "create" && !props.worktree;
 
   return (
     <div className="openin branch-menu" ref={rootRef}>
@@ -357,6 +392,13 @@ export function BranchMenu(props: {
                 className="openin-section"
                 title={naming === "create" ? t("New branch") : t("Rename branch")}
               />
+              {projectCreate && (
+                <div className="branch-pushed-detail">
+                  {t(
+                    "This chat works in the project folder itself. Creating a branch here moves the folder to it; a worktree keeps the folder where it is.",
+                  )}
+                </div>
+              )}
               <ChromeTextInput
                 className="branch-input"
                 type="text"
@@ -370,13 +412,18 @@ export function BranchMenu(props: {
                 }}
               />
               <div className="branch-naming-actions">
+                {projectCreate && props.empty === true && (
+                  <ChromeButton role="menuitem" onClick={doCreateWorktree}>
+                    {t("New worktree")}
+                  </ChromeButton>
+                )}
                 <ChromeButton
                   role="menuitem"
                   prominent
                   className="primary"
                   onClick={() => (naming === "create" ? doCreate() : doRename(false, nameText))}
                 >
-                  {naming === "create" ? t("Create") : t("Rename")}
+                  {naming === "create" ? (projectCreate ? t("Create here") : t("Create")) : t("Rename")}
                 </ChromeButton>
                 <ChromeButton role="menuitem" onClick={() => setNaming("none")}>
                   {t("Cancel")}

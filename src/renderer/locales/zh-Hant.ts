@@ -748,6 +748,9 @@ export const zhHant: Record<string, string> = {
   "Switch": "切換",
   "New branch…": "新增分支…",
   "New branch": "新分支",
+  "This chat works in the project folder itself. Creating a branch here moves the folder to it; a worktree keeps the folder where it is.":
+    "此對話直接在專案資料夾中運行。在此建立分支會讓專案資料夾切到新分支；改用 worktree 可讓專案資料夾留在目前分支。",
+  "Create here": "在此建立",
   "Rename branch…": "重新命名分支…",
   "Rename branch": "重新命名分支",
   "Rename a pushed branch?": "要重新命名已推送的分支嗎？",
