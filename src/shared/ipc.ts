@@ -324,6 +324,8 @@ export const REQUEST_CHANNELS = [
   "turns:cancel",
   "turns:continue",
   "threads:predict-next",
+  "threads:warm-cue",
+  "threads:refresh-cue",
   "approvals:resolve",
   "settings:set",
   "links:open-external",
@@ -662,6 +664,9 @@ export const requestValidators = {
   // P2-01: composer next-prompt prediction — opaque thread id + optional
   // completed turnId so stale or mid-turn requests return null cleanly.
   "threads:predict-next": vObject({ threadId: vId, turnId: vOptional(vId) }),
+  // P1-49: sidebar hover warm + manual refresh — opaque thread ids only.
+  "threads:warm-cue": vObject({ threadId: vId }),
+  "threads:refresh-cue": vObject({ threadId: vId }),
   "approvals:resolve": vObject({ threadId: vId, approvalId: vId, optionId: vString }),
   "settings:set": vObject({
     theme: vOptional(vTheme),
@@ -672,6 +677,7 @@ export const requestValidators = {
     // turn finishes, whether or not the thread is in view.
     chimeWhenFinished: vOptional(vBoolean),
     promptPredictionsEnabled: vOptional(vBoolean),
+    threadCuesEnabled: vOptional(vBoolean),
     compactReplies: vOptional(vBoolean),
     autoContinueAfterLimit: vOptional(vBoolean),
     confirmBeforeDeleting: vOptional(vBoolean),
@@ -1103,6 +1109,11 @@ type AppEventPayload =
       activeTaskThreadIds: string[];
       attentionThreadIds: string[];
       parentsWithRunningHeads: string[];
+    }
+  | {
+      type: "thread-cue-state";
+      threadId: string;
+      state: import("./types").ThreadCueRuntimeState;
     }
   | {
       /** F28 frozen turnFinished: emitted once when a turn reaches a real

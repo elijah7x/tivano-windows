@@ -45,7 +45,7 @@ import { HydraFloatingPanels } from "./HydraFloatingPanels";
 import { ScriptsDialog } from "./ScriptsDialog";
 import { Composer } from "./Composer";
 import { TimelineMinimap } from "./TimelineMinimap";
-import { ChatBranchTag, ChatChromeTitle } from "./ChatChrome";
+import { ChatBranchTag, ChatChromeCueTag, ChatChromeTitle } from "./ChatChrome";
 import { ToolboxPanel } from "./ToolboxPanel";
 import {
   INITIAL_PLACEMENT,
@@ -373,6 +373,8 @@ export function ChatView(props: {
   onToggleSidebar?: () => void;
   /** F20: scheduled auto-resume for a usage-limit wait, epoch ms. */
   limitResumeAt?: number;
+  /** P1-49 ephemeral generation state for this thread's cue. */
+  cueState?: import("../../shared/types").ThreadCueRuntimeState | undefined;
   /** F01: snapshot settings — showReasoning gates the thinking blocks,
    *  showsWorkingCard picks the live working indicator's card/line
    *  form (frozen Conversation defaults). */
@@ -1393,6 +1395,12 @@ export function ChatView(props: {
           <ChatChromeTitle
             threadId={thread.id}
             title={thread.title}
+            readOnly={props.readOnly === true}
+          />
+          <ChatChromeCueTag
+            thread={thread}
+            runtime={props.cueState}
+            enabled={props.settings?.threadCuesEnabled === true}
             readOnly={props.readOnly === true}
           />
           {hasDirectory && thread.projectId !== null && (

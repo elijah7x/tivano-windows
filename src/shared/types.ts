@@ -225,6 +225,10 @@ export interface Settings {
    *  background model may suggest the next message in the empty composer.
    *  textGeneration=off still disables generation even when this is on. */
   promptPredictionsEnabled?: boolean;
+  /** Frozen threadCuesEnabled (default FALSE) — a background model may
+   *  maintain the short Goal/Stage cue shown in the sidebar hover card and
+   *  chat header. textGeneration=off still disables generation. */
+  threadCuesEnabled?: boolean;
   /** Frozen compactReplies (default FALSE) — asks ordinary chats for short,
    *  direct answers through the provider's session instructions. */
   compactReplies?: boolean;
@@ -857,6 +861,23 @@ export interface ChimeraCasting {
   rows: ChimeraCastingRow[];
 }
 
+/** Frozen ThreadCue: a compact model-maintained reading of what a chat is
+ *  doing and where it stands. `turnID` anchors it to the turn it summarizes;
+ *  `turnCount` is the count of non-running turns through that anchor. */
+export interface ThreadCue {
+  goal: string;
+  stage: string;
+  turnID?: string;
+  turnCount: number;
+  updatedAt: number;
+}
+
+/** Ephemeral main-owned generation state for one thread cue. Never persisted. */
+export interface ThreadCueRuntimeState {
+  isGenerating?: boolean;
+  refreshError?: string;
+}
+
 export interface ChatThread {
   id: string;
   projectId: string | null;
@@ -960,6 +981,8 @@ export interface ChatThread {
    * title write/review — the next auto-review fires at +6.
    */
   titleReviewTurns?: number;
+  /** P1-49: persisted per-chat Goal/Stage summary (frozen ChatThread.cue). */
+  cue?: ThreadCue;
   /**
    * F22: roster counter — heads this lead has sent out (frozen
    * `hydraSpawnCount`). Only bumped by spawns; a lead with no heads left
@@ -1622,6 +1645,8 @@ export interface Snapshot {
    * map honestly means nothing recorded yet.
    */
   tokenActivity: Record<string, number>;
+  /** P1-49: ephemeral per-thread cue generation state (never persisted). */
+  threadCueStates?: Record<string, ThreadCueRuntimeState>;
 }
 
 /** Embedded terminal slice (P2E). Ephemeral by design — nothing below is

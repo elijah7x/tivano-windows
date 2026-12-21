@@ -150,6 +150,17 @@ import {
   threadsInAffiliation,
 } from "../shared/threadOrder";
 import { buildPredictionContext, extractNextPrompt, extractTitle } from "../shared/textGen";
+import {
+  THREAD_CUE_DEBOUNCE_MS,
+  THREAD_CUE_FIRST_TURN_MIN_ASSISTANT_CHARS,
+  buildThreadCueContext,
+  finishedThreadCueTurns,
+  parseThreadCueOutput,
+  threadCueConversationTurns,
+  validThreadCue,
+  type ThreadCueConversationTurn,
+} from "../shared/threadCue";
+import { CueGenerationGate } from "./threadCueGate";
 import type {
   AppInfo,
   ApprovalRequest,
@@ -422,6 +433,14 @@ export class Engine {
    *  on new sends, rewinds, archive/delete, or textGeneration=off) and
    *  external local-control turns that should not trigger predictions. */
   private readonly predictionGen = new Map<string, number>();
+  /** P1-49 frozen ThreadRuntime cue machinery: debounce handles, per-thread
+   *  generation tokens, visible lifecycle state, and the two-slot FIFO gate.
+   *  Tokens are the cancellation mechanism — a queued provider turn cannot be
+   *  withdrawn, so stale replies are invalidated before and after the gate. */
+  private readonly cueDebounceTimers = new Map<string, NodeJS.Timeout>();
+  private readonly cueGenerationGen = new Map<string, number>();
+  private readonly cueStates = new Map<string, import("../shared/types").ThreadCueRuntimeState>();
+  private readonly cueGate = new CueGenerationGate(2);
   private readonly externalTurnIds = new Set<string>();
 
   /** F19: daily token-spend ledger + per-session cumulative trackers.
@@ -568,6 +587,10 @@ export class Engine {
     this.touchThreadAccess(threadId);
     if (this.store.reloadThreadHistory(threadId)) {
       const t = this.store.state.threads.find((x) => x.id === threadId);
+      if (t?.cue && !validThreadCue(t.cue, threadCueConversationTurns(t.messages))) {
+        delete t.cue;
+        this.store.update(() => {});
+      }
       if (t) this.emit({ type: "thread-updated", thread: t });
     }
   }
@@ -1324,6 +1347,9 @@ export class Engine {
         ? { recentCommands: d.recentCommands }
         : {}),
       tokenActivity: this.tokenLedger.dailyTotals(),
+      ...(this.cueStates.size > 0
+        ? { threadCueStates: Object.fromEntries(this.cueStates) }
+        : {}),
     };
   }
 
@@ -1699,6 +1725,7 @@ export class Engine {
     }
     if (!thread.hydraPairId && thread.subagentMode === "preset")
       delete thread.subagentMode;
+    const previousThreadId = this.store.state.ui.selectedThreadId;
     this.store.update((d) => {
       d.threads.push(thread);
       d.ui.selectedThreadId = thread.id;
@@ -1706,6 +1733,7 @@ export class Engine {
     this.touchThreadAccess(thread.id);
     this.emit({ type: "thread-added", thread });
     this.emit({ type: "thread-selected", threadId: thread.id });
+    this.flushCueForSelectionChange(previousThreadId, thread.id);
     // F01/F11: frozen newThread — a project-bound thread under
     // defaultWorkspaceMode "worktree" starts its worktree right away
     // (frozen `Task { await createWorktree(for:) }`). Only the
@@ -1743,6 +1771,7 @@ export class Engine {
 
   selectThread(id: string | null): void {
     this.assertMutable();
+    const previousThreadId = this.store.state.ui.selectedThreadId;
     const thread = id ? this.mustThread(id) : null;
     if (id) {
       this.ensureThreadLoaded(id);
@@ -1762,6 +1791,11 @@ export class Engine {
     this.emit({ type: "thread-selected", threadId: id });
     if (thread?.projectId === null)
       this.announceThreadDirectory(thread.id, this.directoryForThread(thread));
+    // Frozen selectedThreadID.didSet: leaving a thread flushes its pending
+    // cue debounce immediately instead of letting the 18-second timer die unseen.
+    if (previousThreadId && previousThreadId !== id) {
+      this.flushPendingThreadCueDebounce(previousThreadId);
+    }
   }
 
   renameThread(id: string, title: string): void {
@@ -1877,6 +1911,7 @@ export class Engine {
     const thread = this.mustThread(id);
     if (thread.isArchived) return;
     this.bumpPredictionGen(id);
+    this.cancelPendingThreadCue(id);
     // Compute neighbor BEFORE mutating isArchived so index math preserves
     // the thread's sidebar slot (frozen AppModel.archive neighbor(of:)).
     const archivedSet = new Set([id]);
@@ -2155,6 +2190,7 @@ export class Engine {
     // files created during Just chat are never silently lost on deletion.
     // Frozen completeThreadDeletion selects the visible neighbor before the
     // row leaves the list (next row first, then previous).
+    this.cancelPendingThreadCue(id);
     const deletedSet = new Set([id]);
     const nextId =
       this.store.state.ui.selectedThreadId === id
@@ -2409,6 +2445,7 @@ export class Engine {
   ): Turn {
     this.assertMutable();
     this.bumpPredictionGen(threadId);
+    this.cancelPendingThreadCue(threadId);
     // Frozen beginTurn(userAuthored): a real user request restarts the
     // delegation-round budget; Hydra report/refusal turns don't. The
     // generation bump voids refunds charged under earlier requests.
@@ -3898,6 +3935,7 @@ export class Engine {
     autoContinueAfterLimit?: boolean | undefined;
     confirmBeforeDeleting?: boolean | undefined;
     promptPredictionsEnabled?: boolean | undefined;
+    threadCuesEnabled?: boolean | undefined;
     compactReplies?: boolean | undefined;
     recentDownloadsPicker?: boolean | undefined;
     newThreadLocation?: "recent" | "standalone" | undefined;
@@ -4006,6 +4044,8 @@ export class Engine {
         d.settings.confirmBeforeDeleting = patch.confirmBeforeDeleting;
       if (patch.promptPredictionsEnabled !== undefined)
         d.settings.promptPredictionsEnabled = patch.promptPredictionsEnabled;
+      if (patch.threadCuesEnabled !== undefined)
+        d.settings.threadCuesEnabled = patch.threadCuesEnabled;
       if (patch.compactReplies !== undefined)
         d.settings.compactReplies = patch.compactReplies;
       if (patch.recentDownloadsPicker !== undefined)
@@ -4065,6 +4105,9 @@ export class Engine {
         patch.promptPredictionsEnabled !== undefined
       ) {
         for (const tid of this.predictionGen.keys()) this.bumpPredictionGen(tid);
+      }
+      if (patch.threadCuesEnabled === false || patch.textGeneration === "off") {
+        this.cancelAllThreadCueTasks();
       }
       if (patch.threadTitles !== undefined) d.settings.threadTitles = patch.threadTitles;
       if (patch.autoShelveDays !== undefined)
@@ -5049,6 +5092,7 @@ export class Engine {
       continuation,
       hasStartedTurn: false,
     };
+    const previousThreadId = this.store.state.ui.selectedThreadId;
     this.store.update((d) => {
       d.threads.push(thread);
       d.ui.selectedThreadId = thread.id;
@@ -5056,6 +5100,7 @@ export class Engine {
     this.touchThreadAccess(thread.id);
     this.emit({ type: "thread-added", thread });
     this.emit({ type: "thread-selected", threadId: thread.id });
+    this.flushCueForSelectionChange(previousThreadId, thread.id);
     return thread;
   }
 
@@ -5219,6 +5264,7 @@ export class Engine {
         this.pendingAttachments.set(thread.id, stagedDraft);
       }
     }
+    const previousThreadId = this.store.state.ui.selectedThreadId;
     this.store.update((d) => {
       d.threads.push(thread);
       d.ui.selectedThreadId = thread.id;
@@ -5229,6 +5275,7 @@ export class Engine {
     if (branchDirectory)
       this.emit({ type: "thread-directory", threadId: thread.id, directory: branchDirectory });
     this.emit({ type: "thread-selected", threadId: thread.id });
+    this.flushCueForSelectionChange(previousThreadId, thread.id);
     return {
       thread,
       ...(slice.draft !== undefined ? { draft: slice.draft } : {}),
@@ -6406,6 +6453,279 @@ export class Engine {
       .catch(() => {});
   }
 
+  // ---- P1-49 thread cues (frozen AppModel+ThreadCue / ThreadRuntime+ThreadCue) ----
+
+  private bumpCueGen(threadId: string): number {
+    const next = (this.cueGenerationGen.get(threadId) ?? 0) + 1;
+    this.cueGenerationGen.set(threadId, next);
+    return next;
+  }
+
+  private setCueState(threadId: string, state: import("../shared/types").ThreadCueRuntimeState): void {
+    if (state.isGenerating === true || state.refreshError) this.cueStates.set(threadId, state);
+    else this.cueStates.delete(threadId);
+    this.emit({ type: "thread-cue-state", threadId, state });
+  }
+
+  /** Frozen cue cancellation is logical cancellation: pending debounce work is
+   *  removed immediately and any provider turn already inside the FIFO gate is
+   *  invalidated through its generation token before it can persist. */
+  private cancelPendingThreadCue(threadId: string): void {
+    const timer = this.cueDebounceTimers.get(threadId);
+    if (timer) clearTimeout(timer);
+    this.cueDebounceTimers.delete(threadId);
+    this.bumpCueGen(threadId);
+    if (this.cueStates.has(threadId)) this.setCueState(threadId, {});
+  }
+
+  private cancelAllThreadCueTasks(): void {
+    for (const threadId of new Set([
+      ...this.cueDebounceTimers.keys(),
+      ...this.cueGenerationGen.keys(),
+      ...this.cueStates.keys(),
+    ])) {
+      this.cancelPendingThreadCue(threadId);
+    }
+  }
+
+  /** Frozen cueFeatureEnabled/threadCuesEnabled: the generation-wide model
+   *  switch and the thread-cue switch must both permit background work. */
+  private isThreadCueOff(): boolean {
+    const settings = this.store.state.settings;
+    return settings.textGeneration === "off" || settings.threadCuesEnabled !== true;
+  }
+
+  private threadCueLiveStatus(thread: ChatThread): "idle" | "running" | "reverting" | "hydra" {
+    if (this.revertingThreads.has(thread.id)) return "reverting";
+    if (
+      thread.turn &&
+      (thread.turn.status === "running" || thread.turn.status === "waiting-approval")
+    ) return "running";
+    if (this.pendingSends.has(thread.id) || this.limitWaits.has(thread.id)) return "running";
+    if (this.hydraLeadBusy(thread.id) || this.hydraReviewPending.has(thread.id)) return "hydra";
+    return "idle";
+  }
+
+  /** Frozen finished turn stream reconstructed by the shared parser/context
+   *  module from Windows' role-tagged message persistence. */
+  private completedCueTurns(thread: ChatThread): ThreadCueConversationTurn[] {
+    return finishedThreadCueTurns(threadCueConversationTurns(thread.messages));
+  }
+
+  private cueEligibility(thread: ChatThread, manual = false): { turns: ThreadCueConversationTurn[]; latest?: ThreadCueConversationTurn } | null {
+    if (this.workGate !== "open" || this.isThreadCueOff()) return null;
+    if (
+      thread.isArchived ||
+      thread.parentThreadId !== undefined ||
+      thread.hydraHead !== undefined ||
+      thread.isInPanel
+    ) return null;
+    if (this.revertingThreads.has(thread.id)) return null;
+    const turns = this.completedCueTurns(thread);
+    const latest = turns.at(-1);
+    if (!latest) return null;
+    if (!manual) {
+      if (this.threadCueLiveStatus(thread) !== "idle") return null;
+      if (thread.turn && thread.turn.status !== "done") return null;
+      if (latest.status !== "done") return null;
+    }
+    return { turns, latest };
+  }
+
+  private isThreadOnScreen(thread: ChatThread): boolean {
+    if (!this.windowActive) return false;
+    const selectedId = this.store.state.ui.selectedThreadId;
+    return thread.id === selectedId ||
+      (thread.isInPanel === true && thread.parentThreadId === selectedId) ||
+      (thread.hydraHead !== undefined && thread.hydraHead.leadId === selectedId);
+  }
+
+  /** Frozen automatic 18-second debounce. Only a stale/absent cue is queued;
+   *  the first cue additionally waits for the frozen 160-character substance
+   *  threshold so trivial acknowledgements do not burn background turns. */
+  private scheduleThreadCueIfDue(threadId: string, immediately = false): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    if (!thread) return;
+    const eligible = this.cueEligibility(thread);
+    if (!eligible?.latest) return;
+    const validCue = validThreadCue(thread.cue, eligible.turns);
+    if (validCue?.turnID === eligible.latest.id) return;
+    if (!validCue && eligible.turns.length === 1) {
+      const first = eligible.turns[0]!;
+      const hasEnoughText = Array.from(first.assistant.trim()).length >= THREAD_CUE_FIRST_TURN_MIN_ASSISTANT_CHARS;
+      if (!hasEnoughText && first.touchedPaths.length === 0) return;
+    }
+    if (this.cueStates.get(threadId)?.isGenerating === true) return;
+    const old = this.cueDebounceTimers.get(threadId);
+    if (old) clearTimeout(old);
+    this.cueDebounceTimers.delete(threadId);
+    if (immediately) {
+      void this.generateThreadCueNow(threadId, false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.cueDebounceTimers.delete(threadId);
+      void this.generateThreadCueNow(threadId, false);
+    }, THREAD_CUE_DEBOUNCE_MS);
+    timer.unref?.();
+    this.cueDebounceTimers.set(threadId, timer);
+  }
+
+  private flushCueForSelectionChange(previousThreadId: string | null, nextThreadId: string | null): void {
+    if (previousThreadId && previousThreadId !== nextThreadId) {
+      this.flushPendingThreadCueDebounce(previousThreadId);
+    }
+  }
+
+  private flushPendingThreadCueDebounce(threadId: string): void {
+    if (!this.cueDebounceTimers.has(threadId)) return;
+    const timer = this.cueDebounceTimers.get(threadId);
+    if (timer) clearTimeout(timer);
+    this.cueDebounceTimers.delete(threadId);
+    this.scheduleThreadCueIfDue(threadId, true);
+  }
+
+  /** Frozen warmThreadCue: hovering a sidebar row hydrates the released turn
+   *  shard needed to validate the cue anchor and count stale turns honestly.
+   *  Windows has no separate turn-index head, so the shard itself is the
+   *  platform equivalent of the frozen lightweight snapshot read. */
+  warmThreadCue(threadId: string): void {
+    const thread = this.mustThread(threadId);
+    if (thread.isArchived || thread.parentThreadId !== undefined || thread.hydraHead !== undefined) return;
+    this.ensureThreadLoaded(threadId);
+  }
+
+  /** Manual refresh from the header cue popover. It uses the same strict
+   *  eligibility as the frozen refresh action and bypasses only the debounce,
+   *  never the model switch, helper/archive/work exclusions, or parser. */
+  async refreshThreadCue(threadId: string): Promise<void> {
+    this.assertMutable();
+    const thread = this.mustThread(threadId);
+    // Frozen AppModel.refreshThreadCue: outer feature/archive/helper/head
+    // guards simply return; the runtime owns the user-visible failure note.
+    if (
+      this.isThreadCueOff() ||
+      thread.isArchived ||
+      thread.parentThreadId !== undefined ||
+      thread.hydraHead !== undefined
+    ) return;
+    const timer = this.cueDebounceTimers.get(threadId);
+    if (timer) clearTimeout(timer);
+    this.cueDebounceTimers.delete(threadId);
+    await this.generateThreadCueNow(threadId, true);
+  }
+
+  private async generateThreadCueNow(threadId: string, manual: boolean): Promise<void> {
+    this.ensureThreadLoaded(threadId);
+    const initial = this.store.state.threads.find((t) => t.id === threadId);
+    if (!initial) return;
+    const eligible = this.cueEligibility(initial, manual);
+    if (!eligible?.latest) {
+      if (manual) {
+        this.setCueState(threadId, {
+          refreshError: "Couldn't generate a cue right now. Try again.",
+        });
+      } else if (this.cueStates.get(threadId)?.isGenerating === true) {
+        this.setCueState(threadId, {});
+      }
+      return;
+    }
+    const gen = this.provider.generateThreadCue?.bind(this.provider);
+    const opts = this.textGenOptions();
+    if (!gen || !opts) {
+      if (manual) {
+        this.setCueState(threadId, {
+          refreshError: "No background model is available. Check Settings › Model selection.",
+        });
+      }
+      return;
+    }
+    const seq = this.bumpCueGen(threadId);
+    const expectedTurnId = eligible.latest.id;
+    const expectedTurnCount = eligible.turns.length;
+    const storedCue = validThreadCue(initial.cue, eligible.turns);
+    const previous = storedCue ? { goal: storedCue.goal, stage: storedCue.stage } : null;
+    const context = buildThreadCueContext(initial.messages);
+    if (!context.trim()) {
+      if (manual) {
+        this.setCueState(threadId, {
+          refreshError: "Couldn't generate a cue right now. Try again.",
+        });
+      }
+      return;
+    }
+    this.setCueState(threadId, { isGenerating: true });
+    try {
+      const raw = await this.cueGate.withCueGenerationSlot(
+        () => gen(initial.title, previous, context, { ...opts, allowsDefaultModel: manual }),
+        () => this.workGate !== "open" || this.cueGenerationGen.get(threadId) !== seq,
+      );
+      if (
+        this.workGate !== "open" ||
+        this.cueGenerationGen.get(threadId) !== seq
+      ) return;
+      const current = this.store.state.threads.find((t) => t.id === threadId);
+      if (!current) return;
+      const nowTurns = this.completedCueTurns(current);
+      const targetIndex = nowTurns.findIndex((turn) => turn.id === expectedTurnId);
+      if (targetIndex < 0) return;
+      const turnCount = targetIndex + 1;
+      const parsed = raw ? parseThreadCueOutput(raw, previous !== null) : null;
+      if (!parsed) {
+        if (manual) {
+          this.setCueState(threadId, {
+            refreshError: "Couldn't generate a cue right now. Try again.",
+          });
+        } else {
+          this.setCueState(threadId, {});
+        }
+        return;
+      }
+      if (parsed.kind === "keep") {
+        const existing = validThreadCue(current.cue, nowTurns) ?? storedCue;
+        if (!existing) {
+          if (manual) {
+            this.setCueState(threadId, {
+              refreshError: "Couldn't generate a cue right now. Try again.",
+            });
+          } else {
+            this.setCueState(threadId, {});
+          }
+          return;
+        }
+        // Frozen KEEP is not a no-op: the unchanged wording is re-anchored to
+        // the target turn so the stale-turn counter clears honestly.
+        current.cue = {
+          ...existing,
+          turnID: expectedTurnId,
+          turnCount,
+          updatedAt: Date.now(),
+        };
+      } else {
+        current.cue = {
+          goal: parsed.goal,
+          stage: parsed.stage,
+          turnID: expectedTurnId,
+          turnCount,
+          updatedAt: Date.now(),
+        };
+      }
+      this.store.update(() => {});
+      this.setCueState(threadId, {});
+      this.emit({ type: "thread-updated", thread: current });
+    } catch {
+      if (this.cueGenerationGen.get(threadId) === seq) {
+        if (manual) {
+          this.setCueState(threadId, {
+            refreshError: "Couldn't generate a cue right now. Try again.",
+          });
+        } else {
+          this.setCueState(threadId, {});
+        }
+      }
+    }
+  }
+
   private bumpPredictionGen(threadId: string): number {
     const next = (this.predictionGen.get(threadId) ?? 0) + 1;
     this.predictionGen.set(threadId, next);
@@ -6711,7 +7031,9 @@ export class Engine {
     // auto-continue wait — while it waits the thread still counts as
     // working (frozen stillWorking), so the failure leaves NO unread
     // mark and fires no completion: it isn't a finished result.
-    if (status === "done") this.maybeReviewTitle(thread);
+    if (status === "done") {
+      this.maybeReviewTitle(thread);
+    }
 
     const waitingForLimit = this.limitFinished(thread, turn.id, status);
 
@@ -6739,6 +7061,12 @@ export class Engine {
       (status === "done" && (this.nextBundleHasText(thread) || leadHeadsBusy));
     const userStopped = status === "cancelled" || status === "denied";
     const stillWorking = continues || waitingForLimit || leadHeadsBusy;
+    // Frozen turnFinished: cue scheduling happens only once the result is no
+    // longer continuing as work. Off-screen results bypass the debounce;
+    // visible ones keep the 18-second settle window.
+    if (status === "done" && !stillWorking) {
+      this.scheduleThreadCueIfDue(thread.id, !this.isThreadOnScreen(thread));
+    }
     if (!isHead) {
       const chimed =
         this.store.state.settings.chimeWhenFinished !== false &&
@@ -10576,6 +10904,7 @@ export class Engine {
     }
     thread.isInPanel = true;
     thread.updatedAt = now;
+    const previousThreadId = this.store.state.ui.selectedThreadId;
     this.store.update((d) => {
       d.ui.selectedThreadId = parentId;
       // A helper visible in the open panel is on screen by the renderer's
@@ -10588,6 +10917,7 @@ export class Engine {
     });
     this.emit({ type: "thread-updated", thread });
     this.emit({ type: "thread-selected", threadId: parentId });
+    this.flushCueForSelectionChange(previousThreadId, parentId);
     const parent = this.mustThread(parentId);
     if (parent.projectId === null) {
       this.announceThreadDirectory(parent.id, this.directoryForThread(parent));
@@ -10920,6 +11250,10 @@ export class Engine {
       }
     }
     thread.followUps = [];
+    this.cancelPendingThreadCue(thread.id);
+    if (thread.cue && !validThreadCue(thread.cue, threadCueConversationTurns(thread.messages))) {
+      delete thread.cue;
+    }
     this.clearPendingChimeraCasting(thread);
     this.handles.get(thread.id)?.cancel();
     this.handles.delete(thread.id);

@@ -835,6 +835,10 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("turns:cancel", (p) => engine.cancelTurn(p.threadId));
   handle("turns:continue", (p) => engine.continueTurn(p.threadId));
   handle("threads:predict-next", (p) => engine.predictNextPrompt(p.threadId, p.turnId));
+  handle("threads:warm-cue", (p) => {
+    engine.warmThreadCue(p.threadId);
+  });
+  handle("threads:refresh-cue", (p) => engine.refreshThreadCue(p.threadId));
   handle("hydra:stop", (p) => engine.stopHydraHead(p.threadId));
   handle("hydra:continue", (p) => engine.continueHydraHead(p.threadId));
   handle("hydra:clear-finished", (p) => engine.clearFinishedHydraHeads(p.threadId));
