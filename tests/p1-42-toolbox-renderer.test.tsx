@@ -464,7 +464,7 @@ describe("P1-42 mounted Toolbox Git actions", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(calls.filter((c) => c.channel === "git:create-branch")).toEqual([
-      { channel: "git:create-branch", payload: { threadId: "thread-1", name: "feature test" } },
+      { channel: "git:create-branch", payload: { threadId: "thread-1", name: "feature test", confirmedProjectSwitch: true } },
     ]);
     await act(async () => { m.root.unmount(); });
   });
@@ -508,13 +508,16 @@ describe("P1-42 mounted Toolbox Git actions", () => {
   });
 
   it("uses the plain create confirmation inside a worktree-bound thread", async () => {
-    const m = await mountElement(async (channel) => {
+    const calls: { channel: string; payload: unknown }[] = [];
+    const m = await mountElement(async (channel, payload) => {
+      calls.push({ channel, payload });
       if (channel === "git:branches")
         return {
           kind: "ready",
           detached: false,
           branches: [{ name: "main", isCurrent: true }],
         };
+      if (channel === "git:create-branch") return { kind: "ok", branch: "feature-test" };
       throw new Error("unexpected IPC channel: " + channel);
     }, createElement(BranchMenu, {
       threadId: "thread-1",
@@ -529,6 +532,17 @@ describe("P1-42 mounted Toolbox Git actions", () => {
     expect(m.container.toString()).not.toContain("This chat works in the project folder itself. Creating a branch here");
     expect(buttonByText(m.container, "Create")).toBeDefined();
     expect(m.container.toString()).not.toContain("Create here");
+    const input = Array.from(m.container.getElementsByTagName("input")).find((el) =>
+      (el.getAttribute("class") ?? "").includes("branch-input"),
+    );
+    await act(async () => { changeValue(input!, "feature test"); });
+    await act(async () => {
+      click(buttonByText(m.container, "Create"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(calls.filter((c) => c.channel === "git:create-branch")).toEqual([
+      { channel: "git:create-branch", payload: { threadId: "thread-1", name: "feature test", confirmedProjectSwitch: false } },
+    ]);
     await act(async () => { m.root.unmount(); });
   });
 

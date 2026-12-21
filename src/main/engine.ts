@@ -4699,13 +4699,16 @@ export class Engine {
     return this.worktrees.switchBranch(ctx.projectId, ctx.cwd, name);
   }
 
-  /** `git switch -c` moves HEAD too — same mid-turn refusal as switch. */
-  async createThreadBranch(threadId: string, name: string) {
+  /** `git switch -c` moves HEAD too — same mid-turn refusal and explicit
+   *  project-checkout confirmation as switch. */
+  async createThreadBranch(threadId: string, name: string, confirmedProjectSwitch = false) {
     this.assertMutable();
     const thread = this.mustThread(threadId);
     this.ensureThreadLoaded(threadId);
     if (thread.turn && (thread.turn.status === "running" || thread.turn.status === "waiting-approval"))
       return { kind: "unavailable" as const, reason: "turn-active" };
+    if (!thread.worktreeDir && !confirmedProjectSwitch)
+      return { kind: "rejected" as const, reason: "project-switch-unconfirmed" };
     const ctx = this.threadGitContext(threadId);
     if (!ctx || !this.worktrees) return { kind: "unavailable" as const, reason: "no-directory" };
     return this.worktrees.createBranch(ctx.projectId, ctx.cwd, name);

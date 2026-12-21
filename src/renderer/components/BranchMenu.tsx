@@ -207,7 +207,7 @@ export function BranchMenu(props: {
   const doCreate = (): void => {
     setNote(null);
     const threadId = props.threadId;
-    callApi("git:create-branch", { threadId, name: nameText })
+    callApi("git:create-branch", { threadId, name: nameText, confirmedProjectSwitch: !props.worktree })
       .then((r) => {
         if (threadRef.current !== threadId) return;
         const res = r as BranchOpResult;
