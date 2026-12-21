@@ -96,6 +96,7 @@ import {
   chimeraPresetAt,
   chimeraPresets as effectiveChimeraPresets,
   chimeraRoleKey,
+  boundChimeraRoleTitle,
   applyChimeraRoleProposalToPresets,
   buildChimeraRoleAnalysisPrompt,
   type ChimeraPick,
@@ -8349,6 +8350,7 @@ export class Engine {
         )?.id ?? lead.projectId)
       : lead.projectId;
     const provider = lead.provider ?? "codex";
+    const boundedChimeraRole = boundChimeraRoleTitle(chimeraRole);
     const head: ChatThread = {
       id: randomUUID(),
       projectId,
@@ -8377,7 +8379,7 @@ export class Engine {
         headIndex,
         name: persona.name,
         task: d.task,
-        ...(chimeraRole?.trim() ? { chimeraRole: chimeraRole.trim() } : {}),
+        ...(boundedChimeraRole ? { chimeraRole: boundedChimeraRole } : {}),
 
         batchId,
         status: "running",

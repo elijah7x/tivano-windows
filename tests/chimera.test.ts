@@ -52,6 +52,16 @@ describe("chimeraPickLabel", () => {
   });
 });
 
+describe("boundChimeraRoleTitle", () => {
+  it("keeps model-authored head telemetry within the persisted 200-character cap", async () => {
+    const { boundChimeraRoleTitle } = await import("../src/shared/chimera");
+    const overlong = ` ${"r".repeat(240)} `;
+    expect(boundChimeraRoleTitle(overlong)).toBe("r".repeat(200));
+    expect(boundChimeraRoleTitle("   ")).toBeUndefined();
+    expect(boundChimeraRoleTitle(undefined)).toBeUndefined();
+  });
+});
+
 describe("chimera role analysis proposals", () => {
   const providers = [{
     id: "codex",
@@ -164,6 +174,43 @@ describe("chimera role analysis proposals", () => {
       specialty: "Trace API behavior.",
       enabled: true,
     });
+  });
+
+  it("never persists an overlong proposed specialty, even when called directly", async () => {
+    const { applyChimeraRoleProposalToPresets, parseChimeraRoleProposal } = await import("../src/shared/chimera");
+    const overlong = "x".repeat(1001);
+    expect(parseChimeraRoleProposal(JSON.stringify([
+      { name: "Existing", prompt: overlong },
+    ]))).toBeNull();
+    const result = applyChimeraRoleProposalToPresets([
+      {
+        id: "proposal-overlong", name: "Existing", prompt: overlong,
+        enabled: true, isApplicable: true,
+      },
+    ], [
+      { id: "custom-existing", name: "Existing", specialty: "Safe prompt", enabled: true },
+    ], providers);
+    expect(result.applied).toBe(0);
+    expect(result.presets[0]).toMatchObject({ specialty: "Safe prompt" });
+  });
+
+  it("does not grow the proposal-applied library beyond the persisted 64-preset cap", async () => {
+    const { applyChimeraRoleProposalToPresets } = await import("../src/shared/chimera");
+    const current = Array.from({ length: 64 }, (_, index) => ({
+      id: `custom-${index}`,
+      name: `Role ${index}`,
+      specialty: "Safe prompt",
+      enabled: true,
+    }));
+    const result = applyChimeraRoleProposalToPresets([
+      {
+        id: "proposal-new", name: "New role", prompt: "Useful bounded work.",
+        enabled: true, isApplicable: true,
+      },
+    ], current, providers);
+    expect(result.applied).toBe(0);
+    expect(result.presets).toHaveLength(64);
+    expect(result.presets.some((preset) => preset.name === "New role")).toBe(false);
   });
 
   it("builds the frozen read-only 30-day digest and proposal contract", async () => {

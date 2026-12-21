@@ -90,6 +90,17 @@ export function chimeraRoleKey(role: string): string {
   return role.trim().toLowerCase();
 }
 
+/** Persisted `hydraHead.chimeraRole` cap from the Windows store schema. */
+export const CHIMERA_ROLE_TITLE_MAX = 200;
+
+/** Model-authored role titles are telemetry, not trusted schema-shaped data:
+ *  keep the useful prefix but never persist a value the loader must reject. */
+export function boundChimeraRoleTitle(role: string | undefined): string | undefined {
+  const trimmed = role?.trim() ?? "";
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, CHIMERA_ROLE_TITLE_MAX);
+}
+
 export function chimeraBuiltin(id: string): ChimeraBuiltin | undefined {
   return CHIMERA_BUILTINS.find((b) => b.id === id);
 }
@@ -296,6 +307,11 @@ export interface ChimeraRoleProposal {
   rejectedCount: number;
 }
 
+/** Windows persistence caps from the store schema; model output must never
+ *  write a settings document the next launch would reject as corrupt. */
+export const CHIMERA_PRESET_PROMPT_MAX = 1000;
+export const CHIMERA_PRESET_COUNT_MAX = 64;
+
 function proposalString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -334,7 +350,7 @@ function proposalItemBoundsValid(item: {
 }): boolean {
   return item.id.length <= 120 &&
     item.name.length <= 100 &&
-    item.prompt.length <= 1500 &&
+    item.prompt.length <= CHIMERA_PRESET_PROMPT_MAX &&
     (item.reason?.length ?? 0) <= 500 &&
     (item.pick?.provider?.length ?? 0) <= 100 &&
     (item.pick?.model?.length ?? 0) <= 200 &&
@@ -502,6 +518,11 @@ export function applyChimeraRoleProposalToPresets(
     if (!item.enabled || !proposalItemApplicable(item)) continue;
     const validatedPick = validateChimeraProposalPick(item.pick, providers);
     const trimmedPrompt = item.prompt.trim();
+    // The proposal card is model output. Even a caller that bypasses the
+    // parser/IPC validators must never persist a specialty the store schema
+    // would reject on the next launch.
+    if (trimmedPrompt.length > CHIMERA_PRESET_PROMPT_MAX) continue;
+    let didApply = false;
     if (item.builtin) {
       const builtin = chimeraBuiltin(item.builtin);
       if (!builtin) continue;
@@ -516,7 +537,8 @@ export function applyChimeraRoleProposalToPresets(
         if (merged) updated.pick = merged;
         else delete updated.pick;
         next[index] = updated;
-      } else {
+        didApply = true;
+      } else if (next.length < CHIMERA_PRESET_COUNT_MAX) {
         next.push({
           id: uniquePresetId(next, `builtin-${builtin.id}`, `builtin-${builtin.id}`),
           specialty: customSpecialty,
@@ -524,8 +546,9 @@ export function applyChimeraRoleProposalToPresets(
           builtin: builtin.id,
           enabled: true,
         });
+        didApply = true;
       }
-      applied += 1;
+      if (didApply) applied += 1;
       continue;
     }
 
@@ -546,7 +569,8 @@ export function applyChimeraRoleProposalToPresets(
       if (merged) updated.pick = merged;
       else delete updated.pick;
       next[index] = updated;
-    } else {
+      didApply = true;
+    } else if (next.length < CHIMERA_PRESET_COUNT_MAX) {
       next.push({
         id: uniquePresetId(next, item.id, `custom-proposal-${applied + 1}`),
         name: trimmedName,
@@ -554,8 +578,9 @@ export function applyChimeraRoleProposalToPresets(
         ...(validatedPick ? { pick: validatedPick } : {}),
         enabled: true,
       });
+      didApply = true;
     }
-    applied += 1;
+    if (didApply) applied += 1;
   }
   return { presets: chimeraOrderedPresets(next), applied };
 }

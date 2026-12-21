@@ -24,6 +24,7 @@ import {
 } from "./validate";
 import { APPEARANCE_MODES, APP_LANGUAGE_IDS, RUNTIME_MODES, THEME_IDS, THEME_STYLE_IDS, TURN_TEXT_LIMIT, WEATHER_WINDOW_MODES } from "./types";
 import { SHORTCUT_COMMANDS, type KeyChord } from "./shortcuts";
+import { CHIMERA_PRESET_PROMPT_MAX } from "./chimera";
 import type { ModelPreference } from "./modelList";
 
 // F27 shortcut overrides: command ids only, chord|null values (frozen
@@ -116,7 +117,7 @@ const vChimeraRoleProposalItem = vObject({
     ] as const),
   ),
   name: vMaxString(100),
-  prompt: vMaxString(1500),
+  prompt: vMaxString(CHIMERA_PRESET_PROMPT_MAX),
   enabled: vBoolean,
   pick: vOptional(vChimeraPick),
   reason: vOptional(vMaxString(500)),
