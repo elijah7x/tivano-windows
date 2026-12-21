@@ -638,7 +638,7 @@ export function SettingsModal(props: {
         );
 
       case "hydra":
-        return <HydraSection settings={settings} />;
+        return <HydraSection settings={settings} onCloseSettings={props.onClose} />;
 
       case "connections":
         return (

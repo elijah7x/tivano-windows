@@ -98,6 +98,23 @@ const vChimeraPreset = vObject({
   ),
   enabled: vOptional(vBoolean),
 });
+const vChimeraRoleProposalItem = vObject({
+  id: vNonEmptyString(120),
+  builtin: vOptional(
+    vEnum([
+      "scout", "writer", "researcher", "tester", "builder", "designer",
+      "reviewer", "solver", "secops", "data", "performance", "migrator",
+      "media3D", "localizer", "product", "redTeam",
+    ] as const),
+  ),
+  name: vMaxString(100),
+  prompt: vMaxString(1500),
+  enabled: vBoolean,
+  pick: vOptional(vChimeraPick),
+  reason: vOptional(vMaxString(500)),
+  isApplicable: vBoolean,
+});
+
 const vChimeraRoleOtherPicks: Validator<Record<string, import("./chimera").ChimeraPick>> = (v) => {
   if (typeof v !== "object" || v === null || Array.isArray(v))
     throw new ValidationError("expected object");
@@ -345,6 +362,8 @@ export const REQUEST_CHANNELS = [
   "wallpaper:softness",
   "wallpaper:data",
   "hydra:catalog",
+  "chimera:start-role-analysis",
+  "chimera:apply-role-proposal",
   "hydra:stop",
   "hydra:continue",
   "hydra:clear-finished",
@@ -911,6 +930,13 @@ export const requestValidators = {
   // F21: read-only Hydra catalog view for the pair editor + cookbook —
   // renderer never names a provider/model id it wasn't shown.
   "hydra:catalog": vObject({}),
+  // P1-48: prepare a standalone read-only analysis chat; the prompt is
+  // returned for a user-reviewed draft, never sent automatically.
+  "chimera:start-role-analysis": vObject({}),
+  // P1-48: apply only the proposal rows the user explicitly left enabled.
+  "chimera:apply-role-proposal": vObject({
+    items: vArray(vChimeraRoleProposalItem, 64),
+  }),
   // F22: stop a running head — renderer names only the opaque thread id
   // it was shown in the Hydra panel.
   "hydra:stop": vObject({ threadId: vId }),

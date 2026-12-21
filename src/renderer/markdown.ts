@@ -689,6 +689,9 @@ export interface MarkdownLabels {
    * lives outside this pure pass so the parser stays dependency-free.
    */
   renderDelegation?: (body: string, sent: boolean) => ReactNode;
+  /** P1-48: a fenced ```chimera-roles analysis proposal renders as the
+   *  review/apply card it stands for, never the raw JSON. */
+  renderRoleProposal?: (body: string, streaming: boolean) => ReactNode;
 }
 
 /**
@@ -829,6 +832,16 @@ function renderBlocks(
             "div",
             { key, className: "md-delegation" },
             labels.renderDelegation(buf.join("\n"), langSafe !== "hydra"),
+          ),
+        );
+        continue;
+      }
+      if (labels?.renderRoleProposal && langSafe === "chimera-roles") {
+        push(
+          createElement(
+            "div",
+            { key, className: "md-chimera-proposal" },
+            labels.renderRoleProposal(buf.join("\n"), streaming),
           ),
         );
         continue;

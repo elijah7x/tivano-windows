@@ -94,8 +94,12 @@ import {
   chimeraEffectivePrompt,
   chimeraPickProviderResolution,
   chimeraPresetAt,
+  chimeraPresets as effectiveChimeraPresets,
   chimeraRoleKey,
+  applyChimeraRoleProposalToPresets,
+  buildChimeraRoleAnalysisPrompt,
   type ChimeraPick,
+  type ChimeraRoleProposalItem,
 } from "../shared/chimera";
 import { threadNeedsAttention } from "../shared/skylight";
 import {
@@ -2234,7 +2238,6 @@ export class Engine {
       if (k.startsWith(id + ":")) this.hydraRounds.delete(k);
     this.hydraRefunds.delete(id);
     this.hydraBudgetGen.delete(id);
-    this.chimeraLastPicks.delete(id);
     for (const k of [...this.hydraCaptures.keys()])
       if (k.startsWith(id + ":")) this.hydraCaptures.delete(k);
   }
@@ -5575,7 +5578,7 @@ export class Engine {
       id: string;
       label: string;
       ready: boolean;
-      models: { id: string; name: string; efforts: string[] }[];
+      models: { id: string; name: string; efforts: string[]; isDefault?: boolean | undefined }[];
       defaultModel?: string | undefined;
     }[];
   }> {
@@ -5584,7 +5587,7 @@ export class Engine {
       id: string;
       label: string;
       ready: boolean;
-      models: { id: string; name: string; efforts: string[] }[];
+      models: { id: string; name: string; efforts: string[]; isDefault?: boolean | undefined }[];
       defaultModel?: string | undefined;
     } = { id: desc.mode, label: desc.label, ready: true, models: [] };
     if (desc.mode === "codex") {
@@ -5594,11 +5597,86 @@ export class Engine {
           id: m.id,
           name: m.name,
           efforts: m.efforts,
+          ...(m.isDefault ? { isDefault: true } : {}),
         }));
         entry.defaultModel = cat.models.find((m) => m.isDefault)?.id;
       }
     }
     return { providers: [entry] };
+  }
+
+  /** P1-48 / frozen AppModel.startChimeraRoleAnalysis: create a standalone
+   *  chat and hand its read-only 30-day brief back as a draft. Nothing is
+   *  sent automatically; the user reviews and starts the analysis turn. */
+  async startChimeraRoleAnalysis(): Promise<{ threadId: string; prompt: string }> {
+    const settings = this.store.state.settings;
+    const catalog = await this.hydraCatalog();
+    const projectNames = new Map(
+      this.store.state.projects.map((project) => [project.id, project.name] as const),
+    );
+    const prompt = buildChimeraRoleAnalysisPrompt({
+      now: Date.now(),
+      threads: this.store.state.threads.map((thread) => ({
+        title: thread.title,
+        createdAt: thread.createdAt,
+        updatedAt: thread.updatedAt,
+        ...(thread.activityAt !== undefined ? { activityAt: thread.activityAt } : {}),
+        projectId: thread.projectId,
+        ...(thread.projectId && projectNames.get(thread.projectId)
+          ? { projectName: projectNames.get(thread.projectId)! }
+          : {}),
+        ...(thread.provider ? { provider: thread.provider } : {}),
+        ...(thread.parentThreadId !== undefined ? { parentThreadId: thread.parentThreadId } : {}),
+        ...(thread.hydraHead
+          ? {
+              hydraHead: {
+                status: thread.hydraHead.status,
+                ...(thread.hydraHead.elapsedMs !== undefined ? { elapsedMs: thread.hydraHead.elapsedMs } : {}),
+                ...(thread.hydraHead.finishedAt !== undefined ? { finishedAt: thread.hydraHead.finishedAt } : {}),
+                spawnedAt: thread.hydraHead.spawnedAt,
+                batchId: thread.hydraHead.batchId,
+                ...(thread.hydraHead.chimeraRole ? { chimeraRole: thread.hydraHead.chimeraRole } : {}),
+              },
+            }
+          : {}),
+        ...(thread.hydraReviews
+          ? {
+              hydraReviews: thread.hydraReviews.map((review) => ({
+                batchId: review.batchId,
+                findingCount: review.findingCount,
+                createdAt: review.createdAt,
+              })),
+            }
+          : {}),
+        ...(thread.subagentMode ? { subagentMode: thread.subagentMode } : {}),
+        ...(thread.codexModel ? { codexModel: thread.codexModel } : {}),
+        ...(thread.codexModelReported ? { codexModelReported: thread.codexModelReported } : {}),
+        ...(thread.codexEffort ? { codexEffort: thread.codexEffort } : {}),
+        ...(thread.codexEffortReported ? { codexEffortReported: thread.codexEffortReported } : {}),
+      })),
+      presets: effectiveChimeraPresets(settings.chimeraPresets),
+      providers: catalog.providers,
+      rolePicks: this.store.state.threads.flatMap((thread) =>
+        Object.entries(thread.chimeraLastPicks ?? {}).map(([role, pick]) => ({ role, pick }))
+      ),
+    });
+    const thread = this.createThread(null, "Adaptive role analysis");
+    return { threadId: thread.id, prompt };
+  }
+
+  /** P1-48 / frozen AppModel.applyChimeraRoleProposal: apply only the rows
+   *  the user left enabled in the proposal card. Disabled rows never delete
+   *  existing roles; an omitted proposal pick means Follow the lead, while
+   *  an invalid/provider-pruned pick preserves the prior role settings. */
+  async applyChimeraRoleProposal(
+    items: readonly ChimeraRoleProposalItem[],
+  ): Promise<{ applied: number }> {
+    this.assertMutable();
+    const catalog = await this.hydraCatalog();
+    const current = effectiveChimeraPresets(this.store.state.settings.chimeraPresets);
+    const result = applyChimeraRoleProposalToPresets(items, current, catalog.providers);
+    if (result.applied > 0) this.setSettings({ chimeraPresets: result.presets });
+    return { applied: result.applied };
   }
 
   /**
@@ -7067,11 +7145,6 @@ export class Engine {
       castPick?: ChimeraPick;
     }[]
   >();
-  /** P2-76: per-thread remembered explicit picks keyed by normalized role. */
-  private readonly chimeraLastPicks = new Map<
-    string,
-    Record<string, ChimeraPick>
-  >();
   /** Pairs whose heads-provider note this lead already heard once per
    *  job (frozen hydraFallbackNoted, per lead+pair). */
   private readonly hydraFallbackNoted = new Set<string>();
@@ -7550,7 +7623,7 @@ export class Engine {
         : undefined;
       const role =
         d.role || (identityPreset ? chimeraBriefName(identityPreset) : "") || d.task;
-      const rememberedRaw = this.chimeraLastPicks.get(lead.id)?.[chimeraRoleKey(role)];
+      const rememberedRaw = lead.chimeraLastPicks?.[chimeraRoleKey(role)];
       const remembered =
         rememberedRaw &&
         chimeraPickProviderResolution(rememberedRaw, mode).kind !== "unavailable"
@@ -7625,7 +7698,7 @@ export class Engine {
     const mode = this.provider.descriptor.mode;
     const batches: string[] = [];
     const skippedByBatch = new Map<string, string[]>();
-    const remembered = { ...(this.chimeraLastPicks.get(threadId) ?? {}) };
+    const remembered = { ...(thread.chimeraLastPicks ?? {}) };
     let rememberedChanged = false;
     let confirmedCount = 0;
 
@@ -7667,7 +7740,7 @@ export class Engine {
       }
     }
 
-    if (rememberedChanged) this.chimeraLastPicks.set(threadId, remembered);
+    if (rememberedChanged) thread.chimeraLastPicks = remembered;
     if (queue.length === 0) this.hydraWaiting.delete(threadId);
     delete thread.chimeraCasting;
     this.store.update(() => {});
@@ -7805,7 +7878,8 @@ export class Engine {
       persona = personaAt(headIndex);
     }
 
-    const head = this.insertHeadThread(lead, d, persona, headIndex, batchId);
+    const head = this.insertHeadThread(lead, d, persona, headIndex, batchId,
+      d.role || (identityPreset ? chimeraBriefName(identityPreset) : undefined));
     if (!head) return this.refuseDelegation(lead, "the thread store is full");
     // A store that stopped owning writes (the engine shut down while the
     // delegation streamed) never persisted the head — there is nothing
@@ -7938,6 +8012,7 @@ export class Engine {
     persona: HydraPersona,
     headIndex: number,
     batchId: string,
+    chimeraRole?: string,
   ): ChatThread | null {
     const projectId = d.project
       ? (this.store.state.projects.find(
@@ -7973,6 +8048,8 @@ export class Engine {
         headIndex,
         name: persona.name,
         task: d.task,
+        ...(chimeraRole?.trim() ? { chimeraRole: chimeraRole.trim() } : {}),
+
         batchId,
         status: "running",
         spawnedAt: Date.now(),

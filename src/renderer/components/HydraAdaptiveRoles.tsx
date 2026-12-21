@@ -27,7 +27,7 @@ import {
   type ChimeraPick,
   type ChimeraPreset,
 } from "../../shared/chimera";
-import { tryCall } from "../client";
+import { api, clientStore, tryCall } from "../client";
 import { useT } from "../locale";
 import {
   ChromeButton,
@@ -40,7 +40,7 @@ export interface AdaptiveCatalogProvider {
   id: string;
   label: string;
   ready: boolean;
-  models: { id: string; name: string; efforts: string[] }[];
+  models: { id: string; name: string; efforts: string[]; isDefault?: boolean | undefined }[];
   defaultModel?: string | undefined;
 }
 
@@ -152,7 +152,7 @@ function effortOptions(models: { id: string; efforts: string[] }[], modelId: str
   return [...seen];
 }
 
-function PickFields(props: {
+export function ChimeraPickFields(props: {
   providers: AdaptiveCatalogProvider[];
   pick: ChimeraPick | undefined;
   unavailablePick?: ChimeraPick | undefined;
@@ -258,7 +258,7 @@ function ColumnModelPanel(props: {
   return (
     <div className="chimera-inline-panel" data-testid="chimera-column-editor">
       <h5>{t("Column model")}</h5>
-      <PickFields
+      <ChimeraPickFields
         providers={props.providers}
         pick={staged}
         unavailablePick={staged}
@@ -306,7 +306,7 @@ function OtherModelPanel(props: {
   return (
     <div className="chimera-inline-panel chimera-other-editor" data-testid="chimera-other-editor">
       <h5>{props.roleName}</h5>
-      <PickFields
+      <ChimeraPickFields
         providers={props.providers}
         pick={staged}
         unavailablePick={props.currentPick}
@@ -449,7 +449,7 @@ function NewCustomRolePanel(props: {
         />
       </div>
       {usesModel && (
-        <PickFields
+        <ChimeraPickFields
           providers={props.providers}
           pick={pick}
           onChange={setPick}
@@ -549,7 +549,7 @@ function RoleLibraryPanel(props: {
                   </div>
                   {pickerOpen && (
                     <div className="chimera-library-picker">
-                      <PickFields
+                      <ChimeraPickFields
                         providers={props.providers}
                         pick={staged}
                         onChange={setStaged}
@@ -577,6 +577,7 @@ function RoleLibraryPanel(props: {
 export function HydraAdaptiveRoles(props: {
   settings: Settings;
   providers: AdaptiveCatalogProvider[];
+  onCloseSettings?: (() => void) | undefined;
 }): React.JSX.Element {
   const t = useT();
   const { settings, providers } = props;
@@ -604,6 +605,7 @@ export function HydraAdaptiveRoles(props: {
   const [otherEditor, setOtherEditor] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
+  const [analysisStarting, setAnalysisStarting] = useState(false);
   const autoDispatch = settings.chimeraAutoDispatch === true;
   const enabledPresets = presets.filter((preset) => preset.enabled !== false);
   const disabledCount = presets.length - enabledPresets.length;
@@ -612,6 +614,19 @@ export function HydraAdaptiveRoles(props: {
     (builtin) => !builtin.isDefaultCore && !existingBuiltins.has(builtin.id),
   ).length;
   const libraryCount = disabledCount + unaddedLibraryCount;
+
+  const startAnalysis = (): void => {
+    if (analysisStarting) return;
+    setAnalysisStarting(true);
+    api().invoke("chimera:start-role-analysis", {})
+      .then((result) => {
+        const made = result as { threadId: string; prompt: string };
+        clientStore.setDraft(made.threadId, made.prompt);
+        props.onCloseSettings?.();
+      })
+      .catch(() => {})
+      .finally(() => setAnalysisStarting(false));
+  };
 
   const writePresets = (next: ChimeraPreset[], extra: Record<string, unknown> = {}) =>
     tryCall("settings:set", { chimeraPresets: next, ...extra });
@@ -752,6 +767,9 @@ export function HydraAdaptiveRoles(props: {
         <h3 className="chrome-section-title">{t("Adaptive roles")}</h3>
         <span className="chrome-section-spacer" aria-hidden="true" />
         <span className="chrome-section-trailing">
+          <ChromeButton size="compact" disabled={analysisStarting} onClick={startAnalysis}>
+            {analysisStarting ? t("Preparing analysis…") : t("Analyze & configure")}
+          </ChromeButton>{" "}
           <ChromeButton size="compact" aria-expanded={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}>
             {libraryCount > 0 ? t("Role library (%lld)", String(libraryCount)) : t("Role library")}
           </ChromeButton>{" "}

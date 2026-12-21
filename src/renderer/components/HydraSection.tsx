@@ -809,7 +809,7 @@ function ReviewEditor(props: {
   );
 }
 
-export function HydraSection(props: { settings: Settings }): React.JSX.Element {
+export function HydraSection(props: { settings: Settings; onCloseSettings?: (() => void) | undefined }): React.JSX.Element {
   const t = useT();
   const { settings } = props;
   const [catalog, setCatalog] = useState<HydraCatalogView | null>(null);
@@ -1020,7 +1020,7 @@ export function HydraSection(props: { settings: Settings }): React.JSX.Element {
         )}
       </ChromeCard>
 
-      <HydraAdaptiveRoles settings={settings} providers={providers} />
+      <HydraAdaptiveRoles settings={settings} providers={providers} onCloseSettings={props.onCloseSettings} />
 
       <h4>
         {t("Execution & panels")}
