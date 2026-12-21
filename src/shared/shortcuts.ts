@@ -1,7 +1,9 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Configurable keyboard shortcuts (F27) — a port of the frozen
-// `Shortcuts.swift` KeyChord/AppShortcut/ShortcutStore model. A chord is a
+// Configurable keyboard shortcuts (F27) — ported from Tivano for macOS
+// v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+// `Tivano/Core/Models/Shortcuts.swift` KeyChord/AppShortcut/ShortcutStore.
+// A chord is a
 // PHYSICAL key (KeyboardEvent.code, position-based like the frozen macOS
 // keyCode) plus four modifier flags. `mod` is the platform primary
 // modifier — Cmd on macOS, Ctrl on Windows/Linux; `ctrl` is the literal
@@ -247,7 +249,7 @@ export function keyLabel(code: string): string | null {
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   if (/^Numpad[0-9]$/.test(code)) return `Num ${code.slice(6)}`;
-  if (/^F(?:[1-9]|1[0-9]|20)$/.test(code)) return code;
+  if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
   if (PUNCT.has(code)) return PUNCT_GLYPHS[code] ?? code;
   return SPECIAL_LABELS[code] ?? null;
 }
@@ -266,6 +268,67 @@ const PUNCT_GLYPHS: Record<string, string> = {
   Backquote: "`",
 };
 
+/** DOM physical key code to the key half of an Electron accelerator.
+ *  Electron has no NumpadEnter accelerator and cannot express the
+ *  layout-specific NumpadComma/NumpadEqual or international fallback keys;
+ *  those return null so callers fail honestly instead of registering a
+ *  different physical chord. */
+export function acceleratorKeyFromCode(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^Numpad[0-9]$/.test(code)) return `num${code.slice(6)}`;
+  if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+  if (PUNCT_GLYPHS[code]) return PUNCT_GLYPHS[code];
+  return ACCELERATOR_SPECIAL[code] ?? null;
+}
+
+const ACCELERATOR_SPECIAL: Record<string, string> = {
+  Enter: "Enter",
+  Tab: "Tab",
+  Space: "Space",
+  Backspace: "Backspace",
+  Delete: "Delete",
+  Insert: "Insert",
+  Escape: "Escape",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  CapsLock: "Capslock",
+  NumLock: "Numlock",
+  ScrollLock: "Scrolllock",
+  PrintScreen: "PrintScreen",
+  NumpadAdd: "numadd",
+  NumpadSubtract: "numsub",
+  NumpadMultiply: "nummult",
+  NumpadDivide: "numdiv",
+  NumpadDecimal: "numdec",
+  AudioVolumeUp: "VolumeUp",
+  AudioVolumeDown: "VolumeDown",
+  AudioVolumeMute: "VolumeMute",
+  MediaTrackNext: "MediaNextTrack",
+  MediaTrackPrevious: "MediaPreviousTrack",
+  MediaStop: "MediaStop",
+  MediaPlayPause: "MediaPlayPause",
+};
+
+/** Electron accelerator for a chord, or null when the physical key cannot
+ *  be represented honestly by Electron on this platform. */
+export function acceleratorFromChord(chord: KeyChord): string | null {
+  const key = acceleratorKeyFromCode(chord.key);
+  if (!key) return null;
+  const parts: string[] = [];
+  if (chord.ctrl) parts.push("Ctrl");
+  if (chord.alt) parts.push("Alt");
+  if (chord.shift) parts.push("Shift");
+  if (chord.mod) parts.push("CommandOrControl");
+  parts.push(key);
+  return parts.join("+");
+}
 /** "⌘⇧K" / "Ctrl+Shift+K" — modifier symbols first, frozen order
  *  ⌃⌥⇧⌘ (darwin) or Ctrl+Alt+Shift+Mod (elsewhere). */
 export function chordLabel(chord: KeyChord, isDarwin: boolean): string {

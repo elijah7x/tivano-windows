@@ -873,6 +873,8 @@ export const zhHant: Record<string, string> = {
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.": "在任意應用程式上方開啟快速對話框。按 Return 鍵即可作為新對話送出，位置與所用模型皆與一般新對話相同。",
   "Another app or Windows is using this shortcut. Choose another.":
     "另一個 App 或 Windows 正在使用此快速鍵。請選擇其他快速鍵。",
+  "This key cannot be registered as a global shortcut. Choose another.":
+    "此按鍵無法註冊為全域快速鍵。請選擇其他快速鍵。",
   "Opens or hides the quick chat box.": "顯示或隱藏快速對話框。",
   "Model for this message": "此訊息使用的模型",
   "Carry draft into Tivano": "將草稿帶入 Tivano",

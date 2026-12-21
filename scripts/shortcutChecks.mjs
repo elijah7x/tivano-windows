@@ -1,11 +1,23 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shortcut e2e checks: v3.4 exposes only the Quick chat recorder in
-// Settings, where a physical chord still passes the frozen refusal rules
-// (conflict, typing-key and system-reserved refusals). Legacy stored
-// overrides stay compatible, and the default chords DO the real commands —
+// Settings. That recorder applies only v3.4's usable-modifier validation,
+// not the retired general editor's conflict or system-reserved rules.
+// Legacy stored overrides stay compatible, and default chords run commands —
 // palette toggle, thread navigation, stop, direct archive, prompted
 // archive, queue-behind-turn.
+
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright-core";
+import { boundedClose } from "./closeBound.mjs";
+import { resolveEvidenceDir } from "./evidenceDir.mjs";
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(SCRIPT_DIR, "..");
 
 export async function runShortcutChecks({
   launch,
@@ -75,30 +87,61 @@ export async function runShortcutChecks({
     quickDefault,
   );
 
-  // --- record a NEW chord for Quick chat: Ctrl+Shift+S -------------------
+  // --- record a NEW punctuation chord for Quick chat: Ctrl+Shift+] ----------
   await quickButton.click();
   await page.locator(".quick-shortcut-popover").waitFor({ timeout: 5000 });
-  await press("Control+Shift+s");
+  await press("Control+Shift+BracketRight");
   const quickRecorded = await until(async () => {
     const v = (await quickButton.textContent())?.trim();
-    return v === "Ctrl+Shift+S" ? v : undefined;
+    return v === "Ctrl+Shift+]" ? v : undefined;
   });
-  verify("SC-04 Ctrl+Shift+S recorded for Quick chat", quickRecorded === "Ctrl+Shift+S", quickRecorded);
+  verify("SC-04 physical punctuation chord recorded for Quick chat", quickRecorded === "Ctrl+Shift+]", quickRecorded);
 
   // --- v3.4 validation: a chord needs Ctrl/Alt (⌘/⌃/⌥ on macOS), but the
   // retired general-editor conflict and reserved-chord rules do not apply.
   await quickButton.click();
   await page.locator(".quick-shortcut-popover").waitFor({ timeout: 5000 });
+  await page.keyboard.down("Control");
   await page.keyboard.down("Shift");
-  await page.keyboard.down("s");
+  await page.keyboard.up("Shift");
+  const previewCaps = await until(async () => {
+    const caps = await page.locator(".quick-keycap").allTextContents();
+    return caps.length === 2 && caps[0] === "Ctrl" && caps[1] === "A" ? caps : undefined;
+  });
+  verify(
+    "SC-05a unlatched keycaps refresh when a modifier is released",
+    previewCaps?.length === 2 && previewCaps[0] === "Ctrl" && previewCaps[1] === "A",
+    previewCaps,
+  );
+  await page.keyboard.up("Control");
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("KeyS");
   const typing = await page.locator(".quick-shortcut-message").textContent({ timeout: 5000 }).catch(() => "");
   verify(
     "SC-05 shift-only typing chord refused",
     typing?.includes("Add Ctrl or Alt so the shortcut works in every app.") === true,
     typing,
   );
-  await page.keyboard.up("s");
   await page.keyboard.up("Shift");
+  const latchedCaps = await page.locator(".quick-keycap").allTextContents();
+  verify(
+    "SC-05b a judged chord keeps its captured keycaps until every key is released",
+    latchedCaps.length === 2 && latchedCaps[0] === "Shift" && latchedCaps[1] === "S",
+    latchedCaps,
+  );
+  await page.keyboard.up("KeyS");
+  await page.keyboard.down("Control");
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("NumpadEnter");
+  const unmappableTyping = await page.locator(".quick-shortcut-message").textContent({ timeout: 5000 }).catch(() => "");
+  verify(
+    "SC-05c physically distinct NumpadEnter is refused as unmappable",
+    unmappableTyping?.includes("This key cannot be a shortcut.") === true,
+    unmappableTyping,
+  );
+  await page.keyboard.up("NumpadEnter");
+  await page.keyboard.up("Shift");
+  await page.keyboard.up("Control");
   await press("Control+k"); // owned by the in-app palette, still recordable here in v3.4
   const conflictAccepted = await until(async () => {
     const v = (await quickButton.textContent())?.trim();
@@ -109,6 +152,50 @@ export async function runShortcutChecks({
     conflictAccepted === "Ctrl+K",
     conflictAccepted,
   );
+
+  // --- real Electron registration state distinguishes unsupported keys ------
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      shortcuts: {
+        quickChat: { key: "F20", mod: true, ctrl: false, alt: true, shift: true },
+      },
+    }),
+  );
+  const f20State = await until(async () => {
+    const state = await page.evaluate(() => window.tivano.invoke("quick:state", {}));
+    return state.shortcutFailed === false && state.shortcutFailure === null ? state : undefined;
+  });
+  verify(
+    "SC-06b Ctrl+Alt+Shift+F20 armed through Electron globalShortcut",
+    f20State?.shortcutFailed === false && f20State?.shortcutFailure === null,
+    f20State,
+  );
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", {
+      shortcuts: {
+        quickChat: { key: "NumpadEnter", mod: true, ctrl: false, alt: false, shift: true },
+      },
+    }),
+  );
+  const unmappableState = await until(async () => {
+    const state = await page.evaluate(() => window.tivano.invoke("quick:state", {}));
+    return state.shortcutFailure === "unmappable" ? state : undefined;
+  });
+  verify(
+    "SC-06c NumpadEnter reports unmappable rather than a conflict",
+    unmappableState?.shortcutFailed === true && unmappableState?.shortcutFailure === "unmappable",
+    unmappableState,
+  );
+  const unmappableDetail = await until(async () => {
+    const text = await page.locator(".settings-modal").textContent();
+    return text?.includes("This key cannot be registered as a global shortcut. Choose another.") ? text : undefined;
+  });
+  verify(
+    "SC-06d settings detail explains the unmappable key honestly",
+    unmappableDetail !== undefined,
+    unmappableDetail?.slice(0, 240),
+  );
+  await page.evaluate(() => window.tivano.invoke("settings:set", { shortcuts: {} }));
 
   // --- remove and reset actions live inside the recording popover --------
   await quickButton.click();
@@ -294,4 +381,113 @@ export async function runShortcutChecks({
   sB.ledger.exited = bClose.exited;
   sB.ledger.outcome = bClose.outcome;
   verify("SC-21 relaunch instance closed cleanly", bClose.outcome === "resolved" && bClose.exited, bClose);
+}
+
+export async function runShortcutStandalone() {
+  const require = createRequire(join(ROOT, "package.json"));
+  const electronBin = require("electron");
+  const outDir = resolveEvidenceDir({ explicit: process.env.E2E_EVIDENCE_DIR, sourceDir: ROOT });
+  const dataRoot = mkdtempSync(join(tmpdir(), "tivano-shortcut-data-"));
+  const workspaceRoot = mkdtempSync(join(tmpdir(), "tivano-shortcut-ws-"));
+  const codexFixture = join(ROOT, "tests", "fixtures", "codex-app-server.mjs");
+  const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
+  delete env.ELECTRON_RUN_AS_NODE;
+
+  const instances = [];
+  const pageErrors = [];
+  const results = [];
+  const check = (name, ok, detail = "") => {
+    results.push({ name, ok, detail });
+    console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
+  };
+  const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
+  const launch = async (envOverrides = {}, label = "shortcut") => {
+    const app = await electron.launch({
+      executablePath: electronBin,
+      args: [ROOT, `--data-root=${dataRoot}`],
+      env: { ...env, ...envOverrides },
+      timeout: 60000,
+    });
+    let proc = null;
+    try {
+      proc = app.process();
+    } catch {
+      proc = null;
+    }
+    const ledger = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+    const attach = (page) => page.on("pageerror", (error) => pageErrors.push(String(error)));
+    app.on("window", attach);
+    for (const page of app.windows()) attach(page);
+    return { app, proc, ledger };
+  };
+
+  console.log(`evidence dir: ${outDir}`);
+  console.log(`isolated data root: ${dataRoot}`);
+  console.log(`isolated workspace root: ${workspaceRoot}`);
+
+  let runError = null;
+  try {
+    await runShortcutChecks({
+      launch,
+      instances,
+      snap,
+      codexFixture,
+      workspaceRoot,
+      outDir,
+      check,
+      boundedClose,
+    });
+  } catch (error) {
+    runError = error;
+    console.error("Shortcut E2E failure:", error);
+  }
+
+  let allExited = true;
+  for (const { app, proc, ledger } of instances) {
+    if (!proc) {
+      allExited = false;
+      ledger.exited = false;
+      ledger.outcome = "handle-lost";
+      continue;
+    }
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      ledger.exited = true;
+      continue;
+    }
+    const result = await boundedClose(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
+    ledger.exited = result.exited;
+    ledger.outcome = `cleanup:${result.outcome}${result.killed ? "+killed" : ""}`;
+    if (!result.exited) allExited = false;
+  }
+
+  const failed = results.filter((result) => !result.ok);
+  const success = failed.length === 0 && !runError && allExited && pageErrors.length === 0;
+  writeFileSync(
+    join(outDir, "shortcut-e2e-results.json"),
+    JSON.stringify(
+      {
+        results,
+        allExited,
+        pageErrors,
+        instances: instances.map(({ ledger }) => ledger),
+        error: runError ? String(runError) : null,
+        at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  );
+  if (success) {
+    rmSync(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } else {
+    console.log(`failure evidence kept: data root ${dataRoot}, workspace root ${workspaceRoot}`);
+  }
+  console.log(`\n${results.length - failed.length}/${results.length} shortcut checks passed`);
+  return success ? 0 : 1;
+}
+
+const isMain = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  process.exit(await runShortcutStandalone());
 }

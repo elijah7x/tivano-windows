@@ -873,6 +873,8 @@ export const ko: Record<string, string> = {
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.": "모든 앱 위에 빠른 대화 창을 엽니다. Return 키를 누르면 일반 새 대화와 동일한 위치 및 모델로 전송됩니다.",
   "Another app or Windows is using this shortcut. Choose another.":
     "다른 앱 또는 Windows가 이 단축키를 사용하고 있습니다. 다른 단축키를 선택하세요.",
+  "This key cannot be registered as a global shortcut. Choose another.":
+    "이 키는 전역 단축키로 등록할 수 없습니다. 다른 키를 선택하세요.",
   "Opens or hides the quick chat box.": "빠른 대화 창을 열거나 숨깁니다.",
   "Model for this message": "이 메시지에 사용할 모델",
   "Carry draft into Tivano": "초안을 Tivano로 가져오기",
