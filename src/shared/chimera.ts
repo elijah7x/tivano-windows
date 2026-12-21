@@ -593,6 +593,7 @@ export interface ChimeraAnalysisThreadLike {
     spawnedAt: number;
     batchId?: string | undefined;
     chimeraRole?: string | undefined;
+    continuations?: number | undefined;
   } | undefined;
   hydraReviews?: readonly {
     batchId: string;
@@ -646,6 +647,14 @@ function usageKey(provider: string | undefined, model: string | undefined, effor
   return [provider || "codex", model?.trim() || "default", effort?.trim() || "default"].join("\u001f");
 }
 
+function analysisModel(thread: ChimeraAnalysisThreadLike): string | undefined {
+  return thread.codexModel?.trim() || thread.codexModelReported?.trim() || undefined;
+}
+
+function analysisEffort(thread: ChimeraAnalysisThreadLike): string | undefined {
+  return thread.codexEffort?.trim() || thread.codexEffortReported?.trim() || undefined;
+}
+
 function buildReadyProvidersSection(
   providers: readonly ChimeraAnalysisCatalogProvider[],
   recentlyUsedModels: ReadonlyMap<string, ReadonlySet<string>>,
@@ -696,7 +705,7 @@ function buildConversationMixSection(recentChats: readonly ChimeraAnalysisThread
   const projectCounts = new Map<string, number>();
   let standaloneCount = 0;
   for (const chat of recentChats) {
-    const key = usageKey(chat.provider, chat.codexModel, chat.codexEffort);
+    const key = usageKey(chat.provider, analysisModel(chat), analysisEffort(chat));
     usageCounts.set(key, (usageCounts.get(key) ?? 0) + 1);
     const projectName = chat.projectId ? chat.projectName?.trim() : "";
     if (projectName) projectCounts.set(projectName, (projectCounts.get(projectName) ?? 0) + 1);
@@ -775,8 +784,8 @@ function buildSubAgentTelemetrySection(
     if (activityDate < cutoff) continue;
     if (head.batchId) batchIds.add(head.batchId);
     const provider = thread.provider ?? "codex";
-    const model = thread.codexModel?.trim() || "default";
-    const effort = thread.codexEffort?.trim() || "default";
+    const model = analysisModel(thread) || "default";
+    const effort = analysisEffort(thread) || "default";
     const key = usageKey(provider, model, effort);
     let bucket = buckets.get(key);
     if (!bucket) {
@@ -795,6 +804,8 @@ function buildSubAgentTelemetrySection(
     }
     bucket.runs += 1;
     if (head.status === "completed") bucket.completed += 1;
+    bucket.continuationTrackedRuns += 1;
+    if ((head.continuations ?? 0) > 0) bucket.continuedRuns += 1;
     if (head.elapsedMs !== undefined && Number.isFinite(head.elapsedMs) && head.elapsedMs >= 0) {
       bucket.totalSeconds += head.elapsedMs / 1000;
       bucket.timedRuns += 1;
@@ -933,10 +944,10 @@ export function buildChimeraRoleAnalysisPrompt(args: {
     }
     set.add(id);
   };
-  for (const chat of recentChats) remember(chat.provider, chat.codexModel);
+  for (const chat of recentChats) remember(chat.provider, analysisModel(chat));
   for (const preset of args.presets) remember(preset.pick?.provider, preset.pick?.model);
   for (const thread of args.threads) {
-    if (thread.hydraHead && thread.updatedAt >= cutoff) remember(thread.provider, thread.codexModel);
+    if (thread.hydraHead && thread.updatedAt >= cutoff) remember(thread.provider, analysisModel(thread));
   }
 
   const digest = [

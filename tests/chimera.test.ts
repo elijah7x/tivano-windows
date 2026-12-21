@@ -178,10 +178,10 @@ describe("chimera role analysis proposals", () => {
         },
         {
           title: "Head", createdAt: now - 2000, updatedAt: now - 1000, projectId: null,
-          codexModel: "gpt-5-mini", codexEffort: "low",
+          codexModelReported: "gpt-5-mini", codexEffortReported: "low",
           hydraHead: {
             status: "completed", elapsedMs: 12_000, finishedAt: now - 1000,
-            spawnedAt: now - 13_000, batchId: "batch-a", chimeraRole: "Tester",
+            spawnedAt: now - 13_000, batchId: "batch-a", chimeraRole: "Tester", continuations: 1,
           },
         },
         {
@@ -199,7 +199,7 @@ describe("chimera role analysis proposals", () => {
     expect(prompt).toContain("### 30-day conversation mix");
     expect(prompt).toContain("Non-helper chats updated in the last 30 days: 1");
     expect(prompt).toContain("### Sub-agent execution telemetry (last 30 days)");
-    expect(prompt).toContain("| codex | gpt-5-mini | low | 1 | 1 | 12s | - |");
+    expect(prompt).toContain("| codex | gpt-5-mini | low | 1 | 1 | 12s | 1/1 (100%) |");
     expect(prompt).toContain("Core built-in roles (8, light to deep)");
     expect(prompt).toContain("Role Library (8 optional built-in roles)");
     expect(prompt).toContain("```chimera-roles");

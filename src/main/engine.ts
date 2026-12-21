@@ -5636,6 +5636,7 @@ export class Engine {
                 spawnedAt: thread.hydraHead.spawnedAt,
                 batchId: thread.hydraHead.batchId,
                 ...(thread.hydraHead.chimeraRole ? { chimeraRole: thread.hydraHead.chimeraRole } : {}),
+                continuations: Math.max(0, thread.messages.filter((message) => message.role === "user").length - 1),
               },
             }
           : {}),
