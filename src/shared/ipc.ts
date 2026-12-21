@@ -55,6 +55,14 @@ const vHydraPair = vObject({
   headProfiles: vArray(vHydraHeadProfile, 32),
 });
 
+const vStorageLocalPath: Validator<string> = (value) => {
+  const path = vMaxString(1000)(value);
+  if (path.includes(String.fromCharCode(0)) || path.startsWith("\\\\") || path.startsWith("//") || /^file:/iu.test(path)) {
+    throw new ValidationError("network paths are not accepted");
+  }
+  return path;
+};
+
 // P1-37 Chimera presets — same persisted shape as storeDoc.
 const vChimeraPick = vObject({
   provider: vOptional(vNonEmptyString(100)),
@@ -297,6 +305,13 @@ export const REQUEST_CHANNELS = [
   "artifacts:reveal",
   "threads:reorder",
   "threads:search",
+  "storage:measure",
+  "storage:clean",
+  "storage:clean-build",
+  "storage:remove-worktree",
+  "storage:clear-runtime",
+  "storage:review-prompt",
+  "storage:start-review",
   "threads:move-affiliation",
   "projects:reorder",
   "folder:reveal",
@@ -607,6 +622,21 @@ export const requestValidators = {
     includeArchived: vOptional(vBoolean),
     scopeIDs: vOptional(vArray(vId, 50_000)),
   }),
+  // P0-30 storage page: worktree paths are opaque row identities returned
+  // by storage:measure. Main re-proves exact measured-row identity inside the
+  // app-owned root before every cleanup; these strings never authorize a raw
+  // filesystem op.
+  "storage:measure": vObject({}),
+  "storage:clean": vObject({
+    worktreePaths: vArray(vStorageLocalPath, 512),
+    diagnostics: vBoolean,
+    updates: vBoolean,
+  }),
+  "storage:clean-build": vObject({ path: vStorageLocalPath }),
+  "storage:remove-worktree": vObject({ path: vStorageLocalPath }),
+  "storage:clear-runtime": vObject({ kind: vEnum(["diagnostics", "updates"] as const) }),
+  "storage:review-prompt": vObject({}),
+  "storage:start-review": vObject({}),
   "threads:move-affiliation": vObject({ id: vId, projectId: vNullable(vId) }),
   "projects:reorder": vObject({ id: vId, targetId: vId, placeAfter: vBoolean }),
   "folder:reveal": vObject({ threadId: vId }),
