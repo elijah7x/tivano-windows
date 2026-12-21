@@ -270,6 +270,7 @@ export const REQUEST_CHANNELS = [
   "scripts:run",
   "threads:create",
   "threads:select",
+  "threads:edit-state",
   "threads:spawn-helper",
   "threads:close-helper",
   "threads:show-helper",
@@ -519,6 +520,9 @@ export const requestValidators = {
     locationDefault: vOptional(vBoolean),
   }),
   "threads:select": vObject({ id: vNullable(vId) }),
+  // P1-52: renderer-owned message-edit presence mirrored to main for the
+  // local-control draft gate. It carries no edited text or message content.
+  "threads:edit-state": vObject({ threadId: vId, editing: vBoolean }),
   // F25: a merge/PR link hands its brief to the parent's helper chat
   // (frozen spawnSubagent); closing the panel drops it to the sidebar.
   "threads:spawn-helper": vObject({
@@ -1061,6 +1065,16 @@ type AppEventPayload =
   /** The background search index completed a batch; open search surfaces
    *  re-run their debounced query instead of blocking keystrokes on indexing. */
   | { type: "thread-search-indexed"; revision: number }
+  | {
+      // P1-52 frozen draftAppend: local-app text/media lands as one
+      // composer-draft mutation. activate asks the shell to reveal and
+      // focus that composer; it never sends the draft.
+      type: "draft-append";
+      threadId: string;
+      text: string;
+      attachments?: import("./types").AttachmentRef[];
+      activate?: boolean;
+    }
   | { type: "thread-selected"; threadId: string | null }
   | { type: "settings-changed"; settings: import("./types").Settings }
   | {

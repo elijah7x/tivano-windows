@@ -509,7 +509,7 @@ async function main() {
 
 main().catch((e) => {
   const rc = /cannot connect/.test(e.message) ? 3 : 4;
-  if (rc === 3) {
+  if (rc === 3 || e.message === "disabled") {
     process.stderr.write(
       "Open the correct edition of Tivano yourself and enable Local control in Settings › Connections. Use --help for syntax. Never blindly retry a write after a disconnect.\n",
     );

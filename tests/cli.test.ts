@@ -183,12 +183,12 @@ describe("tivano.mjs client (real socket round trip)", () => {
 
   it("exit code 4 with an honest error when the gates are off", async () => {
     const { svc, sock } = rig();
-    // Gates off → service isn't even listening → connect fails (rc 3);
-    // enable listening then the request is refused (rc 4).
+    // v3.4.0 keeps the endpoint bound for switch-exempt commands; the
+    // ordinary CLI command still receives the honest disabled refusal (rc 4).
     await svc.refreshListening();
-    expect(svc.listening).toBe(false);
+    expect(svc.listening).toBe(true);
     await expect(run(sock, "info")).rejects.toMatchObject({
-      code: 3,
+      code: 4,
       stderr: expect.stringContaining("Settings › Connections"),
     });
   });

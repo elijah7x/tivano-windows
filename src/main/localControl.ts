@@ -2,6 +2,7 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F33 local control — bounded port of the frozen AppControlService +
 // ControlSocket contract (docs/local-control.md). This slice implements:
+// P1-52 draftAppend translates v3.4.0 Tivano/App/Control/AppControlService+Draft.swift.
 //   - same-account Unix socket under <dataRoot>/control/ (0700 dir,
 //     0600 socket, stale-socket unlink, owned unlink on stop) or a
 //     deterministic Windows named pipe \\.\pipe\tivano-control-<hash>
@@ -27,14 +28,16 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import { join, posix, win32 } from "node:path";
+import { extname, join, posix, win32 } from "node:path";
 import type { Engine } from "./engine";
-import type { ChatThread, LocalControlStatus } from "../shared/types";
+import type { AttachmentRef, ChatThread, LocalControlStatus } from "../shared/types";
 import { mainT } from "./mainStrings";
 import { hydraPairForProvider, type HydraPair } from "../shared/hydra";
 import { resolveWeatherWindowMode } from "../shared/skylight";
 import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings";
+import { AttachmentService } from "./attachmentService";
 
 /** IPC endpoint for a dataRoot: POSIX AF_UNIX socket at
  *  `<dataRoot>/control/control.sock` or deterministic Windows Named Pipe
@@ -59,6 +62,9 @@ const VERSION = 1;
 const MAX_FRAME = 1_048_576;
 const MAX_REQUEST = 131_072;
 const MAX_TEXT = 65_536;
+const MAX_DRAFT_ATTACHMENTS = 8;
+const MAX_DRAFT_IMAGE_BYTES = 26_214_400;
+const MAX_DRAFT_VIDEO_BYTES = 52_428_800;
 const MAX_CONNECTIONS = 8;
 const MAX_PENDING_OPS = 16;
 const MAX_RECEIPTS = 256;
@@ -67,7 +73,16 @@ const RETENTION_MS = 3_600_000;
 const METHODS = [
   "info", "providers", "projects", "threads", "thread", "history",
   "create", "submit", "interrupt", "operation", "settingsGet", "settingsSet",
+  "draftAppend",
 ] as const;
+
+// Windows has no UniformTypeIdentifiers database. The frozen public.image
+// surface maps to the raster/vector image extensions Chromium and Windows
+// applications interchange; public.movie stays the frozen mp4/mov/m4v set.
+const DRAFT_IMAGE_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "gif", "bmp", "webp", "avif", "tif", "tiff", "heic", "heif", "ico", "svg",
+]);
+const DRAFT_VIDEO_EXTENSIONS = new Set(["mp4", "mov", "m4v"]);
 
 type FailCode =
   | "disabled" | "unavailable" | "permission" | "protocolMismatch"
@@ -104,7 +119,28 @@ function parseTicket(s: unknown): Ticket {
   if (parts.length !== 3 || !/^[0-9a-f-]{36}$/i.test(parts[0] ?? "") ||
       !/^[0-9a-f-]{36}$/i.test(parts[1] ?? "") || !Number.isInteger(ms) || ms <= 0)
     fail("invalidRequest");
-  return { instance: parts[0]!, id: parts[1]!, issuedAtMs: ms };
+  // UUID text is case-insensitive on the wire; the ledger canonicalizes it
+  // exactly as a Swift UUID value would.
+  return { instance: parts[0]!.toLowerCase(), id: parts[1]!.toLowerCase(), issuedAtMs: ms };
+}
+
+/** P1-52 also accepts the frozen Swift Codable ticket object used by
+ *  companion apps. The CLI's compact string form stays supported for the
+ *  Windows command surface; both normalize to one ledger identity. */
+function parseTicketValue(value: unknown): Ticket {
+  if (typeof value === "string") return parseTicket(value);
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    fail("invalidRequest");
+  const rec = value as Record<string, unknown>;
+  const ms = rec["issuedAtMilliseconds"];
+  if (!isUuid(rec["instance"]) || !isUuid(rec["id"]) ||
+      typeof ms !== "number" || !Number.isInteger(ms) || ms <= 0)
+    fail("invalidRequest");
+  return {
+    instance: (rec["instance"] as string).toLowerCase(),
+    id: (rec["id"] as string).toLowerCase(),
+    issuedAtMs: ms,
+  };
 }
 
 type OpState =
@@ -125,15 +161,31 @@ interface Operation {
   unsubscribe?: () => void;
 }
 
+/** Canonical JSON object keys mirror Swift's sorted-key Codable hash input:
+ *  reordering fields in a replay does not mint a different payload. */
+const canonicalJson = (v: unknown): string | undefined => {
+  if (v === undefined) return undefined;
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v))
+    return "[" + v.map((x) => canonicalJson(x) ?? "null").join(",") + "]";
+  const parts = Object.keys(v as Record<string, unknown>)
+    .sort()
+    .map((key) => {
+      const value = canonicalJson((v as Record<string, unknown>)[key]);
+      return value === undefined ? undefined : JSON.stringify(key) + ":" + value;
+    })
+    .filter((x): x is string => x !== undefined);
+  return "{" + parts.join(",") + "}";
+};
 const hashPayload = (v: unknown) =>
-  createHash("sha256").update(JSON.stringify(v)).digest("hex");
+  createHash("sha256").update(canonicalJson(v) ?? "null").digest("hex");
 
 const isUuid = (s: unknown): s is string =>
   typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
-/** One app's local-control endpoint. The socket/pipe only exists while
- *  `externalControlEnabled` is on; closing it closes listener and
- *  connections (accepted turns keep running — the gate never cancels work). */
+/** One app's local-control endpoint. The pipe/socket is bound while the
+ *  library is loaded because draftAppend and the agent bridge are switch-
+ *  exempt; all other commands enforce externalControlEnabled per request. */
 export class LocalControlService {
   readonly instance = randomUUID();
   readonly endpoint: string;
@@ -145,6 +197,8 @@ export class LocalControlService {
   private readonly sockPath: string;
   private readonly isNamedPipe: boolean;
   private remoteListeningCheck?: () => boolean;
+  private draftActivation: (() => void) | undefined;
+  private readonly attachments: AttachmentService;
   private queue: Promise<void> = Promise.resolve();
   private disposed = false;
   listening = false;
@@ -159,9 +213,22 @@ export class LocalControlService {
     this.dir = join(dataRoot, "control");
     this.sockPath = localControlEndpoint(dataRoot);
     this.endpoint = this.sockPath;
+    this.attachments = new AttachmentService({
+      attachmentsRoot: join(dataRoot, "attachments"),
+      showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }),
+      add: (threadId, files) => engine.addAttachments(threadId, files),
+      remove: (threadId, id) => engine.removeAttachment(threadId, id),
+      resolve: (threadId, id) => engine.attachmentDescriptor(threadId, id),
+    });
     this.isNamedPipe =
       this.sockPath.startsWith("\\\\.\\pipe\\") ||
       this.sockPath.startsWith("\\\\?\\pipe\\");
+  }
+
+  /** Main-window activation hook injected by the app shell. Tests can
+   *  observe it without constructing an Electron BrowserWindow. */
+  setDraftActivationHandler(fn: (() => void) | undefined): void {
+    this.draftActivation = fn;
   }
 
   setRemoteListeningCheck(check: () => boolean): void {
@@ -188,20 +255,13 @@ export class LocalControlService {
     );
   }
 
-  /** Frozen refreshListening — called on settings changes, library load
-   *  and retry. Gate closed → full stop; gate open → bind asynchronously
-   *  and only mark `listening = true` once `"listening"` fires. */
+  /** Frozen refreshListening — the endpoint listens whenever the library
+   *  is loaded because draftAppend and the agent bridge are switch-exempt.
+   *  The Settings gate is enforced per request instead of by binding and
+   *  unbinding the pipe; only a real bind retry rewrites listenFailure. */
   refreshListening(): Promise<void> {
     const run = async () => {
       if (this.disposed) return;
-      const s = this.engine.snapshot().settings;
-      const enabled = s.externalControlEnabled === true;
-      if (!enabled) {
-        await this.stopAsync();
-        this.listenFailure = undefined;
-        this.notifyChanged();
-        return;
-      }
       if (this.server && this.listening) return;
       if (this.server) {
         await this.stopAsync();
@@ -409,6 +469,7 @@ export class LocalControlService {
       maxText: MAX_TEXT,
       maxConnections: MAX_CONNECTIONS,
       maxPendingOperations: MAX_PENDING_OPS,
+      maxDraftAttachments: MAX_DRAFT_ATTACHMENTS,
       maxListPage: 100,
       maxHistoryPage: 50,
       firstDeliverySeconds: 30,
@@ -447,12 +508,14 @@ export class LocalControlService {
   ): Promise<Record<string, unknown>> {
     const s = this.engine.snapshot().settings;
     if (source === "local") {
-      if (s.externalControlEnabled !== true || !this.listening)
+      if (!this.listening) fail("disabled");
+      if (method !== "draftAppend" && s.externalControlEnabled !== true)
         fail("disabled");
     } else {
       if (s.remoteMCPEnabled !== true || this.remoteListeningCheck?.() !== true)
         fail("disabled");
       if (method === "settingsGet" || method === "settingsSet") fail("permission");
+      if (method === "draftAppend") fail("permission");
     }
     if (this.active >= MAX_CONNECTIONS) fail("busy");
     if (!(METHODS as readonly string[]).includes(method))
@@ -475,27 +538,51 @@ export class LocalControlService {
       };
       if (typeof req.id === "string") id = req.id;
       const s = this.engine.snapshot().settings;
-      if (s.externalControlEnabled !== true || !this.listening)
-        fail("disabled");
-      if (req.instance !== this.instance) fail("instanceMismatch");
+      if (!this.listening) fail("disabled");
+      if (typeof req.instance !== "string" || req.instance.toLowerCase() !== this.instance)
+        fail("instanceMismatch");
       if (this.active >= MAX_CONNECTIONS) fail("busy");
       if (typeof req.command !== "object" || req.command === null)
         fail("invalidRequest");
-      const cmd = req.command as { method?: unknown; params?: unknown };
-      if (typeof cmd.method !== "string") fail("invalidRequest");
-      if (!(METHODS as readonly string[]).includes(cmd.method))
+      const cmd = req.command as Record<string, unknown>;
+      let method: string;
+      let paramsValue: unknown;
+      let swiftWire = false;
+      if (typeof cmd["method"] === "string") {
+        method = cmd["method"];
+        paramsValue = cmd["params"];
+      } else {
+        // Frozen companion-app shape: command = { draftAppend: { _0: … } }.
+        // The Windows CLI uses the flattened method/params envelope above;
+        // accepting both keeps the local socket wire-compatible with the
+        // macOS request shape without weakening the existing command set.
+        const keys = Object.keys(cmd);
+        const boxed = keys.length === 1 ? cmd[keys[0]!] : undefined;
+        if (keys[0] !== "draftAppend" || typeof boxed !== "object" || boxed === null || Array.isArray(boxed))
+          fail("invalidRequest");
+        const zero = (boxed as Record<string, unknown>)["_0"];
+        if (typeof zero !== "object" || zero === null || Array.isArray(zero))
+          fail("invalidRequest");
+        method = "draftAppend";
+        paramsValue = zero;
+        swiftWire = true;
+      }
+      if (!(METHODS as readonly string[]).includes(method))
         fail("invalidRequest", "unknown-method");
       if (
-        cmd.params !== undefined &&
-        (typeof cmd.params !== "object" || cmd.params === null || Array.isArray(cmd.params))
+        paramsValue !== undefined &&
+        (typeof paramsValue !== "object" || paramsValue === null || Array.isArray(paramsValue))
       )
         fail("invalidRequest");
+      if (method !== "draftAppend" && s.externalControlEnabled !== true)
+        fail("disabled");
       this.active++;
       try {
         const result = await this.dispatch(
-          cmd.method,
-          (cmd.params ?? {}) as Record<string, unknown>,
+          method,
+          (paramsValue ?? {}) as Record<string, unknown>,
           "local",
+          swiftWire,
         );
         this.send(conn, { id, result });
       } finally {
@@ -558,6 +645,7 @@ export class LocalControlService {
     method: string,
     params: Record<string, unknown>,
     source: ControlSource = "local",
+    swiftWire = false,
   ): Promise<Record<string, unknown>> {
     const engine = this.engine;
     const snap = engine.snapshot();
@@ -676,6 +764,9 @@ export class LocalControlService {
         return this.submitOp(params, source);
       case "interrupt":
         return this.interruptOp(params);
+      case "draftAppend":
+        if (source === "remote") fail("permission");
+        return this.draftAppendOp(params, swiftWire);
       default:
         fail("invalidRequest");
     }
@@ -688,15 +779,21 @@ export class LocalControlService {
    *  → conflict; a ticket first delivered >30 s after issue → unknown
    *  (not executed). */
   private acceptWrite(ticket: Ticket, payload: unknown): { op: Operation; fresh: boolean } {
-    if (ticket.instance !== this.instance) fail("instanceMismatch");
+    if (ticket.instance.toLowerCase() !== this.instance) fail("instanceMismatch");
     const key = ticket.id;
     const existing = this.ops.get(key);
     const payloadHash = hashPayload(payload);
     if (existing) {
+      // Frozen expiry is authoritative even when the ledger still has room:
+      // an expired terminal receipt never replays and never conflicts.
+      const expiresAt = existing.expiresAt ?? existing.ticket.issuedAtMs + RETENTION_MS;
+      if (isTerminal(existing.state) && expiresAt <= Date.now())
+        fail("unknown" as FailCode, "stale-receipt");
       if (existing.payloadHash !== payloadHash) fail("conflict");
       return { op: existing, fresh: false };
     }
-    if (Date.now() - ticket.issuedAtMs > FIRST_DELIVERY_MS) fail("unknown" as FailCode, "stale-ticket");
+    if (Math.abs(Date.now() - ticket.issuedAtMs) > FIRST_DELIVERY_MS)
+      fail("unknown" as FailCode, "stale-ticket");
     const pending = [...this.ops.values()].filter((o) => !isTerminal(o.state)).length;
     if (pending >= MAX_PENDING_OPS) fail("busy", "operation-capacity");
     // Receipts are retained an hour from issuance; capacity refuses new
@@ -899,6 +996,206 @@ export class LocalControlService {
     return { operation: outcomeOf(op) };
   }
 
+  /** P1-52 frozen appendDraft. The draft mutation is deliberately narrow:
+   *  target validation, media validation and the copy all finish before one
+   *  revision-stamped event hands text plus attachment descriptors to the
+   *  composer. Nothing here creates a chat, reads history, queues follow-up
+   *  work or calls the provider. */
+  private async draftAppendOp(
+    params: Record<string, unknown>,
+    swiftWire: boolean,
+  ): Promise<Record<string, unknown>> {
+    const ticket = parseTicketValue(params["ticket"]);
+    let accepted: { op: Operation; fresh: boolean };
+    try {
+      accepted = this.acceptWrite(ticket, { method: "draftAppend", params });
+    } catch (e) {
+      // Frozen ControlLedger.accept reports a late first delivery as an
+      // operation outcome (unknown), not as a request-envelope failure.
+      if (e instanceof ControlFailure && (e.code as string) === "unknown") {
+        const stale: Operation = {
+          ticket,
+          state: "unknown",
+          payloadHash: "",
+          updatedAt: Date.now(),
+        };
+        return this.operationReply(stale, swiftWire);
+      }
+      throw e;
+    }
+    const { op, fresh } = accepted;
+    if (!fresh) return this.operationReply(op, swiftWire);
+    try {
+      const threadId = await this.performDraftAppend(params);
+      op.threadId = threadId;
+      op.state = "ended";
+    } catch (e) {
+      const f =
+        e instanceof ControlFailure
+          ? e
+          : new ControlFailure("internalError", (e as Error).message.slice(0, 400));
+      op.state = "failed";
+      op.error = {
+        code: f.code,
+        ...(f.detail !== undefined ? { detail: f.detail } : {}),
+      };
+    }
+    op.expiresAt = op.ticket.issuedAtMs + RETENTION_MS;
+    op.updatedAt = Date.now();
+    return this.operationReply(op, swiftWire);
+  }
+
+  /** Validate target, text, activation and media first; copy all files;
+   *  revalidate the target and free slots; only then publish the append.
+   *  Any failure discards every staged copy and leaves the user draft and
+   *  its existing chips untouched. */
+  private async performDraftAppend(params: Record<string, unknown>): Promise<string> {
+    const rawText = params["text"];
+    if (typeof rawText !== "string") fail("invalidRequest");
+    if (Buffer.byteLength(rawText, "utf8") > MAX_TEXT)
+      fail("bounds", "text_too_long");
+    const text = rawText.trim();
+    if (text === "") fail("invalidRequest", "empty_text");
+    if (text.startsWith("/")) fail("invalidRequest", "slash_command");
+    const source = params["source"];
+    if (typeof source !== "string") fail("invalidRequest");
+    if (Buffer.byteLength(source, "utf8") > 256)
+      fail("bounds", "source_too_long");
+    const rawActivate = params["activate"];
+    if (rawActivate !== undefined && rawActivate !== null && typeof rawActivate !== "boolean")
+      fail("invalidRequest");
+    const activate = rawActivate === null || rawActivate === undefined ? true : rawActivate;
+    const rawPaths = params["attachments"];
+    // ControlDraftAppend.attachments is non-optional in the frozen Codable
+    // shape: omit the key and the request itself is malformed. An explicit
+    // empty array is the valid no-media form.
+    if (!Array.isArray(rawPaths)) fail("invalidRequest");
+    const paths = rawPaths as unknown[];
+    if (paths.some((p) => typeof p !== "string")) fail("invalidRequest");
+    const requestedPaths = paths as string[];
+
+    const snap = this.engine.snapshot();
+    const requestedId = params["threadID"] ?? params["threadId"];
+    if (requestedId !== undefined && !isUuid(requestedId)) fail("invalidRequest");
+    const threadId = (requestedId as string | undefined) ?? snap.selectedThreadId ?? undefined;
+    if (!threadId) fail("notFound", "no_selected_thread");
+    const firstRoom = this.draftRoom(threadId);
+    if (requestedPaths.length > firstRoom)
+      fail("bounds", `attachment_room=${firstRoom}`);
+
+    // Type/regular-file/size validation happens before any copy. Windows has
+    // no UTI conformance database, so the frozen public.image/public.movie
+    // boundary is translated to the platform's extension interchange set.
+    const validated: string[] = [];
+    for (const input of requestedPaths) {
+      const absolute = process.platform === "win32" ? win32.isAbsolute(input) : posix.isAbsolute(input);
+      if (!absolute) fail("invalidRequest", "attachment_not_absolute");
+      let resolved: string;
+      try {
+        resolved = await realpath(input);
+      } catch {
+        fail("invalidRequest", "attachment_missing");
+      }
+      let info;
+      try {
+        info = await stat(resolved);
+      } catch {
+        fail("invalidRequest", "attachment_missing");
+      }
+      if (!info.isFile()) fail("invalidRequest", "attachment_not_file");
+      const ext = extname(resolved).slice(1).toLowerCase();
+      const image = DRAFT_IMAGE_EXTENSIONS.has(ext);
+      const video = DRAFT_VIDEO_EXTENSIONS.has(ext);
+      if (!image && !video) fail("invalidRequest", "attachment_not_image");
+      const limit = image ? MAX_DRAFT_IMAGE_BYTES : MAX_DRAFT_VIDEO_BYTES;
+      if (info.size > limit) fail("bounds", "attachment_too_large");
+      validated.push(resolved);
+    }
+
+    const staged = await this.attachments.stagePaths(validated);
+    if (staged.unreadable > 0 || staged.files.length !== validated.length) {
+      this.attachments.discardStaged(staged.files);
+      fail("invalidRequest", "attachment_unreadable");
+    }
+    try {
+      // The chat, edit state and free slots may have changed while files
+      // copied; the frozen implementation performs the same second check.
+      const room = this.draftRoom(threadId);
+      if (staged.files.length > room)
+        fail("bounds", `attachment_room=${room}`);
+      const result = this.attachments.commitStaged(threadId, staged.files);
+      if (result.dropped > 0) {
+        // A racing append could consume a slot after the second room check.
+        // Roll back the ids this batch did keep so the external mutation
+        // stays all-or-nothing; files already dropped were removed by the
+        // attachment service itself.
+        for (const a of result.attached) {
+          try {
+            this.attachments.remove(threadId, a.id);
+          } catch {
+            /* best-effort rollback */
+          }
+        }
+        fail("bounds", `attachment_room=${Math.max(0, room - result.attached.length)}`);
+      }
+      const attachments: AttachmentRef[] = result.attached.map(({ id, name, size }) => ({ id, name, size }));
+      try {
+        this.engine.announceDraftAppend(threadId, text, attachments, activate);
+      } catch (e) {
+        // No partial external mutation may survive when the single draft
+        // commit cannot be published.
+        for (const a of attachments) {
+          try {
+            this.attachments.remove(threadId, a.id);
+          } catch {
+            /* best-effort rollback */
+          }
+        }
+        throw e;
+      }
+    } catch (e) {
+      // commitStaged removes unaccepted copies; fully rejected batches remove
+      // every still-staged copy here. Successful batches are rolled back above.
+      this.attachments.discardStaged(staged.files);
+      throw e;
+    }
+    if (activate) this.draftActivation?.();
+    return threadId;
+  }
+
+  /** Frozen requireOrdinaryThread for a draft target. This Windows build has
+   *  no helper/voice threads; the ordinary targets it does have are ordinary
+   *  non-archived chats and never Hydra heads. Editing state is renderer
+   *  admission metadata mirrored main-side, never message text. */
+  private draftRoom(threadId: string): number {
+    const snap = this.engine.snapshot();
+    const thread = snap.threads.find((t) => t.id === threadId);
+    if (!thread) fail("notFound");
+    if (thread.hydraHead) fail("unsupported", "hydra-head-target");
+    if (thread.isArchived) fail("archived");
+    // Frozen requireOrdinaryThread also refuses helper threads and a chat
+    // whose project affiliation is dangling. Windows helpers are represented
+    // by parentThreadId; a visible parent with heads remains ordinary.
+    if (thread.parentThreadId != null) fail("unsupported", "helper-target");
+    // Frozen children(of:) must all be Hydra heads. A helper/panel child makes
+    // even an otherwise ordinary target ineligible; head children do not.
+    if (snap.threads.some((child) =>
+      child.id !== thread.id &&
+      (child.parentThreadId === thread.id || child.hydraHead?.leadId === thread.id) &&
+      child.hydraHead === undefined,
+    ))
+      fail("unsupported", "helper-child-target");
+    if (thread.projectId != null && !snap.projects.some((p) => p.id === thread.projectId))
+      fail("missingProject");
+    if (this.engine.isMessageEditing(threadId)) fail("busy", "editing_message");
+    return Math.max(0, MAX_DRAFT_ATTACHMENTS - this.engine.pendingAttachmentCount(threadId));
+  }
+
+  private operationReply(op: Operation, swiftWire: boolean): Record<string, unknown> {
+    return {
+      operation: swiftWire ? { _0: swiftOutcomeOf(op) } : outcomeOf(op),
+    };
+  }
   private ticketParam(params: Record<string, unknown>): Ticket {
     const t = parseTicket(params["ticket"]);
     return t;
@@ -1009,6 +1306,26 @@ function pageItems<T>(
 
 const isTerminal = (s: OpState) =>
   s === "ready" || s === "ended" || s === "failed" || s === "unknown";
+
+const swiftIso8601 = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+function swiftOutcomeOf(op: Operation) {
+  return {
+    ticket: {
+      instance: op.ticket.instance,
+      id: op.ticket.id,
+      issuedAtMilliseconds: op.ticket.issuedAtMs,
+    },
+    state: op.state,
+    ...(op.threadId !== undefined ? { threadID: op.threadId } : {}),
+    ...(op.turnId !== undefined ? { turnID: op.turnId } : {}),
+    ...(op.turnStatus !== undefined ? { turnStatus: op.turnStatus } : {}),
+    ...(op.error !== undefined ? { error: op.error } : {}),
+    ...(op.stopEvidence !== undefined ? { stopEvidence: op.stopEvidence } : {}),
+    updatedAt: swiftIso8601(op.updatedAt),
+    ...(op.expiresAt !== undefined ? { expiresAt: swiftIso8601(op.expiresAt) } : {}),
+  };
+}
 
 function outcomeOf(op: Operation) {
   return {

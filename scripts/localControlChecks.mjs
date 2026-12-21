@@ -1,10 +1,11 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-14.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F33 local control e2e — a real Electron instance and a real Node
-// Unix-socket / Windows named-pipe client: the double gate, hello/welcome handshake, read
-// queries, create/submit/interrupt through the ticket ledger, and the
-// refusal surface. No CLI helper is installed (frozen helper install is
-// a signed-binary surface — out of this slice).
+// Unix-socket / Windows named-pipe client: the always-bound endpoint, per-request
+// switch gate, hello/welcome handshake, read queries, create/submit/interrupt
+// through the ticket ledger, switch-exempt draft append, and the refusal surface.
+// No CLI helper is installed (frozen helper install is a signed-binary surface —
+// out of this slice).
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -114,10 +115,18 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
   const legacyStatus = await legacyPage.evaluate(() => window.tivano.invoke("control:status", {}));
   const legacySock = controlEndpoint(legacyRoot);
   verify(
-    "LC-02a migrated-off legacy store keeps listener closed",
-    legacyStatus.enabled === false && legacyStatus.listening === false && !existsSync(legacySock),
+    "LC-02a migrated-off legacy store keeps ordinary commands off while the endpoint stays bound",
+    legacyStatus.enabled === false && legacyStatus.listening === true,
     legacyStatus,
   );
+  const { hello: legacyWelcome } = await rpc(legacySock, { version: 1, edition: "dev" });
+  const legacyInstance = legacyWelcome.result?.welcome?.instance;
+  verify("LC-02a1 migrated-off endpoint answers the hello handshake",
+    typeof legacyInstance === "string", legacyWelcome);
+  const { res: legacyInfo } = await rpc(legacySock, { version: 1, edition: "dev" },
+    { id: randomUUID(), instance: legacyInstance, command: { method: "info", params: {} } });
+  verify("LC-02a2 migrated-off ordinary command answers disabled",
+    legacyInfo.error?.code === "disabled", legacyInfo);
   const legacyClose = await boundedClose(legacyInst.app, legacyInst.proc);
   verify("LC-02b migrated legacy instance clean shutdown", legacyClose.exited === true, legacyClose);
   const legacyPersisted = JSON.parse(readFileSync(join(legacyRoot, "store.json"), "utf8"));
@@ -140,13 +149,26 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
   const status = () => page.evaluate(() => window.tivano.invoke("control:status", {}));
 
   // ---- gates ----------------------------------------------------------
-  verify("LC-01 default gates off, no socket", !(await status()).enabled && !existsSync(sock));
+  const stDefault = await status();
+  verify("LC-01 default ordinary commands off, endpoint stays bound",
+    !stDefault.enabled && stDefault.listening === true, stDefault);
+  const { hello: offWelcome } = await rpc(sock, { version: 1, edition: "dev" });
+  verify("LC-01b endpoint answers hello while ordinary control is off",
+    offWelcome.result?.welcome?.version === 1 &&
+    offWelcome.result.welcome.edition === "dev" &&
+    typeof offWelcome.result.welcome.instance === "string", offWelcome.result?.welcome);
+  const instance = offWelcome.result.welcome.instance;
+  const req = (method, params = {}) =>
+    rpc(sock, { version: 1, edition: "dev" }, { id: randomUUID(), instance, command: { method, params } });
+  const { res: offInfo } = await req("info");
+  verify("LC-01c ordinary command answers disabled while off",
+    offInfo.error?.code === "disabled", offInfo);
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { alphaEnabled: true, externalControlEnabled: false }));
   await wait(100);
   const stAlphaOnly = await status();
-  verify("LC-01a alpha alone keeps socket closed",
-    !stAlphaOnly.enabled && !stAlphaOnly.listening && !existsSync(sock), stAlphaOnly);
+  verify("LC-01a alpha alone keeps ordinary commands off, endpoint bound",
+    !stAlphaOnly.enabled && stAlphaOnly.listening === true, stAlphaOnly);
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { alphaEnabled: false, externalControlEnabled: true }));
   await wait(150);
@@ -155,20 +177,16 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
     st1.enabled && st1.listening === true && st1.failure === null, st1);
   verify("LC-03 socket/pipe endpoint exists", existsSync(sock));
 
-  // ---- handshake -------------------------------------------------------
+  // ---- handshake while enabled ------------------------------------------
   const { hello: welcome } = await rpc(sock, { version: 1, edition: "dev" });
   verify("LC-04 welcome shape", welcome.result?.welcome?.version === 1 &&
     welcome.result.welcome.edition === "dev" &&
-    typeof welcome.result.welcome.instance === "string", welcome.result?.welcome);
-  const instance = welcome.result.welcome.instance;
+    welcome.result.welcome.instance === instance, welcome.result?.welcome);
   verify("LC-05 methods advertise write trio",
     ["create", "submit", "interrupt", "operation"].every((m) =>
       welcome.result.welcome.methods.includes(m)));
   const badV = await rpc(sock, { version: 2, edition: "dev" });
   verify("LC-06 protocol mismatch refused", badV.hello.error?.code === "protocolMismatch", badV.hello);
-
-  const req = (method, params = {}) =>
-    rpc(sock, { version: 1, edition: "dev" }, { id: randomUUID(), instance, command: { method, params } });
 
   // ---- reads ------------------------------------------------------------
   const { res: infoRes } = await req("info");
@@ -345,19 +363,31 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
     hdef.result?.operation?.state === "ready" &&
     hdefView.result?.thread?.hydra === false, hdefView.result?.thread);
 
-  // ---- gate close kills the listener -----------------------------------------
+  // ---- closing the ordinary-command gate leaves the endpoint bound ------------
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", { externalControlEnabled: false }));
   await wait(200);
   const st2 = await status();
-  verify("LC-21 gate close stops listening", !st2.enabled && st2.listening === false, st2);
-  let connectFailed = false;
-  try {
-    await rpc(sock, { version: 1, edition: "dev" });
-  } catch {
-    connectFailed = true;
-  }
-  verify("LC-22 socket refuses new connects after close", connectFailed || !existsSync(sock));
+  verify("LC-21 gate close keeps the endpoint listening",
+    !st2.enabled && st2.listening === true, st2);
+  const { hello: closedHello } = await rpc(sock, { version: 1, edition: "dev" });
+  verify("LC-21a endpoint answers hello while the switch is off",
+    closedHello.result?.welcome?.instance === instance, closedHello);
+  const { res: closedInfo } = await req("info");
+  verify("LC-22 ordinary commands answer disabled while the switch is off",
+    closedInfo.error?.code === "disabled", closedInfo);
+  const draftTicket = `${instance}/${randomUUID()}/${Date.now()}`;
+  const { res: draftedOff } = await req("draftAppend", {
+    ticket: draftTicket,
+    threadID: threadId,
+    text: "External draft while ordinary control is off.",
+    attachments: [],
+    source: "local-control-e2e",
+    activate: false,
+  });
+  verify("LC-22a draftAppend remains switch-exempt over the live endpoint",
+    draftedOff.result?.operation?.state === "ended" &&
+    draftedOff.result?.operation?.threadId === threadId, draftedOff);
 
   // ---- UI surface -----------------------------------------------------------
   await page.evaluate(() =>
@@ -379,15 +409,19 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
   await localSwitch.click();
   await page.waitForFunction(
     () =>
-      document.querySelector('[data-testid="local-control-status"]')?.textContent?.includes("Disabled"),
+      document
+        .querySelector('[data-testid="local-control-status"]')
+        ?.textContent?.includes("Off. Only the agent command and drafts from local apps are available."),
     null,
     { timeout: 10000 },
   );
   const statusAfter = await page.locator('[data-testid="local-control-status"]').textContent();
-  verify("LC-25 UI toggle off drops listener",
+  const stAfterUiOff = await status();
+  verify("LC-25 UI toggle off keeps the endpoint for switch-exempt writes",
     (await localSwitch.getAttribute("aria-checked")) === "false" &&
-    statusAfter?.includes("Disabled") &&
-    !existsSync(sock), statusAfter);
+    statusAfter?.includes("Off. Only the agent command and drafts from local apps are available.") &&
+    stAfterUiOff.enabled === false && stAfterUiOff.listening === true,
+    { statusAfter, stAfterUiOff });
   await localSwitch.click();
   await page.waitForFunction(
     () =>
@@ -397,10 +431,10 @@ export async function runLocalControlChecks({ launch: launchApp, launchFresh, in
     null,
     { timeout: 10000 },
   );
-  const { hello: reenabledHello } = await rpc(sock, { version: 1, edition: "dev" });
-  verify("LC-25a UI toggle back on restores live listener",
+  const { res: reenabledInfo } = await req("info");
+  verify("LC-25a UI toggle back on restores ordinary commands",
     (await localSwitch.getAttribute("aria-checked")) === "true" &&
-    reenabledHello.result?.welcome?.instance === instance, reenabledHello);
+    reenabledInfo.result?.info?.instance === instance, reenabledInfo);
 
   // ---- CLI command install surface (frozen CLIInstallationSettings) ---
   // win32 installs write a `.cmd` sibling next to the sh shim; status

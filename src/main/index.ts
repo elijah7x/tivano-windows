@@ -966,11 +966,16 @@ bootstrap = app.whenReady().then(async () => {
   });
 
   // F33 / P2-23 local control: same-account IPC socket (AF_UNIX on POSIX,
-  // exclusive named pipe on Windows), off by default behind
-  // externalControlEnabled. refreshListening on every settings change —
-  // closing the gate stops listening and drops live connections.
+  // exclusive named pipe on Windows). draftAppend is switch-exempt like the
+  // agent bridge; every other command still enforces externalControlEnabled
+  // per request rather than by dropping the endpoint.
   localControl = new LocalControlService(eng, dataRoot, "dev", (status) =>
     broadcast({ type: "local-control-changed", status }),
+  );
+  // P1-52 revealDraft's window half: the renderer owns thread selection and
+  // composer focus; main only makes the one application window visible/key.
+  localControl.setDraftActivationHandler(() =>
+    presentMainWindowForQuickHandoff(win, quickWin, false),
   );
   // P1-45 agent bridge: its own endpoint, listening whenever the app runs
   // regardless of the Local control switch; ephemeral turns, no chats.

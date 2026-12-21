@@ -170,7 +170,9 @@ describe.runIf(loopbackBindable)("remote MCP (P2-25)", () => {
     engine.setSettings({ alphaEnabled: false, externalControlEnabled: false, remoteMCPEnabled: true });
     await lc.refreshListening();
     await rm.refresh();
-    expect(lc.listening).toBe(false);
+    // LocalControl v3.4.0 binds independently for switch-exempt draft/agent
+    // commands; Remote MCP remains independent of that endpoint.
+    expect(lc.listening).toBe(true);
     expect(rm.listening).toBe(true);
     expect(rm.port).toBeGreaterThan(0);
 
