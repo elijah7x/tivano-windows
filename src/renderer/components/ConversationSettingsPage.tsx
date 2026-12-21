@@ -23,6 +23,7 @@ import {
   newChatProviderAvailable,
 } from "../../shared/newChatDefault";
 import {
+  acceleratorFromChord,
   chordFromEvent,
   chordLabel,
   defaultChord,
@@ -462,6 +463,9 @@ function quickChatRefusal(chord: KeyChord, isDarwin: boolean): string | null {
       ? "Add ⌘, ⌃ or ⌥ so the shortcut works in every app."
       : "Add Ctrl or Alt so the shortcut works in every app.";
   }
+  if (!isDarwin && acceleratorFromChord(chord) === null) {
+    return "This key cannot be a shortcut.";
+  }
   return null;
 }
 
@@ -530,6 +534,21 @@ function QuickChatShortcutRecorder(props: { settings: Settings }): React.JSX.Ele
         close();
       }, 300);
     };
+    const previewFor = (event: KeyboardEvent): void => {
+      const flags = chordFromEvent({
+        code: "KeyA",
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        metaKey: event.metaKey,
+      }, isDarwin);
+      if (!flags.mod && !flags.ctrl && !flags.alt && !flags.shift) {
+        setCaps([isDarwin ? "⌘" : "Ctrl"]);
+        return;
+      }
+      const parts = quickChatCaps(flags, isDarwin);
+      setCaps([...parts.slice(0, -1), "A"]);
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
       event.preventDefault();
       event.stopPropagation();
@@ -539,16 +558,7 @@ function QuickChatShortcutRecorder(props: { settings: Settings }): React.JSX.Ele
       }
       if (event.repeat || session.finishing) return;
       if (isModifierKey(event.code)) {
-        if (!session.latched) {
-          const preview = [
-            ...(event.ctrlKey ? [isDarwin ? "⌃" : "Ctrl"] : []),
-            ...(event.altKey ? [isDarwin ? "⌥" : "Alt"] : []),
-            ...(event.shiftKey ? [isDarwin ? "⇧" : "Shift"] : []),
-            ...(isDarwin && event.metaKey ? ["⌘"] : []),
-            "A",
-          ];
-          setCaps(preview.length > 1 ? preview : [isDarwin ? "⌘" : "Ctrl"]);
-        }
+        if (!session.latched) previewFor(event);
         return;
       }
       const captured = chordFromEvent(event, isDarwin);
@@ -564,7 +574,12 @@ function QuickChatShortcutRecorder(props: { settings: Settings }): React.JSX.Ele
       event.preventDefault();
       event.stopPropagation();
       if (session.heldKey === event.code) session.heldKey = null;
-      if (!session.finishing) finishIfReady(event);
+      if (session.finishing) return;
+      if (isModifierKey(event.code) && !session.latched) {
+        previewFor(event);
+        return;
+      }
+      if (!stillHolding(event)) finishIfReady(event);
     };
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("keyup", onKeyUp, true);
@@ -647,7 +662,7 @@ function QuickChatShortcutRecorder(props: { settings: Settings }): React.JSX.Ele
 
 function QuickChatSettingsSection(props: { settings: Settings }): React.JSX.Element {
   const t = useT();
-  const [registrationFailed, setRegistrationFailed] = useState(false);
+  const [registrationFailure, setRegistrationFailure] = useState<"unavailable" | "unmappable" | null>(null);
   const enabled = props.settings.quickChatEnabled === true;
 
   useEffect(() => {
@@ -655,18 +670,28 @@ function QuickChatSettingsSection(props: { settings: Settings }): React.JSX.Elem
     void api()
       .invoke("quick:state", {})
       .then((state) => {
-        if (live) setRegistrationFailed((state as { shortcutFailed?: boolean }).shortcutFailed === true);
+        if (!live) return;
+        const quickState = state as {
+          shortcutFailed?: boolean;
+          shortcutFailure?: "unavailable" | "unmappable" | null;
+        };
+        setRegistrationFailure(
+          quickState.shortcutFailure ?? (quickState.shortcutFailed === true ? "unavailable" : null),
+        );
       })
       .catch(() => {
-        if (live) setRegistrationFailed(false);
+        if (live) setRegistrationFailure(null);
       });
     return () => {
       live = false;
     };
   }, [enabled, props.settings.shortcuts]);
 
+  const failureDetail = registrationFailure === "unmappable"
+    ? "This key cannot be registered as a global shortcut. Choose another."
+    : "Another app or Windows is using this shortcut. Choose another.";
   const detail = `${t("Opens or hides the quick chat box.")}${
-    enabled && registrationFailed ? ` ${t("Another app or Windows is using this shortcut. Choose another.")}` : ""
+    enabled && registrationFailure ? ` ${t(failureDetail)}` : ""
   }`;
   return (
     <ChromeSection title={t("Quick chat")}>

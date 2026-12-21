@@ -47,8 +47,7 @@ import { ModelListSettings } from "./ModelListSettings";
 import { ProvidersSection } from "./ProvidersSection";
 import { ConversationSettingsPage } from "./ConversationSettingsPage";
 import { StorageSettingsPage } from "./StorageSettingsPage";
-import { VersionSection } from "./WhatsNewViews";
-import { CreditsSection } from "./CreditsSection";
+import { VersionSection, VersionUpdateAccessory } from "./WhatsNewViews";
 import {
   fontSizesAreDefault,
   resolveFontSizes,
@@ -800,89 +799,35 @@ export function SettingsModal(props: {
           <>
             <VersionSection
               appVersion={info.appVersion}
+              baselineTag={info.baselineTag}
+              baselineCommit={info.baselineCommit}
+              update={info.update}
               settings={settings}
               whatsNew={info.whatsNew}
             />
 
-            <h3>{t("About")}</h3>
-            <div className="about">
-              <p>
-                <strong>{t("Tivano Windows")}</strong> — {t("An independent derivative of Tivano.")}{" "}
-                ({t("Baseline")} {info.baselineTag}, commit{" "}
-                <span className="mono">{info.baselineCommit.slice(0, 12)}</span>,{" "}
-                {t("modified %@", "2026-10-23")}).{" "}
-                {t("Not affiliated with or endorsed by Droppy or Jordy Spruit.")}
-              </p>
-              <p>
-                {t("Original work:")}{" "}
-                <strong>Droppy Code by Jordy Spruit (Droppy)</strong>,{" "}
-                <span className="mono">https://getdroppycode.app</span>.{" "}
-                {t(
-                  "Licensed under AGPL-3.0 with the section-7 attribution terms; see LICENSE and THIRD_PARTY_NOTICES.md.",
-                )}
-              </p>
-              <div className="kv">
-                <span>{t("Version")}</span>
-                <span className="mono">{info.appVersion}</span>
-                <span>{t("Provider")}</span>
-                <span>{t(info.providerLabel)}</span>
-                {info.codex && (
-                  <>
-                    <span>{t("Codex")}</span>
-                    <span className="mono">
-                      {info.codex.state === "fixture"
-                        ? t("offline fixture (synthetic)")
-                        : info.codex.state === "configured-unverified"
-                          ? t("configured — unverified")
-                          : info.codex.state === "unsupported"
-                            ? t("unsupported")
-                            : t("unconfigured")}
-                    </span>
-                    <span>{t("Protocol pin")}</span>
-                    <span className="mono">{info.codex.protocolPin}</span>
-                    {info.codex.executable && (
-                      <>
-                        <span>{t("Codex executable")}</span>
-                        <span className="mono">{info.codex.executable}</span>
-                      </>
-                    )}
-                    {info.codex.reason && (
-                      <>
-                        <span>{t("Codex status")}</span>
-                        <span className="mono">{translateError(t, info.codex.reason)}</span>
-                      </>
-                    )}
-                  </>
-                )}
-                {info.syntheticRuntime && (
-                  <>
-                    <span>{t("Runtime")}</span>
-                    <span className="mono">
-                      {info.syntheticRuntime.executable} ({info.syntheticRuntime.version})
-                    </span>
-                  </>
-                )}
-                <span>{t("Data directory")}</span>
-                <span className="mono">{info.dataRoot}</span>
-                {info.recoveredFrom && (
-                  <>
-                    <span>{t("Recovered store")}</span>
-                    <span className="mono">{info.recoveredFrom}</span>
-                  </>
-                )}
-                {info.recoveredSegmentsFrom && info.recoveredSegmentsFrom !== info.recoveredFrom && (
-                  <>
-                    <span>{t("Recovered turn segments")}</span>
-                    <span className="mono">{info.recoveredSegmentsFrom}</span>
-                  </>
-                )}
-              </div>
-              {info.recoveredFrom && (
-                <p>{t("Previous store data was preserved aside.")}</p>
-              )}
-            </div>
-
-            <CreditsSection />
+            {(info.recoveredFrom || info.recoveredSegmentsFrom) && (
+              <ChromeSection title={t("Windows app data")}>
+                <ChromeCard>
+                  {info.recoveredFrom && (
+                    <ChromeRow
+                      title={t("Recovered store")}
+                      detail={<span className="mono version-recovery-path">{info.recoveredFrom}</span>}
+                    />
+                  )}
+                  {info.recoveredSegmentsFrom && info.recoveredSegmentsFrom !== info.recoveredFrom && (
+                    <>
+                      {info.recoveredFrom && <ChromeRowDivider />}
+                      <ChromeRow
+                        title={t("Recovered turn segments")}
+                        detail={<span className="mono version-recovery-path">{info.recoveredSegmentsFrom}</span>}
+                      />
+                    </>
+                  )}
+                  <p className="codex-note">{t("Previous store data was preserved aside.")}</p>
+                </ChromeCard>
+              </ChromeSection>
+            )}
           </>
         );
     }
@@ -892,6 +837,11 @@ export function SettingsModal(props: {
 
   return (
     <div className="settings-detail settings-modal" aria-label={t("Settings")}>
+      {page === "about" && (
+        <div className="settings-chrome-accessory">
+          <VersionUpdateAccessory appVersion={info.appVersion} update={info.update} />
+        </div>
+      )}
       <div
         ref={paneRef}
         id={`settings-panel-${page}`}

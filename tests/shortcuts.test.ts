@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   SHORTCUT_COMMANDS,
+  acceleratorFromChord,
+  acceleratorKeyFromCode,
   chordFromEvent,
   chordLabel,
   defaultChord,
@@ -145,6 +147,40 @@ describe("chord labels", () => {
     expect(chordLabel(C("Tab", false, true, false, true), true)).toBe("⌃⇧Tab");
     expect(chordLabel(C("KeyK", true), false)).toBe("Ctrl+K");
     expect(chordLabel(C("Period", true, false, true), false)).toBe("Ctrl+Alt+.");
+  });
+});
+
+describe("Electron accelerator mapping", () => {
+  it("maps letters, digits, punctuation, arrows and function keys without dropping modifiers", () => {
+    expect(acceleratorFromChord(C("KeyK", true))).toBe("CommandOrControl+K");
+    expect(acceleratorFromChord(C("Digit5", true, false, false, true))).toBe("Shift+CommandOrControl+5");
+    expect(acceleratorFromChord(C("BracketRight", true, true, true))).toBe("Ctrl+Alt+CommandOrControl+]");
+    expect(acceleratorFromChord(C("ArrowDown", true))).toBe("CommandOrControl+Down");
+    expect(acceleratorFromChord(C("F20", true))).toBe("CommandOrControl+F20");
+    expect(acceleratorFromChord(C("F24", true))).toBe("CommandOrControl+F24");
+  });
+
+  it("maps the Windows keypad keys Electron can express", () => {
+    expect(acceleratorKeyFromCode("Numpad0")).toBe("num0");
+    expect(acceleratorKeyFromCode("Numpad9")).toBe("num9");
+    expect(acceleratorKeyFromCode("NumpadAdd")).toBe("numadd");
+    expect(acceleratorKeyFromCode("NumpadSubtract")).toBe("numsub");
+    expect(acceleratorKeyFromCode("NumpadMultiply")).toBe("nummult");
+    expect(acceleratorKeyFromCode("NumpadDivide")).toBe("numdiv");
+    expect(acceleratorKeyFromCode("NumpadDecimal")).toBe("numdec");
+  });
+
+  it("returns null for physical keys Electron cannot register honestly", () => {
+    expect(acceleratorFromChord(C("NumpadEnter", true))).toBeNull();
+    expect(acceleratorFromChord(C("NumpadComma", true))).toBeNull();
+    expect(acceleratorFromChord(C("NumpadEqual", true))).toBeNull();
+    expect(acceleratorFromChord(C("IntlBackslash", true))).toBeNull();
+  });
+
+  it("labels every function key Electron can register", () => {
+    expect(keyLabel("F20")).toBe("F20");
+    expect(keyLabel("F24")).toBe("F24");
+    expect(keyLabel("F25")).toBeNull();
   });
 });
 

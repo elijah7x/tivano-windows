@@ -38,7 +38,7 @@ import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Store } from "./store";
 import { Engine, EngineError } from "./engine";
-import { effectiveChord } from "../shared/shortcuts";
+import { acceleratorFromChord, effectiveChord } from "../shared/shortcuts";
 import { MockProvider } from "./mockProvider";
 import {
   SyntheticStdioProvider,
@@ -1086,38 +1086,14 @@ bootstrap = app.whenReady().then(async () => {
     if (quickWin && !quickWin.isDestroyed() && quickWin.isVisible()) hideQuick();
     else showQuick();
   };
-  const chordToAccelerator = (chord: {
-    key: string;
-    mod: boolean;
-    ctrl: boolean;
-    alt: boolean;
-    shift: boolean;
-  }): string | null => {
-    // Bounded DOM-code → accelerator map; keys outside it refuse to arm
-    // rather than registering a wrong chord.
-    let key: string;
-    if (/^Key[A-Z]$/.test(chord.key)) key = chord.key.slice(3);
-    else if (/^Digit[0-9]$/.test(chord.key)) key = chord.key.slice(5);
-    else if (chord.key === "Space") key = "Space";
-    else if (chord.key === "Tab") key = "Tab";
-    else if (chord.key === "Enter") key = "Enter";
-    else return null;
-    const parts: string[] = [];
-    if (chord.ctrl) parts.push("Ctrl");
-    if (chord.alt) parts.push("Alt");
-    if (chord.shift) parts.push("Shift");
-    if (chord.mod) parts.push("CommandOrControl");
-    parts.push(key);
-    return parts.join("+");
-  };
   let quickAcc: string | null = null;
-  let quickShortcutFailed = false;
+  let quickShortcutFailure: "unavailable" | "unmappable" | null = null;
   const refreshQuickChord = (): void => {
     if (quickAcc) {
       globalShortcut.unregister(quickAcc);
       quickAcc = null;
     }
-    quickShortcutFailed = false;
+    quickShortcutFailure = null;
     const s = eng.snapshot().settings;
     if (!s.quickChatEnabled || eng.readOnly) {
       // Frozen syncQuickChatHotKey: disabling the feature (or clearing its
@@ -1134,13 +1110,17 @@ bootstrap = app.whenReady().then(async () => {
       hideQuick();
       return;
     }
-    const acc = chordToAccelerator(chord);
+    const acc = acceleratorFromChord(chord);
     if (!acc) {
-      quickShortcutFailed = true;
+      quickShortcutFailure = "unmappable";
       return;
     }
-    if (globalShortcut.register(acc, toggleQuick)) quickAcc = acc;
-    else quickShortcutFailed = true;
+    try {
+      if (globalShortcut.register(acc, toggleQuick)) quickAcc = acc;
+      else quickShortcutFailure = "unavailable";
+    } catch {
+      quickShortcutFailure = "unmappable";
+    }
   };
 
   let postWindowStarted = false;
@@ -1219,7 +1199,8 @@ bootstrap = app.whenReady().then(async () => {
       hide: hideQuick,
       toggle: toggleQuick,
       isVisible: () => quickWin?.isVisible() ?? false,
-      shortcutFailed: () => quickShortcutFailed,
+      shortcutFailed: () => quickShortcutFailure !== null,
+      shortcutFailure: () => quickShortcutFailure,
       setFilePickerOpen: (open) => {
         quickFilePickerOpen = open === true;
       },

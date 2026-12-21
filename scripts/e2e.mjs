@@ -34,7 +34,7 @@ import { runCheckpointChecks } from "./checkpointPreviewChecks.mjs";
 import { runWorktreeChecks } from "./worktreeChecks.mjs";
 import { runScriptsChecks } from "./scriptsChecks.mjs";
 import { runGitCommitChecks } from "./gitCommitChecks.mjs";
-import { runShortcutChecks } from "./shortcutChecks.mjs";
+import { runShortcutChecks, runShortcutStandalone } from "./shortcutChecks.mjs";
 import { runCodexSetupChecks } from "./codexSetupChecks.mjs";
 import { runCodexModelChecks } from "./codexModelChecks.mjs";
 import { runCodexQuestionChecks } from "./codexQuestionChecks.mjs";
@@ -150,6 +150,9 @@ if (onlySuite) {
   }
   if (onlySuite === "scroll" || onlySuite === "scroll-follow") {
     process.exit(await runScrollFollowStandalone());
+  }
+  if (onlySuite === "shortcut" || onlySuite === "shortcuts") {
+    process.exit(await runShortcutStandalone());
   }
   console.error(`unknown --only suite: ${onlySuite}`);
   process.exit(2);
@@ -387,41 +390,41 @@ try {
   check("turn streamed and completed after approval", true);
   await page.screenshot({ path: join(outDir, "03-turn-done.png") });
 
-  // settings: theme + About attribution
+  // settings: theme + Version attribution/update state
   await page.getByRole("button", { name: "Settings" }).click();
   await page.waitForSelector(".settings-modal");
   await page.locator('[data-settings-page="about"]').click();
-  const about = await page.locator(".settings-modal .about").last().innerText();
+  await page.waitForSelector(".settings-modal .version-section");
+  const versionPage = await page.locator(".settings-modal .version-section").last().innerText();
   check(
-    "About carries upstream attribution",
-    about.includes("Droppy Code by Jordy Spruit") &&
-      about.includes("getdroppycode.app") &&
-      about.includes("AGPL"),
+    "Version page carries upstream attribution",
+    versionPage.includes("Droppy Code by Jordy Spruit") &&
+      versionPage.includes("getdroppycode.app") &&
+      versionPage.includes("AGPL"),
   );
   check(
-    "About is honest about the mock provider",
-    /Mock Provider|模拟提供方/.test(about) && /synthetic|合成/.test(about),
-  );
-  const creditsSection = page.locator(".settings-modal .credits-section");
-  const creditsText = await creditsSection.innerText();
-  check(
-    "About Credits shows attribution and compact project list including Synara",
-    creditsText.includes("Droppy Code by Jordy Spruit") &&
-      creditsText.includes("getdroppycode.app") &&
-      creditsText.includes("AGPL-3.0") &&
-      creditsText.includes("T3 Code") &&
-      creditsText.includes("Synara") &&
-      creditsText.includes("Zeron") &&
-      creditsText.includes("xterm.js") &&
-      creditsText.includes("node-pty") &&
-      creditsText.includes("nlohmann/json") &&
-      creditsText.includes("mugen-markdown") &&
-      !creditsText.includes("anti-slop") &&
-      !creditsText.includes("MonoCode"),
+    "Version page has no Credits block",
+    (await page.locator(".settings-modal .credits-section").count()) === 0 &&
+      !versionPage.includes("Credits") &&
+      !versionPage.includes("Synara") &&
+      !versionPage.includes("T3 Code"),
   );
   check(
-    "About Credits contains no link buttons or anchors",
-    (await creditsSection.locator("a, button").count()) === 0,
+    "Version update rows are honestly unavailable without a working feed",
+    versionPage.includes("Software update") &&
+      versionPage.includes("Update channel") &&
+      versionPage.includes("Automatically update") &&
+      versionPage.includes("Windows builds are not signed") &&
+      versionPage.includes("update feed") &&
+      versionPage.includes("Not checked yet") &&
+      (await page.locator('.settings-modal .version-card button[aria-label="Check now"]:disabled').count()) === 1 &&
+      (await page.locator('.settings-modal .version-card button[aria-label="Update channel"]:disabled').count()) === 1 &&
+      (await page.locator('.settings-modal .version-card button[aria-label="Automatically update"]:disabled').count()) === 1,
+  );
+  check(
+    "Version chrome shows installed version and unchecked state capsules",
+    (await page.locator(".settings-modal .version-chrome-accessory").count()) === 1 &&
+      (await page.locator(".settings-modal .version-chrome-accessory").innerText()).includes("Not checked yet"),
   );
   await page.screenshot({ path: join(outDir, "04-settings-about.png") });
 

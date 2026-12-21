@@ -897,8 +897,15 @@ export class Engine {
     }
     return {
       appVersion: this.appVersion,
-      baselineTag: "v3.2.2",
-      baselineCommit: "7e5e17bdc440ac8c472460ab5e3b37bdb37d4660",
+      baselineTag: "v3.4.0",
+      baselineCommit: "13d5b6355dba04b3bdf15579fd2918e0666885bb",
+      update: {
+        state: "unavailable",
+        reason: "missing-signing-and-feed",
+        lastCheckedAt: null,
+        channel: "stable",
+        automatic: false,
+      },
       dataRoot: this.dataRoot,
       providerId: desc.id,
       providerLabel: desc.label,
