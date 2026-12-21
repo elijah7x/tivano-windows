@@ -685,6 +685,34 @@ export class MockProvider implements ProviderAdapter {
    * - `[mock:predict:TEXT]` returns `{"suggestion":"TEXT"}`
    * Everything else returns a fixed single-line JSON suggestion.
    */
+  /** P1-49 deterministic synthetic cue. mock:cue-fail exercises failure;
+   *  mock:cue-keep exercises the keep path; otherwise the latest request
+   *  becomes a bounded synthetic Goal/Stage JSON payload. */
+  async generateThreadCue(
+    _title: string,
+    _previous: { goal: string; stage: string } | null,
+    context: string,
+    _options?: TextGenerationOptions,
+  ): Promise<string | null> {
+    // Scenario markers are intentional test instructions. Earlier turns stay
+    // in the context window, so the most recent marker wins rather than a
+    // stale KEEP/failure marker permanently poisoning later refreshes.
+    const markerAt = (marker: string): number => context.lastIndexOf(marker);
+    const failAt = markerAt("[mock:cue-fail]");
+    const keepAt = markerAt("[mock:cue-keep]");
+    const invalidAt = markerAt("[mock:cue-invalid]");
+    const newest = Math.max(failAt, keepAt, invalidAt);
+    if (newest >= 0 && newest === failAt) throw new Error("Synthetic cue failure");
+    if (newest >= 0 && newest === keepAt) return '{"keep":true}';
+    if (newest >= 0 && newest === invalidAt) return "not json";
+    const first = context.split(/\r?\n/).find((line) => line.startsWith("First request: "))
+      ?.slice("First request: ".length)
+      .replace(/\[mock:[^\]\n]*\]/g, "")
+      .trim() || "synthetic work";
+    const goal = `Work on ${first}`.replace(/\s+/g, " ").slice(0, 100);
+    return JSON.stringify({ keep: false, goal, stage: "Synthetic turn completed; the cue fixture is settled." });
+  }
+
   async generateNextPrompt(context: string, _options?: TextGenerationOptions): Promise<string | null> {
     const userLines = context
       .split(/\r?\n/)

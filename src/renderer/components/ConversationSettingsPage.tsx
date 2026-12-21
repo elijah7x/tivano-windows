@@ -799,6 +799,17 @@ export function ConversationSettingsPage(props: {
           />
           <ChromeRowDivider />
           <SettingsSwitchRow
+            title="Thread cues"
+            detail={textGenOff
+              ? "Turn on a background model in Settings › Model selection to use thread cues."
+              : "Shows a brief, objective note of what a thread is doing and where it stands when you hover it in the sidebar or open its header badge."}
+            checked={settings.threadCuesEnabled === true}
+            disabled={textGenOff}
+            dimmed={textGenOff}
+            onFlip={(next) => setSettings({ threadCuesEnabled: next })}
+          />
+          <ChromeRowDivider />
+          <SettingsSwitchRow
             title="Recent downloads"
             detail="The attach button offers recent downloads first"
             checked={settings.recentDownloadsPicker !== false}

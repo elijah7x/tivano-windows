@@ -1037,6 +1037,17 @@ export class ClientStore {
         delete this.limitResumes[event.threadId];
         break;
       }
+      case "thread-cue-state": {
+        const states = { ...(s.threadCueStates ?? {}) };
+        if (event.state.isGenerating === true || event.state.refreshError) {
+          states[event.threadId] = event.state;
+        } else {
+          delete states[event.threadId];
+        }
+        if (Object.keys(states).length > 0) s.threadCueStates = states;
+        else delete s.threadCueStates;
+        break;
+      }
       case "focus-activity": {
         s.activeTaskThreadIds = event.activeTaskThreadIds;
         s.attentionThreadIds = event.attentionThreadIds;

@@ -2944,6 +2944,27 @@ const zhHans: Record<string, string> = {
   "Composer predictions": "输入框预测",
   "After a reply, suggests your likely next message in the empty composer; press Tab or → to use it.": "回复结束后，在空输入框里给出你可能要发的下一条消息；按 Tab 或 → 采用。",
   "Turn on a background model in Settings › Model selection to use composer predictions.": "请在“设置 › 模型选择 › 后台模型”中开启模型以使用输入框预测。",
+  "Thread cues": "会话脉络",
+  "Turn on a background model in Settings › Model selection to use thread cues.": "请在“设置 › 模型选择 › 后台模型”中开启模型以使用会话脉络。",
+  "Shows a brief, objective note of what a thread is doing and where it stands when you hover it in the sidebar or open its header badge.": "在侧边栏悬停对话或打开标题栏脉络标记时，用简短客观的说明告诉你它在做什么、进行到哪一步。",
+  "Cue": "脉络",
+  "Thread cue": "会话脉络",
+  "Thread cue - click to view or refresh": "会话脉络——点击查看或刷新",
+  "Goal": "目标",
+  "Stage": "阶段",
+  "No cue generated for this thread yet.": "这个对话还没有生成脉络。",
+  "Refresh cue": "刷新脉络",
+  "Generate cue": "生成脉络",
+  "Based on turn %lld": "基于第 %lld 轮",
+  "Turn %lld · 1 turn behind": "第 %lld 轮 · 落后 1 轮",
+  "Turn %1$lld · %2$lld turns behind": "第 %1$lld 轮 · 落后 %2$lld 轮",
+  "Waiting for your approval": "等待你批准",
+  "Waiting for your answer": "等待你回答",
+  "Running current turn": "正在运行当前轮次",
+  "Latest turn was stopped": "最近一轮已停止",
+  "Latest turn stopped with an error": "最近一轮因错误停止",
+  "Couldn't generate a cue right now. Try again.": "现在无法生成脉络。请重试。",
+  "No background model is available. Check Settings › Model selection.": "没有可用的后台模型。请检查“设置 › 模型选择”。",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -2964,7 +2985,11 @@ export function translate(lang: AppLanguageId, key: string, vars?: string[]): st
   // Upstream uses %@ for objects and %d for counts — both are positional.
   if (vars?.length) {
     let i = 0;
-    s = s.replace(/%lld|%@|%d/g, (m) => (i < vars.length ? vars[i++]! : m));
+    s = s.replace(/%(d+)$lld|%(d+)$@|%(d+)$d|%lld|%@|%d/g, (m, lldN, atN, dN) => {
+      const explicit = Number(lldN ?? atN ?? dN);
+      if (Number.isFinite(explicit) && explicit >= 1) return vars[explicit - 1] ?? m;
+      return i < vars.length ? vars[i++]! : m;
+    });
   }
   return s;
 }

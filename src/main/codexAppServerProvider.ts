@@ -100,6 +100,7 @@ import {
   extractTitle,
   resolveTextGenerationPlan,
 } from "../shared/textGen";
+import { buildThreadCuePrompt } from "../shared/threadCue";
 
 export const ORDINARY_CODEX_THREAD_INSTRUCTIONS =
   "Tivano's helper agents (heads) are off for this conversation. Disregard any earlier instructions about delegating work with a hydra block; do the work and answer directly.";
@@ -4003,6 +4004,26 @@ export class CodexAppServerProvider implements ProviderAdapter {
    * P2-01 / P2-18: one-shot composer next-prompt prediction over a lightweight
    * ephemeral `app-server` turn (`allowsDefaultModel: false`, `predictionTimeoutMs`).
    */
+  /** P1-49 / frozen TextGeneration.threadCue: one-shot bounded background
+   *  summarization over an ephemeral app-server turn. Raw output returns to
+   *  the engine for the shared strict parser. */
+  async generateThreadCue(
+    title: string,
+    previous: { goal: string; stage: string } | null,
+    context: string,
+    options?: TextGenerationOptions,
+  ): Promise<string | null> {
+    const effectiveOpts: TextGenerationOptions = {
+      ...options,
+      timeoutMs: options?.timeoutMs ?? this.limits.predictionTimeoutMs,
+    };
+    try {
+      return await this.runOneShotTextTurn(buildThreadCuePrompt(title, previous, context), effectiveOpts);
+    } catch {
+      return null;
+    }
+  }
+
   async generateNextPrompt(
     context: string,
     options?: TextGenerationOptions,
