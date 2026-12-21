@@ -966,6 +966,10 @@ export interface ChatThread {
    *  `subagentModeDefault`; absent = derived (pair ? "preset" :
    *  "same"). */
   subagentMode?: SubagentMode;
+  /** v3.4.0 ChatThread.chimeraLastPicks — per-chat remembered adaptive
+   *  role/model picks, keyed by ChimeraPrompts.roleKey. Persisted so a
+   *  restart and the read-only role analysis see the same recurring picks. */
+  chimeraLastPicks?: Record<string, import("./chimera").ChimeraPick>;
   /**
    * v2.2.34 title keep-updated: true once the user has set the title
    * themselves — an explicit rename is never overwritten by
@@ -998,6 +1002,9 @@ export interface ChatThread {
     /** Roster name actually given (announced name or persona). */
     name: string;
     task: string;
+    /** P1-48: the adaptive role title this head was cast for, when
+     *  Chimera routing named one. Kept for local role-use telemetry. */
+    chimeraRole?: string | undefined;
     /** The delegation block (lead turn id) this head belongs to — its
      *  reports flush only once the whole batch is back (frozen
      *  settleBatches). A non-batch head's batchId is its own thread id. */

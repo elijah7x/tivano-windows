@@ -36,6 +36,7 @@ import {
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { ChimeraCastingCard } from "./ChimeraCastingCard";
+import { ChimeraRoleProposalCard } from "./ChimeraRoleProposalCard";
 import { CheckpointPreviewDialog } from "./CheckpointPreviewDialog";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { HydraMark } from "./HydraMark";
@@ -383,6 +384,17 @@ export function ChatView(props: {
 }): React.JSX.Element {
   const t = useT();
   const lang = useContext(LanguageContext);
+  const roleProposalCard = useCallback(
+    (body: string, streaming: boolean): React.ReactNode =>
+      createElement(ChimeraRoleProposalCard, {
+        json: body,
+        isStreaming: streaming,
+        ...(props.onOpenSettings
+          ? { onOpenSettings: () => props.onOpenSettings?.("hydra") }
+          : {}),
+      }),
+    [props.onOpenSettings],
+  );
   const endRef = useRef<HTMLDivElement>(null);
   const chatRef = useRef<HTMLElement | null>(null);
   const [narrowChrome, setNarrowChrome] = useState(false);
@@ -643,8 +655,9 @@ export function ChatView(props: {
       copy: t("Copy"),
       copied: t("Copied"),
       renderDelegation: delegationCard,
+      renderRoleProposal: roleProposalCard,
     }),
-    [t],
+    [t, roleProposalCard],
   );
   const liveTurnId = thread?.turn?.id;
   const liveTurnActive = thread?.turn?.status === "running" || thread?.turn?.status === "waiting-approval";
@@ -1059,6 +1072,7 @@ export function ChatView(props: {
         copy: t("Copy"),
         copied: t("Copied"),
         renderDelegation: delegationCard,
+        renderRoleProposal: roleProposalCard,
       };
       const sources = neighbor.messages
         .slice(-TIMELINE_WINDOW.initial)

@@ -364,7 +364,7 @@ export function CommandPalette(props: {
         id: "show-all-archived-matches",
         kind: "archive-fold",
         icon: "archive",
-        title: t("Show all %lld archived matches", String(totalArchivedMatches)),
+        title: t("Show all %@ archived matches", String(totalArchivedMatches)),
         run: () => {
           handoffArchivedChatsSearch(queryText);
           props.onOpenSettings("storage");
