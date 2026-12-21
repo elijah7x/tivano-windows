@@ -186,6 +186,7 @@ describe("P2-62 retired settings migration", () => {
       language: "zh-Hans",
       chimeWhenFinished: false,
       promptPredictionsEnabled: false,
+      threadCuesEnabled: true,
       compactReplies: true,
       autoContinueAfterLimit: false,
       confirmBeforeDeleting: false,

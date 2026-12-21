@@ -350,6 +350,17 @@ const vThread = vObject({
   // v2.2.34 keep-updated titles — see ChatThread.
   titleUserSet: vOptional(vBoolean),
   titleReviewTurns: vOptional(vInt(0, 1_000_000)),
+  // P1-49: the model-maintained Goal/Stage conversation cue lives in the
+  // thread head, so a sidebar hover can read it without the turn shard.
+  cue: vOptional(
+    vObject({
+      goal: vMaxString(240),
+      stage: vMaxString(360),
+      turnID: vOptional(vNonEmptyString(120)),
+      turnCount: vInt(0, 1_000_000),
+      updatedAt: vTs,
+    }),
+  ),
   // F25: helper-chat binding (frozen parentThreadID / isInPanel).
   parentThreadId: vOptional(vNonEmptyString(120)),
   isInPanel: vOptional(vBoolean),
@@ -629,6 +640,7 @@ const vSettings = vObject({
   // Optional so existing stores load verbatim — absent means the frozen
   // default (on), while textGeneration=off still wins generation-wide.
   promptPredictionsEnabled: vOptional(vBoolean),
+  threadCuesEnabled: vOptional(vBoolean),
   compactReplies: vOptional(vBoolean),
   autoContinueAfterLimit: vOptional(vBoolean),
   // Optional so every pre-A43 store loads verbatim — absent means the
@@ -888,6 +900,17 @@ const vThreadHead = vObject({
   // v2.2.34 keep-updated titles — see ChatThread.
   titleUserSet: vOptional(vBoolean),
   titleReviewTurns: vOptional(vInt(0, 1_000_000)),
+  // P1-49: segmented heads carry the same persisted cue so hover rows can
+  // read it without opening the turn shard.
+  cue: vOptional(
+    vObject({
+      goal: vMaxString(240),
+      stage: vMaxString(360),
+      turnID: vOptional(vNonEmptyString(120)),
+      turnCount: vInt(0, 1_000_000),
+      updatedAt: vTs,
+    }),
+  ),
   // F22: head-thread marker + lead roster counter (see ChatThread).
   hydraSpawnCount: vOptional(vInt(0, 1_000_000)),
   hydraHead: vOptional(

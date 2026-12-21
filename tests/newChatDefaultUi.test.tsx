@@ -1343,6 +1343,7 @@ describe("P2-42 preset picker UI", () => {
       "Working line",
       "Chime when a turn finishes",
       "Composer predictions",
+      "Thread cues",
       "Recent downloads",
       "Compact replies",
       "Continue after the usage limit resets",
@@ -1360,15 +1361,17 @@ describe("P2-42 preset picker UI", () => {
     expect(html.indexOf("Thread list")).toBeLessThan(html.indexOf("Quick chat"));
     expect(html.indexOf("Show thinking")).toBeLessThan(html.indexOf("Working line"));
     expect(html.indexOf("Working line")).toBeLessThan(html.indexOf("Chime when a turn finishes"));
-    expect(html.indexOf("Composer predictions")).toBeLessThan(html.indexOf("Recent downloads"));
+    expect(html.indexOf("Composer predictions")).toBeLessThan(html.indexOf("Thread cues"));
+    expect(html.indexOf("Thread cues")).toBeLessThan(html.indexOf("Recent downloads"));
     expect(html.indexOf("Recent downloads")).toBeLessThan(html.indexOf("Compact replies"));
     expect(html).toContain("Turn on a background model in Settings › Model selection to use composer predictions.");
     expect(html).toContain("settings-row-dimmed");
     expect(html).toMatch(/aria-label="Composer predictions"[^>]*disabled=""/);
+    expect(html).toContain("Turn on a background model in Settings › Model selection to use thread cues.");
+    expect(html).toMatch(/aria-label="Thread cues"[^>]*disabled=""/);
     expect(html).toContain("title=\"A soft chime, whether or not the thread is in view\"");
     expect(html).not.toContain("Token activity");
     expect(html).not.toContain("Codex realtime voice");
-    expect(html).not.toContain("Thread cues");
   });
 
   it("Settings > Conversation writes the preserved thinking, working-line and downloads keys", async () => {

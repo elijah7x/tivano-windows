@@ -987,6 +987,9 @@ export function App(): React.JSX.Element {
               ? { limitResumeAt: store.limitResumes[selected.id] }
               : {})}
             settings={snapshot.settings}
+            {...(selected && snapshot.threadCueStates?.[selected.id]
+              ? { cueState: snapshot.threadCueStates[selected.id] }
+              : {})}
             onOpenSettings={(page) => openSettings(page)}
           />
           </div>

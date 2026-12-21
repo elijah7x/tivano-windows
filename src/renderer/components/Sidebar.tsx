@@ -33,6 +33,7 @@ import { DeleteThreadPopover } from "./DeleteThreadPopover";
 import { RowGlyph, type RowGlyphName } from "./RowGlyphs";
 import { RemoveProjectPopover } from "./RemoveProjectPopover";
 import { MiniSpinner } from "./SpinnerCells";
+import { ThreadCueCard, threadCuePresentation } from "./ThreadCue";
 import { SidebarPorthole } from "./SidebarPorthole";
 import {
   resolveWeatherWindowMode,
@@ -436,6 +437,8 @@ export function Sidebar(props: {
   // drops onto a project header to change affiliation; a project row
   // reorders the project list itself. Disabled while searching.
   const [drag, setDrag] = useState<{ kind: "thread" | "project"; id: string } | null>(null);
+  const [cuePeek, setCuePeek] = useState<{ threadId: string; left: number; top: number } | null>(null);
+  const cuePeekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [dropHint, setDropHint] = useState<{ id: string; after: boolean } | null>(null);
   const [projectHint, setProjectHint] = useState<{ id: string; mode: "before" | "after" | "into" } | null>(null);
   // F01: the project-icon popover, anchored at the clicked mark button.
@@ -1481,6 +1484,52 @@ export function Sidebar(props: {
     setRenamingId(null);
   };
 
+  /** Frozen SidebarCuePeekModifier: a normal row hover arms a 360 ms,
+   *  click-through preview. Dragging, menus, helpers and disabled cues never
+   *  peek; leaving or selecting the row interrupts the pending preview. */
+  const cancelCuePeek = useCallback(() => {
+    if (cuePeekTimer.current) clearTimeout(cuePeekTimer.current);
+    cuePeekTimer.current = null;
+    setCuePeek(null);
+  }, []);
+
+  useEffect(() => cancelCuePeek, [cancelCuePeek]);
+
+  const beginCuePeek = useCallback((th: ChatThread, rowEl: HTMLElement) => {
+    if (cuePeekTimer.current) clearTimeout(cuePeekTimer.current);
+    cuePeekTimer.current = null;
+    setCuePeek((current) => (current?.threadId === th.id ? null : current));
+    if (
+      snapshot.settings.threadCuesEnabled !== true ||
+      th.parentThreadId !== undefined ||
+      th.hydraHead !== undefined ||
+      th.isArchived ||
+      drag !== null ||
+      threadMenu !== null
+    ) return;
+    // Frozen warmThreadCue runs concurrently with the 360 ms hover delay;
+    // a released history usually lands before the card is first shown.
+    tryCall("threads:warm-cue", { threadId: th.id });
+    cuePeekTimer.current = setTimeout(() => {
+      cuePeekTimer.current = null;
+      const latest = snapshot.threads.find((thread) => thread.id === th.id) ?? th;
+      const presentation = threadCuePresentation(latest, snapshot.threadCueStates?.[th.id], t);
+      if (!presentation.hasSidebarPreview || !rowEl.isConnected) return;
+      const rect = rowEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const width = 336;
+      const gap = 10;
+      const left = rect.right + gap + width <= window.innerWidth - 8
+        ? rect.right + gap
+        : Math.max(8, rect.left - width - gap);
+      const top = Math.min(
+        Math.max(8, rect.top + rect.height / 2 - 72),
+        Math.max(8, window.innerHeight - 180),
+      );
+      setCuePeek({ threadId: th.id, left, top });
+    }, 360);
+  }, [drag, snapshot.threads, snapshot.settings.threadCuesEnabled, snapshot.threadCueStates, t, threadMenu]);
+
   const threadRow = (th: ChatThread) => {
     const focusTag = focusOnly && !props.inPopover
       ? (th.projectId ? (snapshot.projects.find((p) => p.id === th.projectId)?.name ?? t("Task")) : t("Task"))
@@ -1504,7 +1553,12 @@ export function Sidebar(props: {
         className={`row thread-row${focusTag ? " has-tag" : ""}${th.parentThreadId || th.hydraHead ? " helper-row" : ""}${th.hydraHead ? " hydra-row" : ""}${snapshot.selectedThreadId === th.id ? " selected" : ""}${th.isPinned ? " pinned" : ""}${drag?.kind === "thread" && drag.id === th.id ? " dragging" : ""}${dropHint?.id === th.id ? (dropHint.after ? " drop-after" : " drop-before") : ""}`}
         role="button"
         tabIndex={0}
-        onClick={() => select(th.id)}
+        onClick={() => {
+          cancelCuePeek();
+          select(th.id);
+        }}
+        onMouseEnter={(e) => beginCuePeek(th, e.currentTarget)}
+        onMouseLeave={() => cancelCuePeek()}
         onKeyDown={(e) => {
           if (e.key === "Enter" && e.target === e.currentTarget) select(th.id);
         }}
@@ -2288,6 +2342,32 @@ export function Sidebar(props: {
             document.body,
           );
         })()}
+      {cuePeek && (() => {
+        const peekThread = snapshot.threads.find((thread) => thread.id === cuePeek.threadId);
+        if (!peekThread) return null;
+        const presentation = threadCuePresentation(
+          peekThread,
+          snapshot.threadCueStates?.[peekThread.id],
+          t,
+        );
+        if (!presentation.hasSidebarPreview) return null;
+        const card = (
+          <div
+            className="thread-cue-peek"
+            style={{ left: cuePeek.left, top: cuePeek.top }}
+            aria-hidden="true"
+          >
+            <ThreadCueCard
+              title={chatTitle(peekThread, t)}
+              presentation={presentation}
+              interactive={false}
+            />
+          </div>
+        );
+        return typeof document !== "undefined" && document.body
+          ? createPortal(card, document.body)
+          : card;
+      })()}
       {pendingThread &&
         pendingThreadDelete &&
         (() => {

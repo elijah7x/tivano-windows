@@ -410,6 +410,17 @@ export interface ProviderAdapter {
    */
   generateNextPrompt?(context: string, options?: TextGenerationOptions): Promise<string | null>;
   /**
+   * P1-49: one-shot thread-cue generation (frozen TextGeneration.threadCue).
+   * Returns raw model output — JSON {"keep": boolean, "goal"?, "stage"?} —
+   * or null when unavailable/empty; shared parsing remains in the caller.
+   */
+  generateThreadCue?(
+    title: string,
+    previous: { goal: string; stage: string } | null,
+    context: string,
+    options?: TextGenerationOptions,
+  ): Promise<string | null>;
+  /**
    * P1-38: one-shot independent review of a job's unified diff (frozen
    *  TextGeneration.review). Optional — adapters without a detached
    *  review engine omit it and the caller records "no review model

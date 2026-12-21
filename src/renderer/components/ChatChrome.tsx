@@ -7,7 +7,9 @@
 // follow the frozen source.
 
 import { useEffect, useRef, useState } from "react";
-import type { BranchListResult, GitBranchRow } from "../../shared/types";
+import type { BranchListResult, ChatThread, GitBranchRow, ThreadCueRuntimeState } from "../../shared/types";
+import { finishedThreadCueTurns, threadCueConversationTurns } from "../../shared/threadCue";
+import { ThreadCueCard, threadCuePresentation } from "./ThreadCue";
 import { callApi } from "../client";
 import { useT } from "../locale";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
@@ -21,6 +23,7 @@ import {
 } from "./ChromeControls";
 import { branchButtonLabel } from "./BranchMenu";
 import { TruncatedText } from "../textTruncation";
+import { MiniSpinner } from "./SpinnerCells";
 
 export function ChatChromeTitle(props: {
   threadId: string;
@@ -168,6 +171,97 @@ export function ChatChromeTitle(props: {
             </div>
           </form>
         </div>
+      )}
+    </span>
+  );
+}
+
+/** Frozen ChatChromeCueTag: the small header pill appears once cues are
+ *  enabled and the ordinary chat has either a valid cue or at least one
+ *  finished turn. Its anchored popover carries the interactive cue card. */
+export function ChatChromeCueTag(props: {
+  thread: ChatThread;
+  runtime?: ThreadCueRuntimeState | undefined;
+  enabled: boolean;
+  readOnly?: boolean | undefined;
+}): React.JSX.Element | null {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const { popRef, position } = useAnchoredPopover<HTMLDivElement>({
+    open,
+    targetKey: open ? props.thread.id : null,
+    anchorRef: buttonRef,
+    estimatedSize: { width: 336, height: 220 },
+    preferredSide: "bottom",
+    align: "start",
+    constrainSideHeight: true,
+    gap: 6,
+    layoutKey: props.thread.id,
+  });
+  const presentation = threadCuePresentation(props.thread, props.runtime, t);
+  const hasFinishedTurn = finishedThreadCueTurns(threadCueConversationTurns(props.thread.messages ?? [])).length > 0;
+  const visible = props.enabled &&
+    props.thread.parentThreadId === undefined &&
+    props.thread.hydraHead === undefined &&
+    (presentation.cue !== undefined || hasFinishedTurn);
+
+  useEffect(() => {
+    if (!visible) setOpen(false);
+  }, [visible, props.thread.id]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (buttonRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, popRef]);
+
+  if (!visible) return null;
+  const fresh = presentation.cue !== undefined && presentation.staleTurnCount === 0;
+  const tagClass = "chat-cue-tag" + (open ? " open" : "") + (fresh ? " fresh" : "");
+  return (
+    <span className="chat-cue-root">
+      <button
+        ref={buttonRef}
+        type="button"
+        className={tagClass}
+        aria-label={t("Cue")}
+        title={t("Thread cue - click to view or refresh")}
+        disabled={props.readOnly === true}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {presentation.isRefreshing ? <span className="chat-cue-spin"><MiniSpinner /></span> : <span className="chat-cue-dot" aria-hidden="true" />}
+        <span>{t("Cue")}</span>
+      </button>
+      {open && (
+        <PopoverMenu
+          ref={popRef}
+          className="thread-cue-popover"
+          role="dialog"
+          aria-label={t("Thread cue")}
+          style={anchoredPopoverStyle(position)}
+        >
+          <ThreadCueCard
+            presentation={presentation}
+            interactive
+            onRefresh={() => {
+              void callApi("threads:refresh-cue", { threadId: props.thread.id }).catch(() => {});
+            }}
+          />
+        </PopoverMenu>
       )}
     </span>
   );
