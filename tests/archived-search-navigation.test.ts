@@ -3,16 +3,23 @@
 // Frozen SettingsNavigation archived-search handoff: the palette's fold row
 // seeds the archive search exactly once; later plain visits start empty.
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
+  archiveSearchNavigationRevision,
+  clearPendingArchiveSearch,
   consumePendingArchiveSearchQuery,
+  consumePendingOpenAllArchived,
   handoffArchivedChatsSearch,
   peekPendingArchiveSearchQuery,
+  peekPendingOpenAllArchived,
 } from "../src/renderer/archivedSearchNavigation";
+
+beforeEach(() => {
+  clearPendingArchiveSearch();
+});
 
 describe("archived search navigation handoff", () => {
   it("peeks without consuming and consumes exactly once", () => {
-    consumePendingArchiveSearchQuery();
     handoffArchivedChatsSearch("nebula");
 
     expect(peekPendingArchiveSearchQuery()).toBe("nebula");
@@ -25,10 +32,26 @@ describe("archived search navigation handoff", () => {
   });
 
   it("a newer handoff replaces an unconsumed older one", () => {
-    consumePendingArchiveSearchQuery();
     handoffArchivedChatsSearch("first");
     handoffArchivedChatsSearch("second");
     expect(consumePendingArchiveSearchQuery()).toBe("second");
     expect(consumePendingArchiveSearchQuery()).toBeNull();
+  });
+
+  it("carries one exact full-archive revision and clears it with the handoff", () => {
+    const before = archiveSearchNavigationRevision();
+    expect(peekPendingOpenAllArchived()).toBe(false);
+
+    handoffArchivedChatsSearch("nebula");
+    expect(archiveSearchNavigationRevision()).toBeGreaterThan(before);
+    expect(peekPendingOpenAllArchived()).toBe(true);
+    expect(consumePendingOpenAllArchived()).toBe(true);
+    expect(consumePendingOpenAllArchived()).toBe(false);
+
+    handoffArchivedChatsSearch("stale");
+    clearPendingArchiveSearch();
+    expect(peekPendingArchiveSearchQuery()).toBeNull();
+    expect(peekPendingOpenAllArchived()).toBe(false);
+    expect(consumePendingOpenAllArchived()).toBe(false);
   });
 });

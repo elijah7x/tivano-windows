@@ -43,6 +43,7 @@ import { isStreamingMessageCopyControl } from "./textSelection";
 import { threadDisplayTitle } from "./threadTitle";
 import { worktreeCreateExceptionMessage, worktreeCreateFailureMessage } from "./worktreeError";
 import { ChromeButton } from "./components/ChromeControls";
+import { clearPendingArchiveSearch } from "./archivedSearchNavigation";
 
 const store = clientStore;
 
@@ -229,6 +230,9 @@ export function App(): React.JSX.Element {
   const t = (key: string, ...vars: string[]) => translate(snapshot?.settings.language ?? "en", key, vars);
 
   const selectSettingsPage = (page: SettingsPageId) => {
+    // Frozen SettingsNavigation: leaving the archive/storage surface drops an
+    // unconsumed palette handoff instead of resurrecting it on a later visit.
+    if (page !== "storage") clearPendingArchiveSearch();
     settingsLastPageRef.current = page;
     setSettingsPage(page);
   };
@@ -251,6 +255,7 @@ export function App(): React.JSX.Element {
   }, [settingsOpen]);
 
   const closeSettings = () => {
+    clearPendingArchiveSearch();
     const responder = settingsResponderRef.current;
     const threadBeforeSettings = settingsThreadRef.current;
     const restoreToken = ++settingsRestoreTokenRef.current;
@@ -1036,9 +1041,9 @@ export function App(): React.JSX.Element {
             onClose={() => setPaletteOpen(false)}
             onToggleDock={toggleDock}
             onToggleChanges={() => setChangesToggleSeq((n) => n + 1)}
-            onOpenSettings={() => {
+            onOpenSettings={(page) => {
               setPaletteOpen(false);
-              openSettings();
+              openSettings(page);
             }}
           />
         )}

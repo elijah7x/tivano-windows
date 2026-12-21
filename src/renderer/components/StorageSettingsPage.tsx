@@ -11,7 +11,7 @@
 // destructive controls. Measurements and every destructive filesystem
 // decision remain main-owned behind storage:* IPC.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ChatThread, Project, Settings } from "../../shared/types";
 import {
   formatStorageBytes,
@@ -22,6 +22,12 @@ import {
   type StorageWorktreeUsage,
 } from "../../shared/storage";
 import { api, tryCall } from "../client";
+import {
+  archiveSearchNavigationRevision,
+  consumePendingOpenAllArchived,
+  peekPendingOpenAllArchived,
+  subscribeArchiveSearchNavigation,
+} from "../archivedSearchNavigation";
 import { useT } from "../locale";
 import {
   ArchiveSection,
@@ -798,7 +804,17 @@ export function StorageSettingsPage(props: {
   const t = useT();
   const [usage, setUsage] = useState<StorageUsage | null>(null);
   const [generation, setGeneration] = useState(0);
-  const [showingAllArchived, setShowingAllArchived] = useState(false);
+  const archiveNavigationRevision = useSyncExternalStore(
+    subscribeArchiveSearchNavigation,
+    archiveSearchNavigationRevision,
+    archiveSearchNavigationRevision,
+  );
+  // Frozen consumePendingOpenAllArchived: the palette fold row opens the full
+  // archive route for its exact revision, even when Settings already shows Storage.
+  const [showingAllArchived, setShowingAllArchived] = useState(() => peekPendingOpenAllArchived());
+  useEffect(() => {
+    if (consumePendingOpenAllArchived()) setShowingAllArchived(true);
+  }, [archiveNavigationRevision]);
   const refresh = useCallback(() => {
     setUsage(null);
     let cancelled = false;

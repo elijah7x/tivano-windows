@@ -8,14 +8,19 @@
 // the confirmation itself is the sidebar's two-tap armed pattern, the
 // honest Electron equivalent of the frozen confirmationDialog.
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ChatThread, Project, Settings } from "../../shared/types";
 import type { ThreadSearchResult } from "../../shared/threadSearchIndex";
 import { useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
 import { api, tryCall } from "../client";
 import { useThreadSearchIndexRevision } from "./useThreadSearchIndexRevision";
-import { consumePendingArchiveSearchQuery, peekPendingArchiveSearchQuery } from "../archivedSearchNavigation";
+import {
+  archiveSearchNavigationRevision,
+  consumePendingArchiveSearchQuery,
+  peekPendingArchiveSearchQuery,
+  subscribeArchiveSearchNavigation,
+} from "../archivedSearchNavigation";
 import {
   ChromeButton,
   ChromeCard,
@@ -148,12 +153,18 @@ export function ArchiveSection(props: {
   const t = useT();
   // Frozen consumePendingArchiveSearchQuery: the palette's "Show all archived
   // matches" handoff seeds this search exactly once per navigation. The peek
-  // keeps the initializer pure under StrictMode replay; the mount effect
-  // performs the destructive consume.
+  // keeps the initializer pure under StrictMode replay; the revision effect
+  // performs the destructive consume, including when Settings was already open.
+  const navigationRevision = useSyncExternalStore(
+    subscribeArchiveSearchNavigation,
+    archiveSearchNavigationRevision,
+    archiveSearchNavigationRevision,
+  );
   const [query, setQuery] = useState(() => peekPendingArchiveSearchQuery() ?? "");
   useEffect(() => {
-    consumePendingArchiveSearchQuery();
-  }, []);
+    const pending = consumePendingArchiveSearchQuery();
+    if (pending !== null) setQuery((current) => (current === pending ? current : pending));
+  }, [navigationRevision]);
   const [chatType, setChatType] = useState<ChatType>("all");
   const [project, setProject] = useState<ProjectScope>("all");
   const [armedId, setArmedId] = useState<string | null>(null);
