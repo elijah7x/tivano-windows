@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
+import type { ProviderAdapter } from "../src/main/provider";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import { Store } from "../src/main/store";
 import {
@@ -42,14 +43,14 @@ interface DiffCall {
   paths: string[];
 }
 
-function rig() {
+function rig(provider?: ProviderAdapter) {
   const dataRoot = tmp("hydra-review-data-");
   const projectDir = tmp("hydra-review-proj-");
   const store = new Store(dataRoot);
   store.open();
   stores.push(store);
   const paths = new ProjectRuntimePaths([], join(dataRoot, "grants.json"), dataRoot);
-  const engine = new Engine(store, new MockProvider({ tickMs: 1 }), dataRoot, "0.0.0-test", paths);
+  const engine = new Engine(store, provider ?? new MockProvider({ tickMs: 1 }), dataRoot, "0.0.0-test", paths);
   const { project } = engine.openUserDirectory(projectDir);
   const calls: DiffCall[] = [];
   // Only the review's diff is exercised; heads stay in the shared
@@ -100,6 +101,49 @@ describe("P1-38 independent review", () => {
     expect(review).toContain("Finding N: accepted - <what you changed>");
     await waitFor(() => idle(r.engine, lead.id));
   });
+
+  it("a quick resend invalidates the in-flight review and only the replacement job is reviewed", async () => {
+    const mock = new MockProvider({ tickMs: 1 });
+    let reviewCalls = 0;
+    let releaseFirst!: () => void;
+    const firstReview = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const provider: ProviderAdapter = {
+      descriptor: mock.descriptor,
+      start: (context, callbacks) => mock.start(context, callbacks),
+      generateHydraReview: async (prompt) => {
+        reviewCalls += 1;
+        if (reviewCalls === 1) await firstReview;
+        return mock.generateHydraReview(prompt);
+      },
+      dispose: () => mock.dispose(),
+    };
+    const r = rig(provider);
+    const lead = r.engine.createThread(r.projectId, "lead");
+    const firstTurn = r.engine.sendTurn(
+      lead.id,
+      "first [mock:hydra-touch] [mock:review-findings]",
+    );
+    await waitFor(() => reviewCalls === 1);
+    await r.engine.resendTurn(
+      lead.id,
+      firstTurn.id,
+      "second [mock:hydra-touch] [mock:review-findings]",
+    );
+    const reviewPending = () =>
+      (r.engine as unknown as { hydraReviewPending: Map<string, unknown> })
+        .hydraReviewPending.has(lead.id);
+    await waitFor(reviewPending, 12_000);
+    releaseFirst();
+    await waitFor(() => reviewCalls >= 2, 12_000);
+    await waitFor(() => (thread(r.engine, lead.id).hydraReviews?.length ?? 0) === 1, 12_000);
+    expect(thread(r.engine, lead.id).hydraReviews).toHaveLength(1);
+    expect(
+      userTurns(r.engine, lead.id).filter((c) => c.startsWith("[Hydra] Review:")),
+    ).toHaveLength(1);
+    await waitFor(() => idle(r.engine, lead.id));
+  }, 20_000);
 
   it("NO FINDINGS keeps a card with zero findings and sends the lead nothing", async () => {
     const r = rig();

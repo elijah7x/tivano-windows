@@ -113,7 +113,10 @@ export class MockProvider implements ProviderAdapter {
   /** P1-36: lead threads whose report turns keep re-delegating
    *  (`[mock:hydra-loop*]` fixtures) — the loop flavor decides whether
    *  the next batch's heads work or quiet-fail. */
-  private readonly hydraLoops = new Map<string, "ok" | "fail">();
+  private readonly hydraLoops = new Map<string, "ok" | "fail" | "touch">();
+  /** P1-53: one-shot lead-build progress emitted on the first looped
+   *  report turn, so the idle-round reset is exercised deterministically. */
+  private readonly hydraLeadBuildLeads = new Set<string>();
   /** P1-12: leads whose next report-turn reply carries a "continue"
    *  entry (one-shot latch); "ghost" names a head that never spawned. */
   private readonly hydraContinueLeads = new Set<string>();
@@ -149,6 +152,7 @@ export class MockProvider implements ProviderAdapter {
     // `[mock:hydra-wait]` hides an approval hold inside the head's
     // prompt so a test can stop it deterministically.
     const wantsHydraWait = prompt.includes("[mock:hydra-wait]");
+    const wantsHydraWaitFiles = prompt.includes("[mock:hydra-wait-files]");
     const wantsHydra = prompt.includes("[mock:hydra]");
     // F22 pair-binding fixtures: `[mock:hydra-waitmany]` = a held head
     // plus two plain ones (cap pacing / hydraWaiting drain), with an
@@ -203,6 +207,10 @@ export class MockProvider implements ProviderAdapter {
     // (frozen overlap refusal on the later one).
     const wantsHydraNoFiles = prompt.includes("[mock:hydra-nofiles]");
     const wantsHydraOverlap = prompt.includes("[mock:hydra-overlap]");
+    const wantsHydraOverlapDir = prompt.includes("[mock:hydra-overlap-dir]");
+    const wantsHydraAbsolute = prompt.includes("[mock:hydra-absolute]");
+    const wantsHydraBackground = prompt.includes("[mock:hydra-background]");
+    const wantsHydraBackgroundHold = prompt.includes("[mock:hydra-background-hold]");
     const wantsHydraRole = prompt.includes("[mock:hydra-role]");
     // P1-37 fixture: `[mock:hydra-identity]` = one delegation whose entry
     // carries the adaptive mode's `identity` number plus `role` title.
@@ -274,8 +282,15 @@ export class MockProvider implements ProviderAdapter {
     }
     const wantsHydraLoop = prompt.includes("[mock:hydra-loop]");
     const wantsHydraLoopFail = prompt.includes("[mock:hydra-loop-fail]");
+    const wantsHydraLoopTouch = prompt.includes("[mock:hydra-loop-touch]");
+    const wantsHydraLoopLeadBuild = prompt.includes("[mock:hydra-loop-lead-build]");
     if (wantsHydraLoop) this.hydraLoops.set(ctx.threadId, "ok");
     if (wantsHydraLoopFail) this.hydraLoops.set(ctx.threadId, "fail");
+    if (wantsHydraLoopTouch) this.hydraLoops.set(ctx.threadId, "touch");
+    if (wantsHydraLoopLeadBuild) {
+      this.hydraLoops.set(ctx.threadId, "ok");
+      this.hydraLeadBuildLeads.add(ctx.threadId);
+    }
     const looped =
       this.hydraLoops.has(ctx.threadId) && prompt.includes("Hydra reports:");
     // `[mock:fail-quiet]` errors the turn before ANY chunk — a head that
@@ -297,6 +312,8 @@ export class MockProvider implements ProviderAdapter {
     // `[mock:reason]` streams a reasoning item then holds — the running
     // indicator's chevron has thinking steps to open (frozen disclosure).
     const wantsReason = prompt.includes("[mock:reason]");
+    const wantsBackground = prompt.includes("[mock:background]");
+    const wantsBackgroundHold = prompt.includes("[mock:background-hold]");
     const touchMatch = /\[mock:touch ([A-Za-z0-9._/-]+)\]/.exec(prompt);
     if (touchMatch?.[1] && ctx.workspace?.directory) {
       const rel = touchMatch[1];
@@ -324,14 +341,16 @@ export class MockProvider implements ProviderAdapter {
       | "error";
     const chunks = wantsSlow ? slowScript() : replyScript(prompt);
     if (
-      wantsHydra || wantsHydraWait || wantsHydraWaitMany ||
+      wantsHydra || wantsHydraWait || wantsHydraWaitFiles || wantsHydraWaitMany ||
       wantsHydraProfile || wantsHydraTouch || wantsHydraBadRoute ||
       wantsHydraDeadCheckout || wantsHydraWaitRoute || wantsHydraWaitQ ||
       wantsHydraQuiet || wantsHydraFailStart || wantsHydraFailAll ||
       wantsHydraFailTransient || wantsHydraRole || wantsHydraIdentity ||
-      wantsHydraLoop || wantsHydraLoopFail || continueReport || looped ||
+      wantsHydraLoop || wantsHydraLoopFail || wantsHydraLoopTouch ||
+      wantsHydraLoopLeadBuild || continueReport || looped ||
       wantsHydraPath || wantsHydraPathFiles || wantsHydraNoFiles ||
-      wantsHydraOverlap
+      wantsHydraOverlap || wantsHydraOverlapDir || wantsHydraAbsolute ||
+      wantsHydraBackground || wantsHydraBackgroundHold
     ) {
       const waitManyEntries = JSON.stringify([
         { task: "Hold for approval", prompt: "Work then hold. [mock:approval]", files: [] },
@@ -345,13 +364,15 @@ export class MockProvider implements ProviderAdapter {
           };
         }),
       ]);
-      const entries = wantsHydraWait || wantsHydraWaitMany || wantsHydraWaitRoute || wantsHydraWaitQ
+      const entries = wantsHydraWait || wantsHydraWaitFiles || wantsHydraWaitMany || wantsHydraWaitRoute || wantsHydraWaitQ
         ? wantsHydraWaitMany
           ? waitManyEntries
           : wantsHydraWaitRoute
             ? '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]","files":[]},{"task":"Lost errand","prompt":"Try it.","project":"ghost-proj","files":[]}]'
           : wantsHydraWaitQ
             ? '[{"task":"Ask something","prompt":"Work then ask. [mock:question]","files":[]}]'
+          : wantsHydraWaitFiles
+            ? '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]","files":["hydra-wait.txt"]}]'
             : '[{"task":"Hold for approval","prompt":"Work then hold. [mock:approval]","files":[]}]'
         : wantsHydraTouch
           ? '[{"task":"Write alpha","prompt":"Write the file. [mock:touch hydra-alpha.txt]","files":["hydra-alpha.txt"]},{"task":"Write beta","prompt":"Write the file. [mock:touch hydra-beta.txt]","files":["hydra-beta.txt"]}]'
@@ -367,6 +388,14 @@ export class MockProvider implements ProviderAdapter {
           ? hydraPathEntry
         : wantsHydraNoFiles
           ? '[{"task":"No list","prompt":"Try it."}]'
+        : wantsHydraOverlapDir
+          ? '[{"task":"Folder claim","prompt":"Try it.","files":["SRC"]},{"task":"Nested claim","prompt":"Try it.","files":["src\\\\thing.txt"]}]'
+        : wantsHydraAbsolute
+          ? `[{"task":"Absolute claim","prompt":"Try it. [mock:touch absolute-owned.txt]","files":${JSON.stringify(ctx.workspace?.directory ? [join(ctx.workspace.directory, "absolute-owned.txt")] : [])}}]`
+        : wantsHydraBackground
+          ? '[{"task":"Short watcher","prompt":"Run a short watcher. [mock:background]","files":[]}]'
+        : wantsHydraBackgroundHold
+          ? '[{"task":"Long watcher","prompt":"Run a long watcher. [mock:background-hold]","files":[]}]'
         : wantsHydraOverlap
           ? '[{"task":"First claim","prompt":"Try it.","files":["claimed.txt"]},{"task":"Second claim","prompt":"Try it.","files":["claimed.txt"]}]'
         : wantsHydraQuiet
@@ -395,7 +424,9 @@ export class MockProvider implements ProviderAdapter {
               : '[{"task":"Rework Hank","prompt":"Rework your part: tighten the intro.","continue":"Hank"}]'
         : wantsHydraLoopFail || (looped && this.hydraLoops.get(ctx.threadId) === "fail")
           ? '[{"task":"Quiet fail","prompt":"Try it. [mock:fail-quiet]","files":[]}]'
-        : wantsHydraLoop || looped
+        : wantsHydraLoopTouch || (looped && this.hydraLoops.get(ctx.threadId) === "touch")
+          ? '[{"task":"Loop write","prompt":"Write progress. [mock:touch hydra-loop.txt]","files":["hydra-loop.txt"]}]'
+        : wantsHydraLoop || wantsHydraLoopLeadBuild || looped
           ? '[{"task":"Loop part","prompt":"Normal work.","files":[]}]'
           : '[{"task":"Draft the outline","prompt":"Write a short outline.","files":[]},{"task":"Verify the numbers","prompt":"Check the arithmetic.","files":[]}]';
       // Split so the first entry closes one chunk BEFORE the second —
@@ -432,6 +463,20 @@ export class MockProvider implements ProviderAdapter {
         sessionTotalTokens: total,
       });
     };
+
+    if (wantsBackground || wantsBackgroundHold)
+      driver.queue.push(() => cb.onBackgroundTasks?.(["Start-Sleep 60 (synthetic background command)"]));
+
+    if (prompt.includes("Hydra reports:") && this.hydraLeadBuildLeads.has(ctx.threadId))
+      driver.queue.push(() => {
+        if (!this.hydraLeadBuildLeads.delete(ctx.threadId)) return;
+        cb.onToolActivity?.({
+          itemId: `lead-build-${ctx.threadId}`,
+          kind: "command",
+          title: "npm run build",
+          status: "completed",
+        });
+      });
 
     for (const delta of chunks.slice(0, wantsFailQuiet ? 0 : 2)) {
       driver.queue.push(() => cb.onChunk(++driver.seq, delta));
@@ -573,6 +618,7 @@ export class MockProvider implements ProviderAdapter {
         driver.queue.push(() => cb.onChunk(++driver.seq, delta));
       }
       driver.queue.push(() => {
+        if (wantsBackground) cb.onBackgroundTasks?.([]);
         emitUsage();
         cb.onDone();
       });
@@ -596,6 +642,7 @@ export class MockProvider implements ProviderAdapter {
 
     const handle: ProviderTurnHandle = {
       cancel: () => {
+        if (wantsBackground || wantsBackgroundHold) cb.onBackgroundTasks?.([]);
         driver.cancelled = true;
         driver.queue.length = 0;
         this.drivers.delete(driver);

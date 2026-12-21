@@ -135,6 +135,10 @@ export interface ProviderCallbacks {
    * validates each path and attributes it only to the live turn.
    */
   onFileChanges?(paths: readonly string[]): void;
+  /** P1-53 (frozen ProviderSession.backgroundTasks): descriptions of
+   *  background commands still running for this turn. An empty list means
+   *  every previously reported background command has finished. */
+  onBackgroundTasks?(descriptions: readonly string[]): void;
   /** Non-fatal provider/engine note shown inline (bounded length). */
   onNotice?(text: string, level?: "info" | "warning" | "error"): void;
   /**

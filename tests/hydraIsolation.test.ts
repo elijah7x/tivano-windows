@@ -438,7 +438,7 @@ describe.skipIf(!haveDirectGit)("hydra isolation — engine slice (frozen makeHy
     const r = rig(repo, 30);
     r.engine.setSettings({ hydraIsolateHeads: true });
     const lead = r.engine.createThread(r.projectId);
-    r.engine.sendTurn(lead.id, "go [mock:hydra-wait]");
+    r.engine.sendTurn(lead.id, "go [mock:hydra-wait-files]");
     await waitFor(
       () =>
         heads(r.engine, lead.id).length === 1 &&
@@ -475,7 +475,7 @@ describe.skipIf(!haveDirectGit)("hydra isolation — engine slice (frozen makeHy
     const r = rig(repo, 30);
     r.engine.setSettings({ hydraIsolateHeads: true });
     const lead = r.engine.createThread(r.projectId);
-    r.engine.sendTurn(lead.id, "go [mock:hydra-wait]");
+    r.engine.sendTurn(lead.id, "go [mock:hydra-wait-files]");
     await waitFor(
       () =>
         heads(r.engine, lead.id).length === 1 &&
@@ -613,6 +613,30 @@ describe("hydra shared-checkout fallbacks", () => {
     }
     // Shared checkout: the heads' files are there directly, no landing.
     expect(existsSync(join(repo, "hydra-alpha.txt"))).toBe(true);
+  });
+
+  it("P1-53: a read-only head shares even a copyable checkout", async () => {
+    const repo = mkRepo();
+    const r = rig(repo);
+    r.engine.setSettings({ hydraIsolateHeads: true });
+    let captures = 0;
+    const original = r.git.hydraCapture.bind(r.git);
+    (r.git as { hydraCapture: GitService["hydraCapture"] }).hydraCapture = async (...args) => {
+      captures += 1;
+      return original(...args);
+    };
+    const lead = r.engine.createThread(r.projectId);
+    r.engine.sendTurn(lead.id, "inspect it [mock:hydra]");
+    await waitFor(() => heads(r.engine, lead.id).length === 2);
+    await waitFor(() =>
+      heads(r.engine, lead.id).every((h) => h.hydraHead!.status === "completed"),
+    );
+    expect(captures).toBe(0);
+    for (const h of heads(r.engine, lead.id)) {
+      expect(h.worktreeDir).toBeUndefined();
+      expect(h.hydraHead!.baseTree).toBeUndefined();
+      expect(h.hydraHead!.landing).toBeUndefined();
+    }
   });
 
   it("an uncopyable checkout honestly keeps the shared one", async () => {

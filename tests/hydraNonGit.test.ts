@@ -451,7 +451,7 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
     mkdirSync(sub, { recursive: true });
     const lead = engine.createThread(null, "lead");
-    engine.sendTurn(lead.id, `do it [mock:hydra-path]${sub}`);
+    engine.sendTurn(lead.id, `do it [mock:hydra-path-files]${sub}|copy.txt`);
     await waitFor(() => heads(engine, lead.id).length === 1);
     const head = heads(engine, lead.id)[0]!;
     await waitFor(() => head.hydraHead!.status !== "running");
@@ -493,7 +493,7 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
     mkdirSync(sub, { recursive: true });
     const lead = engine.createThread(null, "lead");
-    engine.sendTurn(lead.id, `do it [mock:hydra-path]${sub}`);
+    engine.sendTurn(lead.id, `do it [mock:hydra-path-files]${sub}|copy.txt`);
     await waitFor(() => heads(engine, lead.id).length === 1);
     const head = heads(engine, lead.id)[0]!;
     await waitFor(() => head.worktreeDir !== undefined);
@@ -518,7 +518,7 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     mkdirSync(join(repo, ".git"), { recursive: true });
     writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
     const lead = engine.createThread(null, "lead");
-    engine.sendTurn(lead.id, `do it [mock:hydra-path]${repo}`);
+    engine.sendTurn(lead.id, `do it [mock:hydra-path-files]${repo}|copy.txt`);
     await waitFor(() => heads(engine, lead.id).length === 1);
     const head = heads(engine, lead.id)[0]!;
     await waitFor(() => head.worktreeDir !== undefined && head.hydraHead!.baseTree !== undefined);
@@ -564,7 +564,7 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     mkdirSync(join(repo, ".git"), { recursive: true });
     writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
     const lead = engine.createThread(null, "lead");
-    engine.sendTurn(lead.id, `do it [mock:hydra-path]${repo}`);
+    engine.sendTurn(lead.id, `do it [mock:hydra-path-files]${repo}|copy.txt`);
     await waitFor(() => heads(engine, lead.id).length === 1);
     const head = heads(engine, lead.id)[0]!;
     await waitFor(() => head.hydraHead!.status !== "running");
@@ -609,7 +609,7 @@ describe("P1-08 heads in non-Git folders (frozen routeHydraHead)", () => {
     process.env.HOME = fakeHome;
     try {
       const lead = engine.createThread(null, "lead");
-      engine.sendTurn(lead.id, `do it [mock:hydra-path]${sub}`);
+      engine.sendTurn(lead.id, `do it [mock:hydra-path-files]${sub}|copy.txt`);
       await waitFor(() => heads(engine, lead.id).length === 1);
       const head = heads(engine, lead.id)[0]!;
       await waitFor(() => head.hydraHead!.status !== "running");
@@ -819,9 +819,38 @@ describe("P2-05 owned-files contract (frozen v2)", () => {
     const refusal = refusals(engine, lead.id).find((n) =>
       n.includes("claims the same path"),
     )!;
-    expect(refusal).toContain("First claim");
+    expect(refusal).toContain("Hank");
     expect(refusal).toContain("Second claim");
     expect(refusal).toContain("claimed.txt");
+  }, 20_000);
+
+  it("a folder and a nested file collide across case and slash spelling", async () => {
+    const { engine, projectId } = rig();
+    const lead = engine.createThread(projectId, "lead");
+    engine.sendTurn(lead.id, "do it [mock:hydra-overlap-dir]");
+    await waitFor(() =>
+      refusals(engine, lead.id).some((n) =>
+        n.includes("claims the same path"),
+      ),
+    );
+    expect(heads(engine, lead.id)).toHaveLength(1);
+    const refusal = refusals(engine, lead.id).find((n) =>
+      n.includes("claims the same path"),
+    )!;
+    expect(refusal).toContain("Hank");
+    expect(refusal).toContain("Nested claim");
+    expect(refusal).toContain("thing.txt");
+  }, 20_000);
+
+  it("an admitted absolute path is normalized back to checkout-relative form", async () => {
+    const { engine, projectId } = rig();
+    const lead = engine.createThread(projectId, "lead");
+    engine.sendTurn(lead.id, "do it [mock:hydra-absolute]");
+    await waitFor(() => heads(engine, lead.id).length === 1);
+    const head = heads(engine, lead.id)[0]!;
+    expect(head.hydraHead!.files).toEqual(["absolute-owned.txt"]);
+    await waitFor(() => head.hydraHead!.status !== "running");
+    expect(head.hydraHead!.status).toBe("completed");
   }, 20_000);
 
   it("a non-Git head's owned files are backed up before it starts, then diffed on report", async () => {
