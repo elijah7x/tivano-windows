@@ -361,7 +361,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
     const server = resolveCatalogEntry(picked, fieldValues, props.home);
     if (!server) return;
     if (configuredIds.has(server.id)) {
-      setFormErr(t('A server named "%@" already exists.', picked.name));
+      setFormErr(t("A server named \"%@\" already exists.", picked.name));
       return;
     }
     server.enabled = true;
@@ -394,7 +394,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
     if (!name) return t("The server needs a name.");
     const id = draft.editingId ?? makeCustomServerId(name);
     if (servers.some((s) => s.id === id && s.id !== draft.editingId))
-      return t('A server named "%@" already exists.', name);
+      return t("A server named \"%@\" already exists.", name);
     if (draft.kind === "stdio" && draft.command.trim() === "")
       return t("A stdio server needs a command.");
     if (draft.kind === "http" && !validRemoteUrl(draft.url))
@@ -409,7 +409,7 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           key,
         );
       const compare = draft.kind === "http" ? key.toLowerCase() : key;
-      if (seen.has(compare)) return t('"%@" is listed twice.', key);
+      if (seen.has(compare)) return t("\"%@\" is listed twice.", key);
       seen.add(compare);
     }
     return null;
