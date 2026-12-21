@@ -1424,6 +1424,18 @@ export interface CodexSetupState {
   mutable: boolean;
 }
 
+/** Windows app-update capability exposed by main. The current unsigned build
+ *  has no update feed, so the renderer must explain that state instead of
+ *  offering a check that cannot work. The state shape leaves room for the
+ *  signed updater states once W-07/W-08 exist. */
+export interface AppUpdateInfo {
+  state: "unavailable" | "unchecked" | "up-to-date" | "failed";
+  reason?: "missing-signing-and-feed" | undefined;
+  lastCheckedAt: number | null;
+  channel: "stable" | "preview" | "beta";
+  automatic: boolean;
+}
+
 export interface AppInfo {
   appVersion: string;
   baselineTag: string;
@@ -1467,6 +1479,8 @@ export interface AppInfo {
   /** P2-55: release notes since the previous installed version, read from
    *  CHANGELOG.md in main for en + zh-Hans. */
   whatsNew?: WhatsNewInfo;
+  /** P0-31: real Windows app-update capability for Settings › Version. */
+  update?: AppUpdateInfo;
   /** P2-51: current OS system accent color as 6-char uppercase RGB hex,
    *  or null when unavailable on the host platform. */
   systemAccentColor?: string | null;

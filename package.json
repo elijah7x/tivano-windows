@@ -3,7 +3,7 @@
   "productName": "Tivano Windows (Dev)",
   "version": "0.1.0",
   "private": true,
-  "description": "Independent Windows derivative of Tivano, targeting parity with Tivano for macOS v3.2.2 (7e5e17bdc440ac8c472460ab5e3b37bdb37d4660). Derived from Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app — modified 2026-10-23, AGPL-3.0.",
+  "description": "Independent Windows derivative of Tivano, targeting parity with Tivano for macOS v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb). Derived from Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app — modified 2026-12-21, AGPL-3.0.",
   "main": "dist/main/index.cjs",
   "scripts": {
     "build": "node scripts/build.mjs",
