@@ -436,14 +436,14 @@ describe("P2-53 window chrome simplification", () => {
       createElement(SettingsModal, {
         settings,
         info,
-        threads: [thread],
+        threads: [{ ...thread, isArchived: true }],
         projects: snapshot.projects,
         tokenActivity: {},
         initialPage: "storage",
         onClose: () => {},
       }),
     );
-    expect(storageHtml).toContain("Archive");
+    expect(storageHtml).toContain("Find a chat");
     expect(storageHtml).toContain("archive-search");
     expect(storageHtml).not.toContain("settings-search");
     expect(storageHtml.toLowerCase()).not.toContain("search settings");

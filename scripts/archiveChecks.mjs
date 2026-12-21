@@ -1,9 +1,10 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F02 archive management e2e — frozen ArchiveSettingsPage port: grouped
-// rows, search/project/chat-type filters, per-row Restore/Delete with
-// the confirmBeforeDeleting gate, filtered Delete-all, and the IPC
-// boundary that refuses to delete non-archived threads.
+// F02/P0-30 archive management e2e — frozen StorageArchivedChats port:
+// the Storage page quick finder opens the full archive, whose grouped rows,
+// search/project/chat-type filters, per-row Restore/Delete with the
+// confirmBeforeDeleting gate, filtered Delete-all, and IPC boundary are
+// exercised here.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,6 +47,8 @@ export async function runArchiveChecks({
     await page.locator(".settings-corner-btn, .chat-settings-btn").click();
     await page.waitForSelector(".settings-modal", { timeout: 10000 });
     await page.locator('[data-settings-page="storage"]').click();
+    await page.waitForSelector(".storage-find-chat", { timeout: 10000 });
+    await page.locator(".storage-find-chat .storage-row-button").click();
     await page.waitForSelector(".archive-section", { timeout: 10000 });
     await page.waitForSelector(".archive-picker", { timeout: 10000 });
   };

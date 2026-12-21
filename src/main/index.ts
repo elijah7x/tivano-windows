@@ -90,6 +90,7 @@ import { externalOpenLogPath, recordExternalOpen } from "./externalOpen";
 import { cliBinDir, cliStatus, installCli, uninstallCli } from "./cliInstall";
 import { CheckpointLedger } from "./checkpointLedger";
 import { CheckpointCoordinator } from "./checkpointTurns";
+import { StorageService } from "./storageService";
 
 import { resolveDataRoot } from "./appDataPaths";
 import { probeAndAttestPackagedJobHelper, disposeJobHelperProbes } from "./packagedJobHelper";
@@ -889,6 +890,14 @@ bootstrap = app.whenReady().then(async () => {
   });
   // F11: worktree ops ride the SAME runner/grant gates as read-only git.
   eng.attachWorktrees(git);
+  const storage = new StorageService({
+    dataRoot,
+    threads: () => eng.snapshot().threads,
+    projects: () => eng.snapshot().projects,
+    git,
+    unreadableChats: () =>
+      (store.segmentReport?.skipped ?? []),
+  });
 
   // Checkpoint slice (P2L): the SAME resolved Git bootstrap as GitService —
   // on Windows the attested Job --run runner or the pinned unavailable
@@ -1173,6 +1182,7 @@ bootstrap = app.whenReady().then(async () => {
     broadcast,
     terminals,
     git,
+    storage,
     ensurePostWindowServices: startPostWindowServices,
     localControl,
     remoteMcp,
