@@ -169,6 +169,7 @@ const vMcpServer = vObject({
   env: vOptional(vMcpEnv),
   url: vOptional(vMaxString(2000)),
   headers: vOptional(vMcpHeaders),
+  enabled: vOptional(vBoolean),
 });
 
 const vChordPayload = vObject({

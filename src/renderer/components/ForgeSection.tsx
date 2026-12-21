@@ -46,7 +46,7 @@ export function ForgeSection(props: {
     <ChromeSection
       className="forge-section"
       data-testid="forge-section"
-      title={t("Forge CLIs")}
+      title={t("Code hosts")}
       trailing={
         <ChromeButton
           size="compact"
@@ -75,7 +75,7 @@ export function ForgeSection(props: {
             <ChromeRow
               className="forge-row"
               data-cli={r.id}
-              title={r.label}
+              title={r.forge === "github" ? "GitHub" : r.forge === "gitlab" ? "GitLab" : r.forge === "origin" ? "Cursor Origin" : "Gitea"}
               detail={r.found ? (r.version ?? t("found")) : t("not found on PATH")}
             />
           </Fragment>
@@ -102,7 +102,7 @@ export function ForgeSection(props: {
         )}
         <p className="codex-note">
           {t(
-            "Pull requests open with the GitHub CLI (gh), GitLab CLI (glab), Cursor Origin CLI (origin) or Gitea CLI (tea) from your PATH.",
+            "Pull requests and merges automatically use the host matching each repository",
           )}
         </p>
         <p className="codex-note">
