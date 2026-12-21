@@ -869,6 +869,12 @@ export class ClientStore {
         this.snapshotRev = event.snapshot.rev;
         this.notify();
         return;
+      case "thread-search-indexed":
+        // Carries no store state — search surfaces subscribe through
+        // useThreadSearchIndexRevision instead. Falling through to the
+        // generic notify would re-render the whole shell on every
+        // background backfill batch.
+        return;
     }
     // Mutate first, then publish a new top-level reference so
     // useSyncExternalStore sees the change. Nested objects are shared.

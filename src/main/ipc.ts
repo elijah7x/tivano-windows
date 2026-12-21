@@ -357,7 +357,10 @@ export function registerIpc(opts: IpcOptions): () => void {
     if (!openLogged({ action: "showItemInFolder", target: path })) shell.showItemInFolder(path);
   });
   handle("threads:reorder", (p) => ({ moved: engine.moveThread(p.id, p.targetId, p.placeAfter) }));
-  handle("threads:search", (p) => engine.searchThreads(p.query, p.limit, p.includeArchived === true, p.scopeIDs));
+  handle("threads:search", (p) =>
+    engine.searchThreads(p.query, p.limit, p.includeArchived === true, p.scopeIDs, p.snippetLimit),
+  );
+  handle("threads:search-snippet", (p) => ({ snippet: engine.searchThreadSnippet(p.threadId, p.query) }));
   const storage = (): import("./storageService").StorageService => {
     if (!opts.storage) throw new EngineError("storage-unavailable");
     return opts.storage;
