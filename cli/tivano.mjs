@@ -20,7 +20,9 @@
 //   tivano settings [get [KEY]] [set KEY=BOOL|automatic|off]...
 //   tivano agent models [--json]
 //   tivano agent run [--json] --cwd DIR [--model ID] [--session SID]
-//     (P1-45 agent bridge: prompt on stdin, JSON-line events on stdout;
+//                   [--system-prompt TEXT] [--add-dir DIR]...
+//                   [--allow-shell] [--strict-session]
+//     (P1-45/P1-54 agent bridge: prompt on stdin, JSON-line events on stdout;
 //     its own endpoint, no Local control switch needed)
 //
 // Socket/pipe lookup order:
@@ -95,12 +97,20 @@ async function runAgent(args) {
     if (t === "--json") {
       if (opts.json) return badAgent(sub, "Duplicate flag '--json'.");
       opts.json = true;
-    } else if (sub === "run" && ["--cwd", "--model", "--session"].includes(t)) {
+    } else if (sub === "run" && ["--cwd", "--model", "--session", "--system-prompt"].includes(t)) {
       if (opts[key] !== undefined) return badAgent(sub, `Duplicate flag '${t}'.`);
       const v = rest[++i];
       if (v === undefined) return badAgent(sub, `Missing value for '${t}'.`);
       if (!v || v.startsWith("--")) return badAgent(sub, `Invalid value for '${t}'.`);
       opts[key] = v;
+    } else if (sub === "run" && t === "--add-dir") {
+      const v = rest[++i];
+      if (v === undefined) return badAgent(sub, `Missing value for '${t}'.`);
+      if (!v || v.startsWith("--")) return badAgent(sub, `Invalid value for '${t}'.`);
+      (opts.addDirs ??= []).push(resolve(v));
+    } else if (sub === "run" && (t === "--allow-shell" || t === "--strict-session")) {
+      if (opts[key] !== undefined) return badAgent(sub, `Duplicate flag '${t}'.`);
+      opts[key] = true;
     } else return badAgent(sub, `Unexpected argument '${t}'.`);
   }
   if (sub === "models") {
@@ -134,7 +144,16 @@ async function runAgent(args) {
   } catch {
     return badAgent(sub, "Prompt is not valid UTF-8.");
   }
-  const params = { cwd: resolve(opts.cwd), prompt, ...(opts.model ? { model: opts.model } : {}), ...(opts.session ? { session: opts.session } : {}) };
+  const params = {
+    cwd: resolve(opts.cwd),
+    prompt,
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.session ? { session: opts.session } : {}),
+    ...(opts["system-prompt"] ? { systemPrompt: opts["system-prompt"] } : {}),
+    ...(opts.addDirs?.length ? { addDirs: opts.addDirs } : {}),
+    ...(opts["allow-shell"] ? { allowShell: true } : {}),
+    ...(opts["strict-session"] ? { strictSession: true } : {}),
+  };
   let terminal;
   let signaled;
   let live;
@@ -259,7 +278,9 @@ usage: tivano info|providers|projects|threads
        tivano settings [get [KEY]] [set KEY=VALUE]...
 Agent bridge (no Local control switch needed; Tivano must be running):
        tivano agent models [--json]
-       tivano agent run [--json] --cwd DIR [--model ID] [--session SID]   (prompt from stdin, NDJSON events on stdout)\n`,
+       tivano agent run [--json] --cwd DIR [--model ID] [--session SID]
+                        [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]
+                        (prompt from stdin, NDJSON events on stdout)\n`,
   );
   process.exit(code);
 }

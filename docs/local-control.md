@@ -111,23 +111,37 @@ overrides it) — and that endpoint only answers `agentModels` and
 
 ```sh
 tivano agent models [--json]
-tivano agent run [--json] --cwd DIR [--model ID] [--session SID]   # prompt on stdin
+tivano agent run [--json] --cwd DIR [--model ID] [--session SID]
+                   [--system-prompt TEXT] [--add-dir DIR]... [--allow-shell] [--strict-session]
 ```
 
-- `agent models` prints `{"version":1,"models":[{id,label,providerName,isDefault}]}`
-  with exactly one default; errors keep the envelope and add `error`.
-- `agent run` prints one JSON object per line: `session`, `text`,
-  `thinking`, `tool_start`, `tool_end`, `file` (absolute changed path),
-  then `done` or `error` (`app_unavailable`, `model_unavailable`,
-  `bad_request`, `internal`; messages are sanitized and ≤300 chars).
+- `agent models` prints `{"version":1,"capabilities":{...},"models":[{id,label,providerName,isDefault}]}`
+  with exactly one default; capabilities report `addDir`, `allowShell`,
+  `strictSession` and `systemPrompt`. Errors keep the envelope and add `error`.
+- `agent run` prints one JSON object per line: `session` (with `resumed`),
+  `text`, `thinking`, `tool_start`, `tool_end` (with `status` and, when
+  available, a bounded `summary`), `file` (absolute changed path), then
+  `done` (with `stopReason`) or `error` (`app_unavailable`,
+  `model_unavailable`, `bad_request`, `session_expired`, `policy_denied`,
+  `interrupted`, `internal`; messages are sanitized and ≤300 chars).
   Exit codes: 0 on `done`, 1 on `error`, 130/143 on SIGINT/SIGTERM.
   A client disconnect cancels the turn.
+- `--system-prompt` is appended to the provider's system instructions when the
+  provider supports that hook, and otherwise prepended only to the first turn
+  of a new session. `--add-dir` is repeatable; every directory must exist,
+  is canonicalized, and is part of the session-reuse key. `--allow-shell`
+  permits command approvals; without it the headless no-shell policy is active.
 - Turns run in `autoAcceptEdits`: file edits are approved automatically;
-  command, plan and permission approvals are declined (Codex may still
-  run commands inside its own sandbox) and questions get empty answers.
+  command approvals follow `--allow-shell`, while plan and permission approvals
+  are declined and questions get empty answers. When a declined tool leaves the
+  turn without text or files, one no-shell recovery turn is attempted; if it is
+  still blocked, the terminal error is `policy_denied` instead of a silent end.
 - No chat is created, so nothing appears in the sidebar. A `--session`
-  from an earlier `session` event continues that provider session while
-  model and cwd match; idle sessions are released after 30 minutes.
+  from an earlier `session` event continues that provider session only while
+  provider, model, cwd, system prompt, additional directories and shell policy
+  all match; idle sessions are released after 30 minutes. `--strict-session`
+  turns an expired or mismatched session into `session_expired` instead of
+  silently starting a new one.
 - Bounded: prompts up to 900,000 bytes; only the app's bound provider is
   listed; the CLI does not start the app yet — when Tivano is not running
   it reports `app_unavailable`.
