@@ -37,6 +37,72 @@ export async function runMcpChecks({
     }
     throw new Error("Timed out waiting for the expected element");
   };
+  const openConnections = async (pg) => {
+    if ((await pg.locator(".settings-modal").count()) === 0) {
+      await pg.locator(".settings-corner-btn, .chat-settings-btn").click();
+      await pg.waitForSelector(".settings-modal", { timeout: 8000 });
+    }
+    await pg.locator('[data-settings-page="connections"]').click();
+    await pg.locator(".mcp-section").scrollIntoViewIfNeeded();
+    await pg.waitForSelector('[data-testid="mcp-add-block"]', { timeout: 8000 });
+  };
+  const openCustomEditor = async (pg) => {
+    await pg.locator('.mcp-v340-category[data-category="custom"]').click();
+    await pg.locator('[data-testid="mcp-add-custom"]').click();
+    await pg.waitForSelector('[data-testid="mcp-custom-form"]', { timeout: 8000 });
+  };
+  const showCatalog = async (pg) => {
+    await pg.locator('.mcp-v340-category[data-category="all"]').click();
+    await pg.waitForSelector('[data-testid="mcp-catalog"]', { timeout: 8000 });
+  };
+  const cancelForm = async (pg) => {
+    const cancel = pg.locator(".mcp-form-ops .chrome-btn:not(.primary)").first();
+    if ((await cancel.count()) > 0) await cancel.click();
+  };
+  const envEntries = (text) =>
+    text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "")
+      .map((line) => {
+        const eq = line.indexOf("=");
+        return [line.slice(0, eq), line.slice(eq + 1)];
+      });
+  const fillVariables = async (pg, text) => {
+    for (const [key, value] of envEntries(text)) {
+      const index = await pg.locator(".mcp-v340-variable-row").count();
+      await pg.locator('[data-testid="mcp-add-variable"]').click();
+      const row = pg.locator(".mcp-v340-variable-row").nth(index);
+      await row.locator(".mcp-v340-variable-key").fill(key);
+      await row.locator(".mcp-v340-variable-value").fill(value);
+    }
+  };
+  const waitForSettingsServer = async (pg, id, timeout = 10000) => {
+    const deadline = Date.now() + timeout;
+    let last = [];
+    while (Date.now() < deadline) {
+      const st = await snap(pg);
+      const servers = st.settings.mcpServers ?? [];
+      last = servers.map((x) => x.id);
+      const server = servers.find((x) => x.id === id);
+      if (server) return { state: st, server };
+      await new Promise((r) => setTimeout(r, 70));
+    }
+    throw new Error(`Timed out waiting for saved MCP server ${id}; have ${last.join(",")}`);
+  };
+  const probeTerminalState = async (row, timeout = 12000) => {
+    const status = row.locator(".mcp-st");
+    const deadline = Date.now() + timeout;
+    let text = "";
+    let cls = "";
+    while (Date.now() < deadline) {
+      text = (await status.textContent().catch(() => "")) ?? "";
+      cls = (await status.getAttribute("class").catch(() => "")) ?? "";
+      if (cls.includes("mcp-st-ok") || cls.includes("mcp-st-bad")) return { text, cls };
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    return { text, cls };
+  };
 
   // 5s probe bound: generous for a local spawn + two JSON-RPC rounds,
   // still short enough for the silence-timeout check to finish.
@@ -47,36 +113,31 @@ export async function runMcpChecks({
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
 
-  const openSettings = async () => {
-    if ((await page.locator(".settings-modal").count()) === 0) {
-      await page.locator(".settings-corner-btn, .chat-settings-btn").click();
-      await page.waitForSelector(".settings-modal", { timeout: 8000 });
-    }
-    await page.locator('[data-settings-page="connections"]').click();
-    await page.locator(".mcp-section").scrollIntoViewIfNeeded();
-    await page.waitForSelector(".mcp-add, .mcp-form", { timeout: 8000 });
-  };
-  await openSettings();
+  await openConnections(page);
 
   // ---- MC-01/02: section + empty state -------------------------------
-  verify("MC-01 Add server button", await page.locator(".mcp-add").count() === 1);
   verify(
-    "MC-02 empty state",
-    (await page.locator(".mcp-section .kv").first().textContent()).includes(
-      "No tools listed yet.",
-    ),
+    "MC-01 Add server picker",
+    (await page.locator('[data-testid="mcp-catalog"]').count()) === 1 &&
+      (await page.locator('.mcp-v340-category[data-category="custom"]').count()) === 1,
   );
+  verify("MC-02 no servers initially", (await page.locator(".mcp-row").count()) === 0);
+  await page.locator('[data-testid="mcp-search"]').fill("no-such-server-e2e");
+  verify(
+    "MC-02b search empty state",
+    (await page.locator(".mcp-v340-empty").textContent()) === "No servers match your search.",
+  );
+  await page.locator('[data-testid="mcp-search"]').fill("");
 
   // ---- MC-03: form validation ----------------------------------------
-  await page.locator(".mcp-add").click();
-  await page.waitForSelector(".mcp-form");
-  await page.locator(".mcp-f-save").click();
+  await openCustomEditor(page);
+  await page.locator(".mcp-save").click();
   verify(
     "MC-03a empty name rejected",
     (await page.locator(".mcp-err").textContent()) === "The server needs a name.",
   );
   await page.locator(".mcp-f-name").fill("fake");
-  await page.locator(".mcp-f-save").click();
+  await page.locator(".mcp-save").click();
   verify(
     "MC-03b empty command rejected",
     (await page.locator(".mcp-err").textContent()) === "A stdio server needs a command.",
@@ -85,17 +146,16 @@ export async function runMcpChecks({
   // ---- MC-04..07: real probe against the synthetic fixture -----------
   await page.locator(".mcp-f-command").fill(process.execPath);
   await page.locator(".mcp-f-args").fill(FIXTURE);
-  await page.locator(".mcp-f-env").fill("MCP_FAKE_MODE=ok\nMCP_FAKE_NAME=e2e-srv");
-  await page.locator(".mcp-f-save").click();
-  const row = page.locator(".mcp-row").first();
+  await fillVariables(page, "MCP_FAKE_MODE=ok\nMCP_FAKE_NAME=e2e-srv");
+  await page.locator(".mcp-save").click();
+  const row = page.locator('.mcp-row[data-server="custom-fake"]').first();
   await row.waitFor();
   verify(
     "MC-04 row shows name + command",
-    (await row.locator(".mcp-name").textContent()) === "fake" &&
-      (await row.locator(".mcp-cmd").textContent()).includes("fakeMcpServer.cjs"),
+    (await row.locator(".mcp-v340-row-title strong").textContent()) === "fake" &&
+      (await row.locator(".mcp-v340-summary").textContent()).includes("fakeMcpServer.cjs"),
   );
 
-  await row.locator(".mcp-check").click();
   try {
     await waitFor(row.locator(".mcp-st-ok"));
   } catch (e) {
@@ -120,23 +180,24 @@ export async function runMcpChecks({
 
   // ---- MC-08..10: honest failure states ------------------------------
   const addServer = async (name, command, args = "", env = "") => {
-    await page.locator(".mcp-add").click();
-    await page.waitForSelector(".mcp-form");
+    await openCustomEditor(page);
     await page.locator(".mcp-f-name").fill(name);
     await page.locator(".mcp-f-command").fill(command);
     if (args) await page.locator(".mcp-f-args").fill(args);
-    if (env) await page.locator(".mcp-f-env").fill(env);
-    await page.locator(".mcp-f-save").click();
-    return page.locator(".mcp-row", { hasText: name }).first();
+    if (env) await fillVariables(page, env);
+    await page.locator(".mcp-save").click();
+    const added = page.locator(".mcp-row", { hasText: name }).first();
+    await added.waitFor();
+    return added;
   };
 
   const rDie = await addServer("dies", process.execPath, FIXTURE, "MCP_FAKE_MODE=die");
-  await rDie.locator(".mcp-check").click();
   await waitFor(rDie.locator(".mcp-st-bad"));
+  const dieText = await rDie.locator(".mcp-st").textContent();
   verify(
     "MC-08 exit code reported",
-    (await rDie.locator(".mcp-st").textContent()) === "The server quit (exit 3).",
-    await rDie.locator(".mcp-st").textContent(),
+    dieText.includes("The server quit (exit 3)."),
+    dieText,
   );
   verify(
     "MC-08b stderr tail kept",
@@ -144,7 +205,6 @@ export async function runMcpChecks({
   );
 
   const rBad = await addServer("badtools", process.execPath, FIXTURE, "MCP_FAKE_MODE=badtools");
-  await rBad.locator(".mcp-check").click();
   await waitFor(rBad.locator(".mcp-st-bad"));
   verify(
     "MC-09 malformed tool list",
@@ -153,7 +213,6 @@ export async function runMcpChecks({
   );
 
   const rMiss = await addServer("gone", "tivano-mcp-no-such-binary-xyz");
-  await rMiss.locator(".mcp-check").click();
   await waitFor(rMiss.locator(".mcp-st-bad"));
   verify(
     "MC-10 missing executable",
@@ -161,7 +220,6 @@ export async function runMcpChecks({
   );
 
   const rSilent = await addServer("silent", process.execPath, FIXTURE, "MCP_FAKE_MODE=silent");
-  await rSilent.locator(".mcp-check").click();
   await waitFor(rSilent.locator(".mcp-st-bad"), 15000);
   verify(
     "MC-11 silence reports timeout",
@@ -171,26 +229,34 @@ export async function runMcpChecks({
   );
 
   // ---- MC-12: duplicate name rejected ---------------------------------
-  await page.locator(".mcp-add").click();
-  await page.waitForSelector(".mcp-form");
+  await openCustomEditor(page);
   await page.locator(".mcp-f-name").fill("fake");
   await page.locator(".mcp-f-command").fill("x");
-  await page.locator(".mcp-f-save").click();
+  await page.locator(".mcp-save").click();
   verify(
     "MC-12 duplicate name rejected",
     (await page.locator(".mcp-err").textContent()).includes("already exists"),
   );
-  await page.locator(".mcp-form-ops .chrome-btn:not(.primary)").click();
+  await cancelForm(page);
 
   // ---- MC-13: removal -------------------------------------------------
-  await rSilent.locator(".mcp-remove").click();
+  await rSilent.locator(".mcp-v340-menu-button").click();
+  await rSilent.locator(".mcp-v340-menu button", { hasText: "Remove" }).click();
   verify(
     "MC-13 remove drops the row",
     (await page.locator(".mcp-row", { hasText: "silent" }).count()) === 0,
   );
 
   // ---- MC-14: restart persistence -------------------------------------
-  const st = await snap(page);
+  let st = null;
+  {
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      st = await snap(page);
+      if ((st.settings.mcpServers ?? []).length === 4) break;
+      await new Promise((r) => setTimeout(r, 70));
+    }
+  }
   verify(
     "MC-14a registry in snapshot",
     (st.settings.mcpServers ?? []).length === 4,
@@ -202,10 +268,8 @@ export async function runMcpChecks({
   instances.push(s2);
   const page2 = await s2.app.firstWindow();
   await page2.waitForSelector(".sidebar-head", { timeout: 15000 });
-  await page2.locator(".settings-corner-btn, .chat-settings-btn").click();
-  await page2.waitForSelector(".settings-modal", { timeout: 8000 });
-  await page2.locator('[data-settings-page="connections"]').click();
-  await page2.locator(".mcp-section").scrollIntoViewIfNeeded();
+  await page2.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
+  await openConnections(page2);
   verify(
     "MC-14b servers survive restart",
     (await page2.locator(".mcp-row").count()) === 4,
@@ -215,17 +279,17 @@ export async function runMcpChecks({
   await page2.evaluate(() =>
     window.tivano.invoke("settings:set", { language: "zh-Hans" }),
   );
-  const row2 = page2.locator(".mcp-row", { hasText: "fake" }).first();
-  await row2.locator(".mcp-check").click();
+  const row2 = page2.locator('.mcp-row[data-server="custom-fake"]').first();
   await waitFor(row2.locator(".mcp-st-ok"));
   verify(
     "MC-15 zh status localized",
     (await row2.locator(".mcp-st").textContent()) === "已连接 · 2 个工具",
     await row2.locator(".mcp-st").textContent(),
   );
+  await page2.locator('.mcp-v340-category[data-category="custom"]').click();
   verify(
     "MC-15b zh add button",
-    (await page2.locator(".mcp-add").textContent()) === "添加服务器",
+    (await page2.locator('[data-testid="mcp-add-custom"]').textContent()).includes("添加服务器"),
   );
   await page2.screenshot({ path: join(outDir, "69-mcp-zh.png") });
   await boundedClose(s2.app, s2.proc);
@@ -286,17 +350,13 @@ export async function runMcpChecks({
       probe.tools,
     );
 
-    await page3.locator(".settings-corner-btn, .chat-settings-btn").click();
-    await page3.waitForSelector(".settings-modal", { timeout: 8000 });
-    await page3.locator('[data-settings-page="connections"]').click();
-    await page3.locator(".mcp-section").scrollIntoViewIfNeeded();
-    const rHttp = page3.locator(".mcp-row", { hasText: "httpx" }).first();
+    await openConnections(page3);
+    const rHttp = page3.locator('.mcp-row[data-server="httpx"]').first();
     verify(
-      "MC-17 row shows the endpoint, not a command",
-      (await rHttp.locator(".mcp-cmd").textContent()).includes(`:${port}/mcp`),
-      await rHttp.locator(".mcp-cmd").textContent(),
+      "MC-17 row shows the endpoint host, not a command",
+      (await rHttp.locator(".mcp-v340-summary").textContent()).includes(`127.0.0.1:${port}`),
+      await rHttp.locator(".mcp-v340-summary").textContent(),
     );
-    await rHttp.locator(".mcp-check").click();
     await waitFor(rHttp.locator(".mcp-st-ok"));
     verify(
       "MC-17b UI check connects",
@@ -305,7 +365,7 @@ export async function runMcpChecks({
     );
     await page3.screenshot({ path: join(outDir, "72-mcp-http.png") });
 
-    await page3.locator(".mcp-add").click();
+    await openCustomEditor(page3);
     verify(
       "MC-18 transport picker offered",
       (await page3.locator(".mcp-transport").count()) === 1,
@@ -316,42 +376,58 @@ export async function runMcpChecks({
       (await page3.locator(".mcp-f-url").count()) === 1 &&
         (await page3.locator(".mcp-f-command").count()) === 0,
     );
-    await page3.locator(".mcp-form-ops .chrome-btn:not(.primary)").click();
+    await cancelForm(page3);
+    await showCatalog(page3);
 
     // ---- MC-19..23: A73 catalog picker -------------------------------
     // Frozen MCPCatalog ported: grouped registry, OAuth rows honestly
     // disabled, no-field entries add straight, keyed entries take a
     // field form whose {key} templates resolve into env/headers.
-    await page3.locator(".mcp-browse").click();
-    await waitFor(page3.locator(".mcp-catalog"));
+    const categories = await page3
+      .locator(".mcp-v340-category")
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-category")));
     verify(
       "MC-19 catalog grouped by the frozen categories",
-      (await page3.locator(".mcp-cat-head").allTextContents()).join("|")
-        .toLowerCase() === "developer|browser|search|work|data|cloud|knowledge",
-      await page3.locator(".mcp-cat-head").allTextContents(),
+      categories.join("|") === "all|developer|browser|search|work|data|cloud|knowledge|custom",
+      categories,
     );
+    const notion = page3.locator('.mcp-v340-chip[data-entry="notion"]');
     verify(
-      "MC-19b OAuth entries disabled with the honest note",
-      (await page3.locator('.mcp-cat-row[data-entry="notion"]').count()) === 1 &&
-        (await page3.locator('.mcp-cat-row[data-entry="notion"]').isDisabled()) &&
-        (await page3.locator('.mcp-cat-row[data-entry="notion"] .mcp-cat-side').textContent()) ===
-          "Needs sign-in",
-      await page3.locator('.mcp-cat-row[data-entry="notion"] .mcp-cat-side').textContent(),
+      "MC-19b OAuth entries marked with the honest note",
+      (await notion.count()) === 1 &&
+        (await notion.locator(".mcp-v340-chip-state").textContent()) === "Needs sign-in",
+      await notion.locator(".mcp-v340-chip-state").textContent(),
     );
+    await notion.click();
+    await waitFor(page3.locator(".mcp-cat-form"));
+    verify(
+      "MC-19c OAuth connect stays disabled with the honest note",
+      (await page3.locator(".mcp-cat-save").isDisabled()) &&
+        (await page3.locator(".mcp-cat-form .mcp-err").textContent()).includes("browser window"),
+      await page3.locator(".mcp-cat-form .mcp-err").textContent(),
+    );
+    await cancelForm(page3);
 
-    // MC-20: a no-field stdio entry adds straight from the list.
-    await page3.locator('.mcp-cat-row[data-entry="fetch"]').click();
-    await waitFor(page3.locator(".mcp-row", { hasText: "Fetch" }));
-    const rFetch = page3.locator(".mcp-row", { hasText: "Fetch" }).first();
+    // MC-20: a no-field stdio entry connects from its inline detail panel.
+    await page3.locator('.mcp-v340-chip[data-entry="fetch"]').click();
+    await waitFor(page3.locator(".mcp-cat-form"));
     verify(
-      "MC-20 no-field entry adds with its resolved command",
-      (await rFetch.locator(".mcp-cmd").textContent()).includes("uvx mcp-server-fetch"),
-      await rFetch.locator(".mcp-cmd").textContent(),
+      "MC-20a no-field entry offers Connect",
+      (await page3.locator(".mcp-cat-save").isEnabled()) &&
+        (await page3.locator(".mcp-cat-save").textContent()) === "Connect",
+    );
+    await page3.locator(".mcp-cat-save").click();
+    await waitFor(page3.locator('.mcp-row[data-server="fetch"]'));
+    const { server: fetchServer } = await waitForSettingsServer(page3, "fetch");
+    verify(
+      "MC-20 no-field entry saves its resolved command",
+      fetchServer.command === "uvx" && (fetchServer.args ?? []).join(" ") === "mcp-server-fetch",
+      fetchServer,
     );
 
     // MC-21: a required-field entry opens its field form (save gated);
     // the typed token resolves into the Authorization header.
-    await page3.locator('.mcp-cat-row[data-entry="github"]').click();
+    await page3.locator('.mcp-v340-chip[data-entry="github"]').click();
     await waitFor(page3.locator(".mcp-cat-form"));
     verify(
       "MC-21 keyed entry opens the field form with key links + gate",
@@ -361,9 +437,8 @@ export async function runMcpChecks({
     );
     await page3.locator('.mcp-cat-form input[data-field="token"]').fill("ghp_e2e");
     await page3.locator(".mcp-cat-save").click();
-    await waitFor(page3.locator(".mcp-row", { hasText: "GitHub" }));
-    const st3 = await snap(page3);
-    const ctx = (st3.settings.mcpServers ?? []).find((s) => s.id === "github");
+    await waitFor(page3.locator('.mcp-row[data-server="github"]'));
+    const { server: ctx } = await waitForSettingsServer(page3, "github");
     verify(
       "MC-21b saved server carries the resolved Authorization header",
       ctx?.transport === "http" &&
@@ -404,14 +479,14 @@ export async function runMcpChecks({
 
     // MC-23: a required-field entry gates its save until typed (slack's
     // token field is required), and the docs/key links are offered.
-    await page3.locator('.mcp-cat-row[data-entry="slack"]').click();
+    await page3.locator('.mcp-v340-chip[data-entry="slack"]').click();
     await waitFor(page3.locator(".mcp-cat-form"));
     verify(
       "MC-23 save stays disabled until the required token is typed",
       (await page3.locator(".mcp-cat-save").isDisabled()) &&
         (await page3.locator(".mcp-cat-doc").count()) >= 1,
     );
-    await page3.locator(".mcp-form-ops .chrome-btn:not(.primary)").click();
+    await cancelForm(page3);
 
     // ---- MC-24..26: A74 frozen MCPKeyPanel parity --------------------
     // The key page opens in the browser as the form appears (recorded
@@ -427,7 +502,7 @@ export async function runMcpChecks({
         opened.includes("https://api.slack.com/apps"),
       opened,
     );
-    await page3.locator('.mcp-cat-row[data-entry="github"]').click();
+    await page3.locator('.mcp-v340-chip[data-entry="github"]').click();
     await waitFor(page3.locator(".mcp-cat-form"));
     verify(
       "MC-24b frozen numbered steps render",
@@ -438,11 +513,11 @@ export async function runMcpChecks({
       await page3.locator(".mcp-cat-form").innerText(),
     );
     await page3.screenshot({ path: join(outDir, "74-mcp-key-form.png") });
-    await page3.locator(".mcp-form-ops .chrome-btn:not(.primary)").click();
+    await cancelForm(page3);
 
     // MC-25: filesystem's root is a path field → folder browse, test
     // pick returns /tmp/e2e-mcp-root, save resolves args with it.
-    await page3.locator('.mcp-cat-row[data-entry="filesystem"]').click();
+    await page3.locator('.mcp-v340-chip[data-entry="filesystem"]').click();
     await waitFor(page3.locator(".mcp-cat-form"));
     verify(
       "MC-25 path field offers the browse button",
@@ -468,9 +543,8 @@ export async function runMcpChecks({
       pickedVal,
     );
     await page3.locator(".mcp-cat-save").click();
-    await waitFor(page3.locator(".mcp-row", { hasText: "Filesystem" }));
-    const st4 = await snap(page3);
-    const fsv = (st4.settings.mcpServers ?? []).find((s) => s.id === "filesystem");
+    await waitFor(page3.locator('.mcp-row[data-server="filesystem"]'));
+    const { server: fsv } = await waitForSettingsServer(page3, "filesystem");
     verify(
       "MC-25c saved server resolves the picked root",
       fsv?.args?.[fsv.args.length - 1] === "/tmp/e2e-mcp-root",
@@ -478,17 +552,16 @@ export async function runMcpChecks({
     );
 
     // MC-26: "Save and connect" probes immediately — the GitHub row's
-    // status leaves "Not checked" without a manual Check press.
-    const rGh = page3.locator(".mcp-row", { hasText: "GitHub" }).first();
-    const ghText = await rGh.locator(".mcp-st").textContent();
+    // status reaches a terminal success or failure without a manual retry.
+    const rGh = page3.locator('.mcp-row[data-server="github"]').first();
+    const ghProbe = await probeTerminalState(rGh, 15000);
     verify(
       "MC-26 save-and-connect already probed the GitHub row",
-      ghText !== "Not checked",
-      ghText,
+      ghProbe.cls.includes("mcp-st-ok") || ghProbe.cls.includes("mcp-st-bad"),
+      ghProbe,
     );
 
     await page3.screenshot({ path: join(outDir, "73-mcp-catalog.png") });
-    await page3.locator(".mcp-browse").click();
 
     // MC-27 (P1-33): bare command resolves via Path/PATH + PATHEXT (.cmd shim
     // on Windows) and spawns fakeMcpServer.cjs cleanly through the Settings UI.
@@ -509,18 +582,17 @@ export async function runMcpChecks({
         );
         chmodSync(shimFile, 0o755);
       }
-      await page3.locator(".mcp-add").click();
-      await waitFor(page3.locator(".mcp-form"));
+      await openCustomEditor(page3);
       await page3.locator(".mcp-transport .chrome-segment", { hasText: "Stdio command" }).click();
       await page3.locator(".mcp-f-name").fill("shim-e2e");
       await page3.locator(".mcp-f-command").fill(shimBase);
-      await page3.locator(".mcp-f-env").fill(
+      await fillVariables(
+        page3,
         `${isWin ? "Path" : "PATH"}=${shimDir}\nMCP_FAKE_MODE=ok\nMCP_FAKE_NAME=shim-srv`,
       );
-      await page3.locator(".mcp-f-save").click();
+      await page3.locator(".mcp-save").click();
       const rShim = page3.locator(".mcp-row", { hasText: "shim-e2e" }).first();
       await rShim.waitFor();
-      await rShim.locator(".mcp-check").click();
       await waitFor(rShim.locator(".mcp-st-ok"));
       verify(
         "MC-27 bare command .cmd/.sh shim probes fakeMcpServer.cjs cleanly",

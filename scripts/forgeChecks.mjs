@@ -3,11 +3,11 @@
 // A66 e2e — F13 detection slice (frozen GitHubSettingsSection): the
 // Forge CLIs settings section shows which CLIs merge/PR handoffs could
 // run — presence + --version only, sign-in never probed, credentials
-// never touched. The probe itself is real; the stub `gh` binary is a
-// synthetic fixture and is labelled as such in its version output.
+// never touched. The probe itself is real; the CLI executables on PATH are
+// controlled synthetic stand-ins, never the host's real forge CLIs.
 
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 
 export async function runForgeChecks({
@@ -23,25 +23,38 @@ export async function runForgeChecks({
     if (!ok) throw new Error(name);
   };
 
-  // A stub `gh` on PATH — the probe is real; the binary is synthetic.
+  // Stub CLIs early on PATH — the probe is real, but no host forge CLI or
+  // credential may leak into the fixture. Windows can only spawn real PE
+  // executables shell-free, so controlled system utility copies stand in
+  // for the synthetic CLI personalities there; POSIX uses shell stubs.
+  const isWin = process.platform === "win32";
   const stubDir = mkdtempSync(join(tmpdir(), "tivano-forge-stub-"));
-  writeFileSync(
-    join(stubDir, "gh"),
-    '#!/bin/sh\necho "gh version 0.0.0-synthetic (fixture)"\n',
-  );
-  chmodSync(join(stubDir, "gh"), 0o755);
-  writeFileSync(join(stubDir, "glab"), "#!/bin/sh\nexit 1\n");
-  chmodSync(join(stubDir, "glab"), 0o755);
-  writeFileSync(
-    join(stubDir, "origin"),
-    '#!/bin/sh\necho "origin version 0.0.0-synthetic (fixture)"\n',
-  );
-  chmodSync(join(stubDir, "origin"), 0o755);
+  if (isWin) {
+    const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    copyFileSync(join(system32, "tar.exe"), join(stubDir, "gh.exe"));
+    copyFileSync(join(system32, "where.exe"), join(stubDir, "glab.exe"));
+    copyFileSync(join(system32, "curl.exe"), join(stubDir, "origin.exe"));
+  } else {
+    writeFileSync(
+      join(stubDir, "gh"),
+      '#!/bin/sh\necho "gh version 0.0.0-synthetic (fixture)"\n',
+    );
+    chmodSync(join(stubDir, "gh"), 0o755);
+    writeFileSync(join(stubDir, "glab"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(stubDir, "glab"), 0o755);
+    writeFileSync(
+      join(stubDir, "origin"),
+      '#!/bin/sh\necho "origin version 0.0.0-synthetic (fixture)"\n',
+    );
+    chmodSync(join(stubDir, "origin"), 0o755);
+  }
+  const ghVersionNeedle = isWin ? "bsdtar " : "gh version 0.0.0-synthetic (fixture)";
+  const originVersionNeedle = isWin ? "curl " : "origin version 0.0.0-synthetic (fixture)";
 
   const openLog = join(outDir, "external-opens.jsonl");
   const s1 = await launch(
     {
-      PATH: `${stubDir}:${process.env.PATH}`,
+      PATH: `${stubDir}${delimiter}${process.env.PATH}`,
       TIVANO_TEST_EXTERNAL_OPEN: openLog,
     },
     "forge-main",
@@ -65,12 +78,12 @@ export async function runForgeChecks({
   verify(
     "FG-01 probe reports stub gh/origin + honest glab/tea states",
     gh?.found === true &&
-      gh?.version === "gh version 0.0.0-synthetic (fixture)" &&
+      gh?.version?.includes(ghVersionNeedle) &&
       glab?.found === true && // ran but exited 1 — present, no version
       glab?.version === undefined &&
       tea?.found === false &&
       origin?.found === true &&
-      origin?.version === "origin version 0.0.0-synthetic (fixture)" &&
+      origin?.version?.includes(originVersionNeedle) &&
       origin?.forge === "origin",
     rows,
   );
@@ -89,22 +102,22 @@ export async function runForgeChecks({
     .innerText();
   verify(
     "FG-02 section shows found gh + missing tea",
-    ghText.includes("gh version 0.0.0-synthetic") &&
+    ghText.includes(ghVersionNeedle) &&
       teaText.includes("not found on PATH"),
     { ghText, teaText },
   );
 
   await page.screenshot({ path: join(outDir, "96-forge-clis.png") });
 
-  // FG-03: the frozen PR note + the honest-credential note are visible —
-  // no auth/token probe ever runs.
+  // FG-03: the v3.4.0 PR routing note + the honest-credential note are
+  // visible — no auth/token probe ever runs.
   const notes = await page
     .locator(".forge-section .codex-note")
     .allInnerTexts();
   verify(
-    "FG-03 PR-CLI note + sign-in-never-probed note",
+    "FG-03 PR routing note + sign-in-never-probed note",
     notes.some((n) =>
-      n.includes("Cursor Origin CLI (origin)"),
+      n.includes("Pull requests and merges automatically use the host matching each repository"),
     ) &&
       notes.some(
         (n) =>
@@ -146,7 +159,7 @@ export async function runForgeChecks({
     "FG-06 worktrees row shows the app-owned root",
     wtText.includes("Worktrees") &&
       wtText.includes(info.worktreesDir) &&
-      info.worktreesDir.endsWith("/worktrees"),
+      /[\\/]worktrees$/.test(info.worktreesDir),
     wtText,
   );
   const revealed = await page.evaluate(() =>

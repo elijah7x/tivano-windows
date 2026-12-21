@@ -1,10 +1,10 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F13 detection slice (frozen GitHubSettingsSection): which forge CLIs
-// the merge/PR handoffs could actually run — presence and --version
-// only. Sign-in state is never probed and no credential command is
-// ever run; merge/PR flows that need a real forge CLI or OAuth stay
-// honestly reported as unavailable.
+// Settings › Connections › Code hosts, bounded from Tivano for macOS v3.4.0:
+// Tivano/App/Views/Settings/CodeHostsSection.swift. Windows keeps CLI
+// presence and --version detection only. Sign-in state is never probed and
+// no credential command is ever run; merge/PR flows that need a real forge
+// CLI or OAuth stay honestly reported as unavailable.
 
 import { Fragment, useEffect, useState } from "react";
 import { useT } from "../locale";
