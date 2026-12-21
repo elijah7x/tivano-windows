@@ -192,10 +192,24 @@ export async function runWorkingIndicatorChecks({
     p1,
     (x) => ["cancelled", "interrupted"].includes(x.threads.find((y) => y.id === tid1)?.turn?.status),
   );
+  // v3.4.0 TurnFinishedBlock folds a settled turn's work steps behind its
+  // quiet worked line rather than returning them to plain timeline rows.
+  const finishedTurn = p1.locator(".turn-finished-block").last();
+  await finishedTurn.waitFor({ timeout: 8000 });
+  await finishedTurn.locator(".turn-steps").click();
+  const finishedSteps = finishedTurn.locator(".turn-steps-body .msg.tool-row");
+  const finishedStepsDeadline = Date.now() + 5000;
+  let finishedStepCount = -1;
+  while (Date.now() < finishedStepsDeadline) {
+    finishedStepCount = await finishedSteps.count();
+    if (finishedStepCount === 2) break;
+    await new Promise((r) => setTimeout(r, 80));
+  }
   verify(
-    "WI-08f settled tools return as their own rows",
-    (await p1.locator(".msg.tool-row").count()) === 2 &&
+    "WI-08f settled tools fold into the finished turn's steps",
+    finishedStepCount === 2 &&
       (await p1.locator(".work-steps .msg.tool-row").count()) === 0,
+    { finishedStepCount },
   );
 
   await closeQuiet(s1, "wi-live");
@@ -263,27 +277,42 @@ export async function runWorkingIndicatorChecks({
   await p3.waitForSelector(".settings-modal", { timeout: 8000 });
   await p3.locator('[data-settings-page="connections"]').click();
   await p3.locator(".mcp-section").scrollIntoViewIfNeeded();
-  await p3.locator(".mcp-add").click();
-  await p3.waitForSelector(".mcp-form");
+  await p3.waitForSelector('[data-testid="mcp-add-block"]', { timeout: 8000 });
+  // Opening Connections probes the servers saved by earlier suites. Let those
+  // real probes finish first so only the row added below can advance the chime.
+  {
+    const started = Date.now();
+    const deadline = started + 12000;
+    let sawBusy = false;
+    let busy = 0;
+    await new Promise((r) => setTimeout(r, 250));
+    while (Date.now() < deadline) {
+      busy = await p3.locator(".mcp-st-busy").count();
+      if (busy > 0) sawBusy = true;
+      if ((sawBusy && busy === 0) || (!sawBusy && Date.now() > started + 1000)) break;
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    if (busy !== 0) throw new Error("Timed out waiting for saved MCP probes to settle");
+  }
+  await p3.locator('.mcp-v340-category[data-category="custom"]').click();
+  await p3.locator('[data-testid="mcp-add-custom"]').click();
+  await p3.waitForSelector('[data-testid="mcp-custom-form"]');
   await p3.locator(".mcp-f-name").fill("tick");
   await p3.locator(".mcp-f-command").fill(process.execPath);
   await p3.locator(".mcp-f-args").fill(MCP_FIXTURE);
-  await p3.locator(".mcp-f-save").click();
-  // Frozen semantics: a manual add does not connect by itself — the row's
-  // Check-now runs the probe, and landing in connected plays the settle tick.
-  const tickRow = p3.locator(".mcp-row", { hasText: "tick" });
-  await tickRow.waitFor({ timeout: 8000 });
-  await tickRow.locator(".mcp-check").click();
   const chime = async () =>
     parseInt(
       await p3.evaluate(() => document.documentElement.dataset.settleChimeCount ?? "0"),
       10,
     );
   const c0 = await chime();
+  await p3.locator(".mcp-save").click();
+  const tickRow = p3.locator(".mcp-row", { hasText: "tick" });
+  await tickRow.waitFor({ timeout: 8000 });
   const settleDeadline = Date.now() + 10000;
   let settled = false;
   while (Date.now() < settleDeadline) {
-    if ((await chime()) > c0 && (await p3.locator(".mcp-st-ok").count()) === 1) {
+    if ((await chime()) > c0 && (await tickRow.locator(".mcp-st-ok").count()) === 1) {
       settled = true;
       break;
     }

@@ -27,6 +27,10 @@ export interface McpServerConfig {
    *  Authorization bearer resolved from a catalog field). Plaintext in
    *  the local store, same caveat as `env`. */
   headers?: Record<string, string> | undefined;
+  /** Frozen MCPConnection.isEnabled: absent means enabled, matching
+   *  stores written before the switch existed. Disabled servers remain
+   *  configured but are never handed to provider sessions. */
+  enabled?: boolean | undefined;
 }
 
 /** Frozen MCPProbeResult — what a live probe reported. */
@@ -79,6 +83,7 @@ export function codexMcpServers(
   const out: Record<string, Record<string, unknown>> = {};
   const seen = new Set<string>();
   for (const s of servers) {
+    if (s.enabled === false) continue;
     const key = s.name.trim();
     if (!key || /[\s\[\]'",.]/.test(key) || seen.has(key)) continue;
     seen.add(key);

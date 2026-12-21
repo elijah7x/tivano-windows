@@ -171,6 +171,7 @@ describe("mcpServers settings persistence (F18)", () => {
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
       env: { TOKEN: "abc" },
+      enabled: false,
     };
     const { store, engine } = makeEngine(dir);
     engine.setSettings({ mcpServers: [srv] });
@@ -410,6 +411,30 @@ describe("codexMcpServers (F18 — Settings registry → codex config.mcp_server
       { id: "7", name: "fine", command: "/x", args: [] },
     ]);
     expect(out).toEqual({ fine: { command: "/x", args: [] } });
+  });
+
+  it("disabled servers persist but are omitted from provider handoff", async () => {
+    const { codexMcpServers } = await import("../src/shared/mcp");
+    expect(
+      codexMcpServers([
+        { id: "off", name: "off", command: "/off", args: [], enabled: false },
+        { id: "on", name: "on", command: "/on", args: [] },
+        { id: "default", name: "default", command: "/default", args: [] },
+      ]),
+    ).toEqual({
+      on: { command: "/on", args: [] },
+      default: { command: "/default", args: [] },
+    });
+
+    const resolved = resolveCodexMcpServers(
+      [
+        { id: "off", name: "off", command: process.execPath, args: [], enabled: false },
+        { id: "on", name: "on", command: process.execPath, args: [] },
+      ],
+      {},
+    );
+    expect(resolved.mcpServers).toEqual({ on: { command: process.execPath, args: [] } });
+    expect(resolved.skipped).toEqual([]);
   });
 
   it("drops unusable entries and stays undefined when empty", async () => {

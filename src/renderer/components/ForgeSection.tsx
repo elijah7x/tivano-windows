@@ -1,10 +1,10 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-31.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F13 detection slice (frozen GitHubSettingsSection): which forge CLIs
-// the merge/PR handoffs could actually run — presence and --version
-// only. Sign-in state is never probed and no credential command is
-// ever run; merge/PR flows that need a real forge CLI or OAuth stay
-// honestly reported as unavailable.
+// Settings › Connections › Code hosts, bounded from Tivano for macOS v3.4.0:
+// Tivano/App/Views/Settings/CodeHostsSection.swift. Windows keeps CLI
+// presence and --version detection only. Sign-in state is never probed and
+// no credential command is ever run; merge/PR flows that need a real forge
+// CLI or OAuth stay honestly reported as unavailable.
 
 import { Fragment, useEffect, useState } from "react";
 import { useT } from "../locale";
@@ -46,7 +46,7 @@ export function ForgeSection(props: {
     <ChromeSection
       className="forge-section"
       data-testid="forge-section"
-      title={t("Forge CLIs")}
+      title={t("Code hosts")}
       trailing={
         <ChromeButton
           size="compact"
@@ -75,7 +75,7 @@ export function ForgeSection(props: {
             <ChromeRow
               className="forge-row"
               data-cli={r.id}
-              title={r.label}
+              title={r.forge === "github" ? "GitHub" : r.forge === "gitlab" ? "GitLab" : r.forge === "origin" ? "Cursor Origin" : "Gitea"}
               detail={r.found ? (r.version ?? t("found")) : t("not found on PATH")}
             />
           </Fragment>
@@ -102,7 +102,7 @@ export function ForgeSection(props: {
         )}
         <p className="codex-note">
           {t(
-            "Pull requests open with the GitHub CLI (gh), GitLab CLI (glab), Cursor Origin CLI (origin) or Gitea CLI (tea) from your PATH.",
+            "Pull requests and merges automatically use the host matching each repository",
           )}
         </p>
         <p className="codex-note">
