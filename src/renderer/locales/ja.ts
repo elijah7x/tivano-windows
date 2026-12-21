@@ -748,6 +748,9 @@ export const ja: Record<string, string> = {
   "Switch": "切り替え",
   "New branch…": "新規ブランチ…",
   "New branch": "新規ブランチ",
+  "This chat works in the project folder itself. Creating a branch here moves the folder to it; a worktree keeps the folder where it is.":
+    "このチャットはプロジェクトフォルダー自体で動作しています。ここでブランチを作成するとフォルダーがそのブランチへ移動します。worktree ならフォルダーを現在の場所に保てます。",
+  "Create here": "ここで作成",
   "Rename branch…": "ブランチ名を変更…",
   "Rename branch": "ブランチ名を変更",
   "Rename a pushed branch?": "プッシュ済みのブランチ名を変更しますか？",

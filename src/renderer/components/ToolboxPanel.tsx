@@ -325,6 +325,11 @@ export function ToolboxPanel(props: {
 }): React.JSX.Element {
   const t = useT();
   const threadId = props.thread.id;
+  const emptyChat =
+    Array.isArray(props.thread.messages) &&
+    props.thread.messages.length === 0 &&
+    !props.thread.turn &&
+    !props.thread.providerThread;
   const { placement, onPlacement } = props;
   const open = placement.toolboxOpen;
   const tab = placement.toolboxTab;
@@ -573,6 +578,7 @@ export function ToolboxPanel(props: {
                       worktree={props.branch.worktree}
                       directory={props.branch.directory}
                       running={props.branch.running}
+                      empty={emptyChat}
                       readOnly={props.readOnly === true}
                       {...(props.branch.onWorktree ? { onWorktree: props.branch.onWorktree } : {})}
                       {...(props.branch.onBranchesChanged ? { onChanged: props.branch.onBranchesChanged } : {})}

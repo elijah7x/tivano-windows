@@ -492,6 +492,20 @@ describe("git channel validators", () => {
         confirmedProjectSwitch: "yes",
       }),
     ).toThrow(ValidationError);
+    expect(
+      requestValidators["git:create-branch"]({
+        threadId: uuid2,
+        name: "dev",
+        confirmedProjectSwitch: true,
+      }).confirmedProjectSwitch,
+    ).toBe(true);
+    expect(() =>
+      requestValidators["git:create-branch"]({
+        threadId: uuid2,
+        name: "dev",
+        confirmedProjectSwitch: "yes",
+      }),
+    ).toThrow(ValidationError);
     expect(() =>
       requestValidators["git:refresh"]({ projectId: uuid2, threadId: uuid2, cwd: "C:\\\\repo" }),
     ).toThrow(ValidationError);

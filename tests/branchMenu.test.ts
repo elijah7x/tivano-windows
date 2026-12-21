@@ -216,4 +216,37 @@ describe("engine project-branch switch confirmation", () => {
     expect(calls).toEqual([{ projectId: project.id, cwd: project.directory, name: "dev" }]);
     engine.shutdown();
   });
+
+  it("refuses unconfirmed project-folder branch creation in main, but not in a bound worktree", async () => {
+    const repo = tmp("branch-create-project-");
+    const dataRoot = tmp("branch-data-");
+    const store = new Store(dataRoot);
+    store.open();
+    stores.push(store);
+    const paths = new ProjectRuntimePaths([], join(dataRoot, "grants.json"), dataRoot);
+    const engine = new Engine(store, new MockProvider({ tickMs: 1 }), dataRoot, "0.0.0-test", paths);
+    const { project } = engine.openUserDirectory(repo);
+    const thread = engine.createThread(project.id, "Synthetic chat");
+    const calls: { projectId: string; cwd: string; name: string }[] = [];
+    engine.attachWorktrees({
+      createBranch: async (projectId: string, cwd: string, name: string) => {
+        calls.push({ projectId, cwd, name });
+        return { kind: "ok", branch: name };
+      },
+    } as never);
+
+    const unconfirmed = await engine.createThreadBranch(thread.id, "feature-test");
+    expect(unconfirmed).toEqual({ kind: "rejected", reason: "project-switch-unconfirmed" });
+    expect(calls).toEqual([]);
+
+    const confirmed = await engine.createThreadBranch(thread.id, "feature-test", true);
+    expect(confirmed).toEqual({ kind: "ok", branch: "feature-test" });
+    expect(calls).toEqual([{ projectId: project.id, cwd: project.directory, name: "feature-test" }]);
+
+    thread.worktreeDir = repo;
+    const worktreeCreate = await engine.createThreadBranch(thread.id, "worktree-branch");
+    expect(worktreeCreate).toEqual({ kind: "ok", branch: "worktree-branch" });
+    expect(calls.at(-1)).toEqual({ projectId: project.id, cwd: repo, name: "worktree-branch" });
+    engine.shutdown();
+  });
 });

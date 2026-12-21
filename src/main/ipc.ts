@@ -1078,7 +1078,9 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("git:switch-branch", (p) =>
     engine.switchThreadBranch(p.threadId, p.name, p.confirmedProjectSwitch === true),
   );
-  handle("git:create-branch", (p) => engine.createThreadBranch(p.threadId, p.name));
+  handle("git:create-branch", (p) =>
+    engine.createThreadBranch(p.threadId, p.name, p.confirmedProjectSwitch === true),
+  );
   handle("git:rename-branch", (p) =>
     engine.renameThreadBranch(p.threadId, p.name, p.confirmedPushed === true));
   // F13: generation needs the live patch — fetched here so the engine

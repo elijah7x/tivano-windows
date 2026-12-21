@@ -878,7 +878,7 @@ export const requestValidators = {
   // directory, the renderer never names one.
   "git:branches": vObject({ threadId: vId }),
   "git:switch-branch": vObject({ threadId: vId, name: vNonEmptyString(240), confirmedProjectSwitch: vOptional(vBoolean) }),
-  "git:create-branch": vObject({ threadId: vId, name: vNonEmptyString(240) }),
+  "git:create-branch": vObject({ threadId: vId, name: vNonEmptyString(240), confirmedProjectSwitch: vOptional(vBoolean) }),
   "git:rename-branch": vObject({
     threadId: vId,
     name: vNonEmptyString(240),

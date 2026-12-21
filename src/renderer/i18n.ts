@@ -956,6 +956,9 @@ const zhHans: Record<string, string> = {
   "Switch": "切换",
   "New branch…": "新建分支…",
   "New branch": "新建分支",
+  "This chat works in the project folder itself. Creating a branch here moves the folder to it; a worktree keeps the folder where it is.":
+    "此对话直接在项目文件夹中运行。在此创建分支会让项目文件夹切到新分支；改用 worktree 可保持项目文件夹留在当前分支。",
+  "Create here": "在此创建",
   "Rename branch…": "重命名分支…",
   "Rename branch": "重命名分支",
   "Rename a pushed branch?": "重命名已推送的分支？",
