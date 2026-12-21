@@ -122,30 +122,33 @@ async function measurePathSkipping(path: string, skipped: ReadonlySet<string>): 
   return total;
 }
 
-async function filesUnder(root: string): Promise<{ path: string; size: number; mtime: number }[]> {
-  const out: { path: string; size: number; mtime: number }[] = [];
-  const walk = async (dir: string): Promise<void> => {
-    let entries;
+function completedHangReportName(name: string): boolean {
+  // Frozen HangWatchdog.completedReports: only a closed hang-<ISO>.txt report
+  // is a candidate. Current logs, temporary .hang files, and arbitrary files
+  // in the directory are never touched.
+  return /^hang-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:\.\d{3})?Z\.txt$/u.test(name);
+}
+
+async function hangReports(root: string): Promise<{ path: string; size: number; mtime: number; name: string }[]> {
+  let entries;
+  try {
+    entries = await fsp.readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out: { path: string; size: number; mtime: number; name: string }[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !completedHangReportName(entry.name)) continue;
+    const path = join(root, entry.name);
     try {
-      entries = await fsp.readdir(dir, { withFileTypes: true });
+      const st = await fsp.lstat(path);
+      if (!st.isFile()) continue;
+      out.push({ path, size: st.size, mtime: st.mtimeMs, name: entry.name });
     } catch {
-      return;
+      /* unreadable reports are preserved, not measured as delete candidates */
     }
-    for (const entry of entries) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile()) {
-        try {
-          const st = await fsp.lstat(path);
-          out.push({ path, size: st.size, mtime: st.mtimeMs });
-        } catch {
-          /* unreadable files are preserved, not measured as delete candidates */
-        }
-      }
-    }
-  };
-  await walk(root);
-  return out;
+  }
+  return out.sort((a, b) => a.mtime === b.mtime ? b.name.localeCompare(a.name) : b.mtime - a.mtime);
 }
 
 function runtimeUsage(files: { path: string; size: number; mtime: number }[]): RuntimeStorageUsage {
@@ -156,6 +159,30 @@ function runtimeUsage(files: { path: string; size: number; mtime: number }[]): R
     .filter((file) => file.mtime !== newest)
     .reduce((sum, file) => sum + file.size, 0);
   return { totalBytes, cleanableBytes };
+}
+
+const UPDATE_CLEANUP_JOB = /^\.cleanup-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+/** Frozen AppUpdater's unconditionally resumable cleanup-job residue. The
+ *  Windows updater does not yet have the signed version-folder state machine,
+ *  so those folders are intentionally not judged or deleted here; only an
+ *  already quarantined cleanup job is eligible. */
+async function updateCleanupJobs(root: string): Promise<string[]> {
+  let entries;
+  try {
+    entries = await fsp.readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && UPDATE_CLEANUP_JOB.test(entry.name))
+    .map((entry) => join(root, entry.name));
+}
+
+async function updateUsage(root: string): Promise<RuntimeStorageUsage> {
+  let totalBytes = 0;
+  for (const job of await updateCleanupJobs(root)) totalBytes += await measurePath(job);
+  return { totalBytes, cleanableBytes: totalBytes };
 }
 
 export class StorageService {
@@ -223,8 +250,8 @@ export class StorageService {
     }
 
     const worktrees = await this.measureWorktrees();
-    const diagnostics = runtimeUsage(await filesUnder(this.diagnosticsRoot));
-    const updates = runtimeUsage(await filesUnder(this.updatesRoot));
+    const diagnostics = runtimeUsage(await hangReports(this.diagnosticsRoot));
+    const updates = await updateUsage(this.updatesRoot);
     return {
       measuredAt: Date.now(),
       chats,
@@ -399,8 +426,10 @@ export class StorageService {
     }
   }
 
-  private async clearRuntime(root: string): Promise<{ freedBytes: number }> {
-    const files = await filesUnder(root);
+  /** Frozen HangWatchdog.clearDiagnostics: every completed report except
+   *  the newest may go; current logs and non-report files are not candidates. */
+  async clearDiagnostics(): Promise<{ freedBytes: number }> {
+    const files = await hangReports(this.diagnosticsRoot);
     if (files.length <= 1) return { freedBytes: 0 };
     const newest = Math.max(...files.map((file) => file.mtime));
     let freedBytes = 0;
@@ -415,12 +444,21 @@ export class StorageService {
     return { freedBytes };
   }
 
-  clearDiagnostics(): Promise<{ freedBytes: number }> {
-    return this.clearRuntime(this.diagnosticsRoot);
-  }
-
-  clearUpdates(): Promise<{ freedBytes: number }> {
-    return this.clearRuntime(this.updatesRoot);
+  /** Remove only already-quarantined updater cleanup jobs. Versioned staged
+   *  installs and rollback evidence stay protected until the Windows updater
+   *  grows the frozen signature/identity state machine. */
+  async clearUpdates(): Promise<{ freedBytes: number }> {
+    let freedBytes = 0;
+    for (const job of await updateCleanupJobs(this.updatesRoot)) {
+      const size = await measurePath(job);
+      try {
+        await fsp.rm(job, { recursive: true, force: false });
+        freedBytes += size;
+      } catch {
+        /* incomplete cleanup residue is preserved for a later run */
+      }
+    }
+    return { freedBytes };
   }
 
   /** Build the frozen read-only inventory prompt in main. Renderer-supplied

@@ -214,10 +214,11 @@ describe("P0-30 runtime files and review prompt", () => {
     const root = freshRoot();
     const dir = join(root, "diagnostics");
     mkdirSync(dir, { recursive: true });
-    const oldFile = join(dir, "old.log");
-    const newFile = join(dir, "new.log");
+    const oldFile = join(dir, "hang-2026-01-01T00-00-00Z.txt");
+    const newFile = join(dir, "hang-2026-01-02T00-00-00Z.txt");
     writeFileSync(oldFile, "old!");
     writeFileSync(newFile, "newest!");
+    writeFileSync(join(dir, "current.log"), "current");
     utimesSync(oldFile, new Date(1_000), new Date(1_000));
     utimesSync(newFile, new Date(2_000), new Date(2_000));
     const service = serviceFor(root);
@@ -225,6 +226,7 @@ describe("P0-30 runtime files and review prompt", () => {
     expect((await service.clearDiagnostics()).freedBytes).toBe(4);
     expect(existsSync(oldFile)).toBe(false);
     expect(readFileSync(newFile, "utf8")).toBe("newest!");
+    expect(readFileSync(join(dir, "current.log"), "utf8")).toBe("current");
   });
 
   it("builds the frozen read-only inventory prompt with worktree evidence", async () => {
