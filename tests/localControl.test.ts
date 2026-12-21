@@ -46,15 +46,13 @@ const frame = (obj: unknown): Buffer => {
 };
 
 /** One request/response on a fresh connection after a successful hello. */
-function call(sock: string, instance: string, method: string, params: unknown = {}): Promise<Record<string, unknown>> {
+function callCommand(sock: string, instance: string, command: unknown): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const conn = connect(sock);
     let buf = Buffer.alloc(0);
     conn.on("connect", () => {
       conn.write(frame({ version: 1, edition: "dev" }));
-      conn.write(
-        frame({ id: randomUUID(), instance, command: { method, params } }),
-      );
+      conn.write(frame({ id: randomUUID(), instance, command }));
     });
     conn.on("data", (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk]);
@@ -79,6 +77,9 @@ function call(sock: string, instance: string, method: string, params: unknown = 
   });
 }
 
+function call(sock: string, instance: string, method: string, params: unknown = {}): Promise<Record<string, unknown>> {
+  return callCommand(sock, instance, { method, params });
+}
 /** Handshake only — returns the raw hello response. */
 function hello(sock: string, h: unknown): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -105,32 +106,42 @@ const ticket = (svc: LocalControlService) =>
   `${svc.instance}/${randomUUID()}/${Date.now()}`;
 
 describe("local control (F33)", () => {
-  it("listens solely on externalControlEnabled; alphaEnabled no longer gates it", async () => {
+  it("binds independently of the switch; the switch gates ordinary methods per request", async () => {
     const { engine, svc, sock } = rig();
     await svc.refreshListening();
-    expect(svc.listening).toBe(false);
-    expect(existsSync(sock)).toBe(false);
+    expect(svc.listening).toBe(true);
+    expect(existsSync(sock)).toBe(true);
+    let off = await call(sock, svc.instance, "info");
+    expect((off.error as Record<string, unknown>).code).toBe("disabled");
+
     engine.setSettings({ alphaEnabled: true });
     await svc.refreshListening();
-    expect(svc.listening).toBe(false);
-    expect(existsSync(sock)).toBe(false);
+    expect(svc.listening).toBe(true);
+    off = await call(sock, svc.instance, "info");
+    expect((off.error as Record<string, unknown>).code).toBe("disabled");
+
     engine.setSettings({ alphaEnabled: false, externalControlEnabled: true });
     await svc.refreshListening();
     expect(svc.listening).toBe(true);
     expect(svc.listenFailure).toBeUndefined();
-    expect(existsSync(sock)).toBe(true);
-    // Toggling Alpha while externalControlEnabled is on does not stop listening.
+    const on = await call(sock, svc.instance, "info");
+    expect((on.result as Record<string, unknown>).info).toBeTruthy();
+
+    // Toggling Alpha while externalControlEnabled is on does not change the endpoint.
     engine.setSettings({ alphaEnabled: true });
     await svc.refreshListening();
     expect(svc.listening).toBe(true);
     engine.setSettings({ alphaEnabled: false });
     await svc.refreshListening();
     expect(svc.listening).toBe(true);
-    // Turning externalControlEnabled off closes the listener and removes the endpoint.
+    // v3.4.0 keeps the endpoint bound when the switch turns off: switch-exempt
+    // draftAppend/agent commands remain available, while info is still refused.
     engine.setSettings({ externalControlEnabled: false });
     await svc.refreshListening();
-    expect(svc.listening).toBe(false);
-    expect(existsSync(sock)).toBe(false);
+    expect(svc.listening).toBe(true);
+    expect(existsSync(sock)).toBe(true);
+    const offAgain = await call(sock, svc.instance, "info");
+    expect((offAgain.error as Record<string, unknown>).code).toBe("disabled");
   });
 
   it("reports honest status on async listen failure and recovers on retry", async () => {
@@ -179,21 +190,8 @@ describe("local control (F33)", () => {
     const res = await call(svc.endpoint, svc.instance, "info");
     expect((res.result as Record<string, unknown>).info).toBeTruthy();
 
-    // Disabling mid-bind never leaves listening=true.
-    const { engine: eng3, svc: svc3, sock: sock3 } = rig();
-    enabled(eng3);
-    const pendingBind = svc3.refreshListening();
-    // Let the queued refreshListening() microtask enter start() and call server.listen()
-    // before Node's nextTick "listening" callback fires.
-    await Promise.resolve();
-    expect((svc3 as unknown as { server?: unknown }).server).toBeDefined();
-    expect(svc3.listening).toBe(false);
-    eng3.setSettings({ externalControlEnabled: false });
-    const pendingStop = svc3.refreshListening();
-    await Promise.all([pendingBind, pendingStop]);
-    expect(svc3.listening).toBe(false);
-    expect(existsSync(sock3)).toBe(false);
-
+    // Toggling the switch mid-bind never cancels the endpoint in v3.4.0;
+    // the per-request gate observes the setting after the bind settles.
     // Calling stop() while server.listen() is in flight cancels the bind in the
     // listening-callback guard and never transitions listening=true.
     const { engine: eng4, root: root4 } = rig();
@@ -263,13 +261,10 @@ describe("local control (F33)", () => {
 
       expect(store.state.settings.externalControlEnabled, c.name).toBe(c.expected);
       expect(store.state.settings.controlLeftAlpha, c.name).toBe(true);
-      if (c.expected) {
-        expect(svc.listening, c.name).toBe(true);
-        expect(existsSync(sock), c.name).toBe(true);
-      } else {
-        expect(svc.listening, c.name).toBe(false);
-        expect(existsSync(sock), c.name).toBe(false);
-      }
+      // Binding is deliberately independent of the migrated switch value;
+      // the value remains the admission gate for ordinary commands.
+      expect(svc.listening, c.name).toBe(true);
+      expect(existsSync(sock), c.name).toBe(true);
 
       // Persisting and reopening never re-runs the migration even if Alpha is off.
       svc.dispose();
@@ -329,6 +324,50 @@ describe("local control (F33)", () => {
     expect((badInstance.error as Record<string, unknown>).code).toBe("instanceMismatch");
   });
 
+  it("accepts the frozen boxed draftAppend shape while the switch is off", async () => {
+    const { engine, svc, sock, root } = rig();
+    // Deliberately no enabled(engine): draftAppend is one of the frozen
+    // switch-exempt local-socket commands, while ordinary reads stay gated.
+    await svc.refreshListening();
+    expect(svc.listening).toBe(true);
+    const thread = engine.createThread(null, "boxed draft");
+    const image = join(root, "shot.png");
+    writeFileSync(image, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1]));
+    const controlTicket = {
+      instance: svc.instance,
+      id: randomUUID(),
+      issuedAtMilliseconds: Date.now(),
+    };
+    const response = await callCommand(sock, svc.instance, {
+      draftAppend: {
+        _0: {
+          ticket: controlTicket,
+          threadID: thread.id,
+          text: "  boxed external text  ",
+          attachments: [image],
+          source: "socket-test",
+          activate: false,
+        },
+      },
+    });
+    expect(response.error).toBeUndefined();
+    const result = response.result as Record<string, unknown>;
+    const outcome = ((result.operation as Record<string, unknown>)["_0"] ?? result.operation) as {
+      state: string;
+      threadID?: string;
+      ticket: { instance: string; id: string; issuedAtMilliseconds: number };
+      updatedAt: string;
+    };
+    expect(outcome.state).toBe("ended");
+    expect(outcome.threadID).toBe(thread.id);
+    expect(outcome.ticket).toEqual(controlTicket);
+    expect(typeof outcome.updatedAt).toBe("string");
+    expect(engine.pendingAttachmentCount(thread.id)).toBe(1);
+    expect(engine.snapshot().threads.find((t) => t.id === thread.id)?.messages).toEqual([]);
+
+    const disabledRead = await call(sock, svc.instance, "info");
+    expect((disabledRead.error as Record<string, unknown>).code).toBe("disabled");
+  });
   it("answers read queries: info/projects/threads/thread/history", async () => {
     const { engine, svc, sock } = rig();
     const p = engine.createProject("proj-a");

@@ -422,6 +422,11 @@ export class Engine {
     string,
     { id: string; name: string; size: number; path: string }[]
   >();
+  /** P1-52 (frozen AppControlService+Draft messageEdit gate): the composer
+   *  edit target lives renderer-side in this port, so the renderer mirrors
+   *  only its presence here for local-control admission. The text itself
+   *  never crosses this channel. */
+  private readonly messageEditThreads = new Set<string>();
   static readonly ATTACHMENT_LIMIT = 8;
   /** P2-58: threads currently running an async provider rewind (frozen
    *  ThreadRuntime.isReverting). Prevents concurrent sends or rewinds. */
@@ -871,6 +876,24 @@ export class Engine {
       ...(attachments?.length ? { attachments } : {}),
       ...(opts?.command ? { command: opts.command } : {}),
       ...(opts?.sendWhenWorktreeReady ? { sendWhenWorktreeReady: true } : {}),
+    });
+  }
+
+  /** P1-52 frozen draftAppend mutation: one event carries the text and the
+   *  already-registered attachment descriptors together, so the composer
+   *  never shows a partial external draft. The engine does not send it. */
+  announceDraftAppend(
+    threadId: string,
+    text: string,
+    attachments: AttachmentRef[],
+    activate: boolean,
+  ): void {
+    this.emit({
+      type: "draft-append",
+      threadId,
+      text,
+      ...(attachments.length ? { attachments } : {}),
+      ...(activate ? { activate: true } : {}),
     });
   }
 
@@ -2367,6 +2390,26 @@ export class Engine {
   /** Pending set for a thread — paths (main-side copy destinations). */
   pendingAttachmentPaths(threadId: string): string[] {
     return (this.pendingAttachments.get(threadId) ?? []).map((a) => a.path);
+  }
+
+  /** Free draft-attachment slots according to main's canonical pending
+   *  records. Local control validates against this before and after copies. */
+  pendingAttachmentCount(threadId: string): number {
+    this.mustThread(threadId);
+    return (this.pendingAttachments.get(threadId) ?? []).length;
+  }
+
+  /** Renderer-reported message-edit presence for the local-control draft
+   *  gate. This is admission metadata only; the edited text never leaves the
+   *  renderer through it. */
+  setMessageEditing(threadId: string, editing: boolean): void {
+    this.mustThread(threadId);
+    if (editing) this.messageEditThreads.add(threadId);
+    else this.messageEditThreads.delete(threadId);
+  }
+
+  isMessageEditing(threadId: string): boolean {
+    return this.messageEditThreads.has(threadId);
   }
 
   /** A80 preview: name one attachment the thread owns — a pending draft

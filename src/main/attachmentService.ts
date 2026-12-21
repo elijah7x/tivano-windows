@@ -1,6 +1,7 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // F05 draft attachments — bounded port of the frozen attach flow.
+// P1-52 staging split supports v3.4.0 AppControlService+Draft.swift all-or-nothing imports.
 // The native file dialog and every path live main-side (the IPC guard
 // bars path-bearing payloads); accepted files are copied into the
 // app-owned library under <dataRoot>/attachments/<id>/ exactly like the
@@ -26,6 +27,15 @@ export interface AttachPickResult {
   dropped: number;
   /** True when the dialog was dismissed without a selection. */
   canceled?: boolean;
+}
+
+/** One file already copied into the app-owned attachment library but not
+ *  yet committed to a draft. The path stays main-side in every layer. */
+export interface StagedAttachmentFile {
+  id: string;
+  name: string;
+  size: number;
+  path: string;
 }
 
 interface AttachmentDeps {
@@ -76,12 +86,25 @@ export class AttachmentService {
    *  staged into the library exactly like dialog picks — the caller owns
    *  path resolution, this layer owns the copy and the cap. */
   async addPaths(threadId: string, paths: string[]): Promise<AttachPickResult> {
-    const files: { id: string; name: string; size: number; path: string }[] = [];
+    const staged = await this.stagePaths(paths);
+    return this.commitStaged(threadId, staged.files);
+  }
+
+  /** Copy main-resolved files into the attachment library without committing
+   *  them to a draft. Local control needs this split so a batch stays
+   *  all-or-nothing: validation can finish after the copies land, and a
+   *  failure discards every staged copy instead of leaving partial chips. */
+  async stagePaths(paths: string[]): Promise<{ files: StagedAttachmentFile[]; unreadable: number }> {
+    const files: StagedAttachmentFile[] = [];
+    let unreadable = 0;
     for (const src of paths.slice(0, MAX_PICK_BATCH)) {
       let id: string | undefined;
       try {
         const info = await stat(src);
-        if (!info.isFile()) continue;
+        if (!info.isFile()) {
+          unreadable += 1;
+          continue;
+        }
         id = randomUUID();
         const name = AttachmentService.copyName(src);
         const dest = join(this.deps.attachmentsRoot, id, name);
@@ -91,11 +114,23 @@ export class AttachmentService {
         await pipeline(createReadStream(src), createWriteStream(dest));
         files.push({ id, name: basename(src), size: info.size, path: dest });
       } catch {
-        // Unreadable/vanishing picks are skipped, never fatal.
+        unreadable += 1;
         if (id) rmSync(join(this.deps.attachmentsRoot, id), { recursive: true, force: true });
       }
     }
-    return this.commit(threadId, files);
+    return { files, unreadable };
+  }
+
+  /** Remove uncommitted staged copies after an all-or-nothing validation
+   *  failure. Best-effort like every other attachment-library cleanup. */
+  discardStaged(files: StagedAttachmentFile[]): void {
+    for (const f of files) {
+      try {
+        rmSync(join(this.deps.attachmentsRoot, f.id), { recursive: true, force: true });
+      } catch {
+        /* best-effort cleanup */
+      }
+    }
   }
 
   /** Paste/drop path: the renderer ships the bytes it already holds —
@@ -119,14 +154,14 @@ export class AttachmentService {
         if (id) rmSync(join(this.deps.attachmentsRoot, id), { recursive: true, force: true });
       }
     }
-    return this.commit(threadId, files);
+    return this.commitStaged(threadId, files);
   }
 
   /** Hand the staged copies to the engine (cap applies) and remove
    *  every copy it did not keep — the library never grows orphans. */
-  private commit(
+  commitStaged(
     threadId: string,
-    files: { id: string; name: string; size: number; path: string }[],
+    files: StagedAttachmentFile[],
   ): AttachPickResult {
     const { attached, dropped } = this.deps.add(threadId, files);
     const kept = new Set(attached.map((a) => a.id));

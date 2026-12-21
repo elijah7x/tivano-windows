@@ -5,6 +5,7 @@
 // past the snapshot's revision boundary — never replaying events the
 // snapshot already contains. Drafts live per thread id (not in component
 // state) so switching threads, remounts and failed sends never lose text.
+// P1-52 draft append joins/activation translate v3.4.0 AppControlService+Draft.swift.
 
 import type { AppEvent, RequestChannel } from "../shared/ipc";
 import type { DraftCommand } from "../shared/slashCommands";
@@ -27,6 +28,15 @@ const NOTIFY_BODY = {
   stopped: "Stopped.",
   failed: "Stopped with an error.",
 } as const;
+
+/** Frozen AppControlService+Draft.joinedDraftText: an external addition
+ *  starts below existing prose and always ends on a fresh line, without
+ *  stacking extra blank lines on repeated additions. */
+export function joinedDraftText(existing: string, addition: string): string {
+  const head = existing.trimEnd();
+  const newline = String.fromCharCode(10);
+  return head ? head + newline + newline + addition + newline : addition + newline;
+}
 
 function isThreadUnseen(store: ClientStore, thread: ChatThread): boolean {
   const s = store.snapshot;
@@ -204,6 +214,9 @@ export class ClientStore {
   /** P2-30: attended sends — UI scroll-follow listens here so queued or
    *  engine-injected turns never count as a user's deliberate send. */
   private attendedSendListeners = new Set<(threadId: string) => void>();
+  /** P1-52: the shell listens for activated local-app drafts so it can
+   *  leave Settings and focus the target composer after the mutation. */
+  private draftActivationListeners = new Set<(threadId: string) => void>();
   private readonly invoke: InvokeFn;
 
   constructor(invoke?: InvokeFn) {
@@ -226,6 +239,12 @@ export class ClientStore {
   private notify(): void {
     this.publish();
     for (const fn of this.listeners) fn();
+  }
+
+  /** P1-52: subscribe when a local-app draft asks for composer focus. */
+  onDraftAppendActivation(fn: (threadId: string) => void): () => void {
+    this.draftActivationListeners.add(fn);
+    return () => this.draftActivationListeners.delete(fn);
   }
 
   /** P2-30: subscribe to accepted attended sends for a thread. */
@@ -593,6 +612,35 @@ export class ClientStore {
     return this.pendingSends.has(threadId);
   }
 
+  /** P1-52 frozen draftAppend mutation. The event is already validated
+   *  main-side; append its trimmed text and atomically merged attachment
+   *  descriptors in one draft assignment, preserving user-owned command and
+   *  quote chips exactly like an ordinary edit does. */
+  private appendExternalDraft(
+    threadId: string,
+    text: string,
+    attachments?: AttachmentRef[],
+  ): void {
+    const prev = this.drafts.get(threadId);
+    const merged = [...(prev?.attachments ?? [])];
+    const seen = new Set(merged.map((a) => a.id));
+    for (const attachment of attachments ?? []) {
+      if (!seen.has(attachment.id)) {
+        seen.add(attachment.id);
+        merged.push({ ...attachment });
+      }
+    }
+    this.clearPrediction(threadId, false);
+    this.drafts.set(threadId, {
+      text: joinedDraftText(prev?.text ?? "", text),
+      version: (prev?.version ?? 0) + 1,
+      ...(prev?.command ? { command: prev.command } : {}),
+      ...(merged.length ? { attachments: merged } : {}),
+      ...(prev?.quotes ? { quotes: prev.quotes } : {}),
+    });
+    this.notify();
+  }
+
   setDraft(threadId: string, text: string): void {
     const prev = this.drafts.get(threadId);
     if (prev?.text === text) return;
@@ -743,6 +791,7 @@ export class ClientStore {
           // F09 resend: rewind to before the edited turn, then send.
           await this.invoke("threads:resend", { threadId, turnId: target.turnId, text });
           this.editTargets.delete(threadId);
+          this.reportEditState(threadId, false);
           this.markAttendedSend(threadId);
         } else {
           await this.invoke("turns:send", { threadId, text });
@@ -787,8 +836,16 @@ export class ClientStore {
    *  The message text is prefilled by the caller; sending rewinds first. */
   beginEdit(threadId: string, turnId: string, messageId: string, text: string): void {
     this.editTargets.set(threadId, { turnId, messageId });
+    this.reportEditState(threadId, true);
     this.setDraft(threadId, text);
     this.notify();
+  }
+
+  /** Mirror only the presence of message editing to main for the frozen
+   *  draftAppend gate. Errors are intentionally quiet: editing must never
+   *  fail because an admission mirror could not be updated. */
+  private reportEditState(threadId: string, editing: boolean): void {
+    void this.invoke("threads:edit-state", { threadId, editing }).catch(() => {});
   }
 
   editTarget(threadId: string): { turnId: string; messageId: string } | undefined {
@@ -796,7 +853,10 @@ export class ClientStore {
   }
 
   clearEditTarget(threadId: string): void {
-    if (this.editTargets.delete(threadId)) this.notify();
+    if (this.editTargets.delete(threadId)) {
+      this.reportEditState(threadId, false);
+      this.notify();
+    }
   }
 
   /** Queue the draft behind the running turn (Cmd/Ctrl+Enter parity). */
@@ -815,7 +875,7 @@ export class ClientStore {
     this.clearPrediction(threadId, false);
     this.clearPendingQuickSend(threadId);
     this.drafts.delete(threadId);
-    this.editTargets.delete(threadId);
+    if (this.editTargets.delete(threadId)) this.reportEditState(threadId, false);
     this.pendingSends.delete(threadId);
     if (this.snapshot?.threadDirectories) delete this.snapshot.threadDirectories[threadId];
   }
@@ -1018,6 +1078,13 @@ export class ClientStore {
           this.restoreBranchDraft(target, event.text, event.attachments, event.command);
           if (event.sendWhenWorktreeReady)
             this.armPendingQuickSend(target, event.text, event.attachments, event.command);
+        }
+        break;
+      }
+      case "draft-append": {
+        this.appendExternalDraft(event.threadId, event.text, event.attachments);
+        if (event.activate) {
+          for (const fn of this.draftActivationListeners) fn(event.threadId);
         }
         break;
       }

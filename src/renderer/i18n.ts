@@ -1065,10 +1065,12 @@ const zhHans: Record<string, string> = {
     "此处功能尚处早期阶段，可能不稳定。关闭 Alpha 会停用本地控制；各功能的选择会保留。",
   "Switch Alpha on to try its features.": "打开 Alpha 以试用其中的功能。",
   "Local control": "本地控制",
-  "Let a command-line client control this running edition of Tivano. Other processes in your account can use this access. Approvals stay in Tivano. No network listener or automatic app launch.":
-    "允许命令行客户端控制这个正在运行的 Tivano 版本。你账号下的其他进程可以使用该访问权限。审批仍留在 Tivano 内。没有网络监听，也不会自动启动应用。",
+  "Let a command-line client control this running edition of Tivano. Other processes in your account can use this access. Approvals stay in Tivano. No network listener or automatic app launch. The agent command for apps like BeRead works without this switch.":
+    "允许命令行客户端控制这个正在运行的 Tivano 版本。你账号下的其他进程可以使用该访问权限。审批仍留在 Tivano 内。没有网络监听，也不会自动启动应用。供 BeRead 等应用使用的 agent 命令无需此开关即可工作。",
   "Local control status": "本地控制状态",
   "Disabled": "已停用",
+  "Off. Only the agent command and drafts from local apps are available.":
+    "已关闭。仅可使用 agent 命令和本机 App 添加的草稿。",
   "Listening for this account only": "仅监听本账号",
   "Local control could not start. Retry after resolving the socket or permission conflict.":
     "本地控制无法启动。解决套接字或权限冲突后重试。",

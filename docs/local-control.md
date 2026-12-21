@@ -1,10 +1,13 @@
 # Local control (protocol v1, edition `dev`)
 
-Local control drives **an already-running Tivano Windows**. It is off by
-default and listens only while the Local control switch in Settings ›
-Connections is on. Closing the gate stops the listener and drops every
-connection; accepted turns keep running — the gate never cancels work. Approvals and questions stay in the app: clients can observe
-waiting but cannot approve, answer, log in or grant permissions.
+Local control drives **an already-running Tivano Windows**. Normal control
+commands are off by default and require the Local control switch in Settings ›
+Connections. The endpoint itself listens while the app is running because the
+agent bridge and local-app draft append are switch-exempt; every ordinary
+command still answers `disabled` while the switch is off. Closing the gate
+never cancels already accepted turns. Approvals and questions stay in the app:
+clients can observe waiting but cannot approve, answer, log in or grant
+permissions.
 
 This is a **same-account capability**, not protection against malicious
 processes with your UID. It is a bounded port of the frozen macOS
@@ -41,8 +44,8 @@ tivano settings [get [KEY]] [set KEY=VALUE]...
 
 - `threads` defaults to `archive=active` and `role=normal`. `normal`
   excludes Hydra heads (`!isHydraHead`); `role=head` lists heads,
-  `all` lists everything, `helper` is `unsupported` (helpers do not
-  exist in this build).
+  `all` lists everything; the `helper` filter is still `unsupported` in
+  this bounded control surface even though helper/panel threads exist.
 - `thread` reports `hydra` — the app-wide Hydra switch AND the chat's
   own flag — and `role` (`normal` or `head`).
 - `create` never inherits the selected UI thread's model, permissions,
@@ -76,6 +79,34 @@ tivano settings [get [KEY]] [set KEY=VALUE]...
   `hydra_requires_remote_full_access` unless `remoteMCPFullAccess` is on
   (local CLI submits remain unaffected), and `settingsGet`/`settingsSet`
   are refused for remote callers.
+
+## Local-app draft append
+
+`draftAppend` is available only on the same-account local pipe/socket, never
+through Remote MCP. It uses the frozen macOS request and reply shapes; the
+socket accepts both the Swift Codable boxed command form
+`{"draftAppend":{"_0":{...}}}` and this port's flattened CLI envelope. Its
+ticket may be the Swift object (`instance`, `id`, `issuedAtMilliseconds`)
+or the CLI string form.
+
+A request names an explicit `threadID` or uses the selected chat. It must be
+an ordinary, live chat: missing, archived, Hydra-head, helper/panel, and
+missing-project targets are refused, and append is `busy`/`editing_message`
+while the user edits an already sent message. Text is trimmed, bounded by the
+protocol's 64 KiB text cap, cannot be empty or begin with `/`, and repeated
+additions are separated by one blank line with the result ending in a newline.
+`source` is required and capped at 256 UTF-8 bytes. `attachments` is
+required (use `[]` for text only); image and video files are copied into the
+app-owned attachment library before the draft changes. Copies are all or
+nothing, target and free attachment room are checked again after copying, and
+failed commits remove staged copies. Renderer-facing descriptors never carry
+paths.
+
+The operation never sends the draft, creates a thread, reads history, or asks
+the provider for anything. When `activate` is absent or true, Tivano reveals
+the main window, selects the target chat, and focuses the composer after it
+mounts. The Settings status explicitly says that only the agent command and
+local-app drafts remain available while Local control is off.
 
 ## Write tickets
 

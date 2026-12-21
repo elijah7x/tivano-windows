@@ -654,7 +654,7 @@ export function SettingsModal(props: {
               <ChromeCard>
                 <SettingsSwitchRow
                   title="Local control"
-                  detail="Let a command-line client control this running edition of Tivano. Other processes in your account can use this access. Approvals stay in Tivano. No network listener or automatic app launch."
+                  detail="Let a command-line client control this running edition of Tivano. Other processes in your account can use this access. Approvals stay in Tivano. No network listener or automatic app launch. The agent command for apps like BeRead works without this switch."
                   checked={settings.externalControlEnabled === true}
                   testId="local-control-toggle"
                   onFlip={(next) =>
@@ -666,13 +666,15 @@ export function SettingsModal(props: {
                   data-testid="local-control-status"
                   title={t("Local control status")}
                   detail={
-                    !control || !control.enabled
+                    !control
                       ? t("Disabled")
-                      : control.listening
-                        ? t("Listening for this account only")
-                        : t("Local control could not start. Retry after resolving the socket or permission conflict.")
+                      : !control.listening
+                        ? t("Local control could not start. Retry after resolving the socket or permission conflict.")
+                        : control.enabled
+                          ? t("Listening for this account only")
+                          : t("Off. Only the agent command and drafts from local apps are available.")
                   }
-                  control={control?.enabled && !control.listening ? (
+                  control={control && !control.listening ? (
                     <ChromeButton
                       size="compact"
                       className="control-retry"

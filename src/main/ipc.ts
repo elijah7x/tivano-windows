@@ -257,6 +257,9 @@ export function registerIpc(opts: IpcOptions): () => void {
     ),
   );
   handle("threads:select", (p) => engine.selectThread(p.id));
+  handle("threads:edit-state", (p) => {
+    engine.setMessageEditing(p.threadId, p.editing);
+  });
   handle("threads:spawn-helper", (p) =>
     ({ id: engine.spawnHelper(p.parentId, p.title, p.prompt).id }));
   handle("threads:close-helper", (p) => engine.closeHelper(p.id));

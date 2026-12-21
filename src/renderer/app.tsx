@@ -2,6 +2,7 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shell: hydrates the snapshot, subscribes to the event channel, applies
 // theme + language, and delegates link clicks to the http/https gate.
+// P1-52 activation translate: v3.4.0 AppControlService+Draft.swift revealDraft.
 
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { api, clientStore, tryCall } from "./client";
@@ -275,6 +276,30 @@ export function App(): React.JSX.Element {
     setModalCovered(paletteOpen);
     return () => setModalCovered(false);
   }, [paletteOpen]);
+
+  // P1-52 frozen revealDraft: an activated local-app draft leaves Settings,
+  // selects its chat and hands the composer the keyboard. The mutation itself
+  // already landed in ClientStore; this effect is presentation only and never
+  // sends or queues the text. Selection is asynchronous main state, so focus
+  // waits two frames for a newly mounted target composer.
+  useEffect(() => {
+    return clientStore.onDraftAppendActivation((threadId) => {
+      if (settingsOpenRef.current) closeSettings();
+      setPaletteOpen(false);
+      void api().invoke("threads:select", { id: threadId })
+        .catch(() => {})
+        .then(() => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              const el = document.querySelector<HTMLTextAreaElement>(
+                `textarea[data-composer-input="${threadId}"]`,
+              );
+              el?.focus();
+            });
+          });
+        });
+    });
+  }, []);
 
   // Frozen SettingsView dismissal: Escape returns to the conversation unless
   // the key belongs to a text control, popover, menu, or true modal layer.

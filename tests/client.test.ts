@@ -5,7 +5,7 @@
 // version-guarded clearing and consumed rejections.
 
 import { describe, expect, it, vi } from "vitest";
-import { ClientStore, WEATHER_FLASH_MS } from "../src/renderer/client";
+import { ClientStore, WEATHER_FLASH_MS, joinedDraftText } from "../src/renderer/client";
 import type { Snapshot } from "../src/shared/types";
 
 function snap(rev: number, threads: Snapshot["threads"] = []): Snapshot {
@@ -772,5 +772,64 @@ describe("P2-01 ClientStore composer predictions", () => {
     expect(okStore.prediction("t1")).toBe("Dismiss me");
     okStore.dismissPrediction("t1");
     expect(okStore.prediction("t1")).toBeUndefined();
+  });
+});
+
+
+describe("P1-52 external draft append", () => {
+  it("joinedDraftText keeps one blank separator and always ends on a fresh line", () => {
+    expect(joinedDraftText("", "first")).toBe("first\n");
+    expect(joinedDraftText("   \n\t", "first")).toBe("first\n");
+    expect(joinedDraftText("typed\n\n", "first")).toBe("typed\n\nfirst\n");
+    const once = joinedDraftText("typed", "first");
+    expect(joinedDraftText(once, "second")).toBe("typed\n\nfirst\n\nsecond\n");
+  });
+
+  it("applies text and attachments as one draft mutation, preserving command and quotes", () => {
+    const store = new ClientStore(async () => ({}));
+    store.hydrate(snap(4, [idleThread("t1")]), store.beginHydration());
+    store.setDraft("t1", "user words\n\n");
+    store.setDraftCommand("t1", { name: "plan", detail: "Plan", isBuiltIn: true });
+    store.addDraftQuote("t1", "quoted source");
+    const activations: string[] = [];
+    const unsubscribe = store.onDraftAppendActivation((id) => activations.push(id));
+
+    store.apply({
+      type: "draft-append",
+      threadId: "t1",
+      text: "external words",
+      attachments: [{ id: "a1", name: "shot.png", size: 42 }],
+      activate: true,
+      rev: 5,
+    });
+
+    expect(store.draft("t1")).toBe("user words\n\nexternal words\n");
+    expect(store.draftAttachments("t1")).toEqual([{ id: "a1", name: "shot.png", size: 42 }]);
+    expect(store.draftCommand("t1")?.name).toBe("plan");
+    expect(store.draftQuotes("t1").map((q) => q.text)).toEqual(["quoted source"]);
+    expect(activations).toEqual(["t1"]);
+
+    store.apply({
+      type: "draft-append",
+      threadId: "t1",
+      text: "second",
+      attachments: [{ id: "a1", name: "shot.png", size: 42 }, { id: "a2", name: "other.png", size: 7 }],
+      rev: 6,
+    });
+    expect(store.draft("t1")).toBe("user words\n\nexternal words\n\nsecond\n");
+    expect(store.draftAttachments("t1").map((a) => a.id)).toEqual(["a1", "a2"]);
+    expect(activations).toEqual(["t1"]);
+    unsubscribe();
+  });
+
+  it("mirrors only message-edit presence for the main-side admission gate", async () => {
+    const invoke = vi.fn(async () => ({}));
+    const store = new ClientStore(invoke);
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.beginEdit("t1", "u1", "m1", "edited text");
+    expect(invoke).toHaveBeenCalledWith("threads:edit-state", { threadId: "t1", editing: true });
+    store.clearEditTarget("t1");
+    expect(invoke).toHaveBeenCalledWith("threads:edit-state", { threadId: "t1", editing: false });
+    expect(invoke).not.toHaveBeenCalledWith("threads:edit-state", expect.objectContaining({ text: expect.anything() }));
   });
 });

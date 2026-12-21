@@ -869,6 +869,7 @@ export function Composer(props: {
             )}
             <textarea
               ref={taRef}
+              data-composer-input={thread.id}
               aria-label={t("Message")}
               className={showsPrediction ? "has-prediction" : undefined}
               placeholder={
