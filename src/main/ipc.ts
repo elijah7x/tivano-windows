@@ -148,6 +148,8 @@ export interface IpcOptions {
    *  native open is recorded here and never launched. Main-owned; armed
    *  only for unpackaged+env+tmp-test-root launches (index.ts gate). */
   externalLog?: string | undefined;
+  /** P0-30 storage measurement/cleanup — absent only in tests without the slice. */
+  storage?: import("./storageService").StorageService;
   /** F33 CLI command install surface (frozen ControlCLIInstaller). */
   cli?: {
     status():
@@ -356,6 +358,41 @@ export function registerIpc(opts: IpcOptions): () => void {
   });
   handle("threads:reorder", (p) => ({ moved: engine.moveThread(p.id, p.targetId, p.placeAfter) }));
   handle("threads:search", (p) => engine.searchThreads(p.query, p.limit, p.includeArchived === true, p.scopeIDs));
+  const storage = (): import("./storageService").StorageService => {
+    if (!opts.storage) throw new EngineError("storage-unavailable");
+    return opts.storage;
+  };
+  handle("storage:measure", () => storage().measureUsage());
+  handle("storage:clean", async (p) => {
+    const service = storage();
+    let freedBytes = 0;
+    const failures: string[] = [];
+    for (const path of p.worktreePaths) {
+      try {
+        const result = await service.removeBuildFiles(path);
+        freedBytes += result.freedBytes;
+        if (result.skipped > 0) failures.push(`${path}: ${result.skipped} skipped`);
+      } catch (error) {
+        failures.push(`${path}: ${(error as Error).message}`);
+      }
+    }
+    if (p.diagnostics) freedBytes += (await service.clearDiagnostics()).freedBytes;
+    if (p.updates) freedBytes += (await service.clearUpdates()).freedBytes;
+    return { freedBytes, failures };
+  });
+  handle("storage:clean-build", (p) => storage().removeBuildFiles(p.path));
+  handle("storage:remove-worktree", (p) => storage().removeUnusedWorktree(p.path));
+  handle("storage:clear-runtime", (p) =>
+    p.kind === "diagnostics" ? storage().clearDiagnostics() : storage().clearUpdates(),
+  );
+  handle("storage:review-prompt", async () => ({ prompt: await storage().worktreeReviewPrompt() }));
+  handle("storage:start-review", async () => {
+    const prompt = await storage().worktreeReviewPrompt();
+    const thread = engine.createThread(null);
+    engine.announceQuickDraft(prompt, undefined, { threadId: thread.id });
+    opts.focusWindow?.();
+    return { threadId: thread.id };
+  });
   handle("threads:move-affiliation", (p) => {
     const moved = engine.moveThreadToProject(p.id, p.projectId);
     // A moved thread's terminals die with its old affiliation — same

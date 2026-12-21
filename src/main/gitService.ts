@@ -18,7 +18,7 @@
 
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, sep } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { AppEvent } from "../shared/ipc";
 import type {
   BranchListResult,
@@ -60,6 +60,7 @@ import {
 } from "./forgeRequest";
 import { sameDirectoryPath, type ProjectRuntimePaths } from "./projectRuntimePaths";
 import type { WorkspaceGrant } from "./provider";
+import { isStorageNetworkPath, STORAGE_BUILD_FOLDER_NAME_SET } from "../shared/storage";
 
 export const MAX_CONCURRENT_OPS = 4;
 export const QUEUE_CAP = 32;
@@ -1574,6 +1575,138 @@ export class GitService {
       return { kind: "ok", changedFiles };
     } catch (e) {
       return fail(reason(e));
+    } finally {
+      if (acquired) this.release();
+      op.settle();
+    }
+  }
+
+  /** P0-30 (frozen StorageUsage.measureWorktree): storage-page Git facts
+   *  for one app-owned worktree. The op rides the same grant/containment
+   *  gate as Hydra copy inspection; callers never receive a capability to
+   *  touch the user's checkout. */
+  async storageWorktreeInspect(
+    projectId: string,
+    cwd: string,
+  ): Promise<
+    | {
+        kind: "ok";
+        changedFiles: number;
+        branch?: string | undefined;
+        lastCommitAt?: number | undefined;
+        buildFiles: string[];
+      }
+    | { kind: "unavailable"; reason: string }
+  > {
+    const fail = (r: string) => ({ kind: "unavailable" as const, reason: r });
+    if (this.unavailableReason) return fail(this.unavailableReason);
+    if (isStorageNetworkPath(cwd)) return fail("network-path-refused");
+    const op = this.newOp(projectId);
+    let acquired = false;
+    try {
+      await this.acquire(op);
+      acquired = true;
+      const grant = this.gate(op);
+      const dir = this.hydraCwdDir(op, grant, cwd);
+      if (!(await this.hydraRepoReady(op, dir))) return fail("not-a-repository");
+      const status = await this.awaitOp(
+        op,
+        this.runOp(op, ["status", "--porcelain=v1", "--untracked-files=all"], { cwd: dir }),
+      );
+      if (status.code !== 0) return fail(status.stderr.trim().slice(0, 300) || "status-failed");
+      const changedFiles = status.stdout.split("\n").filter((line) => line.trim() !== "").length;
+      const branchRun = await this.awaitOp(
+        op,
+        this.runOp(op, ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: dir }),
+      );
+      const branchText = branchRun.code === 0 ? branchRun.stdout.trim() : "";
+      const branch = branchText && branchText !== "HEAD" ? branchText : undefined;
+      let lastCommitAt: number | undefined;
+      const log = await this.awaitOp(
+        op,
+        this.runOp(op, ["log", "-1", "--format=%ct", "HEAD"], { cwd: dir }),
+      );
+      if (log.code === 0) {
+        const seconds = Number(log.stdout.trim());
+        if (Number.isFinite(seconds) && seconds > 0) lastCommitAt = seconds * 1000;
+      }
+      const buildFiles: string[] = [];
+      const ignored = await this.awaitOp(
+        op,
+        this.runOp(
+          op,
+          ["status", "--porcelain=v1", "--ignored", "-z", "--untracked-files=normal"],
+          { cwd: dir, maxBytes: STATUS_CAP_BYTES * 4 },
+        ),
+      );
+      if (ignored.code === 0) {
+        for (const entry of ignored.stdout.split("\0")) {
+          if (!entry.startsWith("!! ") || !entry.endsWith("/")) continue;
+          const relativePath = entry.slice(3, -1);
+          const candidate = join(dir, ...relativePath.split("/"));
+          if (STORAGE_BUILD_FOLDER_NAME_SET.has(basename(candidate))) buildFiles.push(candidate);
+        }
+      }
+      return { kind: "ok", changedFiles, branch, lastCommitAt, buildFiles };
+    } catch (e) {
+      return fail(reason(e));
+    } finally {
+      if (acquired) this.release();
+      op.settle();
+    }
+  }
+
+  /** Frozen Storage.removeBuildFiles' immediate-before-delete Git proof:
+   *  the target is inside this app-owned worktree, still ignored, has no
+   *  force-added tracked content in the index, and is absent from HEAD.
+   *  The caller performs the filesystem removal only when this returns true. */
+  async storageBuildFileDeletable(
+    projectId: string,
+    cwd: string,
+    target: string,
+  ): Promise<boolean> {
+    if (this.unavailableReason) return false;
+    if (isStorageNetworkPath(cwd) || isStorageNetworkPath(target)) return false;
+    const op = this.newOp(projectId);
+    let acquired = false;
+    try {
+      await this.acquire(op);
+      acquired = true;
+      const grant = this.gate(op);
+      const dir = this.hydraCwdDir(op, grant, cwd);
+      let physicalTarget: string;
+      let physicalDir: string;
+      try {
+        physicalTarget = realpathSync(target);
+        physicalDir = realpathSync(dir);
+      } catch {
+        return false;
+      }
+      if (!physicalTarget.startsWith(physicalDir + sep)) return false;
+      if (!STORAGE_BUILD_FOLDER_NAME_SET.has(basename(physicalTarget))) return false;
+      const rel = relative(physicalDir, physicalTarget).split(sep).join("/");
+      if (!rel || rel.startsWith("..")) return false;
+      const ignored = await this.awaitOp(
+        op,
+        this.runOp(op, ["check-ignore", "-q", "--", rel], { cwd: dir }),
+      );
+      // Git documents 0 = ignored, 1 = not ignored. Every other answer is
+      // conservative refusal; cleanup must never treat an inspection fault
+      // as permission.
+      if (ignored.code !== 0) return false;
+      const tracked = await this.awaitOp(
+        op,
+        this.runOp(op, ["--literal-pathspecs", "ls-files", "--cached", "-z", "--", rel], { cwd: dir }),
+      );
+      if (tracked.code !== 0 || tracked.stdout.length > 0) return false;
+      const present = await this.awaitOp(
+        op,
+        this.runOp(op, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", rel], { cwd: dir }),
+      );
+      if (present.code !== 0 || present.stdout.length > 0) return false;
+      return true;
+    } catch {
+      return false;
     } finally {
       if (acquired) this.release();
       op.settle();

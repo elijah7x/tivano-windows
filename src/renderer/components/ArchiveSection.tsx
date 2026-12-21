@@ -8,11 +8,12 @@
 // the confirmation itself is the sidebar's two-tap armed pattern, the
 // honest Electron equivalent of the frozen confirmationDialog.
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { ChatThread, Project, Settings } from "../../shared/types";
+import type { ThreadSearchResult } from "../../shared/threadSearchIndex";
 import { useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
-import { tryCall } from "../client";
+import { api, tryCall } from "../client";
 import {
   ChromeButton,
   ChromeCard,
@@ -25,6 +26,85 @@ import {
 type ChatType = "all" | "heads" | "chats";
 /** Frozen ArchiveFilter.ProjectScope: all | a known project | none. */
 type ProjectScope = "all" | "none" | string;
+
+type Translate = (key: string, ...vars: string[]) => string;
+
+/** Frozen ArchiveFormatting.title: a Hydra head is named by persona/task;
+ *  ordinary chats use their display title. */
+export function archiveThreadTitle(thread: ChatThread, t: Translate): string {
+  if (thread.hydraHead && thread.hydraHead.task.trim()) {
+    return `${thread.hydraHead.name} · ${thread.hydraHead.task.trim()}`;
+  }
+  return threadDisplayTitle(thread.title, t);
+}
+
+function foldedSearchText(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** Frozen ArchiveFilter.matchesSearch: case/diacritic-insensitive display
+ *  title, Hydra persona and Hydra task. Body hits are unioned by the caller
+ *  from the main-owned search index. */
+export function archiveMetadataMatches(thread: ChatThread, query: string, t: Translate): boolean {
+  const needle = foldedSearchText(query.trim());
+  if (!needle) return true;
+  return [threadDisplayTitle(thread.title, t), thread.hydraHead?.name ?? "", thread.hydraHead?.task ?? ""]
+    .some((candidate) => foldedSearchText(candidate).includes(needle));
+}
+
+export function archiveDateTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+/** Debounced archived-scope full-text search. Title-only rows remain visible
+ *  before the index settles (the frozen quick finder behaves the same way);
+ *  body matches join only when the result belongs to the current query. */
+export function useArchiveBodySearch(
+  archived: readonly ChatThread[],
+  query: string,
+  debounceMs = 200,
+): { result: ThreadSearchResult; isReady: boolean } {
+  const trimmed = query.trim();
+  const [result, setResult] = useState<ThreadSearchResult>({ orderedIDs: [], totalCount: 0 });
+  const [settledQuery, setSettledQuery] = useState("");
+  const scopeKey = useMemo(() => archived.map((thread) => thread.id).join("\0"), [archived]);
+  useEffect(() => {
+    if (!trimmed) {
+      setResult({ orderedIDs: [], totalCount: 0 });
+      setSettledQuery("");
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const ids = scopeKey ? scopeKey.split("\0") : [];
+      void api()
+        .invoke("threads:search", {
+          query: trimmed,
+          limit: Math.max(ids.length, 1),
+          includeArchived: true,
+          scopeIDs: ids,
+        })
+        .then((value) => {
+          if (cancelled) return;
+          setResult(value as ThreadSearchResult);
+          setSettledQuery(trimmed);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setResult({ orderedIDs: [], totalCount: 0 });
+          setSettledQuery(trimmed);
+        });
+    }, debounceMs);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [scopeKey, trimmed, debounceMs]);
+  return { result, isReady: trimmed !== "" && settledQuery === trimmed };
+}
 
 export function ArchiveSection(props: {
   threads: ChatThread[];
@@ -62,20 +142,23 @@ export function ArchiveSection(props: {
   const scopeOf = (th: ChatThread): ProjectScope =>
     th.projectId && knownIds.has(th.projectId) ? th.projectId : "none";
 
-  const search = query.trim().toLowerCase();
+  const search = query.trim();
+  const { result: bodyResult, isReady: bodyReady } = useArchiveBodySearch(archived, query);
+  const bodyMatchedIDs = useMemo(
+    () => new Set(search && bodyReady ? bodyResult.orderedIDs : []),
+    [search, bodyReady, bodyResult.orderedIDs],
+  );
   const isActive = search !== "" || chatType !== "all" || project !== "all";
   const visible = useMemo(
     () =>
       archived.filter((th) => {
-        // Frozen matches isHydraHead; head threads do not exist in this
-        // port (A41 config only), so "heads" honestly matches nothing.
-        const isHead = false;
+        const isHead = !!th.hydraHead;
         if (chatType !== "all" && (chatType === "heads") !== isHead) return false;
         if (project !== "all" && scopeOf(th) !== project) return false;
-        if (search && !threadDisplayTitle(th.title, t).toLowerCase().includes(search)) return false;
+        if (search && !archiveMetadataMatches(th, search, t) && !bodyMatchedIDs.has(th.id)) return false;
         return true;
       }),
-    [archived, chatType, project, search, knownIds, t],
+    [archived, chatType, project, search, bodyMatchedIDs, knownIds, t],
   );
 
   const groups = useMemo(() => {
@@ -141,7 +224,7 @@ export function ArchiveSection(props: {
           onChange={(e) => setChatType(e.target.value as ChatType)}
         >
           <option value="all">{t("All chats")}</option>
-          <option value="heads">{t("Heads")}</option>
+          <option value="heads">{t("Sub-agents")}</option>
           <option value="chats">{t("Chats")}</option>
         </ChromeSelect>
         <ChromeSelect
@@ -173,7 +256,17 @@ export function ArchiveSection(props: {
             {rowIndex > 0 && <ChromeRowDivider />}
             <ChromeRow
               className="archive-row"
-              title={<span className="archive-row-title" title={threadDisplayTitle(th.title, t)}>{threadDisplayTitle(th.title, t)}</span>}
+              title={<span className="archive-row-title" title={archiveThreadTitle(th, t)}>{archiveThreadTitle(th, t)}</span>}
+              detail={
+                <>
+                  <span>
+                    {archiveDateTime(th.updatedAt)}
+                  </span>
+                  {bodyReady && bodyResult.snippets?.[th.id] && (
+                    <span className="storage-snippet">{bodyResult.snippets[th.id]}</span>
+                  )}
+                </>
+              }
               control={<>
               {armedId === th.id ? (
                 <ChromeButton destructive
@@ -192,7 +285,7 @@ export function ArchiveSection(props: {
                   <ChromeButton iconOnly
                     className="icon-btn"
                     title={t("Restore thread")}
-                    aria-label={`${t("Restore thread")}: ${threadDisplayTitle(th.title, t)}`}
+                    aria-label={`${t("Restore thread")}: ${archiveThreadTitle(th, t)}`}
                     onClick={() => tryCall("threads:unarchive", { id: th.id })}
                   >
                     ↺
@@ -200,7 +293,7 @@ export function ArchiveSection(props: {
                   <ChromeButton iconOnly
                     className="icon-btn"
                     title={t("Delete thread")}
-                    aria-label={`${t("Delete thread")}: ${threadDisplayTitle(th.title, t)}`}
+                    aria-label={`${t("Delete thread")}: ${archiveThreadTitle(th, t)}`}
                     onClick={() =>
                       confirmDelete ? setArmedId(th.id) : tryCall("threads:delete", { id: th.id })
                     }

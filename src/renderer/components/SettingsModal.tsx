@@ -46,7 +46,7 @@ import { ThemeStyleThumbnail } from "./ThemeStyleThumbnail";
 import { ModelListSettings } from "./ModelListSettings";
 import { ProvidersSection } from "./ProvidersSection";
 import { ConversationSettingsPage } from "./ConversationSettingsPage";
-import { ArchiveSection } from "./ArchiveSection";
+import { StorageSettingsPage } from "./StorageSettingsPage";
 import { VersionSection, VersionUpdateAccessory } from "./WhatsNewViews";
 import {
   fontSizesAreDefault,
@@ -786,14 +786,12 @@ export function SettingsModal(props: {
 
       case "storage":
         return (
-          <>
-            <h3>{t("Archive")}</h3>
-            <ArchiveSection
-              threads={props.threads}
-              projects={props.projects}
-              settings={settings}
-            />
-          </>
+          <StorageSettingsPage
+            threads={props.threads}
+            projects={props.projects}
+            settings={settings}
+            worktreesDir={info.worktreesDir}
+          />
         );
 
       case "about":
