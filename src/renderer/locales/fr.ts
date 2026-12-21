@@ -873,6 +873,8 @@ export const fr: Record<string, string> = {
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.": "Ouvre une fenêtre de discussion rapide par-dessus toute app. Entrée l’envoie comme nouvelle conversation, avec le même emplacement et modèle.",
   "Another app or Windows is using this shortcut. Choose another.":
     "Une autre application ou Windows utilise ce raccourci. Choisissez-en un autre.",
+  "This key cannot be registered as a global shortcut. Choose another.":
+    "Cette touche ne peut pas être enregistrée comme raccourci global. Choisissez-en une autre.",
   "Opens or hides the quick chat box.": "Affiche ou masque la fenêtre de discussion rapide.",
   "Model for this message": "Modèle pour ce message",
   "Carry draft into Tivano": "Transférer le brouillon dans Tivano",

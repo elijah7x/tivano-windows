@@ -1021,6 +1021,8 @@ const zhHans: Record<string, string> = {
     "在任意应用上方呼出快速对话框。按 ↩ 发送为新对话，位置和模型与普通新对话一致。",
   "Another app or Windows is using this shortcut. Choose another.":
     "另一个应用或 Windows 正在使用这个快捷键。请选择其他快捷键。",
+  "This key cannot be registered as a global shortcut. Choose another.":
+    "此按键无法注册为全局快捷键。请选择其他快捷键。",
   "Opens or hides the quick chat box.": "呼出或收起快速对话框。",
   "Model for this message": "本条消息使用的模型",
   "Carry draft into Tivano": "将草稿带入 Tivano",

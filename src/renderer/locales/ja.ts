@@ -873,6 +873,8 @@ export const ja: Record<string, string> = {
   "Opens a quick chat box over any app. Return sends it as a new chat, placed and modelled like any other new chat.": "どのアプリの上にもクイックチャット欄を開きます。Return キーで通常の新規チャットと同じ配置・モデルで送信します。",
   "Another app or Windows is using this shortcut. Choose another.":
     "別のアプリまたは Windows がこのショートカットを使用しています。別のショートカットを選んでください。",
+  "This key cannot be registered as a global shortcut. Choose another.":
+    "このキーはグローバルショートカットとして登録できません。別のキーを選んでください。",
   "Opens or hides the quick chat box.": "クイックチャット欄を表示または非表示にします。",
   "Model for this message": "このメッセージのモデル",
   "Carry draft into Tivano": "下書きを Tivano に引き継ぐ",

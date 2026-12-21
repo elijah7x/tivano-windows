@@ -69,6 +69,7 @@ export interface IpcOptions {
     ) => void;
     isVisible: () => boolean;
     shortcutFailed?: () => boolean;
+    shortcutFailure?: () => "unavailable" | "unmappable" | null;
     setFilePickerOpen?: (open: boolean) => void;
     resize?: (height: number) => void;
   };
@@ -369,10 +370,15 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("quick:show", () => opts.quick?.show());
   handle("quick:hide", () => opts.quick?.hide());
   handle("quick:toggle", () => opts.quick?.toggle?.());
-  handle("quick:state", () => ({
-    visible: opts.quick?.isVisible() ?? false,
-    shortcutFailed: opts.quick?.shortcutFailed?.() ?? false,
-  }));
+  handle("quick:state", () => {
+    const shortcutFailed = opts.quick?.shortcutFailed?.() ?? false;
+    return {
+      visible: opts.quick?.isVisible() ?? false,
+      shortcutFailed,
+      shortcutFailure:
+        opts.quick?.shortcutFailure?.() ?? (shortcutFailed ? "unavailable" : null),
+    };
+  });
   handle("quick:resize", (p) => opts.quick?.resize?.(p.height));
   handle("quick:picker", (p) => opts.quick?.setFilePickerOpen?.(p.open));
   const quickAffiliationProjectId = (): string | null => {
