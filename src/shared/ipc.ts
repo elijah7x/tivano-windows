@@ -604,8 +604,9 @@ export const requestValidators = {
     scopeIDs: vOptional(vArray(vId, 50_000)),
   }),
   // P0-30 storage page: worktree paths are opaque row identities returned
-  // by storage:measure. Main re-proves containment in the app-owned root
-  // before every cleanup; these strings never authorize a raw filesystem op.
+  // by storage:measure. Main re-proves exact measured-row identity inside the
+  // app-owned root before every cleanup; these strings never authorize a raw
+  // filesystem op.
   "storage:measure": vObject({}),
   "storage:clean": vObject({
     worktreePaths: vArray(vStorageLocalPath, 512),

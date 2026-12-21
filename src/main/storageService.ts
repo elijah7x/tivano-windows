@@ -280,7 +280,10 @@ export class StorageService {
     for (const projectEntry of rootEntries) {
       if (!projectEntry.isDirectory()) continue;
       const projectPath = join(this.worktreesRoot, projectEntry.name);
-      if (existsSync(join(projectPath, ".git"))) out.push({ path: projectPath });
+      if (existsSync(join(projectPath, ".git"))) {
+        out.push({ path: projectPath });
+        continue;
+      }
       let children: import("node:fs").Dirent[] = [];
       try {
         children = await fsp.readdir(projectPath, { withFileTypes: true });
@@ -405,7 +408,10 @@ export class StorageService {
    *  the OS recycle bin because their content is not Git-known. */
   async removeUnusedWorktree(path: string): Promise<{ removed: boolean; reason?: string }> {
     if (!insideCanonical(path, this.worktreesRoot)) return { removed: false, reason: "worktree-outside-root" };
-    const measured = await this.measureWorktree(path);
+    const target = toCanonical(path);
+    const row = (await this.worktreeFolders()).find((folder) => toCanonical(folder.path) === target);
+    if (!row) return { removed: false, reason: "worktree-not-enumerated" };
+    const measured = await this.measureWorktree(row.path, row.projectId);
     if (!this.canRemove(measured)) return { removed: false, reason: "worktree-in-use-or-dirty" };
     if (measured.isRegistered) {
       if (!measured.projectId || !this.deps.git) return { removed: false, reason: "git-unavailable" };

@@ -192,6 +192,51 @@ describe("P0-30 regenerable cleanup safety", () => {
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
   });
 
+  it("refuses descendants and containers that are not measured worktree rows", async () => {
+    const root = freshRoot();
+    const { leaf } = makeWorktree(root);
+    const nested = join(leaf, "src");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "keep.txt"), "keep");
+    const trashed: string[] = [];
+    const service = serviceFor(root, {
+      trashItem: async (path) => {
+        trashed.push(path);
+      },
+    });
+
+    for (const candidate of [
+      nested,
+      join(root, "worktrees", "project-1"),
+      join(root, "worktrees"),
+    ]) {
+      const result = await service.removeUnusedWorktree(candidate);
+      expect(result).toEqual({ removed: false, reason: "worktree-not-enumerated" });
+    }
+    expect(readFileSync(join(nested, "keep.txt"), "utf8")).toBe("keep");
+    expect(trashed).toEqual([]);
+  });
+
+  it("does not treat a child inside a direct registered worktree as a separate leftover row", async () => {
+    const root = freshRoot();
+    const direct = join(root, "worktrees", "direct");
+    const nested = join(direct, "nested");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(direct, ".git"), "gitdir: synthetic");
+    writeFileSync(join(nested, "keep.txt"), "keep");
+    const trashed: string[] = [];
+    const service = serviceFor(root, {
+      trashItem: async (path) => {
+        trashed.push(path);
+      },
+    });
+
+    const result = await service.removeUnusedWorktree(nested);
+    expect(result).toEqual({ removed: false, reason: "worktree-not-enumerated" });
+    expect(readFileSync(join(nested, "keep.txt"), "utf8")).toBe("keep");
+    expect(trashed).toEqual([]);
+  });
+
   it("moves an unused unregistered leftover through the injected recycle-bin seam", async () => {
     const root = freshRoot();
     const leftover = join(root, "worktrees", "project-1", "leftover");
