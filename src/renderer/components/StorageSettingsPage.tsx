@@ -201,7 +201,7 @@ function FindChatSection(props: {
     [props.projects],
   );
   const trimmed = query.trim();
-  const { result, isReady } = useArchiveBodySearch(archived, query, 180);
+  const { result, isReady } = useArchiveBodySearch(archived, query, 180, 12);
   const selection = useMemo(() => {
     if (!trimmed) {
       return { shown: archived.slice(0, 5), totalCount: archived.length };

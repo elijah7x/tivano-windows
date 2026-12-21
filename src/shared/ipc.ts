@@ -288,6 +288,7 @@ export const REQUEST_CHANNELS = [
   "artifacts:reveal",
   "threads:reorder",
   "threads:search",
+  "threads:search-snippet",
   "storage:measure",
   "storage:clean",
   "storage:clean-build",
@@ -604,6 +605,11 @@ export const requestValidators = {
     limit: vOptional(vInt(1, 50_000)),
     includeArchived: vOptional(vBoolean),
     scopeIDs: vOptional(vArray(vId, 50_000)),
+    snippetLimit: vOptional(vInt(0, 100)),
+  }),
+  "threads:search-snippet": vObject({
+    threadId: vId,
+    query: vMaxString(1000),
   }),
   // P0-30 storage page: worktree paths are opaque row identities returned
   // by storage:measure. Main re-proves exact measured-row identity inside the
@@ -1025,6 +1031,9 @@ type AppEventPayload =
   | { type: "thread-updated"; thread: import("./types").ChatThread }
   | { type: "thread-directory"; threadId: string; directory: string | null }
   | { type: "thread-removed"; threadId: string }
+  /** The background search index completed a batch; open search surfaces
+   *  re-run their debounced query instead of blocking keystrokes on indexing. */
+  | { type: "thread-search-indexed"; revision: number }
   | { type: "thread-selected"; threadId: string | null }
   | { type: "settings-changed"; settings: import("./types").Settings }
   | {

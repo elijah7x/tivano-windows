@@ -500,7 +500,9 @@ export class Engine {
     opts?: { deferStartupReads?: boolean },
   ) {
     this.deferStartupReads = opts?.deferStartupReads === true;
-    this.threadSearch = new ThreadSearchService(store);
+    this.threadSearch = new ThreadSearchService(store, (revision) => {
+      this.emit({ type: "thread-search-indexed", revision });
+    });
     this.tokenLedger = new TokenLedger(this.dataRoot, {
       deferLoad: this.deferStartupReads,
     });
@@ -575,8 +577,26 @@ export class Engine {
 
   /** P0-05 body-aware sidebar search over the persisted library, including
    *  histories memory pressure has released from the live snapshot. */
-  searchThreads(query: string, limit = 50, includeArchived = false, scopeIDs?: readonly string[]): ThreadSearchResult {
-    return this.threadSearch.search(query, limit, includeArchived, scopeIDs);
+  searchThreads(
+    query: string,
+    limit = 50,
+    includeArchived = false,
+    scopeIDs?: readonly string[],
+    snippetLimit = 10,
+  ): ThreadSearchResult {
+    return this.threadSearch.search(query, limit, includeArchived, scopeIDs, snippetLimit);
+  }
+
+  /** Frozen ThreadSearchIndex.snippet(for:matching:) for archive rows whose
+   *  matches were not part of the bounded prefetch. */
+  searchThreadSnippet(threadId: string, query: string): string | null {
+    return this.threadSearch.snippet(threadId, query);
+  }
+
+  /** Deterministic verification hook for the background index; production
+   *  search callers do not wait on it. */
+  flushSearchIndex(): void {
+    this.threadSearch.flushPending();
   }
 
   private ensureThreadLoaded(threadId: string): void {
@@ -4648,6 +4668,7 @@ export class Engine {
         const t = d.threads.find((x) => x.id === threadId);
         if (!t) return;
         t.worktreeDir = res.directory;
+        t.branch = res.branch;
         t.updatedAt = Date.now();
       });
       // F12: scripts marked "run when a worktree is created" run inside the
@@ -4716,7 +4737,22 @@ export class Engine {
     if (!thread.worktreeDir) return { kind: "unavailable" as const, reason: "no-worktree" };
     const ctx = this.threadGitContext(threadId);
     if (!ctx || !this.worktrees) return { kind: "unavailable" as const, reason: "no-directory" };
-    return this.worktrees.renameBranch(ctx.projectId, ctx.cwd, name, confirmedPushed);
+    const result = await this.worktrees.renameBranch(ctx.projectId, ctx.cwd, name, confirmedPushed);
+    if (result.kind !== "ok") return result;
+    const affected: string[] = [];
+    this.store.update((d) => {
+      for (const t of d.threads) {
+        if (t.projectId !== thread.projectId || t.branch !== result.oldBranch) continue;
+        t.branch = result.branch;
+        t.updatedAt = Date.now();
+        affected.push(t.id);
+      }
+    });
+    for (const id of affected) {
+      const updated = this.store.state.threads.find((t) => t.id === id);
+      if (updated) this.emit({ type: "thread-updated", thread: updated });
+    }
+    return result;
   }
 
   /** F11: remove the thread's worktree (`git worktree remove`, plain —
@@ -4748,6 +4784,7 @@ export class Engine {
       const t = d.threads.find((x) => x.id === threadId);
       if (!t) return;
       delete t.worktreeDir;
+      delete t.branch;
       t.updatedAt = Date.now();
     });
     const updated = this.store.state.threads.find((x) => x.id === threadId);
@@ -5205,7 +5242,7 @@ export class Engine {
       // worktreeDir is an ephemeral scratch copy deleted on landing, so
       // branches from a head never share it.
       ...(source.worktreeDir !== undefined && !source.hydraHead
-        ? { worktreeDir: source.worktreeDir }
+        ? { worktreeDir: source.worktreeDir, ...(source.branch ? { branch: source.branch } : {}) }
         : {}),
       ...(continuation ? { continuation } : {}),
       branchOrigin: {
@@ -8296,6 +8333,7 @@ export class Engine {
       // Frozen spawnHydraHead: every new head starts in the lead's panel;
       // the panel's hidden/shown runtime state is separate.
       isInPanel: true,
+      ...(projectId === lead.projectId && lead.branch ? { branch: lead.branch } : {}),
       hydraHead: {
         leadId: lead.id,
         headIndex,

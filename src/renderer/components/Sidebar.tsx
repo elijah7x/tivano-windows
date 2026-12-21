@@ -44,6 +44,7 @@ import {
 import { worktreeCreateExceptionMessage, worktreeCreateFailureMessage } from "../worktreeError";
 import { PopoverDivider, PopoverItem, PopoverMenu, ChromeTextInput } from "./ChromeControls";
 import { SETTINGS_PAGES, type SettingsPageId } from "./SettingsModal";
+import { useThreadSearchIndexRevision } from "./useThreadSearchIndexRevision";
 
 /** P2-34 (frozen SidebarView RowActionsButton): a thread row's hover strip
  *  keeps the immediate affordances but never a bare archive button — archive
@@ -981,6 +982,7 @@ export function Sidebar(props: {
     return ids;
   }, [snapshot.projects, searchPlacement]);
   const [bodyMatchedIDs, setBodyMatchedIDs] = useState<ReadonlySet<string>>(() => new Set());
+  const searchIndexRevision = useThreadSearchIndexRevision();
   const searchRequestRef = useRef(0);
   useEffect(() => {
     if (!props.inPopover || q === "") {
@@ -992,7 +994,12 @@ export function Sidebar(props: {
     const request = ++searchRequestRef.current;
     const timer = window.setTimeout(() => {
       void api()
-        .invoke("threads:search", { query: qRaw, limit: Math.max(searchScopeIDs.size, 1), scopeIDs: [...searchScopeIDs] })
+        .invoke("threads:search", {
+          query: qRaw,
+          limit: Math.max(searchScopeIDs.size, 1),
+          scopeIDs: [...searchScopeIDs],
+          snippetLimit: 0,
+        })
         .then((result) => {
           if (searchRequestRef.current !== request) return;
           const ids = (result as { orderedIDs?: unknown }).orderedIDs;
@@ -1008,7 +1015,7 @@ export function Sidebar(props: {
       window.clearTimeout(timer);
       if (searchRequestRef.current === request) searchRequestRef.current += 1;
     };
-  }, [props.inPopover, q, qRaw, searchScopeIDs]);
+  }, [props.inPopover, q, qRaw, searchScopeIDs, searchIndexRevision]);
 
   const groups = useMemo(() => {
     const byProject = new Map<string, ChatThread[]>();

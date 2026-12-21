@@ -1,6 +1,6 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-16.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Ported from Tivano v3.2.2 (tag v3.2.2):
+// Ported from Tivano v3.4.0 (tag v3.4.0):
 //   Tivano/Core/Support/SearchTokenizer.swift
 //   Tivano/Services/Store/ThreadSearchIndex.swift
 // The frozen implementation stores the same four weighted columns in SQLite
@@ -41,7 +41,7 @@ type ScalarClass = "upper" | "lower" | "digit";
 const encoder = new TextEncoder();
 const utf8Bytes = (text: string): number => encoder.encode(text).length;
 
-function utf8Prefix(text: string, maxBytes: number): string {
+export function utf8Prefix(text: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
   if (utf8Bytes(text) <= maxBytes) return text;
   let total = 0;
@@ -511,6 +511,14 @@ export class ThreadSearchIndex {
 
   /** Replace one thread's indexed document, the incremental counterpart of
    *  the frozen write queue's dirty-thread reindex. */
+  /** Project names live outside the thread documents in the frozen metadata
+   *  snapshot. Refreshing the map here lets the service reindex only affected
+   *  dirty threads instead of throwing away the whole inverted index. */
+  updateProjects(projects: readonly Project[]): void {
+    this.projectNames.clear();
+    for (const project of projects) this.projectNames.set(project.id, project.name);
+  }
+
   upsertThread(thread: ChatThread): void {
     this.removeThread(thread.id);
     this.addThread(thread, this.projectNames);
@@ -540,8 +548,7 @@ export class ThreadSearchIndex {
     const metaParts = [thread.title];
     const projectName = thread.projectId ? projectNames.get(thread.projectId) : undefined;
     if (projectName) metaParts.push(projectName);
-    // Windows has no frozen per-thread branch field; project, Hydra persona,
-    // and Hydra task metadata keep their weighted place here.
+    if (thread.branch) metaParts.push(thread.branch);
     if (thread.hydraHead?.name) metaParts.push(thread.hydraHead.name);
     if (thread.hydraHead?.task) metaParts.push(thread.hydraHead.task);
 

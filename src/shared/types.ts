@@ -1161,6 +1161,10 @@ export interface ChatThread {
    * falling back to a different directory. Absent = project directory.
    */
   worktreeDir?: string | undefined;
+  /** F11 (frozen ChatThread.branch): the git branch name belonging to this
+   *  thread's own worktree. It is search metadata, not a live substitute for
+   *  asking git which branch is checked out. */
+  branch?: string | undefined;
   /**
    * P1-39: frozen hasStartedTurn — latched the moment a turn actually
    *   reaches a provider. The Workspace "auto" gate reads it to tell

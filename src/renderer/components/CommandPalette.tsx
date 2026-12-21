@@ -15,6 +15,9 @@ import { callApi } from "../client";
 import { useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
 import { ChromeTextInput } from "./ChromeControls";
+import { archiveMetadataMatches } from "./ArchiveSection";
+import { useThreadSearchIndexRevision } from "./useThreadSearchIndexRevision";
+import { handoffArchivedChatsSearch } from "../archivedSearchNavigation";
 import type { SettingsPageId } from "./SettingsModal";
 
 type IconKind =
@@ -41,6 +44,7 @@ interface Item {
 }
 
 const CAP = 12;
+const EMPTY_SEARCH = { query: "", orderedIDs: [] as string[], snippets: {} as Record<string, string> };
 const norm = (s: string) => s.trim().toLowerCase();
 
 function Icon(props: { kind: IconKind; projectIcon?: string | undefined }) {
@@ -76,9 +80,10 @@ export function CommandPalette(props: {
   const { snapshot, selectedThreadId } = props;
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState(0);
-  const [bodyIDs, setBodyIDs] = useState<string[]>([]);
-  const [snippets, setSnippets] = useState<Record<string, string>>({});
+  const [activeSearch, setActiveSearch] = useState(EMPTY_SEARCH);
+  const [archivedSearch, setArchivedSearch] = useState(EMPTY_SEARCH);
   const inputRef = useRef<HTMLInputElement>(null);
+  const searchIndexRevision = useThreadSearchIndexRevision();
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -87,49 +92,91 @@ export function CommandPalette(props: {
 
   const selected = snapshot.threads.find((x) => x.id === selectedThreadId) ?? null;
   const projectsById = useMemo(() => new Map(snapshot.projects.map((p) => [p.id, p])), [snapshot.projects]);
-  const threadsById = useMemo(() => new Map(snapshot.threads.map((th) => [th.id, th])), [snapshot.threads]);
   const activeCandidates = useMemo(
     () =>
       snapshot.threads
-        .filter((th) => !th.isArchived && !th.hydraHead && !(th.isInPanel === true && th.parentThreadId))
+        .filter((th) => !th.isArchived && !th.isInPanel && !th.hydraHead)
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [snapshot.threads],
   );
   const archivedCandidates = useMemo(
     () =>
       snapshot.threads
-        .filter((th) => th.isArchived && !th.hydraHead && !(th.isInPanel === true && th.parentThreadId))
+        .filter((th) => th.isArchived && !th.isInPanel && !th.hydraHead)
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [snapshot.threads],
   );
+  const activeCandidatesById = useMemo(
+    () => new Map(activeCandidates.map((th) => [th.id, th])),
+    [activeCandidates],
+  );
+  const archivedCandidatesById = useMemo(
+    () => new Map(archivedCandidates.map((th) => [th.id, th])),
+    [archivedCandidates],
+  );
+  const allArchivedThreads = useMemo(
+    () => snapshot.threads.filter((th) => th.isArchived),
+    [snapshot.threads],
+  );
 
+  const queryText = query.trim();
   const needle = norm(query);
   useEffect(() => {
-    if (!needle) {
-      setBodyIDs([]);
-      setSnippets({});
+    if (!queryText) {
+      setActiveSearch(EMPTY_SEARCH);
+      setArchivedSearch(EMPTY_SEARCH);
+      return;
+    }
+    const activeScope = activeCandidates.map((th) => th.id);
+    const archivedScope = allArchivedThreads.map((th) => th.id);
+    if (activeScope.length === 0 && archivedScope.length === 0) {
+      setActiveSearch({ ...EMPTY_SEARCH, query: queryText });
+      setArchivedSearch({ ...EMPTY_SEARCH, query: queryText });
       return;
     }
     let alive = true;
     const timer = setTimeout(() => {
-      void callApi("threads:search", { query: needle, limit: 100, includeArchived: true })
-        .then((res) => {
+      const read = (res: unknown): Omit<typeof EMPTY_SEARCH, "query"> => {
+        const typed = res as { orderedIDs?: string[]; snippets?: Record<string, string> };
+        return {
+          orderedIDs: Array.isArray(typed.orderedIDs) ? typed.orderedIDs : [],
+          snippets: typed.snippets ?? {},
+        };
+      };
+      void Promise.all([
+        activeScope.length
+          ? callApi("threads:search", {
+              query: queryText,
+              limit: CAP,
+              scopeIDs: activeScope,
+              snippetLimit: 10,
+            })
+          : Promise.resolve(null),
+        archivedScope.length
+          ? callApi("threads:search", {
+              query: queryText,
+              limit: Math.max(archivedScope.length, 1),
+              scopeIDs: archivedScope,
+              snippetLimit: 4,
+            })
+          : Promise.resolve(null),
+      ])
+        .then(([active, archived]) => {
           if (!alive) return;
-          const typed = res as { orderedIDs?: string[]; snippets?: Record<string, string> };
-          setBodyIDs(Array.isArray(typed.orderedIDs) ? typed.orderedIDs : []);
-          setSnippets(typed.snippets ?? {});
+          setActiveSearch({ ...(active ? read(active) : EMPTY_SEARCH), query: queryText });
+          setArchivedSearch({ ...(archived ? read(archived) : EMPTY_SEARCH), query: queryText });
         })
         .catch(() => {
           if (!alive) return;
-          setBodyIDs([]);
-          setSnippets({});
+          setActiveSearch({ ...EMPTY_SEARCH, query: queryText });
+          setArchivedSearch({ ...EMPTY_SEARCH, query: queryText });
         });
     }, 80);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [needle]);
+  }, [queryText, activeCandidates, allArchivedThreads, searchIndexRevision]);
 
   const shortcut = (id: ShortcutCommandId): string | undefined => {
     const isDarwin = window.tivano?.platform === "darwin";
@@ -196,10 +243,18 @@ export function CommandPalette(props: {
       run: () => props.onOpenSettings(),
     });
 
-    const threadRow = (th: ChatThread, archived = false): Item => {
+    const effectiveActiveSearch = activeSearch.query === queryText ? activeSearch : EMPTY_SEARCH;
+    const effectiveArchivedSearch = archivedSearch.query === queryText ? archivedSearch : EMPTY_SEARCH;
+
+    // Frozen row subtitles: archived rows always carry their snippet when one
+    // was prefetched; active rows only carry a snippet when the body — not
+    // the title — put them in the result set.
+    const threadRow = (th: ChatThread, archived = false, withSnippet = true): Item => {
       const project = th.projectId ? projectsById.get(th.projectId) : undefined;
       const projectName = project?.name;
-      const snippet = snippets[th.id]?.trim();
+      const snippet = withSnippet
+        ? (archived ? effectiveArchivedSearch.snippets : effectiveActiveSearch.snippets)[th.id]?.trim()
+        : undefined;
       const base = projectName ?? t("Task");
       return {
         id: `${archived ? "archived" : "thread"}-${th.id}`,
@@ -231,16 +286,6 @@ export function CommandPalette(props: {
     }
 
     const matchingActions = actions.filter((a) => a.title.toLowerCase().includes(needle));
-    const titleActive = activeCandidates.filter((th) => threadDisplayTitle(th.title, t).toLowerCase().includes(needle));
-    const seenActive = new Set(titleActive.map((th) => th.id));
-    const activeRows = titleActive.map((th) => threadRow(th));
-    for (const id of bodyIDs) {
-      const th = threadsById.get(id);
-      if (!th || th.isArchived || seenActive.has(id)) continue;
-      if (!activeCandidates.some((candidate) => candidate.id === id)) continue;
-      seenActive.add(id);
-      activeRows.push(threadRow(th));
-    }
     const projects = snapshot.projects
       .filter((project) => project.name.toLowerCase().includes(needle))
       .slice(0, CAP)
@@ -253,32 +298,96 @@ export function CommandPalette(props: {
         subtitle: project.directory,
         run: () => createInProject(project),
       }));
+
+    const titleActive = activeCandidates.filter((th) => threadDisplayTitle(th.title, t).toLowerCase().includes(needle));
+    const seenActive = new Set(titleActive.map((th) => th.id));
+    const activeRows = titleActive.map((th) => threadRow(th, false, false));
+    for (const id of effectiveActiveSearch.orderedIDs) {
+      const th = activeCandidatesById.get(id);
+      if (!th || !seenActive.add(id)) continue;
+      activeRows.push(threadRow(th));
+    }
     const activeLimit = projects.length ? 10 : CAP;
-    const primary = [...matchingActions, ...activeRows.slice(0, activeLimit), ...projects];
+    const limitedActiveRows = activeRows.slice(0, activeLimit);
+    const primary = [...matchingActions, ...limitedActiveRows, ...projects];
 
     const titleArchived = archivedCandidates.filter((th) => threadDisplayTitle(th.title, t).toLowerCase().includes(needle));
     const seenArchived = new Set(titleArchived.map((th) => th.id));
     const matchedArchived = [...titleArchived];
-    for (const id of bodyIDs) {
-      const th = threadsById.get(id);
-      if (!th?.isArchived || seenArchived.has(id)) continue;
-      if (!archivedCandidates.some((candidate) => candidate.id === id)) continue;
-      seenArchived.add(id);
+    for (const id of effectiveArchivedSearch.orderedIDs) {
+      const th = archivedCandidatesById.get(id);
+      if (!th || !seenArchived.add(id)) continue;
       matchedArchived.push(th);
     }
-    const directArchived = matchedArchived.slice(0, 3).map((th) => threadRow(th, true));
-    const rows: Item[] = [...primary, ...directArchived];
-    if (matchedArchived.length > directArchived.length) {
+
+    const allMatchedArchivedIDs = new Set(effectiveArchivedSearch.orderedIDs);
+    for (const id of seenArchived) allMatchedArchivedIDs.add(id);
+    for (const thread of allArchivedThreads) {
+      if (archiveMetadataMatches(thread, queryText, t)) allMatchedArchivedIDs.add(thread.id);
+    }
+    const totalArchivedMatches = allMatchedArchivedIDs.size;
+
+    const maxDirectArchived = 3;
+    const maxArchivedAreaWhenCrowded = 3;
+    const candidateDirectCount = Math.min(matchedArchived.length, maxDirectArchived);
+    const desiredArchivedRows =
+      totalArchivedMatches === 0
+        ? 0
+        : totalArchivedMatches > candidateDirectCount
+          ? candidateDirectCount + 1
+          : candidateDirectCount;
+    const archivedBudget =
+      primary.length + desiredArchivedRows <= CAP
+        ? desiredArchivedRows
+        : Math.min(desiredArchivedRows, maxArchivedAreaWhenCrowded);
+    const shownPrimary = primary.slice(0, CAP - archivedBudget);
+    const remainingForArchived = CAP - shownPrimary.length;
+
+    let shownArchivedThreads: ChatThread[] = [];
+    let needsFoldRow = false;
+    if (totalArchivedMatches > 0 && remainingForArchived > 0) {
+      if (totalArchivedMatches <= Math.min(matchedArchived.length, Math.min(maxDirectArchived, remainingForArchived))) {
+        shownArchivedThreads = matchedArchived.slice(0, totalArchivedMatches);
+      } else {
+        const directLimit = Math.min(maxDirectArchived, Math.max(0, remainingForArchived - 1));
+        shownArchivedThreads = matchedArchived.slice(0, directLimit);
+        needsFoldRow = totalArchivedMatches > shownArchivedThreads.length;
+      }
+    }
+
+    const rows: Item[] = [
+      ...shownPrimary,
+      ...shownArchivedThreads.map((th) => threadRow(th, true)),
+    ];
+    if (needsFoldRow) {
       rows.push({
         id: "show-all-archived-matches",
         kind: "archive-fold",
         icon: "archive",
-        title: t("Show all %@ archived matches", String(matchedArchived.length)),
-        run: () => props.onOpenSettings("storage"),
+        title: t("Show all %lld archived matches", String(totalArchivedMatches)),
+        run: () => {
+          handoffArchivedChatsSearch(queryText);
+          props.onOpenSettings("storage");
+        },
       });
     }
-    return rows.slice(0, CAP);
-  }, [activeCandidates, archivedCandidates, bodyIDs, needle, projectsById, props, selected, snapshot.projects, snippets, t, threadsById]);
+    return rows;
+  }, [
+    activeCandidates,
+    activeCandidatesById,
+    activeSearch,
+    archivedCandidates,
+    archivedCandidatesById,
+    archivedSearch,
+    allArchivedThreads,
+    needle,
+    projectsById,
+    props,
+    queryText,
+    selected,
+    snapshot.projects,
+    t,
+  ]);
 
   const run = () => {
     const item = items[selection];

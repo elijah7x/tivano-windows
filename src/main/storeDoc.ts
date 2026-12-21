@@ -311,6 +311,7 @@ const vThread = vObject({
   // F11: thread-bound worktree directory — optional for pre-F11 stores.
   // The value is a path main created; re-verified live before any use.
   worktreeDir: vOptional(vNonEmptyString(2048)),
+  branch: vOptional(vNonEmptyString(240)),
   continuation: vOptional((v): ThreadContinuation | undefined => {
     if (v === undefined) return undefined;
     const o = vObject({
@@ -867,6 +868,7 @@ const vThreadHead = vObject({
     }),
   ),
   worktreeDir: vOptional(vNonEmptyString(2048)),
+  branch: vOptional(vNonEmptyString(240)),
   continuation: vOptional((v): ThreadContinuation | undefined => {
     if (v === undefined) return undefined;
     const o = vObject({

@@ -14,6 +14,8 @@ import type { ThreadSearchResult } from "../../shared/threadSearchIndex";
 import { useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
 import { api, tryCall } from "../client";
+import { useThreadSearchIndexRevision } from "./useThreadSearchIndexRevision";
+import { consumePendingArchiveSearchQuery, peekPendingArchiveSearchQuery } from "../archivedSearchNavigation";
 import {
   ChromeButton,
   ChromeCard,
@@ -66,10 +68,12 @@ export function useArchiveBodySearch(
   archived: readonly ChatThread[],
   query: string,
   debounceMs = 200,
+  snippetLimit = 10,
 ): { result: ThreadSearchResult; isReady: boolean } {
   const trimmed = query.trim();
   const [result, setResult] = useState<ThreadSearchResult>({ orderedIDs: [], totalCount: 0 });
   const [settledQuery, setSettledQuery] = useState("");
+  const indexRevision = useThreadSearchIndexRevision();
   const scopeKey = useMemo(() => archived.map((thread) => thread.id).join("\0"), [archived]);
   useEffect(() => {
     if (!trimmed) {
@@ -86,6 +90,7 @@ export function useArchiveBodySearch(
           limit: Math.max(ids.length, 1),
           includeArchived: true,
           scopeIDs: ids,
+          snippetLimit,
         })
         .then((value) => {
           if (cancelled) return;
@@ -102,8 +107,37 @@ export function useArchiveBodySearch(
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [scopeKey, trimmed, debounceMs]);
+  }, [scopeKey, trimmed, debounceMs, snippetLimit, indexRevision]);
   return { result, isReady: trimmed !== "" && settledQuery === trimmed };
+}
+
+function ArchiveSnippet(props: { threadId: string; query: string }) {
+  const trimmed = props.query.trim();
+  const indexRevision = useThreadSearchIndexRevision();
+  const [loaded, setLoaded] = useState<{ query: string; snippet: string | null }>({ query: "", snippet: null });
+  useEffect(() => {
+    if (!trimmed) {
+      setLoaded({ query: "", snippet: null });
+      return;
+    }
+    let cancelled = false;
+    void api()
+      .invoke("threads:search-snippet", { threadId: props.threadId, query: trimmed })
+      .then((value) => {
+        if (cancelled) return;
+        const snippet = (value as { snippet?: unknown }).snippet;
+        setLoaded({ query: trimmed, snippet: typeof snippet === "string" && snippet.trim() ? snippet : null });
+      })
+      .catch(() => {
+        if (!cancelled) setLoaded({ query: trimmed, snippet: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.threadId, trimmed, indexRevision]);
+  const snippet = trimmed && loaded.query === trimmed ? loaded.snippet : null;
+  if (!snippet) return null;
+  return <span className="storage-snippet">{snippet}</span>;
 }
 
 export function ArchiveSection(props: {
@@ -112,7 +146,14 @@ export function ArchiveSection(props: {
   settings: Settings;
 }): React.JSX.Element {
   const t = useT();
-  const [query, setQuery] = useState("");
+  // Frozen consumePendingArchiveSearchQuery: the palette's "Show all archived
+  // matches" handoff seeds this search exactly once per navigation. The peek
+  // keeps the initializer pure under StrictMode replay; the mount effect
+  // performs the destructive consume.
+  const [query, setQuery] = useState(() => peekPendingArchiveSearchQuery() ?? "");
+  useEffect(() => {
+    consumePendingArchiveSearchQuery();
+  }, []);
   const [chatType, setChatType] = useState<ChatType>("all");
   const [project, setProject] = useState<ProjectScope>("all");
   const [armedId, setArmedId] = useState<string | null>(null);
@@ -143,7 +184,7 @@ export function ArchiveSection(props: {
     th.projectId && knownIds.has(th.projectId) ? th.projectId : "none";
 
   const search = query.trim();
-  const { result: bodyResult, isReady: bodyReady } = useArchiveBodySearch(archived, query);
+  const { result: bodyResult, isReady: bodyReady } = useArchiveBodySearch(archived, query, 200, 0);
   const bodyMatchedIDs = useMemo(
     () => new Set(search && bodyReady ? bodyResult.orderedIDs : []),
     [search, bodyReady, bodyResult.orderedIDs],
@@ -262,9 +303,7 @@ export function ArchiveSection(props: {
                   <span>
                     {archiveDateTime(th.updatedAt)}
                   </span>
-                  {bodyReady && bodyResult.snippets?.[th.id] && (
-                    <span className="storage-snippet">{bodyResult.snippets[th.id]}</span>
-                  )}
+                  {bodyReady && bodyMatchedIDs.has(th.id) && <ArchiveSnippet threadId={th.id} query={search} />}
                 </>
               }
               control={<>
