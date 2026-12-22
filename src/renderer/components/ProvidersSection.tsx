@@ -168,9 +168,10 @@ export function useCodexAccounts(enabled: boolean): {
 } {
   const [snapshot, setSnapshot] = useState<CodexAccountsSnapshot | null>(null);
   const reload = useCallback(async (force = false) => {
+    if (!enabled) return;
     const result = asAccountsSnapshot(await callApi(force ? "providerAccounts:refresh" : "providerAccounts:state", {}));
     if (result) setSnapshot(result);
-  }, []);
+  }, [enabled]);
   useEffect(() => {
     if (enabled) void reload(false).catch(() => {});
   }, [enabled, reload]);
@@ -184,6 +185,7 @@ export function useCodexAccounts(enabled: boolean): {
     return () => clearInterval(timer);
   }, [enabled, probing, reload]);
   const invokeAccount = useCallback(async (channel: RequestChannel, payload: unknown) => {
+    if (!enabled) return null;
     const result = await callApi(channel, payload);
     const nested = typeof result === "object" && result !== null
       ? asAccountsSnapshot((result as { state?: unknown }).state)
@@ -191,7 +193,7 @@ export function useCodexAccounts(enabled: boolean): {
     if (nested) setSnapshot(nested);
     else await reload(false).catch(() => {});
     return result;
-  }, [reload]);
+  }, [enabled, reload]);
   return { snapshot, invokeAccount, reload };
 }
 
@@ -476,6 +478,7 @@ const CREDIT_PROVIDERS = new Set(["commandcode", "tivanoCode", "dsh"]);
 function ProviderUsageSection(props: {
   entry: ProviderEntry;
   codexSnapshot: CodexAccountsSnapshot | null;
+  codexAccountsAvailable: boolean;
   invokeAccount: AccountAction;
   reloadCodex: () => void;
 }): React.JSX.Element | null {
@@ -485,13 +488,14 @@ function ProviderUsageSection(props: {
   const showsLimits = LIMIT_PROVIDERS.has(entry.id);
   const showsCredits = CREDIT_PROVIDERS.has(entry.id);
   if (!showsLimits && !showsCredits) return null;
-  const active = entry.id === "codex"
+  const liveCodex = entry.id === "codex" && props.codexAccountsAvailable;
+  const active = liveCodex
     ? props.codexSnapshot?.accounts.find((account) => account.id === props.codexSnapshot?.activeAccountId) ?? props.codexSnapshot?.accounts[0]
     : undefined;
   const activeState = active ? props.codexSnapshot?.states[active.id] : undefined;
   return (
     <div className="prov-usage" data-testid="provider-usage">
-      {showsLimits && entry.id === "codex" && (
+      {showsLimits && liveCodex && (
         <PlanLimitsPanel
           limits={activeState?.limits}
           loading={activeState?.isChecking === true}
@@ -499,7 +503,7 @@ function ProviderUsageSection(props: {
           reload={props.reloadCodex}
         />
       )}
-      {showsLimits && entry.id !== "codex" && (
+      {showsLimits && !liveCodex && (
         <div className="prov-usage-block">
           <div className="prov-usage-head">
             <span>{t("Remaining plan limits")}</span>
@@ -541,6 +545,7 @@ function ProviderCard(props: {
   entry: ProviderEntry;
   settings: Settings;
   codexSnapshot: CodexAccountsSnapshot | null;
+  codexAccountsAvailable: boolean;
   invokeAccount: AccountAction;
   reloadCodex: () => void;
 }): React.JSX.Element {
@@ -594,6 +599,7 @@ function ProviderCard(props: {
         <ProviderUsageSection
           entry={entry}
           codexSnapshot={props.codexSnapshot}
+          codexAccountsAvailable={props.codexAccountsAvailable}
           invokeAccount={props.invokeAccount}
           reloadCodex={props.reloadCodex}
         />
@@ -637,7 +643,7 @@ function ProviderCard(props: {
           />
         </>
       )}
-      {entry.id === "codex" ? (
+      {entry.id === "codex" && props.codexAccountsAvailable ? (
         <>
           <ChromeRowDivider />
           <CodexAccountsControl snapshot={props.codexSnapshot} invokeAccount={props.invokeAccount} />
@@ -794,7 +800,9 @@ export function ProvidersSection(props: {
   const all = providerEntries(props.info, props.codex);
   const visible = visibleProviders(all, settings.hiddenProviders);
   const codexVisible = visible.some((entry) => entry.id === "codex");
-  const codexAccounts = useCodexAccounts(codexVisible);
+  const codexAccountsAvailable = props.info.mode === "codex";
+  const codexAccountsEnabled = codexVisible && codexAccountsAvailable;
+  const codexAccounts = useCodexAccounts(codexAccountsEnabled);
   const current = visible.find((e) => e.id === selected) ?? null;
   const select = (id: string | null) => {
     setSelected(id);
@@ -811,7 +819,7 @@ export function ProvidersSection(props: {
     try {
       await Promise.all([
         props.onRefresh?.(),
-        codexVisible ? codexAccounts.reload(true) : Promise.resolve(),
+        codexAccountsEnabled ? codexAccounts.reload(true) : Promise.resolve(),
       ]);
     } finally {
       setChecking(false);
@@ -912,6 +920,7 @@ export function ProvidersSection(props: {
                 entry={e}
                 settings={settings}
                 codexSnapshot={codexAccounts.snapshot}
+                codexAccountsAvailable={codexAccountsAvailable}
                 invokeAccount={codexAccounts.invokeAccount}
                 reloadCodex={() => void codexAccounts.reload(true)}
               />

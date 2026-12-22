@@ -105,6 +105,14 @@ export async function runCodexSetupChecks({
   // UI: trigger the same invalid choose through the real button so the
   // component-local error line renders — screenshot is the evidence.
   await openSettings(page);
+  await page.waitForTimeout(300);
+  const providerAccountErrors = await page.locator(".app-error", { hasText: "provider accounts are not available" }).count();
+  const liveAccountControls = await page.locator('[data-testid="codex-accounts-control"]').count();
+  verify(
+    "mock-route Providers page leaves unavailable Codex accounts untouched",
+    providerAccountErrors === 0 && liveAccountControls === 0,
+    { providerAccountErrors, liveAccountControls },
+  );
   await page.locator(".codex-setup button", { hasText: "Choose program" }).click();
   await page.waitForSelector(".codex-setup-error", { timeout: 10000 });
   const errText = await page.locator(".codex-setup").innerText();

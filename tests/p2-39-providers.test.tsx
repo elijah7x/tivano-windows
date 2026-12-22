@@ -538,6 +538,20 @@ describe("P2-39 Settings > Providers view", () => {
     expect(css).toMatch(/overflow-y:\s*auto;\s*overscroll-behavior:\s*contain;/);
   });
 
+  it("does not call provider account IPC outside the Codex launch route", async () => {
+    const calls: Calls = [];
+    const doc = installDom(calls);
+    const { container, root } = await mount(doc, section("en", defaultSettings(), appInfo(), null));
+    await act(async () => {});
+    expect(calls.filter((call) => call.channel.startsWith("providerAccounts:"))).toEqual([]);
+    expect(container.toString()).not.toContain('data-testid="codex-accounts-control"');
+
+    await fire(buttons(container, (b) => b.getAttribute("data-testid") === "provider-refresh")[0]!, "onClick");
+    await act(async () => {});
+    expect(calls.filter((call) => call.channel.startsWith("providerAccounts:"))).toEqual([]);
+    await act(async () => root.unmount());
+  });
+
   it("renders live Codex accounts, plan usage, banked resets and bounded account IPC actions", async () => {
     const calls: Calls = [];
     const snapshot = {
