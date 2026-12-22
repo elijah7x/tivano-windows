@@ -1,12 +1,15 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Provider-account persistence and Codex credential identity/import helpers,
+// Provider-account persistence plus Codex/Claude credential identity helpers,
 // translated from Tivano for macOS v3.4.0
 // (13d5b6355dba04b3bdf15579fd2918e0666885bb):
 //   Tivano/Services/Providers/ProviderAccountStore.swift
+//   Tivano/Services/Providers/ClaudeAccountCredentials.swift
 // Windows adaptation: account homes live beneath the app data root and shared
 // Codex session folders are directory junctions when the filesystem permits
-// them. Writes are staged and atomically renamed with user-only permissions
+// them. Claude credential material is the CLI-owned `.credentials.json` file
+// in the selected config directory; Windows has no macOS Keychain counterpart.
+// Writes are staged and atomically renamed with user-only permissions
 // requested on filesystems that honor POSIX mode bits.
 
 import {
@@ -47,6 +50,43 @@ export interface CodexImportCandidate extends CodexImportCandidateView {
   identity: CodexIdentity;
 }
 
+export interface ClaudeCredential {
+  accessToken: string;
+  refreshToken?: string | undefined;
+  scopes?: string[] | undefined;
+  expiresAt?: number | undefined;
+  refreshTokenExpiresAt?: number | undefined;
+  subscriptionType?: string | undefined;
+  rateLimitTier?: string | undefined;
+}
+
+/** Frozen ClaudeAccountCredentials.validated. Only shape is validated here;
+ *  token freshness/refresh remains owned by the Claude CLI. */
+export function validateClaudeCredential(value: unknown): ClaudeCredential {
+  const root = isRecord(value) ? value : null;
+  const oauth = root && isRecord(root.claudeAiOauth) ? root.claudeAiOauth : null;
+  const accessToken = oauth && cleanString(oauth.accessToken);
+  if (!oauth || !accessToken) throw new Error("The Claude credentials are damaged or use an unsupported format.");
+  if (oauth.refreshToken !== undefined && oauth.refreshToken !== null && typeof oauth.refreshToken !== "string")
+    throw new Error("The Claude credentials are damaged or use an unsupported format.");
+  if (oauth.scopes !== undefined && (!Array.isArray(oauth.scopes) || oauth.scopes.some((scope) => typeof scope !== "string")))
+    throw new Error("The Claude credentials are damaged or use an unsupported format.");
+  for (const key of ["expiresAt", "refreshTokenExpiresAt"] as const) {
+    const number = oauth[key];
+    if (number !== undefined && number !== null && (typeof number !== "number" || !Number.isFinite(number)))
+      throw new Error("The Claude credentials are damaged or use an unsupported format.");
+  }
+  return {
+    accessToken,
+    ...(typeof oauth.refreshToken === "string" ? { refreshToken: oauth.refreshToken } : {}),
+    ...(Array.isArray(oauth.scopes) ? { scopes: oauth.scopes.filter((scope): scope is string => typeof scope === "string") } : {}),
+    ...(typeof oauth.expiresAt === "number" ? { expiresAt: oauth.expiresAt } : {}),
+    ...(typeof oauth.refreshTokenExpiresAt === "number" ? { refreshTokenExpiresAt: oauth.refreshTokenExpiresAt } : {}),
+    ...(cleanString(oauth.subscriptionType) ? { subscriptionType: cleanString(oauth.subscriptionType) } : {}),
+    ...(cleanString(oauth.rateLimitTier) ? { rateLimitTier: cleanString(oauth.rateLimitTier) } : {}),
+  };
+}
+
 interface FileFingerprint {
   path: string;
   size: number;
@@ -85,13 +125,25 @@ function cleanId(value: unknown): string | undefined {
 function parseAccount(value: unknown): ProviderAccount | null {
   if (!isRecord(value)) return null;
   const id = cleanId(value.id);
+  const provider = value.provider === "codex" || value.provider === "claude" ? value.provider : null;
   const addedAt = typeof value.addedAt === "number" && Number.isFinite(value.addedAt) ? value.addedAt : null;
-  if (!id || value.provider !== "codex" || addedAt === null || addedAt < 0 || addedAt > 4_102_444_800_000) return null;
+  if (!id || !provider || addedAt === null || addedAt < 0 || addedAt > 4_102_444_800_000) return null;
   const home = cleanString(value.home);
   if (home !== undefined && (!isAbsolute(home) || home.includes("\0"))) return null;
+  const rawIdentity = isRecord(value.claudeIdentity) ? value.claudeIdentity : undefined;
+  const claudeIdentity = rawIdentity
+    && cleanString(rawIdentity.accountID)
+    && cleanString(rawIdentity.organizationID)
+    && cleanString(rawIdentity.email)
+    ? {
+        accountID: cleanString(rawIdentity.accountID)!,
+        organizationID: cleanString(rawIdentity.organizationID)!,
+        email: cleanString(rawIdentity.email)!,
+      }
+    : undefined;
   return {
     id,
-    provider: "codex",
+    provider,
     home,
     name: cleanString(value.name),
     email: cleanString(value.email),
@@ -99,6 +151,9 @@ function parseAccount(value: unknown): ProviderAccount | null {
     accountID: cleanString(value.accountID),
     organizationID: cleanString(value.organizationID),
     organizationName: cleanString(value.organizationName),
+    ...(claudeIdentity ? { claudeIdentity } : {}),
+    ...(value.claudeImportPending === true ? { claudeImportPending: true } : {}),
+    ...(value.claudeCleanupRequired === true ? { claudeCleanupRequired: true } : {}),
     addedAt,
   };
 }
@@ -116,7 +171,7 @@ function parseBook(value: unknown): ProviderAccountBookData | null {
   const active: Record<string, string> = {};
   if (isRecord(value.active)) {
     for (const [provider, id] of Object.entries(value.active)) {
-      if (provider === "codex" && typeof id === "string" && seen.has(id)) active[provider] = id;
+      if ((provider === "codex" || provider === "claude") && typeof id === "string" && seen.has(id)) active[provider] = id;
     }
   }
   const switchModes: ProviderAccountBookData["switchModes"] = {};
@@ -262,6 +317,92 @@ export class ProviderAccountStore {
   defaultCodexHome(configuredHome?: string): string {
     if (configuredHome?.trim()) return configuredHome;
     return join(this.opts.userHome ?? homedir(), ".codex");
+  }
+
+  defaultClaudeHome(configuredHome?: string): string {
+    if (configuredHome?.trim()) return configuredHome;
+    return join(this.opts.userHome ?? homedir(), ".claude");
+  }
+
+  /** Frozen ProviderAccountStore.makeHome(.claude): an isolated app-owned
+   *  config directory. Unlike Codex no history is linked or copied: Claude's
+   *  `.claude.json` metadata and credentials are account-specific. */
+  makeClaudeHome(id: string): string {
+    if (!/^[0-9a-fA-F-]{8,80}$/.test(id)) throw new Error("invalid provider account id");
+    mkdirSync(this.accountsRoot, { recursive: true });
+    const home = join(this.accountsRoot, "claude", id);
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    try { chmodSync(home, 0o700); } catch { /* NTFS ACLs handle privacy */ }
+    mkdirSync(join(home, "tmp"), { recursive: true });
+    return home;
+  }
+
+  validateManagedClaudeHome(home: string): void {
+    if (!isAbsolute(home) || home.includes("\0")) throw new Error("The Claude account directory is not safe to access.");
+    const root = join(this.accountsRoot, "claude");
+    if (!existsSync(home) || !insideChild(root, home)) throw new Error("The Claude account directory is not safe to access.");
+    const protectedHomes = new Set([
+      resolve(this.defaultClaudeHome()).toLowerCase(),
+      ...(process.env.CLAUDE_CONFIG_DIR ? [resolve(process.env.CLAUDE_CONFIG_DIR).toLowerCase()] : []),
+      ...(process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR ? [resolve(process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toLowerCase()] : []),
+    ]);
+    if (protectedHomes.has(resolve(home).toLowerCase())) throw new Error("The Claude account directory is not safe to access.");
+  }
+
+  removeClaudeHome(home: string): void {
+    try {
+      if (!insideChild(join(this.accountsRoot, "claude"), home)) return;
+      rmSync(home, { recursive: true, force: true });
+    } catch {
+      /* removal is best-effort after the book has been committed, as upstream */
+    }
+  }
+
+  /** Read Claude's profile metadata. For the default account Claude keeps
+   *  `.claude.json` beside the `.claude` directory in the user home; managed
+   *  accounts keep it inside their isolated config directory. */
+  claudeIdentity(home: string, isDefault = false): Record<string, unknown> | null {
+    const file = isDefault
+      ? join(this.opts.userHome ?? homedir(), ".claude.json")
+      : join(home, ".claude.json");
+    try {
+      const st = statSync(file);
+      if (!st.isFile() || st.size > 4 * 1024 * 1024) return null;
+      const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+      if (!isRecord(parsed) || !isRecord(parsed.oauthAccount)) return null;
+      return parsed.oauthAccount;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Windows counterpart of ClaudeAccountCredentials.readUnattended's file
+   *  store. The CLI owns writes/refreshes; Tivano only reads bounded JSON. */
+  readClaudeCredentials(home: string): ClaudeCredential | null {
+    const file = join(home, ".credentials.json");
+    let data: Buffer;
+    try {
+      const st = lstatSync(file);
+      if (!st.isFile() || st.size > 4 * 1024 * 1024) throw new Error("The Claude account file could not be read.");
+      data = readFileSync(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error instanceof Error ? error : new Error("The Claude account file could not be read.");
+    }
+    let parsed: unknown;
+    try { parsed = JSON.parse(data.toString("utf8")); } catch {
+      throw new Error("The Claude credentials are damaged or use an unsupported format.");
+    }
+    return validateClaudeCredential(parsed);
+  }
+
+  removeClaudeCredentials(home: string): void {
+    this.validateManagedClaudeHome(home);
+    try {
+      rmSync(join(home, ".credentials.json"), { force: true });
+    } catch {
+      throw new Error("The Claude credential file could not be removed.");
+    }
   }
 
   makeHome(id: string, linkingFrom: string): string {

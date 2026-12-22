@@ -234,3 +234,12 @@ const PREVIEW_MIME: Record<string, string> = {
   avif: "image/avif",
 };
 const MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
+
+/** Frozen Attachment.isImage for the raster formats Chromium/Claude can carry.
+ *  Returns undefined for ordinary file attachments. */
+export function attachmentImageMime(name: string): string | undefined {
+  const ext = extname(name).slice(1).toLowerCase();
+  return PREVIEW_EXTS.has(ext) ? PREVIEW_MIME[ext] ?? `image/${ext}` : undefined;
+}
+
+export const ATTACHMENT_IMAGE_MAX_BYTES = MAX_PREVIEW_BYTES;

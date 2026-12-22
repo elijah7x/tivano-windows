@@ -235,7 +235,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     if (props.initialCatalog !== undefined) return;
     const g = ++gen.current;
     api()
-      .invoke("models:list", {})
+      .invoke("models:list", { provider: thread.provider })
       .then((c) => {
         if (gen.current === g) setCatalog(c as CodexModelCatalog);
       })
@@ -250,7 +250,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
 
   // First fetch on mount/thread switch; the dropdown ALSO refreshes on
   // open so "no session yet" self-heals once a turn binds one.
-  useEffect(refresh, [thread.id, props.initialCatalog]);
+  useEffect(refresh, [thread.id, thread.provider, props.initialCatalog]);
 
   useEffect(() => {
     if (!popOpen) return;

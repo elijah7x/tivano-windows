@@ -831,12 +831,24 @@ export interface Turn {
  * first turn ever starts, so a restart can resume it.
  */
 export interface ProviderThreadBinding {
-  providerId: "codex";
+  providerId: ProviderKind;
   codexThreadId: string;
   /** Workspace directory recorded at bind time. */
   cwd: string;
-  /** CODEX_HOME identity the binding is valid for. */
+  /** Provider-home identity the binding is valid for. The field keeps its
+   *  original Codex-era serialized name; Claude pins the same slot with its
+   *  own schema pin rather than reinterpreting a Codex binding. */
   codexHomeId: string;
+  /** Claude-only durable account binding. These optional fields are absent
+   *  on Codex rows and on pre-account Claude rows; the schema pin decides how
+   *  the provider reads them. */
+  claudeAccountId?: string | undefined;
+  claudeUsesDefaultAccount?: boolean | undefined;
+  claudeIdentity?: {
+    accountID: string;
+    organizationID: string;
+    email: string;
+  } | undefined;
   /** Protocol pin the binding was created under. */
   schemaPin: string;
   /** "unknown" until a real CLI is probed. */
@@ -1450,7 +1462,7 @@ export interface CodexSetupState {
   /** Raw TIVANO_PROVIDER value at bootstrap (null = unset). */
   providerOverride: string | null;
   /** Provider actually launched this run. */
-  launchProvider: "mock" | "synthetic-stdio" | "codex";
+  launchProvider: "mock" | "synthetic-stdio" | "codex" | "claude";
   /** Which source produced this launch's codex runtime (null = not codex). */
   effectiveSource: "fixture" | "environment" | "saved" | "detected" | "none" | null;
   /** Executable this launch resolved (real mode only). */
@@ -1497,11 +1509,14 @@ export interface AppInfo {
     label: string;
     synthetic: boolean;
     ready: boolean;
+    runtimeState?: "fixture" | "real" | "unconfigured" | "unsupported";
+    unavailableReason?: string;
+    version?: string;
   }[];
   /** True only when the launch provider is synthetic/test-only. */
   mock: boolean;
   /** Provider kind shown in the UI. */
-  mode: "mock" | "synthetic-stdio" | "codex";
+  mode: "mock" | "synthetic-stdio" | "codex" | "claude";
   /** F09: present (true) only when the provider runs `/compact` itself —
    *  the composer sends the command as plain text otherwise (frozen
    *  fall-through for unsupported providers). */

@@ -352,7 +352,7 @@ export function ChatView(props: {
    *  affiliation switch (frozen NewThreadPrompt). */
   projects?: Project[];
   providerLabel: string;
-  mode: "mock" | "synthetic-stdio" | "codex";
+  mode: "mock" | "synthetic-stdio" | "codex" | "claude";
   codex?: CodexInfo;
   info?: Pick<AppInfo, "mode" | "providerId" | "providerLabel" | "codex"> | undefined;
   settingsOpen?: boolean | undefined;

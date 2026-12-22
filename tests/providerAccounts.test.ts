@@ -248,6 +248,35 @@ describe("CodexAccountsManager", () => {
     expect(manager.nextAccount(fallbackDefault.id)).toBeNull();
   });
 
+  it("preserves independently written Claude rows when Codex later mutates the shared book", () => {
+    const { store, defaultHome } = fixture();
+    const manager = new CodexAccountsManager({ store, defaultHome });
+    const claudeAccount: ProviderAccount = {
+      id: randomUUID(),
+      provider: "claude",
+      addedAt: 2,
+      claudeIdentity: {
+        accountID: "claude-account",
+        organizationID: "claude-org",
+        email: "claude@example.test",
+      },
+    };
+    const disk = store.load();
+    store.save({
+      accounts: [...disk.accounts, claudeAccount],
+      active: { ...disk.active, claude: claudeAccount.id },
+      switchModes: { ...disk.switchModes, claude: "manual" },
+    });
+
+    manager.setSwitchMode("automatic");
+
+    const after = store.load();
+    expect(after.accounts.some((account) => account.provider === "claude" && account.id === claudeAccount.id)).toBe(true);
+    expect(after.active.claude).toBe(claudeAccount.id);
+    expect(after.switchModes.claude).toBe("manual");
+    expect(after.switchModes.codex).toBe("automatic");
+  });
+
   it("serializes only opaque account DTOs and redacts credential or executable paths", async () => {
     const { store, defaultHome, userHome } = fixture();
     const isolatedHome = store.makeHome(randomUUID(), defaultHome);
