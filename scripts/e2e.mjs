@@ -183,7 +183,10 @@ const workspaceRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-ws-"));
 console.log(`isolated data root: ${dataRoot}`);
 console.log(`isolated workspace root: ${workspaceRoot}`);
 
-const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
+// Deterministic offline default: a host Codex installation or a leftover
+// developer variable must never decide what the e2e suite is testing. Every
+// Codex/synthetic scenario pins its own override at the launch call site.
+const env = { ...process.env, TIVANO_PROVIDER: "mock", TIVANO_MOCK_TICK_MS: "3" };
 delete env.ELECTRON_RUN_AS_NODE; // would degrade Electron to plain Node
 
 const pageErrors = [];

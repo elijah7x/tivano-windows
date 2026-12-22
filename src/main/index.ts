@@ -4,8 +4,10 @@
 // recovers in-flight turns honestly, and creates one hardened window.
 //
 // Provider selection is a trusted-main decision:
-//   explicit test provider       → MockProvider / controlled synthetic child
-//   packaged or discoverable     → Codex (installed builds never silently
+//   explicit test provider in development
+//                                → MockProvider / controlled synthetic child
+//   packaged, explicit Codex, or saved executable
+//                                → Codex (installed builds never silently
 //                                  fall through to a fake provider)
 //   TIVANO_PROVIDER=synthetic-stdio + TIVANO_SYNTHETIC_NODE=<abs exe>
 //                                → controlled synthetic child turns
@@ -56,12 +58,13 @@ import {
   CodexSetup,
   codexSavedEffect,
   codexTestPick,
-  detectCodexExecutable,
   resolveCodexRuntime,
   validateCodexExecutable,
   type CodexRuntimeConfig,
 } from "./codexRuntimeConfig";
 import type { ProviderAdapter, WorkspaceGrant } from "./provider";
+import { launchProviderRoute } from "./providerSelection";
+import { composeProviderAdapters } from "./providerRegistry";
 import type { SpawnSpec } from "./stdioTransport";
 import {
   normalizeOsAccentHex,
@@ -335,18 +338,22 @@ async function makeProvider(): Promise<ProviderAdapter> {
   // explicit TIVANO_PROVIDER (synthetic/mock/unknown keep their behavior).
   const savedExe = store.state.settings.codexExecutable?.trim() || undefined;
   const explicitProvider = process.env.TIVANO_PROVIDER;
-  // Frozen ProviderRegistry bootstrap: installed builds never fall through to
-  // a fake provider. Codex is selected when explicitly requested, saved,
-  // discoverable on PATH/in ordinary install locations, or whenever a packaged
-  // build has no other explicit test provider — the unconfigured Codex card is
-  // the honest zero-provider state there. Development/test launches keep the
-  // explicit mock and synthetic routes.
-  const detectedExe = explicitProvider === undefined ? detectCodexExecutable(process.env) : null;
-  if (
-    explicitProvider === "codex" ||
-    (explicitProvider === undefined &&
-      (savedExe !== undefined || detectedExe !== null || app.isPackaged))
-  ) {
+  // Frozen ProviderRegistry bootstrap: installed builds never fall through
+  // to a fake provider. Codex is selected when explicitly requested, saved,
+  // or whenever a packaged build has no explicitly permitted test provider —
+  // the unconfigured Codex card is the honest zero-provider state there.
+  // Development launches keep the deterministic mock default; an uninstalled
+  // development machine can still opt into discovery explicitly with
+  // TIVANO_PROVIDER=codex. Offline packaged smoke harnesses must set the
+  // separate test-only switch as well as TIVANO_PROVIDER, so a single leaked
+  // provider variable can never route an installed build onto a fake adapter.
+  const route = launchProviderRoute({
+    explicitProvider,
+    savedExecutable: savedExe,
+    isPackaged: app.isPackaged,
+    testProvidersAllowed: process.env.TIVANO_ALLOW_TEST_PROVIDER === "1",
+  });
+  if (route === "codex") {
     // The attested packaged-helper verdict — awaited once here; the probe
     // itself has been running since module load in parallel with Electron.
     const treeCapability = (await packagedTreeProbe) ?? undefined;
@@ -354,7 +361,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       ...(treeCapability ? { treeCapability } : {}),
       ...(savedExe ? { savedExecutable: savedExe } : {}),
     });
-    return new CodexAppServerProvider({
+    const codexAdapter = new CodexAppServerProvider({
       config: codexRuntime,
       clientVersion: app.getVersion(),
       lookupBinding: (tid) => engine!.lookupProviderThread(tid),
@@ -365,12 +372,23 @@ async function makeProvider(): Promise<ProviderAdapter> {
       // thread's config.mcp_servers (live-read per bind).
       mcpServers: () => engine!.snapshot().settings.mcpServers ?? [],
     });
+    // Frozen ProviderRegistry: even when this slice ships only the Codex
+    // production binding, turns are routed through the registry boundary so
+    // later provider adapters attach without changing Engine/session ownership.
+    return composeProviderAdapters("codex", [
+      { id: "codex", adapter: codexAdapter },
+    ]);
   }
-  if (process.env.TIVANO_PROVIDER !== "synthetic-stdio") {
+  if (explicitProvider !== "synthetic-stdio") {
     const mockOpts: ConstructorParameters<typeof MockProvider>[0] = {};
     if (process.env.TIVANO_MOCK_TICK_MS)
       mockOpts.tickMs = Number(process.env.TIVANO_MOCK_TICK_MS);
-    return new MockProvider(mockOpts);
+    // Offline fixtures stand in for the Codex-shaped launch default while
+    // keeping their synthetic descriptor honest; the registry boundary is
+    // the same one production Codex uses.
+    return composeProviderAdapters("codex", [
+      { id: "codex", adapter: new MockProvider(mockOpts) },
+    ]);
   }
   // Synthetic stdio: executable is an explicit absolute Node path supplied
   // by the bootstrap/test harness. Recording the resolved executable and
@@ -395,7 +413,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       })()
     : undefined;
 
-  return new SyntheticStdioProvider({
+  const syntheticAdapter = new SyntheticStdioProvider({
     scenario,
     ...(runtimeInfo ? { runtimeInfo } : {}),
     makeSpec(workspaceDir, sc) {
@@ -411,6 +429,9 @@ async function makeProvider(): Promise<ProviderAdapter> {
       };
     },
   });
+  return composeProviderAdapters("codex", [
+    { id: "codex", adapter: syntheticAdapter },
+  ]);
 }
 
 let win: BrowserWindow | null = null;

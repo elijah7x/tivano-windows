@@ -22,7 +22,7 @@ import {
   ValidationError,
   type Validator,
 } from "./validate";
-import { APPEARANCE_MODES, APP_LANGUAGE_IDS, RUNTIME_MODES, THEME_IDS, THEME_STYLE_IDS, TURN_TEXT_LIMIT, WEATHER_WINDOW_MODES } from "./types";
+import { APPEARANCE_MODES, APP_LANGUAGE_IDS, PROVIDER_KINDS, RUNTIME_MODES, THEME_IDS, THEME_STYLE_IDS, TURN_TEXT_LIMIT, WEATHER_WINDOW_MODES } from "./types";
 import { SHORTCUT_COMMANDS, type KeyChord } from "./shortcuts";
 import { CHIMERA_PRESET_PROMPT_MAX } from "./chimera";
 import type { ModelPreference } from "./modelList";
@@ -155,7 +155,7 @@ const vHydraReviewChoice = vObject({
 // F17 model-list slices — same persisted shape as storeDoc; pins only
 // organize the picker, the catalog stays provider-owned.
 const vModelPin = vObject({
-  provider: vEnum(["codex"] as const),
+  provider: vEnum(PROVIDER_KINDS),
   modelID: vNonEmptyString(200),
 });
 const vModelSection = vObject({
@@ -518,6 +518,9 @@ export const requestValidators = {
     // fired mid-apply can never read a stale location. projectId then
     // acts as the "recent" hint only.
     locationDefault: vOptional(vBoolean),
+    /** v3.4.0 per-chat provider identity. Optional so older renderers and
+     *  internal creates keep the launch default; main validates readiness. */
+    provider: vOptional(vEnum(PROVIDER_KINDS)),
   }),
   "threads:select": vObject({ id: vNullable(vId) }),
   // P1-52: renderer-owned message-edit presence mirrored to main for the
@@ -771,6 +774,7 @@ export const requestValidators = {
     lastHydraPairId: vOptional(vNullable(vNonEmptyString(120))),
     lastNewChatPairId: vOptional(vNullable(vNonEmptyString(120))),
     lastNewChatModel: vOptional(vNullable(vModelPin)),
+    lastNewChatProvider: vOptional(vNullable(vEnum(PROVIDER_KINDS))),
     newThreadDefaultPairId: vOptional(vNullable(vNonEmptyString(120))),
     // F17: frozen modelList / modelSections / collapsedModelSections /
     // modelPreferences — whole-array writes (layout ops are computed
@@ -944,11 +948,13 @@ export const requestValidators = {
   "codex:choose": vObject({}),
   "codex:save": vObject({}),
   "codex:clear": vObject({}),
-  // Per-thread model/effort overrides (F17). Deliberately EMPTY for the
-  // catalog read — the list is provider-owned state, never callable with
-  // renderer-supplied filters. set-model carries bounded string-or-null
+  // Per-thread model/effort overrides (F17). The catalog read names only a
+  // bounded ProviderKind — never an executable or adapter detail — and the
+  // list stays provider-owned. set-model carries bounded string-or-null
   // ids only; usability is the provider's call, never guessed locally.
-  "models:list": vObject({}),
+  "models:list": vObject({
+    provider: vOptional(vEnum(PROVIDER_KINDS)),
+  }),
   // F18: probe an MCP server config (saved or draft) — real stdio spawn.
   "mcp:probe": vObject({
     transport: vOptional(vEnum(["stdio", "http"] as const)),
@@ -1000,6 +1006,7 @@ export const requestValidators = {
   }),
   "threads:set-model": vObject({
     threadId: vId,
+    provider: vOptional(vNullable(vEnum(PROVIDER_KINDS))),
     model: vNullable(vNonEmptyString(200)),
     effort: vNullable(vNonEmptyString(100)),
     fastTier: vNullable(vNonEmptyString(100)),

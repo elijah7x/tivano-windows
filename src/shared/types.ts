@@ -435,6 +435,9 @@ export interface Settings {
   lastNewChatPairId?: string;
   /** P2-03: the model the picker last selected locally. */
   lastNewChatModel?: ModelPin;
+  /** v3.4.0 Library.providerKeyForNewChat: the provider the next ordinary
+   *  chat starts on when the picker offers more than one ready provider. */
+  lastNewChatProvider?: ProviderKind;
   /** P2-42: the preset new chats start from (frozen
    *  newThreadDefault.pair); absent = Last selection. */
   newThreadDefaultPairId?: string;
@@ -1488,6 +1491,15 @@ export interface AppInfo {
   dataRoot: string;
   providerId: string;
   providerLabel: string;
+  /** Bounded provider identities main exposed for per-chat routing. Only
+   *  adapters composed in main appear here; renderer input can never name
+   *  an executable or adapter instance. */
+  providerOptions?: {
+    id: ProviderKind;
+    label: string;
+    synthetic: boolean;
+    ready: boolean;
+  }[];
   /** True only when the launch provider is synthetic/test-only. */
   mock: boolean;
   /** Provider kind shown in the UI. */

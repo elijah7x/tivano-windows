@@ -246,6 +246,10 @@ export interface TurnContext {
   prompt: string;
   threadId: string;
   turnId: string;
+  /** Frozen ChatThread.provider copied onto this turn. The composed
+   *  provider registry routes on this bounded identity; a missing value
+   *  means the launch default for stores written before per-chat providers. */
+  providerId?: import("../shared/types").ProviderKind;
   /** Required by process adapters; the Mock ignores it. */
   workspace?: WorkspaceGrant;
   /**

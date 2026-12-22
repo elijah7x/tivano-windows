@@ -121,6 +121,7 @@ import {
   type HydraReview,
   type HydraReviewChoice,
 } from "../shared/hydraReview";
+import type { RegistryProviderAdapter } from "./providerRegistry";
 import type {
   ProviderAdapter,
   ProviderSlashCommand,
@@ -148,7 +149,7 @@ import {
   inferredLegacyUserTurnIds,
 } from "../shared/messageTurns";
 import type { AppEvent } from "../shared/ipc";
-import { INTERRUPTED_MARKER, RUNTIME_MODES, supportedRuntimeMode } from "../shared/types";
+import { INTERRUPTED_MARKER, PROVIDER_KINDS, RUNTIME_MODES, supportedRuntimeMode } from "../shared/types";
 import {
   activityTimestamp,
   compareThreadsByActivity,
@@ -186,6 +187,7 @@ import type {
   Project,
   ProjectScript,
   ProviderThreadBinding,
+  ProviderKind,
   InteractionMode,
   RuntimeMode,
   Snapshot,
@@ -993,6 +995,43 @@ export class Engine {
     return this.provider.descriptor;
   }
 
+  private registryProvider(): Partial<RegistryProviderAdapter> {
+    return this.provider as Partial<RegistryProviderAdapter>;
+  }
+
+  /** Frozen ProviderRegistry default. Single-adapter test launches predate
+   *  the frozen multi-provider kind space and keep Codex as their stored
+   *  compatibility identity; composed production registries carry their
+   *  real default explicitly. */
+  private defaultProviderKind(): ProviderKind {
+    return this.registryProvider().defaultProviderId ?? "codex";
+  }
+
+  private providerKindForThread(thread: ChatThread): ProviderKind {
+    return thread.provider ?? this.defaultProviderKind();
+  }
+
+  /** The adapter owning a bounded provider kind, or undefined when the
+   *  composed registry does not offer it. A legacy single adapter stays
+   *  the fallback only for the launch-default kind so pre-registry tests
+   *  and stores keep their existing behavior. */
+  private adapterForProviderKind(kind: ProviderKind): ProviderAdapter | undefined {
+    const registered = this.registryProvider().adapterForProvider?.(kind);
+    if (registered) return registered;
+    return kind === this.defaultProviderKind() ? this.provider : undefined;
+  }
+
+  private adapterForThread(thread: ChatThread): ProviderAdapter | undefined {
+    return this.adapterForProviderKind(this.providerKindForThread(thread));
+  }
+
+  /** Conservative capability mode for thread-scoped behavior. An unknown
+   *  provider fails closed into the launch default rather than accidentally
+   *  acquiring mock or Codex privileges. */
+  private providerModeForThread(thread: ChatThread): ProviderAdapter["descriptor"]["mode"] {
+    return this.adapterForThread(thread)?.descriptor.mode ?? this.provider.descriptor.mode;
+  }
+
   get info(): AppInfo {
     const desc = this.provider.descriptor;
     const prev = this.store.state.settings.whatsNewPreviousVersion;
@@ -1014,6 +1053,7 @@ export class Engine {
       };
     }
     const unreadableHistoryThreadIds = this.store.unreadableHistoryThreadIds();
+    const providerOptions = this.registryProvider().providerOptions?.();
     return {
       appVersion: this.appVersion,
       baselineTag: "v3.4.0",
@@ -1028,6 +1068,7 @@ export class Engine {
       dataRoot: this.dataRoot,
       providerId: desc.id,
       providerLabel: desc.label,
+      ...(providerOptions ? { providerOptions } : {}),
       home: homedir(),
       worktreesDir: join(this.dataRoot, "worktrees"),
       mock: desc.synthetic,
@@ -1715,6 +1756,10 @@ export class Engine {
        *  the first thread event, ahead of every automatic preset or
        *  Last-selection pair default. */
       quickModelId?: string;
+      /** v3.4.0 per-chat provider identity. Explicit creates fail closed
+       *  when the registry does not offer it; the saved new-chat choice
+       *  degrades to the launch default when it became unavailable. */
+      provider?: ProviderKind;
     },
   ): ChatThread {
     this.assertMutable();
@@ -1722,15 +1767,37 @@ export class Engine {
     // Frozen: starting a thread in a shelved project wakes it.
     if (projectId) this.wakeShelvedProject(projectId);
     const settings = this.store.state.settings;
+    const useNewChatDefault = opts?.newChatDefault === true && !opts.externalHydra;
+    const savedNewChatProvider =
+      useNewChatDefault && settings.lastNewChatProvider !== undefined
+        ? settings.lastNewChatProvider
+        : undefined;
+    if (opts?.provider !== undefined && !PROVIDER_KINDS.includes(opts.provider))
+      throw new EngineError("invalid provider");
+    if (
+      opts?.provider !== undefined &&
+      this.adapterForProviderKind(opts.provider) === undefined
+    )
+      throw new EngineError("provider is not available");
+    const provider =
+      opts?.provider ??
+      (savedNewChatProvider !== undefined &&
+      this.adapterForProviderKind(savedNewChatProvider) !== undefined
+        ? savedNewChatProvider
+        : this.defaultProviderKind());
+    const providerAdapter = this.adapterForProviderKind(provider);
     const newChatCtx = {
       hydraOn: settings.hydraEnabled !== false,
-      providerId: this.provider.descriptor.mode,
-      providerAvailable: newChatProviderAvailable(
-        this.provider.descriptor.mode,
-        this.codexInfo,
-      ),
+      providerId: provider,
+      providerAvailable:
+        providerAdapter?.descriptor.synthetic === true &&
+        providerAdapter.descriptor.mode !== "codex"
+          ? true
+          : newChatProviderAvailable(
+              provider,
+              this.codexInfo,
+            ),
     };
-    const useNewChatDefault = opts?.newChatDefault === true && !opts.externalHydra;
     const quickModelId = opts?.quickModelId;
     if (
       quickModelId !== undefined &&
@@ -1756,7 +1823,6 @@ export class Engine {
     const lastSelectionPair = useNewChatDefault && !suppressLastSelection
       ? resolveNewChatPreset(settings.lastHydraPairId, settings.hydraPairs ?? [], newChatCtx)
       : undefined;
-    const provider = "codex" as const;
     const thread: ChatThread = {
       id: randomUUID(),
       projectId,
@@ -2926,7 +2992,7 @@ export class Engine {
     // standalone ("Just chat") thread, its app-owned task workspace under
     // `<dataRoot>/task-workspaces/<ownerThreadId>`.
     let workspace: WorkspaceGrant | undefined;
-    if (this.provider.descriptor.mode !== "mock") {
+    if (this.providerModeForThread(thread) !== "mock") {
       const homeCheckout =
         thread.hydraHead?.homeCheckout === true
           ? thread.hydraHead.targetCheckout
@@ -3193,7 +3259,7 @@ export class Engine {
               // stub the bind have no real dir to verify. Every real
               // provider fails honestly instead of writing into the
               // shared folder.
-              } else if (this.provider.descriptor.mode !== "mock") {
+              } else if (this.providerModeForThread(cur) !== "mock") {
                 this.preProviderFail(
                   cur,
                   turn,
@@ -3390,8 +3456,9 @@ export class Engine {
         : null;
     if (pendingContinuation)
       wireText = this.prependTurnPrefix(wireText, continuationPrompt(pendingContinuation) + "\n\n");
+    const turnProviderMode = this.providerModeForThread(live);
     const hydraPolicy =
-      this.provider.descriptor.mode === "codex"
+      turnProviderMode === "codex"
         ? this.codexHydraPolicy(live)
         : undefined;
     const resolveSkill = async (prompt: string) => this.skillForWireText(prompt, workspace);
@@ -3406,6 +3473,7 @@ export class Engine {
           prompt: wireText,
           threadId,
           turnId: turn.id,
+          providerId: this.providerKindForThread(live),
           ...(workspace ? { workspace } : {}),
           resolveSkill,
           skillAccepted,
@@ -3434,7 +3502,7 @@ export class Engine {
           ...(live.providerThread && live.compactReplyTranscriptOverride
             ? { compactReplyTranscriptOverride: live.compactReplyTranscriptOverride }
             : {}),
-          ...(this.provider.descriptor.mode === "codex"
+          ...(turnProviderMode === "codex"
             ? {
                 ...(live.codexModel ? { model: live.codexModel } : {}),
                 ...(live.codexEffort ? { effort: live.codexEffort } : {}),
@@ -3614,7 +3682,7 @@ export class Engine {
     // adapter may synchronously report its dying tasks as finished while
     // its process is torn down, which must not erase their names.
     this.checkpoints?.turnCancelled(threadId, turn.id);
-    if (thread.hydraHead !== undefined || this.provider.descriptor.mode !== "codex")
+    if (thread.hydraHead !== undefined || this.providerModeForThread(thread) !== "codex")
       this.captureStoppedBackgroundTasks(thread, turn.id);
     this.handles.get(threadId)?.cancel();
     this.handles.delete(threadId);
@@ -3754,7 +3822,7 @@ export class Engine {
           turn.id,
         );
         this.checkpoints?.turnCancelled(thread.id, turn.id);
-        if (thread.hydraHead !== undefined || this.provider.descriptor.mode !== "codex")
+        if (thread.hydraHead !== undefined || this.providerModeForThread(thread) !== "codex")
           this.captureStoppedBackgroundTasks(thread, turn.id);
         this.handles.get(thread.id)?.cancel();
         this.handles.delete(thread.id);
@@ -4156,7 +4224,7 @@ export class Engine {
     if (!option) throw new EngineError("unknown approval option");
 
     const approved = option.role === "approve";
-    const isCodex = this.provider.descriptor.mode === "codex";
+    const isCodex = this.providerModeForThread(thread) === "codex";
     if (isCodex && approved) {
       // Write-acknowledged approval: the answer commits ONLY when the
       // provider confirms the response bytes hit the wire. Until then the
@@ -4177,7 +4245,7 @@ export class Engine {
     approval.resolvedOptionId = optionId;
     // Session/always grants exist only in the Mock's identity. Synthetic
     // stdio approvals are once/deny and never mint a persisted grant.
-    const isMock = this.provider.descriptor.mode === "mock";
+    const isMock = this.providerModeForThread(thread) === "mock";
     if (isMock && approved && option.scope === "session" && !thread.sessionGrants.includes(MOCK_ACTION_ID))
       thread.sessionGrants.push(MOCK_ACTION_ID);
     if (isMock && approved && option.scope === "always") {
@@ -4200,7 +4268,7 @@ export class Engine {
       // A deny-class option the provider understands ("cancel" ⇒ frozen
       // "cancel" payload) writes through decline(); everything else is
       // the plain interrupt path.
-      if (thread.hydraHead !== undefined || this.provider.descriptor.mode !== "codex")
+      if (thread.hydraHead !== undefined || this.providerModeForThread(thread) !== "codex")
         this.captureStoppedBackgroundTasks(thread, turn.id);
       const h = this.handles.get(threadId);
       if (h?.decline) h.decline(optionId);
@@ -4266,6 +4334,7 @@ export class Engine {
     lastHydraPairId?: string | null | undefined;
     lastNewChatPairId?: string | null | undefined;
     lastNewChatModel?: import("../shared/modelList").ModelPin | null | undefined;
+    lastNewChatProvider?: ProviderKind | null | undefined;
     newThreadDefaultPairId?: string | null | undefined;
     subagentModeDefault?: SubagentMode | undefined;
     chimeraPresets?: import("../shared/chimera").ChimeraPreset[] | undefined;
@@ -4499,6 +4568,10 @@ export class Engine {
         if (patch.lastNewChatModel === null) delete d.settings.lastNewChatModel;
         else d.settings.lastNewChatModel = patch.lastNewChatModel;
       }
+      if (patch.lastNewChatProvider !== undefined) {
+        if (patch.lastNewChatProvider === null) delete d.settings.lastNewChatProvider;
+        else d.settings.lastNewChatProvider = patch.lastNewChatProvider;
+      }
       if (patch.newThreadDefaultPairId !== undefined) {
         if (patch.newThreadDefaultPairId === null) delete d.settings.newThreadDefaultPairId;
         else d.settings.newThreadDefaultPairId = patch.newThreadDefaultPairId;
@@ -4698,6 +4771,7 @@ export class Engine {
     fastTier: string | null = null,
     hydraPairId?: string | null,
     updateLastHydraPair = true,
+    provider?: ProviderKind | null,
   ): void {
     this.assertMutable();
     const thread = this.mustThread(threadId);
@@ -4724,9 +4798,41 @@ export class Engine {
     ) {
       throw new EngineError("switch modes when no sub-agents are at work");
     }
+    const currentProvider = this.providerKindForThread(thread);
+    const nextProvider =
+      provider === undefined ? currentProvider : (provider ?? this.defaultProviderKind());
+    if (provider !== undefined) {
+      if (!PROVIDER_KINDS.includes(nextProvider)) throw new EngineError("invalid provider");
+      if (this.adapterForProviderKind(nextProvider) === undefined)
+        throw new EngineError("provider is not available");
+      if (nextProvider !== currentProvider) {
+        // Frozen ThreadRuntime.stageProviderSwitch: provider identity is a
+        // pre-session choice. Once a turn or provider binding exists the
+        // chat keeps its provider for its lifetime instead of silently
+        // rewriting one provider's conversation onto another.
+        if (
+          thread.hasStartedTurn === true ||
+          thread.providerThread !== undefined ||
+          this.handles.has(threadId)
+        )
+          throw new EngineError("provider is locked once the chat has started");
+        this.endProviderSession(threadId);
+      }
+    }
+    const providerChanged = nextProvider !== currentProvider;
     const modelBefore = thread.codexModel;
     let settingsChanged = false;
     this.store.update((d) => {
+      if (providerChanged) {
+        thread.provider = nextProvider;
+        delete thread.providerThread;
+        // A provider switch starts a fresh conversation: model, effort and
+        // service-tier pins are provider-owned catalog state, never carried
+        // across merely because their strings happen to fit.
+        delete thread.codexModel;
+        delete thread.codexEffort;
+        delete thread.codexServiceTier;
+      }
       if (model === null) delete thread.codexModel;
       else thread.codexModel = model;
       if (effort === null) delete thread.codexEffort;
@@ -5898,14 +6004,16 @@ export class Engine {
    * probe is a lightweight pre-chat one-shot; a failed read → unavailable
    * with the real reason.
    */
-  async codexModels(): Promise<CodexModelCatalog> {
-    if (this.provider.descriptor.mode !== "codex")
+  async codexModels(provider?: ProviderKind): Promise<CodexModelCatalog> {
+    const adapter =
+      provider === undefined ? this.provider : this.adapterForProviderKind(provider);
+    if (!adapter || adapter.descriptor.mode !== "codex")
       return { state: "unsupported", reason: "the active provider has no model catalog" };
-    const fetcher = this.provider.modelCatalog;
+    const fetcher = adapter.modelCatalog;
     if (!fetcher)
       return { state: "unsupported", reason: "this provider build cannot list models" };
     try {
-      const models = await fetcher.call(this.provider);
+      const models = await fetcher.call(adapter);
       if (models === null)
         return {
           state: "unavailable",
@@ -6128,7 +6236,7 @@ export class Engine {
     this.emit({ type: "turn-status", threadId, turnId, status: "waiting-approval" });
 
     const granted =
-      this.provider.descriptor.mode === "mock" &&
+      this.providerModeForThread(thread) === "mock" &&
       (thread.sessionGrants.includes(MOCK_ACTION_ID) ||
         this.store.state.settings.alwaysAllow.includes(MOCK_ACTION_ID));
     if (granted) {
@@ -7248,6 +7356,8 @@ export class Engine {
   async bindProviderThread(threadId: string, binding: ProviderThreadBinding): Promise<void> {
     const thread = this.mustThread(threadId);
     this.ensureThreadLoaded(threadId);
+    if (binding.providerId !== this.providerKindForThread(thread))
+      throw new EngineError("provider thread binding does not match the chat's provider");
     const existing = thread.providerThread;
     if (existing) {
       if (existing.codexThreadId !== binding.codexThreadId)
@@ -7286,7 +7396,7 @@ export class Engine {
     // the one case a mere turn interruption may leave them running.
     if (
       status !== "done" &&
-      (thread.hydraHead !== undefined || this.provider.descriptor.mode !== "codex")
+      (thread.hydraHead !== undefined || this.providerModeForThread(thread) !== "codex")
     )
       this.captureStoppedBackgroundTasks(thread, turn.id);
     this.flushPendingChunk(thread.id);
@@ -7697,7 +7807,7 @@ export class Engine {
     const s = this.store.state.settings;
     const launch = this.hydraLaunchFor(lead);
     if (!launch) return "";
-    const keepsInSystemPrompt = this.provider.descriptor.mode === "codex";
+    const keepsInSystemPrompt = this.providerModeForThread(lead) === "codex";
     const team = this.hydraTeamLine(lead.id);
     // Frozen v2QueuedHeadsNote: while the cap holds delegations back,
     // every lead prompt opens with the queue state so the lead never

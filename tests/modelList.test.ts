@@ -213,7 +213,7 @@ describe("settings persistence (F17)", () => {
     expect(s.modelSections).toBeUndefined();
   });
 
-  it("a foreign provider pin quarantines the store on load (strict doc validator)", () => {
+  it("a frozen non-Codex provider pin survives store load", () => {
     const root = freshRoot();
     const first = makeEngine(root);
     first.engine.setSettings({ modelList: [P("a")] });
@@ -223,7 +223,7 @@ describe("settings persistence (F17)", () => {
     doc.settings.modelList = [{ provider: "dsh", modelID: "x" }];
     writeFileSync(path, JSON.stringify(doc));
     const { engine } = makeEngine(root);
-    expect(engine.snapshot().settings.modelList).toBeUndefined();
+    expect(engine.snapshot().settings.modelList).toEqual([{ provider: "dsh", modelID: "x" }]);
   });
 
   it("P1-25: hideOutdatedModels round-trips; absent on pre-P1-25 stores", () => {

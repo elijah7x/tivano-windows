@@ -251,6 +251,7 @@ describe("P2-62 retired settings migration", () => {
       lastHydraPairId: "pair-roundtrip",
       lastNewChatPairId: "pair-roundtrip",
       lastNewChatModel: { provider: "codex", modelID: "gpt-5.4" },
+      lastNewChatProvider: "codex",
       newThreadDefaultPairId: "pair-roundtrip",
       subagentModeDefault: "adaptive",
       chimeraPresets: [

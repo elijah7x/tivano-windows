@@ -89,6 +89,9 @@ const KEEP_ENV = [
 const childEnv = {};
 for (const k of KEEP_ENV) if (process.env[k] !== undefined) childEnv[k] = process.env[k];
 childEnv.TIVANO_PROVIDER = "mock";
+// The packaged application honors fake providers only when this deliberate
+// offline-test switch accompanies the provider override.
+childEnv.TIVANO_ALLOW_TEST_PROVIDER = "1";
 childEnv.TIVANO_WORKSPACE_ROOT = workspaceRoot;
 childEnv.TIVANO_MOCK_TICK_MS = "3";
 
