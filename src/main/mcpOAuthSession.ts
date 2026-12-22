@@ -234,7 +234,6 @@ export class McpOAuthSession {
     const existing = this.refreshes.get(key);
     if (existing?.expectedStored === stored) return existing.task;
 
-    this.nextFlightID += 1
     this.nextFlightID += 1;
     const flightID = this.nextFlightID;
     const task = this.performRefresh({

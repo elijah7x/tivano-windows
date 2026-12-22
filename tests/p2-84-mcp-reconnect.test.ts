@@ -71,6 +71,28 @@ describe("P2-84 MCPHTTP session recovery", () => {
     expect(calls).toBe(1);
   });
 
+  it("cancelling one waiter leaves the shared initialization alive", async () => {
+    const recovery = new McpHttpSessionRecovery();
+    let calls = 0;
+    let finish!: (session: string) => void;
+    const initialize = async () => {
+      calls += 1;
+      return await new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    };
+    const cancelled = new AbortController();
+    const first = recovery.ensureSession(initialize, cancelled.signal);
+    const second = recovery.ensureSession(initialize);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toBe(1);
+    cancelled.abort();
+    await expect(first).rejects.toMatchObject({ name: "McpHttpSessionCancelledError" });
+    finish("shared-after-cancel");
+    await expect(second).resolves.toBe("shared-after-cancel");
+    expect(calls).toBe(1);
+  });
+
   it("invalidates only the exact failed session", async () => {
     const recovery = new McpHttpSessionRecovery();
     let next = 0;

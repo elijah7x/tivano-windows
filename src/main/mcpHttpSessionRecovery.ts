@@ -27,6 +27,35 @@ export class McpHttpSessionCancelledError extends Error {
 type SessionInitialize = () => Promise<string | null>;
 type SessionSend<Reply> = (sessionID: string | null) => Promise<Reply>;
 
+/** Cancels only this waiter, leaving the shared initialization promise owned
+ *  by the recovery object. JavaScript promises have no ambient task
+ *  cancellation, so callers pass an AbortSignal where Swift uses task
+ *  cancellation; the underlying shared promise is never cancelled by it. */
+async function waitForSharedInitialization<Value>(
+  task: Promise<Value>,
+  signal?: AbortSignal,
+): Promise<Value> {
+  if (!signal) return task;
+  if (signal.aborted) throw new McpHttpSessionCancelledError();
+  return new Promise<Value>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    const finish = (action: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      action();
+    };
+    const onAbort = () =>
+      finish(() => reject(new McpHttpSessionCancelledError()));
+    signal.addEventListener("abort", onAbort, { once: true });
+    task.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    );
+  });
+}
+
 /**
  * TypeScript counterpart of actor MCPHTTPSessionRecovery. The actor hop is
  * unnecessary on Node's single JavaScript thread; the state transitions are
@@ -61,15 +90,20 @@ export class McpHttpSessionRecovery {
     this.sessionID = null;
   }
 
-  async ensureSession(initialize: SessionInitialize): Promise<string | null> {
-    if (this.stopped) throw new McpHttpSessionCancelledError();
+  async ensureSession(
+    initialize: SessionInitialize,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    if (signal?.aborted || this.stopped) throw new McpHttpSessionCancelledError();
     if (this.initialized) return this.sessionID;
     const epoch = this.generation;
     if (!this.initialization) {
       this.initialization = this.runInitialize(epoch, initialize);
     }
-    const session = await this.initialization;
-    if (this.stopped || this.generation !== epoch) throw new McpHttpSessionCancelledError();
+    const session = await waitForSharedInitialization(this.initialization, signal);
+    if (signal?.aborted || this.stopped || this.generation !== epoch) {
+      throw new McpHttpSessionCancelledError();
+    }
     return session;
   }
 
@@ -109,19 +143,24 @@ export class McpHttpSessionRecovery {
     initialize: SessionInitialize,
     send: SessionSend<Reply>,
     mapExpiredStatus: (status: number) => Error,
+    signal?: AbortSignal,
   ): Promise<Reply> {
     let retried = false;
     for (;;) {
-      const session = await this.ensureSession(initialize);
-      if (this.stopped) throw new McpHttpSessionCancelledError();
+      const session = await this.ensureSession(initialize, signal);
+      if (signal?.aborted || this.stopped) throw new McpHttpSessionCancelledError();
       const epoch = this.generation;
       try {
         const reply = await send(session);
-        if (this.stopped || this.generation !== epoch) throw new McpHttpSessionCancelledError();
+        if (signal?.aborted || this.stopped || this.generation !== epoch) {
+          throw new McpHttpSessionCancelledError();
+        }
         return reply;
       } catch (error) {
         if (!(error instanceof McpHttpSessionExpiredError)) throw error;
-        if (this.stopped || this.generation !== epoch) throw new McpHttpSessionCancelledError();
+        if (signal?.aborted || this.stopped || this.generation !== epoch) {
+          throw new McpHttpSessionCancelledError();
+        }
         if (retried || session == null) throw mapExpiredStatus(error.status);
         retried = true;
         this.invalidateIfCurrent(session);
