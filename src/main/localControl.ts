@@ -32,7 +32,7 @@ import { realpath, stat } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { extname, join, posix, win32 } from "node:path";
 import type { Engine } from "./engine";
-import type { AttachmentRef, ChatThread, LocalControlStatus } from "../shared/types";
+import { PROVIDER_KINDS, type AttachmentRef, type ChatThread, type LocalControlStatus, type ProviderKind } from "../shared/types";
 import { mainT } from "./mainStrings";
 import { hydraPairForProvider, type HydraPair } from "../shared/hydra";
 import { resolveWeatherWindowMode } from "../shared/skylight";
@@ -840,8 +840,23 @@ export class LocalControlService {
   private createThreadOp(params: Record<string, unknown>, source: ControlSource = "local") {
     const provider = str(params, "provider");
     const d = this.engine.providerDescriptor;
-    if (provider !== undefined && provider !== d.id && provider !== d.mode)
-      fail("unsupported", "provider-unavailable");
+    const providerOptions = this.engine.info.providerOptions;
+    let providerKind: ProviderKind | undefined;
+    if (provider !== undefined) {
+      if (providerOptions !== undefined) {
+        if (PROVIDER_KINDS.includes(provider as ProviderKind)) {
+          providerKind = provider as ProviderKind;
+        } else if (d.synthetic === true && (provider === d.id || provider === d.mode)) {
+          providerKind = this.engine.defaultProviderKind();
+        } else {
+          fail("unsupported", "provider-unavailable");
+        }
+        const offered = providerOptions.find((option) => option.id === providerKind);
+        if (!offered || !offered.ready) fail("unsupported", "provider-unavailable");
+      } else if (provider !== d.id && provider !== d.mode) {
+        fail("unsupported", "provider-unavailable");
+      }
+    }
     const workspace = str(params, "workspace") ?? "local";
     if (workspace === "worktree")
       fail("unsupported", "worktree-create has no observed setup boundary");
@@ -877,6 +892,7 @@ export class LocalControlService {
           : undefined;
       const thread = this.engine.createThread(projectId ?? null, undefined, {
         ...(runtimeMode ? { runtimeMode } : {}),
+        ...(providerKind !== undefined ? { provider: providerKind } : {}),
         externalHydra: {
           enabled: hydra === true,
           ...(pair ? { pairId: pair.id } : {}),

@@ -54,12 +54,19 @@ export function resolveWelcomeProviders(
     // installed but NOT ready; only the explicit synthetic fixture is a
     // ready offline provider in this build.
     const installed = state === "fixture" || state === "configured-unverified" || state === "unsupported";
-    const signedIn = state === "fixture";
+    const signedIn = state === "fixture" || (state === "configured-unverified" && info.codex?.auth === "signedIn");
+    const checking = Boolean(state === "configured-unverified" && info.codex?.authChecking);
     const statusSummary =
       state === "fixture"
         ? "offline fixture (synthetic)"
         : state === "configured-unverified"
-          ? "configured — unverified"
+          ? info.codex?.auth === "signedIn"
+            ? "Ready"
+            : info.codex?.authChecking
+              ? "Checking…"
+              : info.codex?.auth === "signedOut"
+                ? "Not signed in"
+                : "configured — unverified"
           : state === "unsupported"
             ? info.codex?.reason || "unsupported"
             : codexPendingRestart
@@ -72,7 +79,7 @@ export function resolveWelcomeProviders(
         routePrefix: "Codex CLI",
         routeKey: "ChatGPT plan or API key",
         statusSummary,
-        isChecking: false,
+        isChecking: checking,
         isInstalled: installed,
         auth: signedIn ? "signedIn" : "signedOut",
         installURL: CODEX_INSTALL_URL,

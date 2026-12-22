@@ -1362,7 +1362,7 @@ describe("lead takeover regressions", () => {
     const { symlinkSync } = await import("node:fs");
     const { resolveCodexHome } = await import("../src/main/codexRuntimeConfig");
     const root = tmpWorkspace(), outside = tmpWorkspace();
-    symlinkSync(outside, join(root, "codex-home"), "dir");
+    symlinkSync(outside, join(root, "codex-home"), process.platform === "win32" ? "junction" : "dir");
     expect(() => resolveCodexHome(root)).toThrow();
   });
 });

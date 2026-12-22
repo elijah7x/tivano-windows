@@ -242,7 +242,9 @@ for (const k of KEEP_ENV) if (process.env[k] !== undefined) childEnv[k] = proces
 childEnv.HOME = fakeHome;
 childEnv.USERPROFILE = fakeHome;
 childEnv.TIVANO_DATA_ROOT = dataRoot;
-// Deliberately ABSENT: any TIVANO_* terminal switch. The candidate gate
+childEnv.TIVANO_PROVIDER = "mock";
+childEnv.TIVANO_ALLOW_TEST_PROVIDER = "1";
+// Deliberately ABSENT: any terminal feature switch. The candidate gate
 // is compile-time only — nothing in the environment may mint it.
 
 // ---- Windows process-identity helpers (same discipline as git-test) ----

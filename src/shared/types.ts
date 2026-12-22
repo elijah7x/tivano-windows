@@ -435,6 +435,9 @@ export interface Settings {
   lastNewChatPairId?: string;
   /** P2-03: the model the picker last selected locally. */
   lastNewChatModel?: ModelPin;
+  /** v3.4.0 Library.providerKeyForNewChat: the provider the next ordinary
+   *  chat starts on when the picker offers more than one ready provider. */
+  lastNewChatProvider?: ProviderKind;
   /** P2-42: the preset new chats start from (frozen
    *  newThreadDefault.pair); absent = Last selection. */
   newThreadDefaultPairId?: string;
@@ -1371,7 +1374,7 @@ export interface CodexInfo {
   state: "fixture" | "configured-unverified" | "unsupported" | "unconfigured";
   /** Absolute configured path when present (diagnostics only). */
   executable?: string;
-  /** Resolved app-private CODEX_HOME identity. */
+  /** Stable CODEX_HOME identity (user home in real mode; app-private fixture home otherwise). */
   codexHomeId?: string;
   /** Attested packaged helper version — set only on a supported verdict. */
   helperVersion?: string;
@@ -1381,6 +1384,15 @@ export interface CodexInfo {
   cliVersion: string;
   /** Why real launch is unavailable, when applicable. */
   reason?: string;
+  /** Frozen ProviderStatus.auth for the real CLI probe. Absent means the
+   *  installation has not been probed yet (or is synthetic/unconfigured). */
+  auth?: "unknown" | "signedOut" | "signedIn";
+  /** Bounded non-secret output explaining the auth probe when useful. */
+  authMessage?: string;
+  /** true while the asynchronous version/sign-in probe is still running. */
+  authChecking?: boolean;
+  /** Probe completion timestamp (ms since epoch). */
+  authCheckedAt?: number;
 }
 
 /** One model the provider's model/list reported (frozen ModelOption).
@@ -1440,7 +1452,7 @@ export interface CodexSetupState {
   /** Provider actually launched this run. */
   launchProvider: "mock" | "synthetic-stdio" | "codex";
   /** Which source produced this launch's codex runtime (null = not codex). */
-  effectiveSource: "fixture" | "environment" | "saved" | "none" | null;
+  effectiveSource: "fixture" | "environment" | "saved" | "detected" | "none" | null;
   /** Executable this launch resolved (real mode only). */
   effectiveExecutable: string | null;
   /**
@@ -1477,7 +1489,17 @@ export interface AppInfo {
   dataRoot: string;
   providerId: string;
   providerLabel: string;
-  mock: true;
+  /** Bounded provider identities main exposed for per-chat routing. Only
+   *  adapters composed in main appear here; renderer input can never name
+   *  an executable or adapter instance. */
+  providerOptions?: {
+    id: ProviderKind;
+    label: string;
+    synthetic: boolean;
+    ready: boolean;
+  }[];
+  /** True only when the launch provider is synthetic/test-only. */
+  mock: boolean;
   /** Provider kind shown in the UI. */
   mode: "mock" | "synthetic-stdio" | "codex";
   /** F09: present (true) only when the provider runs `/compact` itself —
@@ -1488,7 +1510,8 @@ export interface AppInfo {
    *  commit message from the frozen prompt — the Commit sheet's "Write
    *  for me" is disabled with the frozen guidance otherwise. */
   supportsCommitMessage?: true;
-  /** Real CLI integration status — always not-configured in this phase. */
+  /** Legacy real-CLI integration surface. Detailed honest state lives in
+   *  `codex`; retained for shape compatibility. */
   realCli: { status: "not-configured" };
   /** Resolved executable + runtime version recorded before spawn (synthetic). */
   syntheticRuntime?: { executable: string; version: string };

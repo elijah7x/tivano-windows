@@ -1,23 +1,30 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-13.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Entry: resolves an isolated data root, opens the store under its lock,
 // recovers in-flight turns honestly, and creates one hardened window.
 //
 // Provider selection is a trusted-main decision:
-//   default                      → MockProvider (unchanged Phase-1 path)
+//   explicit test provider in development
+//                                → MockProvider / controlled synthetic child
+//   packaged, explicit Codex, or saved executable
+//                                → Codex (installed builds never silently
+//                                  fall through to a fake provider)
 //   TIVANO_PROVIDER=synthetic-stdio + TIVANO_SYNTHETIC_NODE=<abs exe>
 //                                → controlled synthetic child turns
 //   TIVANO_PROVIDER=codex + TIVANO_CODEX_FIXTURE=<abs .mjs>
 //                               + TIVANO_CODEX_NODE=<abs exe>
 //                                → offline Codex app-server protocol fixture
-//   TIVANO_PROVIDER=codex + TIVANO_CODEX_EXECUTABLE=<abs codex.exe>
-//                                → real Codex candidate — launch still
-//                                  gated on the process-tree capability
-//                                  (Windows Job helper); without it every
-//                                  send fails CODEX_REAL_UNAVAILABLE.
+//   TIVANO_PROVIDER=codex + explicit/saved/discovered codex.exe
+//                                → real Codex candidate using the user's own
+//                                  CLI sign-in — launch still gated on the
+//                                  process-tree capability (Windows Job
+//                                  helper); without it every send fails
+//                                  CODEX_REAL_UNAVAILABLE.
 // The renderer cannot influence any of this — env/executable/scenario are
-// fixed here and read once. Nothing here reads host credentials, inherits
-// the production environment, or touches real CLIs unguarded.
+// fixed here and read once. Tivano never reads host credential files; a real
+// child intentionally inherits the login environment under the frozen
+// ProviderRegistry contract, while fixture children keep the app-private
+// whitelisted environment.
 
 import {
   app,
@@ -45,6 +52,7 @@ import {
   type SyntheticScenario,
 } from "./syntheticStdioProvider";
 import { CodexAppServerProvider } from "./codexAppServerProvider";
+import { probeCodexInstallation } from "./codexStatusProbe";
 import {
   CODEX_SCHEMA_PIN,
   CodexSetup,
@@ -55,6 +63,8 @@ import {
   type CodexRuntimeConfig,
 } from "./codexRuntimeConfig";
 import type { ProviderAdapter, WorkspaceGrant } from "./provider";
+import { launchProviderRoute, shouldPinUnconfiguredCodex } from "./providerSelection";
+import { composeProviderAdapters } from "./providerRegistry";
 import type { SpawnSpec } from "./stdioTransport";
 import {
   normalizeOsAccentHex,
@@ -328,15 +338,33 @@ async function makeProvider(): Promise<ProviderAdapter> {
   // explicit TIVANO_PROVIDER (synthetic/mock/unknown keep their behavior).
   const savedExe = store.state.settings.codexExecutable?.trim() || undefined;
   const explicitProvider = process.env.TIVANO_PROVIDER;
-  if (explicitProvider === "codex" || (explicitProvider === undefined && savedExe !== undefined)) {
+  // Frozen ProviderRegistry bootstrap: installed builds never fall through
+  // to a fake provider. Codex is selected when explicitly requested, saved,
+  // or whenever a packaged build has no explicitly permitted test provider —
+  // the unconfigured Codex card is the honest zero-provider state there.
+  // Development launches keep the deterministic mock default; an uninstalled
+  // development machine can still opt into discovery explicitly with
+  // TIVANO_PROVIDER=codex. Offline packaged smoke harnesses must set the
+  // separate test-only switch as well as TIVANO_PROVIDER, so a single leaked
+  // provider variable can never route an installed build onto a fake adapter.
+  const launchInput = {
+    explicitProvider,
+    savedExecutable: savedExe,
+    isPackaged: app.isPackaged,
+    testProvidersAllowed: process.env.TIVANO_ALLOW_TEST_PROVIDER === "1",
+  };
+  const route = launchProviderRoute(launchInput);
+  const pinUnconfiguredCodex = shouldPinUnconfiguredCodex(launchInput);
+  if (route === "codex") {
     // The attested packaged-helper verdict — awaited once here; the probe
     // itself has been running since module load in parallel with Electron.
     const treeCapability = (await packagedTreeProbe) ?? undefined;
     codexRuntime = resolveCodexRuntime(process.env, dataRoot, {
       ...(treeCapability ? { treeCapability } : {}),
-      ...(savedExe ? { savedExecutable: savedExe } : {}),
+      ...(savedExe && !pinUnconfiguredCodex ? { savedExecutable: savedExe } : {}),
+      ...(pinUnconfiguredCodex ? { forceUnconfigured: true } : {}),
     });
-    return new CodexAppServerProvider({
+    const codexAdapter = new CodexAppServerProvider({
       config: codexRuntime,
       clientVersion: app.getVersion(),
       lookupBinding: (tid) => engine!.lookupProviderThread(tid),
@@ -347,12 +375,23 @@ async function makeProvider(): Promise<ProviderAdapter> {
       // thread's config.mcp_servers (live-read per bind).
       mcpServers: () => engine!.snapshot().settings.mcpServers ?? [],
     });
+    // Frozen ProviderRegistry: even when this slice ships only the Codex
+    // production binding, turns are routed through the registry boundary so
+    // later provider adapters attach without changing Engine/session ownership.
+    return composeProviderAdapters("codex", [
+      { id: "codex", adapter: codexAdapter },
+    ]);
   }
-  if (process.env.TIVANO_PROVIDER !== "synthetic-stdio") {
+  if (explicitProvider !== "synthetic-stdio") {
     const mockOpts: ConstructorParameters<typeof MockProvider>[0] = {};
     if (process.env.TIVANO_MOCK_TICK_MS)
       mockOpts.tickMs = Number(process.env.TIVANO_MOCK_TICK_MS);
-    return new MockProvider(mockOpts);
+    // Offline fixtures stand in for the Codex-shaped launch default while
+    // keeping their synthetic descriptor honest; the registry boundary is
+    // the same one production Codex uses.
+    return composeProviderAdapters("codex", [
+      { id: "codex", adapter: new MockProvider(mockOpts) },
+    ]);
   }
   // Synthetic stdio: executable is an explicit absolute Node path supplied
   // by the bootstrap/test harness. Recording the resolved executable and
@@ -377,7 +416,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       })()
     : undefined;
 
-  return new SyntheticStdioProvider({
+  const syntheticAdapter = new SyntheticStdioProvider({
     scenario,
     ...(runtimeInfo ? { runtimeInfo } : {}),
     makeSpec(workspaceDir, sc) {
@@ -393,6 +432,9 @@ async function makeProvider(): Promise<ProviderAdapter> {
       };
     },
   });
+  return composeProviderAdapters("codex", [
+    { id: "codex", adapter: syntheticAdapter },
+  ]);
 }
 
 let win: BrowserWindow | null = null;
@@ -535,7 +577,21 @@ bootstrap = app.whenReady().then(async () => {
       return null;
     }
   };
-  if (codexRuntime) engine.codexInfo = codexInfoFor(codexRuntime);
+  if (codexRuntime) {
+    const initialCodexInfo = codexInfoFor(codexRuntime);
+    // A real, tree-capable installation is checked asynchronously below;
+    // until that probe lands its sign-in state is unknown rather than a
+    // fabricated signed-in/signed-out verdict (frozen ProviderStatus).
+    if (
+      codexRuntime.mode === "real" &&
+      codexRuntime.treeCapability.supported &&
+      codexRuntime.treeCapability.runCapable === true
+    ) {
+      initialCodexInfo.auth = "unknown";
+      initialCodexInfo.authChecking = true;
+    }
+    engine.codexInfo = initialCodexInfo;
+  }
   engine.systemAccentColor = readSystemAccentColor();
   engine.noteStoreRecovery(store.recoveredFrom, store.recoveredSegmentsFrom);
   // Rebuild authorized workspace grants from the persisted file — each
@@ -700,10 +756,11 @@ bootstrap = app.whenReady().then(async () => {
   const broadcast: ReturnType<typeof forwardEvents> = (e) => {
     broadcastToMain(e);
     // Quick chat is a second persistent renderer: it must observe the
-    // low-frequency state it renders (settings, chat rows for mentions and
+    // low-frequency state it renders (provider info, settings, chat rows for mentions and
     // slash recency), or a hidden/reopened panel keeps stale presets.
     if (
-      (e.type === "settings-changed" ||
+      (e.type === "app-info-changed" ||
+        e.type === "settings-changed" ||
         e.type === "thread-added" ||
         e.type === "thread-updated" ||
         e.type === "thread-removed" ||
@@ -713,6 +770,42 @@ bootstrap = app.whenReady().then(async () => {
     )
       forwardEvents(quickWin.webContents)(e);
   };
+  // Frozen ProviderRegistry.refresh(.codex): probe version and the CLI's
+  // own login status after bootstrap, inside the attested Job-helper. The
+  // renderer receives a whole replacement AppInfo; no credential file is
+  // ever opened by Tivano itself.
+  if (codexRuntime?.mode === "real" && eng.codexInfo) {
+    const probedRuntime = codexRuntime;
+    void probeCodexInstallation(probedRuntime)
+      .then((status) => {
+        const base = codexInfoFor(probedRuntime);
+        eng.codexInfo = {
+          ...base,
+          state: status.state === "unsupported" ? "unsupported" : base.state,
+          cliVersion: status.version,
+          auth: status.auth,
+          ...(status.authMessage ? { authMessage: status.authMessage } : {}),
+          ...(status.reason ? { reason: status.reason } : {}),
+          authChecking: false,
+          authCheckedAt: status.checkedAt,
+        };
+        if (win && !win.isDestroyed())
+          broadcast({ type: "app-info-changed", info: eng.info });
+      })
+      .catch((err) => {
+        const base = codexInfoFor(probedRuntime);
+        eng.codexInfo = {
+          ...base,
+          auth: "unknown",
+          authChecking: false,
+          authCheckedAt: Date.now(),
+          authMessage: err instanceof Error ? err.message : String(err),
+        };
+        if (win && !win.isDestroyed())
+          broadcast({ type: "app-info-changed", info: eng.info });
+      });
+  }
+
   const onAccentColorChanged = (_event: Electron.Event, newColor: string) => {
     const next = normalizeOsAccentHex(newColor) ?? readSystemAccentColor();
     if (eng.systemAccentColor === next) return;
@@ -837,7 +930,7 @@ bootstrap = app.whenReady().then(async () => {
       effectiveExecutable: effExe,
       savedEffect,
       ...(savedBlockReason ? { savedBlockReason } : {}),
-      runtime: codexRuntime ? codexInfoFor(codexRuntime) : null,
+      runtime: codexRuntime ? (eng.codexInfo ?? codexInfoFor(codexRuntime)) : null,
       mutable: codexSetupMutable(),
     };
   };

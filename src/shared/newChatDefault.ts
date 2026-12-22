@@ -27,10 +27,14 @@ export interface NewChatPresetContext {
  *  bootstrap state) stay unavailable. */
 export function newChatProviderAvailable(
   providerId: string,
-  codex: Pick<CodexInfo, "state"> | null | undefined,
+  codex: Pick<CodexInfo, "state" | "auth"> | null | undefined,
 ): boolean {
   if (providerId !== "codex") return true;
-  return codex?.state === "fixture" || codex?.state === "configured-unverified";
+  if (codex?.state === "fixture") return true;
+  // Frozen ProviderRegistry.availableProviders: a real CLI counts only once
+  // the provider probe has positively reported signedIn. Unknown or
+  // signed-out real installations must not silently start a chat.
+  return codex?.state === "configured-unverified" && codex?.auth === "signedIn";
 }
 
 /** The preset a new chat starts from, or undefined for Last selection. */

@@ -110,6 +110,8 @@ function sourceLabel(
       return t("environment variable");
     case "saved":
       return t("saved setting");
+    case "detected":
+      return t("detected installation");
     case "none":
       return t("not configured");
     default:
@@ -529,7 +531,13 @@ export function SettingsModal(props: {
                       {codex.runtime.state === "fixture"
                         ? t("offline fixture (synthetic)")
                         : codex.runtime.state === "configured-unverified"
-                          ? t("configured — unverified")
+                          ? codex.runtime.authChecking
+                            ? t("Checking…")
+                            : codex.runtime.auth === "signedIn"
+                              ? t("Signed in")
+                              : codex.runtime.auth === "signedOut"
+                                ? t("Not signed in")
+                                : t("configured — unverified")
                           : codex.runtime.state === "unsupported"
                             ? t("unsupported")
                             : t("unconfigured")}

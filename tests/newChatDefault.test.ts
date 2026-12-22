@@ -101,14 +101,14 @@ function fakeQuickWorktrees(dataRoot: string): Pick<
 }
 
 const preset = () => ({
-  ...newHydraPair("mock"),
+  ...newHydraPair("codex"),
   name: "Synthetic team",
   orchestratorModel: "mock-lead",
   orchestratorEffort: "high",
 });
 
 describe("P2-42 new-chat preset helpers", () => {
-  const ctx = { hydraOn: true, providerId: "mock" };
+  const ctx = { hydraOn: true, providerId: "codex" };
 
   it("resolves only a saved preset on the running provider with Hydra on", () => {
     const p = preset();
@@ -126,7 +126,7 @@ describe("P2-42 new-chat preset helpers", () => {
     const p = preset();
     expect(newChatPresetStatus(undefined, [p], ctx)).toBe("last");
     expect(newChatPresetStatus(p.id, [p], ctx)).toBe("active");
-    expect(newChatPresetStatus(p.id, [p], { ...ctx, providerId: "codex" })).toBe("unavailable");
+    expect(newChatPresetStatus(p.id, [p], { ...ctx, providerId: "other-provider" })).toBe("unavailable");
     expect(newChatPresetStatus("gone", [p], ctx)).toBe("unavailable");
   });
 
@@ -231,7 +231,7 @@ describe("P2-42 engine: new chats start from the default preset", () => {
     expect(off.codexModel).toBeUndefined();
     // The choice is kept, not cleared, while unavailable.
     expect(engine.snapshot().settings.newThreadDefaultPairId).toBe(p.id);
-    engine.setSettings({ hydraPairs: [{ ...p, provider: "mock" }] });
+    engine.setSettings({ hydraPairs: [{ ...p, provider: "codex" }] });
     const back = engine.createThread(null, "new", { newChatDefault: true });
     expect(back.hydraPairId).toBe(p.id);
     expect(back.codexModel).toBe("mock-lead");
@@ -1057,7 +1057,10 @@ describe("P2-42 quick:send and Codex availability", () => {
   it("treats unconfigured, unsupported, or unknown Codex as unavailable for presets", () => {
     expect(newChatProviderAvailable("mock", undefined)).toBe(true);
     expect(newChatProviderAvailable("codex", { state: "fixture" })).toBe(true);
-    expect(newChatProviderAvailable("codex", { state: "configured-unverified" })).toBe(true);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified" })).toBe(false);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified", auth: "unknown" })).toBe(false);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified", auth: "signedOut" })).toBe(false);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified", auth: "signedIn" })).toBe(true);
     expect(newChatProviderAvailable("codex", { state: "unsupported" })).toBe(false);
     expect(newChatProviderAvailable("codex", { state: "unconfigured" })).toBe(false);
     expect(newChatProviderAvailable("codex", undefined)).toBe(false);

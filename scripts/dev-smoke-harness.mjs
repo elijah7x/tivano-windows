@@ -80,7 +80,7 @@ console.log(`workspace    : ${workspaceRoot}`);
 console.log(`evidence     : ${outDir}`);
 
 // Inherit the host env minus anything that could switch providers or
-// point the app at real credentials — same discipline as packaged smoke.
+// point the app at real credentials; the explicit mock provider is a test-only route.
 const STRIP = [
   /^TIVANO_PROVIDER/i, /^TIVANO_CODEX/i, /^TIVANO_SYNTHETIC/i,
   /^CODEX/i, /^SYNTHETIC/i, /^OPENAI/i, /^ANTHROPIC/i, /^GOOGLE_/i,
@@ -91,6 +91,7 @@ for (const [k, v] of Object.entries(process.env)) {
   if (STRIP.some((re) => re.test(k))) continue;
   childEnv[k] = v;
 }
+childEnv.TIVANO_PROVIDER = "mock";
 childEnv.TIVANO_WORKSPACE_ROOT = workspaceRoot;
 childEnv.TIVANO_MOCK_TICK_MS = "3";
 

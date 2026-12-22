@@ -117,21 +117,32 @@ Approvals (server→client requests):
 Resolved once in main; the renderer has no channel to it.
 
 - `fixture` — `TIVANO_CODEX_FIXTURE=<abs .mjs>` + `TIVANO_CODEX_NODE=<abs>`;
-  explicitly synthetic, never presented as a real CLI.
-- `real` — `TIVANO_CODEX_EXECUTABLE=<abs codex.exe>`; validated native path
-  (`.cmd/.bat`/shell/PATH probing refused), fixed argv `[-c, cli_auth_credentials_store="file", app-server]`.
-  **Launch additionally requires `treeCapability.supported`** — see below.
-- `unconfigured` — neither set; sends fail `CODEX_NOT_CONFIGURED`.
+  explicitly synthetic, never presented as a real CLI. Fixtures keep the
+  original app-private `CODEX_HOME` and credential-store pin below.
+- `real` — an explicit/saved `codex.exe` or a native executable discovered
+  on PATH/in ordinary install locations. Explicit paths and launch candidates
+  still reject `.cmd/.bat`, shell strings and wrappers; discovery probes only
+  ordinary local paths (including the nested native executable below a Windows
+  npm prefix), never UNC or `file:` locations. Real argv is fixed to
+  `["app-server"]`. **Launch additionally requires `treeCapability.supported`**
+  — see below.
+- `unconfigured` — no fixture or usable real candidate; sends fail
+  `CODEX_NOT_CONFIGURED`.
 - Both fixture and real set → refuse to guess (unconfigured + reason).
-- `CODEX_HOME` is app-private (`<dataRoot>/codex-home`, realpath-pinned),
-  persistent across restarts, never `~/.codex`; symlink/escape/config-link/
-  tmp-link CODEX_HOMEs are refused. `config.toml` gets a restricted
+- **P1-55 supersedes the former private-home rule for real Codex.** A real
+  child mirrors frozen `ProviderRegistry.environment(for:)`: it inherits the
+  login environment, prepends the executable directory to PATH, sets
+  `CODEX_HOME` to the user-owned explicit `CODEX_HOME` or `~/.codex`, and
+  therefore uses the user's own Codex sign-in. Tivano never reads
+  `auth.json` or another credential file itself.
+- Fixture/unconfigured bootstrap keeps `CODEX_HOME` app-private
+  (`<dataRoot>/codex-home`, realpath-pinned); symlink/escape/config-link/
+  tmp-link homes are refused. Its `config.toml` gets the restricted
   safe-format `cli_auth_credentials_store = "file"` policy — any table header,
   single-quoted value, duplicate/conflicting key or non-top-level form makes
   the file incompatible (`CODEX_CONFIG_INCOMPATIBLE`), never silently patched.
-  Child env is a whitelist:
-  `CODEX_HOME` + HOME-ish roots + `SystemRoot/SystemDrive/windir` on win32 —
-  no `PATH`, no API keys, no proxies.
+  The fixture child env remains a whitelist: `CODEX_HOME` + HOME-ish roots +
+  `SystemRoot/SystemDrive/windir` on win32 — no `PATH`, API keys or proxies.
 
 ## Process-tree gate — `providerProcessLifecycle.ts`
 

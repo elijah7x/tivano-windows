@@ -158,8 +158,13 @@ export async function runWelcomeChecks({
   // --- 2. Fresh unconfigured Codex launch: Start a chat disabled + checklist -
   const openLogDir = mkdtempSync(join(tmpdir(), "tivano-welcome-open-"));
   const openLog = join(openLogDir, "open.log");
+  const missingCodexExe = join(openLogDir, "missing-codex", "codex.exe");
   const s2 = await launchFresh(
-    { TIVANO_PROVIDER: "codex", TIVANO_TEST_OPEN_LOG: openLog },
+    {
+      TIVANO_PROVIDER: "codex",
+      TIVANO_CODEX_EXECUTABLE: missingCodexExe,
+      TIVANO_TEST_OPEN_LOG: openLog,
+    },
     "welcome-codex-unconfigured",
   );
   instances.push(s2);

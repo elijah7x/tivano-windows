@@ -212,6 +212,41 @@ describe("P2-39 provider model", () => {
     expect(configured.accounts).toEqual([
       { id: "codex-home", title: "Default account", detail: "home-synthetic-01", active: true },
     ]);
+    const signedIn = codexProvider(
+      appInfo({ mode: "codex", providerId: "codex" }),
+      setup({
+        runtime: {
+          state: "configured-unverified",
+          executable: "C:\synthetic\tools\codex.exe",
+          codexHomeId: "home-synthetic-01",
+          protocolPin: "0.118.0",
+          cliVersion: "0.118.0",
+          auth: "signedIn",
+          authMessage: "Logged in using ChatGPT",
+        },
+      }),
+    );
+    expect(signedIn.status).toBe("ready");
+    expect(signedIn.signedOut).toBe(false);
+    expect(signedIn.accounts[0]).toMatchObject({
+      title: "Signed in through Codex CLI",
+      detail: "Logged in using ChatGPT",
+    });
+    const signedOut = codexProvider(
+      appInfo({ mode: "codex", providerId: "codex" }),
+      setup({
+        runtime: {
+          state: "configured-unverified",
+          executable: "C:\synthetic\tools\codex.exe",
+          codexHomeId: "home-synthetic-01",
+          protocolPin: "0.118.0",
+          cliVersion: "0.118.0",
+          auth: "signedOut",
+        },
+      }),
+    );
+    expect(signedOut.status).toBe("attention");
+    expect(signedOut.signedOut).toBe(true);
     const unsupported = setup({ runtime: { state: "unsupported", protocolPin: "0.118.0", cliVersion: "unknown", reason: "Unsupported Codex CLI version" } });
     expect(codexProvider(appInfo(), unsupported).status).toBe("attention");
     expect(codexProvider(appInfo(), setup({ savedInvalidReason: "missing" })).status).toBe("attention");

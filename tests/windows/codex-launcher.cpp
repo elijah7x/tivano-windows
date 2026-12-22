@@ -11,9 +11,10 @@
 // Wire contract (identical to tests/fixtures/codex-app-server.mjs):
 //   stdio JSONL, no "jsonrpc" member, typed int ids for client requests,
 //   server requests carry ids 9000+, notifications have no id.
-//   The packaged app launches it as `codex.exe -c <policy> app-server`
-//   (basename is what the runtime validator pins; argv content is ignored
-//   here — the fixture serves unconditionally).
+//   The packaged real-mode app launches it as `codex.exe app-server`
+//   (basename is what the runtime validator pins). `--version` and
+//   `login status` answer the bounded installation probe; other argv
+//   serves the JSONL protocol unconditionally.
 //
 // Prompt-driven scenarios (the ones the packaged test needs):
 //   (default)      → turn/started + agentMessage deltas + completed
@@ -32,15 +33,16 @@
 //
 // Modes:
 //   codex-launcher.exe                      → serve the JSONL protocol
+//   codex-launcher.exe --version            → print a pinned synthetic version
+//   codex-launcher.exe login status         → print synthetic signed-in state
 //   codex-launcher.exe --grandchild <file>  → append identity, sleep
 //
 // Marker files (liveness/identity evidence the test reads): the launcher
-// writes %CODEX_HOME%\fixture-state\markers\launcher.json at startup and
+// writes %CODEX_HOME%\fixture-state\markers\launcher.json when the JSONL server starts,
 // each grandchild appends one line to %CODEX_HOME%\fixture-state\markers\
-// descendants.txt — CODEX_HOME is the only env the whitelisted payload
-// environment guarantees, so all evidence lives under the app-private
-// home. Every identity records pid + creation FILETIME so a reused pid
-// is provably a different process.
+// descendants.txt — the packaged test sets CODEX_HOME to its isolated
+// task directory, so all evidence lives inside that test root. Every identity
+// records pid + creation FILETIME so a reused pid is provably a different process.
 //
 // All stdout/stderr bytes are explicit UTF-8; no CRT locale assumptions.
 
@@ -750,6 +752,16 @@ int wmain(int argc, wchar_t** argv) {
   // `--grandchild <markerFile>` — descendant mode (never serves).
   if (argc >= 3 && std::wstring(argv[1]) == L"--grandchild")
     return runGrandchild(argv[2]);
+  // P1-55: answer the provider installation probe without entering the
+  // JSONL server. The text deliberately says this is synthetic evidence.
+  if (argc >= 2 && std::wstring(argv[1]) == L"--version") {
+    writeOut("codex 0.164.0\n");
+    return 0;
+  }
+  if (argc >= 3 && std::wstring(argv[1]) == L"login" && std::wstring(argv[2]) == L"status") {
+    writeOut("Logged in using ChatGPT (synthetic offline fixture)\n");
+    return 0;
+  }
   // Any other argv (e.g. `-c <policy> app-server`) is accepted and ignored:
   // the fixture serves unconditionally, mirroring the mjs fixture which is
   // likewise launched with a fixed script argv.

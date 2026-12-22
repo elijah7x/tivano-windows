@@ -59,6 +59,9 @@ export interface ProviderEntry {
   windowsSupported: boolean;
   unsupportedReason?: string | undefined;
   signedOut?: boolean | undefined;
+  checking?: boolean | undefined;
+  auth?: "unknown" | "signedOut" | "signedIn" | undefined;
+  authMessage?: string | undefined;
 }
 
 interface ProviderSpec {
@@ -285,12 +288,19 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
   const savedBlocked = Boolean(setup?.savedExecutable && setup.savedEffect === "blocked");
   const savedPending = Boolean(setup?.savedExecutable && setup.savedEffect === "pending-restart");
   const setupProblem = Boolean(setup?.savedInvalidReason) || savedBlocked || savedPending;
+  const signedIn = fixture || runtime?.auth === "signedIn";
+  const signedOut = !fixture && runtime?.auth === "signedOut";
+  const checking = Boolean(!fixture && runtime?.authChecking);
   const status: ProviderListStatus =
-    state === "unsupported" || state === "configured-unverified" || runtime?.reason || setupProblem
+    state === "unsupported"
       ? "attention"
-      : fixture
-        ? "ready"
-        : "notInstalled";
+      : state === "unconfigured" && !runtime?.reason && !setupProblem
+        ? "notInstalled"
+        : runtime?.reason || setupProblem || signedOut || (!fixture && runtime?.auth !== "signedIn" && !checking)
+          ? "attention"
+          : signedIn
+            ? "ready"
+            : "attention";
   const reason = runtime?.reason ?? setup?.savedInvalidReason ?? (savedBlocked ? setup?.savedBlockReason : undefined);
   const version = runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined;
   return {
@@ -309,7 +319,14 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
     accounts:
       state === "unconfigured" && !setup?.savedExecutable
         ? []
-        : [{ id: "codex-home", title: "Default account", detail: runtime?.codexHomeId, active: true }],
+        : [
+          {
+            id: "codex-home",
+            title: runtime?.auth === "signedIn" ? "Signed in through Codex CLI" : "Default account",
+            detail: runtime?.authMessage ?? runtime?.codexHomeId,
+            active: true,
+          },
+        ],
     agentName: spec.agentName,
     accountLabel: spec.accountLabel,
     executableName: spec.executableName,
@@ -318,6 +335,10 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
     installUrl: spec.installUrl,
     supportsSignIn: spec.supportsSignIn,
     windowsSupported: true,
+    signedOut,
+    checking,
+    ...(runtime?.auth ? { auth: runtime.auth } : {}),
+    ...(runtime?.authMessage ? { authMessage: runtime.authMessage } : {}),
   };
 }
 

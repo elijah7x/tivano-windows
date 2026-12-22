@@ -253,6 +253,7 @@ export function registerIpc(opts: IpcOptions): () => void {
       {
         workspaceDefault: p.applyWorkspaceDefault !== false,
         newChatDefault: true,
+        ...(p.provider !== undefined ? { provider: p.provider } : {}),
       },
     ),
   );
@@ -1125,10 +1126,10 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("codex:save", () => codexSetup().save());
   handle("codex:clear", () => codexSetup().clear());
 
-  // Per-thread model/effort overrides (F17). The catalog read takes no
-  // payload — provider-owned state only; set-model resolves ids from the
-  // caller but never guesses usability.
-  handle("models:list", () => engine.codexModels());
+  // Per-thread model/effort overrides (F17). The catalog read names only a
+  // bounded provider identity — provider-owned state only; set-model resolves
+  // ids from the caller but never guesses usability.
+  handle("models:list", (p) => engine.codexModels(p.provider));
   // F18: real stdio probe — spawns the configured command, MCP
   // initialize + tools/list, child always killed before returning.
   handle("mcp:probe", (p) => probeMcpServer(p));
@@ -1176,7 +1177,15 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("chimera:start-role-analysis", () => engine.startChimeraRoleAnalysis());
   handle("chimera:apply-role-proposal", (p) => engine.applyChimeraRoleProposal(p.items));
   handle("threads:set-model", (p) =>
-    engine.setThreadModel(p.threadId, p.model, p.effort, p.fastTier, p.hydraPairId),
+    engine.setThreadModel(
+      p.threadId,
+      p.model,
+      p.effort,
+      p.fastTier,
+      p.hydraPairId,
+      true,
+      p.provider,
+    ),
   );
   handle("followUps:enqueue", (p) =>
     engine.enqueueFollowUp(p.threadId, p.text, {

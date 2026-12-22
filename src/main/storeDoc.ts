@@ -508,12 +508,11 @@ const vChimeraPickMap: Validator<Record<string, import("../shared/chimera").Chim
   return out;
 };
 
-// F17 model-list slices — provider fixed to the one adapter this build
-// ships; preference keys carry the pin-id shape "provider/modelID" and
-// only reconcile against the live catalog at render time (a pin whose
-// model a provider never reports still loads and shows by id).
+// F17 model-list slices — pins carry the frozen provider/modelID identity
+// shape and only reconcile against the live catalog at render time (a pin
+// whose model a provider never reports still loads and shows by id).
 const vModelPin = vObject({
-  provider: vEnum(["codex"] as const),
+  provider: vEnum(PROVIDER_KINDS),
   modelID: vNonEmptyString(200),
 });
 const vModelSection = vObject({
@@ -720,6 +719,7 @@ const vSettings = vObject({
   lastHydraPairId: vOptional(vNonEmptyString(120)),
   lastNewChatPairId: vOptional(vNonEmptyString(120)),
   lastNewChatModel: vOptional(vModelPin),
+  lastNewChatProvider: vOptional(vEnum(PROVIDER_KINDS)),
   newThreadDefaultPairId: vOptional(vNonEmptyString(120)),
   // P1-36: the sub-agent mode new chats seed from — optional so every
   // pre-P1-36 store loads verbatim; absent = derived per chat.

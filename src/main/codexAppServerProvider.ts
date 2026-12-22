@@ -3226,7 +3226,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
       id: CODEX_PROVIDER_ID,
       label,
       mode: "codex",
-      synthetic: true,
+      synthetic: this.config.mode === "fixture",
       runtimeInfo: {
         executable:
           this.config.mode === "fixture"

@@ -14,6 +14,7 @@ import { Store } from "../src/main/store";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
 import { LocalControlService } from "../src/main/localControl";
+import { composeProviderAdapters } from "../src/main/providerRegistry";
 import {
   RemoteMcpService,
   normalizedPublicUrl,
@@ -35,7 +36,12 @@ function rig() {
   dirs.push(root);
   const store = new Store(root);
   store.open();
-  const engine = new Engine(store, new MockProvider({ tickMs: 2 }), root, "1.0.0-test");
+  const engine = new Engine(
+    store,
+    composeProviderAdapters("codex", [{ id: "codex", adapter: new MockProvider({ tickMs: 2 }) }]),
+    root,
+    "1.0.0-test",
+  );
   const lc = new LocalControlService(engine, root, "dev");
   const rm = new RemoteMcpService({
     engine,

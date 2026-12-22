@@ -591,6 +591,69 @@ describe("P0-22 finish weather flashes", () => {
   });
 });
 
+describe("P1-55 app-info provider probe events", () => {
+  it("replaces snapshot.info after hydration and notifies", () => {
+    const store = new ClientStore(async () => ({}));
+    const s = snap(5);
+    store.hydrate(s, store.beginHydration());
+    const next = {
+      ...s.info,
+      codex: {
+        state: "configured-unverified" as const,
+        protocolPin: "0.164.0+6aaac694",
+        cliVersion: "0.164.0",
+        auth: "signedIn" as const,
+      },
+    };
+    let notified = 0;
+    const unsub = store.subscribe(() => { notified += 1; });
+    store.onBridgeEvent({ type: "app-info-changed", info: next });
+    unsub();
+    expect(notified).toBe(1);
+    expect(store.snapshot!.info.codex?.auth).toBe("signedIn");
+    expect(store.snapshot!.info.codex?.cliVersion).toBe("0.164.0");
+  });
+
+  it("preserves a newer pre-hydration accent when applying a provider probe", () => {
+    const store = new ClientStore(async () => ({}));
+    const gen = store.beginHydration();
+    const base = snap(5);
+    const next = {
+      ...base.info,
+      systemAccentColor: null,
+      codex: {
+        state: "configured-unverified" as const,
+        protocolPin: "0.164.0+6aaac694",
+        cliVersion: "0.164.0",
+        auth: "signedIn" as const,
+      },
+    };
+    store.onBridgeEvent({ type: "app-info-changed", info: next });
+    store.onBridgeEvent({ type: "system-accent-changed", accentColor: "112233" });
+    store.hydrate(base, gen);
+    expect(store.snapshot!.info.codex?.auth).toBe("signedIn");
+    expect(store.snapshot!.info.systemAccentColor).toBe("112233");
+  });
+
+  it("retains a provider probe that lands before hydration", () => {
+    const store = new ClientStore(async () => ({}));
+    const gen = store.beginHydration();
+    const base = snap(5);
+    const next = {
+      ...base.info,
+      codex: {
+        state: "configured-unverified" as const,
+        protocolPin: "0.164.0+6aaac694",
+        cliVersion: "0.164.0",
+        auth: "signedOut" as const,
+      },
+    };
+    store.onBridgeEvent({ type: "app-info-changed", info: next });
+    store.hydrate(base, gen);
+    expect(store.snapshot!.info.codex?.auth).toBe("signedOut");
+  });
+});
+
 describe("P2-51 system-accent-changed event", () => {
   it("updates snapshot.info.systemAccentColor and notifies subscribers after hydration", () => {
     const store = new ClientStore(async () => ({}));

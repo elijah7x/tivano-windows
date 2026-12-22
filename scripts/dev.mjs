@@ -17,6 +17,9 @@ const electronBin = require("electron");
 // propagate it (or debugger leftovers) into the dev instance.
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
+// Development launches stay deterministic by default; set TIVANO_PROVIDER
+// explicitly (for example to codex) when testing a real provider route.
+if (env.TIVANO_PROVIDER === undefined) env.TIVANO_PROVIDER = "mock";
 
 const child = spawn(electronBin, [root, ...process.argv.slice(2)], {
   stdio: "inherit",

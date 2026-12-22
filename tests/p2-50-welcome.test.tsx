@@ -132,6 +132,56 @@ describe("P2-50 first-launch WelcomeView & readiness rules", () => {
     expect(codexConfigured[0]?.isInstalled).toBe(true);
     expect(codexConfigured[0]?.auth).toBe("signedOut");
 
+    const codexSignedIn = resolveWelcomeProviders(
+      baseInfo({
+        mode: "codex",
+        providerId: "codex",
+        providerLabel: "Codex",
+        codex: {
+          state: "configured-unverified",
+          protocolPin: "0.164.0+6aaac694",
+          cliVersion: "0.164.0",
+          auth: "signedIn",
+        },
+      }),
+    );
+    expect(codexSignedIn.filter(isProviderReady)).toHaveLength(1);
+    expect(codexSignedIn[0]?.auth).toBe("signedIn");
+
+    const codexUnsupportedEvenIfSignedIn = resolveWelcomeProviders(
+      baseInfo({
+        mode: "codex",
+        providerId: "codex",
+        providerLabel: "Codex",
+        codex: {
+          state: "unsupported",
+          protocolPin: "0.164.0+6aaac694",
+          cliVersion: "0.164.0",
+          auth: "signedIn",
+          reason: "synthetic unsupported reason",
+        },
+      }),
+    );
+    expect(codexUnsupportedEvenIfSignedIn.filter(isProviderReady)).toHaveLength(0);
+    expect(codexUnsupportedEvenIfSignedIn[0]?.auth).toBe("signedOut");
+
+    const codexChecking = resolveWelcomeProviders(
+      baseInfo({
+        mode: "codex",
+        providerId: "codex",
+        providerLabel: "Codex",
+        codex: {
+          state: "configured-unverified",
+          protocolPin: "0.164.0+6aaac694",
+          cliVersion: "unknown",
+          auth: "unknown",
+          authChecking: true,
+        },
+      }),
+    );
+    expect(codexChecking.filter(isProviderReady)).toHaveLength(0);
+    expect(codexChecking[0]?.isChecking).toBe(true);
+
     const codexUnconfigured = resolveWelcomeProviders(
       baseInfo({
         mode: "codex",

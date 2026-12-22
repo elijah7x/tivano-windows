@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildCodexEnv,
   CODEX_ONE_SHOT_CONFIG_ARGS,
+  detectCodexExecutable,
   codexAppServerArgs,
   resolveCodexHome,
   resolveCodexRuntime,
@@ -26,6 +27,28 @@ function freshRoot(): string {
 afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
+
+/** Directory links use junctions on Windows (no special privilege); file
+ *  symlinks still depend on Developer Mode/admin rights, so that one host
+ *  capability is detected instead of hiding implementation failures. */
+function linkDir(target: string, path: string): void {
+  symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+}
+
+function hostCanSymlinkFiles(): boolean {
+  if (process.platform !== "win32") return true;
+  const d = mkdtempSync(join(tmpdir(), "tivano-linkprobe-"));
+  dirs.push(d);
+  try {
+    const target = join(d, "target.txt");
+    writeFileSync(target, "x");
+    symlinkSync(target, join(d, "link.txt"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+const canSymlinkFiles = hostCanSymlinkFiles();
 
 describe("validateCodexExecutable", () => {
   it("rejects non-absolute, .cmd/.bat, and non-codex basenames", () => {
@@ -86,11 +109,11 @@ describe("resolveCodexHome", () => {
   it("refuses a codex-home symlink pointing outside the data root", () => {
     const root = freshRoot();
     const outside = freshRoot();
-    symlinkSync(outside, join(root, "codex-home"), "dir");
+    linkDir(outside, join(root, "codex-home"));
     expect(() => resolveCodexHome(root)).toThrow(/CODEX_HOME_UNSAFE/);
   });
 
-  it("refuses a config.toml that is a link to an external file", () => {
+  it.skipIf(!canSymlinkFiles)("refuses a config.toml that is a link to an external file", () => {
     const root = freshRoot();
     const home = join(root, "codex-home");
     mkdirSync(home);
@@ -160,14 +183,14 @@ describe("resolveCodexHome", () => {
     const root = freshRoot();
     const home = join(root, "codex-home");
     mkdirSync(home);
-    symlinkSync(freshRoot(), join(home, "tmp"), "dir");
+    linkDir(freshRoot(), join(home, "tmp"));
     expect(() => resolveCodexHome(root)).toThrow(/CODEX_HOME_UNSAFE/);
   });
 });
 
 describe("resolveCodexRuntime", () => {
   it("nothing set → unconfigured", () => {
-    const c = resolveCodexRuntime({}, freshRoot());
+    const c = resolveCodexRuntime({ PATH: "" }, freshRoot());
     expect(c.mode).toBe("unconfigured");
     // argv pins the credential store too — config alone is never trusted
     // to keep the policy.
@@ -265,6 +288,167 @@ describe("resolveCodexRuntime", () => {
     expect(c.mode).toBe("real");
     expect(c.treeCapability).toBe(verdict);
     expect(c.realUnavailableReason).toContain("hash mismatch");
+  });
+});
+
+describe("P1-55 Codex discovery and user sign-in", () => {
+  const attested = {
+    supported: true as const,
+    platform: "win32" as const,
+    mechanism: "windows-job-object" as const,
+    helperPath: "D:\pkg\resources\job-helper\tivano-job-helper.exe",
+    helperVersion: "1.1.0",
+  };
+
+  it("finds a native codex.exe on PATH without probing UNC or script shims", () => {
+    const d = freshRoot();
+    const bin = join(d, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "codex.cmd"), "@echo off");
+    const exe = join(bin, "codex.exe");
+    writeFileSync(exe, "MZ");
+    const pathValue = ["\\\\server\\share", "//server/share", "file:///c:/tools", bin].join(";");
+    expect(detectCodexExecutable({ PATH: pathValue }, "win32")).toBe(realpathSync(exe));
+  });
+
+  it("falls back to ordinary install locations after PATH", () => {
+    const d = freshRoot();
+    const dir = join(d, "Codex");
+    mkdirSync(dir);
+    const exe = join(dir, "codex.exe");
+    writeFileSync(exe, "MZ");
+    expect(detectCodexExecutable({ PATH: "", ProgramFiles: d }, "win32")).toBe(realpathSync(exe));
+    const home = join(freshRoot(), "home");
+    const localBin = join(home, ".local", "bin");
+    mkdirSync(localBin, { recursive: true });
+    const localExe = join(localBin, "codex.exe");
+    writeFileSync(localExe, "MZ");
+    expect(detectCodexExecutable({ PATH: "", USERPROFILE: home }, "win32")).toBe(realpathSync(localExe));
+    const npmPrefix = join(freshRoot(), "npm");
+    const nested = join(
+      npmPrefix,
+      "node_modules",
+      "@openai",
+      "codex",
+      "node_modules",
+      "@openai",
+      "codex-win32-x64",
+      "vendor",
+      "x86_64-pc-windows-msvc",
+      "bin",
+    );
+    mkdirSync(nested, { recursive: true });
+    const nestedExe = join(nested, "codex.exe");
+    writeFileSync(nestedExe, "MZ");
+    // The npm prefix may appear either on PATH or as APPDATA\npm; in both
+    // cases only the nested native executable is accepted, never codex.cmd.
+    writeFileSync(join(npmPrefix, "codex.cmd"), "@echo off");
+    expect(detectCodexExecutable({ PATH: npmPrefix }, "win32")).toBe(realpathSync(nestedExe));
+    expect(detectCodexExecutable({ PATH: "", APPDATA: join(npmPrefix, "..") }, "win32")).toBe(realpathSync(nestedExe));
+  });
+
+  it("an invalid explicit executable never falls through to a detected one", () => {
+    const d = freshRoot();
+    const bin = join(d, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "codex.exe"), "MZ");
+    const c = resolveCodexRuntime(
+      { TIVANO_CODEX_EXECUTABLE: join(d, "codex.bat"), PATH: bin },
+      freshRoot(),
+      { platform: "win32", treeCapability: attested },
+    );
+    expect(c.mode).toBe("unconfigured");
+    expect(c.realUnavailableReason).toContain("CODEX_EXECUTABLE_INVALID");
+  });
+
+  it("forceUnconfigured ignores fixtures, explicit paths, saved paths and host discovery", () => {
+    const d = freshRoot();
+    const bin = join(d, "bin");
+    mkdirSync(bin);
+    const exe = join(bin, "codex.exe");
+    writeFileSync(exe, "MZ");
+    const dataRoot = freshRoot();
+    const privateHome = resolveCodexHome(dataRoot);
+    const c = resolveCodexRuntime(
+      {
+        PATH: bin,
+        TIVANO_CODEX_EXECUTABLE: exe,
+        TIVANO_CODEX_FIXTURE: join(d, "fixture.mjs"),
+        TIVANO_CODEX_NODE: join(d, "node.exe"),
+        CODEX_HOME: join(d, "user-codex-home"),
+      },
+      dataRoot,
+      {
+        platform: "win32",
+        treeCapability: attested,
+        savedExecutable: exe,
+        forceUnconfigured: true,
+      },
+    );
+    expect(c.mode).toBe("unconfigured");
+    expect(c.configuredFrom).toBe("none");
+    expect(c.executable).toBeUndefined();
+    expect(c.usesUserSignIn).toBeUndefined();
+    expect(c.codexHome).toBe(privateHome.codexHome);
+    expect(c.codexHomeId).toBe(privateHome.codexHomeId);
+    expect(c.realUnavailableReason).toBeUndefined();
+  });
+
+  it("detected real mode uses the user's Codex home and login environment", () => {
+    const d = freshRoot();
+    const bin = join(d, "bin");
+    mkdirSync(bin);
+    const exe = join(bin, "codex.exe");
+    writeFileSync(exe, "MZ");
+    const userHome = join(d, "user-codex-home");
+    const c = resolveCodexRuntime(
+      {
+        PATH: bin,
+        CODEX_HOME: userHome,
+        OPENAI_API_KEY: "synthetic-test-key",
+        USERPROFILE: d,
+      },
+      freshRoot(),
+      { platform: "win32", treeCapability: attested },
+    );
+    expect(c.mode).toBe("real");
+    expect(c.configuredFrom).toBe("detected");
+    expect(c.executable).toBe(realpathSync(exe));
+    expect(c.usesUserSignIn).toBe(true);
+    expect(c.codexHome).toBe(userHome);
+    expect(c.args).toEqual(["app-server"]);
+    expect(c.env.CODEX_HOME).toBe(userHome);
+    expect(c.env.OPENAI_API_KEY).toBe("synthetic-test-key");
+    expect(c.env.HOME).not.toBe(c.codexHome);
+    expect((c.env.PATH ?? c.env.Path)!.startsWith(bin)).toBe(true);
+  });
+
+  it("a UNC CODEX_HOME is never synchronously probed or adopted", () => {
+    const d = freshRoot();
+    const exe = join(d, "codex.exe");
+    writeFileSync(exe, "MZ");
+    const c = resolveCodexRuntime(
+      { TIVANO_CODEX_EXECUTABLE: exe, PATH: "", CODEX_HOME: String.fromCharCode(92,92)+"server"+String.fromCharCode(92)+"share" },
+      freshRoot(),
+      { platform: "win32", treeCapability: attested },
+    );
+    expect(c.mode).toBe("real");
+    expect(c.codexHome).not.toContain("server");
+    expect(c.codexHome).toBe(join(homedir(), ".codex"));
+  });
+
+  it("explicit real mode defaults CODEX_HOME to the user's ~/.codex without writing it", () => {
+    const d = freshRoot();
+    const exe = join(d, "codex.exe");
+    writeFileSync(exe, "MZ");
+    const c = resolveCodexRuntime(
+      { TIVANO_CODEX_EXECUTABLE: exe, PATH: "" },
+      freshRoot(),
+      { platform: "win32", treeCapability: attested },
+    );
+    expect(c.mode).toBe("real");
+    expect(c.codexHome).toBe(join(homedir(), ".codex"));
+    expect(c.usesUserSignIn).toBe(true);
   });
 });
 

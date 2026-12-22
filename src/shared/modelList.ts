@@ -12,9 +12,9 @@ import {
   type HydraPair,
 } from "./hydra";
 
-/** Frozen ProviderKind — this build ships one provider adapter. The field
- *  rides along so stored pins keep the frozen identity shape. */
-export type ModelPinProvider = "codex";
+/** Frozen ProviderKind carried on every pin so one list can organize models
+ *  across independent providers without collapsing their identities. */
+export type ModelPinProvider = import("./types").ProviderKind;
 
 /** Frozen ModelPin — `id` is "provider/modelID". */
 export interface ModelPin {
@@ -1134,8 +1134,9 @@ export function resolveRecentPickerPair(
 export function resolveRecentPickerModel<T extends ModelRowLike>(
   entries: readonly PickerEntry<T>[],
   lastNewChatModel: ModelPin | undefined,
+  provider: ModelPinProvider = "codex",
 ): PickerEntry<T> | undefined {
-  if (!lastNewChatModel || lastNewChatModel.provider !== "codex") return undefined;
+  if (!lastNewChatModel || lastNewChatModel.provider !== provider) return undefined;
   return entries.find((e) => e.modelId === lastNewChatModel.modelID);
 }
 
