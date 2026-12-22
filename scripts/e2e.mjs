@@ -970,8 +970,13 @@ try {
   // ---- session 9: codex unconfigured → honest not-configured error ----
   // Needs a workspace-bound project thread so the send reaches provider.start
   // — the workspace gate correctly intercepts projectless threads first.
+  const missingCodexExe = join(dataRoot, "missing-codex", "codex.exe");
   const s9 = await launch(
-    { TIVANO_PROVIDER: "codex", TIVANO_WORKSPACE_ROOT: workspaceRoot },
+    {
+      TIVANO_PROVIDER: "codex",
+      TIVANO_CODEX_EXECUTABLE: missingCodexExe,
+      TIVANO_WORKSPACE_ROOT: workspaceRoot,
+    },
     "s9-codex-unconfigured",
   );
   instances.push(s9);
