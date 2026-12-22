@@ -36,7 +36,6 @@ import {
   NewerStoreError,
   checkThreadIntegrity,
   validateColdStoreHead,
-  validateStoreFile,
   validateStoreHead,
   validateTurnSegment,
 } from "./storeDoc";
@@ -1121,7 +1120,18 @@ export class Store {
         backup = join(this.root, `store-before-archive-split-${stamp}-${randomUUID().slice(0, 8)}.json`);
       if (!isPathInsideRoot(this.root, backup))
         throw new Error(`refusing to write archive split backup through a link: ${backup}`);
-      copyFileSync(this.file, backup);
+      const tmp = join(this.root, `.split-backup-${process.pid}-${randomUUID()}.tmp`);
+      try {
+        copyFileSync(this.file, tmp);
+        renameSync(tmp, backup);
+      } catch (err) {
+        try {
+          rmSync(tmp, { force: true });
+        } catch {
+          /* best-effort cleanup */
+        }
+        throw err;
+      }
       this.archiveSplitCopyDone = true;
     }
 

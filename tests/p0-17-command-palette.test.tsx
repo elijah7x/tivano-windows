@@ -48,6 +48,7 @@ function renderPalette() {
       onClose: () => {},
       onToggleDock: () => {},
       onToggleChanges: () => {},
+      onArchiveThread: () => {},
       onOpenSettings: () => {},
     }));
   } finally {

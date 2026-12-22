@@ -547,7 +547,7 @@ export class Engine {
       thread.messages.push({
         // Stable within the thread: when a repaired segment already carries
         // the warning, the repair merge's id dedupe keeps exactly one copy.
-        id: `unreadable-history-${id}`,
+        id: `unreadable-history-${createHash("sha256").update(id).digest("hex").slice(0, 16)}`,
         role: "system",
         content: unreadableNotice,
         status: "done",

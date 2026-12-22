@@ -74,6 +74,7 @@ export function CommandPalette(props: {
   onClose: () => void;
   onToggleDock: (name: "terminal" | "git") => void;
   onToggleChanges?: () => void;
+  onArchiveThread: (id: string) => void;
   onOpenSettings: (page?: SettingsPageId) => void;
 }): React.JSX.Element {
   const t = useT();
@@ -234,7 +235,7 @@ export function CommandPalette(props: {
       if (!selected.isArchived) {
         actions.push({
           id: "archive-thread", kind: "action", icon: "archive", title: t("Archive thread"), shortcut: shortcut("archiveThreadDirect"),
-          run: () => void callApi("threads:archive", { id: selected.id }),
+          run: () => props.onArchiveThread(selected.id),
         });
       }
     }

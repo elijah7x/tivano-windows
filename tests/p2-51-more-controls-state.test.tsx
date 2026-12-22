@@ -433,6 +433,7 @@ function MoreControlsShell(props: {
           onClose: () => setPaletteOpen(false),
           onToggleDock: () => {},
           onToggleChanges: () => {},
+          onArchiveThread: () => {},
           onOpenSettings: () => {},
         })
       : null,
