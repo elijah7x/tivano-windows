@@ -5,7 +5,14 @@
 // as real elements (ol, task boxes, table, rule, del, img, link) and that
 // unsafe image/link sources never become fetchable/navigable elements.
 
-import { join } from "node:path";
+import { _electron as electron } from "playwright-core";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolveEvidenceDir } from "./evidenceDir.mjs";
+import { boundedClose as closeOwnedInstance } from "./closeBound.mjs";
 
 export async function runMarkdownChecks({
   launch: launchApp,
@@ -91,7 +98,7 @@ export async function runMarkdownChecks({
   );
   verify(
     "MD-04 table with alignment rendered",
-    (await msg.locator("table.md-table td").count()) === 3 &&
+    (await msg.locator("table.md-table tbody tr:not(.md-table-divider) td").count()) === 3 &&
       (await msg.locator("td.md-al-center").count()) === 1,
   );
   verify("MD-05 rule rendered", (await msg.locator("hr.md-rule").count()) === 1);
@@ -143,6 +150,39 @@ export async function runMarkdownChecks({
         .locator(".md-table-wrap")
         .evaluate((el) => getComputedStyle(el).overflowX)) === "auto",
   );
+  const tableLayout = await msg.locator("table.md-table").evaluate((table) => {
+    const widths = [...table.querySelectorAll("colgroup col")].map((col) =>
+      Number.parseFloat(col.style.width),
+    );
+    const firstCell = table.querySelector("tbody tr:not(.md-table-divider) td");
+    const cellTexts = [...table.querySelectorAll("tbody tr:not(.md-table-divider) td")].map((cell) => cell.innerText);
+    return {
+      widths,
+      plannedWidth: Number.parseFloat(table.dataset.mdPlannedWidth || "0"),
+      rectWidth: table.getBoundingClientRect().width,
+      verticalAlign: firstCell ? getComputedStyle(firstCell).verticalAlign : "",
+      whiteSpace: firstCell ? getComputedStyle(firstCell).whiteSpace : "",
+      cellTexts,
+    };
+  });
+  verify(
+    "MD-12b measured columns match the compact table box and top-align wrapped cells",
+    tableLayout.widths.length === 3 &&
+      tableLayout.widths.every((w) => Number.isFinite(w) && w > 0) &&
+      tableLayout.plannedWidth > 0 &&
+      Math.abs(tableLayout.rectWidth - tableLayout.plannedWidth) <= 3 &&
+      tableLayout.verticalAlign === "top" &&
+      tableLayout.whiteSpace === "pre-wrap",
+    tableLayout,
+  );
+  verify(
+    "MD-12c escaped pipes, inline-code pipes and <br> survive as cell text",
+    tableLayout.cellTexts.length === 3 &&
+      tableLayout.cellTexts[0].includes("a | b") &&
+      tableLayout.cellTexts[1].includes("x | y") &&
+      tableLayout.cellTexts[2].includes("first\nsecond"),
+    tableLayout.cellTexts,
+  );
   const flush = await msg.evaluate((root) => {
     const p = root.querySelector("p");
     const task = root.querySelector("li.md-task");
@@ -158,6 +198,116 @@ export async function runMarkdownChecks({
     flush,
   );
   await page.screenshot({ path: join(outDir, "88-markdown.png") });
+
+  // P2-97: dense columns receive unequal width without horizontal scrolling,
+  // while the eight-column table keeps its minimums and genuinely scrolls.
+  const widePrevTurnId = (await snap(page)).threads.find((y) => y.id === tid)?.turn?.id ?? null;
+  const widePrevMsgCount = await page.locator(".msg.assistant").count();
+  await page.locator(".composer textarea").fill("markdown-wide-table please");
+  await page.keyboard.press("Enter");
+  await waitSnapshot(
+    page,
+    (x) => {
+      const turn = x.threads.find((y) => y.id === tid)?.turn;
+      return Boolean(turn && turn.id !== widePrevTurnId && turn.status === "done");
+    },
+  );
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll(".msg.assistant").length > expected,
+    widePrevMsgCount,
+  );
+  const wideMsg = page.locator(".msg.assistant").last();
+  const wideTables = await wideMsg.locator("table.md-table").evaluateAll((tables) =>
+    tables.map((table) => {
+      const wrap = table.closest(".md-table-wrap");
+      return {
+        widths: [...table.querySelectorAll("colgroup col")].map((col) =>
+          Number.parseFloat(col.style.width),
+        ),
+        plannedWidth: Number.parseFloat(table.dataset.mdPlannedWidth || "0"),
+        rectWidth: table.getBoundingClientRect().width,
+        overflows: table.dataset.mdOverflows === "1",
+        scrollable: wrap ? wrap.scrollWidth > wrap.clientWidth + 3 : false,
+        wrapClient: wrap?.clientWidth ?? 0,
+        wrapScroll: wrap?.scrollWidth ?? 0,
+      };
+    }),
+  );
+  verify(
+    "MD-13b dense table balances columns without sideways scrolling",
+    wideTables.length === 2 &&
+      wideTables[0].widths.length === 4 &&
+      wideTables[0].widths.every((w) => Number.isFinite(w) && w > 0) &&
+      wideTables[0].widths[3] > wideTables[0].widths[0] &&
+      wideTables[0].widths[3] > wideTables[0].widths[1] &&
+      !wideTables[0].overflows &&
+      !wideTables[0].scrollable &&
+      Math.abs(wideTables[0].rectWidth - wideTables[0].plannedWidth) <= 3,
+    wideTables,
+  );
+  verify(
+    "MD-13c wide table keeps minimum columns and scrolls sideways",
+    wideTables.length === 2 &&
+      wideTables[1].widths.length === 8 &&
+      wideTables[1].overflows &&
+      wideTables[1].scrollable &&
+      wideTables[1].wrapScroll > wideTables[1].wrapClient + 3 &&
+      Math.abs(wideTables[1].rectWidth - wideTables[1].plannedWidth) <= 3,
+    wideTables,
+  );
+
+  // P2-97 streaming anti-jitter: when row two starts as a sparse partial
+  // row, the already-established column widths must not collapse or bounce.
+  const streamPrevTurnId = (await snap(page)).threads.find((y) => y.id === tid)?.turn?.id ?? null;
+  const streamPrevMsgCount = await page.locator(".msg.assistant").count();
+  await page.locator(".composer textarea").fill("markdown-table-stream please");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll(".msg.assistant").length > expected,
+    streamPrevMsgCount,
+    { timeout: 5000 },
+  );
+  const streamMsg = page.locator(".msg.assistant").last();
+  await streamMsg.locator("table.md-table colgroup col").first().waitFor({ timeout: 5000 });
+  const initialWidths = await streamMsg.locator("table.md-table colgroup col").evaluateAll((cols) =>
+    cols.map((col) => col.style.width),
+  );
+  await page.waitForFunction(
+    () => {
+      const tables = [...document.querySelectorAll(".msg.assistant")].at(-1)
+        ?.querySelectorAll("table.md-table");
+      const text = tables?.[0]?.innerText ?? "";
+      return text.includes("渲染") && !text.includes("渲染层");
+    },
+    null,
+    { timeout: 3000 },
+  );
+  const sparseWidths = await streamMsg.locator("table.md-table colgroup col").evaluateAll((cols) =>
+    cols.map((col) => col.style.width),
+  );
+  await waitSnapshot(
+    page,
+    (x) => {
+      const turn = x.threads.find((y) => y.id === tid)?.turn;
+      return Boolean(turn && turn.id !== streamPrevTurnId && turn.status === "done");
+    },
+  );
+  const settledWidths = await streamMsg.locator("table.md-table colgroup col").evaluateAll((cols) =>
+    cols.map((col) => col.style.width),
+  );
+  verify(
+    "MD-13d streaming sparse row keeps latched column widths",
+    initialWidths.length === 3 &&
+      sparseWidths.length === 3 &&
+      settledWidths.length === 3 &&
+      initialWidths.every((w) => /px$/.test(w)) &&
+      initialWidths.every((w, i) => w === sparseWidths[i]),
+    { initialWidths, sparseWidths, settledWidths },
+  );
+  verify(
+    "MD-13e streamed table completes with its second row",
+    (await streamMsg.locator("table.md-table").innerText()).includes("渲染层"),
+  );
 
   // P2-70: continuation lines, nested lists, long markers, checkboxes, and
   // wrapped code align with item text rather than under the marker/checkbox,
@@ -423,4 +573,101 @@ export async function runMarkdownChecks({
   ledger.exited = c.exited;
   ledger.outcome = c.outcome;
   verify("md-b exited cleanly", c.exited && c.outcome === "resolved", c.outcome);
+}
+
+
+/** Standalone runner used by `npm run test:e2e -- --only=markdown`. */
+export async function runMarkdownStandalone() {
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  const require = createRequire(join(root, "package.json"));
+  const electronBin = require("electron");
+  const outDir = resolveEvidenceDir({ explicit: process.env.E2E_EVIDENCE_DIR, sourceDir: root });
+  const dataRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-markdown-data-"));
+  const workspaceRoot = mkdtempSync(join(tmpdir(), "tivano-e2e-markdown-ws-"));
+  const results = [];
+  const instances = [];
+  const pageErrors = [];
+  const env = { ...process.env, TIVANO_MOCK_TICK_MS: "3" };
+  delete env.ELECTRON_RUN_AS_NODE;
+
+  const check = (name, ok, detail = "") => {
+    results.push({ name, ok, detail });
+    console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
+  };
+  const launch = async (envOverrides = {}, label = "markdown") => {
+    const app = await electron.launch({
+      executablePath: electronBin,
+      args: [root, `--data-root=${dataRoot}`],
+      env: { ...env, ...envOverrides },
+      timeout: 30000,
+    });
+    let proc = null;
+    try { proc = app.process(); } catch { proc = null; }
+    const entry = { label, pid: proc?.pid ?? null, exited: false, outcome: "pending" };
+    const attach = (p) => p.on("pageerror", (e) => pageErrors.push(e.stack || String(e)));
+    app.on("window", attach);
+    for (const p of app.windows()) attach(p);
+    return { app, proc, ledger: entry };
+  };
+  const snap = (page) => page.evaluate(() => window.tivano.invoke("state:get", {}));
+
+  let runError = null;
+  try {
+    await runMarkdownChecks({
+      launch,
+      instances,
+      snap,
+      codexFixture: join(root, "tests", "fixtures", "codex-app-server.mjs"),
+      workspaceRoot,
+      outDir,
+      check,
+      boundedClose: closeOwnedInstance,
+    });
+  } catch (err) {
+    runError = err;
+    console.error("markdown e2e failure:", err);
+  }
+
+  let allExited = true;
+  for (const { app, proc, ledger } of instances) {
+    if (!proc) {
+      allExited = false;
+      ledger.exited = false;
+      ledger.outcome = "handle-lost";
+      continue;
+    }
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const r = await closeOwnedInstance(app, proc, { closeMs: 8000, exitMs: 5000, killWaitMs: 3000 });
+      ledger.exited = r.exited;
+      ledger.outcome = `cleanup:${r.outcome}${r.killed ? "+killed" : ""}`;
+      if (!r.exited) allExited = false;
+    } else {
+      ledger.exited = true;
+      ledger.outcome = "exited";
+    }
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  const success = failed.length === 0 && !runError && allExited && pageErrors.length === 0;
+  writeFileSync(
+    join(outDir, "markdown-e2e-results.json"),
+    JSON.stringify({
+      dataRoot,
+      workspaceRoot,
+      results,
+      allExited,
+      pageErrors,
+      error: runError ? String(runError) : null,
+      at: new Date().toISOString(),
+    }, null, 2),
+  );
+  if (success) {
+    rmSync(dataRoot, { recursive: true, force: true });
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  } else {
+    console.log(`failure evidence kept: data root ${dataRoot}, workspace ${workspaceRoot}`);
+  }
+  console.log(`
+${results.length - failed.length}/${results.length} markdown e2e checks passed`);
+  return success ? 0 : 1;
 }

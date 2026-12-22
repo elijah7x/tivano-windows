@@ -118,7 +118,7 @@ export function HydraHeadTimeline(props: {
         <div className="msg-body">
           {m.role === "assistant" ? (
             <div className="md">
-              {renderMarkdown(m.content, { copy: t("Copy"), copied: t("Copied") }, m.status === "streaming")}
+              {renderMarkdown(m.content, { copy: t("Copy"), copied: t("Copied") }, m.status === "streaming", null, m.id)}
             </div>
           ) : (
             m.content
