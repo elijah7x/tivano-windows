@@ -13,7 +13,7 @@ import {
   slashSuggestions,
   type SlashCommand,
 } from "../../shared/slashCommands";
-import { threadMentionTokens } from "../../shared/fileMention";
+import { fileMentionLastPathComponent as baseName, fileMentionTokens, parentDirectory, threadMentionTokens } from "../../shared/fileMention";
 import {
   balanceQuickChatOverviewThreads,
   isPreferredProjectQuickChatThread,
@@ -39,16 +39,8 @@ function fmtSize(n: number): string {
   return `${n} B`;
 }
 
-function baseName(path: string): string {
-  const clean = path.replace(/\/$/, "");
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || clean;
-}
-
 function parentName(path: string): string {
-  const clean = path.replace(/\/$/, "");
-  const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
-  return idx > 0 ? clean.slice(0, idx) : "";
+  return parentDirectory(path);
 }
 
 function slashDetailText(
@@ -60,8 +52,7 @@ function slashDetailText(
 
 function fileMentionedInText(text: string, rawPath: string): boolean {
   const path = rawPath.replace(/\/$/, "");
-  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`).test(text);
+  return fileMentionTokens(text, (candidate) => (candidate === path ? false : null)).length > 0;
 }
 
 /** The frozen chest: one searchable surface for files, chats, skills and

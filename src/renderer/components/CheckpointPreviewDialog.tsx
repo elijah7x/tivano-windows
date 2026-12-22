@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CheckpointDiffView, CheckpointPreviewView } from "../../shared/types";
 import { callApi } from "../client";
 import { useT } from "../locale";
+import { stripDiffCarriageReturns } from "../../shared/diffParser";
 
 type LoadState =
   | { kind: "loading" }
@@ -107,7 +108,7 @@ export function CheckpointPreviewDialog(props: {
     return (
       <div role="region" aria-label={t("Turn diff")}>
         <pre className="git-patch ckpt-diff">
-          {v.patch.split("\n").map((line, i) => (
+          {stripDiffCarriageReturns(v.patch).split("\n").map((line, i) => (
             <div
               key={i}
               className={

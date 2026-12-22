@@ -31,7 +31,7 @@ import {
   newChatProviderAvailable,
   resolveNewChatPreset,
 } from "../../shared/newChatDefault";
-import { encodeThreadMentionToken, mentionQueryAt, threadMentionTokens } from "../../shared/fileMention";
+import { encodeThreadMentionToken, fileMentionLastPathComponent as baseName, fileMentionTokens, mentionQueryAt, parentDirectory, threadMentionTokens } from "../../shared/fileMention";
 import {
   balanceQuickChatOverviewThreads,
   isPreferredProjectQuickChatThread,
@@ -127,16 +127,8 @@ function fmtSize(n: number): string {
   return `${n} B`;
 }
 
-function baseName(path: string): string {
-  const clean = path.replace(/\/$/, "");
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || clean;
-}
-
 function parentName(path: string): string {
-  const clean = path.replace(/\/$/, "");
-  const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
-  return idx > 0 ? clean.slice(0, idx) : "";
+  return parentDirectory(path);
 }
 
 function readFileDataUrl(file: File): Promise<string | undefined> {
@@ -1049,20 +1041,7 @@ function QuickChatInner() {
 
   const toggleContextFile = (rawPath: string) => {
     const path = rawPath.replace(/\/$/, "");
-    const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`, "g");
-    const ranges: { start: number; end: number }[] = [];
-    for (;;) {
-      const found = re.exec(text);
-      if (!found) break;
-      const leadingWhitespace = found[1] ?? "";
-      const wholeMatch = found[0] ?? "";
-      ranges.push({
-        start: found.index + leadingWhitespace.length,
-        end: found.index + wholeMatch.length,
-      });
-      if (wholeMatch.length === 0) re.lastIndex += 1;
-    }
+    const ranges = fileMentionTokens(text, (candidate) => (candidate === path ? false : null));
     if (ranges.length > 0) removeRangesCollapsingSpaces(ranges);
     else insertContextToken(`@${path}`);
   };
@@ -1298,8 +1277,7 @@ function QuickChatInner() {
 
   const contextFileMentioned = (path: string): boolean => {
     const clean = path.replace(/\/$/, "");
-    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`).test(text);
+    return fileMentionTokens(text, (candidate) => (candidate === clean ? false : null)).length > 0;
   };
 
   const renderContextThread = (hit: (typeof contextThreadMatches)[number]) => {

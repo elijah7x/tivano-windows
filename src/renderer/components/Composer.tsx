@@ -20,7 +20,10 @@ import {
 } from "../../shared/slashCommands";
 import {
   encodeThreadMentionToken,
+  fileMentionLastPathComponent as baseName,
+  fileMentionTokens,
   mentionQueryAt,
+  parentDirectory,
   threadMentionTokens,
 } from "../../shared/fileMention";
 import { matchingQuickChatThreads } from "../../shared/quickChatMatching";
@@ -44,16 +47,8 @@ type MentionRow =
   | { kind: "file"; path: string }
   | { kind: "chat"; thread: ChatThread; detail: string };
 
-function baseName(path: string): string {
-  const clean = path.replace(/\/$/, "");
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || clean;
-}
-
 function parentName(path: string): string {
-  const clean = path.replace(/\/$/, "");
-  const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
-  return idx > 0 ? clean.slice(0, idx) : "";
+  return parentDirectory(path);
 }
 
 function slashDetailText(
@@ -450,21 +445,9 @@ export function Composer(props: {
   };
   const fileMentionRangesInDraft = (rawPath: string) => {
     const path = rawPath.replace(/\/$/, "");
-    const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`, "g");
-    const ranges: { start: number; end: number }[] = [];
-    for (;;) {
-      const found = re.exec(text);
-      if (!found) break;
-      const leadingWhitespace = found[1] ?? "";
-      const wholeMatch = found[0] ?? "";
-      ranges.push({
-        start: found.index + leadingWhitespace.length,
-        end: found.index + wholeMatch.length,
-      });
-      if (wholeMatch.length === 0) re.lastIndex += 1;
-    }
-    return ranges;
+    return fileMentionTokens(text, (candidate) => (candidate === path ? false : null)).map(
+      (token) => ({ start: token.start, end: token.end }),
+    );
   };
   const fileMentionedInDraft = (rawPath: string) => fileMentionRangesInDraft(rawPath).length > 0;
   const removeFileMentionFromDraft = (rawPath: string) => {

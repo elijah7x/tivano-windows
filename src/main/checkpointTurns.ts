@@ -14,6 +14,7 @@ import { boundedTouched, CheckpointLedger, type TurnCheckpoint } from "./checkpo
 import type { CheckpointService, PreviewResult, RestoreResult } from "./checkpointService";
 import type { ProjectRuntimePaths } from "./projectRuntimePaths";
 import type { ChatThread, CheckpointDiffView, Message, Project } from "../shared/types";
+import { diffPatchCounts } from "../shared/diffParser";
 
 export interface CheckpointCoordinatorDeps {
   service: CheckpointService;
@@ -564,12 +565,9 @@ export class CheckpointCoordinator {
         files.push({ path, additions: 0, deletions: 0, binary: false });
         continue;
       }
-      let a = 0;
-      let d = 0;
-      for (const line of v.patch.split("\n")) {
-        if (line.startsWith("+") && !line.startsWith("+++")) a += 1;
-        else if (line.startsWith("-") && !line.startsWith("---")) d += 1;
-      }
+      const counts = diffPatchCounts(v.patch, path);
+      const a = counts.additions;
+      const d = counts.deletions;
       files.push({ path, additions: a, deletions: d, binary: false });
       additions += a;
       deletions += d;
