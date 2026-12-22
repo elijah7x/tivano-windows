@@ -230,13 +230,26 @@ export class AcpProvider implements ProviderAdapter {
   }
 
   private entryFor(ctx: TurnContext): SessionEntry {
-    let entry = this.sessions.get(ctx.threadId);
-    if (entry) return entry;
+    const existing = this.sessions.get(ctx.threadId);
+    // The frozen ACPSession releases an exited process and lets the next turn
+    // construct a fresh session object. The map entry must therefore be
+    // single-use after its OS transport closes or a cooperative stop begins:
+    // isClosed is cleared only after the queued close event is delivered, so
+    // checking transport.closed as well avoids racing a just-exited CLI.
+    const transportDead = existing?.session.transport?.closed === true || existing?.session.transport?.exited === true;
+    if (existing && (transportDead || (!existing.session.isRunning && !existing.starting && !(existing.current && !existing.current.terminal)))) {
+      existing.session.stop();
+      this.sessions.delete(ctx.threadId);
+    } else if (existing) {
+      return existing;
+    }
     const configuration = this.configurationFor(ctx);
     const session = this.opts.sessionFactory?.(configuration) ?? new AcpSession(configuration, this.opts.sessionOptions ?? {});
     const created: SessionEntry = { session, current: undefined, starting: undefined };
     session.onEvent = (event) => {
       if (event.type === "models") this.catalog = event.models.map((model) => ({ ...model }));
+      if (event.type === "exited" && this.sessions.get(ctx.threadId) === created)
+        this.sessions.delete(ctx.threadId);
       created.current?.handleEvent(event);
     };
     this.sessions.set(ctx.threadId, created);

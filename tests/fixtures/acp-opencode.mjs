@@ -257,6 +257,11 @@ function handlePrompt(message) {
     respondError(id, -32000, "unknown session");
     return;
   }
+  if (text.includes("exit-after-turn")) {
+    emitBasicTurn(id, sessionId, text);
+    setTimeout(() => process.exit(0), 75);
+    return;
+  }
   if (text.includes("cancel-me")) {
     notify(sessionId, {
       sessionUpdate: "agent_message_chunk",
@@ -382,6 +387,7 @@ function handleNotification(message) {
 }
 
 log({ type: "fixture-started", argv: process.argv.slice(2), cwd: process.cwd() });
+process.on("exit", (code) => log({ type: "fixture-exit", code }));
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
   if (!line.trim()) return;

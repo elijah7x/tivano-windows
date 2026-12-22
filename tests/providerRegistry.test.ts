@@ -17,6 +17,7 @@ import type {
   ProviderTurnHandle,
   TurnContext,
 } from "../src/main/provider";
+import type { CodexModelOption } from "../src/shared/types";
 
 const dirs: string[] = [];
 function freshRoot(): string {
@@ -33,8 +34,8 @@ class RecordingAdapter implements ProviderAdapter {
   readonly ended: string[] = [];
   readonly descriptor: ProviderAdapter["descriptor"];
 
-  constructor(id: string, label: string) {
-    this.descriptor = { id, label, mode: "mock", synthetic: true };
+  constructor(id: string, label: string, mode: ProviderAdapter["descriptor"]["mode"] = "mock") {
+    this.descriptor = { id, label, mode, synthetic: true };
   }
 
   start(context: TurnContext, _callbacks: ProviderCallbacks): ProviderTurnHandle {
@@ -55,6 +56,24 @@ class RecordingAdapter implements ProviderAdapter {
 
   async dispose() {
     return { children: [], orphanedPending: 0 };
+  }
+}
+
+class CatalogRecordingAdapter extends RecordingAdapter {
+  readonly catalogCalls: string[] = [];
+
+  constructor(
+    id: string,
+    label: string,
+    mode: ProviderAdapter["descriptor"]["mode"],
+    private readonly models: CodexModelOption[],
+  ) {
+    super(id, label, mode);
+  }
+
+  async modelCatalog() {
+    this.catalogCalls.push("modelCatalog");
+    return this.models;
   }
 }
 
@@ -155,6 +174,38 @@ describe("composeProviderAdapters", () => {
       engine.setThreadModel(thread.id, null, null, null, undefined, true, "codex"),
     ).toThrow(/provider is locked/);
 
+    engine.shutdown();
+    store.close();
+  });
+
+  it("resolves models:list against the requested provider rather than the Codex catalog", async () => {
+    const root = freshRoot();
+    const codex = new CatalogRecordingAdapter("codex-fixture", "Codex fixture", "codex", [
+      { id: "codex-synthetic", name: "Codex Synthetic", efforts: ["low"], isDefault: true },
+    ]);
+    const opencode = new CatalogRecordingAdapter("opencode-fixture", "OpenCode fixture", "acp", [
+      { id: "opencode/synthetic-large", name: "OpenCode Synthetic Large", efforts: ["medium"], isDefault: true },
+    ]);
+    const registry = composeProviderAdapters("codex", [
+      { id: "codex", adapter: codex },
+      { id: "opencode", adapter: opencode },
+    ]);
+    const { store, engine } = makeEngine(root, registry);
+
+    const openCatalog = await engine.codexModels("opencode");
+    expect(openCatalog).toMatchObject({
+      state: "ready",
+      models: [{ id: "opencode/synthetic-large" }],
+    });
+    expect(opencode.catalogCalls).toHaveLength(1);
+    expect(codex.catalogCalls).toHaveLength(0);
+
+    const codexCatalog = await engine.codexModels("codex");
+    expect(codexCatalog).toMatchObject({
+      state: "ready",
+      models: [{ id: "codex-synthetic" }],
+    });
+    expect(codex.catalogCalls).toHaveLength(1);
     engine.shutdown();
     store.close();
   });

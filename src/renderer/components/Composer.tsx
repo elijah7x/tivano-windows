@@ -996,7 +996,7 @@ export function Composer(props: {
           </div>
           <div className="composer-controls">
             <div className="composer-controls-left">
-              {props.mode === "codex" && <ModelPicker thread={thread} readOnly={readOnly} />}
+              {(props.mode === "codex" || props.mode === "acp") && <ModelPicker thread={thread} readOnly={readOnly} />}
             </div>
             <span className="composer-controls-flex" aria-hidden="true" />
             <RuntimeModePicker thread={thread} readOnly={readOnly} />

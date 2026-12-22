@@ -218,6 +218,31 @@ describe("shared ACP session through the OpenCode fake peer", () => {
     await disposeProvider(provider);
   }, 15000);
 
+  it("replaces an exited ACP process with a fresh session on the next turn", async () => {
+    const { workspace, logPath } = tempWorkspace("restart");
+    const provider = makeProvider(workspace, logPath);
+    const threadId = "thread-acp-restart";
+    const first = callbacks();
+    provider.start(turnContext(workspace, "exit-after-turn", { threadId, turnId: "turn-acp-restart-1" }), first.cb);
+    await expect(first.state.terminal).resolves.toBe("done");
+    await waitFor(() => readLog(logPath).find((row) => row.type === "fixture-exit"));
+    await sleep(150);
+
+    const second = callbacks();
+    provider.start(turnContext(workspace, "basic after restart", { threadId, turnId: "turn-acp-restart-2" }), second.cb);
+    await expect(second.state.terminal).resolves.toBe("done");
+
+    expect(second.state.error).toBeUndefined();
+    expect(second.state.chunks.join("")).toBe("Hello world");
+    const log = readLog(logPath);
+    expect(log.filter((row) => row.type === "fixture-started")).toHaveLength(2);
+    expect(log.filter((row) => row.type === "prompt").map((row) => row.text)).toEqual([
+      "exit-after-turn",
+      "basic after restart",
+    ]);
+    await disposeProvider(provider);
+  }, 15000);
+
   it("sends image blocks in the shared session prompt shape", async () => {
     const { workspace, logPath } = tempWorkspace("image");
     const session = new AcpSession(baseConfiguration(workspace, logPath), sessionOptions());
