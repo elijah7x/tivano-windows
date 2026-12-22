@@ -58,6 +58,21 @@ interface Found {
   text: string;
 }
 
+function findElement(node: ReactNode, type: string): ReactElement<Record<string, unknown>> | undefined {
+  if (node == null || typeof node === "boolean") return undefined;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElement(child, type);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isValidElement(node)) return undefined;
+  const el = node as ReactElement<Record<string, unknown>>;
+  if (el.type === type) return el;
+  return findElement(el.props.children as ReactNode, type);
+}
+
 function walk(
   node: ReactNode,
   acc: Found = { types: [], hrefs: [], classes: [], text: "" },
@@ -286,6 +301,37 @@ describe("extended blocks (F04)", () => {
   it("wraps tables in a horizontal scroll container", () => {
     const found = walk(md("| a | b |\n|---|---|\n| x | y |"));
     expect(found.classes).toContain("md-table-wrap");
+  });
+
+  it("keeps escaped and inline-code pipes inside table cells and renders <br> as a line break", () => {
+    const found = walk(md("| l | c | r |\n|:--|:-:|--:|\n| a \\| b | `x | y` | first <br> second <BR /> `keep <br>` |"));
+    expect(found.text).toContain("a | b");
+    expect(found.text).toContain("x | y");
+    expect(found.text).toContain("first\nsecond\nkeep <br>");
+    expect(found.classes).toContain("md-al-left");
+    expect(found.classes).toContain("md-al-center");
+    expect(found.classes).toContain("md-al-right");
+  });
+
+  it("emits a measured fixed column plan for the table", () => {
+    const found = walk(md("| 状态 | 耗时 |\n|---|---|\n| 成功 | 12 ms |"));
+    expect(found.types).toContain("colgroup");
+    expect(found.types).toContain("col");
+  });
+
+  it("translates the solver width into the physical HTML border-spacing box", () => {
+    const table = findElement(md("| a | b |\n|---|---|\n| x | y |"), "table");
+    expect(table).toBeDefined();
+    const colgroup = findElement(table!.props.children as ReactNode, "colgroup");
+    expect(colgroup).toBeDefined();
+    const cols = (colgroup!.props.children as ReactElement<Record<string, unknown>>[]).map((col) =>
+      Number.parseFloat((col.props.style as { width: string }).width),
+    );
+    const spacing = Number.parseFloat(
+      ((table!.props.style as { borderSpacing: string }).borderSpacing).split(" ")[0]!,
+    );
+    const expected = cols.reduce((sum, width) => sum + width, 0) + (cols.length + 1) * spacing;
+    expect(Number((table!.props as Record<string, unknown>)["data-md-planned-width"])).toBeCloseTo(expected, 5);
   });
 
   it("renders horizontal rules for all three markers", () => {

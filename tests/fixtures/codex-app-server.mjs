@@ -319,6 +319,15 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
     // checkboxes, and wrapped code (fixture only, still synthetic).
     // "markdown" → canned rich-markdown reply so the renderer's extended
     // blocks get exercised end to end (fixture only, still synthetic).
+    // "markdown-table-stream" arrives in three controlled pieces: a complete
+    // first row, a sparse partial second row, then the rest of that row.
+    const markdownTableStreamParts = lower.includes("markdown-table-stream")
+      ? [
+          "| 模块 | 职责 | 实现说明 |\n|---|---|---|\n| 状态同步调度器 | 负责在主线程合并流式增量并缓存测量结果 | 这里是一段在流式输出末尾持续增长的详细说明，包含 `MarkdownTableSolver` 宽度分配与多行折行测试内容，长度足以迫使三列共同竞争可用宽度。 |\n",
+          "| 渲染",
+          "层 | 顶部对齐与收紧布局 | 使用自定义布局按列宽精确测量每个单元格并统一顶部对齐，同时支持紧凑表格收紧与超宽表格横向滚动。 |\n",
+        ]
+      : null;
     const text = lower.includes("[fixture:hydra-waitmany]")
       ? [
           "Sending heads out:",
@@ -328,6 +337,24 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
           "```",
           "",
           "Heads dispatched.",
+        ].join("\n")
+      : lower.includes("markdown-table-stream")
+      ? markdownTableStreamParts.join("")
+      : lower.includes("markdown-wide-table")
+      ? [
+          "Density table",
+          "",
+          "| 层级 | 承载位置 | 解决什么问题 | 具体放哪些东西 |",
+          "|---|---|---|---|",
+          "| L1 协议契约层<br>（统一规范源） | 核心仓库 `contracts/` 目录 | 统一字段定义与版本号，避免双端漂移 | 发布与版本清单、跨端协议测试向量和兼容迁移守卫都沉淀在同一份权威声明中，让流式分帧、会话恢复、工具权限审批、错误归类与 Markdown 表格边界样例在两端共享同一套离线回归夹具；<br>任何解析分歧都能在合并前暴露。 |",
+          "| L2 运行桥接层<br>（进程与通道） | 本地网关 `runtime/` 适配器 | 收敛超时回收与事件队列背压策略 | 会话驱动收敛、协议帧与背压校验、工程构建接线都复用一致的只读验证入口，围绕超大输出截断与重连恢复路径避免单端出现队列无限增长。 |",
+          "",
+          "Wide overflow table",
+          "",
+          "| Environment | Configuration | Throughput | LatencyP99 | Checkpoint | Concurrency | MemoryBudget | RecoveryMode |",
+          "|---|---|---|---|---|---|---|---|",
+          "| production | strict-mode | 14200req/s | 18.4ms | snapshot-v4 | workers=16 | 2048MB | automatic |",
+          "| staging | canary-flag | 8450req/s | 24.1ms | snapshot-v3 | workers=8 | 1024MB | manual-gate |",
         ].join("\n")
       : lower.includes("markdown-lists")
       ? [
@@ -379,7 +406,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
           "",
           "| l | c | r |",
           "|:--|:-:|--:|",
-          "| a | b | d |",
+          "| a \\| b | `x | y` | first <br> second |",
           "",
           "---",
           "",
@@ -404,16 +431,17 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
             return seg.join("\n\n");
           })()
         : `fixture response: ${prompt.slice(0, 80)}${meTag}${polTag}${cmTag}${diTag}`;
-    const chunks = lower.includes("long")
+    const chunks = markdownTableStreamParts ?? (lower.includes("long")
       ? (text.match(/[\s\S]{1,2000}/g) ?? [text])
       : lower.includes("slow")
         ? text.split(/(?<=.{4})/)
-        : [text];
+        : [text]);
+    const chunkStepMs = markdownTableStreamParts ? 500 : 10;
     chunks.forEach((c, i) =>
       schedule(() => {
         if (activeTurn !== t) return;
         notify("item/agentMessage/delta", { threadId, turnId, itemId: agentItemId, delta: c });
-      }, 10 * (i + 1)),
+      }, chunkStepMs * (i + 1)),
     );
     schedule(() => {
       if (activeTurn !== t) return;
@@ -444,7 +472,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
       } else {
         completeTurn("completed");
       }
-    }, 10 * (chunks.length + 2));
+    }, chunkStepMs * (chunks.length + 2));
   };
 
   const wantApproval = lower.includes("approval");

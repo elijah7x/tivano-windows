@@ -7,8 +7,20 @@
 // Foo.ts:12 (main's resolver decides whether one names a real file).
 // Dangerous schemes, data: blobs and non-http scheme:// URLs degrade to
 // plain text.
+// Table parsing/rendering portions port Tivano macOS v3.4.0
+// Tivano/UI/Markdown/MarkdownParser.swift, MarkdownTableLayout.swift and
+// the TableBlock wiring in Tivano/UI/Markdown/MarkdownView.swift.
 
 import { createElement, type ReactNode } from "react";
+import {
+  bindMarkdownTableLayout,
+  normalizeTableCell,
+  normalizedTableAlignments,
+  rememberedTableContainerWidth,
+  resolveTablePlan,
+  tableCells as swiftTableCells,
+  tableDelimiterAlignments,
+} from "./markdownTable";
 
 function isSafeLink(url: string): boolean {
   const trimmed = url.trim();
@@ -331,8 +343,6 @@ const QUOTE = /^>\s?/;
 const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(.*)$/;
 /** Thematic break: 3+ of the SAME -, * or _ char, spaces allowed. */
 const HR = /^\s{0,3}([*_\-])(?:\s*\1){2,}\s*$/;
-/** Table delimiter row: `|---|---|`, `:--:`, `--:`… */
-const TABLE_DELIM = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
 const LANG_SAFE = /^[A-Za-z0-9_+.#-]{1,40}$/;
 
 const MAX_LIST_ITEMS = 200;
@@ -344,8 +354,8 @@ const MAX_CELL = 2000;
 function isTableStart(lines: string[], i: number): boolean {
   return (
     i + 1 < lines.length &&
-    lines[i]!.includes("|") &&
-    TABLE_DELIM.test(lines[i + 1]!)
+    lines[i]!.trim().includes("|") &&
+    tableDelimiterAlignments(lines[i + 1]!) !== null
   );
 }
 
@@ -361,22 +371,13 @@ function isBlockStart(lines: string[], i: number, listDepth = 0): boolean {
   );
 }
 
-/** Split a `| a | b |` row into trimmed cells. */
+/** Split a table row into trimmed cells with the Swift row edge cases. */
 function tableCells(line: string): string[] {
-  let l = line.trim();
-  if (l.startsWith("|")) l = l.slice(1);
-  if (l.endsWith("|")) l = l.slice(0, -1);
-  return l.split("|").map((c) => c.trim().slice(0, MAX_CELL));
+  return swiftTableCells(line).map((c) => c.slice(0, MAX_CELL));
 }
 
-/** Delimiter-cell alignment: `:---:` center, `---:` right, else left. */
-function tableAlign(cell: string): "left" | "center" | "right" {
-  const c = cell.trim();
-  const left = c.startsWith(":");
-  const right = c.endsWith(":");
-  if (left && right) return "center";
-  if (right) return "right";
-  return "left";
+function tableCssAlignment(alignment: "leading" | "center" | "trailing"): "left" | "center" | "right" {
+  return alignment === "trailing" ? "right" : alignment === "center" ? "center" : "left";
 }
 
 interface ListMarker {
@@ -577,7 +578,7 @@ function parseList(
         (i + 1 < lines.length &&
           lineIndentation(lines[i + 1]!) > first.indent &&
           dropped.includes("|") &&
-          TABLE_DELIM.test(dropIndent(lines[i + 1]!, itemContentOffset)));
+          tableDelimiterAlignments(dropIndent(lines[i + 1]!, itemContentOffset)) !== null);
       if (startsChild) {
         childLines.push(dropped);
         if (fence) childFence = { len: fence[1]!.length };
@@ -610,6 +611,7 @@ function renderList(
   mend = false,
   veil?: StreamVeil | null,
   listDepth = 0,
+  memoryScope = "",
 ): ReactNode {
   if (!items.length) return null;
   const ordered = items[0]!.ordered;
@@ -634,6 +636,7 @@ function renderList(
             mend && isLast,
             isLast ? (veil ?? null) : null,
             listDepth + 1,
+            memoryScope,
           ).nodes
         : [];
     const inlineNodes = it.text
@@ -749,6 +752,7 @@ export function renderMarkdown(
   labels?: MarkdownLabels,
   streaming = false,
   veil?: StreamVeil | null,
+  memoryScope = "",
 ): ReactNode[] {
   const v = streaming ? (veil ?? null) : null;
   if (!streaming) {
@@ -761,7 +765,7 @@ export function renderMarkdown(
       cache.set(key, hit);
       return hit;
     }
-    const nodes = renderBlocks(source.split(LINE_SPLIT), 0, 0, labels, false, null).nodes;
+    const nodes = renderBlocks(source.split(LINE_SPLIT), 0, 0, labels, false, null, 0, memoryScope).nodes;
     if (cache.size >= MD_CACHE_MAX) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
@@ -769,8 +773,9 @@ export function renderMarkdown(
     cache.set(key, nodes);
     return nodes;
   }
+
   const lines = source.split(LINE_SPLIT);
-  return renderBlocks(lines, 0, 0, labels, streaming, v).nodes;
+  return renderBlocks(lines, 0, 0, labels, streaming, v, 0, memoryScope).nodes;
 }
 
 /**
@@ -789,6 +794,7 @@ function renderBlocks(
   streaming: boolean,
   v: StreamVeil | null,
   listDepth = 0,
+  memoryScope = "",
 ): { nodes: ReactNode[]; starts: number[] } {
   const out: ReactNode[] = [];
   const starts: number[] = [];
@@ -964,17 +970,21 @@ function renderBlocks(
     if (listDepth < MAX_LIST_DEPTH && LIST_ITEM.test(line)) {
       const { items, next } = parseList(lines, i, listDepth);
       const lastList = streaming && next === lines.length;
-      push(renderList(items, key, labels, lastList, lastList ? v : null, listDepth));
+      push(renderList(items, key, labels, lastList, lastList ? v : null, listDepth, memoryScope));
       i = next;
       continue;
     }
 
-    // Table — header row, delimiter row, then body rows.
+    // Table — header row, delimiter row, then body rows. Widths are the
+    // measured density plan from macOS MarkdownTableLayout.swift; the host ref
+    // re-measures the real chat-column width after DOM mount without making
+    // this markdown pass stateful or HTML-backed.
     if (isTableStart(lines, i)) {
       const header = tableCells(lines[i]!).slice(0, MAX_TABLE_COLS);
-      const aligns = tableCells(lines[i + 1]!)
-        .slice(0, header.length)
-        .map(tableAlign);
+      const alignments = normalizedTableAlignments(
+        tableDelimiterAlignments(lines[i + 1]!) ?? [],
+        header.length,
+      );
       i += 2;
       const rows: string[][] = [];
       while (
@@ -989,55 +999,132 @@ function renderBlocks(
         i++;
       }
       const mend = streaming && i === lines.length;
+      const normalizedHeader = header.map(normalizeTableCell);
+      const normalizedRows = rows.map((row) => row.map(normalizeTableCell));
+      const pointSize = 15;
+      const codePointSize = 13;
+      const columnSpacing = Math.round(pointSize * 1.1);
+      const rowSpacing = Math.round(pointSize * 0.6);
+      const horizontalPadding = Math.round(pointSize * 0.95);
+      const verticalPadding = Math.round(pointSize * 0.8);
+      const availableWidth = rememberedTableContainerWidth();
+      const innerAvailable = availableWidth > 0
+        ? Math.max(1, availableWidth - horizontalPadding * 2 - columnSpacing * 2)
+        : 0;
+      const plan = resolveTablePlan({
+        scopeKey: memoryScope,
+        header: normalizedHeader,
+        rows: normalizedRows,
+        availableWidth: innerAvailable,
+        pointSize,
+        codePointSize,
+        columnSpacing,
+        streaming,
+      });
+      // HTML border-spacing also runs around the outside of the table. The
+      // Swift plan counts only inter-column spacing, so the DOM box is two
+      // horizontal gaps wider; use that physical width when sizing the card.
+      const displayTableWidth = plan.tableWidth + columnSpacing * 2;
+      const cardWidth = availableWidth > 0
+        ? Math.min(availableWidth, displayTableWidth + horizontalPadding * 2)
+        : undefined;
+      const tableFrameRef = (el: HTMLDivElement | null): (() => void) | undefined => {
+        if (!el) return undefined;
+        return bindMarkdownTableLayout(el, {
+          scopeKey: memoryScope,
+          header: normalizedHeader,
+          rows: normalizedRows,
+          streaming,
+        });
+      };
       push(
         createElement(
           "div",
-          { key, className: "md-table-wrap" },
+          { key, className: "md-table-frame", ref: tableFrameRef },
           createElement(
-            "table",
-            { className: "md-table" },
-          createElement(
-            "thead",
-            {},
+            "div",
+            {
+              className: "md-table-wrap",
+              style: {
+                ...(cardWidth === undefined ? {} : { maxWidth: `${cardWidth}px` }),
+                padding: `${verticalPadding}px ${horizontalPadding}px`,
+              },
+            },
             createElement(
-              "tr",
-              {},
-              header.map((c, j) =>
+              "table",
+              {
+                className: "md-table",
+                style: {
+                  tableLayout: "fixed",
+                  borderSpacing: `${columnSpacing}px ${rowSpacing}px`,
+                  width: `${displayTableWidth}px`,
+                },
+                "data-md-planned-width": String(displayTableWidth),
+                "data-md-overflows": plan.overflows ? "1" : "0",
+              },
+              createElement(
+                "colgroup",
+                {},
+                plan.columnWidths.map((width, j) =>
+                  createElement("col", { key: `${key}-cw${j}`, style: { width: `${width}px` } }),
+                ),
+              ),
+              createElement(
+                "thead",
+                {},
                 createElement(
-                  "th",
-                  { key: `${key}-h${j}`, className: `md-al-${aligns[j] ?? "left"}` },
-                  renderInline(
-                    c,
-                    `${key}-h${j}`,
-                    mend,
-                    mend && rows.length === 0 && j === header.length - 1 ? v : null,
+                  "tr",
+                  {},
+                  normalizedHeader.map((c, j) =>
+                    createElement(
+                      "th",
+                      {
+                        key: `${key}-h${j}`,
+                        className: `md-al-${tableCssAlignment(alignments[j] ?? "leading")}`,
+                      },
+                      renderInline(
+                        c,
+                        `${key}-h${j}`,
+                        mend,
+                        mend && normalizedRows.length === 0 && j === normalizedHeader.length - 1 ? v : null,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          createElement(
-            "tbody",
-            {},
-            rows.map((r, ri) =>
               createElement(
-                "tr",
-                { key: `${key}-r${ri}` },
-                r.map((c, j) =>
+                "tbody",
+                {},
+                normalizedRows.length > 0
+                  ? createElement(
+                      "tr",
+                      { key: `${key}-divider`, className: "md-table-divider", "aria-hidden": true },
+                      createElement("td", { colSpan: normalizedHeader.length }),
+                    )
+                  : null,
+                normalizedRows.map((r, ri) =>
                   createElement(
-                    "td",
-                    { key: `${key}-r${ri}c${j}`, className: `md-al-${aligns[j] ?? "left"}` },
-                    renderInline(
-                      c,
-                      `${key}-r${ri}c${j}`,
-                      mend,
-                      mend && ri === rows.length - 1 && j === r.length - 1 ? v : null,
+                    "tr",
+                    { key: `${key}-r${ri}` },
+                    r.map((c, j) =>
+                      createElement(
+                        "td",
+                        {
+                          key: `${key}-r${ri}c${j}`,
+                          className: `md-al-${tableCssAlignment(alignments[j] ?? "leading")}`,
+                        },
+                        renderInline(
+                          c,
+                          `${key}-r${ri}c${j}`,
+                          mend,
+                          mend && ri === normalizedRows.length - 1 && j === r.length - 1 ? v : null,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
           ),
         ),
       );
@@ -1112,6 +1199,7 @@ export function renderMarkdownStreaming(
   labels: MarkdownLabels | undefined,
   prev: StreamingParse | null,
   veil: StreamVeil | null,
+  memoryScope = "",
 ): { nodes: ReactNode[]; state: StreamingParse } {
   const lines = source.split(LINE_SPLIT);
   // Frozen requires text.startsWith(previous.text): a pure append keeps
@@ -1121,7 +1209,7 @@ export function renderMarkdownStreaming(
   const resume = prev !== null && source.startsWith(prev.source);
   const stable = resume ? prev.stableNodes : [];
   const start = resume ? prev.restart : 0;
-  const { nodes, starts } = renderBlocks(lines, start, stable.length, labels, true, veil);
+  const { nodes, starts } = renderBlocks(lines, start, stable.length, labels, true, veil, 0, memoryScope);
   // The last block that begins at least two lines above the end marks
   // everything before it final (frozen `stable`); parsing resumes AT its
   // own start next time, so the boundary block itself renders again.
@@ -1207,13 +1295,16 @@ export class StreamingMarkdownCoordinator {
   private generation = 0;
   private readonly onLanded: () => void;
   private readonly schedule: (fn: () => void) => void;
+  private readonly memoryScope: string;
 
   constructor(
     onLanded: () => void,
     schedule?: (fn: () => void) => void,
+    memoryScope = "",
   ) {
     this.onLanded = onLanded;
     this.schedule = schedule ?? ((fn) => setTimeout(fn, 0));
+    this.memoryScope = memoryScope;
   }
 
   /**
@@ -1241,6 +1332,7 @@ export class StreamingMarkdownCoordinator {
         labels,
         this.result?.state ?? null,
         veil,
+        this.memoryScope,
       );
       this.result = { text, nodes: r.nodes, state: r.state };
     } else {
@@ -1265,7 +1357,7 @@ export class StreamingMarkdownCoordinator {
     const generation = this.generation;
     const prev = this.result?.state ?? null;
     this.schedule(() => {
-      const r = renderMarkdownStreaming(req.text, req.labels, prev, req.veil);
+      const r = renderMarkdownStreaming(req.text, req.labels, prev, req.veil, this.memoryScope);
       this.running = false;
       // Frozen: append-only streams may outpace parsing — publish only if
       // this is still the newest generation, the current request extends
