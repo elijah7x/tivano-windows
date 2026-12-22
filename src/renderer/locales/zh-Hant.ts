@@ -2017,6 +2017,8 @@ export const zhHant: Record<string, string> = {
   "Connection to Antigravity dropped. Continuing the same conversation in %d s (attempt %d of %d)…": "與 Antigravity 的連線中斷。將在 %d 秒後於同一對話中繼續（第 %d/%d 次嘗試）…",
   "Switched Codex from %@ to %@: the usage limit resets at %@.": "Codex 已從 %@ 切換為 %@：使用額度將於 %@ 重設。",
   "Switched Codex from %@ to %@: the usage limit was reached.": "Codex 已從 %@ 切換為 %@：已達使用額度上限。",
+  "⚠ Automatic Codex account switch failed: %@": "⚠ Codex 帳號自動切換失敗：%@",
+  "Tivano could not persist the conversation reset.": "Tivano 無法儲存對話重設狀態。",
   "in %d hr %d min": "%d 小時 %d 分鐘後",
   "in %d min": "%d 分鐘後",
   "%d available": "可用 %d 次",

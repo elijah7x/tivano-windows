@@ -2445,6 +2445,8 @@ const zhHans: Record<string, string> = {
   "Connection to Antigravity dropped. Continuing the same conversation in %d s (attempt %d of %d)…": "与 Antigravity 的连接中断，%d 秒后在同一对话中继续（第 %d/%d 次）…",
   "Switched Codex from %@ to %@: the usage limit resets at %@.": "Codex 已从 %@ 切换到 %@：原账号额度将于 %@ 重置。",
   "Switched Codex from %@ to %@: the usage limit was reached.": "Codex 已从 %@ 切换到 %@：原账号额度已用完。",
+  "⚠ Automatic Codex account switch failed: %@": "⚠ Codex 账号自动切换失败：%@",
+  "Tivano could not persist the conversation reset.": "Tivano 无法保存对话重置状态。",
   "in %d hr %d min": "%d 小时 %d 分钟后",
   "in %d min": "%d 分钟后",
   "%d available": "可用 %d 次",
@@ -3151,6 +3153,9 @@ const EXTRA_NOTICE_KEYS = [
   "%@ sent nothing for 10 minutes, so Tivano stopped the turn.",
   "%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.",
   "Stopped background tasks with the session: %@.",
+  "Switched Codex from %@ to %@: the usage limit resets at %@.",
+  "Switched Codex from %@ to %@: the usage limit was reached.",
+  "⚠ Automatic Codex account switch failed: %@",
   "Usage limit reached. Continuing automatically at %@.",
   "⚠ Automatic continue failed: %@",
   'Work handed off to "%@".',
@@ -3264,6 +3269,7 @@ export function translateNotice(
       args[0] = t(args[0]);
     } else if (
       (key === "⚠ Automatic continue failed: %@" ||
+        key === "⚠ Automatic Codex account switch failed: %@" ||
         key === "The head could not start: %@" ||
         key === "Queued message could not be sent: %@" ||
         key === "Codex error (retrying): %@" ||

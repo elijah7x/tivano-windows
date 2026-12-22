@@ -4,7 +4,7 @@
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { CodexAppServerProvider } from "../src/main/codexAppServerProvider";
@@ -103,6 +103,36 @@ describe("Codex plan-limit one-shot probes", () => {
     expect(request?.codexHome).toBe(accountHome);
     expect(request?.params.creditId).toBe("credit-a");
     expect(request?.params.idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
+  it("real account launches inherit the login environment while retargeting only CODEX_HOME", () => {
+    const root = tmp();
+    const executable = join(root, "codex.exe");
+    const defaultHome = join(root, "default-home");
+    const accountHome = join(root, "account-home");
+    process.env.TIVANO_PLAN_PROBE_LOGIN_ENV = "synthetic-present";
+    const created = new CodexAppServerProvider({
+      config: {
+        mode: "real",
+        executable,
+        codexHome: defaultHome,
+        codexHomeId: defaultHome,
+        args: ["app-server"],
+        env: { CODEX_HOME: defaultHome },
+        treeCapability: { supported: false, platform: "win32", reason: "test" },
+      },
+      lookupBinding: () => undefined,
+      bindThread: async () => {},
+      codexHomeForLaunch: () => accountHome,
+    });
+    providers.push(created);
+
+    const spec = created.buildSpec(root);
+
+    expect(spec.env?.CODEX_HOME).toBe(accountHome);
+    expect(spec.env?.TIVANO_PLAN_PROBE_LOGIN_ENV).toBe("synthetic-present");
+    const pathValue = spec.env?.PATH ?? spec.env?.Path ?? "";
+    expect(pathValue.split(delimiter)[0]).toBe(dirname(executable));
   });
 
   it("keeps lightweight one-shot argv and account home routing distinct from regular launches", () => {

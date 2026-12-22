@@ -11262,6 +11262,24 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     // with the frozen "check the current state" instruction.
     let effectiveNote = note;
     let waitMessage: string | undefined;
+    // A failed durable unlink leaves the old binding authoritative. In that
+    // case no continuation may run at all: neither a cross-account resume nor
+    // a quietly fresh conversation is a safe substitute for the persisted state.
+    let continuationBlocked = false;
+    const noteSwitchPersistenceFailure = () => {
+      continuationBlocked = true;
+      this.pushSystemNote(
+        thread,
+        "⚠ Automatic Codex account switch failed: Tivano could not persist the conversation reset.",
+      );
+    };
+    const noteSwitchCommitFailure = (error: unknown) => {
+      continuationBlocked = true;
+      this.pushSystemNote(
+        thread,
+        `⚠ Automatic Codex account switch failed: ${(error as Error)?.message ?? String(error)}`,
+      );
+    };
     if (
       this.providerKindForThread(thread) === "codex" &&
       !thread.hydraHead &&
@@ -11269,25 +11287,26 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
       (this.codexAccountSwitchCounts.get(thread.id) ?? 0) < Engine.MAX_CODEX_ACCOUNT_SWITCHES_PER_PROMPT
     ) {
       const candidate = this.codexAccountHooks.prepareAutomaticSwitch(thread.id, note);
-      if (candidate && this.resetProviderThreadForAccountSwitch(thread)) {
-        try {
-          this.codexAccountHooks.commitAutomaticSwitch(candidate.nextAccountId);
-          this.codexAccountSwitchCounts.set(thread.id, (this.codexAccountSwitchCounts.get(thread.id) ?? 0) + 1);
-          this.pushSystemNote(
-            thread,
-            note !== null
-              ? `Switched Codex from ${candidate.fromTitle} to ${candidate.nextTitle}: the usage limit resets at ${limitFormatReset(note)}.`
-              : `Switched Codex from ${candidate.fromTitle} to ${candidate.nextTitle}: the usage limit was reached.`,
-          );
-          this.sendTurn(thread.id, Engine.LIMIT_SWITCH_CONTINUE_MESSAGE, { authored: false });
-          return true;
-        } catch (error) {
-          this.pushSystemNote(
-            thread,
-            `⚠ Automatic Codex account switch failed: ${(error as Error)?.message ?? String(error)}`,
-          );
+      if (candidate) {
+        if (!this.resetProviderThreadForAccountSwitch(thread)) {
+          noteSwitchPersistenceFailure();
+        } else {
+          try {
+            this.codexAccountHooks.commitAutomaticSwitch(candidate.nextAccountId);
+            this.codexAccountSwitchCounts.set(thread.id, (this.codexAccountSwitchCounts.get(thread.id) ?? 0) + 1);
+            this.pushSystemNote(
+              thread,
+              note !== null
+                ? `Switched Codex from ${candidate.fromTitle} to ${candidate.nextTitle}: the usage limit resets at ${limitFormatReset(note)}.`
+                : `Switched Codex from ${candidate.fromTitle} to ${candidate.nextTitle}: the usage limit was reached.`,
+            );
+            this.sendTurn(thread.id, Engine.LIMIT_SWITCH_CONTINUE_MESSAGE, { authored: false });
+            return true;
+          } catch (error) {
+            noteSwitchCommitFailure(error);
+          }
         }
-      } else if (!candidate) {
+      } else {
         // Frozen AutoContinue.turnFinished: when every account is spent,
         // move the wait to whichever signed-in account recovers first. If
         // that is another isolated Windows CODEX_HOME, the binding must be
@@ -11296,7 +11315,9 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
         if (recovery && recovery.date < (note ?? Number.POSITIVE_INFINITY)) {
           if (recovery.isUsedAccount) {
             effectiveNote = recovery.date;
-          } else if (this.resetProviderThreadForAccountSwitch(thread)) {
+          } else if (!this.resetProviderThreadForAccountSwitch(thread)) {
+            noteSwitchPersistenceFailure();
+          } else {
             try {
               this.codexAccountHooks.commitAutomaticSwitch(recovery.accountId);
               effectiveNote = recovery.date;
@@ -11306,15 +11327,13 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
                 `Switched Codex from ${recovery.fromTitle} to ${recovery.title}: the usage limit resets at ${limitFormatReset(recovery.date)}.`,
               );
             } catch (error) {
-              this.pushSystemNote(
-                thread,
-                `⚠ Automatic Codex account switch failed: ${(error as Error)?.message ?? String(error)}`,
-              );
+              noteSwitchCommitFailure(error);
             }
           }
         }
       }
     }
+    if (continuationBlocked) return false;
     if (!this.store.state.settings.autoContinueAfterLimit) return false;
     const now = Date.now();
     const resumeAt =

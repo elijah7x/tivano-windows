@@ -388,6 +388,44 @@ describe("F20 engine auto-continue", () => {
     store.close();
   });
 
+  it("a failed durable binding unlink blocks account-switch continuation and restores it", async () => {
+    const { engine, store } = make();
+    engine.setSettings({ autoContinueAfterLimit: true });
+    const th = engine.createThread(null, "chat");
+    threadOf(engine, th.id).providerThread = {
+      providerId: "codex",
+      codexThreadId: "cx-persisted-account",
+      cwd: win32.normalize("C:/synthetic/workspace"),
+      codexHomeId: win32.normalize("C:/synthetic/accounts/codex/persisted"),
+      schemaPin: "0.164.0+6aaac694",
+      cliVersion: "unknown",
+      savedAt: 1,
+    };
+    const before = threadOf(engine, th.id).providerThread;
+    const originalFlush = store.flushNow.bind(store);
+    store.flushNow = () => {
+      throw new Error("synthetic flush failure");
+    };
+    const commits: string[] = [];
+    engine.setCodexAccountHooks({
+      noteLimit: () => {},
+      prepareAutomaticSwitch: () => ({ nextAccountId: "acct-next", fromTitle: "Synthetic Work", nextTitle: "Synthetic Personal" }),
+      earliestRecovery: () => null,
+      commitAutomaticSwitch: (id) => commits.push(id),
+    });
+    try {
+      engine.sendTurn(th.id, "[mock:limit-notime] work");
+      await waitFor(() => texts(engine, th.id).join("\n").includes("Tivano could not persist the conversation reset."));
+      expect(commits).toEqual([]);
+      expect(threadOf(engine, th.id).providerThread).toEqual(before);
+      expect(userTexts(engine, th.id)).not.toContain(SWITCH_CONTINUE);
+      expect(userTexts(engine, th.id)).not.toContain(CONTINUE);
+    } finally {
+      store.flushNow = originalFlush;
+      store.close();
+    }
+  });
+
   it("when every Codex account is spent the wait moves to the earliest recovery home without resuming across it", { timeout: 15_000 }, async () => {
     const { engine, store } = make();
     engine.setSettings({ autoContinueAfterLimit: true });

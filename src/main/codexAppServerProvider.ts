@@ -61,6 +61,7 @@ import {
   CODEX_PROVIDER_ID,
   CODEX_SCHEMA_PIN,
   buildCodexEnv,
+  buildRealCodexEnv,
   codexAppServerArgs,
   type CodexLaunchOptions,
   type CodexRuntimeConfig,
@@ -3292,7 +3293,15 @@ export class CodexAppServerProvider implements ProviderAdapter {
   buildSpec(workspaceDir: string, opts: CodexLaunchOptions = {}): SpawnSpec {
     if (this.opts.makeSpec) return this.opts.makeSpec(workspaceDir, opts);
     const launchHome = opts.codexHome ?? this.opts.codexHomeForLaunch?.();
-    const env = launchHome ? buildCodexEnv(launchHome) : this.config.env;
+    // Real sign-ins inherit the login environment exactly as the frozen
+    // provider registry does; only CODEX_HOME is retargeted to the selected
+    // account. The sandboxed fixture/unconfigured environment remains the
+    // narrow test/private-home counterpart.
+    const env = launchHome
+      ? this.config.mode === "real" && this.config.executable
+        ? buildRealCodexEnv(launchHome, this.config.executable)
+        : buildCodexEnv(launchHome)
+      : this.config.env;
     if (this.config.mode === "fixture") {
       return {
         executable: this.config.fixtureNode!,

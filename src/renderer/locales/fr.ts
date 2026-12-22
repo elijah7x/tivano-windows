@@ -2017,6 +2017,8 @@ export const fr: Record<string, string> = {
   "Connection to Antigravity dropped. Continuing the same conversation in %d s (attempt %d of %d)…": "La connexion à Antigravity a été interrompue. Reprise de la même conversation dans %d s (tentative %d sur %d)…",
   "Switched Codex from %@ to %@: the usage limit resets at %@.": "Codex basculé de %@ vers %@ : le quota sera réinitialisé à %@.",
   "Switched Codex from %@ to %@: the usage limit was reached.": "Codex basculé de %@ vers %@ : la limite d’utilisation a été atteinte.",
+  "⚠ Automatic Codex account switch failed: %@": "⚠ Échec du changement automatique de compte Codex : %@",
+  "Tivano could not persist the conversation reset.": "Tivano n’a pas pu enregistrer la réinitialisation de la conversation.",
   "in %d hr %d min": "dans %d h %d min",
   "in %d min": "dans %d min",
   "%d available": "%d disponibles",

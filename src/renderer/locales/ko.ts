@@ -2017,6 +2017,8 @@ export const ko: Record<string, string> = {
   "Connection to Antigravity dropped. Continuing the same conversation in %d s (attempt %d of %d)…": "Antigravity와의 연결이 끊어졌습니다. %d초 후 같은 대화에서 계속합니다(%d/%d회 시도)…",
   "Switched Codex from %@ to %@: the usage limit resets at %@.": "Codex가 %@에서 %@ 계정으로 전환되었습니다. 사용량 제한은 %@에 초기화됩니다.",
   "Switched Codex from %@ to %@: the usage limit was reached.": "Codex가 %@에서 %@ 계정으로 전환되었습니다. 사용량 제한에 도달했습니다.",
+  "⚠ Automatic Codex account switch failed: %@": "⚠ Codex 계정 자동 전환에 실패했습니다: %@",
+  "Tivano could not persist the conversation reset.": "Tivano가 대화 재설정을 저장하지 못했습니다.",
   "in %d hr %d min": "%d시간 %d분 후",
   "in %d min": "%d분 후",
   "%d available": "%d회 사용 가능",

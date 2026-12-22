@@ -199,8 +199,13 @@ export class CodexAccountsManager {
   use(id: string): void {
     const account = this.book.accounts.find((candidate) => candidate.id === id && candidate.provider === "codex");
     if (!account) return;
+    const previous = this.book.active.codex;
     this.book.active.codex = account.id;
-    this.persist();
+    if (!this.persist()) {
+      if (previous === undefined) delete this.book.active.codex;
+      else this.book.active.codex = previous;
+      throw new Error("Tivano could not save the account selection.");
+    }
     void this.refreshAccount(account.id, true);
   }
 

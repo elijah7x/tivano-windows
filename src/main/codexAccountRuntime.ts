@@ -6,10 +6,9 @@
 //   Tivano/Services/Providers/CodexSession.swift (account-scoped app-server reads)
 // from Tivano for macOS v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb).
 
-import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import type { CodexAppServerProvider } from "./codexAppServerProvider";
-import { buildCodexEnv } from "./codexRuntimeConfig";
+import { buildRealCodexEnv } from "./codexRuntimeConfig";
 import type { SpawnImpl, SpawnSpec } from "./stdioTransport";
 import type { CodexAccountProbe, CodexCliResult } from "./codexAccounts";
 import type { ProviderAccountAuth } from "../shared/providerAccounts";
@@ -42,7 +41,7 @@ export async function runCodexCliCommand(
     // environment carries CODEX_HOME. This also lets sign-in create a missing
     // default home instead of failing Spawn before the CLI can run.
     cwd: process.cwd(),
-    env: buildCodexEnv(home),
+    env: buildRealCodexEnv(home, provider.config.executable),
   };
   const makeChild = spawnImpl ?? provider.spawnImplForMode();
   if (!makeChild) return { code: null, stdout: "", stderr: "", error: "Codex CLI containment is unavailable." };

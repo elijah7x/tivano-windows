@@ -2017,6 +2017,8 @@ export const ja: Record<string, string> = {
   "Connection to Antigravity dropped. Continuing the same conversation in %d s (attempt %d of %d)…": "Antigravity への接続が切れました。%d 秒後に同じ会話で続行します（%d/%d 回目）…",
   "Switched Codex from %@ to %@: the usage limit resets at %@.": "Codex を %@ から %@ に切り替えました：使用制限は %@ にリセットされます。",
   "Switched Codex from %@ to %@: the usage limit was reached.": "Codex を %@ から %@ に切り替えました：使用制限に達しました。",
+  "⚠ Automatic Codex account switch failed: %@": "⚠ Codex アカウントの自動切り替えに失敗しました：%@",
+  "Tivano could not persist the conversation reset.": "Tivano は会話のリセットを保存できませんでした。",
   "in %d hr %d min": "%d 時間 %d 分後",
   "in %d min": "%d 分後",
   "%d available": "%d 回利用可能",
