@@ -286,15 +286,27 @@ export class Engine {
   private readonly limitNoted = new Map<string, number | null>();
   private readonly limitWaits = new Map<
     string,
-    { token: string; timer: NodeJS.Timeout; model: string | undefined }
+    { token: string; timer: NodeJS.Timeout; model: string | undefined; message?: string | undefined }
   >();
   private readonly limitResumes = new Map<string, number>();
+  /** Frozen ProviderAccounts.maxSwitchesPerPrompt scoped to one automated chain. */
+  private static readonly MAX_CODEX_ACCOUNT_SWITCHES_PER_PROMPT = 8;
+  private readonly codexAccountSwitchCounts = new Map<string, number>();
+  private codexAccountHooks?: {
+    noteLimit(threadId: string, resetsAt: number | null): void;
+    prepareAutomaticSwitch(threadId: string, resetsAt: number | null): { nextAccountId: string; fromTitle: string; nextTitle: string } | null;
+    earliestRecovery(threadId: string): { accountId: string; date: number; title: string; fromTitle: string; isUsedAccount: boolean } | null;
+    commitAutomaticSwitch(nextAccountId: string): void;
+  } | undefined;
   /** Margin past the reset before resuming (frozen 60s). Injectable for
    *  tests via TIVANO_LIMIT_MARGIN_MS — the 5s floor stays frozen. */
   limitMarginMs = 60_000;
   /** Frozen AutoContinue.continueMessage verbatim. */
   private static readonly LIMIT_CONTINUE_MESSAGE =
     "The usage limit has reset. Continue exactly where you left off and finish the task.";
+  /** Frozen AutoContinue.switchContinueMessage verbatim. */
+  private static readonly LIMIT_SWITCH_CONTINUE_MESSAGE =
+    "The previous account reached its usage limit and this chat now continues on another account. Check the current state of the work first, then continue exactly where you left off and finish the task.";
   /** Frozen AutoContinue.failedTurnContinueMessage verbatim — the
    *  canned resume prompt the user-facing Continue affordance sends. */
   private static readonly FAILED_TURN_CONTINUE_MESSAGE =
@@ -574,6 +586,12 @@ export class Engine {
     this.initWhatsNewLaunch();
     this.armShelveSweep();
     this.focusActivityKey = JSON.stringify(this.focusActivityState());
+  }
+
+  /** Main-owned Codex account integration. Installed after bootstrap because
+   *  the account manager itself needs the already constructed provider. */
+  setCodexAccountHooks(hooks: Engine["codexAccountHooks"] | undefined): void {
+    this.codexAccountHooks = hooks;
   }
 
   /** P2-74: load CHANGELOG.md and token ledger off the critical pre-window path. */
@@ -2790,6 +2808,7 @@ export class Engine {
     if (opts?.authored !== false) {
       this.cancelHydraBackgroundHold(threadId);
       this.clearHydraBackgroundTasks(threadId);
+      this.codexAccountSwitchCounts.delete(threadId);
       this.hydraRounds.delete(threadId);
       this.hydraIdleRounds.delete(threadId);
       this.hydraRefunds.delete(threadId);
@@ -7347,6 +7366,30 @@ export class Engine {
     this.store.update(() => {});
   }
 
+  /** Account switching intentionally starts a fresh provider conversation in
+   *  the target account's isolated CODEX_HOME. The old binding is never reused
+   *  across homes: dropping it here is what prevents cross-account history or
+   *  credential leakage. Returns false when the durable unlink cannot be
+   *  persisted; in that case the in-memory binding is restored and no switch
+   *  continuation may start. */
+  private resetProviderThreadForAccountSwitch(thread: ChatThread): boolean {
+    this.provider.endSession?.(thread.id);
+    const existing = thread.providerThread;
+    if (!existing) return true;
+    delete thread.providerThread;
+    thread.updatedAt = Date.now();
+    this.store.update(() => {});
+    try {
+      this.store.flushNow();
+    } catch {
+      thread.providerThread = existing;
+      this.store.update(() => {});
+      return false;
+    }
+    this.emit({ type: "thread-updated", thread });
+    return true;
+  }
+
   /**
    * Persist a provider-side thread binding (Codex resume identity). The
    * adapter awaits this BEFORE turn/start so a restart can always resume.
@@ -11192,6 +11235,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     const existing = this.limitNoted.get(threadId);
     if (existing !== undefined && existing !== null && resetsAt === null) return;
     this.limitNoted.set(threadId, resetsAt);
+    this.codexAccountHooks?.noteLimit(threadId, resetsAt);
   }
 
   /**
@@ -11209,12 +11253,91 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     const note = this.limitNoted.get(thread.id);
     if (note === undefined) return false;
     this.limitNoted.delete(thread.id);
-    if (status !== "error" || !this.store.state.settings.autoContinueAfterLimit)
-      return false;
+    if (status !== "error") return false;
     this.clearLimitWait(thread.id);
+    // Frozen AutoContinue automatic account switching: a failed Codex turn
+    // first moves to the usable account with the lowest peak usage. Windows
+    // keeps credential homes isolated, so the old provider binding is
+    // deliberately dropped and the continuation starts a fresh conversation
+    // with the frozen "check the current state" instruction.
+    let effectiveNote = note;
+    let waitMessage: string | undefined;
+    // A failed durable unlink leaves the old binding authoritative. In that
+    // case no continuation may run at all: neither a cross-account resume nor
+    // a quietly fresh conversation is a safe substitute for the persisted state.
+    let continuationBlocked = false;
+    const noteSwitchPersistenceFailure = () => {
+      continuationBlocked = true;
+      this.pushSystemNote(
+        thread,
+        "⚠ Automatic Codex account switch failed: Tivano could not persist the conversation reset.",
+      );
+    };
+    const noteSwitchCommitFailure = (error: unknown) => {
+      continuationBlocked = true;
+      this.pushSystemNote(
+        thread,
+        `⚠ Automatic Codex account switch failed: ${(error as Error)?.message ?? String(error)}`,
+      );
+    };
+    if (
+      this.providerKindForThread(thread) === "codex" &&
+      !thread.hydraHead &&
+      this.codexAccountHooks &&
+      (this.codexAccountSwitchCounts.get(thread.id) ?? 0) < Engine.MAX_CODEX_ACCOUNT_SWITCHES_PER_PROMPT
+    ) {
+      const candidate = this.codexAccountHooks.prepareAutomaticSwitch(thread.id, note);
+      if (candidate) {
+        if (!this.resetProviderThreadForAccountSwitch(thread)) {
+          noteSwitchPersistenceFailure();
+        } else {
+          try {
+            this.codexAccountHooks.commitAutomaticSwitch(candidate.nextAccountId);
+            this.codexAccountSwitchCounts.set(thread.id, (this.codexAccountSwitchCounts.get(thread.id) ?? 0) + 1);
+            this.pushSystemNote(
+              thread,
+              note !== null
+                ? `Switched Codex from ${candidate.fromTitle} to ${candidate.nextTitle}: the usage limit resets at ${limitFormatReset(note)}.`
+                : `Switched Codex from ${candidate.fromTitle} to ${candidate.nextTitle}: the usage limit was reached.`,
+            );
+            this.sendTurn(thread.id, Engine.LIMIT_SWITCH_CONTINUE_MESSAGE, { authored: false });
+            return true;
+          } catch (error) {
+            noteSwitchCommitFailure(error);
+          }
+        }
+      } else {
+        // Frozen AutoContinue.turnFinished: when every account is spent,
+        // move the wait to whichever signed-in account recovers first. If
+        // that is another isolated Windows CODEX_HOME, the binding must be
+        // dropped now so the delayed continuation cannot resume across homes.
+        const recovery = this.codexAccountHooks.earliestRecovery(thread.id);
+        if (recovery && recovery.date < (note ?? Number.POSITIVE_INFINITY)) {
+          if (recovery.isUsedAccount) {
+            effectiveNote = recovery.date;
+          } else if (!this.resetProviderThreadForAccountSwitch(thread)) {
+            noteSwitchPersistenceFailure();
+          } else {
+            try {
+              this.codexAccountHooks.commitAutomaticSwitch(recovery.accountId);
+              effectiveNote = recovery.date;
+              waitMessage = Engine.LIMIT_SWITCH_CONTINUE_MESSAGE;
+              this.pushSystemNote(
+                thread,
+                `Switched Codex from ${recovery.fromTitle} to ${recovery.title}: the usage limit resets at ${limitFormatReset(recovery.date)}.`,
+              );
+            } catch (error) {
+              noteSwitchCommitFailure(error);
+            }
+          }
+        }
+      }
+    }
+    if (continuationBlocked) return false;
+    if (!this.store.state.settings.autoContinueAfterLimit) return false;
     const now = Date.now();
     const resumeAt =
-      note !== null ? limitSchedule(note, now, this.limitMarginMs) : null;
+      effectiveNote !== null ? limitSchedule(effectiveNote, now, this.limitMarginMs) : null;
     if (resumeAt === null) {
       this.pushSystemNote(
         thread,
@@ -11227,6 +11350,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     this.limitWaits.set(thread.id, {
       token,
       model: thread.codexModel,
+      ...(waitMessage ? { message: waitMessage } : {}),
       timer: setTimeout(
         () => this.limitWaitFired(thread.id, turnId, token),
         resumeAt - now,
@@ -11258,14 +11382,15 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     // 2.2.12 parity (frozen AutoContinue.applies): the wait was armed
     // against this model's limit — a model change ends it, nothing sends.
     if (thread.codexModel !== wait.model) return;
+    const continueMessage = wait.message ?? Engine.LIMIT_CONTINUE_MESSAGE;
     try {
-      this.enqueueFollowUp(threadId, Engine.LIMIT_CONTINUE_MESSAGE, {
+      this.enqueueFollowUp(threadId, continueMessage, {
         unauthored: true,
       });
       const items = this.queueOf(thread);
       const item = [...items]
         .reverse()
-        .find((i) => i.text === Engine.LIMIT_CONTINUE_MESSAGE);
+        .find((i) => i.text === continueMessage);
       if (item) this.sendFollowUpNow(threadId, item.id);
     } catch (err) {
       this.pushSystemNote(

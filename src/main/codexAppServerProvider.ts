@@ -30,6 +30,7 @@
 //     still-living child so provider.dispose can retry it honestly.
 
 import { mkdirSync, realpathSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
@@ -59,10 +60,20 @@ import {
 import {
   CODEX_PROVIDER_ID,
   CODEX_SCHEMA_PIN,
+  buildCodexEnv,
+  buildRealCodexEnv,
   codexAppServerArgs,
   type CodexLaunchOptions,
   type CodexRuntimeConfig,
 } from "./codexRuntimeConfig";
+import {
+  codexPlainProblem,
+  isCodexAuthenticationProblem,
+  parseCodexRateLimits,
+  parsePlanResetCredits,
+  planLimitsFailure,
+  type PlanLimits,
+} from "../shared/planLimits";
 import {
   makeJobHelperSpawnImpl,
   PROCESS_TREE_UNSUPPORTED,
@@ -235,6 +246,9 @@ export interface CodexProviderOptions {
   spawnImpl?: SpawnImpl;
   /** Test seam — full control over the child spec. */
   makeSpec?(workspaceDir: string, opts?: CodexLaunchOptions): SpawnSpec;
+  /** Frozen ProviderRegistry.environment(for:account:): regular launches read
+   *  the active account's home at launch time; explicit one-shot homes win. */
+  codexHomeForLaunch?(): string | undefined;
   transportLimits?: Partial<TransportLimits>;
   limits?: Partial<CodexProviderLimits>;
   /** Binding seam owned by the engine/store. */
@@ -1459,7 +1473,16 @@ class CodexSession {
     const gen = this.gen;
     this.phase = "connecting";
     const cfg = this.provider.config;
-    const spec = this.provider.buildSpec(this.workspace.directory);
+    const priorBinding = this.ephemeral ? undefined : this.provider.lookupBinding(this.localThreadId);
+    const resumeHome = priorBinding?.providerId === CODEX_PROVIDER_ID && priorBinding.schemaPin === CODEX_SCHEMA_PIN
+      ? priorBinding.codexHomeId
+      : undefined;
+    const spec = this.provider.buildSpec(
+      this.workspace.directory,
+      resumeHome ? { codexHome: resumeHome } : {},
+    );
+    const expectedCodexHome = spec.env?.CODEX_HOME ?? cfg.codexHome;
+    const sessionCodexHomeId = spec.env?.CODEX_HOME ?? cfg.codexHomeId;
     let rpc: CodexRpc | null = null;
     const transport = new StdioTransport<CodexMessage>(
       spec,
@@ -1586,7 +1609,7 @@ class CodexSession {
       throw new CodexProtocolError("connection died during initialize", "CODEX_CONNECTION_CLOSED");
     if (!isObj(init))
       throw new CodexProtocolError("initialize response is not an object", "CODEX_PROTOCOL_ERROR");
-    if (s(init.codexHome) && s(init.codexHome) !== cfg.codexHome)
+    if (s(init.codexHome) && s(init.codexHome) !== expectedCodexHome)
       throw new CodexProtocolError(
         `CODEX_HOME mismatch: server reports ${s(init.codexHome)}`,
         "CODEX_PROTOCOL_ERROR",
@@ -1606,7 +1629,7 @@ class CodexSession {
           `CODEX_RESUME_FAILED: binding was written for protocol pin ${binding.schemaPin}, this build speaks ${CODEX_SCHEMA_PIN}`,
           "CODEX_RESUME_FAILED",
         );
-      if (binding.codexHomeId !== cfg.codexHomeId)
+      if (binding.codexHomeId !== sessionCodexHomeId)
         throw new CodexProviderError(
           "CODEX_RESUME_FAILED: CODEX_HOME changed — refusing to resume into the wrong history",
           "CODEX_RESUME_FAILED",
@@ -1683,7 +1706,7 @@ class CodexSession {
           providerId: CODEX_PROVIDER_ID,
           codexThreadId: threadId,
           cwd: this.workspacePhys(),
-          codexHomeId: cfg.codexHomeId,
+          codexHomeId: sessionCodexHomeId,
           schemaPin: CODEX_SCHEMA_PIN,
           cliVersion: "unknown",
           savedAt: Date.now(),
@@ -3269,19 +3292,29 @@ export class CodexAppServerProvider implements ProviderAdapter {
 
   buildSpec(workspaceDir: string, opts: CodexLaunchOptions = {}): SpawnSpec {
     if (this.opts.makeSpec) return this.opts.makeSpec(workspaceDir, opts);
+    const launchHome = opts.codexHome ?? this.opts.codexHomeForLaunch?.();
+    // Real sign-ins inherit the login environment exactly as the frozen
+    // provider registry does; only CODEX_HOME is retargeted to the selected
+    // account. The sandboxed fixture/unconfigured environment remains the
+    // narrow test/private-home counterpart.
+    const env = launchHome
+      ? this.config.mode === "real" && this.config.executable
+        ? buildRealCodexEnv(launchHome, this.config.executable)
+        : buildCodexEnv(launchHome)
+      : this.config.env;
     if (this.config.mode === "fixture") {
       return {
         executable: this.config.fixtureNode!,
         args: codexAppServerArgs([this.config.fixtureScript!], opts),
         cwd: workspaceDir,
-        env: this.config.env,
+        env,
       };
     }
     return {
       executable: this.config.executable!,
       args: codexAppServerArgs(this.config.args, opts),
       cwd: workspaceDir,
-      env: this.config.env,
+      env,
     };
   }
 
@@ -3564,6 +3597,8 @@ export class CodexAppServerProvider implements ProviderAdapter {
        *  the regular plugin-enabled configuration; ordinary one-shot probes
        *  stay lightweight. */
       lightweight?: boolean;
+      /** Isolated per-account CODEX_HOME for quota/sign-in probes. */
+      codexHome?: string;
     },
   ): Promise<T> {
     this.assertCanLaunch();
@@ -3590,6 +3625,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
       onNotification?: (method: string, params: unknown) => void;
       onClose?: (err: Error) => void;
       lightweight?: boolean;
+      codexHome?: string;
     },
   ): Promise<T> {
     this.assertCanLaunch();
@@ -3614,7 +3650,11 @@ export class CodexAppServerProvider implements ProviderAdapter {
         "CODEX_WORKSPACE_REQUIRED",
       );
     }
-    const spec = this.buildSpec(cwd, { lightweight: opts?.lightweight !== false });
+    const spec = this.buildSpec(cwd, {
+      lightweight: opts?.lightweight !== false,
+      ...(opts?.codexHome ? { codexHome: opts.codexHome } : {}),
+    });
+    const expectedCodexHome = spec.env?.CODEX_HOME ?? this.config.codexHome;
     let rpc: CodexRpc | null = null;
     let alive = true;
     const transport = new StdioTransport<CodexMessage>(
@@ -3699,7 +3739,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
       if (!isObj(init)) {
         throw new CodexProtocolError("initialize response is not an object", "CODEX_PROTOCOL_ERROR");
       }
-      if (s(init.codexHome) && s(init.codexHome) !== this.config.codexHome) {
+      if (s(init.codexHome) && s(init.codexHome) !== expectedCodexHome) {
         throw new CodexProtocolError(
           `CODEX_HOME mismatch: server reports ${s(init.codexHome)}`,
           "CODEX_PROTOCOL_ERROR",
@@ -3733,6 +3773,85 @@ export class CodexAppServerProvider implements ProviderAdapter {
     );
     this.cacheCatalog(models);
     return models;
+  }
+
+  /**
+   * Frozen CodexSession.readPlanLimits: one lightweight app-server connection,
+   * `account/rateLimits/read`, and one retry only when the banked-reset count
+   * arrives without the credits behind it. The result is a PlanLimits problem
+   * rather than a thrown provider error so Settings can show expired sign-in
+   * as account state.
+   */
+  async readPlanLimitsOneShot(codexHome?: string): Promise<PlanLimits> {
+    try {
+      return await this.runOneShot(
+        this.catalogWorkspaceDir(),
+        async (rpc) => {
+          let result: unknown;
+          try {
+            result = await rpc.request("account/rateLimits/read", {}, {
+              timeoutMs: this.limits.requestTimeoutMs,
+            });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return planLimitsFailure(
+              codexPlainProblem(message),
+              isCodexAuthenticationProblem(message) ? "authentication" : undefined,
+            );
+          }
+          let parsed = parseCodexRateLimits(result);
+          const root = typeof result === "object" && result !== null ? result as Record<string, unknown> : {};
+          const partial = parsePlanResetCredits(root.rateLimitResetCredits ?? root.rate_limit_reset_credits);
+          if (partial && partial.credits.length < partial.availableCount) {
+            try {
+              const again = await rpc.request("account/rateLimits/read", {}, { timeoutMs: 15_000 });
+              const againRoot = typeof again === "object" && again !== null ? again as Record<string, unknown> : {};
+              const retried = parsePlanResetCredits(
+                againRoot.rateLimitResetCredits ?? againRoot.rate_limit_reset_credits,
+              );
+              if (retried && retried.credits.length > partial.credits.length) {
+                parsed = { ...parseCodexRateLimits(again), resetCredits: retried };
+              }
+            } catch {
+              // The first complete-enough answer stands; the retry is best-effort upstream.
+            }
+          }
+          return parsed;
+        },
+        { ...(codexHome ? { codexHome } : {}) },
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return planLimitsFailure(
+        codexPlainProblem(message),
+        isCodexAuthenticationProblem(message) ? "authentication" : undefined,
+      );
+    }
+  }
+
+  /** Frozen CodexSession.consumeResetCredit: spend one banked reset on one
+   *  lightweight account-scoped connection. The request is mutating because a
+   *  timeout leaves redemption state unknown. */
+  async consumeResetCreditOneShot(codexHome: string, creditID?: string): Promise<import("../shared/planLimits").PlanResetOutcome> {
+    return await this.runOneShot(
+      this.catalogWorkspaceDir(),
+      async (rpc) => {
+        const params: Record<string, unknown> = { idempotencyKey: randomUUID().toLowerCase() };
+        if (creditID) params.creditId = creditID;
+        const result = await rpc.request("account/rateLimitResetCredit/consume", params, {
+          timeoutMs: this.limits.requestTimeoutMs,
+          mutating: true,
+        });
+        const outcome = typeof result === "object" && result !== null
+          ? (result as Record<string, unknown>).outcome
+          : undefined;
+        if (outcome === "reset" || outcome === "nothingToReset" || outcome === "noCredit" || outcome === "alreadyRedeemed") {
+          return outcome;
+        }
+        throw new CodexProtocolError("reset-credit outcome is unknown", "CODEX_PROTOCOL_ERROR");
+      },
+      { codexHome },
+    );
   }
 
   /** Provider-owned command catalog (frozen CodexSession.listCommands):
