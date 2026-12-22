@@ -114,6 +114,9 @@ describe("P0-30 storage measurement", () => {
     writeFileSync(join(root, "turns", "thread-a.json"), "12345678901234567890");
     writeFileSync(join(root, "turns", "thread-a.corrupt-1.json"), "corrupt");
     writeFileSync(join(root, "store.corrupt-1.json"), "root-corrupt");
+    const evidenceDir = join(root, "turns", "Unreadable", "thread-b 2026-01-01T00-00-00-000Z");
+    mkdirSync(evidenceDir, { recursive: true });
+    writeFileSync(join(evidenceDir, "thread-b.json"), "evidence");
     mkdirSync(join(root, "attachments", "a"), { recursive: true });
     writeFileSync(join(root, "attachments", "a", "file.bin"), "12345");
     mkdirSync(join(root, "hydra-patches"), { recursive: true });
@@ -123,12 +126,18 @@ describe("P0-30 storage measurement", () => {
 
     const usage = await service.measureUsage();
     expect(usage.chats).toBe(
-      10 + "cold".length + "split-copy".length + 20 + "corrupt".length + "root-corrupt".length,
+      10 + "cold".length + "split-copy".length + 20 + "corrupt".length + "root-corrupt".length +
+        "evidence".length,
     );
     expect(usage.chatSizes["thread-a"]).toBe(20);
+    expect(usage.chatSizes["thread-b"]).toBe("evidence".length);
     expect(usage.attachments).toBe(5);
     expect(usage.patches).toBe(7);
-    expect(usage.unreadableChats).toEqual(["store.corrupt-1.json", "thread-a.corrupt-1.json"]);
+    expect(usage.unreadableChats).toEqual([
+      "Unreadable/thread-b 2026-01-01T00-00-00-000Z/thread-b.json",
+      "store.corrupt-1.json",
+      "thread-a.corrupt-1.json",
+    ]);
     expect(usage.worktrees).toHaveLength(1);
     expect(usage.worktrees[0]).toMatchObject({
       path: leaf,

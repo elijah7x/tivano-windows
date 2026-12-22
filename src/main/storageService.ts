@@ -230,6 +230,28 @@ export class StorageService {
       }
     }
     try {
+      // Deletion evidence lives one level below turns/Unreadable/<id stamp>/.
+      // It is already included in the recursive chat byte total above; list
+      // each preserved file here as evidence without ever making it a cleanup
+      // candidate. Links are not followed or listed as files.
+      const unreadableRoot = join(turnsRoot, "Unreadable");
+      for (const folder of await fsp.readdir(unreadableRoot, { withFileTypes: true })) {
+        if (!folder.isDirectory()) continue;
+        const folderPath = join(unreadableRoot, folder.name);
+        for (const evidence of await fsp.readdir(folderPath, { withFileTypes: true })) {
+          if (!evidence.isFile()) continue;
+          unreadableChats.push(`Unreadable/${folder.name}/${evidence.name}`);
+          const match = evidence.name.match(/^([A-Za-z0-9_-]{1,120})\.json$/u);
+          if (match) {
+            chatSizes[match[1]!] =
+              (chatSizes[match[1]!] ?? 0) + (await measurePath(join(folderPath, evidence.name)));
+          }
+        }
+      }
+    } catch {
+      /* no deletion-evidence root */
+    }
+    try {
       for (const entry of await fsp.readdir(this.deps.dataRoot, { withFileTypes: true })) {
         // Windows Store recovery names are store.corrupt-<stamp>.json and
         // turns.corrupt-<stamp>/ (store.ts), the segmented counterpart of

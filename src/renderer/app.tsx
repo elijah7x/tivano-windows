@@ -544,7 +544,16 @@ export function App(): React.JSX.Element {
           return;
         }
         case "archiveThreadDirect":
-          if (sel) tryCall("threads:archive", { id: sel.id });
+          if (sel) {
+            // P2-82: a protected unreadable history is evidence, not an empty
+            // chat. The direct archive command therefore takes the same
+            // ask-first path instead of silently moving it out of sight.
+            if (snap?.info.unreadableHistoryThreadIds?.includes(sel.id)) {
+              setArchivePrompt(true);
+            } else {
+              tryCall("threads:archive", { id: sel.id });
+            }
+          }
           return;
         case "archiveThread":
           if (sel) setArchivePrompt(true);

@@ -545,7 +545,9 @@ export class Engine {
       if (!thread || thread.messages.some((m) => m.kind === "notice" && m.content === unreadableNotice))
         continue;
       thread.messages.push({
-        id: `unreadable-history-${id}-${randomUUID()}`,
+        // Stable within the thread: when a repaired segment already carries
+        // the warning, the repair merge's id dedupe keeps exactly one copy.
+        id: `unreadable-history-${id}`,
         role: "system",
         content: unreadableNotice,
         status: "done",
