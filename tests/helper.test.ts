@@ -116,6 +116,61 @@ describe("F25 existing helper panels (frozen closeSubagent/showSubagentPanel)", 
     expect(thread(engine, helper.id)?.hasUnread).toBe(false);
     expect(thread(engine, helper.id)?.unreadStatus).toBeUndefined();
   });
+
+  it("showing the panel refuses an ordinary thread instead of turning it into a helper", () => {
+    const { engine } = make();
+    const ordinary = engine.createThread(null, "ordinary");
+
+    expect(() => engine.showHelper(ordinary.id)).toThrow("thread is not a helper");
+    expect(thread(engine, ordinary.id)?.isInPanel).toBeFalsy();
+  });
+
+  it("closing an already folded helper is a no-op that keeps its parent link", () => {
+    const { engine } = make();
+    const parent = engine.createThread(null, "parent");
+    const helper = legacyHelper(engine, parent);
+    engine.closeHelper(helper.id);
+    const folded = thread(engine, helper.id)!;
+    expect(folded.isInPanel).toBe(false);
+    const updatedAt = folded.updatedAt;
+
+    engine.closeHelper(helper.id);
+
+    expect(thread(engine, helper.id)?.isInPanel).toBe(false);
+    expect(thread(engine, helper.id)?.updatedAt).toBe(updatedAt);
+    expect(thread(engine, helper.id)?.parentThreadId).toBe(parent.id);
+  });
+
+  it("showing a legacy helper selects its parent chat", () => {
+    const { engine } = make();
+    const parent = engine.createThread(null, "parent");
+    const helper = legacyHelper(engine, parent);
+    const other = engine.createThread(null, "other");
+    engine.selectThread(other.id);
+
+    engine.showHelper(helper.id);
+
+    expect(engine.snapshot().selectedThreadId).toBe(parent.id);
+    expect(thread(engine, helper.id)?.isInPanel).toBe(true);
+  });
+
+  it("showing one legacy helper folds its sibling panel without cancelling work", async () => {
+    const { engine } = make();
+    const parent = engine.createThread(null, "parent");
+    const first = legacyHelper(engine, parent, "first");
+    const second = legacyHelper(engine, parent, "second");
+    engine.sendTurn(first.id, "merge it [mock:approval]");
+    await waitFor(() => turn(engine, first.id)?.status === "waiting-approval");
+    const approvalId = turn(engine, first.id)!.approval!.id;
+
+    engine.showHelper(second.id);
+
+    expect(thread(engine, first.id)?.isInPanel).toBe(false);
+    expect(thread(engine, second.id)?.isInPanel).toBe(true);
+    expect(turn(engine, first.id)?.status).toBe("waiting-approval");
+    engine.resolveApproval(first.id, approvalId, "once");
+    await waitFor(() => turn(engine, first.id)?.status === "done");
+  });
 });
 
 describe("F25 floating panel size (frozen AppSettings.panelSize)", () => {
