@@ -55,6 +55,9 @@ import { CodexAppServerProvider } from "./codexAppServerProvider";
 import { AcpProvider } from "./acpProvider";
 import { buildOpenCodeEnvironment, detectOpenCodeExecutable } from "./acpRuntimeConfig";
 import { probeCodexInstallation } from "./codexStatusProbe";
+import { CodexAccountsManager } from "./codexAccounts";
+import { createCodexAccountRuntime } from "./codexAccountRuntime";
+import { ProviderAccountStore } from "./providerAccountStore";
 import {
   CODEX_SCHEMA_PIN,
   CodexSetup,
@@ -212,6 +215,8 @@ const paths = new ProjectRuntimePaths(
 let engine: Engine | null = null;
 let adapter: ProviderAdapter | null = null;
 let codexRuntime: CodexRuntimeConfig | null = null;
+let codexProviderInstance: CodexAppServerProvider | null = null;
+let codexAccounts: CodexAccountsManager | null = null;
 
 // Packaged job-helper attestation is kicked off HERE — at module load, in
 // parallel with Electron startup — and shared by BOTH consumers: the
@@ -377,7 +382,11 @@ async function makeProvider(): Promise<ProviderAdapter> {
       // F18: the Settings-connected MCP registry rides into each new
       // thread's config.mcp_servers (live-read per bind).
       mcpServers: () => engine!.snapshot().settings.mcpServers ?? [],
+      // New sessions use the currently selected provider account; already
+      // bound sessions relaunch into their persisted binding home instead.
+      codexHomeForLaunch: () => codexAccounts?.activeHome() ?? codexRuntime?.codexHome,
     });
+    codexProviderInstance = codexAdapter;
     // Frozen ProviderRegistry: turns are routed through the registry boundary
     // so provider adapters attach without changing Engine/session ownership.
     // OpenCode joins only when a native executable is discoverable at launch
@@ -624,6 +633,65 @@ bootstrap = app.whenReady().then(async () => {
       console.warn(
         `[workspace] project ${f.projectId}: grant could not be restored (${f.directory}): ${f.reason}`,
       );
+  }
+  if (codexProviderInstance && codexRuntime) {
+    const runtime = createCodexAccountRuntime(codexProviderInstance);
+    const accountStore = new ProviderAccountStore(dataRoot);
+    codexAccounts = new CodexAccountsManager({
+      store: accountStore,
+      defaultHome: accountStore.defaultCodexHome(codexRuntime.codexHome),
+      probe: runtime.probe,
+      ...(runtime.runCli ? { runCli: runtime.runCli } : {}),
+    });
+    const accounts = codexAccounts;
+    engine.setCodexAccountHooks({
+      noteLimit(threadId, resetsAt) {
+        const binding = engine?.lookupProviderThread(threadId);
+        const account = accounts.accountForHome(binding?.codexHomeId) ?? accounts.activeAccount();
+        if (account) accounts.noteLimit(account.id, resetsAt ?? undefined);
+      },
+      prepareAutomaticSwitch(threadId) {
+        if (accounts.switchMode() !== "automatic") return null;
+        const binding = engine?.lookupProviderThread(threadId);
+        const active = accounts.activeAccount();
+        const used = accounts.accountForHome(binding?.codexHomeId) ?? active;
+        if (!active || !used) return null;
+        // Frozen AutoContinue.switchAccount: another chat may already have
+        // moved the selection onto a fresh account; follow that move rather
+        // than skipping past it. Otherwise choose the lowest usable peak.
+        const next = active.id !== used.id && accounts.isUsable(active.id)
+          ? active
+          : accounts.nextAccount(used.id);
+        if (!next) return null;
+        return {
+          nextAccountId: next.id,
+          fromTitle: accounts.title(used),
+          nextTitle: accounts.title(next),
+        };
+      },
+      earliestRecovery(threadId) {
+        if (accounts.switchMode() !== "automatic") return null;
+        const recovery = accounts.earliestRecovery();
+        if (!recovery) return null;
+        const binding = engine?.lookupProviderThread(threadId);
+        const used = accounts.accountForHome(binding?.codexHomeId) ?? accounts.activeAccount();
+        return {
+          accountId: recovery.account.id,
+          date: recovery.date,
+          title: accounts.title(recovery.account),
+          fromTitle: used ? accounts.title(used) : "Default account",
+          isUsedAccount: used?.id === recovery.account.id,
+        };
+      },
+      commitAutomaticSwitch(nextAccountId) {
+        accounts.use(nextAccountId);
+      },
+    });
+    // Frozen ProviderAccounts.refresh(): seed every account once; failures
+    // stay inside each account's usage/auth state rather than blocking boot.
+    void codexAccounts.refreshAll(false).catch(() => {});
+  } else {
+    codexAccounts = null;
   }
   engine.recoverInFlight();
   if (bootstrapClosing) engine.shutdown();
@@ -1363,6 +1431,59 @@ bootstrap = app.whenReady().then(async () => {
       save: () => codexSetup.save(),
       clear: () => codexSetup.clear(),
     },
+    ...(codexAccounts
+      ? {
+          providerAccounts: {
+            state: () => {
+              codexAccounts!.importCandidates();
+              return codexAccounts!.snapshot();
+            },
+            refresh: async () => {
+              codexAccounts!.importCandidates();
+              await codexAccounts!.refreshAll(true);
+              return codexAccounts!.snapshot();
+            },
+            setMode: (mode: "manual" | "automatic") => {
+              codexAccounts!.setSwitchMode(mode);
+              return codexAccounts!.snapshot();
+            },
+            select: (id: string) => {
+              codexAccounts!.use(id);
+              return codexAccounts!.snapshot();
+            },
+            add: async () => {
+              const error = await codexAccounts!.addAccount();
+              return { error, state: codexAccounts!.snapshot() };
+            },
+            import: async (ids: string[]) => {
+              await codexAccounts!.importAccounts(ids.map((id) => ({ id })));
+              return { state: codexAccounts!.snapshot() };
+            },
+            signIn: async (id: string) => {
+              const error = await codexAccounts!.signIn(id);
+              return { error, state: codexAccounts!.snapshot() };
+            },
+            consumeReset: async (creditId?: string) => {
+              const active = codexAccounts!.activeAccount();
+              if (!active || !codexProviderInstance) throw new EngineError("Codex is unavailable.");
+              let outcome;
+              try {
+                outcome = await codexProviderInstance.consumeResetCreditOneShot(
+                  codexAccounts!.homeFor(active),
+                  creditId,
+                );
+              } catch (error) {
+                return {
+                  error: codexAccounts!.redactRendererError(error),
+                  state: codexAccounts!.snapshot(),
+                };
+              }
+              await codexAccounts!.refreshAccount(active.id, true);
+              return { outcome, state: codexAccounts!.snapshot() };
+            },
+          },
+        }
+      : {}),
     // F05 draft attachments: the dialog is main-owned; a
     // TIVANO_TEST_ATTACH env value (path-delimited) bypasses it for
     // deterministic E2E exactly like TIVANO_TEST_CODEX_PICK.

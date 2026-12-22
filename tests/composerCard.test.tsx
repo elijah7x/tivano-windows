@@ -9,6 +9,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { Composer } from "../src/renderer/components/Composer";
+import { PlanLimitsPanel } from "../src/renderer/components/ProvidersSection";
 import { LanguageContext } from "../src/renderer/locale";
 import { clientStore } from "../src/renderer/client";
 import { defaultSettings } from "../src/main/store";
@@ -104,5 +105,42 @@ describe("Composer (P0-12 one rounded card)", () => {
     const html = render(makeThread(), "zh-Hans");
     expect(html).toContain("向 Codex 提出构建、修复或解释的需求");
     expect(html).toContain("添加文件、对话或技能");
+  });
+
+  it("renders the shared Codex plan-limits panel used by the usage-ring popover", () => {
+    seed();
+    const resetsAt = Date.now() + 2 * 3_600_000 + 30_000;
+    const html = renderToStaticMarkup(
+      createElement(
+        LanguageContext.Provider,
+        { value: "en" },
+        createElement(PlanLimitsPanel, {
+          limits: {
+            planName: "Pro 20x",
+            windows: [{
+              id: "codex-primary",
+              title: "5-hour limit",
+              percent: 42,
+              resetsAt,
+              kind: "quota",
+            }],
+            resetCredits: {
+              availableCount: 1,
+              credits: [{ id: "credit-synthetic", title: "Reset 1", expiresAt: resetsAt + 86_400_000 }],
+            },
+          },
+          loading: false,
+          invokeAccount: async () => ({}),
+          reload: () => {},
+        }),
+      ),
+    );
+    expect(html).toContain("Remaining plan limits · Pro 20x");
+    expect(html).toContain("5-hour limit");
+    expect(html).toContain("58% remaining");
+    expect(html).toContain("Resets in 2 hr 0 min");
+    expect(html).toContain("Banked resets");
+    expect(html).toContain("1 available");
+    expect(html).toContain("Use reset");
   });
 });

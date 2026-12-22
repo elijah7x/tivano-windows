@@ -2103,11 +2103,14 @@ const zhHans: Record<string, string> = {
   "Sign in again from this account’s settings.": "请在此账号的设置中重新登录。",
   "Login": "登录",
   "%@ did not report plan limits.": "%@ 未返回套餐额度。",
+  "%@ remaining": "剩余 %@",
+  "Idle": "空闲",
   "Remaining credits": "剩余额度",
   "Top up": "充值",
   "%@ did not report a balance.": "%@ 未返回余额。",
   "%@ declines turns until the balance is topped up.": "余额充值前，%@ 不会再处理新的轮次。",
   "Banked resets": "可用重置次数",
+  "Found %lld Codex accounts saved by other tools": "发现其他工具保存的 %lld 个 Codex 账号",   "Importing copies their sign-in into Tivano. The copy in the other tool may need to sign in again after Tivano refreshes it.": "导入会将登录凭证复制到 Tivano。Tivano 刷新凭证后，其他工具中的账号可能需要重新登录。",   "Import": "导入",
   "None available yet": "暂无可用",
   "1 available": "可用 1 次",
   "No expiry reported": "未提供到期时间",
@@ -2449,6 +2452,8 @@ const zhHans: Record<string, string> = {
   "Connection to Antigravity dropped. Continuing the same conversation in %d s (attempt %d of %d)…": "与 Antigravity 的连接中断，%d 秒后在同一对话中继续（第 %d/%d 次）…",
   "Switched Codex from %@ to %@: the usage limit resets at %@.": "Codex 已从 %@ 切换到 %@：原账号额度将于 %@ 重置。",
   "Switched Codex from %@ to %@: the usage limit was reached.": "Codex 已从 %@ 切换到 %@：原账号额度已用完。",
+  "⚠ Automatic Codex account switch failed: %@": "⚠ Codex 账号自动切换失败：%@",
+  "Tivano could not persist the conversation reset.": "Tivano 无法保存对话重置状态。",
   "in %d hr %d min": "%d 小时 %d 分钟后",
   "in %d min": "%d 分钟后",
   "%d available": "可用 %d 次",
@@ -2853,7 +2858,19 @@ const zhHans: Record<string, string> = {
   "Synthetic stdio runtime": "合成 stdio 运行时",
   "Accounts": "账号",
   "Default account": "默认账号",
+  "New account": "新账号",
   "In use": "使用中",
+  "Account selection": "账号选择",
+  "Manual": "手动",
+  "Add account": "添加账号",
+  "Use this account": "使用此账号",
+  "Signed out": "未登录",
+  "Login expired": "登录已过期",
+  "1 account needs sign-in": "1 个账号需重新登录",
+  "%lld accounts need sign-in": "%lld 个账号需重新登录",
+  "Remaining plan limits · %@": "套餐剩余额度 · %@",
+  "%lld available": "可用 %lld 次",
+  "Reset %lld": "第 %lld 次重置",
   "Active": "已启用",
   "Hidden": "已隐藏",
   "No matching providers": "没有匹配的服务商",
@@ -3145,6 +3162,9 @@ const EXTRA_NOTICE_KEYS = [
   "%@ sent nothing for 10 minutes, so Tivano stopped the turn.",
   "%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.",
   "Stopped background tasks with the session: %@.",
+  "Switched Codex from %@ to %@: the usage limit resets at %@.",
+  "Switched Codex from %@ to %@: the usage limit was reached.",
+  "⚠ Automatic Codex account switch failed: %@",
   "Usage limit reached. Continuing automatically at %@.",
   "⚠ Automatic continue failed: %@",
   'Work handed off to "%@".',
@@ -3258,6 +3278,7 @@ export function translateNotice(
       args[0] = t(args[0]);
     } else if (
       (key === "⚠ Automatic continue failed: %@" ||
+        key === "⚠ Automatic Codex account switch failed: %@" ||
         key === "The head could not start: %@" ||
         key === "Queued message could not be sent: %@" ||
         key === "Codex error (retrying): %@" ||

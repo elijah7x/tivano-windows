@@ -1,7 +1,8 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-29.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Composer: one rounded floating card (frozen ComposerView.swift,
-// ComposerTextView.swift @ v3.4.0) — the text field on top growing to
+// ComposerTextView.swift and the composer's usage popover in
+// App/Views/Usage/UsageViews.swift @ v3.4.0) — the text field on top growing to
 // five lines, the controls in one bottom row: the fused model/effort/
 // sub-agent chip on the left; permissions, the context (@) trigger, the
 // usage ring and the round send/stop button on the right. Enter sends /
@@ -39,6 +40,7 @@ import { AttachChip } from "./AttachChip";
 import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
+import { PlanLimitsPanel, useCodexAccounts } from "./ProvidersSection";
 import { anchoredPopoverPortal, anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
@@ -68,16 +70,21 @@ function fmtTokens(n: number): string {
 /** F19 context ring — the last provider-reported context-window reading.
  *  Click opens a small popover with the raw numbers. Absent entirely
  *  until a provider reports (no fabricated ring). */
-function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | null {
+function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "synthetic-stdio" | "codex" | "acp" | undefined }): React.JSX.Element | null {
   const t = useT();
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const usage = thread.contextUsage;
+  const showPlanLimits = mode === "codex" && clientStore.snapshot?.settings.showsProviderUsage !== false;
+  const codexAccounts = useCodexAccounts(open && showPlanLimits);
+  const activeAccount = codexAccounts.snapshot?.accounts.find((account) => account.id === codexAccounts.snapshot?.activeAccountId)
+    ?? codexAccounts.snapshot?.accounts[0];
+  const activeAccountState = activeAccount ? codexAccounts.snapshot?.states[activeAccount.id] : undefined;
   const { popRef: ctxPopRef, position: ctxPopPos } = useAnchoredPopover<HTMLDivElement>({
     open: open && usage != null,
     targetKey: open ? `${thread.id}:context` : null,
     anchorRef: buttonRef,
-    estimatedSize: { width: 190, height: 96 },
+    estimatedSize: showPlanLimits ? { width: 330, height: 300 } : { width: 190, height: 96 },
     preferredSide: "top",
     align: "end",
     constrainSideHeight: true,
@@ -162,6 +169,16 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
           {pct !== null && (
             <div className="ctx-pop-row dim">
               {t("%@ of the context window used", `${pct}%`)}
+            </div>
+          )}
+          {showPlanLimits && (
+            <div className="ctx-pop-plan" data-testid="composer-plan-limits">
+              <PlanLimitsPanel
+                limits={activeAccountState?.limits}
+                loading={activeAccountState?.isChecking === true}
+                invokeAccount={codexAccounts.invokeAccount}
+                reload={() => void codexAccounts.reload(true)}
+              />
             </div>
           )}
         </div>
@@ -1072,7 +1089,7 @@ export function Composer(props: {
                 />
               )}
             </span>
-            <ContextMeter thread={thread} />
+            <ContextMeter thread={thread} mode={props.mode} />
             <button
               type="button"
               className={`send-btn primary${sendEnabled && !readOnly ? " on" : ""}`}

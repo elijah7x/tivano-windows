@@ -24,6 +24,7 @@ import { probeMcpServer } from "./mcpService";
 import { serializeOutgoing } from "../shared/replyQuote";
 import { sameDirectoryPath } from "./projectRuntimePaths";
 import type { DraftCommand } from "../shared/slashCommands";
+import type { ProviderAccountSwitchMode } from "../shared/providerAccounts";
 
 export interface IpcOptions {
   engine: Engine;
@@ -98,6 +99,18 @@ export interface IpcOptions {
     choose(): Promise<CodexChooseResult>;
     save(): CodexWriteResult;
     clear(): CodexWriteResult;
+  };
+  /** P1-05 Codex account picker/sign-in surface. State is read-only across
+   *  IPC; mutations stay small account operations owned by main. */
+  providerAccounts?: {
+    state(): unknown;
+    refresh(): Promise<unknown>;
+    setMode(mode: ProviderAccountSwitchMode): unknown;
+    select(id: string): unknown;
+    add(): Promise<unknown> | unknown;
+    import(ids: string[]): Promise<unknown> | unknown;
+    signIn(id: string): Promise<unknown>;
+    consumeReset(creditId?: string): Promise<unknown>;
   };
   /**
    * F05 draft attachments (main-owned picker + library copies). The
@@ -1125,6 +1138,21 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("codex:choose", () => codexSetup().choose());
   handle("codex:save", () => codexSetup().save());
   handle("codex:clear", () => codexSetup().clear());
+
+  // P1-05 Codex accounts: opaque ids only. Home paths, auth files, CLI argv
+  // and environment never leave main through this surface.
+  const providerAccounts = () => {
+    if (!opts.providerAccounts) throw new ValidationError("provider accounts are not available");
+    return opts.providerAccounts;
+  };
+  handle("providerAccounts:state", () => providerAccounts().state());
+  handle("providerAccounts:refresh", () => providerAccounts().refresh());
+  handle("providerAccounts:set-mode", (p) => providerAccounts().setMode(p.mode));
+  handle("providerAccounts:select", (p) => providerAccounts().select(p.id));
+  handle("providerAccounts:add", () => providerAccounts().add());
+  handle("providerAccounts:import", (p) => providerAccounts().import(p.ids));
+  handle("providerAccounts:sign-in", (p) => providerAccounts().signIn(p.id));
+  handle("providerAccounts:consume-reset", (p) => providerAccounts().consumeReset(p.creditId));
 
   // Per-thread model/effort overrides (F17). The catalog read names only a
   // bounded provider identity — provider-owned state only; set-model resolves

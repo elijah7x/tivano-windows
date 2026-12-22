@@ -31,6 +31,16 @@ import type { ModelPreference } from "./modelList";
 // Override shape — a stored null clears the binding).
 // F21 Hydra pairs — same persisted shape as storeDoc's vHydraPair; kept
 // local to the IPC contract like every other payload validator.
+/** P1-05 provider-account identities are generated hex/UUID-shaped opaque
+ *  values. Unlike a bounded arbitrary string, they cannot carry a path or
+ *  executable fragment into main. Import candidate ids are hashes of the same
+ *  alphabet; account ids are UUIDs. */
+const vProviderAccountOpaqueId: Validator<string> = (v) => {
+  const s = vNonEmptyString(40)(v);
+  if (!/^[0-9a-f-]+$/i.test(s)) throw new ValidationError("expected opaque provider account id");
+  return s;
+};
+
 const vHydraHeadProfile = vObject({
   id: vNonEmptyString(120),
   name: vNonEmptyString(200),
@@ -362,6 +372,14 @@ export const REQUEST_CHANNELS = [
   "codex:choose",
   "codex:save",
   "codex:clear",
+  "providerAccounts:state",
+  "providerAccounts:refresh",
+  "providerAccounts:set-mode",
+  "providerAccounts:select",
+  "providerAccounts:add",
+  "providerAccounts:import",
+  "providerAccounts:sign-in",
+  "providerAccounts:consume-reset",
   "control:status",
   "control:retry",
   "remoteMcp:status",
@@ -940,6 +958,16 @@ export const requestValidators = {
   "codex:choose": vObject({}),
   "codex:save": vObject({}),
   "codex:clear": vObject({}),
+  // P1-05 provider accounts: account ids are opaque store identities; no
+  // executable, CODEX_HOME path, environment or credential crosses IPC.
+  "providerAccounts:state": vObject({}),
+  "providerAccounts:refresh": vObject({}),
+  "providerAccounts:set-mode": vObject({ mode: vEnum(["manual", "automatic"] as const) }),
+  "providerAccounts:select": vObject({ id: vProviderAccountOpaqueId }),
+  "providerAccounts:add": vObject({}),
+  "providerAccounts:import": vObject({ ids: vArray(vProviderAccountOpaqueId, 20) }),
+  "providerAccounts:sign-in": vObject({ id: vProviderAccountOpaqueId }),
+  "providerAccounts:consume-reset": vObject({ creditId: vOptional(vNonEmptyString(200)) }),
   // Per-thread model/effort overrides (F17). The catalog read names only a
   // bounded ProviderKind — never an executable or adapter detail — and the
   // list stays provider-owned. set-model carries bounded string-or-null
