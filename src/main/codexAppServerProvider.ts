@@ -2246,6 +2246,9 @@ class CodexSession {
         header,
         prompt,
         choices,
+        // Frozen CodexSession.swift: the pinned app-server request shape
+        // is single-choice; ACP form arrays are the multi-choice source.
+        allowsMultiple: false,
         allowsOther: q.isOther === true,
         isSecret: q.isSecret === true,
       });

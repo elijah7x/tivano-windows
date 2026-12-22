@@ -775,6 +775,8 @@ export interface CodexQuestion {
   header: string;
   prompt: string;
   choices: CodexQuestionChoice[];
+  /** Several choices may be picked before sending (ACP form arrays). */
+  allowsMultiple: boolean;
   /** Free-text answer allowed besides the listed choices. */
   allowsOther: boolean;
   /** Answer is sensitive — the input masks it; it is still sent verbatim. */
