@@ -80,7 +80,9 @@ export async function runCodexQuestionChecks({
   let { app, proc, ledger } = s;
   let page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
-  await page.evaluate(() => window.tivano.invoke("settings:set", { language: "en" }));
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { language: "en", appearanceMode: "light" }),
+  );
   let threadId = await newCodexThread(page, "Q Proj");
   await send(page, "question please");
   await waitSnapshot(page, (st) => questionOf(st, threadId)?.status === "pending");
@@ -100,7 +102,7 @@ export async function runCodexQuestionChecks({
   const cardText = await page.locator(".approval.question").innerText();
   verify(
     "question card shows the real prompt, option labels, details and Don't Answer",
-    cardText.includes("Deploy") &&
+    cardText.includes("DEPLOY") &&
       cardText.includes("Proceed with the deploy?") &&
       cardText.includes("Yes, deploy") &&
       cardText.includes("Ships the current build") &&
@@ -245,7 +247,9 @@ export async function runCodexQuestionChecks({
   ({ app, proc, ledger } = s);
   page = await app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
-  await page.evaluate(() => window.tivano.invoke("settings:set", { language: "zh-Hans" }));
+  await page.evaluate(() =>
+    window.tivano.invoke("settings:set", { language: "zh-Hans", appearanceMode: "dark" }),
+  );
   threadId = await newCodexThreadIpc(page, "问 Proj");
   await send(page, "question please");
   await waitSnapshot(page, (st2) => questionOf(st2, threadId)?.status === "pending");

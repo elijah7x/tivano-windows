@@ -1734,7 +1734,8 @@ ol.md-list[data-digits] > li.md-task {
   border: 0;
   border-radius: 999px;
   background: color-mix(in srgb, var(--text) 18%, transparent);
-  transition: width 0.18s ease-out, background-color 0.18s ease-out;
+  transition: width 0.32s cubic-bezier(0.2, 0.9, 0.25, 1),
+    background-color 0.32s cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
 .approval.question .qpage-dot.answered {
@@ -1926,6 +1927,14 @@ ol.md-list[data-digits] > li.md-task {
 
 .approval.question .resolved {
   margin: 8px 16px 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .approval.question .qtrack,
+  .approval.question .qpage-dot {
+    transition-duration: 0.18s;
+    transition-timing-function: ease-out;
+  }
 }
 
 .approval.casting .casting-rows {

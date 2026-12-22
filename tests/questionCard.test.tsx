@@ -33,16 +33,26 @@ function question(over: Partial<CodexQuestion> = {}): CodexQuestion {
   };
 }
 
-function request(questions: CodexQuestion[]): CodexQuestionRequest {
-  return { providerKey: "synthetic-question", questions, status: "pending" };
+function request(
+  questions: CodexQuestion[],
+  status: CodexQuestionRequest["status"] = "pending",
+): CodexQuestionRequest {
+  return { providerKey: "synthetic-question", questions, status };
 }
 
-function render(questions: CodexQuestion[], lang: LanguageId = "en"): string {
+function render(
+  questions: CodexQuestion[],
+  lang: LanguageId = "en",
+  status: CodexQuestionRequest["status"] = "pending",
+): string {
   return renderToStaticMarkup(
     createElement(
       LanguageContext.Provider,
       { value: lang },
-      createElement(QuestionCard, { threadId: "thread-synthetic", question: request(questions) }),
+      createElement(QuestionCard, {
+        threadId: "thread-synthetic",
+        question: request(questions, status),
+      }),
     ),
   );
 }
@@ -107,6 +117,12 @@ describe("QuestionCard (P2-81 QuestionTab port)", () => {
     expect(html).toContain("1 question still to answer");
     expect(html).toContain("Previous question");
     expect(html).toContain("Next");
+  });
+
+  it("does not describe a settled card as still waiting for an answer", () => {
+    const html = render([question()], "en", "answered");
+    expect(html).toContain(">answered</span>");
+    expect(html).not.toContain(">to answer</span>");
   });
 
   it("uses checkboxes for multi-select questions and radios for single-choice questions", () => {

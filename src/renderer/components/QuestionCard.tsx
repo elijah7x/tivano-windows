@@ -141,12 +141,17 @@ export function QuestionCard(props: {
 
   if (total === 0) return <></>;
   const title = total === 1 ? t("1 question") : t("%d questions", String(total));
+  const caption = question.status === "expired"
+    ? ""
+    : sent || question.status === "answered"
+      ? t("answered")
+      : t("to answer");
 
   return (
     <section className="approval question" role="group" aria-label={title}>
       <div className="headline">
         {title}
-        <span className="qcount">{t("to answer")}</span>
+        {caption && <span className="qcount">{caption}</span>}
       </div>
       {pending && !sent ? (
         <div className="qsheet">
