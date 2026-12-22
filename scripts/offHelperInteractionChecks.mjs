@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-27.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-40 Off/auto-pop desktop interaction checks. The suite is exported for
 // the full e2e run and can also run alone through `npm run test:e2e --
@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolveEvidenceDir } from "./evidenceDir.mjs";
 import { boundedClose } from "./closeBound.mjs";
+import { injectLegacyHelper } from "./legacyHelperFixture.mjs";
 
 /**
  * Real Electron interaction coverage for the P2-40 follow-up paths:
@@ -26,6 +27,7 @@ export async function runOffHelperInteractionChecks({
   check,
   closeInstance,
   outDir,
+  dataRoot,
 }) {
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
@@ -36,9 +38,9 @@ export async function runOffHelperInteractionChecks({
     return (await snap(page)).selectedThreadId;
   };
 
-  const s = await launchApp({ TIVANO_MOCK_TICK_MS: "1000" }, "offhelper-interactions");
+  let s = await launchApp({ TIVANO_MOCK_TICK_MS: "1000" }, "offhelper-interactions");
   instances.push(s);
-  const page = await s.app.firstWindow();
+  let page = await s.app.firstWindow();
   await page.waitForSelector(".sidebar-head", { timeout: 15000 });
   await page.evaluate(() =>
     window.tivano.invoke("settings:set", {
@@ -126,9 +128,22 @@ export async function runOffHelperInteractionChecks({
     geometry.verticalNear === true;
 
   const leadOff = await newThread(page);
-  const spawned = await page.evaluate(
-    (a) => window.tivano.invoke("threads:spawn-helper", a),
-    { parentId: leadOff, title: "Capsule helper", prompt: "hold [mock:approval]" },
+  // Plain helpers are a legacy stored shape after P2-86: seed one while the
+  // app is closed, then relaunch and drive it through the ordinary turn API.
+  await closeInstance(s.app, s.proc);
+  const legacy = injectLegacyHelper(dataRoot, {
+    parentId: leadOff,
+    title: "Capsule helper",
+    isInPanel: false,
+  });
+  const spawned = { id: legacy.id };
+  s = await launchApp({ TIVANO_MOCK_TICK_MS: "1000" }, "offhelper-legacy-helper");
+  instances.push(s);
+  page = await s.app.firstWindow();
+  await page.waitForSelector(".sidebar-head", { timeout: 15000 });
+  await page.evaluate(
+    (threadId) => window.tivano.invoke("turns:send", { threadId, text: "hold [mock:approval]" }),
+    spawned.id,
   );
   await page.waitForSelector(".helper-working-btn", { timeout: 12000 });
   const capsuleAttrs = await page.locator(".helper-working-btn").evaluate((el) => ({
@@ -853,6 +868,7 @@ export async function runOffHelperInteractionStandalone() {
       check,
       closeInstance: boundedClose,
       outDir,
+      dataRoot,
     });
   } catch (err) {
     runError = err;

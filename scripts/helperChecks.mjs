@@ -1,13 +1,13 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// A62 e2e — F25 helper chat (frozen spawnSubagent/closeSubagent +
-// MergeRequestLink): a merge/PR link in a chat earns the "Merge {label}"
-// popover row; picking it spawns the parent's helper — a panel-bound
-// thread of its own running the frozen forge brief. One helper per
-// parent (a later merge queues/hands its brief to it), closing the
-// panel drops the helper nested under its parent in the sidebar, and
-// everything survives a restart. Synthetic provider only — nothing
-// here proves a real forge CLI ever runs.
+// A62 e2e — P2-86 retired merge-link handoff plus the remaining legacy
+// helper-panel behavior. Pull-request links now have only the ordinary Open
+// Link / Copy link rows and never spawn a thread. Plain helper threads can
+// still exist in stores written before the retirement, so their close/show,
+// docking, resize and restart behavior remains covered with a seeded legacy
+// record. Synthetic provider only — nothing here proves a real forge CLI runs.
+
+import { injectLegacyHelper } from "./legacyHelperFixture.mjs";
 
 export async function runHelperChecks({
   launch,
@@ -15,6 +15,7 @@ export async function runHelperChecks({
   snap,
   check,
   boundedClose,
+  dataRoot,
 }) {
   const verify = (name, ok, detail) => {
     check(name, ok, detail === undefined ? "" : JSON.stringify(detail));
@@ -48,16 +49,17 @@ export async function runHelperChecks({
   );
   await page.locator(".thread-list .row", { hasText: "merge parent" }).click();
   await page.locator(".chat > .composer textarea").waitFor();
+  const githubUrl = "https://github.com/acme/shop/pull/95";
   await page
     .locator(".chat > .composer textarea")
-    .fill("please land [the PR](https://github.com/acme/shop/pull/95) when green");
+    .fill(`please land [the PR](${githubUrl}) when green`);
   await page.locator(".chat > .composer button.primary").click();
   await waitSnap(
     page,
     (s) => s.threads.find((x) => x.id === tid)?.turn?.status === "done",
   );
 
-  // HB-01: the PR link earns the frozen top row — Merge #95 first.
+  // P86-01: a GitHub pull-request link is an ordinary web link now.
   const link = page.locator("a[data-md-link]", { hasText: "the PR" }).first();
   await link.waitFor();
   await link.click({ button: "right" });
@@ -65,46 +67,31 @@ export async function runHelperChecks({
   const rows = await page
     .locator(".link-pop .suggest-row .suggest-name")
     .allInnerTexts();
-  verify("HB-01 merge row leads the popover", rows[0] === "Merge #95", rows);
-
-  // HB-02: Merge spawns the helper — panel-bound, parent-bound, running.
-  await page.locator(".link-pop .suggest-row", { hasText: "Merge #95" }).click();
-  await page.waitForSelector(".helper-panel", { timeout: 5000 });
-  const st1 = await waitSnap(page, (s) => helperOf(s, tid) !== undefined);
-  const helper = helperOf(st1, tid);
   verify(
-    "HB-02 helper spawned panel-bound with frozen title",
-    helper.isInPanel === true &&
-      helper.title === "Merge #95" &&
-      helper.projectId === null,
-    helper,
+    "P86-01 pull-request popover has only Open Link and Copy link",
+    rows.join("|") === "Open Link|Copy link",
+    rows,
   );
-  const panelText = await page.locator(".helper-head").innerText();
-  verify("HB-03 panel heads the helper", panelText.includes("Merge #95"), panelText);
-
-  // The frozen gh brief went out as the helper's first user turn.
-  await waitSnap(
-    page,
-    (s) => helperOf(s, tid)?.turn?.status === "done",
-  );
-  const st2 = await snap(page);
-  const helperMsgs = helperOf(st2, tid).messages;
   verify(
-    "HB-04 frozen brief is the helper's first turn",
-    helperMsgs[0]?.role === "user" &&
-      helperMsgs[0].content.includes("`gh pr merge 95 --merge`") &&
-      helperMsgs[0].content.includes("Merge #95 now:"),
-    helperMsgs[0]?.content?.slice(0, 120),
+    "P86-02 Open Link stays enabled",
+    await page.locator(".link-pop .suggest-row", { hasText: "Open Link" }).isEnabled(),
   );
 
-  // HB-05: an open helper stays out of the sidebar (frozen isInPanel).
-  const sideRows = await page
-    .locator(".thread-list .row", { hasText: "Merge #95" })
-    .count();
-  verify("HB-05 panel helper absent from sidebar", sideRows === 0, sideRows);
+  // Copy is safe to dispatch and proves the row still acts on the real href.
+  await page.locator(".link-pop .suggest-row", { hasText: "Copy link" }).click();
+  await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
+  const clip = await page.evaluate(() =>
+    navigator.clipboard.readText().catch((e) => `err:${e}`),
+  );
+  verify("P86-03 Copy link still writes the pull-request href", clip === githubUrl, clip);
+  const afterCopy = await snap(page);
+  verify(
+    "P86-04 copying a pull-request link spawns no helper",
+    afterCopy.threads.filter((t) => t.parentThreadId === tid).length === 0,
+    afterCopy.threads.map((t) => ({ id: t.id, parentThreadId: t.parentThreadId })),
+  );
 
-  // HB-06: a second merge on the SAME parent reuses the helper — a new
-  // turn on the same thread, never a second helper.
+  // P86-05: the GitLab !n shape is retired too — there is no separate row.
   await page.locator(".chat > .composer textarea").fill(
     "and [the MR](https://gl.example.com/grp/tool/-/merge_requests/7) too",
   );
@@ -119,94 +106,66 @@ export async function runHelperChecks({
   const rows2 = await page
     .locator(".link-pop .suggest-row .suggest-name")
     .allInnerTexts();
-  verify("HB-06a gitlab link labels !n", rows2[0] === "Merge !7", rows2);
-  await page.locator(".link-pop .suggest-row", { hasText: "Merge !7" }).click();
-  const st3 = await waitSnap(
-    page,
-    (s) =>
-      helperOf(s, tid)?.messages.filter((m) => m.role === "user").length === 2,
-  );
   verify(
-    "HB-06b second merge reuses the one helper",
-    helperOf(st3, tid).id === helper.id &&
-      st3.threads.filter((t) => t.parentThreadId === tid).length === 1 &&
-      helperOf(st3, tid).messages[2]?.content.includes("`glab mr merge 7 --yes`"),
-    helperOf(st3, tid).messages.map((m) => m.role),
+    "P86-05 GitLab link has no Merge !n row",
+    rows2.join("|") === "Open Link|Copy link",
+    rows2,
   );
-  await waitSnap(page, (s) => helperOf(s, tid)?.turn?.status === "done");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
 
-  // HB-07: closing the panel drops the helper nested under its parent.
-  await page.locator(".helper-close").click();
-  await waitSnap(page, (s) => helperOf(s, tid)?.isInPanel === false);
-  await page.waitForSelector(".helper-panel", {
-    state: "detached",
-    timeout: 5000,
-  });
-  const helperRow = page.locator(".row.helper-row", { hasText: "Merge #95" });
-  await helperRow.waitFor();
-  verify("HB-07 closed helper nests under the parent", true);
-
-  // HB-08: a closed helper still receives merge briefs without reopening.
-  const gl2 = page.locator("a[data-md-link]", { hasText: "the MR" }).first();
-  await gl2.click({ button: "right" });
-  await page.waitForSelector(".link-pop", { timeout: 5000 });
-  await page.locator(".link-pop .suggest-row", { hasText: "Merge !7" }).click();
-  const st4 = await waitSnap(
-    page,
-    (s) =>
-      helperOf(s, tid)?.messages.filter((m) => m.role === "user").length === 3,
-  );
-  verify(
-    "HB-08 closed helper keeps receiving, stays closed",
-    helperOf(st4, tid).isInPanel === false &&
-      st4.threads.filter((t) => t.parentThreadId === tid).length === 1,
-    helperOf(st4, tid).isInPanel,
-  );
-  await waitSnap(page, (s) => helperOf(s, tid)?.turn?.status === "done");
-
-  // HB-09: the binding + closed placement survive a restart.
+  // Seed the shape a pre-removal store can legitimately contain. Production
+  // cannot create it any more; persistence and panel behavior still matter.
   await boundedClose(app, proc);
-  const s2 = await launch({}, "helper-restart");
+  const legacy = injectLegacyHelper(dataRoot, {
+    parentId: tid,
+    title: "Legacy helper",
+    isInPanel: false,
+  });
+
+  const s2 = await launch({}, "helper-legacy");
   instances.push(s2);
   const page2 = await s2.app.firstWindow();
   await page2.waitForSelector(".sidebar-head", { timeout: 15000 });
-  const st5 = await waitSnap(page2, (s) => helperOf(s, tid) !== undefined);
-  const rh = helperOf(st5, tid);
+  const st1 = await waitSnap(page2, (s) => helperOf(s, tid) !== undefined);
+  const helper = helperOf(st1, tid);
   verify(
-    "HB-09 helper binding persisted across restart",
-    rh.parentThreadId === tid && rh.isInPanel === false,
-    { parentThreadId: rh.parentThreadId, isInPanel: rh.isInPanel },
+    "HB-01 legacy helper binding persists across restart",
+    helper.id === legacy.id && helper.parentThreadId === tid && helper.isInPanel === false,
+    { id: helper.id, parentThreadId: helper.parentThreadId, isInPanel: helper.isInPanel },
   );
-  await page2
-    .locator(".row.helper-row", { hasText: "Merge #95" })
-    .waitFor();
+  await page2.locator(".row.helper-row", { hasText: "Legacy helper" }).waitFor();
 
-  // ---- A65: floating panel (frozen PlacedPanel) --------------------
-  // A fresh parent earns a fresh panel to exercise drag/dock/resize.
-  const tid2 = await page2.evaluate(() =>
-    window.tivano
-      .invoke("threads:create", { projectId: null, title: "float parent" })
-      .then((t) => t.id),
+  await page2.evaluate(
+    (id) => window.tivano.invoke("threads:show-helper", { id }),
+    helper.id,
   );
-  await page2.locator(".thread-list .row", { hasText: "float parent" }).click();
-  await page2.locator(".chat > .composer textarea").waitFor();
-  await page2
-    .locator(".chat > .composer textarea")
-    .fill("review [the change](https://github.com/acme/shop/pull/41)");
-  await page2.locator(".chat > .composer button.primary").click();
-  await waitSnap(
-    page2,
-    (s) => s.threads.find((x) => x.id === tid2)?.turn?.status === "done",
-  );
-  const link2 = page2.locator("a[data-md-link]", { hasText: "the change" });
-  await link2.click({ button: "right" });
-  await page2.waitForSelector(".link-pop", { timeout: 5000 });
-  await page2
-    .locator(".link-pop .suggest-row", { hasText: "Merge #41" })
-    .click();
   await page2.waitForSelector(".helper-panel", { timeout: 5000 });
-  const helperOf2 = (s) => s.threads.find((t) => t.parentThreadId === tid2);
+  const shown = await waitSnap(page2, (s) => helperOf(s, tid)?.isInPanel === true);
+  const panelText = await page2.locator(".helper-head").innerText();
+  verify(
+    "HB-02 show-helper opens the legacy helper panel beside its parent",
+    helperOf(shown, tid)?.isInPanel === true &&
+      shown.selectedThreadId === tid &&
+      panelText.includes("Legacy helper"),
+    { selectedThreadId: shown.selectedThreadId, panelText },
+  );
 
+  await page2.locator(".helper-close").click();
+  await page2.waitForSelector(".helper-panel", { state: "detached", timeout: 5000 });
+  const folded = await waitSnap(page2, (s) => helperOf(s, tid)?.isInPanel === false);
+  verify(
+    "HB-03 closing folds the legacy helper back under its parent",
+    helperOf(folded, tid)?.isInPanel === false,
+    helperOf(folded, tid)?.isInPanel,
+  );
+
+  // Reopen for the floating-panel geometry checks.
+  await page2.evaluate(
+    (id) => window.tivano.invoke("threads:show-helper", { id }),
+    helper.id,
+  );
+  await page2.waitForSelector(".helper-panel", { timeout: 5000 });
   await page2.waitForFunction(
     () =>
       parseFloat(
@@ -220,18 +179,14 @@ export async function runHelperChecks({
   const pos = await page2
     .locator(".helper-panel")
     .evaluate((el) => getComputedStyle(el).position);
-  // HB-10: floating — absolutely placed inside the chat pane, docked
-  // top-right by default, and the chat column keeps clear on its side.
   const padR = await page2
     .locator(".chat-row")
     .evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
   verify(
     "HB-10 panel floats docked right, chat keeps clear",
     pos === "absolute" &&
-      (await page2.locator(".helper-panel").getAttribute("data-corner")) ===
-        "tr" &&
-      (await page2.locator(".helper-panel").getAttribute("data-dock-side")) ===
-        "right" &&
+      (await page2.locator(".helper-panel").getAttribute("data-corner")) === "tr" &&
+      (await page2.locator(".helper-panel").getAttribute("data-dock-side")) === "right" &&
       padR > 400 &&
       panelBox.x + panelBox.width <= stackBox.x + stackBox.width + 1 &&
       panelBox.y >= stackBox.y,
@@ -263,15 +218,13 @@ export async function runHelperChecks({
     .evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
   verify(
     "HB-11 drag docks bottom-left, reservation flips left",
-    (await page2.locator(".helper-panel").getAttribute("data-dock-side")) ===
-      "left" &&
+    (await page2.locator(".helper-panel").getAttribute("data-dock-side")) === "left" &&
       padL > 400,
     padL,
   );
 
-  // HB-12: the frozen slack — inside ±56px of the centerline the side
-  // does NOT flip; past it, it does. From bl: nudge center to mx-30
-  // (still left), then to mx+100 (flips right → br).
+  // HB-12: inside ±56px of the centerline the side does not flip; past it,
+  // it does. From bl: nudge center to mx-30 (still left), then mx+100 (br).
   const w = pb.width;
   const h = pb.height;
   const mx = stackBox.width / 2;
@@ -324,19 +277,20 @@ export async function runHelperChecks({
     { before: before.width, after: after.width, size: st6.settings.helperPanelSize },
   );
 
-  // HB-14: the dragged size survives a restart.
+  // HB-14: the dragged size and the legacy binding survive a restart.
   const savedSize = st6.settings.helperPanelSize;
   await boundedClose(s2.app, s2.proc);
   const s3 = await launch({}, "helper-float-restart");
   instances.push(s3);
   const page3 = await s3.app.firstWindow();
   await page3.waitForSelector(".sidebar-head", { timeout: 15000 });
-  const st7 = await waitSnap(page3, (s) => helperOf2(s) !== undefined);
+  const st7 = await waitSnap(page3, (s) => helperOf(s, tid) !== undefined);
   verify(
-    "HB-14 helperPanelSize persisted across restart",
+    "HB-14 helperPanelSize and binding persist across restart",
     st7.settings.helperPanelSize?.width === savedSize.width &&
-      st7.settings.helperPanelSize?.height === savedSize.height,
-    st7.settings.helperPanelSize,
+      st7.settings.helperPanelSize?.height === savedSize.height &&
+      helperOf(st7, tid)?.id === helper.id,
+    { size: st7.settings.helperPanelSize, helperId: helperOf(st7, tid)?.id },
   );
   await boundedClose(s3.app, s3.proc);
 }

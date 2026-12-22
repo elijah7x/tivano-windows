@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Korean (ko) translation catalog (P2-49).
 
@@ -324,7 +324,7 @@ export const ko: Record<string, string> = {
   "Copy path": "경로 복사",
   "Link": "링크",
   "Open Link": "링크 열기",
-  "Copy Link": "링크 복사",
+  "Copy link": "링크 복사",
   "Skylight": "스카이라이트",
   "Skylight — start a new thread": "스카이라이트 — 새 스레드 시작",
   "A teru teru bozu at the top of the sidebar keeps you company while agents work, and its weather shows how your threads are doing: it sways in the wind while they run, turns overcast when one needs you, brightens when a reply lands and rains when one fails. It animates only while visible.": "사이드바 상단의 테루테루보즈가 에이전트가 작업하는 동안 함께하며 날씨로 스레드 상태를 보여줍니다. 실행 중에는 바람에 흔들리고, 확인이 필요하면 흐려지며, 응답이 오면 맑아지고, 실패하면 비가 내립니다. 화면에 보일 때만 애니메이션이 재생됩니다.",
@@ -1992,7 +1992,6 @@ export const ko: Record<string, string> = {
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": "%@에서 답변을 기다리고 있습니다. 하위 에이전트 패널에서 열어 답변하세요.",
   "Landing sub-agent work": "하위 에이전트 작업 병합 중",
   "Merge": "병합",
-  "Merge %@": "%@ 병합",
   "Merge automatically": "자동 병합",
   "Merged": "병합됨",
   "Open merge request": "병합 요청 만들기",

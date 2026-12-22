@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-06.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // E2E on an isolated dev instance: real Electron process, temporary data
 // root, synthetic provider only. Assertions bind to real object identity —
@@ -1910,6 +1910,7 @@ try {
     check,
     closeInstance: boundedClose,
     outDir,
+    dataRoot,
   });
 
   // P2-79: Chimera mark, live running count, panel toggle/focus, and
@@ -2094,13 +2095,14 @@ try {
     boundedClose,
   });
 
-  // ---- A62: F25 helper chat — merge/PR link → panel helper -----------
+  // ---- A62: P2-86 retired merge row + legacy helper panels -------------
   await runHelperChecks({
     launch,
     instances,
     snap,
     check,
     boundedClose,
+    dataRoot,
   });
 
   // ---- A63: F09 conversation rewind — Edit from here / Rewind ---------

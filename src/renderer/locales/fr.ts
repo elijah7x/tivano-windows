@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // French (fr) translation catalog (P2-49).
 
@@ -324,7 +324,7 @@ export const fr: Record<string, string> = {
   "Copy path": "Copier le chemin",
   "Link": "Lien",
   "Open Link": "Ouvrir le lien",
-  "Copy Link": "Copier le lien",
+  "Copy link": "Copier le lien",
   "Skylight": "Verrière",
   "Skylight — start a new thread": "Lucarne — démarrer une nouvelle conversation",
   "A teru teru bozu at the top of the sidebar keeps you company while agents work, and its weather shows how your threads are doing: it sways in the wind while they run, turns overcast when one needs you, brightens when a reply lands and rains when one fails. It animates only while visible.": "Un teru teru bōzu en haut de la barre latérale vous accompagne pendant que les agents travaillent et reflète l’état des conversations : il se balance au vent pendant l’exécution, se couvre lorsqu’une conversation vous attend, s’illumine à la réponse et pleut en cas d’échec. Il ne s’anime que lorsqu’il est visible.",
@@ -1992,7 +1992,6 @@ export const fr: Record<string, string> = {
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": "%@ attend votre réponse. Ouvrez-le depuis le panneau des sous-agents pour répondre.",
   "Landing sub-agent work": "Intégration du travail des sous-agents",
   "Merge": "Fusionner",
-  "Merge %@": "Fusionner %@",
   "Merge automatically": "Fusionner automatiquement",
   "Merged": "Fusionné",
   "Open merge request": "Ouvrir une merge request",

@@ -1,10 +1,9 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F25 helper chat (frozen spawnSubagent/closeSubagent): a merge/PR link
-// hands its brief to the parent's helper — one helper per parent, a
-// busy helper queues the new brief, closing the panel folds the helper
-// into the sidebar while its turn keeps running; the record never
-// moves or deletes.
+// F25 helper panels (frozen closeSubagent/showSubagentPanel): existing
+// helper records can still fold into the sidebar while work continues and
+// reopen beside their parent. The retired merge-link handoff no longer
+// creates these threads; these fixtures model records already in a store.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
 import { Store } from "../src/main/store";
-import { parseMergeRequestLink } from "../src/shared/mergeRequestLink";
+import type { ChatThread } from "../src/shared/types";
 
 const roots: string[] = [];
 function tmp(): string {
@@ -45,113 +44,40 @@ const thread = (engine: Engine, id: string) =>
   engine.snapshot().threads.find((t) => t.id === id);
 const turn = (engine: Engine, id: string) => thread(engine, id)?.turn;
 
-const GITHUB_BRIEF = parseMergeRequestLink("https://github.com/o/r/pull/95")!;
+/** A stored pre-removal helper record. Creation is deliberately manual here:
+ *  production no longer exposes a spawn operation, but existing stores can
+ *  still contain these threads and their panel behavior remains supported. */
+function legacyHelper(engine: Engine, parent: ChatThread, title = "Helper"): ChatThread {
+  const helper = engine.createThread(parent.projectId, title);
+  helper.parentThreadId = parent.id;
+  helper.isInPanel = engine.snapshot().settings.hydraAutoOpensPanels !== false;
+  engine.selectThread(parent.id);
+  return helper;
+}
 
-describe("F25 helper chat (frozen spawnSubagent/closeSubagent)", () => {
-  it("spawn creates a panel-bound helper inheriting the parent's choices", async () => {
-    const { engine } = make();
-    const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(parent.id, GITHUB_BRIEF.title, GITHUB_BRIEF.prompt);
-
-    const h = thread(engine, helper.id)!;
-    expect(h.parentThreadId).toBe(parent.id);
-    expect(h.isInPanel).toBe(true);
-    expect(h.title).toBe("Merge #95");
-    // Frozen: the parent keeps the selection — the helper opens in a
-    // panel, it never becomes the selected chat.
-    expect(engine.snapshot().selectedThreadId).toBe(parent.id);
-    await waitFor(() => turn(engine, helper.id)?.status === "done");
-    // The brief went out as the helper's first user message.
-    expect(h.id).toBe(helper.id);
-    const msgs = thread(engine, helper.id)!.messages;
-    expect(msgs[0]!.role).toBe("user");
-    expect(msgs[0]!.content).toBe(GITHUB_BRIEF.prompt);
-  });
-
-  it("a second merge while the helper waits queues the brief (frozen enqueueFollowUp)", async () => {
-    const { engine } = make();
-    const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(
-      parent.id,
-      "Merge #95",
-      "merge it [mock:approval]",
-    );
-    await waitFor(() => turn(engine, helper.id)?.status === "waiting-approval");
-
-    const again = engine.spawnHelper(parent.id, "Merge #96", "merge the next one");
-    expect(again.id).toBe(helper.id); // one helper per parent
-    await waitFor(() => (thread(engine, helper.id)!.followUps?.length ?? 0) === 1);
-    expect(thread(engine, helper.id)!.followUps![0]!.text).toBe("merge the next one");
-  });
-
-  it("an idle existing helper receives the brief as a fresh turn", async () => {
-    const { engine } = make();
-    const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(parent.id, "Merge #95", "first brief");
-    await waitFor(() => turn(engine, helper.id)?.status === "done");
-
-    const again = engine.spawnHelper(parent.id, "Merge #96", "second brief");
-    expect(again.id).toBe(helper.id);
-    await waitFor(
-      () =>
-        turn(engine, helper.id)?.status === "done" &&
-        thread(engine, helper.id)!.messages.filter((m) => m.role === "user").length === 2,
-    );
-    const users = thread(engine, helper.id)!.messages.filter((m) => m.role === "user");
-    expect(users[1]!.content).toBe("second brief");
-  });
-
+describe("F25 existing helper panels (frozen closeSubagent/showSubagentPanel)", () => {
   it("close folds a running helper to the sidebar without cancelling its turn", async () => {
     const { engine } = make();
     const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(
-      parent.id,
-      "Merge #95",
-      "merge it [mock:approval]",
-    );
+    const helper = legacyHelper(engine, parent);
+    engine.sendTurn(helper.id, "merge it [mock:approval]");
     await waitFor(() => turn(engine, helper.id)?.status === "waiting-approval");
     const approvalId = turn(engine, helper.id)!.approval!.id;
 
     engine.closeHelper(helper.id);
     const h = thread(engine, helper.id)!;
     expect(h.isInPanel).toBe(false);
-    // Frozen closeSubagent: folding the panel never stops the turn —
-    // it keeps waiting on the approval it was already blocked on.
     expect(turn(engine, helper.id)?.status).toBe("waiting-approval");
-    // Approving the still-live turn lets it run to done.
     engine.resolveApproval(helper.id, approvalId, "once");
     await waitFor(() => turn(engine, helper.id)?.status === "done");
-
-    // The binding survives closing — a later merge hands its brief to
-    // the SAME helper (now sidebar-resident, not reopened).
-    const again = engine.spawnHelper(parent.id, "Merge #96", "next brief");
-    expect(again.id).toBe(helper.id);
-    expect(thread(engine, helper.id)!.isInPanel).toBe(false);
-    await waitFor(() => turn(engine, helper.id)?.status === "done");
-  });
-
-  it("P2-40 Off layout: spawn leaves the helper in the sidebar, still working", async () => {
-    const { engine } = make();
-    engine.setSettings({ hydraAutoOpensPanels: false });
-    const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(parent.id, GITHUB_BRIEF.title, GITHUB_BRIEF.prompt);
-
-    const h = thread(engine, helper.id)!;
-    // Frozen AppModel.swift:1999 — isInPanel follows the setting; Off
-    // keeps the helper reachable in the sidebar, never panel-bound.
-    expect(h.isInPanel).toBe(false);
-    await waitFor(() => turn(engine, helper.id)?.status === "done");
-    expect(thread(engine, helper.id)!.messages[0]!.content).toBe(GITHUB_BRIEF.prompt);
+    expect(thread(engine, helper.id)).toBeTruthy();
   });
 
   it("P2-40 Off flip folds an open helper without cancelling its turn", async () => {
     const { engine } = make();
     const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(
-      parent.id,
-      "Merge #95",
-      "merge it [mock:approval]",
-    );
+    const helper = legacyHelper(engine, parent);
+    engine.sendTurn(helper.id, "merge it [mock:approval]");
     await waitFor(() => turn(engine, helper.id)?.status === "waiting-approval");
     const approvalId = turn(engine, helper.id)!.approval!.id;
     expect(thread(engine, helper.id)!.isInPanel).toBe(true);
@@ -167,11 +93,10 @@ describe("F25 helper chat (frozen spawnSubagent/closeSubagent)", () => {
   it("does not mark a helper unread while its open panel is on screen", async () => {
     const { engine } = make();
     const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(parent.id, GITHUB_BRIEF.title, GITHUB_BRIEF.prompt);
+    const helper = legacyHelper(engine, parent);
+    engine.sendTurn(helper.id, "answer directly");
     await waitFor(() => turn(engine, helper.id)?.status === "done");
 
-    // The renderer treats a helper panel beside its selected parent as
-    // on-screen; the engine's unread mark must use the same rule.
     expect(thread(engine, helper.id)?.isInPanel).toBe(true);
     expect(engine.snapshot().selectedThreadId).toBe(parent.id);
     expect(thread(engine, helper.id)?.hasUnread).toBeFalsy();
@@ -180,7 +105,8 @@ describe("F25 helper chat (frozen spawnSubagent/closeSubagent)", () => {
   it("showing a helper panel spends its unread mark", async () => {
     const { engine } = make();
     const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(parent.id, GITHUB_BRIEF.title, GITHUB_BRIEF.prompt);
+    const helper = legacyHelper(engine, parent);
+    engine.sendTurn(helper.id, "answer directly");
     engine.closeHelper(helper.id);
     await waitFor(() => turn(engine, helper.id)?.status === "done");
     expect(thread(engine, helper.id)?.hasUnread).toBe(true);
@@ -191,11 +117,59 @@ describe("F25 helper chat (frozen spawnSubagent/closeSubagent)", () => {
     expect(thread(engine, helper.id)?.unreadStatus).toBeUndefined();
   });
 
-  it("spawn rejects an empty brief; helper of an unknown parent fails", () => {
+  it("showing the panel refuses an ordinary thread instead of turning it into a helper", () => {
+    const { engine } = make();
+    const ordinary = engine.createThread(null, "ordinary");
+
+    expect(() => engine.showHelper(ordinary.id)).toThrow("thread is not a helper");
+    expect(thread(engine, ordinary.id)?.isInPanel).toBeFalsy();
+  });
+
+  it("closing an already folded helper is a no-op that keeps its parent link", () => {
     const { engine } = make();
     const parent = engine.createThread(null, "parent");
-    expect(() => engine.spawnHelper(parent.id, "t", "   ")).toThrow(/empty helper prompt/);
-    expect(() => engine.spawnHelper("missing", "t", "p")).toThrow(/unknown thread/);
+    const helper = legacyHelper(engine, parent);
+    engine.closeHelper(helper.id);
+    const folded = thread(engine, helper.id)!;
+    expect(folded.isInPanel).toBe(false);
+    const updatedAt = folded.updatedAt;
+
+    engine.closeHelper(helper.id);
+
+    expect(thread(engine, helper.id)?.isInPanel).toBe(false);
+    expect(thread(engine, helper.id)?.updatedAt).toBe(updatedAt);
+    expect(thread(engine, helper.id)?.parentThreadId).toBe(parent.id);
+  });
+
+  it("showing a legacy helper selects its parent chat", () => {
+    const { engine } = make();
+    const parent = engine.createThread(null, "parent");
+    const helper = legacyHelper(engine, parent);
+    const other = engine.createThread(null, "other");
+    engine.selectThread(other.id);
+
+    engine.showHelper(helper.id);
+
+    expect(engine.snapshot().selectedThreadId).toBe(parent.id);
+    expect(thread(engine, helper.id)?.isInPanel).toBe(true);
+  });
+
+  it("showing one legacy helper folds its sibling panel without cancelling work", async () => {
+    const { engine } = make();
+    const parent = engine.createThread(null, "parent");
+    const first = legacyHelper(engine, parent, "first");
+    const second = legacyHelper(engine, parent, "second");
+    engine.sendTurn(first.id, "merge it [mock:approval]");
+    await waitFor(() => turn(engine, first.id)?.status === "waiting-approval");
+    const approvalId = turn(engine, first.id)!.approval!.id;
+
+    engine.showHelper(second.id);
+
+    expect(thread(engine, first.id)?.isInPanel).toBe(false);
+    expect(thread(engine, second.id)?.isInPanel).toBe(true);
+    expect(turn(engine, first.id)?.status).toBe("waiting-approval");
+    engine.resolveApproval(first.id, approvalId, "once");
+    await waitFor(() => turn(engine, first.id)?.status === "done");
   });
 });
 

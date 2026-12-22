@@ -1,11 +1,11 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// F04 link popover — frozen LinkPopover: a right-click on a chat link
-// opens a transient menu under the link's own bounds with the two
-// universal rows, Open Link and Copy Link.
-// F25: a link that parses as a merge/pull request (frozen
-// MergeRequestLink) earns the frozen top row "Merge !n/#n" — it hands
-// the brief to the enclosing chat's helper (threads:spawn-helper).
+// F04/P2-86 link popover — ported from Tivano for macOS v3.4.0
+// (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/UI/Markdown/LinkPopover.swift
+// A right-click on a chat link opens a transient menu under the link's own
+// bounds with the universal rows Open Link and Copy link. Pull-request links
+// use the same rows; v3.4.0 has no Merge row or helper handoff here.
 //
 // Transient like the frozen NSPopover(.transient): outside mousedown,
 // Escape and scroll all close it; the rows take no focus.
@@ -13,16 +13,15 @@
 import { useEffect } from "react";
 import { useT } from "../locale";
 import { tryCall } from "../client";
-import { parseMergeRequestLink } from "../../shared/mergeRequestLink";
-import { PopoverDivider, PopoverItem, PopoverMenu } from "./ChromeControls";
+import { PopoverItem, PopoverMenu } from "./ChromeControls";
 
 export interface LinkPopoverState {
   href: string;
   /** Viewport point the popover's top-left anchors at (link bounds). */
   x: number;
   y: number;
-  /** F25: the chat whose timeline the link sits in — the helper's
-   *  parent (frozen MergeRequestTarget.chatID). */
+  /** The chat whose timeline holds the link; its working directory resolves
+   *  a relative file when the row is opened. */
   chatId?: string | undefined;
 }
 
@@ -66,10 +65,6 @@ export function LinkPopover(props: {
   // edge flipping — a plain clamp is the honest equivalent here).
   const x = Math.min(state.x, Math.max(8, window.innerWidth - 200));
   const y = Math.min(state.y, Math.max(8, window.innerHeight - 96));
-  // Frozen: a merge/PR link earns the "Merge {label}" row at the top —
-  // only when a chat owns the link (a chat timeline always does).
-  const merge =
-    state.chatId !== undefined ? parseMergeRequestLink(state.href) : undefined;
   return (
     <PopoverMenu
       scrolls={false}
@@ -79,26 +74,6 @@ export function LinkPopover(props: {
       style={{ left: x, top: y }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {merge && state.chatId && (
-        <>
-          <PopoverItem
-            role="menuitem"
-            className="suggest-row"
-            leading={<span className="dl-icon" aria-hidden="true">⎇</span>}
-            title={<span className="suggest-name">{t("Merge %@", merge.label)}</span>}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              onClose();
-              tryCall("threads:spawn-helper", {
-                parentId: state.chatId!,
-                title: merge.title,
-                prompt: merge.prompt,
-              });
-            }}
-          />
-          <PopoverDivider />
-        </>
-      )}
       <PopoverItem
         role="menuitem"
         className="suggest-row"
@@ -119,7 +94,7 @@ export function LinkPopover(props: {
         role="menuitem"
         className="suggest-row"
         leading={<span className="dl-icon" aria-hidden="true">🔗</span>}
-        title={<span className="suggest-name">{t("Copy Link")}</span>}
+        title={<span className="suggest-name">{t("Copy link")}</span>}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           onClose();

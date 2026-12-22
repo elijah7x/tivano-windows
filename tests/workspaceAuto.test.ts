@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P1-39 Workspace "auto" (frozen prepareWorkspaceForFirstTurn): the
 // default mode edits the project folder while idle; a first send into a
@@ -298,8 +298,10 @@ describe("P1-39 workspace auto mode", () => {
     const seen: TurnContext[] = [];
     const r = rig("eligible", seen);
     const parent = r.engine.createThread(r.projectId);
-    const helper = r.engine.spawnHelper(parent.id, "helper", "inspect");
-    const nested = r.engine.spawnHelper(helper.id, "nested", "inspect deeper");
+    const helper = r.engine.createThread(r.projectId, "helper");
+    helper.parentThreadId = parent.id;
+    const nested = r.engine.createThread(r.projectId, "nested");
+    nested.parentThreadId = helper.id;
 
     r.engine.deleteThread(parent.id);
     const remaining = new Set(r.engine.snapshot().threads.map((t) => t.id));

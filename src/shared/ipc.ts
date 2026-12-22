@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Explicit IPC contract: the only channels the preload bridge may expose and
 // the only payload shapes main will accept. There is intentionally no channel
@@ -271,7 +271,6 @@ export const REQUEST_CHANNELS = [
   "threads:create",
   "threads:select",
   "threads:edit-state",
-  "threads:spawn-helper",
   "threads:close-helper",
   "threads:show-helper",
   "threads:rename",
@@ -523,13 +522,6 @@ export const requestValidators = {
   // P1-52: renderer-owned message-edit presence mirrored to main for the
   // local-control draft gate. It carries no edited text or message content.
   "threads:edit-state": vObject({ threadId: vId, editing: vBoolean }),
-  // F25: a merge/PR link hands its brief to the parent's helper chat
-  // (frozen spawnSubagent); closing the panel drops it to the sidebar.
-  "threads:spawn-helper": vObject({
-    parentId: vId,
-    title: vNonEmptyString(200),
-    prompt: vNonEmptyString(8000),
-  }),
   "threads:close-helper": vObject({ id: vId }),
   "threads:show-helper": vObject({ id: vId }),
   "threads:rename": vObject({ id: vId, title: vNonEmptyString(200) }),

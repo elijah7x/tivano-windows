@@ -1,7 +1,7 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-30.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // A48 e2e — F04 link popover (frozen LinkPopover: right-click →
-// transient Open Link / Copy Link menu under the link; the frozen
+// transient Open Link / Copy link menu under the link; the frozen
 // Merge row needs a forge target, intentionally absent) and P2-62
 // retired Performance Mode absence.
 
@@ -65,7 +65,7 @@ export async function runAppearanceChecks({
   const rows = await page.locator(".link-pop .suggest-row .suggest-name").allInnerTexts();
   verify(
     "LP-01 frozen rows, no fabricated merge",
-    rows.join("|") === "Open Link|Copy Link",
+    rows.join("|") === "Open Link|Copy link",
     rows,
   );
   const popBox = await page.locator(".link-pop").boundingBox();
@@ -77,13 +77,13 @@ export async function runAppearanceChecks({
   );
   await page.screenshot({ path: `${outDir}/link-popover-en.png` });
 
-  // LP-03: Copy Link writes the real href to the OS clipboard.
-  await page.locator(".link-pop .suggest-row", { hasText: "Copy Link" }).click();
+  // LP-03: Copy link writes the real href to the OS clipboard.
+  await page.locator(".link-pop .suggest-row", { hasText: "Copy link" }).click();
   await page.waitForSelector(".link-pop", { state: "detached", timeout: 5000 });
   const clip = await page.evaluate(() =>
     navigator.clipboard.readText().catch((e) => `err:${e}`),
   );
-  verify("LP-03 Copy Link wrote the clipboard", clip === "https://example.com/spec", clip);
+  verify("LP-03 Copy link wrote the clipboard", clip === "https://example.com/spec", clip);
 
   // LP-04: re-open then Escape dismisses.
   await link.click({ button: "right" });

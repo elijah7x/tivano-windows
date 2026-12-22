@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-04.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -87,7 +87,8 @@ describe("P2-50 standalone task workspace directory actions", () => {
       expect(engine.threadExecutionDirectory(thread.id)).toBe(workspace);
       expect(engine.snapshot().threadDirectories?.[thread.id]).toBe(workspace);
 
-      const helper = engine.spawnHelper(thread.id, "Helper", "answer directly");
+      const helper = engine.createThread(null, "Helper");
+      helper.parentThreadId = thread.id;
       expect(engine.threadDirectory(helper.id)).toBe(workspace);
       expect(engine.threadExecutionDirectory(helper.id)).toBe(workspace);
       expect(engine.snapshot().threadDirectories?.[helper.id]).toBe(workspace);
@@ -137,7 +138,10 @@ describe("P2-50 standalone task workspace directory actions", () => {
         directory: workspace,
       }));
 
-      const helper = engine.spawnHelper(first.id, "Helper", "answer directly");
+      const helper = engine.createThread(null, "Helper");
+      helper.parentThreadId = first.id;
+      helper.isInPanel = true;
+      engine.selectThread(first.id);
       engine.closeHelper(helper.id);
       events.length = 0;
       engine.showHelper(helper.id);

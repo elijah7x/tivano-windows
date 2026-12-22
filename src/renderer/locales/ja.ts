@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Japanese (ja) translation catalog (P2-49).
 
@@ -324,7 +324,7 @@ export const ja: Record<string, string> = {
   "Copy path": "パスをコピー",
   "Link": "リンク",
   "Open Link": "リンクを開く",
-  "Copy Link": "リンクをコピー",
+  "Copy link": "リンクをコピー",
   "Skylight": "スカイライト",
   "Skylight — start a new thread": "スカイライト — 新しいスレッドを開始",
   "A teru teru bozu at the top of the sidebar keeps you company while agents work, and its weather shows how your threads are doing: it sways in the wind while they run, turns overcast when one needs you, brightens when a reply lands and rains when one fails. It animates only while visible.": "サイドバー上部のてるてる坊主がエージェントの作業中に寄り添い、天気でスレッドの状態を示します。実行中は風に揺れ、確認が必要なときは曇り、返信が届くと晴れ、失敗すると雨が降ります。表示されている間だけアニメーションします。",
@@ -1992,7 +1992,6 @@ export const ja: Record<string, string> = {
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": "%@ が回答を待っています。サブエージェントパネルから開いて返信してください。",
   "Landing sub-agent work": "サブエージェントの作業を統合中",
   "Merge": "マージ",
-  "Merge %@": "%@ をマージ",
   "Merge automatically": "自動でマージ",
   "Merged": "マージ済み",
   "Open merge request": "マージリクエストを作成",

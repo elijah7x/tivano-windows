@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shared contracts between main, preload and renderer. No Node or DOM APIs here.
 
@@ -1183,11 +1183,9 @@ export interface ChatThread {
    */
   hasStartedTurn?: boolean;
   /**
-   * F25: helper chat (frozen spawnSubagent) — a chat a merge/PR link in
-   * `parentThreadId`'s timeline handed its request to. At most one helper
-   * per parent; it inherits the parent's project and provider choices and
-   * runs as a thread of its own — never a Hydra head. Absent = a normal
-   * chat.
+   * F25: a legacy plain helper bound to `parentThreadId`. P2-86 retired the
+   * merge-link action that created these chats, but existing records remain
+   * threads of their own — never Hydra heads. Absent = a normal chat.
    */
   parentThreadId?: string;
   /**

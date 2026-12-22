@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Embedded terminal service (phase-2e): ownership, synchronous capacity,
 // same-tick races, startup failure, stale-incarnation fencing, ACK/flow
@@ -184,7 +184,8 @@ describe("TerminalService — creation and ownership", () => {
   it("creates a standalone helper terminal in its parent's task workspace", () => {
     const r = rig();
     const parent = r.engine.createThread(null, "Parent chat");
-    const helper = r.engine.spawnHelper(parent.id, "Helper", "answer directly");
+    const helper = r.engine.createThread(null, "Helper");
+    helper.parentThreadId = parent.id;
     const res = r.service.create(helper.id, 100, 30);
     expect(res.terminal?.state).toBe("starting");
     expect(res.terminal!.cwd).toBe(r.paths.ensureTaskWorkspace(parent.id).directory);
