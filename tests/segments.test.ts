@@ -6,6 +6,7 @@
 // corrupt segment, orphan sweep, dirty-skip writes and crash fidelity.
 
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -177,6 +178,18 @@ describe("segmented turn storage (F30)", () => {
     expect(countNotices()).toBe(1);
     expect(readFileSync(damaged, "utf8")).toBe("this is not json {");
     expect(engine.snapshot().info.unreadableHistoryThreadIds).toEqual([tid]);
+
+    writeFileSync(
+      damaged,
+      JSON.stringify({
+        schemaVersion: SCHEMA_VERSION,
+        threadId: tid,
+        messages: [],
+        turn: null,
+      }),
+    );
+    store.flushNow();
+    expect(engine.snapshot().info.unreadableHistoryThreadIds).toBeUndefined();
   });
 
   it("a repaired protected segment rejoins history instead of being overwritten", () => {
@@ -276,6 +289,9 @@ describe("segmented turn storage (F30)", () => {
     expect(cold.threads[0]?.isArchived).toBe(true);
     expect(typeof hot.writeGeneration).toBe("number");
     expect(typeof cold.writeGeneration).toBe("number");
+    expect("settings" in cold).toBe(false);
+    expect("ui" in cold).toBe(false);
+    expect("projects" in cold).toBe(false);
 
     const backups = readdirSync(root).filter((f) => f.startsWith("store-before-archive-split-"));
     expect(backups).toHaveLength(1);
@@ -286,6 +302,27 @@ describe("segmented turn storage (F30)", () => {
 
     store.flushNow();
     expect(readdirSync(root).filter((f) => f.startsWith("store-before-archive-split-"))).toHaveLength(1);
+  });
+
+  it("reuses an identical pre-split copy after a crash before the first cold write", () => {
+    const root = freshRoot();
+    const active = randomUUID();
+    const archived = randomUUID();
+    const archivedRow = { ...baseThread(archived, [msg("old", "user", "archived")]), isArchived: true };
+    const hotPath = join(root, "store.json");
+    writeFileSync(hotPath, monolith([baseThread(active, [msg("new", "user", "active")]), archivedRow]));
+    copyFileSync(hotPath, join(root, "store-before-archive-split-2026-01-01T00-00-00-000Z.json"));
+
+    const { store } = openStore(root);
+    store.flushNow();
+
+    expect(readdirSync(root).filter((f) => f.startsWith("store-before-archive-split-"))).toHaveLength(1);
+    const hot = JSON.parse(readFileSync(hotPath, "utf8")) as { threads: { id: string }[] };
+    const cold = JSON.parse(readFileSync(join(root, "store-cold.json"), "utf8")) as {
+      threads: { id: string }[];
+    };
+    expect(hot.threads.map((t) => t.id)).toEqual([active]);
+    expect(cold.threads.map((t) => t.id)).toEqual([archived]);
   });
 
   it("archives and unarchives across the split without an upgrade copy on a fresh install", () => {
@@ -420,6 +457,32 @@ describe("segmented turn storage (F30)", () => {
     expect(() => new Store(root).open()).toThrow(/cold store is missing/);
   });
 
+  it("fails closed when the cold store is corrupt or the hot store is missing", () => {
+    const corruptRoot = freshRoot();
+    const tid = randomUUID();
+    const { store } = openStore(corruptRoot);
+    store.update((d) => {
+      d.threads.push({ ...baseThread(tid, [msg("a", "user")]), isArchived: true } as never);
+    });
+    store.flushNow();
+    store.close();
+    const hotBefore = readFileSync(join(corruptRoot, "store.json"), "utf8");
+    writeFileSync(join(corruptRoot, "store-cold.json"), "{not json");
+    expect(() => new Store(corruptRoot).open()).toThrow(/cold store could not be read safely/);
+    expect(readFileSync(join(corruptRoot, "store.json"), "utf8")).toBe(hotBefore);
+
+    const missingHotRoot = freshRoot();
+    const archived = randomUUID();
+    const seeded = openStore(missingHotRoot);
+    seeded.store.update((d) => {
+      d.threads.push({ ...baseThread(archived, [msg("a", "user")]), isArchived: true } as never);
+    });
+    seeded.store.flushNow();
+    seeded.store.close();
+    unlinkSync(join(missingHotRoot, "store.json"));
+    expect(() => new Store(missingHotRoot).open()).toThrow(/store head is missing/);
+  });
+
   it("a missing segment reports honestly, then self-heals on next write", () => {
     const root = freshRoot();
     const tid = randomUUID();
@@ -460,6 +523,23 @@ describe("segmented turn storage (F30)", () => {
     store.flushNow();
     expect(existsSync(join(root, "turns", `${gone}.json`))).toBe(false);
     expect(existsSync(join(root, "turns", `${keep}.json`))).toBe(true);
+  });
+
+  it("sets an orphaned unreadable segment aside instead of sweeping it", () => {
+    const root = freshRoot();
+    const id = randomUUID();
+    const { store } = openStore(root);
+    store.flushNow();
+    writeFileSync(join(root, "turns", `${id}.json`), "{not-valid-json");
+    store.flushNow();
+
+    expect(existsSync(join(root, "turns", `${id}.json`))).toBe(false);
+    const unreadableRoot = join(root, "turns", "Unreadable");
+    const folders = readdirSync(unreadableRoot).filter((f) => f.startsWith(`${id} `));
+    expect(folders).toHaveLength(1);
+    expect(readFileSync(join(unreadableRoot, folders[0]!, `${id}.json`), "utf8")).toBe(
+      "{not-valid-json",
+    );
   });
 
   it("an unchanged thread's segment is not rewritten", () => {

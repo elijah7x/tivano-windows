@@ -3,8 +3,6 @@
 // Shell: hydrates the snapshot, subscribes to the event channel, applies
 // theme + language, and delegates link clicks to the http/https gate.
 // P1-52 activation translate: v3.4.0 AppControlService+Draft.swift revealDraft.
-// P2-82 archive-request guarding translates the unreadable-history branch of
-// v3.4.0 Tivano/App/AppModel.swift and Tivano/App/Views/Sidebar/SidebarView.swift.
 
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { api, clientStore, tryCall } from "./client";
@@ -546,13 +544,7 @@ export function App(): React.JSX.Element {
           return;
         }
         case "archiveThreadDirect":
-          // P2-82: an unreadable history is evidence, never a blank chat.
-          // The direct shortcut therefore takes the same explicit archive
-          // prompt as the menu command before moving that chat aside.
-          if (sel) {
-            if (snap?.info.unreadableHistoryThreadIds?.includes(sel.id)) setArchivePrompt(true);
-            else tryCall("threads:archive", { id: sel.id });
-          }
+          if (sel) tryCall("threads:archive", { id: sel.id });
           return;
         case "archiveThread":
           if (sel) setArchivePrompt(true);

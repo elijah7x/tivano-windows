@@ -1007,6 +1007,7 @@ export class Engine {
         info: whatsNew,
       };
     }
+    const unreadableHistoryThreadIds = this.store.unreadableHistoryThreadIds();
     return {
       appVersion: this.appVersion,
       baselineTag: "v3.4.0",
@@ -1033,8 +1034,8 @@ export class Engine {
       ...(this.recoveredSegmentsFrom
         ? { recoveredSegmentsFrom: this.recoveredSegmentsFrom }
         : {}),
-      ...(this.store.segmentReport?.skipped.length
-        ? { unreadableHistoryThreadIds: [...this.store.segmentReport.skipped] }
+      ...(unreadableHistoryThreadIds.length
+        ? { unreadableHistoryThreadIds }
         : {}),
       ...(whatsNew ? { whatsNew } : {}),
       systemAccentColor: this.systemAccentColor,

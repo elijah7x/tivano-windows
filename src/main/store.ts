@@ -35,6 +35,7 @@ import {
   CorruptStoreError,
   NewerStoreError,
   checkThreadIntegrity,
+  validateColdStoreHead,
   validateStoreFile,
   validateStoreHead,
   validateTurnSegment,
@@ -437,7 +438,8 @@ export class Store {
             : {}),
         };
       }
-      const parsed: unknown = JSON.parse(readFileSync(this.file, "utf8"));
+      const hotBytes = readFileSync(this.file);
+      const parsed: unknown = JSON.parse(hotBytes.toString("utf8"));
       const hotHead = validateStoreHead(parsed);
       const hotExpectsColdPartition = hotHead.hasColdPartition === true;
       if (!existsSync(this.coldFile) && hotExpectsColdPartition) {
@@ -445,7 +447,7 @@ export class Store {
           `cold store is missing although ${STORE_FILENAME} records an established archive partition; refusing to treat archived chats as deleted`,
         );
       }
-      let coldHead: ReturnType<typeof validateStoreHead> | null = null;
+      let coldHead: ReturnType<typeof validateColdStoreHead> | null = null;
       if (existsSync(this.coldFile)) {
         if (!isPathInsideRoot(this.root, COLD_STORE_FILENAME))
           throw new Error(`refusing to read cold store through a link: ${this.coldFile}`);
@@ -453,7 +455,7 @@ export class Store {
         // by dropping its rows: without those rows the orphan sweep could not
         // prove which turn segments still belong to archived chats.
         try {
-          coldHead = validateStoreHead(JSON.parse(readFileSync(this.coldFile, "utf8")));
+          coldHead = validateColdStoreHead(JSON.parse(readFileSync(this.coldFile, "utf8")));
         } catch (coldErr) {
           throw new Error(
             `cold store could not be read safely (${(coldErr as Error).message}); original data is unchanged`,
@@ -467,6 +469,23 @@ export class Store {
       this.archiveSplitCopyDone = coldHead !== null;
       this.archiveSplitMigrationPending =
         coldHead === null && hotHead.threads.some((t) => t.isArchived === true);
+      if (this.archiveSplitMigrationPending) {
+        // A crash after copying the legacy head but before the first cold
+        // write must not pile up a new pre-split copy on every retry. The
+        // copies are byte-for-byte copies by contract, so an identical one
+        // already satisfies the migration's safety copy.
+        for (const f of readdirSync(this.root)) {
+          if (!f.startsWith("store-before-archive-split-") || !f.endsWith(".json")) continue;
+          try {
+            if (readFileSync(join(this.root, f)).equals(hotBytes)) {
+              this.archiveSplitCopyDone = true;
+              break;
+            }
+          } catch {
+            /* an unreadable candidate is not proof the legacy head was copied */
+          }
+        }
+      }
       let mergedThreads = hotHead.threads;
       if (coldHead) {
         // P2-82 frozen LibraryPartitionStore recovery: a crash can leave a
@@ -594,12 +613,7 @@ export class Store {
         });
         this.coldPartitionCache = JSON.stringify({
           schemaVersion: this.data.schemaVersion,
-          projects: this.data.projects,
           threads: coldCacheRows,
-          settings: this.data.settings,
-          ui: { selectedThreadId: null },
-          ...(this.data.recentCommands ? { recentCommands: this.data.recentCommands } : {}),
-          turnStorage: "segments" as const,
           writeGeneration: 0,
         });
       }
@@ -805,6 +819,13 @@ export class Store {
     return this.releasedSegments.has(id);
   }
 
+  /** P2-82: live chats whose history files are still protected as unreadable.
+   *  Unlike the open-time report this follows manual repair and deletion. */
+  unreadableHistoryThreadIds(): string[] {
+    const live = new Set(this.data.threads.map((t) => t.id));
+    return [...this.protectedSegments].filter((id) => live.has(id));
+  }
+
   /** P2-63: read a thread's persisted messages without loading a released
    *  thread back into RAM (used by read-only local-control projections). */
   readThreadMessages(id: string): StoreFile["threads"][number]["messages"] {
@@ -956,16 +977,24 @@ export class Store {
   /**
    * F30 segmented flush (frozen ThreadSave semantics, bounded):
    *   1. write each DIRTY segment atomically (tmp + rename, cache-dirty)
-   *   2. sweep orphaned segment files for threads that no longer exist
-   *   3. write the head LAST — segments on disk never lag the head that
-   *      references them; a crash mid-flush leaves either an old
-   *      monolith head (hydrates inline, segments ignored) or an older
-   *      head + newer segment, never a head pointing at absent data.
-   * A failed segment write aborts before the head is touched.
+   *   2. write the hot/cold heads — segments on disk never lag a head that
+   *      references them; a crash mid-flush leaves either the old head with
+   *      its old segments or the new head with its new segments
+   *   3. only after those heads succeed, move unreadable deletion evidence
+   *      aside and sweep orphaned readable segments. Sweeping earlier could
+   *      pair the old head with missing history; leaving an orphan for one
+   *      more flush is safe, losing history is not.
+   * A failed segment write aborts before either head is touched.
    */
   private atomicWrite(): void {
+    if (!isPathInsideRoot(this.root, STORE_FILENAME))
+      throw new Error(`refusing to write store through a link: ${this.file}`);
     const turnsDir = join(this.root, TURNS_DIRNAME);
+    if (!isPathInsideRoot(this.root, TURNS_DIRNAME))
+      throw new Error(`refusing to write turn segments through a link: ${turnsDir}`);
     mkdirSync(turnsDir, { recursive: true, mode: 0o700 });
+    if (!isPathInsideRoot(this.root, TURNS_DIRNAME))
+      throw new Error(`refusing to write turn segments through a link: ${turnsDir}`);
     const live = new Set(this.data.threads.map((t) => t.id));
 
     // P2-82: a protected segment stays untouched while it is unreadable.
@@ -1034,47 +1063,6 @@ export class Store {
       if (!live.has(id)) this.releasedSegments.delete(id);
     }
 
-    // P2-82 frozen delete semantics: deleting a chat whose history is held
-    // unreadable moves the evidence into turns/Unreadable/<id> <stamp>/.
-    // A failed move leaves both the file and its protection in place, so the
-    // orphan sweep below can never treat it as disposable.
-    for (const id of [...this.protectedSegments]) {
-      if (live.has(id) || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) continue;
-      const src = join(turnsDir, `${id}.json`);
-      if (!existsSync(src)) {
-        this.protectedSegments.delete(id);
-        continue;
-      }
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const folder = join(turnsDir, "Unreadable", `${id} ${stamp}`);
-      try {
-        mkdirSync(folder, { recursive: true, mode: 0o700 });
-        renameSync(src, join(folder, `${id}.json`));
-        this.protectedSegments.delete(id);
-      } catch {
-        /* leave protected and unswept; a later flush retries the set-aside */
-      }
-    }
-
-    // Orphan sweep — a deleted thread's readable history goes with it, same
-    // as the monolith did. Quarantined files, the Unreadable folder's
-    // contents and still-protected ids are never swept by us.
-    try {
-      for (const f of readdirSync(turnsDir)) {
-        if (!f.endsWith(".json") || f.includes(".corrupt-")) continue;
-        const id = f.slice(0, -".json".length);
-        if (!live.has(id) && !this.protectedSegments.has(id)) {
-          try {
-            unlinkSync(join(turnsDir, f));
-          } catch {
-            /* leave a stubborn orphan for a later flush */
-          }
-        }
-      }
-    } catch {
-      /* unreadable turns dir — segments already wrote; head still proceeds */
-    }
-
     const stripRuntime = (t: StoreFile["threads"][number]) => {
       const {
         messages: _messages,
@@ -1108,12 +1096,7 @@ export class Store {
     });
     const coldDoc = (writeGeneration: number, rows: typeof coldRows = coldRows) => ({
       schemaVersion: this.data.schemaVersion,
-      projects: this.data.projects,
       threads: rows,
-      settings: this.data.settings,
-      ui: { selectedThreadId: null },
-      ...(this.data.recentCommands ? { recentCommands: this.data.recentCommands } : {}),
-      turnStorage: "segments" as const,
       writeGeneration,
     });
     const hotComparable = JSON.stringify(hotDoc(0));
@@ -1122,8 +1105,6 @@ export class Store {
     const hotDirty = this.hotPartitionCache !== hotComparable || !existsSync(this.file);
     const coldDirty =
       coldShouldExist && (this.coldPartitionCache !== coldComparable || !existsSync(this.coldFile));
-    if (!hotDirty && !coldDirty) return;
-
     // Moving archived rows out of the legacy hot file happens once. Before
     // the first split write, keep a readable byte copy of the complete old
     // store beside it; if the copy cannot be made, no partition is touched.
@@ -1138,6 +1119,8 @@ export class Store {
       let backup = join(this.root, `store-before-archive-split-${stamp}.json`);
       if (existsSync(backup))
         backup = join(this.root, `store-before-archive-split-${stamp}-${randomUUID().slice(0, 8)}.json`);
+      if (!isPathInsideRoot(this.root, backup))
+        throw new Error(`refusing to write archive split backup through a link: ${backup}`);
       copyFileSync(this.file, backup);
       this.archiveSplitCopyDone = true;
     }
@@ -1204,6 +1187,63 @@ export class Store {
       writeHot();
     }
     this.archiveSplitMigrationPending = false;
+
+    // Deletion maintenance happens only after every head write succeeded.
+    // Sweeping first could leave the previous head pointing at a segment the
+    // same crash just removed; leaving an orphan for one more flush is safe,
+    // losing history is not. Unreadable bytes are still never disposable:
+    // deleting their chat moves them into turns/Unreadable, and even an
+    // orphaned damaged file is set aside rather than silently unlinked.
+    const moveUnreadableAside = (id: string, src: string): boolean => {
+      if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) return false;
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const folderRel = join(TURNS_DIRNAME, "Unreadable", `${id} ${stamp}`);
+      if (!isPathInsideRoot(this.root, folderRel)) return false;
+      const folder = join(this.root, folderRel);
+      try {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        renameSync(src, join(folder, `${id}.json`));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    for (const id of [...this.protectedSegments]) {
+      if (live.has(id)) continue;
+      const src = join(turnsDir, `${id}.json`);
+      if (!existsSync(src)) {
+        this.protectedSegments.delete(id);
+        continue;
+      }
+      if (moveUnreadableAside(id, src)) this.protectedSegments.delete(id);
+    }
+
+    try {
+      for (const f of readdirSync(turnsDir)) {
+        if (!f.endsWith(".json") || f.includes(".corrupt-")) continue;
+        const id = f.slice(0, -".json".length);
+        if (live.has(id) || this.protectedSegments.has(id)) continue;
+        const src = join(turnsDir, f);
+        const rel = join(TURNS_DIRNAME, f);
+        const validName = /^[A-Za-z0-9_-]{1,120}$/.test(id) && isPathInsideRoot(this.root, rel);
+        const seg = validName ? this.loadTurnSegment(id) : "skipped";
+        if (seg === "missing") continue;
+        if (seg === "skipped") {
+          // A corrupt orphan is evidence too. If the set-aside cannot complete
+          // it stays exactly where it is; deletion is never the fallback.
+          moveUnreadableAside(id, src);
+          continue;
+        }
+        try {
+          unlinkSync(src);
+        } catch {
+          /* leave a stubborn readable orphan for a later flush */
+        }
+      }
+    } catch {
+      /* unreadable turns dir — the successful head writes above remain intact */
+    }
   }
 
   /**
