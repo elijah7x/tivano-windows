@@ -9,6 +9,12 @@
 import type { ChildProcess } from "node:child_process";
 import type { CodexAppServerProvider } from "./codexAppServerProvider";
 import { buildRealCodexEnv } from "./codexRuntimeConfig";
+import {
+  jobHelperProbeRunner,
+  probePayloadExitCode,
+  probeTransportFailure,
+  type ProbeProcessResult,
+} from "./codexStatusProbe";
 import type { SpawnImpl, SpawnSpec } from "./stdioTransport";
 import type { CodexAccountProbe, CodexCliResult } from "./codexAccounts";
 import type { ProviderAccountAuth } from "../shared/providerAccounts";
@@ -21,9 +27,24 @@ function appendBounded(existing: string, chunk: unknown): string {
   return (existing + text).slice(0, OUTPUT_CAP);
 }
 
-/** Run one short Codex CLI command through the same process-tree boundary as
- *  app-server launches. The helper's --run contract is required for real mode;
- *  tests can inject a plain spawn implementation. */
+/** Translate the attested helper's --run result into the payload-level CLI
+ *  result account operations consume. A raw helper exit below the encoding
+ *  base is transport failure, never a fabricated payload status. */
+export function codexCliResultFromProbe(result: ProbeProcessResult): CodexCliResult {
+  const transport = probeTransportFailure(result);
+  return {
+    code: probePayloadExitCode(result.code),
+    stdout: result.stdout,
+    stderr: result.stderr,
+    ...(transport || result.spawnError ? { error: transport ?? result.spawnError } : {}),
+    ...(result.timedOut ? { timedOut: true } : {}),
+  };
+}
+
+/** Run one short Codex CLI command through the helper's --run exit-code
+ *  channel. Real account operations must not use the byte-proxy app-server
+ *  mode: without the payload exit code, sign-in and login-status probes are
+ *  not evidence. Tests can inject a plain spawn implementation. */
 export async function runCodexCliCommand(
   provider: CodexAppServerProvider,
   args: readonly string[],
@@ -34,20 +55,24 @@ export async function runCodexCliCommand(
   if (provider.config.mode !== "real" || !provider.config.executable) {
     return { code: null, stdout: "", stderr: "", error: "Codex CLI not found." };
   }
+  const env = buildRealCodexEnv(home, provider.config.executable);
+  if (!spawnImpl) {
+    return codexCliResultFromProbe(await jobHelperProbeRunner(provider.config)(
+      provider.config.executable,
+      args,
+      env,
+      timeoutMs,
+    ));
+  }
   const spec: SpawnSpec = {
     executable: provider.config.executable,
     args: [...args],
-    // Frozen ProviderAccounts.signIn: Codex inherits the app cwd; only its
-    // environment carries CODEX_HOME. This also lets sign-in create a missing
-    // default home instead of failing Spawn before the CLI can run.
     cwd: process.cwd(),
-    env: buildRealCodexEnv(home, provider.config.executable),
+    env,
   };
-  const makeChild = spawnImpl ?? provider.spawnImplForMode();
-  if (!makeChild) return { code: null, stdout: "", stderr: "", error: "Codex CLI containment is unavailable." };
   let child: ChildProcess;
   try {
-    child = makeChild(spec);
+    child = spawnImpl(spec);
   } catch (error) {
     return { code: null, stdout: "", stderr: "", error: error instanceof Error ? error.message : String(error) };
   }
@@ -55,7 +80,6 @@ export async function runCodexCliCommand(
     let stdout = "";
     let stderr = "";
     let settled = false;
-    let timedOut = false;
     const finish = (result: CodexCliResult) => {
       if (settled) return;
       settled = true;
@@ -63,14 +87,14 @@ export async function runCodexCliCommand(
       resolve(result);
     };
     const timer = setTimeout(() => {
-      timedOut = true;
       try { child.kill(); } catch { /* close result decides */ }
+      finish({ code: null, stdout, stderr, timedOut: true });
     }, timeoutMs);
     timer.unref?.();
     child.stdout?.on("data", (chunk) => { stdout = appendBounded(stdout, chunk); });
     child.stderr?.on("data", (chunk) => { stderr = appendBounded(stderr, chunk); });
     child.on("error", (error) => finish({ code: null, stdout, stderr, error: error.message }));
-    child.on("close", (code) => finish({ code, stdout, stderr, timedOut }));
+    child.on("close", (code) => finish({ code, stdout, stderr }));
   });
 }
 

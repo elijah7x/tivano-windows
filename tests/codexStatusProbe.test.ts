@@ -16,6 +16,7 @@ import {
   type ProbeProcessResult,
 } from "../src/main/codexStatusProbe";
 import { resolveCodexRuntime } from "../src/main/codexRuntimeConfig";
+import { codexCliResultFromProbe } from "../src/main/codexAccountRuntime";
 
 const dirs: string[] = [];
 function freshRoot(): string {
@@ -149,5 +150,28 @@ describe("probeCodexInstallation", () => {
     expect(called).toBe(false);
     expect(status.state).toBe("unsupported");
     expect(status.reason).toContain("--run");
+  });
+});
+
+describe("Codex account CLI --run translation", () => {
+  it("decodes payload exits while raw helper exits stay transport failures", () => {
+    expect(codexCliResultFromProbe(result("Logged in using ChatGPT\n"))).toMatchObject({
+      code: 0,
+      stdout: "Logged in using ChatGPT\n",
+    });
+    expect(codexCliResultFromProbe(result("Not logged in\n", 1)).code).toBe(1);
+
+    const helperFailure = codexCliResultFromProbe({
+      code: 0,
+      stdout: "",
+      stderr: "invalid request",
+      timedOut: false,
+    });
+    expect(helperFailure.code).toBe(0);
+    expect(helperFailure.error).toContain("job-helper --run failed");
+
+    const timeout = codexCliResultFromProbe({ code: null, stdout: "", stderr: "", timedOut: true });
+    expect(timeout.timedOut).toBe(true);
+    expect(timeout.error).toContain("timed out");
   });
 });
