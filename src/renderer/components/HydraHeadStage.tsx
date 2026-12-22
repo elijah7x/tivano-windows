@@ -150,7 +150,11 @@ export function HydraHeadTimeline(props: {
         <ApprovalCard threadId={thread.id} approval={thread.turn.approval} />
       )}
       {thread.turn?.question && (
-        <QuestionCard threadId={thread.id} question={thread.turn.question} />
+        <QuestionCard
+          key={thread.turn.question.providerKey}
+          threadId={thread.id}
+          question={thread.turn.question}
+        />
       )}
     </div>
   );
@@ -233,7 +237,11 @@ export function HydraHeadCompact(props: {
         <ApprovalCard threadId={thread.id} approval={thread.turn.approval} />
       )}
       {thread.turn?.question && (
-        <QuestionCard threadId={thread.id} question={thread.turn.question} />
+        <QuestionCard
+          key={thread.turn.question.providerKey}
+          threadId={thread.id}
+          question={thread.turn.question}
+        />
       )}
     </div>
   );

@@ -115,6 +115,9 @@ const vQuestion = vObject({
   header: vNonEmptyString(300),
   prompt: vNonEmptyString(4000),
   choices: vArray(vQuestionChoice, 16),
+  // Optional so pre-P2-81 persisted in-flight questions load verbatim;
+  // absent means the pinned Codex single-choice behavior.
+  allowsMultiple: vOptional(vBoolean),
   allowsOther: vBoolean,
   isSecret: vBoolean,
 });

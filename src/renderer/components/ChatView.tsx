@@ -2149,7 +2149,13 @@ export function ChatView(props: {
           />
         )}
         {turn?.approval && <ApprovalCard threadId={thread.id} approval={turn.approval} />}
-        {turn?.question && <QuestionCard threadId={thread.id} question={turn.question} />}
+        {turn?.question && (
+          <QuestionCard
+            key={turn.question.providerKey}
+            threadId={thread.id}
+            question={turn.question}
+          />
+        )}
         {thread.chimeraCasting && thread.chimeraCasting.rows.length > 0 && (
           <ChimeraCastingCard
             threadId={thread.id}

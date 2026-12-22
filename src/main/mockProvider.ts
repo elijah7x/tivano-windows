@@ -560,6 +560,7 @@ export class MockProvider implements ProviderAdapter {
               header: "Synthetic check",
               prompt: "Pick a synthetic answer.",
               choices: [{ label: "continue" }, { label: "hold" }],
+              allowsMultiple: false,
               allowsOther: false,
               isSecret: false,
             },
