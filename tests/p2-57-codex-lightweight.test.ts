@@ -248,6 +248,22 @@ describe("CodexAppServerProvider P2-57 lightweight-start", () => {
     expect(disposed.children.every((c) => c.confirmed)).toBe(true);
   });
 
+  it("P2-84: a model-catalog check never reads or starts connected MCP servers", async () => {
+    let mcpReads = 0;
+    const p = makeProvider(fixtureCfg(), {
+      mcpServers: () => {
+        mcpReads += 1;
+        return [{ id: "mcp", name: "mcp", command: "definitely-not-run", args: [] }];
+      },
+    });
+    const ws = tmp("tivano-p257-ws-");
+    const models = await p.fetchModelCatalogOneShot(ws);
+    expect(models.map((m) => m.id)).toContain("fixture-model");
+    expect(mcpReads).toBe(0);
+    const disposed = await p.dispose();
+    expect(disposed.orphanedPending).toBe(0);
+  });
+
   it("fixture rollback relaunch keeps one-shot config args off", async () => {
     const spawnedArgs: string[][] = [];
     const bindings = new Map<string, ProviderThreadBinding>();
