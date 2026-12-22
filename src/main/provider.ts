@@ -291,6 +291,13 @@ export interface TurnContext {
    * ephemeral provider thread and skips ChatThread store binding.
    */
   ephemeral?: boolean;
+  /** P1-54: native system instructions for providers that support them
+   *  (frozen SessionConfiguration.appendSystemPrompt). */
+  appendSystemPrompt?: string;
+  /** P1-54: extra existing directories authorized beside workspace.directory. */
+  additionalDirectories?: string[];
+  /** P1-54: shell commands are denied by headless policy when true. */
+  deniesShell?: boolean;
   /** Codex skill selected for this turn, resolved main-side from the
    *  provider catalog cache (frozen SlashCommand.codexInput). */
   skill?: { name: string; path: string };

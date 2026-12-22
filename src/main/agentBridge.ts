@@ -1,7 +1,7 @@
 // Tivano Windows - derived from Tivano (AGPL-3.0), modified 2026-11-28.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P1-45 agent bridge — bounded port of the frozen EphemeralAgentRunner +
-// the agentModels/agentRun control commands (macOS 3.0.15) for reader apps:
+// P1-45/P1-54 agent bridge — bounded port of the frozen EphemeralAgentRunner +
+// the agentModels/agentRun control commands (macOS v3.4.0, EphemeralAgentRunner.swift) for reader apps:
 //   - own endpoint (<dataRoot>/control/agent.sock or \\.\pipe\tivano-agent-
 //     <hash>) that listens whenever the app runs, independent of the Local
 //     control switch; it answers only agentModels and agentRun
@@ -35,15 +35,23 @@ const MAX_FILES = 1_000;
 const IDLE_TTL_MS = 30 * 60_000;
 const MAX_IDLE_SESSIONS = 2;
 
-export type AgentErrorCode = "app_unavailable" | "model_unavailable" | "bad_request" | "internal";
+export type AgentErrorCode =
+  | "app_unavailable"
+  | "model_unavailable"
+  | "bad_request"
+  | "internal"
+  | "session_expired"
+  | "policy_denied"
+  | "interrupted";
+export type AgentToolEndStatus = "completed" | "failed" | "declined";
 export type AgentEvent =
-  | { type: "session"; session: string }
+  | { type: "session"; session: string; resumed: boolean }
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }
   | { type: "tool_start"; id: string; name: string; input?: Record<string, unknown> }
-  | { type: "tool_end"; id: string; ok: boolean }
+  | { type: "tool_end"; id: string; ok: boolean; status: AgentToolEndStatus; summary?: string }
   | { type: "file"; path: string }
-  | { type: "done" }
+  | { type: "done"; stopReason?: string }
   | { type: "error"; code: AgentErrorCode; message: string };
 
 export interface AgentModel {
@@ -57,7 +65,23 @@ export interface AgentRunRequest {
   model?: string;
   session?: string;
   prompt: string;
+  systemPrompt?: string;
+  addDirs?: string[];
+  allowShell?: boolean;
+  strictSession?: boolean;
 }
+export interface AgentCapabilities {
+  addDir: true;
+  allowShell: true;
+  strictSession: true;
+  systemPrompt: true;
+}
+export const AGENT_CAPABILITIES: AgentCapabilities = {
+  addDir: true,
+  allowShell: true,
+  strictSession: true,
+  systemPrompt: true,
+};
 
 export function agentBridgeEndpoint(
   dataRoot: string,
@@ -82,8 +106,7 @@ export function decodeAgentModel(id: string): { provider: string; model?: string
   return model ? { provider: id.slice(0, slash), model } : { provider: id.slice(0, slash) };
 }
 
-/** Frozen sanitizeError: no ANSI, no secrets, one line, ≤300 chars. */
-export function sanitizeAgentError(raw: string): string {
+function sanitizeAgentText(raw: string, maxLength: number, emptyFallback: string): string {
   let s = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
   for (const re of [
     /\bBearer\s+[A-Za-z0-9._\-+/=]{8,}/gi,
@@ -92,17 +115,27 @@ export function sanitizeAgentError(raw: string): string {
   ])
     s = s.replace(re, "[redacted]");
   s = s.split(/\s+/).filter(Boolean).join(" ");
-  if (!s) return "Provider error.";
-  return s.length > MAX_ERROR ? s.slice(0, MAX_ERROR - 1) + "…" : s;
+  if (!s) return emptyFallback;
+  return s.length > maxLength ? s.slice(0, maxLength - 1) + "…" : s;
+}
+/** Frozen sanitizeError: no ANSI, no secrets, one line, ≤300 chars. */
+export function sanitizeAgentError(raw: string): string {
+  return sanitizeAgentText(raw, MAX_ERROR, "Provider error.");
+}
+/** Frozen ControlAgentEvent.maxToolSummaryLength (500). */
+function sanitizeAgentToolSummary(raw: string): string {
+  return sanitizeAgentText(raw, 500, "");
 }
 
-/** Frozen approvalOptionID: file changes are approved, everything else
- *  (commands, plans, permission grants) is declined without interrupting. */
+/** Frozen approvalOptionID: file changes are approved; shell commands are
+ *  approved only by explicit --allow-shell. Plans and permission grants are
+ *  always declined without interrupting the headless run. */
 export function agentApprovalDecision(
   req: Pick<ApprovalRequest, "kind" | "headline" | "options">,
+  allowShell = false,
 ): { approve: boolean; optionId: string } {
   const isFileChange = req.kind === "action" && !/permission/i.test(req.headline);
-  if (isFileChange) {
+  if (isFileChange || (allowShell && req.kind === "command")) {
     const approveId =
       req.options.find((o) => o.role === "approve" && (o.scope === "once" || o.scope === "turn"))?.id ??
       req.options.find((o) => o.role === "approve")?.id ??
@@ -143,12 +176,70 @@ export function resolveAgentFilePath(
   return path.normalize(isAbsoluteFor(p, platform) ? p : path.join(cwd, p));
 }
 
+export const HEADLESS_NO_SHELL_POLICY =
+  "Shell command execution and interactive user prompts are disabled in this headless session. Use built-in file read, search, and edit tools within allowed directories.";
+export const POLICY_DENIED_TOOL_SUMMARY =
+  "Denied by headless session policy: shell commands and interactive approvals are disabled";
+
+export function buildAgentSystemPrompt(deniesShell: boolean, requested?: string): string | undefined {
+  const parts: string[] = [];
+  if (deniesShell) parts.push(HEADLESS_NO_SHELL_POLICY);
+  const extra = requested?.trim();
+  if (extra) parts.push(extra);
+  return parts.length ? parts.join("\n\n") : undefined;
+}
+export function hasNativeAppendSystemPrompt(provider: string): boolean {
+  return provider === "codex";
+}
+export function initialAgentTurnPrompt(
+  prompt: string,
+  provider: string,
+  effectiveSystemPrompt: string | undefined,
+  resumed: boolean,
+): string {
+  const instructions = effectiveSystemPrompt?.trim();
+  if (!instructions || resumed || hasNativeAppendSystemPrompt(provider)) return prompt;
+  return "<system_instructions>\n" + instructions + "\n</system_instructions>\n\n" + prompt;
+}
+export function policyRecoveryPrompt(declinedTitles: readonly string[], allowShell = false): string {
+  const denied = declinedTitles.map((t) => t.trim()).filter(Boolean).slice(0, 3).join(", ");
+  const subject = denied ? `Your previous tool call (${denied})` : "Your previous tool call";
+  const capability = allowShell
+    ? "Interactive user prompts are disabled in this headless session."
+    : "Shell commands and interactive user prompts are disabled in this headless session.";
+  return `${subject} was denied by headless session policy. ${capability} Do not retry the denied action. Complete the request using only the allowed workspace file read, search, and edit tools, or explain clearly if the task cannot be completed without the denied capability.`;
+}
+export function policyDeniedErrorMessage(declinedTitles: readonly string[], detail?: string): string {
+  const denied = declinedTitles.map((t) => t.trim()).filter(Boolean).slice(0, 3).join(", ");
+  const base = denied
+    ? `Action denied by headless session policy (${denied}): shell commands and interactive approvals are disabled.`
+    : "Action denied by headless session policy: shell commands and interactive approvals are disabled.";
+  return sanitizeAgentError(detail?.trim() ? base + " " + detail.trim() : base);
+}
+
 interface Entry {
   model: string;
   cwd: string;
+  systemPrompt: string | undefined;
+  addDirs: string[];
+  allowShell: boolean;
   busy: boolean;
   lastUsed: number;
 }
+
+interface ToolRec {
+  ended: boolean;
+  detail?: string;
+  declinedReason?: string;
+}
+interface TurnOutcome {
+  terminal: AgentEvent | null;
+  recovery: boolean;
+  declinedTitles: string[];
+  files: Set<string>;
+}
+const arraysEqual = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
 
 /** One-shot turns on behalf of external readers — never a ChatThread. */
 export class EphemeralAgentRunner {
@@ -171,15 +262,15 @@ export class EphemeralAgentRunner {
     return null;
   }
 
-  async models(): Promise<{ version: 1; models: AgentModel[] }> {
+  async models(): Promise<{ version: 1; capabilities: AgentCapabilities; models: AgentModel[] }> {
     const adapter = this.adapter();
     if (this.closed || !adapter || (adapter.isAvailable && !adapter.isAvailable())) {
-      return { version: 1, models: [] };
+      return { version: 1, capabilities: AGENT_CAPABILITIES, models: [] };
     }
     const d = this.engine.providerDescriptor;
     if (d.mode === "codex") {
       const rawModels = await this.codexCatalog(adapter);
-      if (!rawModels || rawModels.length === 0) return { version: 1, models: [] };
+      if (!rawModels || rawModels.length === 0) return { version: 1, capabilities: AGENT_CAPABILITIES, models: [] };
       let seenDefault = false;
       const models: AgentModel[] = rawModels.map((m) => {
         const isDefault = m.isDefault === true && !seenDefault;
@@ -192,10 +283,11 @@ export class EphemeralAgentRunner {
         };
       });
       if (!seenDefault) models[0]!.isDefault = true;
-      return { version: 1, models };
+      return { version: 1, capabilities: AGENT_CAPABILITIES, models };
     }
     return {
       version: 1,
+      capabilities: AGENT_CAPABILITIES,
       models: [{ id: d.mode, label: d.label, providerName: d.label, isDefault: true }],
     };
   }
@@ -238,6 +330,18 @@ export class EphemeralAgentRunner {
       return err("bad_request", "Prompt exceeds maximum size.");
     if (typeof req.cwd !== "string" || /^(?:\\\\|\/\/|file:)/i.test(req.cwd) || !isAbsoluteFor(req.cwd, this.platform))
       return err("bad_request", "Working directory must be an absolute path.");
+    if (req.systemPrompt !== undefined && typeof req.systemPrompt !== "string")
+      return err("bad_request", "systemPrompt must be a string.");
+    if (req.addDirs !== undefined && !Array.isArray(req.addDirs))
+      return err("bad_request", "addDirs must be an array of absolute directory paths.");
+    if (req.allowShell !== undefined && typeof req.allowShell !== "boolean")
+      return err("bad_request", "allowShell must be a boolean.");
+    if (req.strictSession !== undefined && typeof req.strictSession !== "boolean")
+      return err("bad_request", "strictSession must be a boolean.");
+    if (req.model !== undefined && typeof req.model !== "string")
+      return err("bad_request", "model must be a string.");
+    if (req.session !== undefined && typeof req.session !== "string")
+      return err("bad_request", "session must be a string.");
     let cwd: string;
     try {
       cwd = await realpath(req.cwd);
@@ -245,48 +349,103 @@ export class EphemeralAgentRunner {
     } catch {
       return err("bad_request", "Working directory does not exist or is not a directory.");
     }
+    const dirKey = (p: string) => (this.platform === "win32" ? p.toLowerCase() : p);
+    const seenDirs = new Set([dirKey(cwd)]);
+    const addDirs: string[] = [];
+    for (const rawDir of req.addDirs ?? []) {
+      const trimmed = typeof rawDir === "string" ? rawDir.trim() : "";
+      if (!trimmed || /^(?:\\\\|\/\/|file:)/i.test(trimmed) || !isAbsoluteFor(trimmed, this.platform))
+        return err("bad_request", "Additional directory must be an absolute path.");
+      try {
+        const resolved = await realpath(trimmed);
+        if (!(await stat(resolved)).isDirectory()) throw new Error("not a directory");
+        if (!seenDirs.has(dirKey(resolved))) {
+          seenDirs.add(dirKey(resolved));
+          addDirs.push(resolved);
+        }
+      } catch {
+        return err("bad_request", "Additional directory does not exist or is not a directory.");
+      }
+    }
     if (this.closed) return err("app_unavailable", "Tivano is unavailable.");
     const d = this.engine.providerDescriptor;
     if (adapter.isAvailable && !adapter.isAvailable()) {
       return err("model_unavailable", `${d.label} is unavailable.`);
     }
-    const initialReused = req.session ? this.entries.get(req.session) : undefined;
+    const allowShell = req.allowShell === true;
+    const requestedSystemPrompt = req.systemPrompt?.trim() || undefined;
+    const systemPrompt = buildAgentSystemPrompt(!allowShell, requestedSystemPrompt);
+    const requestedSession = typeof req.session === "string" ? req.session.trim() || undefined : undefined;
+    const initialReused = requestedSession ? this.entries.get(requestedSession) : undefined;
     const requested = req.model ?? initialReused?.model;
-    if (requested !== undefined) {
-      const dec = decodeAgentModel(requested);
-      if (dec.provider !== d.mode) return err("model_unavailable", "Unknown provider.");
-      if (d.mode !== "codex") {
-        if (dec.model) return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
-      } else if (req.model !== undefined) {
-        const catalog = await this.codexCatalog(adapter);
-        if (!catalog || catalog.length === 0 || (dec.model && !catalog.some((m) => m.id === dec.model))) {
+    // Frozen resolveRequestedModel: a follow-up naming its session but no model
+    // keeps that session's model; a missing model resolves to the catalog default,
+    // so explicit and implicit runs share one reuse key.
+    let model: string = d.mode;
+    let modelId: string | undefined;
+    if (d.mode === "codex") {
+      const dec = requested !== undefined ? decodeAgentModel(requested) : undefined;
+      if (dec && dec.provider !== d.mode) return err("model_unavailable", "Unknown provider.");
+      const catalog = await this.codexCatalog(adapter);
+      if (dec?.model) {
+        if (!catalog || catalog.length === 0 || !catalog.some((m) => m.id === dec.model)) {
           return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
         }
+        modelId = dec.model;
+      } else {
+        const fallback = catalog && catalog.length ? catalog.find((m) => m.isDefault === true) ?? catalog[0] : undefined;
+        if (fallback) {
+          modelId = fallback.id;
+        } else if (requested !== undefined) {
+          return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
+        }
+        // Windows adaptation: with no requested model and an unavailable catalog
+        // probe, the provider server's own default model runs instead of failing.
       }
+      if (modelId) model = encodeAgentModel(d.mode, modelId);
+    } else if (requested !== undefined) {
+      const dec = decodeAgentModel(requested);
+      if (dec.provider !== d.mode) return err("model_unavailable", "Unknown provider.");
+      if (dec.model) return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
     }
     if (this.closed) return err("app_unavailable", "Tivano is unavailable.");
     if (signal?.aborted) return;
-    const model = requested ?? d.mode;
-    const reused = req.session ? this.entries.get(req.session) : undefined;
+    const reused = requestedSession ? this.entries.get(requestedSession) : undefined;
     let sessionId: string;
-    if (reused && req.session && reused.model === model && reused.cwd === cwd) {
+    let entry: Entry;
+    let resumed = false;
+    const sameConfig = reused !== undefined &&
+      reused.model === model &&
+      reused.cwd === cwd &&
+      reused.systemPrompt === requestedSystemPrompt &&
+      arraysEqual(reused.addDirs, addDirs) &&
+      reused.allowShell === allowShell;
+    if (reused && requestedSession && sameConfig) {
       if (reused.busy) return err("bad_request", "session_busy");
-      const sessionLive = !adapter.hasSession || adapter.hasSession(req.session);
+      const sessionLive = !adapter.hasSession || adapter.hasSession(requestedSession);
       if (sessionLive) {
-        sessionId = req.session;
+        sessionId = requestedSession;
+        entry = reused;
+        entry.busy = true;
+        entry.lastUsed = this.now();
+        resumed = true;
       } else {
-        this.entries.delete(req.session);
-        adapter.endSession?.(req.session);
+        this.entries.delete(requestedSession);
+        adapter.endSession?.(requestedSession);
+        if (req.strictSession) return err("session_expired", "Session expired or configuration changed");
         this.evictIdleSessions(Math.max(0, MAX_IDLE_SESSIONS - 1));
         sessionId = randomUUID();
+        entry = { model, cwd, systemPrompt: requestedSystemPrompt, addDirs, allowShell, busy: true, lastUsed: this.now() };
+        this.entries.set(sessionId, entry);
       }
     } else {
+      if (requestedSession && req.strictSession) return err("session_expired", "Session expired or configuration changed");
       this.evictIdleSessions(Math.max(0, MAX_IDLE_SESSIONS - 1));
       sessionId = randomUUID();
+      entry = { model, cwd, systemPrompt: requestedSystemPrompt, addDirs, allowShell, busy: true, lastUsed: this.now() };
+      this.entries.set(sessionId, entry);
     }
-    const entry: Entry = { model, cwd, busy: true, lastUsed: this.now() };
-    this.entries.set(sessionId, entry);
-    emit({ type: "session", session: sessionId });
+    emit({ type: "session", session: sessionId, resumed });
     if (signal?.aborted) {
       if (this.entries.get(sessionId) === entry) {
         this.entries.delete(sessionId);
@@ -294,12 +453,34 @@ export class EphemeralAgentRunner {
       }
       return;
     }
-    await new Promise<void>((resolve) => {
+
+    const finalize = (terminal: AgentEvent | null) => {
+      entry.busy = false;
+      entry.lastUsed = this.now();
+      if (!terminal || terminal.type === "error") {
+        if (this.entries.get(sessionId) === entry) {
+          this.entries.delete(sessionId);
+          adapter.endSession?.(sessionId);
+        }
+      } else {
+        this.evictIdleSessions(MAX_IDLE_SESSIONS);
+      }
+    };
+
+    const executeTurn = (
+      turnPrompt: string,
+      allowRecovery: boolean,
+      priorDeclinedTitles: readonly string[],
+      files: Set<string>,
+    ) => new Promise<TurnOutcome>((resolve) => {
       let finished = false;
+      let terminal: AgentEvent | null = null;
+      let recovery = false;
       let streamed = "";
+      let textBytes = 0;
       const thinking = new Set<string>();
-      const tools = new Map<string, boolean>();
-      const files = new Set<string>();
+      const tools = new Map<string, ToolRec>();
+      const declinedTitles: string[] = [];
       const send = (e: AgentEvent) => {
         if (!finished) emit(e);
       };
@@ -313,58 +494,77 @@ export class EphemeralAgentRunner {
           send({ type: "file", path: p });
         }
       };
+      const summaryFor = (rec: ToolRec | undefined, status: AgentToolEndStatus) => {
+        const raw = status === "declined" ? rec?.declinedReason ?? rec?.detail : rec?.detail;
+        const value = raw?.trim() ? raw : status === "declined" ? POLICY_DENIED_TOOL_SUMMARY : "";
+        return value ? sanitizeAgentToolSummary(value) : undefined;
+      };
+      const endTool = (id: string, status: AgentToolEndStatus) => {
+        const rec = tools.get(id);
+        if (!rec || rec.ended) return;
+        rec.ended = true;
+        const summary = summaryFor(rec, status);
+        send({ type: "tool_end", id, ok: status === "completed", status, ...(summary ? { summary } : {}) });
+      };
       const closeTools = (ok: boolean) => {
-        for (const [id, ended] of tools) if (!ended) send({ type: "tool_end", id, ok });
+        for (const [id, rec] of tools) if (!rec.ended) endTool(id, rec.declinedReason && !ok ? "declined" : ok ? "completed" : "failed");
         tools.clear();
       };
-      const finish = (terminal: AgentEvent | null) => {
+      const complete = (end: AgentEvent | null, wantsRecovery = false) => {
         if (finished) return;
-        if (terminal) {
-          closeTools(terminal.type === "done");
-          send(terminal);
-        }
+        terminal = end;
+        recovery = wantsRecovery;
+        if (end) send(end);
         finished = true;
-        entry.busy = false;
-        entry.lastUsed = this.now();
         signal?.removeEventListener("abort", onAbort);
-        if (!terminal || terminal.type === "error") {
-          if (this.entries.get(sessionId) === entry) {
-            this.entries.delete(sessionId);
-            adapter.endSession?.(sessionId);
-          }
-        } else {
-          this.evictIdleSessions(MAX_IDLE_SESSIONS);
-        }
-        resolve();
+        resolve({ terminal, recovery, declinedTitles, files });
       };
-      const fault = (m: string) => finish({ type: "error", code: "internal", message: sanitizeAgentError(m) });
+      const policyDenied = (detail?: string) => {
+        if (allowRecovery) {
+          complete(null, true);
+          return;
+        }
+        complete({
+          type: "error",
+          code: "policy_denied",
+          message: policyDeniedErrorMessage([...priorDeclinedTitles, ...declinedTitles], detail),
+        });
+      };
+      const fault = (m: string) => complete({ type: "error", code: "internal", message: sanitizeAgentError(m) });
       let handle: ProviderTurnHandle | undefined;
       const onAbort = () => {
         handle?.cancel();
-        finish(null);
+        complete(null);
       };
       signal?.addEventListener("abort", onAbort);
-      const dec = decodeAgentModel(model);
+      const noOutput = () => textBytes === 0 && files.size === 0;
+      const hasPolicyDenial = () => priorDeclinedTitles.length + declinedTitles.length > 0;
       try {
         handle = adapter.start(
           {
-            prompt: req.prompt,
+            prompt: turnPrompt,
             threadId: sessionId,
             turnId: randomUUID(),
             workspace: { projectId: `agent:${sessionId}`, directory: cwd },
             runtimeMode: "autoAcceptEdits",
             interactionMode: "build",
             ephemeral: true,
-            ...(dec.model ? { model: dec.model } : {}),
+            ...(systemPrompt ? { appendSystemPrompt: systemPrompt } : {}),
+            additionalDirectories: addDirs,
+            deniesShell: !allowShell,
+            ...(modelId ? { model: modelId } : {}),
           },
           {
             onChunk: (_seq, delta) => {
               streamed += delta;
+              textBytes += delta.length;
               text("text", delta);
             },
             onMessageText: (_seq, full) => {
               if (full.startsWith(streamed)) {
-                text("text", full.slice(streamed.length));
+                const delta = full.slice(streamed.length);
+                textBytes += delta.length;
+                text("text", delta);
                 streamed = full;
               }
             },
@@ -378,33 +578,70 @@ export class EphemeralAgentRunner {
               }
             },
             onToolActivity: (a) => {
-              if (!tools.has(a.itemId)) {
-                tools.set(a.itemId, false);
+              let rec = tools.get(a.itemId);
+              if (!rec) {
+                rec = { ended: false };
+                tools.set(a.itemId, rec);
                 send({ type: "tool_start", id: a.itemId, ...toolEventFields(a) });
               }
-              if (a.status !== "started" && tools.get(a.itemId) === false) {
-                tools.set(a.itemId, true);
-                send({ type: "tool_end", id: a.itemId, ok: a.status === "completed" });
-              }
+              if (a.detail) rec.detail = a.detail.slice(-4096);
+              if (a.status === "declined" && !rec.declinedReason) rec.declinedReason = a.detail || POLICY_DENIED_TOOL_SUMMARY;
+              if (a.status !== "started" && !rec.ended) endTool(a.itemId, a.status);
             },
             onFileChanges: (paths) => paths.forEach(file),
             onApproval: (r) => {
-              const decision = agentApprovalDecision(r);
+              const decision = agentApprovalDecision(r, allowShell);
+              if (!decision.approve) declinedTitles.push(r.title || r.headline || r.kind);
               queueMicrotask(() => {
                 if (finished) return;
                 handle?.resume(decision.approve, decision.optionId, r.providerKey);
               });
             },
-            onQuestion: (q) => queueMicrotask(() => !finished && handle?.answer?.(q.providerKey, {})),
-            onDone: () => finish({ type: "done" }),
-            onError: (m) => fault(m || "The provider failed to complete the turn."),
-            onInterrupted: () => fault("The turn was interrupted."),
+            onQuestion: (q) => {
+              declinedTitles.push(q.questions?.[0]?.header ?? "Interactive question");
+              queueMicrotask(() => !finished && handle?.answer?.(q.providerKey, {}));
+            },
+            onDone: () => {
+              closeTools(true);
+              if (hasPolicyDenial() && noOutput()) policyDenied();
+              else complete({ type: "done", stopReason: "end_turn" });
+            },
+            onError: (m) => {
+              closeTools(false);
+              if (hasPolicyDenial() && noOutput()) policyDenied(m);
+              else fault(m || "The provider failed to complete the turn.");
+            },
+            onInterrupted: () => {
+              closeTools(false);
+              if (hasPolicyDenial()) policyDenied();
+              else complete({ type: "error", code: "interrupted", message: "The turn was interrupted." });
+            },
           },
         );
       } catch (e) {
-        fault((e as Error)?.message ?? String(e));
+        closeTools(false);
+        const message = (e as Error)?.message ?? String(e);
+        if (hasPolicyDenial() && noOutput()) policyDenied(message);
+        else fault(message);
       }
     });
+
+    const files = new Set<string>();
+    let outcome = await executeTurn(initialAgentTurnPrompt(req.prompt, d.mode, systemPrompt, resumed), true, [], files);
+    if (outcome.recovery) {
+      const live = !adapter.hasSession || adapter.hasSession(sessionId);
+      if (!live || signal?.aborted) {
+        outcome.terminal = {
+          type: "error",
+          code: "policy_denied",
+          message: policyDeniedErrorMessage(outcome.declinedTitles, "Provider session ended before the recovery turn."),
+        };
+        emit(outcome.terminal);
+      } else {
+        outcome = await executeTurn(policyRecoveryPrompt(outcome.declinedTitles, allowShell), false, outcome.declinedTitles, files);
+      }
+    }
+    finalize(outcome.terminal);
   }
 }
 
@@ -611,7 +848,16 @@ export class AgentBridgeService {
       } else if (cmd.method === "agentRun") {
         const opt = (k: string) => (typeof p[k] === "string" ? (p[k] as string) : undefined);
         await this.runner.run(
-          { cwd: opt("cwd") ?? "", prompt: opt("prompt") ?? "", model: opt("model"), session: opt("session") } as AgentRunRequest,
+          {
+            cwd: opt("cwd") ?? "",
+            prompt: opt("prompt") ?? "",
+            model: opt("model"),
+            session: opt("session"),
+            systemPrompt: p.systemPrompt as string | undefined,
+            addDirs: p.addDirs as string[] | undefined,
+            allowShell: p.allowShell as boolean | undefined,
+            strictSession: p.strictSession as boolean | undefined,
+          } as AgentRunRequest,
           (e) => this.send(conn, { id, result: { agentEvent: { type: e.type, json: JSON.stringify(e) } } }),
           signal,
         );
