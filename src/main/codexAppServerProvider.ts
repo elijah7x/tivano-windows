@@ -707,6 +707,11 @@ class CodexSession {
    *  sub-agents are off or on a head. A change forces a reconnect via
    *  thread/resume so the new developerInstructions take effect. */
   private desiredHydraPolicy: string | undefined;
+  /** P1-54 headless-agent system instructions bound natively into the
+   *  Codex thread (frozen SessionConfiguration.appendSystemPrompt). */
+  private desiredAppendSystemPrompt: string | undefined;
+  /** P1-54: whether the headless agent denied shell tools for this binding. */
+  private desiredDeniesShell = false;
   /** Frozen compactReplies for ordinary chats — folded into newly bound
    *  developer instructions; mid-session changes ride as bracketed turn
    *  reminders so a toggle does not restart the provider conversation. */
@@ -871,6 +876,8 @@ class CodexSession {
     this.desiredEffort = ctx.effort;
     this.desiredMode = ctx.runtimeMode ?? "supervised";
     this.desiredHydraPolicy = ctx.hydraPolicy;
+    this.desiredAppendSystemPrompt = ctx.appendSystemPrompt;
+    this.desiredDeniesShell = ctx.deniesShell === true;
     this.desiredCompactReplies = ctx.compactReplies === true;
     this.latestCompactTranscriptOverride = ctx.compactReplyTranscriptOverride;
     void this.driveTurn(ctx).catch(() => {
@@ -1401,7 +1408,13 @@ class CodexSession {
   /** Hydra policy (or the ordinary-chat reset) without the compact-reply
    *  contract. Only this session-shaping layer forces a rebind. */
   private desiredBaseDeveloperInstructions(): string {
-    return this.desiredHydraPolicy ?? ORDINARY_CODEX_THREAD_INSTRUCTIONS;
+    const parts = [this.desiredHydraPolicy ?? ORDINARY_CODEX_THREAD_INSTRUCTIONS];
+    if (this.desiredDeniesShell) {
+      parts.push("Shell command execution is disabled in this session. Do not attempt to run shell commands; complete the task using the available file tools.");
+    }
+    const extra = this.desiredAppendSystemPrompt?.trim();
+    if (extra) parts.push(extra);
+    return parts.join("\n\n");
   }
 
   /** Frozen developerInstructions composition: the Hydra policy (or the

@@ -5,13 +5,14 @@
 // against a synthetic adapter, and the real CLI over a live endpoint.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  AGENT_CAPABILITIES,
   AgentBridgeService,
   EphemeralAgentRunner,
   agentApprovalDecision,
@@ -171,6 +172,7 @@ describe("EphemeralAgentRunner", () => {
     const r = await new EphemeralAgentRunner(f.engine, () => f.adapter).models();
     expect(r).toEqual({
       version: 1,
+      capabilities: AGENT_CAPABILITIES,
       models: [
         { id: "codex/gpt-a", label: "Model A", providerName: "Codex", isDefault: false },
         { id: "codex/gpt-b", label: "Model B", providerName: "Codex", isDefault: true },
@@ -188,7 +190,7 @@ describe("EphemeralAgentRunner", () => {
     } as never;
     const clamped = await new EphemeralAgentRunner(multiDefaultEngine, () => f.adapter).models();
     expect(clamped.models.filter((m) => m.isDefault).map((m) => m.id)).toEqual(["codex/gpt-a"]);
-    expect(await new EphemeralAgentRunner(f.engine, () => null).models()).toEqual({ version: 1, models: [] });
+    expect(await new EphemeralAgentRunner(f.engine, () => null).models()).toEqual({ version: 1, capabilities: AGENT_CAPABILITIES, models: [] });
   });
 
   it("uses the agent catalog fallback when the engine catalog is unavailable", async () => {
@@ -206,6 +208,7 @@ describe("EphemeralAgentRunner", () => {
     expect(fallbackCalls).toBe(1);
     expect(listed).toEqual({
       version: 1,
+      capabilities: AGENT_CAPABILITIES,
       models: [{ id: "codex/gpt-c", label: "Model C", providerName: "Codex", isDefault: true }],
     });
   });
@@ -252,7 +255,7 @@ describe("EphemeralAgentRunner", () => {
     expect(secondEvents).toEqual([{ type: "error", code: "bad_request", message: "session_busy" }]);
     expect(f.ended).toEqual([]);
     release!();
-    expect((await p1).at(-1)).toEqual({ type: "done" });
+    expect((await p1).at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
   }, 15_000);
 
   it("streams text, thinking, tools and changed files, then done", async () => {
@@ -274,17 +277,17 @@ describe("EphemeralAgentRunner", () => {
     const events = await collect(runner, { cwd, prompt: "Summarize", model: "codex/gpt-a" });
     const session = (events[0] as { session: string }).session;
     expect(events).toEqual([
-      { type: "session", session },
+      { type: "session", session, resumed: false },
       { type: "thinking", delta: "plan" },
       { type: "thinking", delta: "late" },
       { type: "text", delta: "Hel" },
       { type: "text", delta: "lo" },
       { type: "tool_start", id: "t1", name: "read", input: { path: "book.md" } },
-      { type: "tool_end", id: "t1", ok: true },
+      { type: "tool_end", id: "t1", ok: true, status: "completed" },
       { type: "tool_start", id: "t2", name: "edit", input: { path: "notes.md" } },
       { type: "file", path: join(f.calls[0]!.ctx.workspace!.directory, "notes.md") },
-      { type: "tool_end", id: "t2", ok: true },
-      { type: "done" },
+      { type: "tool_end", id: "t2", ok: true, status: "completed" },
+      { type: "done", stopReason: "end_turn" },
     ]);
     const ctx = f.calls[0]!.ctx;
     expect(ctx).toMatchObject({ threadId: session, model: "gpt-a", runtimeMode: "autoAcceptEdits", interactionMode: "build" });
@@ -378,7 +381,7 @@ describe("EphemeralAgentRunner", () => {
     const follow = collect(runner, { cwd, prompt: "b", session });
     await waitUntil(() => release !== undefined);
     release!();
-    expect((await follow)[0]).toEqual({ type: "session", session });
+    expect((await follow)[0]).toEqual({ type: "session", session, resumed: true });
     expect(f.calls[1]!.ctx).toMatchObject({ threadId: session, model: "gpt-b" });
     clock += 30 * 60_000;
     runner.sweep();
@@ -389,6 +392,38 @@ describe("EphemeralAgentRunner", () => {
     release!();
     expect(((await after)[0] as { session: string }).session).not.toBe(session);
   }, 15_000);
+
+  it("resolves omitted models to the catalog default so explicit and implicit runs share a session", async () => {
+    const f = fakeAdapter((_ctx, cb) => cb.onDone());
+    const runner = new EphemeralAgentRunner(f.engine, () => f.adapter);
+    const cwd = fresh();
+    const first = await collect(runner, { cwd, prompt: "a" });
+    const session = (first[0] as { session: string }).session;
+    expect(f.calls[0]!.ctx.model).toBe("gpt-b");
+    const explicit = await collect(runner, { cwd, prompt: "b", session, model: "codex/gpt-b" });
+    expect(explicit[0]).toEqual({ type: "session", session, resumed: true });
+    const follow = await collect(runner, { cwd, prompt: "c", session });
+    expect(follow[0]).toEqual({ type: "session", session, resumed: true });
+    expect(f.calls.at(-1)!.ctx.model).toBe("gpt-b");
+    const other = await collect(runner, { cwd, prompt: "d", session, model: "codex/gpt-a" });
+    expect((other[0] as { session: string }).session).not.toBe(session);
+    expect(other[0]).toMatchObject({ resumed: false });
+  });
+
+  it("trims session ids and additional directories before use", async () => {
+    const f = fakeAdapter((_ctx, cb) => cb.onDone());
+    const runner = new EphemeralAgentRunner(f.engine, () => f.adapter);
+    const cwd = fresh();
+    const extra = fresh();
+    const blank = await collect(runner, { cwd, prompt: "a", session: "   ", strictSession: true });
+    expect((blank[0] as { type: string }).type).toBe("session");
+    const session = (blank[0] as { session: string }).session;
+    const padded = await collect(runner, { cwd, prompt: "b", session: `  ${session}\n` });
+    expect(padded[0]).toEqual({ type: "session", session, resumed: true });
+    const events = await collect(runner, { cwd, prompt: "c", addDirs: [`  ${extra}  `] });
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+    expect(f.calls.at(-1)!.ctx.additionalDirectories).toEqual([realpathSync(extra)]);
+  });
 
   it("leaves a busy session untouched when --session is reused with a mismatched cwd or model", async () => {
     const releases: (() => void)[] = [];
@@ -412,9 +447,106 @@ describe("EphemeralAgentRunner", () => {
 
     releases.forEach((fn) => fn());
     await Promise.all([first, second]);
-    expect(ev1.at(-1)).toEqual({ type: "done" });
-    expect(ev2.at(-1)).toEqual({ type: "done" });
+    expect(ev1.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+    expect(ev2.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
   }, 15_000);
+
+  it("validates and forwards --system-prompt, --add-dir and --allow-shell session options", async () => {
+    const f = fakeAdapter((_ctx, cb) => cb.onDone());
+    const runner = new EphemeralAgentRunner(f.engine, () => f.adapter);
+    const cwd = fresh();
+    const extra = fresh();
+    const events = await collect(runner, {
+      cwd,
+      prompt: "inspect",
+      systemPrompt: "Reader mode",
+      addDirs: [extra, extra],
+      allowShell: true,
+    });
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+    expect(f.calls[0]!.ctx).toMatchObject({
+      prompt: "inspect",
+      appendSystemPrompt: "Reader mode",
+      additionalDirectories: [realpathSync(extra)],
+      deniesShell: false,
+    });
+    expect((await collect(runner, { cwd, prompt: "x", session: "missing", strictSession: true })).at(-1)).toEqual({
+      type: "error",
+      code: "session_expired",
+      message: "Session expired or configuration changed",
+    });
+  });
+
+  it("wraps the effective system prompt only on a non-native provider's first turn", async () => {
+    const f = fakeAdapter((_ctx, cb) => cb.onDone(), "mock");
+    const events = await collect(new EphemeralAgentRunner(f.engine, () => f.adapter), {
+      cwd: fresh(),
+      prompt: "inspect",
+      systemPrompt: "Reader mode",
+    });
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+    expect(f.calls[0]!.ctx.prompt).toContain("<system_instructions>");
+    expect(f.calls[0]!.ctx.prompt).toContain("Reader mode");
+    expect(f.calls[0]!.ctx.prompt).toContain("</system_instructions>\n\ninspect");
+  });
+
+  it("--allow-shell approves shell commands while the default policy declines them", async () => {
+    const approval = {
+      kind: "command" as const,
+      headline: "Codex requests approval",
+      title: "echo synthetic",
+      symbol: "$",
+      options: [
+        { id: "decline", title: "Decline", role: "deny" as const, scope: "none" as const },
+        { id: "once", title: "Allow once", role: "approve" as const, scope: "once" as const },
+      ],
+    };
+    const allowed = fakeAdapter((_ctx, cb) => {
+      cb.onApproval(approval);
+      setTimeout(() => cb.onChunk(1, "ok"), 0);
+      setTimeout(() => cb.onDone(), 2);
+    });
+    await collect(new EphemeralAgentRunner(allowed.engine, () => allowed.adapter), { cwd: fresh(), prompt: "go", allowShell: true });
+    expect(allowed.calls[0]!.h.resumed[0]).toMatchObject({ approved: true, optionId: "once" });
+    expect(agentApprovalDecision(approval, false)).toEqual({ approve: false, optionId: "decline" });
+    expect(agentApprovalDecision(approval, true)).toEqual({ approve: true, optionId: "once" });
+  });
+
+  it("uses one recovery turn and then reports policy_denied with the blocked tool title", async () => {
+    let turn = 0;
+    const f = fakeAdapter((_ctx, cb) => {
+      turn += 1;
+      if (turn === 1) {
+        cb.onApproval({
+          kind: "command",
+          headline: "Codex requests approval",
+          title: "npm test",
+          symbol: "$",
+          options: [{ id: "decline", title: "Decline", role: "deny", scope: "none" }],
+        });
+      }
+      setTimeout(() => cb.onError("command did not run"), 0);
+    });
+    const events = await collect(new EphemeralAgentRunner(f.engine, () => f.adapter), { cwd: fresh(), prompt: "test" });
+    expect(f.calls.length).toBe(2);
+    expect(f.calls[1]!.ctx.prompt).toContain("was denied by headless session policy");
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "policy_denied", message: expect.stringContaining("npm test") });
+  });
+
+  it("reports tool_end status and a bounded failure summary", async () => {
+    const f = fakeAdapter((_ctx, cb) => {
+      cb.onToolActivity?.({ itemId: "t1", kind: "command", title: "npm test", status: "failed", detail: "compiler failure" });
+      cb.onDone();
+    });
+    const events = await collect(new EphemeralAgentRunner(f.engine, () => f.adapter), { cwd: fresh(), prompt: "test" });
+    expect(events.find((e) => e.type === "tool_end")).toEqual({
+      type: "tool_end",
+      id: "t1",
+      ok: false,
+      status: "failed",
+      summary: "compiler failure",
+    });
+  });
 
   it("leaves no chat behind on a real engine and completes declined MockProvider approvals", async () => {
     const root = fresh();
@@ -425,10 +557,10 @@ describe("EphemeralAgentRunner", () => {
     const before = engine.snapshot().threads.length;
     const runner = new EphemeralAgentRunner(engine, () => mock);
     const events = await collect(runner, { cwd: fresh(), prompt: "hello" });
-    expect(events.at(-1)).toEqual({ type: "done" });
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
     expect(events.some((e) => e.type === "text")).toBe(true);
     const declined = await collect(runner, { cwd: fresh(), prompt: "run [mock:approval]" });
-    expect(declined.at(-1)).toEqual({ type: "done" });
+    expect(declined.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
     expect(engine.snapshot().threads.length).toBe(before);
   });
 
@@ -442,7 +574,7 @@ describe("EphemeralAgentRunner", () => {
     svc.dispose();
     await startP;
     expect(svc.listening).toBe(false);
-    expect(await runner.models()).toEqual({ version: 1, models: [] });
+    expect(await runner.models()).toEqual({ version: 1, capabilities: AGENT_CAPABILITIES, models: [] });
     expect(await collect(runner, { cwd: fresh(), prompt: "after dispose" })).toEqual([
       { type: "error", code: "app_unavailable", message: "Tivano is unavailable." },
     ]);
@@ -487,6 +619,16 @@ describe("tivano agent CLI over the agent endpoint", () => {
     const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
     expect(lines.map((l) => l.type)).toEqual(["session", "text", "file", "done"]);
     expect(lines[1]).toEqual({ type: "text", delta: "Synthetic reply" });
+  }, 15_000);
+
+  it("agent run accepts the macOS 3.0.41 option flags", async () => {
+    const { env } = await rig();
+    const r = await runCli([
+      "agent", "run", "--json", "--cwd", fresh(), "--system-prompt", "Reader mode",
+      "--add-dir", fresh(), "--allow-shell", "--strict-session",
+    ], env, "inspect");
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('"type":"done"');
   }, 15_000);
 
   it("reports bad arguments and a stopped app as JSON errors with exit 1", async () => {
@@ -645,7 +787,7 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
       eng = new Engine(store, unavailable, root, "t");
       try {
         const runner = new EphemeralAgentRunner(eng, () => unavailable);
-        expect(await runner.models()).toEqual({ version: 1, models: [] });
+        expect(await runner.models()).toEqual({ version: 1, capabilities: AGENT_CAPABILITIES, models: [] });
         expect(await collect(runner, { cwd: fresh(), prompt: "hi" })).toEqual([
           { type: "error", code: "model_unavailable", message: `${unavailable.descriptor.label} is unavailable.` },
         ]);
@@ -661,14 +803,14 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
       const ws = fresh();
       const runner = new EphemeralAgentRunner(engine, () => codex);
       const ev1 = await collect(runner, { cwd: ws, prompt: "hello codex" });
-      expect(ev1.at(-1)).toEqual({ type: "done" });
+      expect(ev1.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
       expect(ev1.some((e) => e.type === "text")).toBe(true);
       expect(engine.snapshot().threads.length).toBe(0);
 
       const session = (ev1[0] as { session: string }).session;
       const ev2 = await collect(runner, { cwd: ws, prompt: "follow up", session });
-      expect(ev2[0]).toEqual({ type: "session", session });
-      expect(ev2.at(-1)).toEqual({ type: "done" });
+      expect(ev2[0]).toEqual({ type: "session", session, resumed: true });
+      expect(ev2.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
       expect(engine.snapshot().threads.length).toBe(0);
     } finally {
       await codex.dispose();
@@ -707,11 +849,11 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
       const ws = fresh();
       const runner = new EphemeralAgentRunner(engine, () => codex);
       const cmdEv = await collect(runner, { cwd: ws, prompt: "approval" });
-      expect(cmdEv.at(-1)).toEqual({ type: "done" });
+      expect(cmdEv.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
       const permEv = await collect(runner, { cwd: ws, prompt: "perm" });
-      expect(permEv.at(-1)).toEqual({ type: "done" });
+      expect(permEv.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
       const fileEv = await collect(runner, { cwd: ws, prompt: "filechange" });
-      expect(fileEv.at(-1)).toEqual({ type: "done" });
+      expect(fileEv.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
       expect(fileEv.some((e) => e.type === "text" && e.delta.includes("granted"))).toBe(true);
     } finally {
       await codex.dispose();
@@ -725,7 +867,7 @@ describe("EphemeralAgentRunner with CodexAppServerProvider fixture", () => {
       const runner = new EphemeralAgentRunner(engine, () => codex);
       for (let i = 0; i < 6; i++) {
         const ev = await collect(runner, { cwd: ws, prompt: `run ${i}` });
-        expect(ev.at(-1)).toEqual({ type: "done" });
+        expect(ev.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
       }
       // Failed turn releases its session immediately instead of leaking a slot.
       const failEv = await collect(runner, { cwd: ws, prompt: "fail" });
