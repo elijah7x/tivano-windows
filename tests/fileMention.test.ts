@@ -387,7 +387,7 @@ describe("fileMentionTokens (v3.4.0 FileMentions.swift)", () => {
 
   it("resolves names containing quotes and backslashes literally, with no regex escaping", () => {
     const quoted = 'src/quote"file.ts';
-    const backslashed = "src/back\slash.ts";
+    const backslashed = "src/back\\slash.ts";
     const text = `use @${quoted} and @${backslashed} now`;
     const tokens = fileMentionTokens(text, resolver([quoted, backslashed]));
     expect(tokens.map((token) => token.path)).toEqual([quoted, backslashed]);
