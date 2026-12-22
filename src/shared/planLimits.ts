@@ -45,6 +45,8 @@ export interface PlanLimits {
 
 export type PlanResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
 
+const CODEX_EXPIRED_LOGIN_PROBLEM = "Codex's stored login has expired. Run `codex login` in a terminal, then check again.";
+
 export const PLAN_RESET_OUTCOME_MESSAGE: Record<PlanResetOutcome, string> = {
   reset: "Usage was reset.",
   nothingToReset: "There was no active usage to reset.",
@@ -218,7 +220,9 @@ export function classifyPlanLimits(limits: PlanLimits | null | undefined): PlanL
 /** Frozen CodexSession.isAuthenticationProblem over flattened error text. */
 export function isCodexAuthenticationProblem(text: string | null | undefined): boolean {
   if (!text) return false;
-  const lowered = text.replace(/\s+/g, " ").slice(0, 300).toLowerCase();
+  const flattened = text.replace(/\s+/g, " ").trim().slice(0, 300);
+  if (flattened === CODEX_EXPIRED_LOGIN_PROBLEM) return true;
+  const lowered = flattened.toLowerCase();
   return (
     lowered.includes("token_expired") ||
     lowered.includes("401") ||
@@ -232,7 +236,7 @@ export function isCodexAuthenticationProblem(text: string | null | undefined): b
 /** Frozen CodexSession.plainProblem. */
 export function codexPlainProblem(message: string): string {
   if (isCodexAuthenticationProblem(message)) {
-    return "Codex's stored login has expired. Run `codex login` in a terminal, then check again.";
+    return CODEX_EXPIRED_LOGIN_PROBLEM;
   }
   const text = message.replace(/\s+/g, " ").trim().slice(0, 300);
   return text || "Codex could not be asked for its usage.";

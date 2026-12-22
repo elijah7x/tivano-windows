@@ -382,7 +382,7 @@ export class CodexAccountsManager {
       problem = limits.problem;
     }
     if (this.generations.get(id) !== generation || !this.book.accounts.some((candidate) => candidate.id === id)) return null;
-    if (isCodexAuthenticationProblem(problem)) auth = { kind: "signedOut" };
+    if (limits.problemKind === "authentication" || isCodexAuthenticationProblem(problem)) auth = { kind: "signedOut" };
     const next = stateDefaults(this.states.get(id));
     next.auth = auth;
     next.limits = limits;

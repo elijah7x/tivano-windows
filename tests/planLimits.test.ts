@@ -103,10 +103,10 @@ describe("plan limit parsing", () => {
   });
 
   it("maps expired-login failures to the plain user-facing authentication problem", () => {
+    const plain = "Codex's stored login has expired. Run `codex login` in a terminal, then check again.";
     expect(isCodexAuthenticationProblem("401 token_expired")).toBe(true);
-    expect(codexPlainProblem("401 token_expired")).toBe(
-      "Codex's stored login has expired. Run `codex login` in a terminal, then check again.",
-    );
+    expect(isCodexAuthenticationProblem(plain)).toBe(true);
+    expect(codexPlainProblem("401 token_expired")).toBe(plain);
     expect(planLimitsFailure("token expired", "authentication").problemKind).toBe("authentication");
   });
 

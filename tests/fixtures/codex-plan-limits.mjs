@@ -90,6 +90,18 @@ rl.on("line", (line) => {
       if (mode() === "auth") respondError(id, -32000, "401 token_expired: synthetic expired login");
       else respond(id, rateLimitResult());
       break;
+    case "model/list":
+      respond(id, {
+        data: [{
+          id: "synthetic-model",
+          displayName: "Synthetic Model",
+          supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+          defaultReasoningEffort: "low",
+          isDefault: true,
+        }],
+        nextCursor: null,
+      });
+      break;
     case "account/rateLimitResetCredit/consume":
       respond(id, { outcome: control().outcome ?? "reset" });
       break;

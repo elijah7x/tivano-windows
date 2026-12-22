@@ -221,6 +221,33 @@ describe("CodexAccountsManager", () => {
     expect(manager.isUsable(second.id)).toBe(true);
   });
 
+  it("marks an expired-login account signed out and excludes it from automatic switching", async () => {
+    const { store, defaultHome } = fixture();
+    const expiredHome = store.makeHome(randomUUID(), defaultHome);
+    const expired: ProviderAccount = { id: randomUUID(), provider: "codex", home: expiredHome, addedAt: 1 };
+    store.save({ accounts: [expired], active: {}, switchModes: {} });
+    const probe: CodexAccountProbe = {
+      async authStatus() { return { kind: "signedIn", email: "synthetic@example.test" }; },
+      async readPlanLimits(home) {
+        if (home === expiredHome) {
+          return {
+            windows: [],
+            problem: "Codex's stored login has expired. Run `codex login` in a terminal, then check again.",
+            problemKind: "authentication",
+          };
+        }
+        return usableLimits(20);
+      },
+    };
+    const manager = new CodexAccountsManager({ store, defaultHome, probe });
+    await manager.refreshAll(true);
+
+    const fallbackDefault = manager.accounts()[0]!;
+    expect(manager.snapshot().states[expired.id]?.auth).toEqual({ kind: "signedOut" });
+    expect(manager.isUsable(expired.id)).toBe(false);
+    expect(manager.nextAccount(fallbackDefault.id)).toBeNull();
+  });
+
   it("serializes only opaque account DTOs and redacts credential or executable paths", async () => {
     const { store, defaultHome, userHome } = fixture();
     const isolatedHome = store.makeHome(randomUUID(), defaultHome);

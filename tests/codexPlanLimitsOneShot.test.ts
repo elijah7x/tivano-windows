@@ -35,7 +35,7 @@ afterEach(async () => {
   Object.assign(process.env, savedEnv);
 });
 
-function provider(): CodexAppServerProvider {
+function provider(activeHome?: string): CodexAppServerProvider {
   const home = join(tmp(), "default-home");
   const config: CodexRuntimeConfig = {
     mode: "fixture",
@@ -51,6 +51,7 @@ function provider(): CodexAppServerProvider {
     config,
     lookupBinding: () => undefined,
     bindThread: async () => {},
+    ...(activeHome ? { codexHomeForLaunch: () => activeHome } : {}),
   });
   providers.push(created);
   return created;
@@ -103,6 +104,19 @@ describe("Codex plan-limit one-shot probes", () => {
     expect(request?.codexHome).toBe(accountHome);
     expect(request?.params.creditId).toBe("credit-a");
     expect(request?.params.idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
+  it("runs a home-less one-shot against the active launch account home", async () => {
+    const root = tmp();
+    const accountHome = join(root, "account-home");
+    const log = join(root, "requests.jsonl");
+    writeControl(accountHome, { log });
+
+    const models = await provider(accountHome).fetchModelCatalogOneShot(root);
+
+    expect(models.map((model) => model.id)).toEqual(["synthetic-model"]);
+    const request = readLog(log).find((entry) => entry.method === "model/list");
+    expect(request?.codexHome).toBe(accountHome);
   });
 
   it("real account launches inherit the login environment while retargeting only CODEX_HOME", () => {

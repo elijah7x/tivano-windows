@@ -3650,11 +3650,11 @@ export class CodexAppServerProvider implements ProviderAdapter {
         "CODEX_WORKSPACE_REQUIRED",
       );
     }
-    const expectedCodexHome = opts?.codexHome ?? this.config.codexHome;
     const spec = this.buildSpec(cwd, {
       lightweight: opts?.lightweight !== false,
       ...(opts?.codexHome ? { codexHome: opts.codexHome } : {}),
     });
+    const expectedCodexHome = spec.env?.CODEX_HOME ?? this.config.codexHome;
     let rpc: CodexRpc | null = null;
     let alive = true;
     const transport = new StdioTransport<CodexMessage>(
