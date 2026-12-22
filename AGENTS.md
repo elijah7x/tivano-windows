@@ -33,6 +33,14 @@ Tivano Windows is an independent derivative of Tivano for macOS, currently imple
 - Anything not executed is reported as `NOT RUN`. One category never substitutes for another: a macOS run, a `path.win32` assertion or a mock-provider run is not Windows or real-provider evidence.
 - An agent's own test run is not Windows maintainer acceptance. Label such results "agent self-tested" until a Windows maintainer has reviewed them.
 
+## Versioning
+
+Tivano Windows follows the stepping rules shared by all Hushwood products. `version` in `package.json` and `package-lock.json` stays at `0.1.0` until the first public release, so parallel porting pull requests do not conflict over it. From then on:
+
+- **Last number (patch):** the default. Step it once each time code changes land on `main`, including fixes, small features and polish. Docs, CI and script-only changes do not step it.
+- **Middle number (minor):** enough changes have accumulated, or there is a clearly visible feature or large change. **First number (major):** the framework or look is substantially reworked, or a flagship feature lands. The product owner decides both; an agent may suggest them but never steps them on its own.
+- A release ships the version already on `main`. A released version is never reused, and a release never raises only a build number.
+
 ## Evidence and data
 
 - Keep screenshots, session transcripts and other evidence outside the repository.
