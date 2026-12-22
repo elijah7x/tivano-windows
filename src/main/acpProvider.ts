@@ -1,0 +1,414 @@
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// ProviderAdapter bridge for the shared ACP session. The session/state machine
+// is ported in acpSession.ts; this file only adapts its events to the Windows
+// engine contract and owns per-local-thread session lifetimes.
+
+import type {
+  AdapterDisposeResult,
+  ChildCleanupResult,
+  ProviderAdapter,
+  ProviderCallbacks,
+  ProviderDescriptor,
+  ProviderTurnHandle,
+  TurnContext,
+} from "./provider";
+import type { CodexModelOption, ProviderKind, ProviderThreadBinding } from "../shared/types";
+import {
+  AcpSession,
+  type AcpSessionConfiguration,
+  type AcpSessionEvent,
+  type AcpSessionOptions,
+} from "./acpSession";
+
+export interface AcpProviderOptions {
+  provider: ProviderKind;
+  label?: string;
+  synthetic?: boolean;
+  executable?: string;
+  environment?: Record<string, string>;
+  clientVersion?: string;
+  /** Test and production launch seam. The adapter never guesses a CLI path. */
+  makeConfiguration?: (context: TurnContext) => Partial<Omit<AcpSessionConfiguration, "provider" | "workingDirectory" | "runtimeMode" | "interactionMode">>;
+  sessionOptions?: AcpSessionOptions;
+  /** Injected strictly by tests; production uses AcpSession. */
+  sessionFactory?: (configuration: AcpSessionConfiguration) => AcpSession;
+  /** Engine-owned durable binding hooks. They are the same trusted-main
+   *  boundary Codex uses; the adapter never writes the store itself. */
+  lookupBinding?: (localThreadId: string) => ProviderThreadBinding | undefined;
+  bindThread?: (localThreadId: string, binding: ProviderThreadBinding) => Promise<void>;
+}
+
+interface SessionEntry {
+  session: AcpSession;
+  current: AcpTurnBridge | undefined;
+  starting: Promise<string> | undefined;
+}
+
+function bounded(text: string, max = 6000): string {
+  return text.length <= max ? text : text.slice(-max);
+}
+
+class AcpTurnBridge {
+  seq = 0;
+  terminal = false;
+  cancelled = false;
+  presentedApprovals = new Set<string>();
+  answeringApprovals = new Set<string>();
+  answeredApprovals = new Set<string>();
+  presentedQuestions = new Set<string>();
+  answeringQuestions = new Set<string>();
+  answeredQuestions = new Set<string>();
+  reasoningText = new Map<string, string>();
+
+  constructor(
+    readonly session: AcpSession,
+    readonly ctx: TurnContext,
+    readonly cb: ProviderCallbacks,
+  ) {}
+
+  handleEvent(event: AcpSessionEvent): void {
+    if (this.terminal || this.cancelled) return;
+    switch (event.type) {
+      case "turnStarted":
+        // ACP ordinarily exposes no per-turn rollback identity. The frozen
+        // event is turnStarted(providerTurnID: nil); a session id must not be
+        // masqueraded as a turn id just because both are provider strings.
+        if (event.providerTurnID) this.cb.onTurnStarted?.(event.providerTurnID);
+        return;
+      case "messageDelta":
+        this.cb.onChunk(++this.seq, event.text);
+        return;
+      case "reasoningDelta": {
+        this.reasoningText.set(event.id, (this.reasoningText.get(event.id) ?? "") + event.text);
+        this.cb.onReasoning?.({ itemId: event.id, delta: event.text });
+        return;
+      }
+      case "toolStarted":
+        this.cb.onToolActivity?.({
+          itemId: event.id,
+          kind: event.call.kind,
+          ...(event.call.title ? { title: event.call.title } : {}),
+          status: event.call.status === "completed" ? "completed" : event.call.status === "failed" ? "failed" : "started",
+          ...(event.call.detail ? { detail: bounded(event.call.detail) } : {}),
+          ...(event.call.edits?.length ? { paths: event.call.edits.map((edit) => edit.path) } : {}),
+        });
+        if (event.call.edits?.length) this.cb.onFileChanges?.(event.call.edits.map((edit) => edit.path));
+        return;
+      case "toolUpdated": {
+        const status = event.update.status === "completed" ? "completed" : event.update.status === "failed" ? "failed" : "started";
+        this.cb.onToolActivity?.({
+          itemId: event.id,
+          kind: event.update.kind ?? "other",
+          ...(event.update.title ? { title: event.update.title } : {}),
+          status,
+          ...(event.update.output ? { detail: bounded(event.update.output) } : {}),
+          ...(event.update.edits?.length ? { paths: event.update.edits.map((edit) => edit.path) } : {}),
+        });
+        if (event.update.edits?.length) this.cb.onFileChanges?.(event.update.edits.map((edit) => edit.path));
+        return;
+      }
+      case "todos":
+        this.cb.onTodos?.(event.steps.slice(0, 50));
+        return;
+      case "approval": {
+        const key = event.request.id;
+        this.presentedApprovals.add(key);
+        const options = event.request.options.map((option) => ({
+          id: option.id,
+          title: option.title,
+          role: option.role === "decline" ? "deny" as const : "approve" as const,
+          scope: option.role === "approveAlways" ? "always" as const : option.role === "decline" ? "none" as const : "once" as const,
+        }));
+        this.cb.onApproval({
+          kind: event.request.kind === "command" ? "command" : event.request.kind === "plan" ? "plan" : "action",
+          headline: event.request.kind === "plan" ? "Review this plan?" : "Allow this action?",
+          title: event.request.title,
+          ...(event.request.detail ? { detail: event.request.detail } : {}),
+          symbol: event.request.kind === "command" ? "terminal" : "shield",
+          options,
+          providerKey: key,
+        });
+        return;
+      }
+      case "question": {
+        this.presentedQuestions.add(event.request.id);
+        this.cb.onQuestion?.({ providerKey: event.request.id, questions: event.request.questions });
+        return;
+      }
+      case "requestResolved": {
+        if (this.presentedApprovals.has(event.id)) {
+          if (this.answeredApprovals.has(event.id)) this.presentedApprovals.delete(event.id);
+          else if (!this.answeringApprovals.has(event.id)) {
+            this.presentedApprovals.delete(event.id);
+            this.cb.onApprovalWithdrawn?.(event.id);
+          }
+        }
+        if (this.presentedQuestions.has(event.id)) {
+          if (this.answeredQuestions.has(event.id)) this.presentedQuestions.delete(event.id);
+          else if (!this.answeringQuestions.has(event.id)) {
+            this.presentedQuestions.delete(event.id);
+            this.cb.onQuestionWithdrawn?.(event.id);
+          }
+        }
+        return;
+      }
+      case "models":
+        return;
+      case "modeChanged":
+      case "commands":
+      case "title":
+        return;
+      case "usage":
+        this.cb.onUsage?.({ usedTokens: event.usedTokens, windowTokens: event.windowTokens });
+        return;
+      case "tokenSpend":
+        this.cb.onUsage?.({ usedTokens: event.totalTokens, sessionTotalTokens: event.totalTokens });
+        return;
+      case "notice":
+        this.cb.onNotice?.(event.message, event.level);
+        return;
+      case "turnCompleted":
+        this.finish(event.status, event.error);
+        return;
+      case "exited":
+        if (!this.terminal && event.error) this.finish("failed", event.error);
+        return;
+    }
+  }
+
+  finish(status: "completed" | "failed" | "interrupted", error?: string): void {
+    if (this.terminal) return;
+    this.terminal = true;
+    for (const [id, finalText] of this.reasoningText)
+      this.cb.onReasoning?.({ itemId: id, done: true, finalText });
+    if (status === "completed") this.cb.onDone();
+    else if (status === "interrupted") this.cb.onInterrupted?.();
+    else this.cb.onError(error ?? "The agent turn failed.");
+  }
+}
+
+/**
+ * ACP provider adapter. OpenCode is the first concrete binding; the same
+ * adapter is parameterized by ProviderKind so other ACP vendors do not grow
+ * branches in the session runtime.
+ */
+export class AcpProvider implements ProviderAdapter {
+  readonly descriptor: ProviderDescriptor;
+  private readonly sessions = new Map<string, SessionEntry>();
+  private catalog: CodexModelOption[] | null = null;
+
+  constructor(private readonly opts: AcpProviderOptions) {
+    this.descriptor = {
+      id: opts.provider,
+      label: opts.label ?? (opts.provider === "opencode" ? "OpenCode" : opts.provider),
+      mode: "acp",
+      synthetic: opts.synthetic === true,
+    };
+  }
+
+  isAvailable(): boolean {
+    return this.opts.makeConfiguration !== undefined || this.opts.executable !== undefined;
+  }
+
+  private configurationFor(ctx: TurnContext): AcpSessionConfiguration {
+    const workspace = ctx.workspace?.directory;
+    if (!workspace) throw new Error("WORKSPACE_NOT_CONFIGURED: ACP turns require an authorized workspace");
+    const supplied: Partial<Omit<AcpSessionConfiguration, "provider" | "workingDirectory" | "runtimeMode" | "interactionMode">> =
+      this.opts.makeConfiguration?.(ctx) ?? {};
+    const persisted = this.opts.lookupBinding?.(ctx.threadId);
+    if (persisted?.providerId === this.opts.provider && !supplied.resumeID)
+      supplied.resumeID = persisted.codexThreadId;
+    const executable = supplied.executable ?? this.opts.executable;
+    if (!executable) throw new Error("ACP_EXECUTABLE_NOT_CONFIGURED: no executable is configured for this provider");
+    return {
+      ...supplied,
+      provider: this.opts.provider,
+      executable,
+      workingDirectory: workspace,
+      environment: supplied.environment ?? this.opts.environment ?? {},
+      runtimeMode: ctx.runtimeMode ?? "supervised",
+      interactionMode: ctx.interactionMode ?? "build",
+      ...(ctx.model ? { model: ctx.model } : {}),
+      ...(ctx.effort ? { effort: ctx.effort } : {}),
+      ...(ctx.deniesShell !== undefined ? { deniesShell: ctx.deniesShell } : {}),
+      ...(ctx.additionalDirectories ? { additionalDirectories: ctx.additionalDirectories } : {}),
+      ...(this.opts.clientVersion || supplied.clientVersion ? { clientVersion: supplied.clientVersion ?? this.opts.clientVersion! } : {}),
+    };
+  }
+
+  private entryFor(ctx: TurnContext): SessionEntry {
+    const existing = this.sessions.get(ctx.threadId);
+    // The frozen ACPSession releases an exited process and lets the next turn
+    // construct a fresh session object. The map entry must therefore be
+    // single-use after its OS transport closes or a cooperative stop begins:
+    // isClosed is cleared only after the queued close event is delivered, so
+    // checking transport.closed as well avoids racing a just-exited CLI.
+    const transportDead = existing?.session.transport?.closed === true || existing?.session.transport?.exited === true;
+    if (existing && (transportDead || (!existing.session.isRunning && !existing.starting && !(existing.current && !existing.current.terminal)))) {
+      existing.session.stop();
+      this.sessions.delete(ctx.threadId);
+    } else if (existing) {
+      return existing;
+    }
+    const configuration = this.configurationFor(ctx);
+    const session = this.opts.sessionFactory?.(configuration) ?? new AcpSession(configuration, this.opts.sessionOptions ?? {});
+    const created: SessionEntry = { session, current: undefined, starting: undefined };
+    session.onEvent = (event) => {
+      if (event.type === "models") this.catalog = event.models.map((model) => ({ ...model }));
+      if (event.type === "exited" && this.sessions.get(ctx.threadId) === created)
+        this.sessions.delete(ctx.threadId);
+      created.current?.handleEvent(event);
+    };
+    this.sessions.set(ctx.threadId, created);
+    return created;
+  }
+
+  start(ctx: TurnContext, callbacks: ProviderCallbacks): ProviderTurnHandle {
+    const entry = this.entryFor(ctx);
+    const bridge = new AcpTurnBridge(entry.session, ctx, callbacks);
+    entry.current = bridge;
+    const handle: ProviderTurnHandle = {
+      cancel: () => {
+        if (bridge.terminal) return;
+        bridge.cancelled = true;
+        void entry.session.interrupt();
+      },
+      resume: (approved, optionId, providerKey) => {
+        const key = providerKey ?? [...bridge.presentedApprovals][0];
+        if (!key || !bridge.presentedApprovals.has(key)) return;
+        bridge.answeringApprovals.add(key);
+        entry.session.resolveApproval(key, approved ? (optionId ?? "allow") : "decline", (ok) => {
+          bridge.answeringApprovals.delete(key);
+          if (!ok) {
+            bridge.presentedApprovals.delete(key);
+            callbacks.onApprovalWithdrawn?.(key);
+            return;
+          }
+          bridge.answeredApprovals.add(key);
+          bridge.presentedApprovals.delete(key);
+          callbacks.onApprovalAnswerWritten?.(key);
+        });
+      },
+      decline: (optionId, providerKey) => {
+        const key = providerKey ?? [...bridge.presentedApprovals][0];
+        if (!key || !bridge.presentedApprovals.has(key)) return;
+        bridge.answeringApprovals.add(key);
+        entry.session.resolveApproval(key, optionId, (ok) => {
+          bridge.answeringApprovals.delete(key);
+          if (ok) {
+            bridge.answeredApprovals.add(key);
+            bridge.presentedApprovals.delete(key);
+            callbacks.onApprovalAnswerWritten?.(key);
+          } else {
+            bridge.presentedApprovals.delete(key);
+            callbacks.onApprovalWithdrawn?.(key);
+          }
+        });
+      },
+      answer: (providerKey, answers) => {
+        if (!bridge.presentedQuestions.has(providerKey)) return;
+        bridge.answeringQuestions.add(providerKey);
+        entry.session.answerQuestion(providerKey, answers, {}, (ok) => {
+          bridge.answeringQuestions.delete(providerKey);
+          if (ok) {
+            bridge.answeredQuestions.add(providerKey);
+            bridge.presentedQuestions.delete(providerKey);
+            callbacks.onQuestionAnswered?.(providerKey);
+          } else {
+            bridge.presentedQuestions.delete(providerKey);
+            callbacks.onQuestionWithdrawn?.(providerKey);
+          }
+        });
+      },
+    };
+    queueMicrotask(() => {
+      void (async () => {
+        try {
+          if (!entry.session.isRunning) entry.starting = undefined;
+          if (!entry.starting) {
+            const starting = entry.session.start(true);
+            entry.starting = starting;
+            try {
+              await starting;
+            } finally {
+              if (entry.starting === starting) entry.starting = undefined;
+            }
+          } else {
+            await entry.starting;
+          }
+          const sessionID = entry.session.sessionID;
+          if (!sessionID) throw new Error("ACP session did not report a provider session id");
+          if (this.opts.bindThread) {
+            const existing = this.opts.lookupBinding?.(ctx.threadId);
+            if (!existing) {
+              await this.opts.bindThread(ctx.threadId, {
+                providerId: this.opts.provider,
+                codexThreadId: sessionID,
+                cwd: ctx.workspace!.directory,
+                codexHomeId: `acp:${this.opts.provider}`,
+                schemaPin: "acp/1",
+                cliVersion: "unknown",
+                savedAt: Date.now(),
+              });
+            } else if (existing.providerId === this.opts.provider && existing.codexThreadId !== sessionID) {
+              throw new Error("ACP session resumed a different provider session id than the persisted binding");
+            }
+          }
+          await entry.session.send({
+            text: ctx.prompt,
+            runtimeMode: ctx.runtimeMode ?? "supervised",
+            interactionMode: ctx.interactionMode ?? "build",
+            ...(ctx.model ? { model: ctx.model } : {}),
+            ...(ctx.effort ? { effort: ctx.effort } : {}),
+          });
+        } catch (error) {
+          bridge.finish("failed", (error as Error).message);
+        } finally {
+          if (entry.current === bridge && bridge.terminal) entry.current = undefined;
+        }
+      })();
+    });
+    return handle;
+  }
+
+  hasSession(localThreadId: string): boolean {
+    return this.sessions.get(localThreadId)?.session.isRunning === true;
+  }
+
+  endSession(localThreadId: string): void {
+    const entry = this.sessions.get(localThreadId);
+    if (!entry) return;
+    entry.session.stop();
+    this.sessions.delete(localThreadId);
+  }
+
+  cachedModelCatalog(): CodexModelOption[] | null {
+    return this.catalog?.map((model) => ({ ...model })) ?? null;
+  }
+
+  async modelCatalog(): Promise<CodexModelOption[] | null> {
+    return this.cachedModelCatalog();
+  }
+
+  async dispose(): Promise<AdapterDisposeResult> {
+    const entries = [...this.sessions.values()];
+    this.sessions.clear();
+    const children: ChildCleanupResult[] = [];
+    for (const entry of entries) {
+      entry.session.stop();
+      const transport = entry.session.transport;
+      if (transport) {
+        const child = await transport.dispose();
+        children.push(child.exitCode === 4
+          ? {
+              ...child,
+              confirmed: false,
+              problem: "CLEANUP_INCOMPLETE: job-helper exited 4; tree cleanup unproven",
+            }
+          : child);
+      }
+    }
+    return { children, orphanedPending: 0 };
+  }
+}

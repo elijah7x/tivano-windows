@@ -1,0 +1,91 @@
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// OpenCode executable discovery/environment adapted from ProviderRegistry's
+// executable(for:) and environment(for:) in Tivano for macOS v3.4.0
+// (13d5b6355dba04b3bdf15579fd2918e0666885bb). Only native executables are
+// launch candidates: Windows .cmd/.bat shims remain launch-refused.
+
+import { stat } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
+
+function localProbePath(candidate: string, platform: NodeJS.Platform): boolean {
+  if (!candidate || candidate.includes("\0") || /^file:/i.test(candidate)) return false;
+  if (candidate.startsWith("\\\\") || candidate.startsWith("//")) return false;
+  return platform === "win32"
+    ? /^[A-Za-z]:/.test(candidate) && (candidate[2] === "\\" || candidate[2] === "/")
+    : candidate.startsWith("/");
+}
+
+export async function validateAcpExecutable(candidate: string, platform: NodeJS.Platform = process.platform): Promise<string> {
+  if (!localProbePath(candidate, platform)) throw new Error("ACP executable must be a local absolute path");
+  if (/\.(cmd|bat)$/i.test(candidate)) throw new Error("ACP script shim is not a spawnable native executable");
+  try {
+    if (!(await stat(candidate)).isFile()) throw new Error("not-file");
+  } catch {
+    throw new Error("ACP executable does not exist");
+  }
+  return candidate;
+}
+
+async function validated(candidate: string | null | undefined, platform: NodeJS.Platform): Promise<string | null> {
+  if (!candidate) return null;
+  try {
+    return await validateAcpExecutable(candidate, platform);
+  } catch {
+    return null;
+  }
+}
+
+/** PATH first, then ordinary per-user/system OpenCode locations. Discovery
+ *  performs filesystem existence checks only; it never launches or probes the
+ *  CLI and never reads its configuration or credentials. */
+export async function detectOpenCodeExecutable(
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  const explicit = source.TIVANO_OPENCODE_EXECUTABLE?.trim();
+  if (explicit) return validated(explicit, platform);
+  const names = platform === "win32" ? ["opencode.exe"] : ["opencode", "opencode.exe"];
+  const pathValue = platform === "win32" ? source.PATH ?? source.Path ?? "" : source.PATH ?? "";
+  for (const rawDir of pathValue.split(delimiter)) {
+    const dir = rawDir.trim();
+    if (!localProbePath(dir, platform)) continue;
+    for (const name of names) {
+      const hit = await validated(join(dir, name), platform);
+      if (hit) return hit;
+    }
+  }
+  if (platform !== "win32") return null;
+  const home = source.USERPROFILE;
+  const candidates = [
+    home ? join(home, ".opencode", "bin", "opencode.exe") : null,
+    home ? join(home, ".local", "bin", "opencode.exe") : null,
+    source.APPDATA ? join(source.APPDATA, "npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe") : null,
+    source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "OpenCode", "opencode.exe") : null,
+    source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "opencode", "opencode.exe") : null,
+    source.ProgramFiles ? join(source.ProgramFiles, "OpenCode", "opencode.exe") : null,
+    source.PROGRAMFILES ? join(source.PROGRAMFILES, "OpenCode", "opencode.exe") : null,
+  ];
+  for (const candidate of candidates) {
+    const hit = await validated(candidate, platform);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Frozen ProviderRegistry.environment(for:) adapted to Windows: start from
+ *  the login environment and put the executable directory first on PATH. The
+ *  CLI owns and reads its own sign-in state; Tivano never reads credential files. */
+export function buildOpenCodeEnvironment(
+  executable: string,
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) if (typeof value === "string") env[key] = value;
+  const pathKey = platform === "win32" && !("PATH" in env) && "Path" in env ? "Path" : "PATH";
+  const current = env[pathKey] ?? env.PATH ?? env.Path ?? "";
+  const exeDir = dirname(executable);
+  env[pathKey] = current ? `${exeDir}${delimiter}${current}` : exeDir;
+  return env;
+}

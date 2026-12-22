@@ -2,7 +2,7 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Ports Tivano/App/Views/Composer/EffortSlider.swift from Tivano for macOS
 // v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb).
-// Per-thread Codex model/effort picker (P2-56 / F17). The catalog is
+// Per-thread provider model/effort picker (P2-56 / F17). The catalog is
 // provider-owned state fetched via models:list through a lightweight pre-chat
 // probe, honest when unavailable. Follows Settings > Models
 // groups both in the themed picker menu and in the two-column group-aware
@@ -27,6 +27,7 @@ import {
   ChromeTextInput,
 } from "./ChromeControls";
 import {
+  HYDRA_PROVIDER_NAMES,
   pairCustomName,
   pairHeadsProvider,
   pairSendsHeadsElsewhere,
@@ -206,6 +207,7 @@ function SubagentChoiceRow(props: SubagentChoiceRowProps): React.JSX.Element {
 export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const t = useT();
   const { thread } = props;
+  const pickerProvider = thread.provider ?? "codex";
   const [catalog, setCatalog] = useState<CodexModelCatalog | null>(
     props.initialCatalog ?? null,
   );
@@ -235,7 +237,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     if (props.initialCatalog !== undefined) return;
     const g = ++gen.current;
     api()
-      .invoke("models:list", {})
+      .invoke("models:list", { provider: pickerProvider })
       .then((c) => {
         if (gen.current === g) setCatalog(c as CodexModelCatalog);
       })
@@ -250,7 +252,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
 
   // First fetch on mount/thread switch; the dropdown ALSO refreshes on
   // open so "no session yet" self-heals once a turn binds one.
-  useEffect(refresh, [thread.id, props.initialCatalog]);
+  useEffect(refresh, [thread.id, pickerProvider, props.initialCatalog]);
 
   useEffect(() => {
     if (!popOpen) return;
@@ -280,13 +282,17 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const models: CodexModelOption[] =
     catalog?.state === "ready" ? catalog.models : EMPTY_MODELS;
   const settings = clientStore.snapshot?.settings;
-  const pinnedList: ModelPin[] = settings?.modelList ?? EMPTY_PINS;
+  const allPinnedList: ModelPin[] = settings?.modelList ?? EMPTY_PINS;
+  const pinnedList: ModelPin[] = useMemo(
+    () => allPinnedList.filter((pin) => pin.provider === pickerProvider),
+    [allPinnedList, pickerProvider],
+  );
   const pinnedSections = settings?.modelSections ?? EMPTY_SECTIONS;
   const usePins = pinnedList.length > 0;
   const hasUserGroups = pinnedSections.length > 0;
   const selected = thread.codexModel ?? "";
   const hideOutdated = settings?.hideOutdatedModels ?? true;
-  const recentModelId = settings?.lastNewChatModel?.provider === "codex"
+  const recentModelId = settings?.lastNewChatModel?.provider === pickerProvider
     ? settings.lastNewChatModel.modelID
     : "";
   // P1-25 / P1-24: frozen hidesOutdatedModels + PickerModelsCache —
@@ -300,16 +306,16 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       if (recentModelId !== "" && recentModelId !== selected) extra.push(recentModelId);
       return protectedModelIds(
         { modelList: pinnedList, hydraPairs: settings?.hydraPairs },
-        "codex",
+        pickerProvider,
         extra,
       );
     },
-    [pinnedList, settings?.hydraPairs, selected, recentModelId],
+    [pinnedList, settings?.hydraPairs, pickerProvider, selected, recentModelId],
   );
   const visibleModels = useMemo(() => {
     if (usePins) return models;
     return cachedPickerModels(models, {
-      provider: "codex",
+      provider: pickerProvider,
       hideOutdatedModels: hideOutdated,
       protectedIds,
       cache:
@@ -317,7 +323,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
         (sharedPickerModelsCache as unknown as PickerModelsCache<CodexModelOption>),
       onCompute: props.onTrimCompute,
     });
-  }, [usePins, models, hideOutdated, protectedIds, props.trimCache, props.onTrimCompute]);
+  }, [usePins, models, pickerProvider, hideOutdated, protectedIds, props.trimCache, props.onTrimCompute]);
   const optionById = useMemo(
     () => new Map(models.map((m) => [m.id, m])),
     [models],
@@ -350,7 +356,10 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const subagentMode =
     thread.subagentMode ?? (thread.hydraPairId ? "preset" : "same");
   const adaptiveSwitchLocked = subagentMode === "adaptive" && !canSwitchAdaptive;
-  const pairs: HydraPair[] = hydraOn ? (settings?.hydraPairs ?? []) : [];
+  const pairs: HydraPair[] = useMemo(
+    () => (hydraOn ? (settings?.hydraPairs ?? []).filter((pair) => pair.provider === pickerProvider) : []),
+    [hydraOn, settings?.hydraPairs, pickerProvider],
+  );
   const activePair =
     hydraOn && subagentMode === "preset" && thread.hydraPairId
       ? pairs.find((p) => p.id === thread.hydraPairId)
@@ -405,7 +414,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const modelLabelById = (_provider: string, id: string | undefined): string | undefined =>
     id ? (optionById.get(id)?.name ?? id) : undefined;
   const providerLabel = (provider: string): string =>
-    provider === "codex" ? "Codex" : provider;
+    HYDRA_PROVIDER_NAMES[provider] ?? provider;
   const pairTitle = (pair: HydraPair): string =>
     pickerPairTitle(
       pair,
@@ -517,7 +526,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     // F17: a pinned model's stored defaults seed the selection
     // (frozen "how a model starts in new chats").
     const pref = nextModel
-      ? settings?.modelPreferences?.[prefKey("codex", nextModel)]
+      ? settings?.modelPreferences?.[prefKey(pickerProvider, nextModel)]
       : undefined;
     if (pref?.effort !== undefined) nextEffort = pref.effort;
     if (pref?.fastMode === true && nextOption?.fastTier)
@@ -531,11 +540,11 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     }
     if (
       nextModel !== null &&
-      (settings?.lastNewChatModel?.provider !== "codex" ||
+      (settings?.lastNewChatModel?.provider !== pickerProvider ||
         settings?.lastNewChatModel?.modelID !== nextModel)
     ) {
       tryCall("settings:set", {
-        lastNewChatModel: { provider: "codex", modelID: nextModel },
+        lastNewChatModel: { provider: pickerProvider, modelID: nextModel },
       });
     }
     return true;
@@ -544,7 +553,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const choosePair = async (pair: HydraPair): Promise<boolean> => {
     const leadModel = pair.orchestratorModel ?? (thread.codexModel ?? null);
     const leadOption = leadModel ? models.find((m) => m.id === leadModel) : undefined;
-    const pref = leadModel ? settings?.modelPreferences?.[prefKey("codex", leadModel)] : undefined;
+    const pref = leadModel ? settings?.modelPreferences?.[prefKey(pickerProvider, leadModel)] : undefined;
     let leadEffort = thread.codexEffort ?? null;
     if (pair.orchestratorEffort) leadEffort = pair.orchestratorEffort;
     else if (pref?.effort !== undefined) leadEffort = pref.effort;
@@ -583,7 +592,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   const recentPair =
     resolveRecentPickerPair(pairs, settings?.lastNewChatPairId) ??
     resolveRecentPickerPair(pairs, settings?.lastHydraPairId);
-  const recentModel = resolveRecentPickerModel(visibleEntries, settings?.lastNewChatModel);
+  const recentModel = resolveRecentPickerModel(visibleEntries, settings?.lastNewChatModel, pickerProvider);
 
   const totalModelCount =
     partition.groups.reduce((sum, g) => sum + g.items.length, 0) +
@@ -854,7 +863,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   ) => {
     const key = `${isRecent ? "recent-model" : "model"}:${entry.modelId}`;
     const isSel = !leadsWithPair && selected === entry.modelId;
-    const pref = settings?.modelPreferences?.[prefKey("codex", entry.modelId)];
+    const pref = settings?.modelPreferences?.[prefKey(pickerProvider, entry.modelId)];
     const showsFast = pref?.fastMode === true && !!entry.option?.fastTier;
     return (
       <button

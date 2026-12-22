@@ -70,7 +70,7 @@ function fmtTokens(n: number): string {
 /** F19 context ring — the last provider-reported context-window reading.
  *  Click opens a small popover with the raw numbers. Absent entirely
  *  until a provider reports (no fabricated ring). */
-function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "synthetic-stdio" | "codex" | undefined }): React.JSX.Element | null {
+function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "synthetic-stdio" | "codex" | "acp" | undefined }): React.JSX.Element | null {
   const t = useT();
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -189,7 +189,7 @@ function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "s
 
 export function Composer(props: {
   thread: ChatThread;
-  mode?: "mock" | "synthetic-stdio" | "codex" | undefined;
+  mode?: "mock" | "synthetic-stdio" | "codex" | "acp" | undefined;
   readOnly?: boolean;
   /** Horizontal room reserved for docked floating sub-agent panels
    *  (frozen PanelReserve); undefined leaves the composer's base padding. */
@@ -1013,7 +1013,7 @@ export function Composer(props: {
           </div>
           <div className="composer-controls">
             <div className="composer-controls-left">
-              {props.mode === "codex" && <ModelPicker thread={thread} readOnly={readOnly} />}
+              {(props.mode === "codex" || props.mode === "acp") && <ModelPicker thread={thread} readOnly={readOnly} />}
             </div>
             <span className="composer-controls-flex" aria-hidden="true" />
             <RuntimeModePicker thread={thread} readOnly={readOnly} />

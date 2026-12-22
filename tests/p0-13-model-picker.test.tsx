@@ -3,8 +3,10 @@
 // P0-13 fused model/effort/sub-agent popover (frozen
 // Composer/ModelEffortButton.swift and Composer/EffortSlider.swift @ v3.4.0).
 
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { DOMImplementation } from "@xmldom/xmldom";
 import { afterEach, describe, expect, it } from "vitest";
 import { ModelPicker } from "../src/renderer/components/ModelPicker";
 import { LanguageContext } from "../src/renderer/locale";
@@ -47,6 +49,97 @@ function seed(settingsPatch: Partial<Settings>, language: LanguageId = "en"): vo
     activeTurns: {},
     settings: { ...defaultSettings(), language, ...settingsPatch },
   } as unknown as Snapshot;
+}
+
+type GlobalDomSlots = {
+  window?: unknown;
+  document?: unknown;
+  IS_REACT_ACT_ENVIRONMENT?: boolean;
+};
+
+function setRuntimeProp(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, configurable: true });
+}
+
+function patchEventTarget(target: object): void {
+  setRuntimeProp(target, "addEventListener", () => {});
+  setRuntimeProp(target, "removeEventListener", () => {});
+  setRuntimeProp(target, "dispatchEvent", () => true);
+}
+
+function installPickerDom(invoke: (channel: string, payload: unknown) => Promise<unknown>): {
+  document: Document;
+  cleanup: () => void;
+} {
+  const globals = globalThis as GlobalDomSlots;
+  const previousWindow = globals.window;
+  const previousDocument = globals.document;
+  const previousActEnvironment = globals.IS_REACT_ACT_ENVIRONMENT;
+  const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
+  const originalCreateTextNode = doc.createTextNode.bind(doc);
+  setRuntimeProp(doc, "createTextNode", (data: string) => {
+    const node = originalCreateTextNode(data);
+    Object.defineProperty(node, "nodeValue", {
+      configurable: true,
+      get: () => node.data,
+      set: (value: string) => {
+        node.data = String(value);
+      },
+    });
+    return node;
+  });
+  const originalCreateElement = doc.createElement.bind(doc);
+  setRuntimeProp(doc, "createElement", (tag: string) => {
+    const el = originalCreateElement(tag);
+    patchEventTarget(el);
+    setRuntimeProp(el, "style", { setProperty: () => {}, removeProperty: () => {} });
+    setRuntimeProp(el, "focus", () => {});
+    setRuntimeProp(el, "blur", () => {});
+    return el;
+  });
+  const head = doc.createElement("head");
+  const body = doc.createElement("body");
+  setRuntimeProp(doc.documentElement, "dataset", {});
+  setRuntimeProp(doc.documentElement, "style", { setProperty: () => {} });
+  doc.documentElement.appendChild(head);
+  doc.documentElement.appendChild(body);
+  setRuntimeProp(doc, "head", head);
+  setRuntimeProp(doc, "body", body);
+  patchEventTarget(doc);
+  const listeners = new Map<string, Array<() => void>>();
+  const testWindow = {
+    document: doc,
+    HTMLIFrameElement: function HTMLIFrameElement(): void {},
+    addEventListener: (type: string, fn: () => void) => {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn));
+    },
+    dispatchEvent: () => true,
+    setTimeout,
+    clearTimeout,
+    tivano: {
+      platform: "win32",
+      invoke,
+      onEvent: () => () => {},
+    },
+  };
+  setRuntimeProp(doc, "defaultView", testWindow);
+  globals.document = doc;
+  globals.window = testWindow;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  return {
+    document: doc,
+    cleanup: () => {
+      if (previousWindow === undefined) delete globals.window;
+      else globals.window = previousWindow;
+      if (previousDocument === undefined) delete globals.document;
+      else globals.document = previousDocument;
+      if (previousActEnvironment === undefined) delete globals.IS_REACT_ACT_ENVIRONMENT;
+      else globals.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    },
+  };
 }
 
 function makeThread(over: Partial<ChatThread> = {}): ChatThread {
@@ -124,6 +217,37 @@ function render(
 }
 
 describe("ModelPicker (P0-13 unified effort and sub-agent popover)", () => {
+  it("requests the catalog for the thread's provider instead of Codex", async () => {
+    seed({ modelList: [], modelSections: [], hydraEnabled: true, hydraPairs: [] });
+    const calls: unknown[] = [];
+    const dom = installPickerDom(async (channel, payload) => {
+      if (channel === "models:list") calls.push(payload);
+      return { state: "ready", models: [] };
+    });
+    const container = dom.document.createElement("div");
+    patchEventTarget(container);
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            LanguageContext.Provider,
+            { value: "en" as LanguageId },
+            createElement(ModelPicker, {
+              thread: makeThread({ provider: "opencode", codexModel: "opencode/synthetic-large" }),
+            }),
+          ),
+        );
+      });
+      await act(async () => Promise.resolve());
+      expect(calls).toEqual([{ provider: "opencode" }]);
+    } finally {
+      await act(async () => root.unmount());
+      dom.cleanup();
+    }
+  });
+
   it("opens the effort card with the sub-agent switch and three radio rows, not a select", () => {
     seed({ modelList: [], modelSections: [], hydraEnabled: true, hydraPairs: [] });
     const html = render(makeThread());
