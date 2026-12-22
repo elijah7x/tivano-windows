@@ -1002,6 +1002,14 @@ const vStoreHead = vObject({
   // Marker distinguishing a segmented head from a legacy monolith —
   // absent means threads carry messages/turn inline (pre-A40 files).
   turnStorage: vOptional(vEnum(["segments"] as const)),
+  // P2-82 hot/cold partition generation (frozen LibraryPartitionStore):
+  // the newer generation wins when a crash leaves one thread indexed in
+  // both files. Legacy rows have no generation and lose to any split write.
+  writeGeneration: vOptional(vInt(0, Number.MAX_SAFE_INTEGER)),
+  // True once library-cold/store-cold has ever been established. The marker
+  // lets a later open fail closed when that partition disappears instead of
+  // silently presenting archived chats as deleted.
+  hasColdPartition: vOptional(vBoolean),
 });
 
 /** One turns/<id>.json segment — the thread's whole message history plus
@@ -1029,7 +1037,76 @@ export type HeadThread = Omit<ChatThread, "messages" | "turn"> & {
 export type StoreHead = Omit<StoreFile, "threads"> & {
   threads: HeadThread[];
   turnStorage?: "segments";
+  writeGeneration?: number;
+  hasColdPartition?: boolean;
 };
+
+const vColdStoreHead = vObject({
+  schemaVersion: vInt(0, Number.MAX_SAFE_INTEGER),
+  threads: vArray(vThreadHead, PERSIST_MAX_THREADS),
+  writeGeneration: vOptional(vInt(0, Number.MAX_SAFE_INTEGER)),
+});
+
+/** P2-82 cold archive partition. Like the frozen ColdLibraryFile it carries
+ *  only archived thread rows and crash-recovery metadata — not a second copy
+ *  of settings, UI state or project records that would make routine hot-store
+ *  changes dirty the cold file. */
+export interface ColdStoreHead {
+  schemaVersion: number;
+  threads: HeadThread[];
+  writeGeneration?: number;
+}
+
+/** Validate the cold archive partition without requiring hot-store UI,
+ *  settings or project fields. Project affiliation is owned by the hot index;
+ *  crash reconciliation here needs only stable thread rows and generations. */
+export function validateColdStoreHead(parsed: unknown): ColdStoreHead {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    throw new CorruptStoreError("cold store document is not an object");
+  const version = (parsed as { schemaVersion?: unknown }).schemaVersion;
+  if (typeof version === "number" && Number.isInteger(version) && version > SCHEMA_VERSION)
+    throw new NewerStoreError(
+      `cold store was written by schema version ${version} (this build reads ${SCHEMA_VERSION}); refusing to overwrite it`,
+    );
+  const raw = parsed as Record<string, unknown>;
+  if (Array.isArray(raw.threads)) {
+    if (raw.threads.length > PERSIST_MAX_THREADS)
+      throw new Error("cold store threads exceeds this build's capacity; original data is unchanged");
+    for (const thread of raw.threads) {
+      if (typeof thread !== "object" || thread === null) continue;
+      const row = thread as { messages?: unknown; sessionGrants?: unknown };
+      if (Array.isArray(row.messages) && row.messages.length > PERSIST_MAX_MESSAGES)
+        throw new Error("cold store messages exceeds this build's capacity; original data is unchanged");
+      if (Array.isArray(row.sessionGrants) && row.sessionGrants.length > PERSIST_MAX_GRANTS)
+        throw new Error("cold store session grants exceeds this build's capacity; original data is unchanged");
+    }
+  }
+  let doc: ColdStoreHead;
+  try {
+    doc = vColdStoreHead(raw) as ColdStoreHead;
+  } catch (e) {
+    throw new CorruptStoreError(
+      `invalid cold store document: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+  if (doc.schemaVersion !== SCHEMA_VERSION)
+    throw new CorruptStoreError(`unsupported cold store schemaVersion ${doc.schemaVersion}`);
+  for (const t of doc.threads) {
+    t.runtimeMode = supportedRuntimeMode(t.provider ?? "codex", t.runtimeMode ?? "supervised");
+  }
+  const threadIds = new Set<string>();
+  for (const t of doc.threads) {
+    if (threadIds.has(t.id)) throw new CorruptStoreError(`duplicate cold store thread id ${t.id}`);
+    threadIds.add(t.id);
+    if (t.messages !== undefined || t.turn !== undefined)
+      checkThreadIntegrity({
+        id: t.id,
+        messages: t.messages ?? [],
+        turn: t.turn ?? null,
+      });
+  }
+  return doc;
+}
 
 /**
  * Per-thread relational integrity — identical rules for a monolith
@@ -1110,7 +1187,9 @@ export function validateTurnSegment(parsed: unknown): TurnSegmentDoc {
 }
 
 /** Validate the head document: shape, capacities, marker and the
- *  head-level relational rules (id uniqueness, project refs, selection).
+ *  head-level relational rules (id uniqueness and project refs). Selection
+ *  referential integrity belongs to Store.open(): the hot index alone is not
+ *  authoritative once archived rows live in the cold partition.
  *  Per-thread message/turn integrity runs after hydration. */
 export function validateStoreHead(parsed: unknown): StoreHead {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
@@ -1173,8 +1252,6 @@ export function validateStoreHead(parsed: unknown): StoreHead {
         turn: t.turn ?? null,
       });
   }
-  if (doc.ui.selectedThreadId !== null && !threadIds.has(doc.ui.selectedThreadId))
-    throw new CorruptStoreError(`ui.selectedThreadId points at unknown thread`);
   return doc;
 }
 

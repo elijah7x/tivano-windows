@@ -11,6 +11,7 @@ export const fr: Record<string, string> = {
   "Adaptive": "Adaptatif",
   "Send (Return)": "Envoyer (Retour)",
   "Return steers": "Retour dirige",
+  "This chat's history couldn't be read or moved aside. Tivano left the files where they are and won't save changes to this chat.": "L’historique de cette discussion n’a pas pu être lu ni mis de côté. Tivano a laissé les fichiers à leur emplacement et n’enregistrera pas les modifications de cette discussion.",
   "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "Demandez à %@ de créer, corriger ou expliquer. @ pour fichiers et discussions, / pour les compétences",
   "Thread list": "Liste des conversations",
   "New thread": "Nouvelle conversation",

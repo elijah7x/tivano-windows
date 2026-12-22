@@ -1,7 +1,13 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-23.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Isolated persistence: a single JSON document under a configurable data
-// root, written atomically, guarded by an exclusive lock file. Write
+// root, written atomically, guarded by an exclusive lock file. P2-82 ports
+// the hot/cold library split and unreadable-history holds from Tivano for
+// macOS v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/Services/Store/LibraryPartitionStore.swift
+//   Tivano/Services/Store/Storage.swift
+//   Tivano/App/Runtime/ThreadRuntime+HistoryGuard.swift
+// Write
 // ownership is explicit: a Store that failed open() — or never opened —
 // never writes and never releases another instance's lock. Corrupt input is
 // preserved aside only when the backup itself succeeds; a store written by
@@ -29,12 +35,13 @@ import {
   CorruptStoreError,
   NewerStoreError,
   checkThreadIntegrity,
-  validateStoreFile,
+  validateColdStoreHead,
   validateStoreHead,
   validateTurnSegment,
 } from "./storeDoc";
 
 export const STORE_FILENAME = "store.json";
+export const COLD_STORE_FILENAME = "store-cold.json";
 export const LOCK_FILENAME = "store.lock";
 export const TURNS_DIRNAME = "turns";
 
@@ -327,6 +334,7 @@ export function isPathInsideRoot(root: string, candidate: string): boolean {
 export class Store {
   readonly root: string;
   readonly file: string;
+  readonly coldFile: string;
   private lock: StoreLock;
   private data: StoreFile = emptyStore();
   private writeTimer: NodeJS.Timeout | null = null;
@@ -349,12 +357,30 @@ export class Store {
   /** F30: the last open()'s segment hydration report — missing/corrupt
    *  turn files are surfaced honestly, never silently rewritten. */
   segmentReport: { missing: string[]; skipped: string[]; migrated: boolean } | undefined;
+  /** P2-82: highest hot/cold write generation seen on disk. */
+  private partitionGeneration = 0;
+  /** Once true, the cold partition is part of the library even when it
+   *  currently has zero archived rows; a missing cold file is corruption,
+   *  not proof that every archived chat was deleted. */
+  private coldPartitionEstablished = false;
+  private hotPartitionCache: string | undefined;
+  private coldPartitionCache: string | undefined;
+  /** Effective last persisted partition per thread, used only to order
+   *  destination-before-source writes when a chat crosses the split. */
+  private readonly partitionLocation = new Map<string, "hot" | "cold">();
+  /** Whether the one-time readable pre-split copy has already been made. */
+  private archiveSplitCopyDone = false;
+  /** True only when the hot file loaded at open still carried archived rows
+   *  before any cold file existed — the upgrade migration this build must
+   *  perform once. A first archive in a fresh install is not an upgrade. */
+  private archiveSplitMigrationPending = false;
   /** Set when the last flush failed; the lock and the original file survive. */
   lastWriteError: string | undefined;
 
   constructor(root: string) {
     this.root = resolveDataRoot(root);
     this.file = join(this.root, STORE_FILENAME);
+    this.coldFile = join(this.root, COLD_STORE_FILENAME);
     this.lock = new StoreLock(join(this.root, LOCK_FILENAME));
   }
 
@@ -373,6 +399,13 @@ export class Store {
         throw new Error(`refusing to read store through a link: ${this.file}`);
       if (!existsSync(this.file)) {
         this.existedOnOpen = false;
+        if (existsSync(this.coldFile)) {
+          this.lock.release();
+          this.closed = true;
+          throw new Error(
+            `store head is missing while ${COLD_STORE_FILENAME} still exists; refusing to start clean and detach archived chats`,
+          );
+        }
         // A crash or failed recovery can leave live turn segments without a
         // head. Preserve them before the first empty flush, whose orphan
         // sweep would otherwise delete every sweep-eligible segment silently.
@@ -404,8 +437,92 @@ export class Store {
             : {}),
         };
       }
-      const parsed: unknown = JSON.parse(readFileSync(this.file, "utf8"));
-      const head = validateStoreHead(parsed);
+      const hotBytes = readFileSync(this.file);
+      const parsed: unknown = JSON.parse(hotBytes.toString("utf8"));
+      const hotHead = validateStoreHead(parsed);
+      const hotExpectsColdPartition = hotHead.hasColdPartition === true;
+      if (!existsSync(this.coldFile) && hotExpectsColdPartition) {
+        throw new Error(
+          `cold store is missing although ${STORE_FILENAME} records an established archive partition; refusing to treat archived chats as deleted`,
+        );
+      }
+      let coldHead: ReturnType<typeof validateColdStoreHead> | null = null;
+      if (existsSync(this.coldFile)) {
+        if (!isPathInsideRoot(this.root, COLD_STORE_FILENAME))
+          throw new Error(`refusing to read cold store through a link: ${this.coldFile}`);
+        // A damaged cold index is fail-closed here rather than "recovered"
+        // by dropping its rows: without those rows the orphan sweep could not
+        // prove which turn segments still belong to archived chats.
+        try {
+          coldHead = validateColdStoreHead(JSON.parse(readFileSync(this.coldFile, "utf8")));
+        } catch (coldErr) {
+          throw new Error(
+            `cold store could not be read safely (${(coldErr as Error).message}); original data is unchanged`,
+          );
+        }
+      }
+      const hotGeneration = hotHead.writeGeneration ?? 0;
+      const coldGeneration = coldHead?.writeGeneration ?? 0;
+      this.partitionGeneration = Math.max(hotGeneration, coldGeneration);
+      this.coldPartitionEstablished = coldHead !== null || hotExpectsColdPartition;
+      this.archiveSplitCopyDone = coldHead !== null;
+      this.archiveSplitMigrationPending =
+        coldHead === null && hotHead.threads.some((t) => t.isArchived === true);
+      if (this.archiveSplitMigrationPending) {
+        // A crash after copying the legacy head but before the first cold
+        // write must not pile up a new pre-split copy on every retry. The
+        // copies are byte-for-byte copies by contract, so an identical one
+        // already satisfies the migration's safety copy.
+        for (const f of readdirSync(this.root)) {
+          if (!f.startsWith("store-before-archive-split-") || !f.endsWith(".json")) continue;
+          try {
+            if (readFileSync(join(this.root, f)).equals(hotBytes)) {
+              this.archiveSplitCopyDone = true;
+              break;
+            }
+          } catch {
+            /* an unreadable candidate is not proof the legacy head was copied */
+          }
+        }
+      }
+      let mergedThreads = hotHead.threads;
+      if (coldHead) {
+        // P2-82 frozen LibraryPartitionStore recovery: a crash can leave a
+        // thread in both files. The higher write generation is the newer
+        // destination; equal generations are identical completed writes, so
+        // the hot row is harmless. Cold-only rows are appended after hot
+        // rows, preserving each file's own order inside the merged library.
+        const coldById = new Map(coldHead.threads.map((t) => [t.id, t] as const));
+        const hotIds = new Set(hotHead.threads.map((t) => t.id));
+        mergedThreads = hotHead.threads.map((hotThread) => {
+          const coldThread = coldById.get(hotThread.id);
+          if (coldThread && coldGeneration > hotGeneration) {
+            this.partitionLocation.set(hotThread.id, "cold");
+            return coldThread;
+          }
+          this.partitionLocation.set(hotThread.id, "hot");
+          return hotThread;
+        });
+        for (const coldThread of coldHead.threads) {
+          if (hotIds.has(coldThread.id)) continue;
+          this.partitionLocation.set(coldThread.id, "cold");
+          mergedThreads.push(coldThread);
+        }
+      } else {
+        for (const t of hotHead.threads) this.partitionLocation.set(t.id, "hot");
+      }
+      const mergedThreadIds = new Set(mergedThreads.map((t) => t.id));
+      if (hotHead.ui.selectedThreadId !== null && !mergedThreadIds.has(hotHead.ui.selectedThreadId))
+        throw new CorruptStoreError(`ui.selectedThreadId points at unknown thread`);
+      // Partition generations and the cold-partition marker are write-path
+      // metadata, not library state. They stay out of the in-memory document
+      // so ordinary feature code can never edit or persist them accidentally.
+      const {
+        writeGeneration: _hotWriteGeneration,
+        hasColdPartition: _hotHasColdPartition,
+        ...hotLibrary
+      } = hotHead;
+      const head = { ...hotLibrary, threads: mergedThreads };
       const segments = { missing: [] as string[], skipped: [] as string[], migrated: false };
       if (head.turnStorage === "segments") {
         // F30: hydrate each thread's history from its own turn file. A
@@ -456,6 +573,52 @@ export class Store {
       }
       this.data = head as StoreFile;
       this.segmentReport = segments;
+
+      // Prime partition dirty caches when the indexes on disk are already a
+      // clean split. Without this, the first save after every restart would
+      // rewrite the cold index even when only an active chat changed —
+      // exactly the write amplification the upstream partition exists to
+      // avoid. Duplicates, wrong-partition rows, legacy monoliths and marker
+      // migrations deliberately stay dirty so the next flush reconciles them.
+      const hotDiskIds = new Set(hotHead.threads.map((t) => t.id));
+      const hasDuplicatePartitionRows =
+        coldHead !== null && coldHead.threads.some((t) => hotDiskIds.has(t.id));
+      const rowsInExpectedPartitions =
+        hotHead.threads.every((t) => t.isArchived !== true) &&
+        (coldHead?.threads.every((t) => t.isArchived === true) ?? true);
+      const markerMatchesPartition = (hotHead.hasColdPartition === true) === (coldHead !== null);
+      if (
+        head.turnStorage === "segments" &&
+        !this.archiveSplitMigrationPending &&
+        !hasDuplicatePartitionRows &&
+        rowsInExpectedPartitions &&
+        markerMatchesPartition
+      ) {
+        const stripForCache = (t: StoreFile["threads"][number]) => {
+          const {
+            messages: _messages,
+            turn: _turn,
+            chimeraCasting: _chimeraCasting,
+            ...rest
+          } = t;
+          return rest;
+        };
+        const rows = this.data.threads.map(stripForCache);
+        const hotCacheRows = rows.filter((t) => t.isArchived !== true);
+        const coldCacheRows = rows.filter((t) => t.isArchived === true);
+        this.hotPartitionCache = JSON.stringify({
+          ...this.data,
+          turnStorage: "segments" as const,
+          writeGeneration: 0,
+          hasColdPartition: coldHead !== null,
+          threads: hotCacheRows,
+        });
+        this.coldPartitionCache = JSON.stringify({
+          schemaVersion: this.data.schemaVersion,
+          threads: coldCacheRows,
+          writeGeneration: 0,
+        });
+      }
       this.existedOnOpen = true;
       this.opened = true;
       return {
@@ -474,6 +637,13 @@ export class Store {
       // start clean. If the preservation itself fails we fail CLOSED — the
       // original file stays byte-identical and nothing is ever overwritten.
       if (err instanceof CorruptStoreError || err instanceof SyntaxError) {
+        if (existsSync(this.coldFile)) {
+          this.lock.release();
+          this.closed = true;
+          throw new Error(
+            `corrupt store head beside ${COLD_STORE_FILENAME}; refusing to recover one partition without the other`,
+          );
+        }
         const stamp = new Date().toISOString().replace(/[:.]/g, "-");
         const backup = join(this.root, `store.corrupt-${stamp}.json`);
         // Preserve turn segments before moving the corrupt head aside. If the
@@ -651,6 +821,13 @@ export class Store {
     return this.releasedSegments.has(id);
   }
 
+  /** P2-82: live chats whose history files are still protected as unreadable.
+   *  Unlike the open-time report this follows manual repair and deletion. */
+  unreadableHistoryThreadIds(): string[] {
+    const live = new Set(this.data.threads.map((t) => t.id));
+    return [...this.protectedSegments].filter((id) => live.has(id));
+  }
+
   /** P2-63: read a thread's persisted messages without loading a released
    *  thread back into RAM (used by read-only local-control projections). */
   readThreadMessages(id: string): StoreFile["threads"][number]["messages"] {
@@ -791,17 +968,10 @@ export class Store {
       this.segmentCache.set(id, raw);
       return { messages: seg.messages, turn: seg.turn };
     } catch {
-      // Quarantine: rename aside so the original bytes survive — never
-      // delete corrupt evidence, never let it poison the merge.
-      try {
-        renameSync(
-          p,
-          join(this.root, TURNS_DIRNAME,
-            `${id}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
-        );
-      } catch {
-        /* quarantine failed — the file stays; it's still skipped */
-      }
+      // P2-82 frozen unreadable-history rule: the damaged file remains
+      // byte-for-byte where the user can repair or move it. The protected
+      // id stops every later save from replacing it silently; deletion
+      // moves it to turns/Unreadable instead of destroying the evidence.
       return "skipped";
     }
   }
@@ -809,17 +979,60 @@ export class Store {
   /**
    * F30 segmented flush (frozen ThreadSave semantics, bounded):
    *   1. write each DIRTY segment atomically (tmp + rename, cache-dirty)
-   *   2. sweep orphaned segment files for threads that no longer exist
-   *   3. write the head LAST — segments on disk never lag the head that
-   *      references them; a crash mid-flush leaves either an old
-   *      monolith head (hydrates inline, segments ignored) or an older
-   *      head + newer segment, never a head pointing at absent data.
-   * A failed segment write aborts before the head is touched.
+   *   2. write the hot/cold heads — segments on disk never lag a head that
+   *      references them; a crash mid-flush leaves either the old head with
+   *      its old segments or the new head with its new segments
+   *   3. only after those heads succeed, move unreadable deletion evidence
+   *      aside and sweep orphaned readable segments. Sweeping earlier could
+   *      pair the old head with missing history; leaving an orphan for one
+   *      more flush is safe, losing history is not.
+   * A failed segment write aborts before either head is touched.
    */
   private atomicWrite(): void {
+    if (!isPathInsideRoot(this.root, STORE_FILENAME))
+      throw new Error(`refusing to write store through a link: ${this.file}`);
     const turnsDir = join(this.root, TURNS_DIRNAME);
+    if (!isPathInsideRoot(this.root, TURNS_DIRNAME))
+      throw new Error(`refusing to write turn segments through a link: ${turnsDir}`);
     mkdirSync(turnsDir, { recursive: true, mode: 0o700 });
+    if (!isPathInsideRoot(this.root, TURNS_DIRNAME))
+      throw new Error(`refusing to write turn segments through a link: ${turnsDir}`);
     const live = new Set(this.data.threads.map((t) => t.id));
+
+    // P2-82: a protected segment stays untouched while it is unreadable.
+    // Before every flush, re-read it exactly once through the normal loader:
+    // a repaired file rejoins the in-memory history, a file moved aside by
+    // the user releases the hold so saving can resume, and a still-damaged
+    // file remains byte-identical.
+    for (const id of [...this.protectedSegments]) {
+      const t = this.data.threads.find((x) => x.id === id);
+      if (!t) continue;
+      const rel = join(TURNS_DIRNAME, `${id}.json`);
+      if (!/^[A-Za-z0-9_-]{1,120}$/.test(id) || !isPathInsideRoot(this.root, rel)) continue;
+      const segPath = join(this.root, rel);
+      if (!existsSync(segPath)) {
+        this.protectedSegments.delete(id);
+        continue;
+      }
+      const seg = this.loadTurnSegment(id);
+      if (seg !== "missing" && seg !== "skipped") {
+        // Anything typed while the file was unreadable is still live only in
+        // memory. Merge those rows after the recovered persisted history by
+        // id instead of discarding them; the warning row remains as honest
+        // evidence that the gap happened.
+        const recovered = [...seg.messages];
+        const recoveredIds = new Set(recovered.map((m) => m.id));
+        for (const m of t.messages) {
+          if (!recoveredIds.has(m.id)) recovered.push(m);
+        }
+        t.messages = recovered;
+        t.turn = t.turn ?? seg.turn;
+        this.protectedSegments.delete(id);
+      } else if (seg === "missing") {
+        this.protectedSegments.delete(id);
+      }
+    }
+
     for (const t of this.data.threads) {
       if (this.protectedSegments.has(t.id) || this.releasedSegments.has(t.id)) continue;
       if (!/^[A-Za-z0-9_-]{1,120}$/.test(t.id)) continue;
@@ -851,48 +1064,198 @@ export class Store {
     for (const id of [...this.releasedSegments]) {
       if (!live.has(id)) this.releasedSegments.delete(id);
     }
-    // Orphan sweep — a deleted thread's history goes with it, same as
-    // the monolith did. Quarantined files and protected ids are never
-    // swept by us.
+
+    const stripRuntime = (t: StoreFile["threads"][number]) => {
+      const {
+        messages: _messages,
+        turn: _turn,
+        chimeraCasting: _chimeraCasting,
+        ...rest
+      } = t;
+      return rest;
+    };
+    const headRows = this.data.threads.map(stripRuntime);
+    const hotRows = headRows.filter((t) => t.isArchived !== true);
+    const coldRows = headRows.filter((t) => t.isArchived === true);
+
+    // Compare partition content without the generation. The generation is a
+    // crash-recovery version, not user data; bumping it for an unchanged
+    // partition would make every routine save write the cold file again.
+    const movingToCold = coldRows.some((t) => this.partitionLocation.get(t.id) === "hot");
+    const movingToHot = hotRows.some((t) => this.partitionLocation.get(t.id) === "cold");
+    const hasColdPartition =
+      this.coldPartitionEstablished ||
+      existsSync(this.coldFile) ||
+      coldRows.length > 0 ||
+      movingToCold ||
+      movingToHot;
+    const hotDoc = (writeGeneration: number) => ({
+      ...this.data,
+      turnStorage: "segments" as const,
+      writeGeneration,
+      hasColdPartition,
+      threads: hotRows,
+    });
+    const coldDoc = (writeGeneration: number, rows: typeof coldRows = coldRows) => ({
+      schemaVersion: this.data.schemaVersion,
+      threads: rows,
+      writeGeneration,
+    });
+    const hotComparable = JSON.stringify(hotDoc(0));
+    const coldComparable = JSON.stringify(coldDoc(0));
+    const coldShouldExist = hasColdPartition;
+    const hotDirty = this.hotPartitionCache !== hotComparable || !existsSync(this.file);
+    const coldDirty =
+      coldShouldExist && (this.coldPartitionCache !== coldComparable || !existsSync(this.coldFile));
+    // Moving archived rows out of the legacy hot file happens once. Before
+    // the first split write, keep a readable byte copy of the complete old
+    // store beside it; if the copy cannot be made, no partition is touched.
+    if (
+      this.archiveSplitMigrationPending &&
+      coldDirty &&
+      coldRows.length > 0 &&
+      !existsSync(this.coldFile) &&
+      !this.archiveSplitCopyDone
+    ) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      let backup = join(this.root, `store-before-archive-split-${stamp}.json`);
+      if (existsSync(backup))
+        backup = join(this.root, `store-before-archive-split-${stamp}-${randomUUID().slice(0, 8)}.json`);
+      if (!isPathInsideRoot(this.root, backup))
+        throw new Error(`refusing to write archive split backup through a link: ${backup}`);
+      const tmp = join(this.root, `.split-backup-${process.pid}-${randomUUID()}.tmp`);
+      try {
+        copyFileSync(this.file, tmp);
+        renameSync(tmp, backup);
+      } catch (err) {
+        try {
+          rmSync(tmp, { force: true });
+        } catch {
+          /* best-effort cleanup */
+        }
+        throw err;
+      }
+      this.archiveSplitCopyDone = true;
+    }
+
+    const writeOne = (target: string, prefix: string, body: string): void => {
+      const tmp = join(this.root, `.${prefix}-${process.pid}-${randomUUID()}.tmp`);
+      try {
+        writeFileSync(tmp, body);
+        renameSync(tmp, target);
+      } catch (err) {
+        try {
+          rmSync(tmp, { force: true });
+        } catch {
+          /* best-effort cleanup */
+        }
+        throw err;
+      }
+    };
+    if (!isPathInsideRoot(this.root, STORE_FILENAME))
+      throw new Error(`refusing to write store through a link: ${this.file}`);
+    if (coldShouldExist && !isPathInsideRoot(this.root, COLD_STORE_FILENAME))
+      throw new Error(`refusing to write cold store through a link: ${this.coldFile}`);
+
+    const writeCold = (rows: typeof coldRows = coldRows, final = true): void => {
+      if (!coldDirty) return;
+      const body = JSON.stringify(coldDoc(++this.partitionGeneration, rows), null, 2);
+      writeOne(this.coldFile, "store-cold", body);
+      if (!final) return;
+      this.coldPartitionCache = coldComparable;
+      this.coldPartitionEstablished = true;
+      for (const t of coldRows) this.partitionLocation.set(t.id, "cold");
+    };
+    const writeHot = (): void => {
+      if (!hotDirty) return;
+      const body = JSON.stringify(hotDoc(++this.partitionGeneration), null, 2);
+      writeOne(this.file, "store", body);
+      this.hotPartitionCache = hotComparable;
+      for (const t of hotRows) this.partitionLocation.set(t.id, "hot");
+    };
+
+    // Destination before source. A simultaneous archive+unarchive first
+    // writes a transitional cold index containing every cold row plus the
+    // rows moving hot (the upstream LibraryPartitionStore ordering). Only
+    // then may the hot index drop its outbound rows; the final cold write
+    // removes the transitional duplicates. A crash at any point therefore
+    // leaves every thread in at least one index, and the newer generation
+    // settles which copy wins after the next open.
+    if (movingToCold && movingToHot) {
+      const transitionalRows = [
+        ...coldRows,
+        ...hotRows.filter((t) => this.partitionLocation.get(t.id) === "cold"),
+      ];
+      writeCold(transitionalRows, false);
+      writeHot();
+      writeCold();
+    } else if (movingToCold) {
+      writeCold();
+      writeHot();
+    } else if (movingToHot) {
+      writeHot();
+      writeCold();
+    } else {
+      writeCold();
+      writeHot();
+    }
+    this.archiveSplitMigrationPending = false;
+
+    // Deletion maintenance happens only after every head write succeeded.
+    // Sweeping first could leave the previous head pointing at a segment the
+    // same crash just removed; leaving an orphan for one more flush is safe,
+    // losing history is not. Unreadable bytes are still never disposable:
+    // deleting their chat moves them into turns/Unreadable, and even an
+    // orphaned damaged file is set aside rather than silently unlinked.
+    const moveUnreadableAside = (id: string, src: string): boolean => {
+      if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) return false;
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const folderRel = join(TURNS_DIRNAME, "Unreadable", `${id} ${stamp}`);
+      if (!isPathInsideRoot(this.root, folderRel)) return false;
+      const folder = join(this.root, folderRel);
+      try {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        renameSync(src, join(folder, `${id}.json`));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    for (const id of [...this.protectedSegments]) {
+      if (live.has(id)) continue;
+      const src = join(turnsDir, `${id}.json`);
+      if (!existsSync(src)) {
+        this.protectedSegments.delete(id);
+        continue;
+      }
+      if (moveUnreadableAside(id, src)) this.protectedSegments.delete(id);
+    }
+
     try {
       for (const f of readdirSync(turnsDir)) {
         if (!f.endsWith(".json") || f.includes(".corrupt-")) continue;
         const id = f.slice(0, -".json".length);
-        if (!live.has(id) && !this.protectedSegments.has(id)) {
-          try {
-            unlinkSync(join(turnsDir, f));
-          } catch {
-            /* leave a stubborn orphan for a later flush */
-          }
+        if (live.has(id) || this.protectedSegments.has(id)) continue;
+        const src = join(turnsDir, f);
+        const rel = join(TURNS_DIRNAME, f);
+        const validName = /^[A-Za-z0-9_-]{1,120}$/.test(id) && isPathInsideRoot(this.root, rel);
+        const seg = validName ? this.loadTurnSegment(id) : "skipped";
+        if (seg === "missing") continue;
+        if (seg === "skipped") {
+          // A corrupt orphan is evidence too. If the set-aside cannot complete
+          // it stays exactly where it is; deletion is never the fallback.
+          moveUnreadableAside(id, src);
+          continue;
+        }
+        try {
+          unlinkSync(src);
+        } catch {
+          /* leave a stubborn readable orphan for a later flush */
         }
       }
     } catch {
-      /* unreadable turns dir — segments already wrote; head still proceeds */
-    }
-    const head = {
-      ...this.data,
-      turnStorage: "segments" as const,
-      threads: this.data.threads.map((t) => {
-        const {
-          messages: _messages,
-          turn: _turn,
-          chimeraCasting: _chimeraCasting,
-          ...rest
-        } = t;
-        return rest;
-      }),
-    };
-    const tmp = join(this.root, `.store-${process.pid}-${randomUUID()}.tmp`);
-    try {
-      writeFileSync(tmp, JSON.stringify(head, null, 2));
-      renameSync(tmp, this.file);
-    } catch (err) {
-      try {
-        rmSync(tmp, { force: true });
-      } catch {
-        /* best-effort cleanup */
-      }
-      throw err;
+      /* unreadable turns dir — the successful head writes above remain intact */
     }
   }
 

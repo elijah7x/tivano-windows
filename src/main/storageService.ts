@@ -26,7 +26,7 @@ import {
   type StorageUsage,
   type StorageWorktreeUsage,
 } from "../shared/storage";
-import { TURNS_DIRNAME, STORE_FILENAME } from "./store";
+import { COLD_STORE_FILENAME, TURNS_DIRNAME, STORE_FILENAME } from "./store";
 
 interface StorageGitOps {
   storageWorktreeInspect(
@@ -204,11 +204,12 @@ export class StorageService {
    *  The whole walk is on demand only; nothing here mutates state. */
   async measureUsage(): Promise<StorageUsage> {
     const storePath = join(this.deps.dataRoot, STORE_FILENAME);
+    const coldStorePath = join(this.deps.dataRoot, COLD_STORE_FILENAME);
     const turnsRoot = join(this.deps.dataRoot, TURNS_DIRNAME);
     const chatSizes: Record<string, number> = {};
     const unreadableChats: string[] = [];
     const quarantinedTurnIds = new Set<string>();
-    let chats = await measurePath(storePath);
+    let chats = (await measurePath(storePath)) + (await measurePath(coldStorePath));
     let entries: import("node:fs").Dirent[] = [];
     try {
       entries = await fsp.readdir(turnsRoot, { withFileTypes: true });
@@ -229,6 +230,28 @@ export class StorageService {
       }
     }
     try {
+      // Deletion evidence lives one level below turns/Unreadable/<id stamp>/.
+      // It is already included in the recursive chat byte total above; list
+      // each preserved file here as evidence without ever making it a cleanup
+      // candidate. Links are not followed or listed as files.
+      const unreadableRoot = join(turnsRoot, "Unreadable");
+      for (const folder of await fsp.readdir(unreadableRoot, { withFileTypes: true })) {
+        if (!folder.isDirectory()) continue;
+        const folderPath = join(unreadableRoot, folder.name);
+        for (const evidence of await fsp.readdir(folderPath, { withFileTypes: true })) {
+          if (!evidence.isFile()) continue;
+          unreadableChats.push(`Unreadable/${folder.name}/${evidence.name}`);
+          const match = evidence.name.match(/^([A-Za-z0-9_-]{1,120})\.json$/u);
+          if (match) {
+            chatSizes[match[1]!] =
+              (chatSizes[match[1]!] ?? 0) + (await measurePath(join(folderPath, evidence.name)));
+          }
+        }
+      }
+    } catch {
+      /* no deletion-evidence root */
+    }
+    try {
       for (const entry of await fsp.readdir(this.deps.dataRoot, { withFileTypes: true })) {
         // Windows Store recovery names are store.corrupt-<stamp>.json and
         // turns.corrupt-<stamp>/ (store.ts), the segmented counterpart of
@@ -238,6 +261,10 @@ export class StorageService {
         const isTurnsBackup = entry.isDirectory() && entry.name.startsWith(`${TURNS_DIRNAME}.corrupt-`);
         if (isStoreBackup || isTurnsBackup) {
           unreadableChats.push(entry.name);
+          chats += await measurePath(join(this.deps.dataRoot, entry.name));
+        } else if (entry.isFile() && entry.name.startsWith("store-before-archive-split-")) {
+          // The one-time readable pre-split copy is chat data too, but it is
+          // not unreadable evidence and is not listed as such.
           chats += await measurePath(join(this.deps.dataRoot, entry.name));
         }
       }

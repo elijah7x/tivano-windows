@@ -429,6 +429,18 @@ export function App(): React.JSX.Element {
     };
   }, [settingsOpen]);
 
+  const archiveThreadDirect = (id: string) => {
+    // P2-82: a protected unreadable history is evidence, not an empty chat.
+    // Every direct archive entry point takes the same ask-first path instead
+    // of silently moving it out of sight.
+    const snap = store.view.snapshot;
+    if (snap?.info.unreadableHistoryThreadIds?.includes(id)) {
+      setArchivePrompt(true);
+    } else {
+      tryCall("threads:archive", { id });
+    }
+  };
+
   // F27 configurable shortcuts (frozen ShortcutStore dispatch): every
   // command's effective chord is the stored override or the frozen
   // default; a cleared binding answers to nothing. `mod` is Cmd on
@@ -544,7 +556,7 @@ export function App(): React.JSX.Element {
           return;
         }
         case "archiveThreadDirect":
-          if (sel) tryCall("threads:archive", { id: sel.id });
+          if (sel) archiveThreadDirect(sel.id);
           return;
         case "archiveThread":
           if (sel) setArchivePrompt(true);
@@ -1066,6 +1078,7 @@ export function App(): React.JSX.Element {
             onClose={() => setPaletteOpen(false)}
             onToggleDock={toggleDock}
             onToggleChanges={() => setChangesToggleSeq((n) => n + 1)}
+            onArchiveThread={archiveThreadDirect}
             onOpenSettings={(page) => {
               setPaletteOpen(false);
               openSettings(page);

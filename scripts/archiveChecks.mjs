@@ -33,11 +33,22 @@ export async function runArchiveChecks({
     }
     throw new Error("Timed out waiting for the expected application state");
   };
+  const readStore = () => {
+    const hot = JSON.parse(readFileSync(join(dataRoot, "store.json"), "utf8"));
+    const coldPath = join(dataRoot, "store-cold.json");
+    const cold = existsSync(coldPath)
+      ? JSON.parse(readFileSync(coldPath, "utf8"))
+      : null;
+    const threads = new Map();
+    for (const t of hot.threads ?? []) threads.set(t.id, t);
+    for (const t of cold?.threads ?? []) threads.set(t.id, t);
+    return { ...hot, threads: [...threads.values()] };
+  };
   const waitStore = async (predicate, timeout = 5000) => {
     const deadline = Date.now() + timeout;
     let last;
     while (Date.now() < deadline) {
-      last = JSON.parse(readFileSync(join(dataRoot, "store.json"), "utf8"));
+      last = readStore();
       if (predicate(last)) return last;
       await new Promise((r) => setTimeout(r, 40));
     }
@@ -230,11 +241,12 @@ export async function runArchiveChecks({
   );
   await page.locator(".archive-delete-all").click();
   await page.locator(".archive-delete-all").click();
+  const deletedSegment = join(dataRoot, "turns", `${extra[1].id}.json`);
   const store = await waitStore(
-    (d) => !d.threads.some((t) => t.isArchived),
+    (d) => !d.threads.some((t) => t.isArchived) && !existsSync(deletedSegment),
   );
   verify("ARCH-12", !store.threads.some((t) => t.isArchived)
-    && !existsSync(join(dataRoot, "turns", `${extra[1].id}.json`))
+    && !existsSync(deletedSegment)
     && store.threads.some((t) => t.id === live.id));
 
   // ---- sidebar-level archive/pin (restores the previous module's

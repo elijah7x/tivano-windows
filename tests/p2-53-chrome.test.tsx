@@ -514,6 +514,7 @@ describe("P2-53 window chrome simplification", () => {
         onClose: () => {},
         onToggleDock: () => {},
         onToggleChanges: () => {},
+        onArchiveThread: () => {},
         onOpenSettings: () => {},
       }),
     );

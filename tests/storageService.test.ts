@@ -108,10 +108,15 @@ describe("P0-30 storage measurement", () => {
   it("measures the segmented store, attachments, patches, worktrees and preserved corrupt files", async () => {
     const root = freshRoot();
     writeFileSync(join(root, "store.json"), "1234567890");
+    writeFileSync(join(root, "store-cold.json"), "cold");
+    writeFileSync(join(root, "store-before-archive-split-1.json"), "split-copy");
     mkdirSync(join(root, "turns"), { recursive: true });
     writeFileSync(join(root, "turns", "thread-a.json"), "12345678901234567890");
     writeFileSync(join(root, "turns", "thread-a.corrupt-1.json"), "corrupt");
     writeFileSync(join(root, "store.corrupt-1.json"), "root-corrupt");
+    const evidenceDir = join(root, "turns", "Unreadable", "thread-b 2026-01-01T00-00-00-000Z");
+    mkdirSync(evidenceDir, { recursive: true });
+    writeFileSync(join(evidenceDir, "thread-b.json"), "evidence");
     mkdirSync(join(root, "attachments", "a"), { recursive: true });
     writeFileSync(join(root, "attachments", "a", "file.bin"), "12345");
     mkdirSync(join(root, "hydra-patches"), { recursive: true });
@@ -120,11 +125,19 @@ describe("P0-30 storage measurement", () => {
     const service = serviceFor(root, { inspect: { buildFiles: [build], branch: "feature", changedFiles: 0 } });
 
     const usage = await service.measureUsage();
-    expect(usage.chats).toBe(10 + 20 + "corrupt".length + "root-corrupt".length);
+    expect(usage.chats).toBe(
+      10 + "cold".length + "split-copy".length + 20 + "corrupt".length + "root-corrupt".length +
+        "evidence".length,
+    );
     expect(usage.chatSizes["thread-a"]).toBe(20);
+    expect(usage.chatSizes["thread-b"]).toBe("evidence".length);
     expect(usage.attachments).toBe(5);
     expect(usage.patches).toBe(7);
-    expect(usage.unreadableChats).toEqual(["store.corrupt-1.json", "thread-a.corrupt-1.json"]);
+    expect(usage.unreadableChats).toEqual([
+      "Unreadable/thread-b 2026-01-01T00-00-00-000Z/thread-b.json",
+      "store.corrupt-1.json",
+      "thread-a.corrupt-1.json",
+    ]);
     expect(usage.worktrees).toHaveLength(1);
     expect(usage.worktrees[0]).toMatchObject({
       path: leaf,

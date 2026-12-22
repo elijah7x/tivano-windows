@@ -3,7 +3,11 @@
 // Application service layer: owns projects, threads, turns and approvals.
 // Every mutation flows through the Store; every stream event is checked
 // against the live turn id and sequence so late, duplicate or foreign-turn
-// events can never contaminate a session.
+// events can never contaminate a session. P2-82 ports the unreadable-history
+// launch notice state from Tivano for macOS v3.4.0
+// (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/App/Runtime/ThreadRuntime.swift
+//   Tivano/App/Runtime/ThreadRuntime+HistoryGuard.swift
 
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -534,6 +538,28 @@ export class Engine {
     this.threadSearch = new ThreadSearchService(store, (revision) => {
       this.emit({ type: "thread-search-indexed", revision });
     });
+    // P2-82 frozen ThreadRuntime.completeHistoryLoad: a thread whose
+    // history could not be read gets one warning row in the opened
+    // timeline. The row is in-memory while the segment is protected, so it
+    // can never be appended repeatedly by flushes of the damaged file.
+    const unreadableNotice =
+      "This chat's history couldn't be read or moved aside. Tivano left the files where they are and won't save changes to this chat.";
+    for (const id of store.segmentReport?.skipped ?? []) {
+      const thread = store.state.threads.find((t) => t.id === id);
+      if (!thread || thread.messages.some((m) => m.kind === "notice" && m.content === unreadableNotice))
+        continue;
+      thread.messages.push({
+        // Stable within the thread: when a repaired segment already carries
+        // the warning, the repair merge's id dedupe keeps exactly one copy.
+        id: `unreadable-history-${createHash("sha256").update(id).digest("hex").slice(0, 16)}`,
+        role: "system",
+        content: unreadableNotice,
+        status: "done",
+        ts: Date.now(),
+        kind: "notice",
+        noticeLevel: "warning",
+      });
+    }
     this.tokenLedger = new TokenLedger(this.dataRoot, {
       deferLoad: this.deferStartupReads,
     });
@@ -987,6 +1013,7 @@ export class Engine {
         info: whatsNew,
       };
     }
+    const unreadableHistoryThreadIds = this.store.unreadableHistoryThreadIds();
     return {
       appVersion: this.appVersion,
       baselineTag: "v3.4.0",
@@ -1012,6 +1039,9 @@ export class Engine {
       ...(this.recoveredFrom ? { recoveredFrom: this.recoveredFrom } : {}),
       ...(this.recoveredSegmentsFrom
         ? { recoveredSegmentsFrom: this.recoveredSegmentsFrom }
+        : {}),
+      ...(unreadableHistoryThreadIds.length
+        ? { unreadableHistoryThreadIds }
         : {}),
       ...(whatsNew ? { whatsNew } : {}),
       systemAccentColor: this.systemAccentColor,

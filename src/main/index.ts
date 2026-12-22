@@ -904,8 +904,7 @@ bootstrap = app.whenReady().then(async () => {
     threads: () => eng.snapshot().threads,
     projects: () => eng.snapshot().projects,
     git,
-    unreadableChats: () =>
-      (store.segmentReport?.skipped ?? []),
+    unreadableChats: () => store.unreadableHistoryThreadIds(),
   });
 
   // Checkpoint slice (P2L): the SAME resolved Git bootstrap as GitService —

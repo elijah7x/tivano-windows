@@ -11,6 +11,7 @@ export const zhHant: Record<string, string> = {
   "Adaptive": "自適應",
   "Send (Return)": "傳送（Return）",
   "Return steers": "Return 即轉向",
+  "This chat's history couldn't be read or moved aside. Tivano left the files where they are and won't save changes to this chat.": "無法讀取此對話的歷史紀錄，也無法移至別處。Tivano 已將檔案保留在原處，且不會儲存此對話的變更。",
   "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "向 %@ 提出構建、修復或解釋的需求。@ 引用檔案和對話，/ 使用技能",
   "Thread list": "對話列表",
   "New thread": "新對話",

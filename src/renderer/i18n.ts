@@ -22,6 +22,7 @@ const zhHans: Record<string, string> = {
   "Adaptive": "自适应",
   "Send (Return)": "发送（回车）",
   "Return steers": "回车即转向",
+  "This chat's history couldn't be read or moved aside. Tivano left the files where they are and won't save changes to this chat.": "此对话的历史记录无法读取，也无法移至别处。Tivano 已将文件留在原处，且不会保存此对话的更改。",
   "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "向 %@ 提出构建、修复或解释的需求。@ 引用文件和对话，/ 使用技能",
   // Upstream keys (values from v2.0.0 Localizable.xcstrings)
   "Thread list": "对话列表",
