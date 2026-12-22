@@ -1912,6 +1912,8 @@ export const fr: Record<string, string> = {
   "%@ lost the connection while answering. That reply was cut off, and this response is restarting.": "%@ a perdu la connexion pendant sa réponse. Celle-ci a été coupée et redémarre.",
   "%@ sent nothing for 10 minutes, so Tivano stopped the turn.": "%@ n’a rien envoyé pendant 10 minutes ; Tivano a arrêté le tour.",
   "%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.": "%@ n’a rien envoyé pendant 30 minutes durant l’exécution d’un outil ; Tivano a arrêté le tour.",
+  "Stopped background tasks with the session: %@.": "Tâches en arrière-plan arrêtées avec la session : %@.",
+  "The agent output backlog exceeded 256 MB.": "La file de sortie en attente de l’agent a dépassé 256 Mo.",
   "Your last request got no answer from the model and was stopped after 10 minutes. Continue the task from where you were.": "Votre dernière demande n’a reçu aucune réponse du modèle et a été arrêtée après 10 minutes. Reprenez la tâche là où vous en étiez.",
   "The model produced no response.": "Le modèle n’a produit aucune réponse.",
   "The provider reported a failure. Check the thread in Tivano.": "Le fournisseur a signalé une erreur. Consultez la conversation dans Tivano.",

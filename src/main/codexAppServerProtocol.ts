@@ -18,7 +18,14 @@
 // a -32601 error response rather than hanging; a mutating request whose
 // deadline elapses poisons the connection (state unknown — never retried).
 
-import { NdjsonLineDecoder, ProtocolError, encodeJsonLine, type WireCodec } from "./stdioFrames";
+import {
+  NdjsonLineDecoder,
+  ProtocolError,
+  encodeJsonLine,
+  type SizedWireFrame,
+  type WireCodec,
+  type WireFeedResult,
+} from "./stdioFrames";
 
 export class CodexProtocolError extends Error {
   constructor(
@@ -160,15 +167,28 @@ export class CodexWireCodec implements WireCodec<CodexMessage> {
     return this.lines.pendingBytes;
   }
   feed(chunk: Uint8Array): CodexMessage[] {
-    return this.lines.feed(chunk).map((line) => {
+    const result = this.feedResult(chunk);
+    if (result.error) throw result.error;
+    return result.frames.map((entry) => entry.frame);
+  }
+
+  feedResult(chunk: Uint8Array): WireFeedResult<CodexMessage> {
+    const decoded = this.lines.feedResult(chunk);
+    const frames: SizedWireFrame<CodexMessage>[] = [];
+    for (const line of decoded.lines) {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(line);
+        parsed = JSON.parse(line.text);
       } catch {
-        throw new ProtocolError("codex frame is not valid JSON", "BAD_JSON");
+        return { frames, error: new ProtocolError("codex frame is not valid JSON", "BAD_JSON") };
       }
-      return classifyMessage(parsed);
-    });
+      try {
+        frames.push({ frame: classifyMessage(parsed), byteLength: line.byteLength });
+      } catch (err) {
+        return { frames, error: err as ProtocolError };
+      }
+    }
+    return decoded.error ? { frames, error: decoded.error } : { frames };
   }
   finish(): void {
     this.lines.finish();

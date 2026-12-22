@@ -1912,6 +1912,8 @@ export const ja: Record<string, string> = {
   "%@ lost the connection while answering. That reply was cut off, and this response is restarting.": "%@ は応答中に接続が切れました。その返答は中断されたため、応答をやり直しています。",
   "%@ sent nothing for 10 minutes, so Tivano stopped the turn.": "%@ から 10 分間出力がなかったため、Tivano がターンを停止しました。",
   "%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.": "ツールの実行中、%@ から 30 分間出力がなかったため、Tivano がターンを停止しました。",
+  "Stopped background tasks with the session: %@.": "セッションとともにバックグラウンドタスクを停止しました：%@。",
+  "The agent output backlog exceeded 256 MB.": "エージェントの出力バックログが 256 MB を超えました。",
   "Your last request got no answer from the model and was stopped after 10 minutes. Continue the task from where you were.": "前回のリクエストはモデルからの応答がなく、10 分後に停止されました。中断したところからタスクを続行してください。",
   "The model produced no response.": "モデルから応答がありませんでした。",
   "The provider reported a failure. Check the thread in Tivano.": "プロバイダーからエラーが報告されました。Tivano でスレッドを確認してください。",

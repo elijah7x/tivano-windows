@@ -16,7 +16,9 @@ import {
   ProtocolError,
   syntheticWireCodec,
   type Envelope,
+  type SizedWireFrame,
   type WireCodec,
+  type WireFeedResult,
 } from "./stdioFrames";
 import type { ChildCleanupResult } from "./provider";
 
@@ -31,8 +33,10 @@ export interface SpawnSpec {
 export interface TransportLimits {
   /** Per-frame byte cap (default 256 KiB). */
   frameBytes: number;
-  /** Cumulative stdout bytes per process (default 8 MiB). */
-  stdoutTotalBytes: number;
+  /** Validated output bytes delivered but not yet consumed (default 256 MiB,
+   *  frozen StdioProcess.outputBacklogLimit). Consumed frames release their
+   *  bytes; cumulative output alone never fails the child. */
+  stdoutBacklogBytes: number;
   /** Cumulative stderr bytes per process (default 1 MiB). */
   stderrTotalBytes: number;
   /** Retained stderr tail for diagnostics (default 32 KiB). */
@@ -52,7 +56,7 @@ export interface TransportLimits {
 
 export const DEFAULT_TRANSPORT_LIMITS: TransportLimits = {
   frameBytes: 256 * 1024,
-  stdoutTotalBytes: 8 * 1024 * 1024,
+  stdoutBacklogBytes: 256 * 1024 * 1024,
   stderrTotalBytes: 1024 * 1024,
   stderrTailBytes: 32 * 1024,
   stdinQueueBytes: 1024 * 1024,
@@ -140,6 +144,10 @@ interface QueuedWrite {
   ack?: WriteAck;
 }
 
+type BacklogEntry<F> =
+  | { kind: "frame"; frame: F; byteLength: number }
+  | { kind: "error"; error: ProtocolError | TransportError };
+
 export class StdioTransport<F = Envelope> {
   private child: ChildProcess | null = null;
   private readonly codec: WireCodec<F>;
@@ -155,7 +163,12 @@ export class StdioTransport<F = Envelope> {
   private writeTimer: NodeJS.Timeout | null = null;
   private stdinEnded = false;
   private stdinDead = false;
-  private frameBacklog: F[] = [];
+  private frameBacklog: BacklogEntry<F>[] = [];
+  /** Bytes still held by undelivered validated frames — the frozen output
+   *  backlog budget. Bytes release as frames reach the owner. */
+  private outputBacklogHeldBytes = 0;
+  private outputFinished = false;
+  private terminalErrorQueued = false;
   private flushingBacklog = false;
   private exitInfo: { code: number | null; signal: string | null } | null = null;
   private closeInfo: { code: number | null; signal: string | null } | null = null;
@@ -213,6 +226,10 @@ export class StdioTransport<F = Envelope> {
   /** Number of real backpressure waits observed (write()=false → drain). */
   get drainWaitCount(): number {
     return this.drainWaits;
+  }
+  /** Validated inbound frame bytes still waiting for the owner to consume. */
+  get outputBacklogBytes(): number {
+    return this.outputBacklogHeldBytes;
   }
   private drainWaits = 0;
 
@@ -293,42 +310,92 @@ export class StdioTransport<F = Envelope> {
   // ---- inbound ---------------------------------------------------------
 
   private onStdout(chunk: Buffer): void {
-    if (this.closeInfo) return;
-    this.stdoutBytes += chunk.byteLength;
-    if (this.stdoutBytes > this.limits.stdoutTotalBytes) {
-      this.hooks.onProtocolError(
-        new ProtocolError(
-          `stdout exceeded ${this.limits.stdoutTotalBytes} bytes`,
-          "OUTPUT_LIMIT",
-        ),
-      );
-      this.terminate("SIGKILL");
-      return;
+    if (this.closeInfo || this.outputFinished) return;
+    const result = this.decodeStdout(chunk);
+    for (const entry of result.frames) {
+      if (this.outputFinished) break;
+      // Frozen reserveOutputBacklogBytes: only output still waiting for the
+      // consumer occupies memory. The failure is appended after every frame
+      // already accepted — it never jumps ahead of them.
+      if (this.outputBacklogHeldBytes + entry.byteLength > this.limits.stdoutBacklogBytes) {
+        this.enqueueTerminalError(
+          new ProtocolError("The agent output backlog exceeded 256 MB.", "OUTPUT_LIMIT"),
+          true,
+        );
+        break;
+      }
+      this.outputBacklogHeldBytes += entry.byteLength;
+      this.frameBacklog.push({ kind: "frame", frame: entry.frame, byteLength: entry.byteLength });
     }
-    let frames: F[];
+    if (result.error) this.enqueueTerminalError(result.error, true);
+    if (this.frameBacklog.length > 0 && !this.flushingBacklog) this.flushBacklog();
+  }
+
+  private decodeStdout(chunk: Buffer): WireFeedResult<F> {
+    if (this.codec.feedResult) return this.codec.feedResult(chunk);
+    // Custom codecs that predate feedResult keep the old throwing contract;
+    // their frame sizes are approximated by the same encoder used outbound.
     try {
-      frames = this.codec.feed(chunk);
+      return {
+        frames: this.codec.feed(chunk).map((frame) => ({
+          frame,
+          byteLength: this.approximateFrameBytes(frame),
+        })),
+      };
     } catch (err) {
-      this.hooks.onProtocolError(err as ProtocolError);
-      this.terminate("SIGKILL");
-      return;
+      return { frames: [], error: err as ProtocolError };
     }
-    // Deliver at most a bounded batch synchronously; the rest drain via
-    // setImmediate so a tiny-frame flood cannot starve timers/cancel.
-    this.frameBacklog.push(...frames);
+  }
+
+  private approximateFrameBytes(frame: F): number {
+    try {
+      return Math.max(0, this.codec.encode(frame, this.limits.frameBytes).byteLength - 1);
+    } catch {
+      return this.limits.frameBytes;
+    }
+  }
+
+  /**
+   * Terminal input failure as a queue item, not an out-of-band callback:
+   * every accepted frame is delivered first, then exactly one error lands,
+   * then no frame may appear after it. The transport stops accepting stdout
+   * immediately, while the already-accepted prefix drains in order.
+   */
+  private enqueueTerminalError(
+    error: ProtocolError | TransportError,
+    kill: boolean,
+  ): void {
+    if (this.terminalSent || this.terminalErrorQueued) return;
+    this.terminalErrorQueued = true;
+    this.outputFinished = true;
+    this.frameBacklog.push({ kind: "error", error });
+    if (kill) this.terminate("SIGKILL");
     if (!this.flushingBacklog) this.flushBacklog();
   }
-  private stdoutBytes = 0;
 
   private flushBacklog(): void {
     this.flushingBacklog = true;
     let n = 0;
     while (this.frameBacklog.length > 0 && n < this.limits.frameBatchSize) {
       n++;
-      const env = this.frameBacklog.shift()!;
-      // Frames buffered before OS close still reach the owner — delivery
-      // stops only once the delivered-close notification has fired.
-      if (!this.closeDelivered) this.hooks.onFrame(env);
+      const entry = this.frameBacklog.shift()!;
+      if (entry.kind === "frame") {
+        this.outputBacklogHeldBytes = Math.max(0, this.outputBacklogHeldBytes - entry.byteLength);
+        // Frames buffered before OS close still reach the owner — delivery
+        // stops only once the delivered-close notification has fired.
+        if (!this.closeDelivered && !this.terminalSent) this.hooks.onFrame(entry.frame);
+        continue;
+      }
+      // The error is terminal for visible output: anything that somehow
+      // queued behind it is dropped and its bytes are released here.
+      for (const rest of this.frameBacklog)
+        if (rest.kind === "frame")
+          this.outputBacklogHeldBytes = Math.max(0, this.outputBacklogHeldBytes - rest.byteLength);
+      this.frameBacklog = [];
+      this.outputBacklogHeldBytes = 0;
+      this.terminalSent = true;
+      this.hooks.onProtocolError(entry.error);
+      break;
     }
     if (this.frameBacklog.length > 0) {
       setImmediate(() => this.flushBacklog());
@@ -342,21 +409,20 @@ export class StdioTransport<F = Envelope> {
     try {
       this.codec.finish();
     } catch (err) {
-      if (!this.closeInfo) {
-        this.hooks.onProtocolError(err as ProtocolError);
-      }
+      this.enqueueTerminalError(err as ProtocolError, true);
     }
   }
 
   private onStderr(chunk: Buffer): void {
+    if (this.outputFinished) return;
     if (!this.stderrDrain.feed(chunk)) {
-      this.hooks.onProtocolError(
+      this.enqueueTerminalError(
         new TransportError(
           `stderr exceeded ${this.limits.stderrTotalBytes} bytes`,
           "STDERR_LIMIT",
         ),
+        true,
       );
-      this.terminate("SIGKILL");
     }
   }
 
@@ -453,10 +519,7 @@ export class StdioTransport<F = Envelope> {
 
   private failQueue(err: TransportError): void {
     this.releaseQueue(err);
-    if (!this.terminalSent && !this.closeInfo) {
-      this.terminalSent = true;
-      this.hooks.onProtocolError(err);
-    }
+    if (!this.closeInfo) this.enqueueTerminalError(err, false);
   }
 
   /** Drop every not-yet-written frame; bytes already in the stream stay. */
@@ -495,10 +558,7 @@ export class StdioTransport<F = Envelope> {
     try {
       this.codec.finish();
     } catch (err) {
-      if (!this.terminalSent) {
-        this.terminalSent = true;
-        this.hooks.onProtocolError(err as ProtocolError);
-      }
+      this.enqueueTerminalError(err as ProtocolError, false);
     }
     for (const w of this.closeWaiters.splice(0)) w();
     // OS close is recorded now, but the owner's onClose fires only after
