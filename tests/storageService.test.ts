@@ -108,6 +108,8 @@ describe("P0-30 storage measurement", () => {
   it("measures the segmented store, attachments, patches, worktrees and preserved corrupt files", async () => {
     const root = freshRoot();
     writeFileSync(join(root, "store.json"), "1234567890");
+    writeFileSync(join(root, "store-cold.json"), "cold");
+    writeFileSync(join(root, "store-before-archive-split-1.json"), "split-copy");
     mkdirSync(join(root, "turns"), { recursive: true });
     writeFileSync(join(root, "turns", "thread-a.json"), "12345678901234567890");
     writeFileSync(join(root, "turns", "thread-a.corrupt-1.json"), "corrupt");
@@ -120,7 +122,9 @@ describe("P0-30 storage measurement", () => {
     const service = serviceFor(root, { inspect: { buildFiles: [build], branch: "feature", changedFiles: 0 } });
 
     const usage = await service.measureUsage();
-    expect(usage.chats).toBe(10 + 20 + "corrupt".length + "root-corrupt".length);
+    expect(usage.chats).toBe(
+      10 + "cold".length + "split-copy".length + 20 + "corrupt".length + "root-corrupt".length,
+    );
     expect(usage.chatSizes["thread-a"]).toBe(20);
     expect(usage.attachments).toBe(5);
     expect(usage.patches).toBe(7);

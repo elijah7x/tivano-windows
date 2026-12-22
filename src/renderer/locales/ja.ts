@@ -11,6 +11,7 @@ export const ja: Record<string, string> = {
   "Adaptive": "アダプティブ",
   "Send (Return)": "送信 (Return)",
   "Return steers": "Return で操縦",
+  "This chat's history couldn't be read or moved aside. Tivano left the files where they are and won't save changes to this chat.": "このチャットの履歴を読み込むことも、別の場所へ移すこともできませんでした。Tivano はファイルを元の場所に残し、このチャットへの変更は保存しません。",
   "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "%@ に構築・修正・説明を依頼。@ でファイルやチャット、/ でスキル",
   "Thread list": "スレッド一覧",
   "New thread": "新規スレッド",

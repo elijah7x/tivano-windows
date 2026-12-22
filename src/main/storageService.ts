@@ -26,7 +26,7 @@ import {
   type StorageUsage,
   type StorageWorktreeUsage,
 } from "../shared/storage";
-import { TURNS_DIRNAME, STORE_FILENAME } from "./store";
+import { COLD_STORE_FILENAME, TURNS_DIRNAME, STORE_FILENAME } from "./store";
 
 interface StorageGitOps {
   storageWorktreeInspect(
@@ -204,11 +204,12 @@ export class StorageService {
    *  The whole walk is on demand only; nothing here mutates state. */
   async measureUsage(): Promise<StorageUsage> {
     const storePath = join(this.deps.dataRoot, STORE_FILENAME);
+    const coldStorePath = join(this.deps.dataRoot, COLD_STORE_FILENAME);
     const turnsRoot = join(this.deps.dataRoot, TURNS_DIRNAME);
     const chatSizes: Record<string, number> = {};
     const unreadableChats: string[] = [];
     const quarantinedTurnIds = new Set<string>();
-    let chats = await measurePath(storePath);
+    let chats = (await measurePath(storePath)) + (await measurePath(coldStorePath));
     let entries: import("node:fs").Dirent[] = [];
     try {
       entries = await fsp.readdir(turnsRoot, { withFileTypes: true });
@@ -238,6 +239,10 @@ export class StorageService {
         const isTurnsBackup = entry.isDirectory() && entry.name.startsWith(`${TURNS_DIRNAME}.corrupt-`);
         if (isStoreBackup || isTurnsBackup) {
           unreadableChats.push(entry.name);
+          chats += await measurePath(join(this.deps.dataRoot, entry.name));
+        } else if (entry.isFile() && entry.name.startsWith("store-before-archive-split-")) {
+          // The one-time readable pre-split copy is chat data too, but it is
+          // not unreadable evidence and is not listed as such.
           chats += await measurePath(join(this.deps.dataRoot, entry.name));
         }
       }

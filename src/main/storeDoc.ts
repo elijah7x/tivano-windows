@@ -999,6 +999,14 @@ const vStoreHead = vObject({
   // Marker distinguishing a segmented head from a legacy monolith —
   // absent means threads carry messages/turn inline (pre-A40 files).
   turnStorage: vOptional(vEnum(["segments"] as const)),
+  // P2-82 hot/cold partition generation (frozen LibraryPartitionStore):
+  // the newer generation wins when a crash leaves one thread indexed in
+  // both files. Legacy rows have no generation and lose to any split write.
+  writeGeneration: vOptional(vInt(0, Number.MAX_SAFE_INTEGER)),
+  // True once library-cold/store-cold has ever been established. The marker
+  // lets a later open fail closed when that partition disappears instead of
+  // silently presenting archived chats as deleted.
+  hasColdPartition: vOptional(vBoolean),
 });
 
 /** One turns/<id>.json segment — the thread's whole message history plus
@@ -1026,6 +1034,8 @@ export type HeadThread = Omit<ChatThread, "messages" | "turn"> & {
 export type StoreHead = Omit<StoreFile, "threads"> & {
   threads: HeadThread[];
   turnStorage?: "segments";
+  writeGeneration?: number;
+  hasColdPartition?: boolean;
 };
 
 /**

@@ -210,9 +210,11 @@ describe("P2-63 memory pressure with automatic shelving off", () => {
     const goodAfter = engine.snapshot().threads.find((t) => t.id === good.id)!;
     expect(goodAfter.turn).toBeNull();
     expect(goodAfter.messages).toEqual([]);
-    // Flushing must NOT overwrite or re-create a clean turns/<good>.json over quarantined evidence.
+    // Flushing must leave the unreadable evidence byte-identical and must not overwrite it.
     store.flushNow();
-    expect(existsSync(join(root, TURNS_DIRNAME, `${good.id}.json`))).toBe(false);
+    const protectedPath = join(root, TURNS_DIRNAME, `${good.id}.json`);
+    expect(existsSync(protectedPath)).toBe(true);
+    expect(readFileSync(protectedPath, "utf8")).toBe("{not-valid-json");
 
     // Missing segment on reload also clears turn and returns false.
     unlinkSync(join(root, TURNS_DIRNAME, `${keep1.id}.json`));

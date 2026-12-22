@@ -11,6 +11,7 @@ export const ko: Record<string, string> = {
   "Adaptive": "적응형",
   "Send (Return)": "보내기 (Return)",
   "Return steers": "Return으로 조정",
+  "This chat's history couldn't be read or moved aside. Tivano left the files where they are and won't save changes to this chat.": "이 대화의 기록을 읽거나 다른 곳으로 옮길 수 없습니다. Tivano가 파일을 원래 위치에 그대로 두었으며 이 대화의 변경 사항은 저장하지 않습니다.",
   "Ask %@ to build, fix or explain. @ for files & chats, / for skills": "%@에게 빌드, 수정 또는 설명을 요청하세요. 파일과 채팅은 @, 스킬은 /",
   "Thread list": "스레드 목록",
   "New thread": "새 스레드",

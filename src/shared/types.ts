@@ -1498,6 +1498,10 @@ export interface AppInfo {
   recoveredFrom?: string;
   /** Set when turn segments were preserved aside during recovery. */
   recoveredSegmentsFrom?: string;
+  /** P2-82: threads whose persisted history stayed protected because the
+   *  segment could not be read at launch. Ephemeral diagnostics, never a
+   *  renderer-granted path or deletion authority. */
+  unreadableHistoryThreadIds?: string[];
   /** Present (true) ONLY in bundles compiled with --terminal-candidate:
    *  the Windows terminal validation candidate. Unmistakable to the
    *  renderer and to packaged-manifest inspection — never set by
