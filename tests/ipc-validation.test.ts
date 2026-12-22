@@ -746,3 +746,50 @@ describe("settings:set hydra pair payload (P0-27)", () => {
     }
   });
 });
+
+describe("providerAccounts IPC payloads (P1-05)", () => {
+  it("accepts only opaque account and reset-credit identifiers", () => {
+    expect(requestValidators["providerAccounts:state"]({})).toEqual({});
+    expect(requestValidators["providerAccounts:refresh"]({})).toEqual({});
+    expect(requestValidators["providerAccounts:add"]({})).toEqual({});
+    expect(requestValidators["providerAccounts:import"]({ ids: ["0123456789abcdef0123456789abcdef"] }).ids).toEqual(["0123456789abcdef0123456789abcdef"]);
+    expect(requestValidators["providerAccounts:set-mode"]({ mode: "automatic" }).mode).toBe("automatic");
+    expect(requestValidators["providerAccounts:select"]({ id: uuid }).id).toBe(uuid);
+    expect(requestValidators["providerAccounts:sign-in"]({ id: uuid }).id).toBe(uuid);
+    expect(requestValidators["providerAccounts:consume-reset"]({})).toEqual({});
+    expect(requestValidators["providerAccounts:consume-reset"]({ creditId: "credit-1" }).creditId).toBe("credit-1");
+  });
+
+  it("rejects modes, malformed ids, paths, executable details and unknown keys", () => {
+    for (const bad of [
+      { mode: "auto" },
+      { mode: null },
+      { mode: "automatic", home: "C:/codex" },
+    ]) expect(() => requestValidators["providerAccounts:set-mode"](bad), JSON.stringify(bad)).toThrow(ValidationError);
+    for (const channel of ["providerAccounts:select", "providerAccounts:sign-in"] as const) {
+      for (const bad of [
+        {},
+        { id: "" },
+        { id: "x".repeat(41) },
+        { id: uuid, home: "C:/codex" },
+        { id: uuid, executable: "codex.exe" },
+        { id: uuid, env: { CODEX_HOME: "x" } },
+      ]) expect(() => requestValidators[channel](bad), `${channel} ${JSON.stringify(bad)}`).toThrow(ValidationError);
+    }
+    for (const bad of [
+      { creditId: "" },
+      { creditId: "x".repeat(201) },
+      { creditId: "credit-1", authPath: "C:/auth.json" },
+      { creditId: "credit-1", extra: true },
+    ]) expect(() => requestValidators["providerAccounts:consume-reset"](bad), JSON.stringify(bad)).toThrow(ValidationError);
+    expect(() => requestValidators["providerAccounts:add"]({ home: "C:/codex" })).toThrow(ValidationError);
+    for (const bad of [
+      {},
+      { ids: "0123456789abcdef0123456789abcdef" },
+      { ids: ["C:/auth.json"] },
+      { ids: ["0123456789abcdef0123456789abcdef"], authPath: "C:/auth.json" },
+      { ids: Array.from({ length: 21 }, () => "0123456789abcdef0123456789abcdef") },
+    ]) expect(() => requestValidators["providerAccounts:import"](bad), JSON.stringify(bad)).toThrow(ValidationError);
+    expect(() => requestValidators["providerAccounts:select"]({ id: "C:/account-home" })).toThrow(ValidationError);
+  });
+});

@@ -97,7 +97,7 @@ function section(lang: LanguageId, settings: Settings, info = appInfo(), codex: 
 
 type Calls = { channel: string; payload: unknown }[];
 
-function installDom(calls: Calls): Document {
+function installDom(calls: Calls, accountSnapshot?: unknown): Document {
   const doc = new DOMImplementation().createDocument(null, "html", null) as Document;
   const noop = { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true };
   const define = (target: object, values: Record<string, unknown>) => {
@@ -139,6 +139,9 @@ function installDom(calls: Calls): Document {
         configurable: true,
         value: () => dispatchFocus(el),
       });
+      if ((el as { style?: unknown }).style === undefined) {
+        Object.defineProperty(el, "style", { value: {}, writable: true, configurable: true });
+      }
       return el;
     },
     createTextNode: (data: string) => {
@@ -167,6 +170,11 @@ function installDom(calls: Calls): Document {
       platform: "win32",
       invoke: async (channel: string, payload: unknown) => {
         calls.push({ channel, payload });
+        if (channel.startsWith("providerAccounts:")) {
+          if (channel === "providerAccounts:consume-reset") return { outcome: "reset", state: accountSnapshot ?? {} };
+          if (channel === "providerAccounts:state" || channel === "providerAccounts:refresh") return accountSnapshot ?? {};
+          return { error: null, state: accountSnapshot ?? {} };
+        }
         return {};
       },
       onEvent: () => () => {},
@@ -417,7 +425,7 @@ describe("P2-39 Settings > Providers view", () => {
     const tile = buttons(container, (b) => b.getAttribute("data-provider-id") === "codex")[0]!;
     await fire(tile, "onClick");
     await fire(tile, "onClick");
-    expect(calls).toEqual([
+    expect(calls.filter((call) => call.channel === "settings:set")).toEqual([
       { channel: "settings:set", payload: { hiddenProviders: ["codex"] } },
       { channel: "settings:set", payload: { hiddenProviders: [] } },
     ]);
@@ -528,6 +536,105 @@ describe("P2-39 Settings > Providers view", () => {
     expect(css).toContain(".prov-rail-wrap.open .prov-rail { opacity: 0; pointer-events: none; }");
     expect(css).not.toContain(".prov-rail-wrap.open .prov-rail { visibility: hidden; }");
     expect(css).toMatch(/overflow-y:\s*auto;\s*overscroll-behavior:\s*contain;/);
+  });
+
+  it("renders live Codex accounts, plan usage, banked resets and bounded account IPC actions", async () => {
+    const calls: Calls = [];
+    const snapshot = {
+      accounts: [
+        { id: "11111111-1111-4111-8111-111111111111", provider: "codex", name: "Synthetic Work", email: "work@example.test", addedAt: 1 },
+        { id: "22222222-2222-4222-8222-222222222222", provider: "codex", name: "Synthetic Personal", email: "person@example.test", addedAt: 2 },
+      ],
+      activeAccountId: "22222222-2222-4222-8222-222222222222",
+      switchMode: "manual",
+      states: {
+        "11111111-1111-4111-8111-111111111111": {
+          auth: { kind: "signedIn", email: "work@example.test" },
+          isChecking: false,
+          isSigningIn: false,
+          limits: {
+            planName: "Pro 20x",
+            windows: [{ id: "w-primary", title: "5-hour limit", percent: 85, resetsAt: Date.now() + 7200_000, kind: "quota" }],
+          },
+        },
+        "22222222-2222-4222-8222-222222222222": {
+          auth: { kind: "signedIn", email: "person@example.test" },
+          isChecking: false,
+          isSigningIn: false,
+          limits: {
+            planName: "Pro 20x",
+            windows: [
+              { id: "p-primary", title: "5-hour limit", percent: 58, resetsAt: Date.now() + 3600_000, kind: "quota" },
+              { id: "p-secondary", title: "Weekly", percent: 20, resetsAt: Date.now() + 172_800_000, kind: "quota" },
+            ],
+            resetCredits: {
+              availableCount: 1,
+              credits: [{ id: "credit-1", title: "Reset 1", detail: "synthetic banked reset", expiresAt: Date.now() + 86400_000 }],
+            },
+          },
+        },
+      },
+      importCandidates: [{
+        id: "0123456789abcdef0123456789abcdef",
+        source: "Codex Account Switcher",
+        label: "Imported synthetic",
+        identity: { email: "imported@example.test", accountID: "acct-imported" },
+      }],
+      updatedAt: Date.now(),
+    };
+    const doc = installDom(calls, snapshot);
+    const signedInSetup = setup({
+      runtime: {
+        state: "configured-unverified",
+        executable: "C:\\synthetic\\tools\\codex.exe",
+        codexHomeId: "home-synthetic-01",
+        protocolPin: "0.118.0",
+        cliVersion: "0.118.0",
+        auth: "signedIn",
+        authMessage: "Logged in using ChatGPT",
+      },
+    });
+    const { container, root } = await mount(
+      doc,
+      section("en", defaultSettings(), appInfo({ mode: "codex", providerId: "codex" }), signedInSetup),
+    );
+    await act(async () => {});
+    const text = container.textContent ?? "";
+    expect(text).toContain("Remaining plan limits · Pro 20x");
+    expect(text).toContain("5-hour limit");
+    expect(text).toContain("42% remaining");
+    expect(text).toContain("Weekly");
+    expect(text).toContain("Banked resets");
+    expect(text).toContain("1 available");
+    expect(text).toContain("Synthetic Personal");
+    expect(text).toContain("Found 1 Codex accounts saved by other tools");
+
+    await fire(buttons(container, (b) => b.textContent === "Import")[0]!, "onClick");
+    expect(calls).toContainEqual({
+      channel: "providerAccounts:import",
+      payload: { ids: ["0123456789abcdef0123456789abcdef"] },
+    });
+
+    const disclosure = buttons(container, (b) => b.getAttribute("aria-label") === "Accounts" && b.getAttribute("aria-expanded") === "false")[0]!;
+    await fire(disclosure, "onClick");
+    expect(container.textContent).toContain("Synthetic Work");
+    await fire(buttons(container, (b) => b.textContent === "Use this account")[0]!, "onClick");
+    expect(calls).toContainEqual({
+      channel: "providerAccounts:select",
+      payload: { id: "11111111-1111-4111-8111-111111111111" },
+    });
+
+    await fire(buttons(container, (b) => b.textContent === "Automatic")[0]!, "onClick");
+    expect(calls).toContainEqual({ channel: "providerAccounts:set-mode", payload: { mode: "automatic" } });
+    await fire(buttons(container, (b) => b.textContent === "Sign in again")[0]!, "onClick");
+    expect(calls.some((call) => call.channel === "providerAccounts:sign-in")).toBe(true);
+
+    await fire(buttons(container, (b) => b.textContent === "Use reset")[0]!, "onClick");
+    await fire(buttons(container, (b) => b.textContent === "Reset now")[0]!, "onClick");
+    await act(async () => {});
+    expect(calls).toContainEqual({ channel: "providerAccounts:consume-reset", payload: { creditId: "credit-1" } });
+    expect(container.textContent).toContain("Usage was reset.");
+    await act(async () => root.unmount());
   });
 
   it("folds accounts into one row with the active account and usage, expandable", async () => {

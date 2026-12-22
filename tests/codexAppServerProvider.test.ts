@@ -978,7 +978,7 @@ describe("scripted wire — protocol precision", () => {
     expect(init.method).toBe("initialize");
     child.write({
       id: init.id as number,
-      result: { userAgent: "f", codexHome: "/test-codex-home", platformFamily: "u", platformOs: "o" },
+      result: { userAgent: "f", codexHome: "/OTHER/home", platformFamily: "u", platformOs: "o" },
     });
     await waitFor(() => c.errors.length === 1);
     expect(c.errors[0]).toContain("CODEX_RESUME_FAILED");

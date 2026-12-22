@@ -12,8 +12,12 @@
 // SettingsIconRail.swift; provider brand assets remain represented by letters
 // because the upstream trademarks and icons are not licensed for this port.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppInfo, CodexSetupState, Settings } from "../../shared/types";
+import type { CodexAccountsSnapshot, ProviderAccountState, ProviderAccountView } from "../../shared/providerAccounts";
+import type { RequestChannel } from "../../shared/ipc";
+import { providerAccountViewTitle } from "../../shared/providerAccounts";
+import { remainingFraction, remainingPercentText, windowIsIdle, type PlanLimits, type PlanLimitWindow } from "../../shared/planLimits";
 import {
   PROVIDER_GROUP_TITLE,
   PROVIDER_STATUS_TITLE,
@@ -26,7 +30,7 @@ import {
   type ProviderEntry,
   type ProviderListStatus,
 } from "../../shared/providerSettings";
-import { tryCall } from "../client";
+import { callApi, tryCall } from "../client";
 import { translateError } from "../i18n";
 import { useT } from "../locale";
 import {
@@ -145,6 +149,316 @@ export function ProviderAccountsRow(props: {
   );
 }
 
+export type AccountAction = (channel: RequestChannel, payload: unknown) => Promise<unknown>;
+
+function asAccountsSnapshot(value: unknown): CodexAccountsSnapshot | null {
+  if (typeof value !== "object" || value === null) return null;
+  const row = value as Partial<CodexAccountsSnapshot>;
+  return Array.isArray(row.accounts) && typeof row.states === "object" && row.states !== null
+    ? row as CodexAccountsSnapshot
+    : null;
+}
+
+/** Settings-side mirror of ProviderAccounts. The renderer sees only the
+ *  snapshot DTO; every mutation is a small main-owned account operation. */
+export function useCodexAccounts(enabled: boolean): {
+  snapshot: CodexAccountsSnapshot | null;
+  invokeAccount: AccountAction;
+  reload: (force?: boolean) => Promise<void>;
+} {
+  const [snapshot, setSnapshot] = useState<CodexAccountsSnapshot | null>(null);
+  const reload = useCallback(async (force = false) => {
+    const result = asAccountsSnapshot(await callApi(force ? "providerAccounts:refresh" : "providerAccounts:state", {}));
+    if (result) setSnapshot(result);
+  }, []);
+  useEffect(() => {
+    if (enabled) void reload(false).catch(() => {});
+  }, [enabled, reload]);
+  const probing = snapshot?.accounts.some((account) => {
+    const state = snapshot.states[account.id];
+    return state?.isSigningIn === true || state?.isChecking === true;
+  }) === true;
+  useEffect(() => {
+    if (!enabled || !probing) return undefined;
+    const timer = setInterval(() => void reload(false).catch(() => {}), 2000);
+    return () => clearInterval(timer);
+  }, [enabled, probing, reload]);
+  const invokeAccount = useCallback(async (channel: RequestChannel, payload: unknown) => {
+    const result = await callApi(channel, payload);
+    const nested = typeof result === "object" && result !== null
+      ? asAccountsSnapshot((result as { state?: unknown }).state)
+      : null;
+    if (nested) setSnapshot(nested);
+    else await reload(false).catch(() => {});
+    return result;
+  }, [reload]);
+  return { snapshot, invokeAccount, reload };
+}
+
+function usageWindows(state: ProviderAccountState | undefined): PlanLimitWindow[] {
+  const windows = (state?.limits?.windows ?? []).filter((window) => window.kind === "quota" && !window.id.includes("extra"));
+  const selected = [
+    windows.find((window) => window.title.startsWith("5-hour")),
+    windows.find((window) => window.title.startsWith("Weekly")),
+  ].filter((window): window is PlanLimitWindow => window !== undefined);
+  return selected.length ? selected : windows.slice(0, 2);
+}
+
+function resetText(date: number, now = Date.now()): string {
+  const seconds = Math.max(0, Math.floor((date - now) / 1000));
+  if (seconds < 86_400) {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return hours > 0 ? `in ${hours} hr ${minutes} min` : `in ${Math.max(1, minutes)} min`;
+  }
+  return new Date(date).toLocaleString(undefined, seconds < 6 * 86_400
+    ? { weekday: "short", hour: "numeric", minute: "2-digit" }
+    : { month: "short", day: "numeric" });
+}
+
+function accountStatusDetail(
+  account: ProviderAccountView,
+  state: ProviderAccountState | undefined,
+  active: boolean,
+  t: (key: string, ...vars: string[]) => string,
+): { detail: string; notice: string | null; needsSignIn: boolean } {
+  const parts = [
+    state?.limits?.planName ?? account.plan,
+    account.email === providerAccountViewTitle(account) ? undefined : account.email,
+    account.organizationName ?? account.organizationID,
+  ].filter((part): part is string => typeof part === "string" && part.length > 0);
+  const problem = state?.problem ?? state?.limits?.problem;
+  const authProblem = state?.limits?.problemKind === "authentication" || state?.auth?.kind === "signedOut";
+  let notice: string | null = null;
+  if (state?.isSigningIn) parts.push(t("Waiting for sign-in…"));
+  else if (state?.isChecking) parts.push(t("Checking…"));
+  else if (state?.auth?.kind === "signedOut") {
+    parts.push(t("Signed out"));
+    notice = problem ?? null;
+  } else if (problem) {
+    notice = problem;
+    parts.push(authProblem ? t("Login expired") : problem);
+  } else if (state?.exhaustedUntil !== undefined && state.exhaustedUntil > Date.now()) {
+    parts.push(t("Usage limit reached · resets %@", resetText(state.exhaustedUntil)));
+  } else if (active) parts.push(t("In use"));
+  return {
+    detail: parts.join(" · "),
+    notice,
+    needsSignIn: state?.isSigningIn !== true && (state?.auth?.kind === "signedOut" || authProblem),
+  };
+}
+
+function UsageBar(props: { window: PlanLimitWindow }): React.JSX.Element {
+  const t = useT();
+  const fraction = remainingFraction(props.window);
+  const danger = fraction <= 0.05;
+  const warning = !danger && fraction <= 0.20;
+  const remaining = t("%@ remaining", remainingPercentText(props.window));
+  return (
+    <div className="plan-limit-row" data-limit-id={props.window.id}>
+      <div className="plan-limit-head">
+        <span>{t(props.window.title)}</span>
+        <span className="dim">
+          {props.window.resetsAt ? t("Resets %@", resetText(props.window.resetsAt)) : windowIsIdle(props.window) ? t("Idle") : ""}
+        </span>
+        <span className={danger ? "plan-danger" : warning ? "plan-warning" : "dim"}>{remaining}</span>
+      </div>
+      {props.window.detail && <div className="dim plan-limit-detail">{props.window.detail}</div>}
+      <div className="plan-bar" role="meter" aria-label={t(props.window.title)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)}>
+        <div className={`plan-bar-fill${danger ? " danger" : warning ? " warning" : ""}`} style={{ width: `${Math.round(fraction * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function BankedResets(props: {
+  credits: NonNullable<PlanLimits["resetCredits"]>;
+  invokeAccount: AccountAction;
+  onAfter: () => void;
+}): React.JSX.Element {
+  const t = useT();
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const rows = [
+    ...props.credits.credits.map((credit) => ({ id: credit.id, credit })),
+    ...Array.from({ length: Math.max(0, props.credits.availableCount - props.credits.credits.length) }, (_, index) => ({ id: `unlisted-${index}`, credit: undefined })),
+  ];
+  const useCredit = async (id: string, creditId?: string) => {
+    setBusy(id);
+    setMessage(null);
+    try {
+      const result = await props.invokeAccount("providerAccounts:consume-reset", creditId ? { creditId } : {});
+      const outcome = typeof result === "object" && result !== null ? (result as { outcome?: unknown }).outcome : undefined;
+      const error = typeof result === "object" && result !== null ? (result as { error?: unknown }).error : undefined;
+      setMessage(outcome === "reset" ? t("Usage was reset.")
+        : outcome === "nothingToReset" ? t("There was no active usage to reset.")
+        : outcome === "noCredit" ? t("No banked resets are left.")
+        : outcome === "alreadyRedeemed" ? t("That reset was already used.")
+        : typeof error === "string" && error.length > 0 ? error
+        : null);
+      setConfirming(null);
+      props.onAfter();
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="banked-resets" data-testid="banked-resets">
+      <div className="banked-head">
+        <strong>{t("Banked resets")}</strong>
+        <span className="dim">· {props.credits.availableCount === 0 ? t("None available yet") : props.credits.availableCount === 1 ? t("1 available") : t("%lld available", String(props.credits.availableCount))}</span>
+      </div>
+      {message && <div className="dim banked-message">{message}</div>}
+      {rows.map((row, index) => (
+        <div className="banked-row" key={row.id}>
+          <div className="prov-row-text">
+            <span>{row.credit?.title ?? t(rows.length > 1 ? "Reset %lld" : "Reset", String(index + 1))}</span>
+            {row.credit?.expiresAt && <span className="dim">{t("Expires %@", resetText(row.credit.expiresAt))}</span>}
+            {row.credit?.detail && <span className="dim">{row.credit.detail}</span>}
+          </div>
+          {confirming === row.id ? (
+            <span className="banked-actions">
+              <ChromeButton disabled={busy !== null} onClick={() => setConfirming(null)}>{t("Cancel")}</ChromeButton>
+              <ChromeButton disabled={busy !== null} onClick={() => void useCredit(row.id, row.credit?.id)}>{busy === row.id ? t("Resetting…") : t("Reset now")}</ChromeButton>
+            </span>
+          ) : (
+            <ChromeButton disabled={busy !== null || props.credits.availableCount === 0} onClick={() => setConfirming(row.id)}>
+              {t("Use reset")}
+            </ChromeButton>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function PlanLimitsPanel(props: {
+  limits: PlanLimits | undefined;
+  loading: boolean;
+  invokeAccount: AccountAction;
+  reload: () => void;
+}): React.JSX.Element {
+  const t = useT();
+  const limits = props.limits;
+  return (
+    <div className="prov-usage-block" data-testid="plan-limits-panel">
+      <div className="prov-usage-head">
+        <span>{limits?.planName ? t("Remaining plan limits · %@", limits.planName) : t("Remaining plan limits")}</span>
+        <ChromeButton disabled={props.loading} onClick={props.reload}>{props.loading ? t("Checking…") : t("Refresh")}</ChromeButton>
+      </div>
+      {limits ? (
+        <>
+          {limits.windows.map((window) => <UsageBar key={window.id} window={window} />)}
+          {limits.resetCredits && <BankedResets credits={limits.resetCredits} invokeAccount={props.invokeAccount} onAfter={props.reload} />}
+          {limits.problem && <p className="dim">{t(limits.problem)}</p>}
+        </>
+      ) : !props.loading ? <p className="dim">{t("%@ did not report plan limits.", "Codex")}</p> : null}
+    </div>
+  );
+}
+
+function CodexAccountsControl(props: {
+  snapshot: CodexAccountsSnapshot | null;
+  invokeAccount: AccountAction;
+}): React.JSX.Element {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const snapshot = props.snapshot;
+  const accounts = snapshot?.accounts ?? [];
+  const candidates = snapshot?.importCandidates ?? [];
+  const active = accounts.find((account) => account.id === snapshot?.activeAccountId) ?? accounts[0];
+  const activeState = active ? snapshot?.states[active.id] : undefined;
+  const activeWindows = usageWindows(activeState);
+  const needs = accounts.filter((account) => accountStatusDetail(account, snapshot?.states[account.id], account.id === active?.id, t).needsSignIn).length;
+  const detail = [
+    active ? providerAccountViewTitle(active) : null,
+    ...activeWindows.map((window) => `${t(window.title)} · ${t("%@ remaining", remainingPercentText(window))}`),
+    needs === 1 ? t("1 account needs sign-in") : needs > 1 ? t("%lld accounts need sign-in", String(needs)) : null,
+  ].filter(Boolean).join(" · ");
+  const act = async (channel: RequestChannel, payload: unknown) => {
+    setBusy(true);
+    try { await props.invokeAccount(channel, payload); }
+    finally { setBusy(false); }
+  };
+  const importAccounts = async () => {
+    setImporting(true);
+    try { await props.invokeAccount("providerAccounts:import", { ids: candidates.map((candidate) => candidate.id) }); }
+    finally { setImporting(false); }
+  };
+  const row = (account: ProviderAccountView) => {
+    const state = snapshot?.states[account.id];
+    const isActive = account.id === active?.id;
+    const status = accountStatusDetail(account, state, isActive, t);
+    const windows = usageWindows(state);
+    return (
+      <div className="prov-account-live-row" key={account.id} data-account-id={account.id} title={status.notice ?? undefined}>
+        <div className="prov-row-text">
+          <strong>{providerAccountViewTitle(account)}{isActive ? " ✓" : ""}</strong>
+          {status.detail && <span className="dim">{status.detail}</span>}
+        </div>
+        <div className="prov-account-windows">
+          {windows.map((window) => (
+            <span key={window.id} className={remainingFraction(window) <= 0.05 ? "plan-danger" : remainingFraction(window) <= 0.2 ? "plan-warning" : "dim"}>
+              {t(window.title)} · {t("%@ remaining", remainingPercentText(window))}
+            </span>
+          ))}
+        </div>
+        <div className="prov-account-actions">
+          {!isActive && state?.auth?.kind === "signedIn" && (
+            <ChromeButton disabled={busy} onClick={() => void act("providerAccounts:select", { id: account.id })}>{t("Use this account")}</ChromeButton>
+          )}
+          <ChromeButton disabled={busy || state?.isSigningIn === true} onClick={() => void act("providerAccounts:sign-in", { id: account.id })}>
+            {state?.isSigningIn ? t("Waiting for sign-in…") : t("Sign in again")}
+          </ChromeButton>
+        </div>
+      </div>
+    );
+  };
+  return (
+    <div className="prov-accounts-live" data-testid="codex-accounts-control">
+      <ChromeRow
+        className="prov-row"
+        title={t("Accounts")}
+        detail={<span className="dim">{detail || t("Checking…")}</span>}
+        control={
+          <span className="prov-account-header-actions">
+            <span className="prov-mode-picker" role="group" aria-label={t("Account selection")}>
+              <button type="button" className={snapshot?.switchMode !== "automatic" ? "active" : ""} disabled={busy} onClick={() => void act("providerAccounts:set-mode", { mode: "manual" })}>{t("Manual")}</button>
+              <button type="button" className={snapshot?.switchMode === "automatic" ? "active" : ""} disabled={busy} onClick={() => void act("providerAccounts:set-mode", { mode: "automatic" })}>{t("Automatic")}</button>
+            </span>
+            <ChromeButton aria-label={t("Add account")} disabled={busy} onClick={() => void act("providerAccounts:add", {})}>{t("Add account")}</ChromeButton>
+            {accounts.length > 1 && (
+              <button type="button" className="prov-disclosure" aria-expanded={expanded} aria-label={t("Accounts")} onClick={() => setExpanded(!expanded)}>
+                {expanded ? "▾" : "▸"}
+              </button>
+            )}
+          </span>
+        }
+      />
+      {accounts.length === 1 && row(accounts[0]!)}
+      {accounts.length > 1 && expanded && accounts.map(row)}
+      {candidates.length > 0 && (
+        <>
+          <ChromeRowDivider />
+          <ChromeRow
+            className="prov-row"
+            title={t("Found %lld Codex accounts saved by other tools", String(candidates.length))}
+            detail={<span className="dim">{t("Importing copies their sign-in into Tivano. The copy in the other tool may need to sign in again after Tivano refreshes it.")}</span>}
+            control={(
+              <ChromeButton disabled={busy || importing} onClick={() => void importAccounts()}>
+                {importing ? t("Checking…") : t("Import")}
+              </ChromeButton>
+            )}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
 const LIMIT_PROVIDERS = new Set([
   "codex",
   "claude",
@@ -156,19 +470,36 @@ const LIMIT_PROVIDERS = new Set([
 ]);
 const CREDIT_PROVIDERS = new Set(["commandcode", "tivanoCode", "dsh"]);
 
-/** The Settings card half of PlanLimitsView/CreditsView. Windows does not yet
- * have the registry readers that fill these models, so the card keeps the
- * frozen structure and states the absent result instead of inventing data. */
-function ProviderUsageSection(props: { entry: ProviderEntry }): React.JSX.Element | null {
+/** The Settings card half of PlanLimitsView/CreditsView. Codex reads the
+ * active account's real registry state; providers without Windows readers keep
+ * the honest frozen absence text. */
+function ProviderUsageSection(props: {
+  entry: ProviderEntry;
+  codexSnapshot: CodexAccountsSnapshot | null;
+  invokeAccount: AccountAction;
+  reloadCodex: () => void;
+}): React.JSX.Element | null {
   const t = useT();
   const { entry } = props;
   if (!entry.windowsSupported || entry.status === "notInstalled" || entry.signedOut) return null;
   const showsLimits = LIMIT_PROVIDERS.has(entry.id);
   const showsCredits = CREDIT_PROVIDERS.has(entry.id);
   if (!showsLimits && !showsCredits) return null;
+  const active = entry.id === "codex"
+    ? props.codexSnapshot?.accounts.find((account) => account.id === props.codexSnapshot?.activeAccountId) ?? props.codexSnapshot?.accounts[0]
+    : undefined;
+  const activeState = active ? props.codexSnapshot?.states[active.id] : undefined;
   return (
     <div className="prov-usage" data-testid="provider-usage">
-      {showsLimits && (
+      {showsLimits && entry.id === "codex" && (
+        <PlanLimitsPanel
+          limits={activeState?.limits}
+          loading={activeState?.isChecking === true}
+          invokeAccount={props.invokeAccount}
+          reload={props.reloadCodex}
+        />
+      )}
+      {showsLimits && entry.id !== "codex" && (
         <div className="prov-usage-block">
           <div className="prov-usage-head">
             <span>{t("Remaining plan limits")}</span>
@@ -209,6 +540,9 @@ function providerStatusTitle(entry: ProviderEntry, t: (key: string, ...args: str
 function ProviderCard(props: {
   entry: ProviderEntry;
   settings: Settings;
+  codexSnapshot: CodexAccountsSnapshot | null;
+  invokeAccount: AccountAction;
+  reloadCodex: () => void;
 }): React.JSX.Element {
   const t = useT();
   const { entry, settings } = props;
@@ -256,7 +590,14 @@ function ProviderCard(props: {
           {t(PROVIDER_STATUS_TITLE[entry.status])}
         </span>
       </div>
-      {settings.showsProviderUsage !== false && <ProviderUsageSection entry={entry} />}
+      {settings.showsProviderUsage !== false && (
+        <ProviderUsageSection
+          entry={entry}
+          codexSnapshot={props.codexSnapshot}
+          invokeAccount={props.invokeAccount}
+          reloadCodex={props.reloadCodex}
+        />
+      )}
       {settings.showsProviderBinaryPaths === true && (
         <>
           <ChromeRowDivider />
@@ -296,12 +637,17 @@ function ProviderCard(props: {
           />
         </>
       )}
-      {entry.accounts.length > 0 && (
+      {entry.id === "codex" ? (
+        <>
+          <ChromeRowDivider />
+          <CodexAccountsControl snapshot={props.codexSnapshot} invokeAccount={props.invokeAccount} />
+        </>
+      ) : entry.accounts.length > 0 ? (
         <>
           <ChromeRowDivider />
           <ProviderAccountsRow accounts={entry.accounts} />
         </>
-      )}
+      ) : null}
     </ChromeCard>
   );
 }
@@ -447,6 +793,8 @@ export function ProvidersSection(props: {
   }, [settings.hiddenProviders]);
   const all = providerEntries(props.info, props.codex);
   const visible = visibleProviders(all, settings.hiddenProviders);
+  const codexVisible = visible.some((entry) => entry.id === "codex");
+  const codexAccounts = useCodexAccounts(codexVisible);
   const current = visible.find((e) => e.id === selected) ?? null;
   const select = (id: string | null) => {
     setSelected(id);
@@ -461,7 +809,10 @@ export function ProvidersSection(props: {
     if (checking) return;
     setChecking(true);
     try {
-      await props.onRefresh?.();
+      await Promise.all([
+        props.onRefresh?.(),
+        codexVisible ? codexAccounts.reload(true) : Promise.resolve(),
+      ]);
     } finally {
       setChecking(false);
     }
@@ -556,7 +907,14 @@ export function ProvidersSection(props: {
           <ProviderRail entries={visible} selected={current?.id ?? null} onSelect={select} />
           <div className="prov-detail">
             {(current ? [current] : visible).map((e) => (
-              <ProviderCard key={e.id} entry={e} settings={settings} />
+              <ProviderCard
+                key={e.id}
+                entry={e}
+                settings={settings}
+                codexSnapshot={codexAccounts.snapshot}
+                invokeAccount={codexAccounts.invokeAccount}
+                reloadCodex={() => void codexAccounts.reload(true)}
+              />
             ))}
           </div>
         </div>

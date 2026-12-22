@@ -55,6 +55,8 @@ const userTexts = (engine: Engine, id: string) =>
 const turnStatus = (engine: Engine, id: string) => threadOf(engine, id).turn?.status;
 const CONTINUE =
   "The usage limit has reset. Continue exactly where you left off and finish the task.";
+const SWITCH_CONTINUE =
+  "The previous account reached its usage limit and this chat now continues on another account. Check the current state of the work first, then continue exactly where you left off and finish the task.";
 
 describe("F20 UsageLimitSignal parsing", () => {
   it("matches the frozen limit wordings and nothing else", () => {
@@ -348,6 +350,76 @@ describe("F20 engine auto-continue", () => {
     engine.archiveThread(th.id);
     expect(engine.snapshot().limitResumesAt ?? {}).toEqual({});
     await sleep(5_300);
+    expect(userTexts(engine, th.id)).not.toContain(CONTINUE);
+    store.close();
+  });
+
+  it("automatic Codex switching drops the isolated-home binding and sends the frozen switch continuation", async () => {
+    const { engine, store } = make();
+    engine.setSettings({ autoContinueAfterLimit: false });
+    const th = engine.createThread(null, "chat");
+    threadOf(engine, th.id).providerThread = {
+      providerId: "codex",
+      codexThreadId: "cx-old-account",
+      cwd: "C:/synthetic/workspace",
+      codexHomeId: "C:/synthetic/accounts/codex/old",
+      schemaPin: "0.164.0+6aaac694",
+      cliVersion: "unknown",
+      savedAt: 1,
+    };
+    const events: string[] = [];
+    engine.setCodexAccountHooks({
+      noteLimit: (threadId, resetsAt) => events.push(`note:${threadId}:${resetsAt}`),
+      prepareAutomaticSwitch: () => {
+        events.push("prepare");
+        return { nextAccountId: "acct-next", fromTitle: "Synthetic Work", nextTitle: "Synthetic Personal" };
+      },
+      earliestRecovery: () => null,
+      commitAutomaticSwitch: (id) => events.push(`commit:${id}`),
+    });
+    engine.sendTurn(th.id, "[mock:limit-notime] work");
+    await waitFor(() => userTexts(engine, th.id).includes(SWITCH_CONTINUE));
+    expect(events).toContain(`note:${th.id}:null`);
+    expect(events.indexOf("prepare")).toBeGreaterThanOrEqual(0);
+    expect(events).toContain("commit:acct-next");
+    expect(threadOf(engine, th.id).providerThread).toBeUndefined();
+    expect(texts(engine, th.id).join("\n")).toContain("Switched Codex from Synthetic Work to Synthetic Personal");
+    expect(engine.snapshot().limitResumesAt ?? {}).toEqual({});
+    store.close();
+  });
+
+  it("when every Codex account is spent the wait moves to the earliest recovery home without resuming across it", { timeout: 15_000 }, async () => {
+    const { engine, store } = make();
+    engine.setSettings({ autoContinueAfterLimit: true });
+    const th = engine.createThread(null, "chat");
+    threadOf(engine, th.id).providerThread = {
+      providerId: "codex",
+      codexThreadId: "cx-exhausted-account",
+      cwd: "C:/synthetic/workspace",
+      codexHomeId: "C:/synthetic/accounts/codex/exhausted",
+      schemaPin: "0.164.0+6aaac694",
+      cliVersion: "unknown",
+      savedAt: 1,
+    };
+    const commits: string[] = [];
+    engine.setCodexAccountHooks({
+      noteLimit: () => {},
+      prepareAutomaticSwitch: () => null,
+      earliestRecovery: () => ({
+        accountId: "acct-earliest",
+        date: Date.now() + 1000,
+        title: "Synthetic Recovery",
+        fromTitle: "Synthetic Exhausted",
+        isUsedAccount: false,
+      }),
+      commitAutomaticSwitch: (id) => commits.push(id),
+    });
+    engine.sendTurn(th.id, "[mock:limit:30] work");
+    await waitFor(() => (engine.snapshot().limitResumesAt ?? {})[th.id] !== undefined);
+    expect(commits).toEqual(["acct-earliest"]);
+    expect(threadOf(engine, th.id).providerThread).toBeUndefined();
+    expect(texts(engine, th.id).join("\n")).toContain("Switched Codex from Synthetic Exhausted to Synthetic Recovery");
+    await waitFor(() => userTexts(engine, th.id).includes(SWITCH_CONTINUE), 9_000);
     expect(userTexts(engine, th.id)).not.toContain(CONTINUE);
     store.close();
   });

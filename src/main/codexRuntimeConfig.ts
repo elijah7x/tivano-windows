@@ -59,6 +59,8 @@ export interface CodexLaunchOptions {
    * apps, and telemetry while keeping regular chat launches unchanged.
    */
   lightweight?: boolean;
+  /** Isolated CODEX_HOME for one account; omitted launches keep the runtime default. */
+  codexHome?: string;
 }
 
 /**
