@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-24.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-63 idle CPU, background pacing, archive switch, memory-pressure release
 // with auto-shelving off, and Hydra all-merged recovery skip.
@@ -149,8 +149,11 @@ describe("P2-63 memory pressure with automatic shelving off", () => {
     const t2 = engine.createThread(null, "idle-2");
     const t3 = engine.createThread(null, "idle-3");
     const selected = engine.createThread(null, "selected");
-    const helper = engine.spawnHelper(selected.id, "Helper", "help me");
+    const helper = engine.createThread(null, "Helper");
+    helper.parentThreadId = selected.id;
+    helper.isInPanel = true;
     engine.selectThread(selected.id);
+    engine.sendTurn(helper.id, "help me");
     store.flushNow();
 
     const res = engine.handleMemoryPressure(true);
@@ -493,8 +496,11 @@ describe("P2-63 non-visible panels stream paced", () => {
 
     const bg = engine.createThread(null, "bg");
     const parent = engine.createThread(null, "parent");
-    const helper = engine.spawnHelper(parent.id, "Helper", "help");
+    const helper = engine.createThread(null, "Helper");
+    helper.parentThreadId = parent.id;
+    helper.isInPanel = true;
     engine.selectThread(parent.id);
+    engine.sendTurn(helper.id, "help");
 
     // Offscreen thread `bg` bursts 3 chunks -> buffered (1000ms cadence).
     engine.sendTurn(bg.id, "go");

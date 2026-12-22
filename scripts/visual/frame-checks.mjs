@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-07.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Real-desktop window-frame checks for P0-03. The behavior being checked is
 // the Windows counterpart of Tivano/UI/Chrome/WindowChrome.swift and
@@ -214,6 +214,7 @@ function seedStore(dataRoot, wsDir, mode, stressBranch = false) {
   const turnId = "55555555-5555-4555-8555-555555555551";
   const assistantId = "66666666-6666-4666-8666-666666666600";
   const userId = "66666666-6666-4666-8666-666666666601";
+  const helperId = "77777777-7777-4777-8777-777777777777";
   writeFileSync(
     join(dataRoot, "store.json"),
     JSON.stringify({
@@ -232,7 +233,20 @@ function seedStore(dataRoot, wsDir, mode, stressBranch = false) {
         turn: { id: turnId, threadId, status: "done", seq: 1, startedAt: now - 2 * min, endedAt: now - min, assistantMessageId: assistantId },
         sessionGrants: [],
         runtimeMode: "supervised",
-      }],
+      },
+      ...(stressBranch ? [{
+        id: helperId,
+        projectId: project,
+        title: "Caption stress helper",
+        createdAt: now - 19 * min,
+        updatedAt: now - 19 * min,
+        messages: [],
+        turn: null,
+        sessionGrants: [],
+        runtimeMode: "supervised",
+        parentThreadId: threadId,
+        isInPanel: false,
+      }] : [])],
       settings: {
         theme: "breeze",
         appearanceMode: mode,
@@ -248,7 +262,7 @@ function seedStore(dataRoot, wsDir, mode, stressBranch = false) {
     join(dataRoot, "workspace-grants.json"),
     JSON.stringify({ version: 1, grants: {}, userGrants: { [project]: wsDir } }),
   );
-  return { projectId: project, threadId };
+  return { projectId: project, threadId, helperId: stressBranch ? helperId : undefined };
 }
 
 const instances = [];
@@ -706,10 +720,9 @@ async function prepareCaptionStress(inst) {
       (t.turn?.status === "running" || t.turn?.status === "waiting-approval"),
     "the stressed parent turn",
   );
-  await invokeApi(inst, "threads:spawn-helper", {
-    parentId: threadId,
-    title: "Caption stress helper",
-    prompt: "[mock:slow] caption stress helper",
+  await invokeApi(inst, "turns:send", {
+    threadId: inst.ids.helperId,
+    text: "[mock:slow] caption stress helper",
   });
   const helper = await waitForHelper(inst, threadId);
   await inst.page.waitForSelector(".chat-helper-capsule", { timeout: 8000 }).catch((e) => {

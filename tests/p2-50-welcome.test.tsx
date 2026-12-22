@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // P2-50 component and unit tests: WelcomeView (Work in a project / Just chat,
 // folded expandable ready-provider strip, Install a coding agent first when
@@ -689,10 +689,13 @@ describe("P2-50 standalone task-workspaces for Just chat on Codex", () => {
     expect(existsSync(keptFile)).toBe(true);
   });
 
-  it("shares the parent standalone thread task workspace with spawned helpers", async () => {
+  it("shares the parent standalone thread task workspace with existing helpers", async () => {
     const { root, engine } = makeCodexEngine();
     const parent = engine.createThread(null, "Parent");
-    const helper = engine.spawnHelper(parent.id, "Helper", "answer directly");
+    const helper = engine.createThread(null, "Helper");
+    helper.parentThreadId = parent.id;
+    engine.selectThread(parent.id);
+    engine.sendTurn(helper.id, "answer directly");
 
     await waitFor(() => {
       const t = engine.snapshot().threads.find((x) => x.id === helper.id);

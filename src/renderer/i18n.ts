@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // English source is the key (upstream convention). zh-Hans values follow the
 // frozen baseline's Localizable.xcstrings where the key exists upstream;
@@ -446,7 +446,7 @@ const zhHans: Record<string, string> = {
   // F04 link popover (frozen verbatim).
   "Link": "链接",
   "Open Link": "打开链接",
-  "Copy Link": "复制链接",
+  "Copy link": "复制链接",
   // F26 Skylight (frozen verbatim zh-Hans).
   "Skylight": "晴天窗",
   "Skylight — start a new thread": "晴天窗——新建线程",
@@ -2420,7 +2420,6 @@ const zhHans: Record<string, string> = {
   "The worktree has changes or could not be inspected. Its files were kept.": "worktree 有改动或无法检查。已保留其中的文件。",
   "Landing sub-agent work": "正在合入子代理工作",
   "Merge": "合并",
-  "Merge %@": "合并 %@",
   "Merge automatically": "自动合并",
   "Merged": "已合并",
   "Open merge request": "创建合并请求",

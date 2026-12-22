@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Traditional Chinese (zh-Hant) translation catalog (P2-49).
 
@@ -324,7 +324,7 @@ export const zhHant: Record<string, string> = {
   "Copy path": "拷貝路徑",
   "Link": "連結",
   "Open Link": "開啟連結",
-  "Copy Link": "複製連結",
+  "Copy link": "拷貝連結",
   "Skylight": "晴天窗",
   "Skylight — start a new thread": "晴天窗 — 開始新對話",
   "A teru teru bozu at the top of the sidebar keeps you company while agents work, and its weather shows how your threads are doing: it sways in the wind while they run, turns overcast when one needs you, brightens when a reply lands and rains when one fails. It animates only while visible.": "側欄頂端掛著一隻晴天娃娃陪伴您等待代理工作，並以天氣呈現對話狀態：執行時隨風搖擺、需要您處理時轉陰、有新回覆時放晴、失敗時下雨。僅在可見時才會動畫顯示。",
@@ -1992,7 +1992,6 @@ export const zhHant: Record<string, string> = {
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.": "%@ 正在等待你的回覆，請從子代理面板開啟並回覆。",
   "Landing sub-agent work": "正在合併子代理工作",
   "Merge": "合併",
-  "Merge %@": "合併 %@",
   "Merge automatically": "自動合併",
   "Merged": "已合併",
   "Open merge request": "建立合併請求",

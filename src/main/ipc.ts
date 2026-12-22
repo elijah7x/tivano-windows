@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-03.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // IPC boundary: every channel validates its payload against the shared schema
 // and its sender against the packaged frame before reaching the engine.
@@ -260,8 +260,6 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("threads:edit-state", (p) => {
     engine.setMessageEditing(p.threadId, p.editing);
   });
-  handle("threads:spawn-helper", (p) =>
-    ({ id: engine.spawnHelper(p.parentId, p.title, p.prompt).id }));
   handle("threads:close-helper", (p) => engine.closeHelper(p.id));
   handle("threads:show-helper", (p) => engine.showHelper(p.id));
   handle("threads:revert", (p) => engine.revertTurn(p.threadId, p.turnId));

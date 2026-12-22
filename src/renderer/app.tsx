@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-17.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Shell: hydrates the snapshot, subscribes to the event channel, applies
 // theme + language, and delegates link clicks to the http/https gate.
@@ -748,7 +748,7 @@ export function App(): React.JSX.Element {
   }, []);
 
   // F04: right-click on a chat link opens the frozen LinkPopover under
-  // the link's own bounds (Open Link / Copy Link). A re-open on another
+  // the link's own bounds (Open Link / Copy link). A re-open on another
   // link just moves the menu there.
   useEffect(() => {
     const onMenu = (e: MouseEvent) => {
