@@ -38,6 +38,8 @@
 //   "sleep"          → never completes until turn/interrupt arrives
 //   "die"            → the process exits mid-turn (process exception)
 //   "badjson"        → emits one malformed line, then completes normally
+//   "[fixture:output-flood]" → never-ending output flood; the client must
+//                      cap retained output while valid frames keep ordering
 //   "stringid"       → server uses STRING request ids for its approvals
 
 import { createInterface } from "node:readline";
@@ -251,6 +253,22 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
 
   const begin = () => {
     if (activeTurn !== t) return;
+    if (lower.includes("[fixture:output-flood]")) {
+      // P2-83 runaway-output soak: many small protocol frames, forever.
+      // Each line is independently valid; a correct peer bounds what it
+      // retains instead of letting the flood become process memory.
+      const piece = `flood ${"x".repeat(4096)}\n`;
+      const timer = setInterval(() => {
+        if (activeTurn !== t) {
+          clearInterval(timer);
+          return;
+        }
+        notify("item/agentMessage/delta", { threadId, turnId, itemId: agentItemId, delta: piece });
+      }, 1);
+      timer.unref?.();
+      t.timers.push(timer);
+      return;
+    }
     // F19 telemetry — a deterministic context-window reading every turn
     // (synthetic; proves the event mapping, never a real account). The
     // ctxgrowth keyword lets E2E prove live usage re-rendering without a

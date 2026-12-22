@@ -1913,6 +1913,8 @@ export const zhHant: Record<string, string> = {
   "%@ lost the connection while answering. That reply was cut off, and this response is restarting.": "%@ 在回覆時中斷了連線。該則回覆已中斷，系統正在重新產生這次的回應。",
   "%@ sent nothing for 10 minutes, so Tivano stopped the turn.": "%@ 已 10 分鐘沒有任何輸出，Tivano 已停止本輪。",
   "%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.": "工具執行期間，%@ 已 30 分鐘沒有任何輸出，Tivano 已停止本輪。",
+  "Stopped background tasks with the session: %@.": "已隨工作階段停止背景任務：%@。",
+  "The agent output backlog exceeded 256 MB.": "代理輸出積壓超過 256 MB。",
   "Your last request got no answer from the model and was stopped after 10 minutes. Continue the task from where you were.": "你上一次的請求未收到模型回應，已在 10 分鐘後停止。請從中斷處繼續任務。",
   "The model produced no response.": "模型未傳回任何回應。",
   "The provider reported a failure. Check the thread in Tivano.": "供應商回報失敗。請在 Tivano 中查看此對話。",

@@ -110,24 +110,32 @@ interface Collected {
   /** Whole-composition emissions (onMessageText replace channel). */
   messages: string[];
   message: string;
+  /** Cross-channel ordering evidence: chunks and terminal errors in callback order. */
+  events: string[];
 }
 function cbCollect(): { cb: ProviderCallbacks; c: Collected } {
   const c: Collected = {
     chunks: [], approvals: [], done: false, interrupted: false,
     questions: [], qAnswered: [], qWithdrawn: [],
-    errors: [], notices: [], withdrawn: [], tools: [], messages: [], message: "",
+    errors: [], notices: [], withdrawn: [], tools: [], messages: [], message: "", events: [],
   };
   return {
     c,
     cb: {
-      onChunk: (_s, d) => c.chunks.push(d),
+      onChunk: (_s, d) => {
+        c.chunks.push(d);
+        c.events.push(`chunk:${d}`);
+      },
       onMessageText: (_s, text) => {
         c.messages.push(text);
         c.message = text;
       },
       onApproval: (r) => c.approvals.push(r),
       onDone: () => (c.done = true),
-      onError: (m) => c.errors.push(m),
+      onError: (m) => {
+        c.errors.push(m);
+        c.events.push(`error:${m}`);
+      },
       onInterrupted: () => (c.interrupted = true),
       onNotice: (t, l) => { c.notices.push(t); (c.noticeLevels ??= []).push(l ?? "info"); },
       onApprovalWithdrawn: (k) => c.withdrawn.push(k),
@@ -555,6 +563,30 @@ describe("fixture end-to-end (real child)", () => {
     expect(c.errors[0]).toContain("CODEX_CONNECTION_CLOSED");
     await p.dispose();
   }, 15000);
+
+  it("the output-flood fixture cannot make retained assistant output grow without bound", async () => {
+    const { p } = realFixtureProvider();
+    const { cb, c } = cbCollect();
+    let streamed = 0;
+    let chunkCount = 0;
+    // Keep only measurements: the collector itself must not become the
+    // unbounded buffer this scenario is meant to expose.
+    cb.onChunk = (_s, d) => {
+      streamed += d.length;
+      chunkCount++;
+    };
+    const before = process.memoryUsage().heapUsed;
+    p.start(ctx("[fixture:output-flood]"), cb);
+    // Compressed one-minute soak: the fixture's frame rate pushes roughly
+    // the minute-scale flood volume through the client in about a second.
+    await new Promise((r) => setTimeout(r, 1500));
+    const after = process.memoryUsage().heapUsed;
+    expect(chunkCount).toBeGreaterThan(0);
+    expect(streamed).toBeLessThanOrEqual(4 * 1024 * 1024);
+    expect(after - before).toBeLessThan(64 * 1024 * 1024);
+    expect(c.errors).toEqual([]);
+    await p.dispose();
+  }, 15000);
 });
 
 describe("scripted wire — protocol precision", () => {
@@ -572,6 +604,61 @@ describe("scripted wire — protocol precision", () => {
     child.write({ method: "turn/completed", params: { threadId: BIND_ID, turn: { id: "cx-turn-9", status: "completed", error: null } } });
     await waitFor(() => c.done);
     await p.dispose();
+  });
+
+  it("valid output drains before the output-backlog error and nothing follows it", async () => {
+    const child = new ScriptedChild();
+    const { p } = provider({
+      spawnImpl: scripted([child]).spawnImpl,
+      transportLimits: {
+        stdoutBacklogBytes: 900,
+        shutdownGraceMs: 5,
+        killObserveMs: 5,
+      },
+    });
+    const { cb, c } = cbCollect();
+    try {
+      p.start(ctx("go"), cb);
+      const turnStart = await scriptedHandshake(child);
+      child.write({ id: turnStart.id as number, result: { turn: { id: "cx-turn-flood" } } });
+      await waitFor(() => child.queuedCount() === 0, 1000).catch(() => {});
+      const lines = Array.from({ length: 20 }, (_, i) =>
+        JSON.stringify({
+          method: "item/agentMessage/delta",
+          params: {
+            threadId: BIND_ID,
+            turnId: "cx-turn-flood",
+            itemId: "m-flood",
+            delta: `piece-${i}-`,
+          },
+        }) + "\n",
+      );
+      let held = 0;
+      let expectedFrames = 0;
+      for (const line of lines) {
+        const bytes = Buffer.byteLength(line, "utf8") - 1;
+        if (held + bytes > 900) break;
+        held += bytes;
+        expectedFrames++;
+      }
+      expect(expectedFrames).toBeGreaterThan(1);
+      expect(expectedFrames).toBeLessThan(lines.length);
+      // One coalesced chunk is the deterministic backpressure case: the
+      // transport must accept only the bounded prefix, deliver it in order,
+      // append the terminal error after it, and drop every later frame.
+      child.stdout.write(lines.join(""));
+      await waitFor(() => c.errors.length === 1);
+      expect(c.errors[0]).toBe("The agent output backlog exceeded 256 MB.");
+      const errorAt = c.events.findIndex((event) => event.startsWith("error:"));
+      expect(errorAt).toBeGreaterThan(0);
+      const beforeError = c.events.slice(0, errorAt).filter((event) => event.startsWith("chunk:"));
+      expect(beforeError).toHaveLength(expectedFrames);
+      expect(beforeError[0]).toBe("chunk:piece-0-");
+      expect(beforeError.at(-1)).toBe(`chunk:piece-${expectedFrames - 1}-`);
+      expect(c.events.slice(errorAt + 1).some((event) => event.startsWith("chunk:"))).toBe(false);
+    } finally {
+      await p.dispose();
+    }
   });
 
   it("approval ticket answers {decision} only after resume, in write order", async () => {

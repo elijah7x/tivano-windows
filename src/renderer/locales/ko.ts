@@ -1913,6 +1913,8 @@ export const ko: Record<string, string> = {
   "%@ lost the connection while answering. That reply was cut off, and this response is restarting.": "%@에서 응답 중 연결이 끊겼습니다. 이전 응답이 중단되어 이번 응답을 다시 시작합니다.",
   "%@ sent nothing for 10 minutes, so Tivano stopped the turn.": "%@에서 10분 동안 아무 출력도 없어 Tivano가 턴을 중지했습니다.",
   "%@ sent nothing for 30 minutes while a tool ran, so Tivano stopped the turn.": "도구 실행 중 %@에서 30분 동안 아무 출력도 없어 Tivano가 턴을 중지했습니다.",
+  "Stopped background tasks with the session: %@.": "세션과 함께 백그라운드 작업을 중지했습니다: %@.",
+  "The agent output backlog exceeded 256 MB.": "에이전트 출력 대기 데이터가 256 MB를 초과했습니다.",
   "Your last request got no answer from the model and was stopped after 10 minutes. Continue the task from where you were.": "마지막 요청에 모델 응답이 없어 10분 후 중지되었습니다. 멈춘 지점부터 작업을 계속하세요.",
   "The model produced no response.": "모델이 응답을 반환하지 않았습니다.",
   "The provider reported a failure. Check the thread in Tivano.": "제공자에서 오류를 보고했습니다. Tivano에서 해당 스레드를 확인하세요.",

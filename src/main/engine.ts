@@ -430,6 +430,10 @@ export class Engine {
    *  background command descriptions per thread. A lead's report/job
    *  waits for them, but only up to the frozen 30-minute hold. */
   private readonly hydraBackgroundTasks = new Map<string, string[]>();
+  /** Frozen HydraLifecycleState.stoppedTasks: command descriptions already
+   *  cut off with a head's session, held until that head's next report
+   *  consumes them. Keyed by head thread id. */
+  private readonly hydraStoppedBackgroundTasks = new Map<string, string[]>();
   private readonly hydraBackgroundHolds = new Map<string, { key: string; timer: NodeJS.Timeout }>();
   private readonly hydraBackgroundHoldExpired = new Map<string, string>();
   /**
@@ -1326,7 +1330,7 @@ export class Engine {
       if (!t.isArchived) remainingOverLimit -= 1;
       releasedThreads += 1;
       if (this.provider.endSession) {
-        this.provider.endSession(t.id);
+        this.endProviderSession(t.id);
         stoppedSessions += 1;
       }
     }
@@ -1646,7 +1650,7 @@ export class Engine {
       this.hydraBackupReportGens.delete(tid);
       this.threadAccessOrder.delete(tid);
       this.handles.get(tid)?.cancel();
-      this.provider.endSession?.(tid);
+      this.endProviderSession(tid);
       this.cleanupRemovedLeadHydraState(tid);
     }
     this.syncAttentionHook();
@@ -2215,7 +2219,7 @@ export class Engine {
     this.threadAccessOrder.delete(id);
     this.handles.get(id)?.cancel();
     this.handles.delete(id);
-    this.provider.endSession?.(id);
+    this.endProviderSession(id);
     this.checkpoints?.threadDeleted(id);
     this.pendingAttachments.delete(id);
     this.hydraBackupReportGens.delete(id);
@@ -2626,6 +2630,50 @@ export class Engine {
         this.flushHydraReports(leadId);
       }
     }
+  }
+
+  /** Frozen releaseSession(stop:)'s background-command tail. Stopping a
+   *  session is a failure for every command it still reported as running:
+   *  name them in an error row, carry them on a head until its report,
+   *  and remove them from the lead's still-running set. */
+  private captureStoppedBackgroundTasks(
+    thread: ChatThread,
+    turnId?: string,
+  ): string[] {
+    const active = this.hydraBackgroundTasks.get(thread.id) ?? [];
+    if (!active.length) return [];
+    this.hydraBackgroundTasks.delete(thread.id);
+    this.appendNotice(
+      thread,
+      `Stopped background tasks with the session: ${active.join(", ")}.`,
+      "error",
+      turnId,
+    );
+    if (thread.hydraHead) {
+      const prior = this.hydraStoppedBackgroundTasks.get(thread.id) ?? [];
+      this.hydraStoppedBackgroundTasks.set(
+        thread.id,
+        [...new Set([...prior, ...active])].slice(0, 20),
+      );
+    }
+    return active;
+  }
+
+  /** Frozen takeBackgroundTasksStopped: a report consumes the stopped-command
+   *  ledger so a later continuation never repeats commands it did not cut off. */
+  private takeStoppedBackgroundTasks(headId: string): string[] {
+    const tasks = this.hydraStoppedBackgroundTasks.get(headId) ?? [];
+    this.hydraStoppedBackgroundTasks.delete(headId);
+    return tasks;
+  }
+
+  /** End one provider-side session after mirroring the frozen stopped-task
+   *  failure into the thread. Deleting a thread can race the store removal;
+   *  in that case there is no timeline left to receive the row. */
+  private endProviderSession(threadId: string): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    if (thread) this.captureStoppedBackgroundTasks(thread, thread.turn?.id);
+    this.provider.endSession?.(threadId);
   }
 
   /** Frozen hydraTurnActivity/turnMadeLeadProgress, bounded to the tool
@@ -3562,11 +3610,14 @@ export class Engine {
     const turn = thread.turn;
     if (!turn || (turn.status !== "running" && turn.status !== "waiting-approval")) return;
     // Latch BEFORE endTurn so a pending before-capture resolving later
-    // can never start this turn's provider.
+    // can never start this turn's provider. Capture before cancel: an
+    // adapter may synchronously report its dying tasks as finished while
+    // its process is torn down, which must not erase their names.
     this.checkpoints?.turnCancelled(threadId, turn.id);
+    if (thread.hydraHead !== undefined || this.provider.descriptor.mode !== "codex")
+      this.captureStoppedBackgroundTasks(thread, turn.id);
     this.handles.get(threadId)?.cancel();
     this.handles.delete(threadId);
-    this.onProviderBackgroundTasks(threadId, []);
     this.endTurn(thread, turn, "cancelled");
   }
 
@@ -3703,6 +3754,8 @@ export class Engine {
           turn.id,
         );
         this.checkpoints?.turnCancelled(thread.id, turn.id);
+        if (thread.hydraHead !== undefined || this.provider.descriptor.mode !== "codex")
+          this.captureStoppedBackgroundTasks(thread, turn.id);
         this.handles.get(thread.id)?.cancel();
         this.handles.delete(thread.id);
         this.endTurn(thread, turn, "interrupted");
@@ -4147,6 +4200,8 @@ export class Engine {
       // A deny-class option the provider understands ("cancel" ⇒ frozen
       // "cancel" payload) writes through decline(); everything else is
       // the plain interrupt path.
+      if (thread.hydraHead !== undefined || this.provider.descriptor.mode !== "codex")
+        this.captureStoppedBackgroundTasks(thread, turn.id);
       const h = this.handles.get(threadId);
       if (h?.decline) h.decline(optionId);
       else h?.cancel();
@@ -5663,7 +5718,7 @@ export class Engine {
     this.pendingSends.delete(id);
     this.handles.get(id)?.cancel();
     this.handles.delete(id);
-    this.provider.endSession?.(id);
+    this.endProviderSession(id);
     let expandedProject: Project | undefined;
     this.store.update(() => {
       thread.projectId = target;
@@ -7225,6 +7280,15 @@ export class Engine {
   }
 
   private endTurn(thread: ChatThread, turn: Turn, status: Turn["status"]): void {
+    // A non-completed per-turn process has no owner that could keep its
+    // background commands alive; a head's session is stopped when the head
+    // finishes regardless of provider. Codex's ordinary durable session is
+    // the one case a mere turn interruption may leave them running.
+    if (
+      status !== "done" &&
+      (thread.hydraHead !== undefined || this.provider.descriptor.mode !== "codex")
+    )
+      this.captureStoppedBackgroundTasks(thread, turn.id);
     this.flushPendingChunk(thread.id);
     turn.status = status;
     const endedAt = Date.now();
@@ -10065,6 +10129,13 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
           ? "stopped"
           : "failed";
     this.hydraQuietTools.delete(head.id);
+    // Frozen finishHydraHead: the head's session goes away here. Commands
+    // it still reported as background work are therefore failures of this
+    // finish, not tasks that may keep holding the lead's job open.
+    const stoppedNow = this.captureStoppedBackgroundTasks(head, head.turn?.id);
+    const stoppedBackgroundTasks = [
+      ...new Set([...this.takeStoppedBackgroundTasks(head.id), ...stoppedNow]),
+    ].slice(0, 20);
     const lastAssistant = [...head.messages]
       .reverse()
       .find((m) => m.role === "assistant" && m.content.trim());
@@ -10088,6 +10159,8 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     info.stopReason = stalled ? "stalled" : undefined;
     if (stalled && !info.stalledNote) info.stalledNote = QUIET_STALL_NOTE;
     if (info.stalledNote) summary = `${info.stalledNote}\n\n${summary}`.trim();
+    if (stoppedBackgroundTasks.length)
+      summary = `${summary}\n\n[Tivano] Background commands this sub-agent left running were stopped when it finished: ${stoppedBackgroundTasks.join(", ")}. Their results are missing; rerun them if they matter.`.trim();
     info.status = outcome;
     info.summary = summary;
     info.toolCalls = head.messages.filter(
@@ -10642,9 +10715,9 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     const turn = thread.turn;
     if (turn && (turn.status === "running" || turn.status === "waiting-approval")) {
       this.checkpoints?.turnCancelled(threadId, turn.id);
+      this.captureStoppedBackgroundTasks(thread, turn.id);
       this.handles.get(threadId)?.cancel();
       this.handles.delete(threadId);
-      this.onProviderBackgroundTasks(threadId, []);
       this.endTurn(thread, turn, "cancelled");
     } else {
       this.finishHydraHead(thread, "cancelled");
@@ -11329,7 +11402,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
       thread.branchOrigin !== undefined &&
       (thread.providerThread === undefined || !hasProviderTurns);
     if (!this.provider.rollback || pendingBranchContinuation) {
-      this.provider.endSession?.(threadId);
+      this.endProviderSession(threadId);
       delete thread.providerThread;
       this.applyRewind(thread, removed);
       return;
@@ -11436,7 +11509,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
             !removed.has(cur.turn.id));
         if (nextThreadId === null || (cur.branchOrigin !== undefined && !hasRemainingProviderTurns)) {
           delete cur.providerThread;
-          this.provider.endSession?.(threadId);
+          this.endProviderSession(threadId);
         } else if (
           cur.providerThread &&
           nextThreadId !== cur.providerThread.codexThreadId
@@ -11454,7 +11527,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
           "The selected message has no Codex turn ID, so its history cannot be safely reverted.",
         );
       } else {
-        this.provider.endSession?.(threadId);
+        this.endProviderSession(threadId);
         delete thread.providerThread;
         this.applyRewind(thread, removed);
       }
