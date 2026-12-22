@@ -1,5 +1,8 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-11-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Ported from Tivano for macOS v3.4.0:
+// - Tivano/Core/Support/FileMentions.swift
+// - Tivano/App/Views/Composer/ComposerView.swift (refreshSuggestions word scan)
 // F05 / P1-26 @-mention suggestions — frozen ComposerView.refreshSuggestions
 // word scan + FileIndex.search scoring with byte-level ASCII search,
 // pre-built index caching, and a true pre-walk byte-presence filter.
@@ -16,37 +19,125 @@ export interface ThreadMentionToken {
   readonly end: number;
 }
 
-const THREAD_MENTION_RE = /@\[([^\]\r\n]+)\]\(tivano:\/\/thread\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\)/g;
+const THREAD_URL_PREFIX_UTF16 = "](tivano://thread/";
+const THREAD_UUID_LENGTH = 36;
+const MIN_THREAD_TOKEN_LENGTH = 2 + 1 + THREAD_URL_PREFIX_UTF16.length + THREAD_UUID_LENGTH + 1;
+
+function isHexDigit(unit: number): boolean {
+  return (
+    (unit >= 0x30 && unit <= 0x39) ||
+    (unit >= 0x41 && unit <= 0x46) ||
+    (unit >= 0x61 && unit <= 0x66)
+  );
+}
+
+function validThreadUuidAt(text: string, start: number): boolean {
+  for (let offset = 0; offset < THREAD_UUID_LENGTH; offset += 1) {
+    const unit = text.charCodeAt(start + offset);
+    if (offset === 8 || offset === 13 || offset === 18 || offset === 23) {
+      if (unit !== 0x2d) return false;
+    } else if (!isHexDigit(unit)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isUnicodeWhitespaceCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x09 && cp <= 0x0d) ||
+    cp === 0x20 ||
+    cp === 0x85 ||
+    cp === 0xa0 ||
+    cp === 0x1680 ||
+    (cp >= 0x2000 && cp <= 0x200a) ||
+    cp === 0x2028 ||
+    cp === 0x2029 ||
+    cp === 0x202f ||
+    cp === 0x205f ||
+    cp === 0x3000
+  );
+}
+
+function trimUnicodeWhitespace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isUnicodeWhitespaceCodePoint(text.charCodeAt(start))) start += 1;
+  while (end > start && isUnicodeWhitespaceCodePoint(text.charCodeAt(end - 1))) end -= 1;
+  return text.slice(start, end);
+}
 
 /** Frozen FileMentions.encodeThreadMention: whitespace is flattened and
  *  square brackets become parentheses so the markdown-link token cannot
  *  be broken by its own display title. */
 export function encodeThreadMentionToken(threadId: string, rawTitle: string): string {
   const cleaned = rawTitle
+    .replace(/\r\n/g, " ")
     .replace(/[\t\n\r\u000b\u000c\u0085\u2028\u2029]/g, " ")
     .replace(/\[/g, "(")
-    .replace(/\]/g, ")")
-    .trim();
-  const title = cleaned || "Untitled";
+    .replace(/\]/g, ")");
+  const trimmed = trimUnicodeWhitespace(cleaned);
+  const title = trimmed || "Untitled";
   return `@[${title}](tivano://thread/${threadId.toLowerCase()})`;
 }
 
-/** Scan exact thread tokens. Composer-generated titles cannot nest a
- *  closing bracket, so the bounded expression is equivalent for the
- *  tokens this build can emit. */
+/** Scan exact thread tokens with the frozen UTF-16 state machine: a '['
+ *  cannot nest inside a title, a newline abandons the candidate, and malformed
+ *  UUID/prefix bytes resume scanning instead of falling into a regex lane. */
 export function threadMentionTokens(text: string): ThreadMentionToken[] {
-  if (!text.includes("tivano://thread/")) return [];
+  const count = text.length;
+  if (count < MIN_THREAD_TOKEN_LENGTH) return [];
   const out: ThreadMentionToken[] = [];
-  THREAD_MENTION_RE.lastIndex = 0;
-  for (;;) {
-    const m = THREAD_MENTION_RE.exec(text);
-    if (!m) break;
-    out.push({
-      threadId: m[2]!.toLowerCase(),
-      title: m[1]!,
-      start: m.index,
-      end: m.index + m[0].length,
-    });
+  let i = 0;
+
+  while (i + MIN_THREAD_TOKEN_LENGTH <= count) {
+    if (text.charCodeAt(i) !== 0x40 || text.charCodeAt(i + 1) !== 0x5b) {
+      i += 1;
+      continue;
+    }
+
+    const titleStart = i + 2;
+    let j = titleStart;
+    let advanced = false;
+    while (j < count) {
+      const unit = text.charCodeAt(j);
+      if (unit === 0x5b) {
+        i = j > i + 1 && text.charCodeAt(j - 1) === 0x40 ? j - 1 : j;
+        advanced = true;
+        break;
+      }
+      if (unit === 0x0a || unit === 0x0d) {
+        i = j + 1;
+        advanced = true;
+        break;
+      }
+      if (unit === 0x5d) {
+        const uuidStart = j + THREAD_URL_PREFIX_UTF16.length;
+        const closeParenIndex = uuidStart + THREAD_UUID_LENGTH;
+        if (
+          j > titleStart &&
+          closeParenIndex < count &&
+          text.charCodeAt(closeParenIndex) === 0x29 &&
+          text.startsWith(THREAD_URL_PREFIX_UTF16, j) &&
+          validThreadUuidAt(text, uuidStart)
+        ) {
+          const tokenEnd = closeParenIndex + 1;
+          out.push({
+            threadId: text.slice(uuidStart, uuidStart + THREAD_UUID_LENGTH).toLowerCase(),
+            title: text.slice(titleStart, j),
+            start: i,
+            end: tokenEnd,
+          });
+          i = tokenEnd;
+        } else {
+          i = j + 1;
+        }
+        advanced = true;
+        break;
+      }
+      j += 1;
+    }
+    if (!advanced) break;
   }
   return out;
 }
@@ -452,4 +543,279 @@ export function scoreMentionPaths(
     insertBest(best, path, score - Math.min(path.length, 99), limit);
   }
   return best.map((b) => b.path);
+}
+
+export interface FileMentionToken {
+  readonly path: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+export type FileMentionResolver = (path: string) => boolean | null | undefined;
+
+const MAX_SPACES_IN_FILE_MENTION_PATH = 6;
+
+function codePointWidth(text: string, index: number): number {
+  return (text.codePointAt(index) ?? 0) > 0xffff ? 2 : 1;
+}
+
+function isWhitespaceAt(text: string, index: number): boolean {
+  const cp = text.codePointAt(index);
+  return cp !== undefined && isUnicodeWhitespaceCodePoint(cp);
+}
+
+function nextNonWhitespaceEnd(text: string, start: number): number {
+  let cursor = start;
+  while (cursor < text.length && !isWhitespaceAt(text, cursor)) {
+    cursor += codePointWidth(text, cursor);
+  }
+  return cursor;
+}
+
+/**
+ * Frozen FileMentions.tokens: `@` begins a candidate only at whitespace or
+ * text start. The initial whitespace-free path can extend over at most six
+ * single spaces, always preferring the longest candidate the resolver knows.
+ * The resolver's non-null boolean is significant to callers (directory/file),
+ * but either non-null value means the candidate exists.
+ */
+export function fileMentionTokens(text: string, resolve: FileMentionResolver): FileMentionToken[] {
+  const tokens: FileMentionToken[] = [];
+  let index = 0;
+  let atBoundary = true;
+  while (index < text.length) {
+    const cp = text.codePointAt(index) ?? 0;
+    if (cp === 0x40 && atBoundary) {
+      const tokenStart = index;
+      const pathStart = index + 1;
+      let cursor = nextNonWhitespaceEnd(text, pathStart);
+      if (cursor > pathStart) {
+        let matchEnd: number | null = null;
+        if (resolve(text.slice(pathStart, cursor)) != null) matchEnd = cursor;
+        let probe = cursor;
+        for (let spaces = 0; spaces < MAX_SPACES_IN_FILE_MENTION_PATH; spaces += 1) {
+          if (text[probe] !== " ") break;
+          const nextStart = probe + 1;
+          if (nextStart >= text.length || isWhitespaceAt(text, nextStart)) break;
+          const nextEnd = nextNonWhitespaceEnd(text, nextStart);
+          const candidate = text.slice(pathStart, nextEnd);
+          if (resolve(candidate) != null) matchEnd = nextEnd;
+          probe = nextEnd;
+        }
+        if (matchEnd !== null) {
+          tokens.push({ path: text.slice(pathStart, matchEnd), start: tokenStart, end: matchEnd });
+          cursor = matchEnd;
+        }
+      }
+      index = Math.max(cursor, tokenStart + 1);
+      atBoundary = false;
+      continue;
+    }
+    atBoundary = isWhitespaceAt(text, index);
+    index += codePointWidth(text, index);
+  }
+  return tokens;
+}
+
+export type InlineContextToken =
+  | { kind: "file"; path: string }
+  | { kind: "thread"; threadId: string; title: string };
+
+/** Frozen FileMentions.inlineTokens: thread links win overlapping ranges. */
+export function inlineFileMentionTokens(
+  text: string,
+  resolve?: FileMentionResolver,
+): { start: number; end: number; token: InlineContextToken }[] {
+  const threadTokens = threadMentionTokens(text).map((entry) => ({
+    start: entry.start,
+    end: entry.end,
+    token: { kind: "thread" as const, threadId: entry.threadId, title: entry.title },
+  }));
+  const used = threadTokens.map((entry) => ({ start: entry.start, end: entry.end }));
+  const out: { start: number; end: number; token: InlineContextToken }[] = [...threadTokens];
+  if (resolve) {
+    for (const file of fileMentionTokens(text, resolve)) {
+      const overlaps = used.some((range) => file.start < range.end && range.start < file.end);
+      if (overlaps) continue;
+      out.push({ start: file.start, end: file.end, token: { kind: "file", path: file.path } });
+      used.push({ start: file.start, end: file.end });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/** Frozen FileMentions.removingToken: remove every bounded occurrence,
+ *  consume one following literal space, then collapse repeated double spaces. */
+export function removingFileMentionToken(rawToken: string, text: string): string {
+  if (!rawToken || !text) return text;
+  const parsedThread = threadMentionTokens(rawToken);
+  const isThreadToken = parsedThread.length === 1 && parsedThread[0]!.start === 0 && parsedThread[0]!.end === rawToken.length;
+  const needsWhitespaceBoundaries = !isThreadToken && rawToken.startsWith("@");
+
+  let result = "";
+  let copyStart = 0;
+  let searchStart = 0;
+  let removedAny = false;
+  while (searchStart < text.length) {
+    const found = text.indexOf(rawToken, searchStart);
+    if (found < 0) break;
+    const end = found + rawToken.length;
+    if (needsWhitespaceBoundaries) {
+      const leadingOk = found === 0 || isWhitespaceAt(text, found - 1);
+      const trailingOk = end === text.length || isWhitespaceAt(text, end);
+      if (!leadingOk || !trailingOk) {
+        searchStart = found + 1;
+        continue;
+      }
+    }
+
+    result += text.slice(copyStart, found);
+    let next = end;
+    if (next < text.length && text[next] === " ") next += 1;
+    copyStart = next;
+    searchStart = next;
+    removedAny = true;
+  }
+
+  if (!removedAny) return text;
+  result += text.slice(copyStart);
+  while (result.includes("  ")) result = result.split("  ").join(" ");
+  return result;
+}
+
+/** Windows counterpart of `(path as NSString).lastPathComponent` for the
+ *  POSIX-style relative mention paths used by git and FileIndex. A backslash
+ *  is ordinary file-name text here, never a separator. */
+export function fileMentionLastPathComponent(path: string): string {
+  let trimmed = path;
+  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
+  if (!trimmed) return path;
+  const parts = trimmed.split("/").filter(Boolean);
+  return parts[parts.length - 1] ?? trimmed;
+}
+
+/** Frozen FileMentions.parentDirectory: the complete parent path. */
+export function parentDirectory(path: string): string {
+  let trimmed = path;
+  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
+  if (!trimmed) return "";
+  const parts = trimmed.split("/").filter(Boolean);
+  const parents = parts.slice(0, -1);
+  return parents.join("/");
+}
+
+export interface FileMentionSuggestionPlacement {
+  readonly width: number;
+  readonly height: number;
+  readonly opensAbove: boolean;
+}
+
+export interface FileMentionLabel {
+  readonly name: string;
+  readonly detail: string | null;
+}
+
+/**
+ * Frozen FileMentions.labels: duplicate basenames grow only colliding
+ * entries one parent component at a time. Parents stay in path order, so a
+ * depth-two detail is `a/one` for `a/one/index.ts`; a row that already
+ * became unique at `two` does not grow merely because another pair did.
+ */
+export function fileMentionLabels(paths: readonly string[]): Record<string, FileMentionLabel> {
+  const uniquePaths: string[] = [];
+  const seen = new Set<string>();
+  for (const path of paths) {
+    if (seen.has(path)) continue;
+    seen.add(path);
+    uniquePaths.push(path);
+  }
+
+  const entries = uniquePaths.map((path) => {
+    let trimmed = path;
+    while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
+    const parts = trimmed ? trimmed.split("/").filter(Boolean) : [];
+    return {
+      path,
+      base: parts[parts.length - 1] ?? (trimmed || path),
+      parents: parts.slice(0, -1),
+    };
+  });
+  const groups = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const rows = groups.get(entry.base) ?? [];
+    rows.push(entry);
+    groups.set(entry.base, rows);
+  }
+
+  const labels: Record<string, FileMentionLabel> = {};
+  const detailAt = (entry: (typeof entries)[number], depth: number): string | null =>
+    depth === 0 ? null : entry.parents.slice(Math.max(0, entry.parents.length - depth)).join("/");
+
+  for (const rows of groups.values()) {
+    if (rows.length === 1) {
+      labels[rows[0]!.path] = { name: rows[0]!.base, detail: null };
+      continue;
+    }
+    const depths: number[] = rows.map((row) => (row.parents.length === 0 ? 0 : 1));
+    for (;;) {
+      const buckets = new Map<string | null, number[]>();
+      rows.forEach((row, index) => {
+        const key = detailAt(row, depths[index]!);
+        const bucket = buckets.get(key) ?? [];
+        bucket.push(index);
+        buckets.set(key, bucket);
+      });
+
+      let grew = false;
+      for (const bucket of buckets.values()) {
+        if (bucket.length <= 1) continue;
+        for (const index of bucket) {
+          if (depths[index]! < rows[index]!.parents.length) {
+            depths[index] = depths[index]! + 1;
+            grew = true;
+          }
+        }
+      }
+      if (!grew) {
+        rows.forEach((row, index) => {
+          labels[row.path] = { name: row.base, detail: detailAt(row, depths[index]!) };
+        });
+        break;
+      }
+    }
+  }
+  return labels;
+}
+
+/** Frozen FileMentions.suggestionPlacement: width clamps to the composer,
+ * height to the larger usable side, and the menu opens above whenever the
+ * frozen 148px threshold or tie rule says it can. */
+export function fileMentionSuggestionPlacement(options: {
+  desiredHeight: number;
+  preferredWidth?: number;
+  containerWidth: number;
+  spaceAbove?: number | undefined;
+  spaceBelow?: number | undefined;
+  minAboveHeight?: number;
+}): FileMentionSuggestionPlacement {
+  const preferredWidth = options.preferredWidth ?? 450;
+  const minAboveHeight = options.minAboveHeight ?? 148;
+  const width = options.containerWidth > 0
+    ? Math.min(preferredWidth, Math.max(300, Math.floor(options.containerWidth)))
+    : preferredWidth;
+  if (options.spaceAbove === undefined || options.spaceBelow === undefined) {
+    return { width, height: options.desiredHeight, opensAbove: true };
+  }
+  if (options.spaceAbove >= minAboveHeight || options.spaceAbove >= options.spaceBelow) {
+    return {
+      width,
+      height: Math.min(options.desiredHeight, Math.max(70, Math.floor(options.spaceAbove))),
+      opensAbove: true,
+    };
+  }
+  return {
+    width,
+    height: Math.min(options.desiredHeight, Math.max(70, Math.floor(options.spaceBelow))),
+    opensAbove: false,
+  };
 }

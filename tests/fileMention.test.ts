@@ -13,9 +13,18 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   compileMentionIndex,
   containsBytes,
+  encodeThreadMentionToken,
+  fileMentionLabels,
+  fileMentionLastPathComponent,
+  fileMentionSuggestionPlacement,
+  fileMentionTokens,
+  inlineFileMentionTokens,
   mentionQueryAt,
+  parentDirectory,
+  removingFileMentionToken,
   scoreMentionIndex,
   scoreMentionPaths,
+  threadMentionTokens,
 } from "../src/shared/fileMention";
 import { FileIndexService } from "../src/main/fileIndex";
 import { DownloadsService } from "../src/main/downloadsService";
@@ -362,5 +371,146 @@ describe("DownloadsService (frozen RecentDownloads)", () => {
     const svc = new DownloadsService(null);
     expect(await svc.list()).toEqual([]);
     expect(svc.dir()).toBeNull();
+  });
+});
+
+describe("fileMentionTokens (v3.4.0 FileMentions.swift)", () => {
+  const resolver = (known: readonly string[]) => {
+    const set = new Set(known);
+    return (candidate: string) => (set.has(candidate) ? false : null);
+  };
+
+  it("requires a whitespace or text-start boundary before @", () => {
+    const tokens = fileMentionTokens("mail a@src/no.ts but @src/yes.ts", resolver(["src/no.ts", "src/yes.ts"]));
+    expect(tokens).toEqual([{ path: "src/yes.ts", start: 21, end: 32 }]);
+  });
+
+  it("resolves names containing quotes and backslashes literally, with no regex escaping", () => {
+    const quoted = 'src/quote"file.ts';
+    const backslashed = "src/back\\slash.ts";
+    const text = `use @${quoted} and @${backslashed} now`;
+    const tokens = fileMentionTokens(text, resolver([quoted, backslashed]));
+    expect(tokens.map((token) => token.path)).toEqual([quoted, backslashed]);
+    expect(tokens.map((token) => text.slice(token.start, token.end))).toEqual([`@${quoted}`, `@${backslashed}`]);
+  });
+
+  it("prefers the longest known path across spaces", () => {
+    const short = "docs/release";
+    const long = "docs/release notes final.md";
+    const text = `open @${long} please`;
+    const tokens = fileMentionTokens(text, resolver([short, long]));
+    expect(tokens).toHaveLength(1);
+    expect(tokens[0]!.path).toBe(long);
+    expect(text.slice(tokens[0]!.start, tokens[0]!.end)).toBe(`@${long}`);
+  });
+
+  it("extends over at most six single spaces exactly like the frozen scanner", () => {
+    const six = "a b c d e f g";
+    const seven = "a b c d e f g h";
+    const sixTokens = fileMentionTokens(`@${six}`, resolver([six]));
+    expect(sixTokens.map((token) => token.path)).toEqual([six]);
+    const sevenTokens = fileMentionTokens(`@${seven}`, resolver([seven]));
+    expect(sevenTokens).toEqual([]);
+  });
+
+  it("uses Unicode White_Space boundaries, including NEL but not FEFF", () => {
+    const tokens = fileMentionTokens("x\u0085@src/a.ts y\ufeff@src/no.ts", resolver(["src/a.ts", "src/no.ts"]));
+    expect(tokens.map((token) => token.path)).toEqual(["src/a.ts"]);
+  });
+
+  it("reports UTF-16 ranges across astral characters", () => {
+    const text = "😀 @src/a.ts";
+    const tokens = fileMentionTokens(text, resolver(["src/a.ts"]));
+    expect(tokens).toEqual([{ path: "src/a.ts", start: 3, end: 12 }]);
+    expect(text.slice(3, 12)).toBe("@src/a.ts");
+  });
+
+  it("thread mention links win overlapping inline ranges", () => {
+    const thread = "12345678-1234-1234-1234-123456789abc";
+    const raw = `@[Chat](tivano://thread/${thread})`;
+    const tokens = inlineFileMentionTokens(`${raw} @src/a.ts`, (candidate) => (candidate === "src/a.ts" ? false : null));
+    expect(tokens.map((entry) => entry.token)).toEqual([
+      { kind: "thread", threadId: thread, title: "Chat" },
+      { kind: "file", path: "src/a.ts" },
+    ]);
+  });
+
+  it("removing a token consumes one following space and collapses double spaces", () => {
+    expect(removingFileMentionToken("@src/a.ts", "open @src/a.ts now")).toBe("open now");
+    expect(removingFileMentionToken("@src/a.ts", "x@src/a.ts")).toBe("x@src/a.ts");
+    expect(removingFileMentionToken("@src/a.ts", "open  @src/a.ts  now")).toBe("open now");
+  });
+});
+
+describe("file mention labels", () => {
+  it("duplicate basenames gain the nearest unique parent suffix", () => {
+    const labels = fileMentionLabels([
+      "a/one/index.ts",
+      "b/two/index.ts",
+      "x/one/index.ts",
+      "solo.ts",
+    ]);
+    expect(labels["a/one/index.ts"]).toEqual({ name: "index.ts", detail: "a/one" });
+    expect(labels["b/two/index.ts"]).toEqual({ name: "index.ts", detail: "two" });
+    expect(labels["x/one/index.ts"]).toEqual({ name: "index.ts", detail: "x/one" });
+    expect(labels["solo.ts"]).toEqual({ name: "solo.ts", detail: null });
+  });
+
+  it("parentDirectory reports the nearest containing component", () => {
+    expect(parentDirectory("deep/nested/file.ts")).toBe("deep/nested");
+    expect(parentDirectory("file.ts")).toBe("");
+    expect(parentDirectory("deep/nested/")).toBe("deep");
+  });
+
+  it("lastPathComponent treats quotes and backslashes as file-name text", () => {
+    expect(fileMentionLastPathComponent("src/quo\"te.ts")).toBe("quo\"te.ts");
+    expect(fileMentionLastPathComponent("src/back\\slash.ts")).toBe("back\\slash.ts");
+    expect(parentDirectory("src/back\\slash.ts")).toBe("src");
+    expect(parentDirectory("quo\"te.ts")).toBe("");
+  });
+});
+
+describe("thread token scanner and suggestion placement fidelity", () => {
+  it("encoding collapses a CRLF newline pair to one space and protects brackets", () => {
+    const id = "12345678-1234-1234-1234-123456789abc";
+    expect(encodeThreadMentionToken(id, "A [bracket]\r\nnext")).toBe(
+      `@[A (bracket) next](tivano://thread/${id})`,
+    );
+  });
+
+  it("malformed nested brackets resume at an inner valid token", () => {
+    const id = "12345678-1234-1234-1234-123456789abc";
+    const valid = `@[Good](tivano://thread/${id})`;
+    const tokens = threadMentionTokens(`@[broken ${valid} tail`);
+    expect(tokens).toHaveLength(1);
+    expect(tokens[0]).toMatchObject({ threadId: id, title: "Good" });
+  });
+
+  it("accepts uppercase hex UUIDs as lowercase ids and rejects malformed shapes", () => {
+    const upper = "12345678-1234-ABCD-1234-123456789ABC";
+    const valid = `@[Good](tivano://thread/${upper})`;
+    expect(threadMentionTokens(valid)).toMatchObject([
+      { threadId: upper.toLowerCase(), title: "Good", start: 0, end: valid.length },
+    ]);
+    expect(threadMentionTokens("@[Bad](tivano://thread/not-a-uuid)")).toEqual([]);
+  });
+
+  it("width, height and side follow the frozen 450/300/148/70 constants", () => {
+    expect(fileMentionSuggestionPlacement({
+      desiredHeight: 300,
+      containerWidth: 240,
+      spaceAbove: 150,
+      spaceBelow: 400,
+    })).toEqual({ width: 300, height: 150, opensAbove: true });
+    expect(fileMentionSuggestionPlacement({
+      desiredHeight: 300,
+      containerWidth: 500,
+      spaceAbove: 100,
+      spaceBelow: 120,
+    })).toEqual({ width: 450, height: 120, opensAbove: false });
+    expect(fileMentionSuggestionPlacement({
+      desiredHeight: 300,
+      containerWidth: 500,
+    })).toEqual({ width: 450, height: 300, opensAbove: true });
   });
 });

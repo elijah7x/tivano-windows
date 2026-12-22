@@ -740,6 +740,26 @@ describe("P0-11 per-turn change summary", () => {
     expect(sum?.deletions).toBe(1);
   });
 
+  it("counts CRLF hunk content through the same parser the diff view uses", async () => {
+    const patch = [
+      "--- a/a.ts",
+      "+++ b/a.ts",
+      "@@ -1,1 +1,2 @@",
+      "---old literal",
+      "+new",
+      "+++new literal",
+      "",
+    ].join("\r\n");
+    const { coord, ledger } = rig({
+      diffImpl: async () => ({ kind: "text", patch }),
+    });
+    seedComplete(ledger, "tu-1", "b1", "e1", ["a.ts"]);
+    const sum = await coord.turnChangeSummary("th-1", "tu-1");
+    expect(sum?.files).toEqual([{ path: "a.ts", additions: 2, deletions: 1, binary: false }]);
+    expect(sum?.additions).toBe(2);
+    expect(sum?.deletions).toBe(1);
+  });
+
   it("stays absent for unknown, incomplete, empty or grant-drifted records", async () => {
     const { coord, ledger } = rig({
       diffImpl: async () => ({ kind: "text", patch: "@@ -1 +1 @@\n-a\n+b" }),

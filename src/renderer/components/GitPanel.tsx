@@ -16,6 +16,7 @@ import type {
 } from "../../shared/types";
 import { api } from "../client";
 import { useT } from "../locale";
+import { stripDiffCarriageReturns } from "../../shared/diffParser";
 import { GitActionsMenu } from "./GitActionsMenu";
 
 type TFunc = ReturnType<typeof useT>;
@@ -403,7 +404,7 @@ export function GitPanel(props: { thread: ChatThread; readOnly: boolean; threadS
               <>
                 {diff.kind === "text" && (
                   <pre className="git-patch">
-                    {diff.patch!.split("\n").map((line, i) => (
+                    {stripDiffCarriageReturns(diff.patch!).split("\n").map((line, i) => (
                       <div
                         key={i}
                         className={

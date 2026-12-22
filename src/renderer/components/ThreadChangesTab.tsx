@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CheckpointDiffView, CheckpointRecordView } from "../../shared/types";
 import { api } from "../client";
 import { useT } from "../locale";
+import { parseDiffHunks } from "../../shared/diffParser";
 
 type Summary = {
   files: {
@@ -47,53 +48,34 @@ function changeKind(file: Summary["files"][number]): "added" | "deleted" | "modi
   return "modified";
 }
 
-/** Render the unified patch with frozen DiffLinesView-style old/new line
- *  number gutters. File metadata lines are not content rows. */
+/** Render the unified patch through the frozen DiffParser/DiffLinesView
+ *  line model. The parser strips one CR before LF, so CRLF and mixed-EOL
+ *  files paint the same text rows without stray carriage-return glyphs, and
+ *  these rows are exactly what the summary counts count. */
 function DiffLines(props: { patch: string }): React.JSX.Element {
-  let oldLine = 0;
-  let newLine = 0;
+  const parsed = parseDiffHunks(props.patch, "changes");
   const rows: React.JSX.Element[] = [];
-  const lines = props.patch.split("\n");
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    if (
-      line.startsWith("diff --git") ||
-      line.startsWith("index ") ||
-      line.startsWith("---") ||
-      line.startsWith("+++") ||
-      line === ""
-    ) continue;
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      rows.push(
-        <div key={i} className="tc-diff-row hn">
-          <span className="tc-diff-num" />
-          <span className="tc-diff-num" />
-          <span className="tc-diff-marker" />
-          <span className="tc-diff-text">{line}</span>
-        </div>,
-      );
-      continue;
-    }
-    const addition = line.startsWith("+");
-    const deletion = line.startsWith("-");
-    const oldShown = addition ? "" : String(oldLine);
-    const newShown = deletion ? "" : String(newLine);
+  let key = 0;
+  for (const hunk of parsed.hunks) {
     rows.push(
-      <div key={i} className={`tc-diff-row ${addition ? "pl" : deletion ? "mi" : "ctx"}`}>
-        <span className="tc-diff-num">{oldShown}</span>
-        <span className="tc-diff-num">{newShown}</span>
-        <span className="tc-diff-marker">{addition ? "+" : deletion ? "−" : ""}</span>
-        <span className="tc-diff-text">{line.slice(1) || " "}</span>
+      <div key={key++} className="tc-diff-row hn">
+        <span className="tc-diff-num" />
+        <span className="tc-diff-num" />
+        <span className="tc-diff-marker" />
+        <span className="tc-diff-text">{hunk.header}</span>
       </div>,
     );
-    if (addition) newLine += 1;
-    else if (deletion) oldLine += 1;
-    else {
-      oldLine += 1;
-      newLine += 1;
+    for (const line of hunk.lines) {
+      const addition = line.kind === "addition";
+      const deletion = line.kind === "deletion";
+      rows.push(
+        <div key={key++} className={`tc-diff-row ${addition ? "pl" : deletion ? "mi" : "ctx"}`}>
+          <span className="tc-diff-num">{line.oldNumber == null ? "" : String(line.oldNumber)}</span>
+          <span className="tc-diff-num">{line.newNumber == null ? "" : String(line.newNumber)}</span>
+          <span className="tc-diff-marker">{addition ? "+" : deletion ? "−" : ""}</span>
+          <span className="tc-diff-text">{line.text || " "}</span>
+        </div>,
+      );
     }
   }
   return <pre className="git-patch ckpt-diff">{rows}</pre>;
