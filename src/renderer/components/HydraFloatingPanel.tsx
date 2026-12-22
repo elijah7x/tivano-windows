@@ -105,7 +105,7 @@ export function HydraFloatingPanel(props: {
   /** Team: dismiss while work continues. Popped out: put the head back. */
   onDismiss: () => void;
   readOnly?: boolean | undefined;
-  mode?: "mock" | "synthetic-stdio" | "codex" | "claude" | undefined;
+  mode?: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp" | undefined;
   settings?: Settings | undefined;
   placement: Point & Size & { zIndex?: number | undefined };
   panelKey: HydraColumnPanelKey;

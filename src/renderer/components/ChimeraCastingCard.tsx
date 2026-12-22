@@ -13,7 +13,7 @@ import { ChromeCheckbox, ChromeSelect } from "./ChromeControls";
 export function ChimeraCastingCard(props: {
   threadId: string;
   casting: ChimeraCasting;
-  mode: "mock" | "synthetic-stdio" | "codex" | "claude";
+  mode: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp";
   readOnly?: boolean | undefined;
 }): React.JSX.Element {
   const t = useT();

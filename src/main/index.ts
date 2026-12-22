@@ -54,6 +54,8 @@ import {
 import { CodexAppServerProvider } from "./codexAppServerProvider";
 import { ClaudeCodeProvider, type ClaudeRuntimeConfig } from "./claudeCodeProvider";
 import { resolveClaudeRuntime } from "./claudeRuntimeConfig";
+import { AcpProvider } from "./acpProvider";
+import { buildOpenCodeEnvironment, detectOpenCodeExecutable } from "./acpRuntimeConfig";
 import { probeCodexInstallation } from "./codexStatusProbe";
 import { CodexAccountsManager } from "./codexAccounts";
 import { createCodexAccountRuntime } from "./codexAccountRuntime";
@@ -112,6 +114,7 @@ import { StorageService } from "./storageService";
 
 import { resolveDataRoot } from "./appDataPaths";
 import { probeAndAttestPackagedJobHelper, disposeJobHelperProbes } from "./packagedJobHelper";
+import { makeJobHelperSpawnImpl } from "./providerProcessLifecycle";
 import { packagedJobHelperTestLayout } from "./packagedJobHelperTestHook";
 import { mainT } from "./mainStrings";
 import { presentMainWindowForQuickHandoff } from "./mainWindowFocus";
@@ -391,10 +394,16 @@ async function makeProvider(): Promise<ProviderAdapter> {
       codexHomeForLaunch: () => codexAccounts?.activeHome() ?? codexRuntime?.codexHome,
     });
     codexProviderInstance = codexAdapter;
-    // Claude joins the same frozen registry boundary as an independently
-    // owned provider. Its runtime is pinned at launch like Codex's: explicit
-    // fixture/executable first, ordinary native CLI discovery second, never a
-    // renderer-supplied path or shell shim.
+    // Frozen ProviderRegistry: turns are routed through the registry boundary
+    // so each thread's persisted provider identity owns its session and a
+    // missing/unknown provider fails closed instead of substituting another CLI.
+    const bindings: { id: "codex" | "claude" | "opencode"; adapter: ProviderAdapter }[] = [
+      { id: "codex", adapter: codexAdapter },
+    ];
+
+    // Claude joins as an independently owned provider. Its runtime is pinned
+    // at launch like Codex's: explicit fixture/executable first, ordinary
+    // native CLI discovery second, never a renderer-supplied path or shell shim.
     claudeRuntime = resolveClaudeRuntime(process.env, dataRoot, {
       ...(treeCapability ? { treeCapability } : {}),
     });
@@ -427,13 +436,27 @@ async function makeProvider(): Promise<ProviderAdapter> {
       endAccountProcess: (accountId) => claudeAccounts?.endProcess(accountId),
     });
     claudeProviderInstance = claudeAdapter;
-    // Frozen ProviderRegistry: turns are routed through the registry boundary
-    // so each thread's persisted provider identity owns its session and a
-    // missing/unknown provider fails closed instead of substituting another CLI.
-    return composeProviderAdapters("codex", [
-      { id: "codex", adapter: codexAdapter },
-      { id: "claude", adapter: claudeAdapter },
-    ]);
+    bindings.push({ id: "claude", adapter: claudeAdapter });
+
+    // OpenCode joins only when a native executable is discoverable at launch
+    // and the attested job-helper can contain its process tree; no executable
+    // ever comes from renderer input and there is no direct-spawn fallback.
+    const openCodeExecutable = await detectOpenCodeExecutable();
+    if (openCodeExecutable && treeCapability?.supported && treeCapability.helperPath) {
+      bindings.push({
+        id: "opencode",
+        adapter: new AcpProvider({
+          provider: "opencode",
+          executable: openCodeExecutable,
+          environment: buildOpenCodeEnvironment(openCodeExecutable),
+          clientVersion: app.getVersion(),
+          sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+          lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+          bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+        }),
+      });
+    }
+    return composeProviderAdapters("codex", bindings);
   }
   if (explicitProvider !== "synthetic-stdio") {
     const mockOpts: ConstructorParameters<typeof MockProvider>[0] = {};

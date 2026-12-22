@@ -1830,6 +1830,13 @@ const zhHans: Record<string, string> = {
   "MiniMax Code failed during %@ (ACP %d). %@": "MiniMax Code 在 %@ 阶段失败（ACP %d）。%@",
   "MCP servers skipped for this session because their command was not found on PATH: %@": "以下 MCP 服务器的命令未在 PATH 中找到，本次会话已跳过：%@",
   "This ACP agent cannot resume the original session.": "此 ACP 智能体无法恢复原会话。",
+  "ACP session is not running": "ACP 会话未在运行",
+  "ACP session already has an active turn": "ACP 会话已有正在运行的轮次",
+  "Tool-free reporting is not enabled for %@ in Tivano.": "Tivano 尚未为 %@ 启用无工具汇报。",
+  "This version of %@ does not accept images. Update %@ to send images.": "此版本的 %@ 不支持图片。请更新 %@ 后再发送图片。",
+  "The agent turn failed.": "智能体本轮失败。",
+  "The agent exited.": "智能体已退出。",
+  "The agent process exited.": "智能体进程已退出。",
   "model": "模型",
   "fast": "快速",
   "The account changes could not be saved. Try again.": "无法保存账号更改，请重试。",
@@ -3080,6 +3087,8 @@ const ERROR_TEMPLATE_KEYS = [
   "editor is not available: %@",
   "could not open %@: %@",
   "network folders are not supported as project folders: %@",
+  "Tool-free reporting is not enabled for %@ in Tivano.",
+  "This version of %@ does not accept images. Update %@ to send images.",
 ] as const;
 
 let errorTemplates: { key: string; re: RegExp }[] | undefined;
