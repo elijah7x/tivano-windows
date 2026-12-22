@@ -1187,7 +1187,9 @@ export function validateTurnSegment(parsed: unknown): TurnSegmentDoc {
 }
 
 /** Validate the head document: shape, capacities, marker and the
- *  head-level relational rules (id uniqueness, project refs, selection).
+ *  head-level relational rules (id uniqueness and project refs). Selection
+ *  referential integrity belongs to Store.open(): the hot index alone is not
+ *  authoritative once archived rows live in the cold partition.
  *  Per-thread message/turn integrity runs after hydration. */
 export function validateStoreHead(parsed: unknown): StoreHead {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
@@ -1250,8 +1252,6 @@ export function validateStoreHead(parsed: unknown): StoreHead {
         turn: t.turn ?? null,
       });
   }
-  if (doc.ui.selectedThreadId !== null && !threadIds.has(doc.ui.selectedThreadId))
-    throw new CorruptStoreError(`ui.selectedThreadId points at unknown thread`);
   return doc;
 }
 

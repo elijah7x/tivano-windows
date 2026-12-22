@@ -360,6 +360,30 @@ describe("segmented turn storage (F30)", () => {
     expect(reopened.result.data.threads[0]?.isArchived).not.toBe(true);
   });
 
+  it("reopens cleanly when the selected thread lives only in the cold store", () => {
+    const root = freshRoot();
+    const archived = randomUUID();
+    const { store } = openStore(root);
+    store.update((d) => {
+      d.threads.push({ ...baseThread(archived, [msg("a", "user")]), isArchived: true } as never);
+      d.ui.selectedThreadId = archived;
+    });
+    store.flushNow();
+    store.close();
+
+    const hot = JSON.parse(readFileSync(join(root, "store.json"), "utf8")) as {
+      threads: { id: string }[];
+      ui: { selectedThreadId: string | null };
+    };
+    expect(hot.threads).toEqual([]);
+    expect(hot.ui.selectedThreadId).toBe(archived);
+
+    const reopened = openStore(root);
+    expect(reopened.result.data.ui.selectedThreadId).toBe(archived);
+    expect(reopened.result.data.threads.map((t) => t.id)).toEqual([archived]);
+    expect(reopened.result.data.threads[0]?.isArchived).toBe(true);
+  });
+
   it("does not rewrite the cold partition for an active-only save after restart", () => {
     const root = freshRoot();
     const active = randomUUID();

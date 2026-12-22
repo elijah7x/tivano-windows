@@ -511,6 +511,9 @@ export class Store {
       } else {
         for (const t of hotHead.threads) this.partitionLocation.set(t.id, "hot");
       }
+      const mergedThreadIds = new Set(mergedThreads.map((t) => t.id));
+      if (hotHead.ui.selectedThreadId !== null && !mergedThreadIds.has(hotHead.ui.selectedThreadId))
+        throw new CorruptStoreError(`ui.selectedThreadId points at unknown thread`);
       // Partition generations and the cold-partition marker are write-path
       // metadata, not library state. They stay out of the in-memory document
       // so ordinary feature code can never edit or persist them accidentally.
