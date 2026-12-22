@@ -141,7 +141,9 @@ tivano agent run [--json] --cwd DIR [--model ID] [--session SID]
   provider, model, cwd, system prompt, additional directories and shell policy
   all match; idle sessions are released after 30 minutes. `--strict-session`
   turns an expired or mismatched session into `session_expired` instead of
-  silently starting a new one.
+  silently starting a new one. An omitted `--model` resolves to the catalog's
+  default model, so explicit and implicit runs share a session; a follow-up
+  that names its session but no model keeps that session's model.
 - Bounded: prompts up to 900,000 bytes; only the app's bound provider is
   listed; the CLI does not start the app yet — when Tivano is not running
   it reports `app_unavailable`.

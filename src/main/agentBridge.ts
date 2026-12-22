@@ -106,8 +106,7 @@ export function decodeAgentModel(id: string): { provider: string; model?: string
   return model ? { provider: id.slice(0, slash), model } : { provider: id.slice(0, slash) };
 }
 
-/** Frozen sanitizeError: no ANSI, no secrets, one line, ≤300 chars. */
-export function sanitizeAgentError(raw: string): string {
+function sanitizeAgentText(raw: string, maxLength: number, emptyFallback: string): string {
   let s = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
   for (const re of [
     /\bBearer\s+[A-Za-z0-9._\-+/=]{8,}/gi,
@@ -116,8 +115,16 @@ export function sanitizeAgentError(raw: string): string {
   ])
     s = s.replace(re, "[redacted]");
   s = s.split(/\s+/).filter(Boolean).join(" ");
-  if (!s) return "Provider error.";
-  return s.length > MAX_ERROR ? s.slice(0, MAX_ERROR - 1) + "…" : s;
+  if (!s) return emptyFallback;
+  return s.length > maxLength ? s.slice(0, maxLength - 1) + "…" : s;
+}
+/** Frozen sanitizeError: no ANSI, no secrets, one line, ≤300 chars. */
+export function sanitizeAgentError(raw: string): string {
+  return sanitizeAgentText(raw, MAX_ERROR, "Provider error.");
+}
+/** Frozen ControlAgentEvent.maxToolSummaryLength (500). */
+function sanitizeAgentToolSummary(raw: string): string {
+  return sanitizeAgentText(raw, 500, "");
 }
 
 /** Frozen approvalOptionID: file changes are approved; shell commands are
@@ -331,6 +338,10 @@ export class EphemeralAgentRunner {
       return err("bad_request", "allowShell must be a boolean.");
     if (req.strictSession !== undefined && typeof req.strictSession !== "boolean")
       return err("bad_request", "strictSession must be a boolean.");
+    if (req.model !== undefined && typeof req.model !== "string")
+      return err("bad_request", "model must be a string.");
+    if (req.session !== undefined && typeof req.session !== "string")
+      return err("bad_request", "session must be a string.");
     let cwd: string;
     try {
       cwd = await realpath(req.cwd);
@@ -342,10 +353,11 @@ export class EphemeralAgentRunner {
     const seenDirs = new Set([dirKey(cwd)]);
     const addDirs: string[] = [];
     for (const rawDir of req.addDirs ?? []) {
-      if (typeof rawDir !== "string" || /^(?:\\\\|\/\/|file:)/i.test(rawDir) || !isAbsoluteFor(rawDir, this.platform))
+      const trimmed = typeof rawDir === "string" ? rawDir.trim() : "";
+      if (!trimmed || /^(?:\\\\|\/\/|file:)/i.test(trimmed) || !isAbsoluteFor(trimmed, this.platform))
         return err("bad_request", "Additional directory must be an absolute path.");
       try {
-        const resolved = await realpath(rawDir);
+        const resolved = await realpath(trimmed);
         if (!(await stat(resolved)).isDirectory()) throw new Error("not a directory");
         if (!seenDirs.has(dirKey(resolved))) {
           seenDirs.add(dirKey(resolved));
@@ -363,56 +375,74 @@ export class EphemeralAgentRunner {
     const allowShell = req.allowShell === true;
     const requestedSystemPrompt = req.systemPrompt?.trim() || undefined;
     const systemPrompt = buildAgentSystemPrompt(!allowShell, requestedSystemPrompt);
-    const initialReused = req.session ? this.entries.get(req.session) : undefined;
+    const requestedSession = typeof req.session === "string" ? req.session.trim() || undefined : undefined;
+    const initialReused = requestedSession ? this.entries.get(requestedSession) : undefined;
     const requested = req.model ?? initialReused?.model;
-    if (requested !== undefined) {
-      const dec = decodeAgentModel(requested);
-      if (dec.provider !== d.mode) return err("model_unavailable", "Unknown provider.");
-      if (d.mode !== "codex") {
-        if (dec.model) return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
-      } else if (req.model !== undefined) {
-        const catalog = await this.codexCatalog(adapter);
-        if (!catalog || catalog.length === 0 || (dec.model && !catalog.some((m) => m.id === dec.model))) {
+    // Frozen resolveRequestedModel: a follow-up naming its session but no model
+    // keeps that session's model; a missing model resolves to the catalog default,
+    // so explicit and implicit runs share one reuse key.
+    let model: string = d.mode;
+    let modelId: string | undefined;
+    if (d.mode === "codex") {
+      const dec = requested !== undefined ? decodeAgentModel(requested) : undefined;
+      if (dec && dec.provider !== d.mode) return err("model_unavailable", "Unknown provider.");
+      const catalog = await this.codexCatalog(adapter);
+      if (dec?.model) {
+        if (!catalog || catalog.length === 0 || !catalog.some((m) => m.id === dec.model)) {
           return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
         }
+        modelId = dec.model;
+      } else {
+        const fallback = catalog && catalog.length ? catalog.find((m) => m.isDefault === true) ?? catalog[0] : undefined;
+        if (fallback) {
+          modelId = fallback.id;
+        } else if (requested !== undefined) {
+          return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
+        }
+        // Windows adaptation: with no requested model and an unavailable catalog
+        // probe, the provider server's own default model runs instead of failing.
       }
+      if (modelId) model = encodeAgentModel(d.mode, modelId);
+    } else if (requested !== undefined) {
+      const dec = decodeAgentModel(requested);
+      if (dec.provider !== d.mode) return err("model_unavailable", "Unknown provider.");
+      if (dec.model) return err("model_unavailable", `Requested model is unavailable for ${d.label}.`);
     }
     if (this.closed) return err("app_unavailable", "Tivano is unavailable.");
     if (signal?.aborted) return;
-    const model = requested ?? d.mode;
-    const reused = req.session ? this.entries.get(req.session) : undefined;
+    const reused = requestedSession ? this.entries.get(requestedSession) : undefined;
     let sessionId: string;
     let entry: Entry;
     let resumed = false;
     const sameConfig = reused !== undefined &&
       reused.model === model &&
       reused.cwd === cwd &&
-      reused.systemPrompt === systemPrompt &&
+      reused.systemPrompt === requestedSystemPrompt &&
       arraysEqual(reused.addDirs, addDirs) &&
       reused.allowShell === allowShell;
-    if (reused && req.session && sameConfig) {
+    if (reused && requestedSession && sameConfig) {
       if (reused.busy) return err("bad_request", "session_busy");
-      const sessionLive = !adapter.hasSession || adapter.hasSession(req.session);
+      const sessionLive = !adapter.hasSession || adapter.hasSession(requestedSession);
       if (sessionLive) {
-        sessionId = req.session;
+        sessionId = requestedSession;
         entry = reused;
         entry.busy = true;
         entry.lastUsed = this.now();
         resumed = true;
       } else {
-        this.entries.delete(req.session);
-        adapter.endSession?.(req.session);
-        if (req.strictSession) return err("session_expired", "Session expired or configuration changed.");
+        this.entries.delete(requestedSession);
+        adapter.endSession?.(requestedSession);
+        if (req.strictSession) return err("session_expired", "Session expired or configuration changed");
         this.evictIdleSessions(Math.max(0, MAX_IDLE_SESSIONS - 1));
         sessionId = randomUUID();
-        entry = { model, cwd, systemPrompt, addDirs, allowShell, busy: true, lastUsed: this.now() };
+        entry = { model, cwd, systemPrompt: requestedSystemPrompt, addDirs, allowShell, busy: true, lastUsed: this.now() };
         this.entries.set(sessionId, entry);
       }
     } else {
-      if (req.session && req.strictSession) return err("session_expired", "Session expired or configuration changed.");
+      if (requestedSession && req.strictSession) return err("session_expired", "Session expired or configuration changed");
       this.evictIdleSessions(Math.max(0, MAX_IDLE_SESSIONS - 1));
       sessionId = randomUUID();
-      entry = { model, cwd, systemPrompt, addDirs, allowShell, busy: true, lastUsed: this.now() };
+      entry = { model, cwd, systemPrompt: requestedSystemPrompt, addDirs, allowShell, busy: true, lastUsed: this.now() };
       this.entries.set(sessionId, entry);
     }
     emit({ type: "session", session: sessionId, resumed });
@@ -466,9 +496,8 @@ export class EphemeralAgentRunner {
       };
       const summaryFor = (rec: ToolRec | undefined, status: AgentToolEndStatus) => {
         const raw = status === "declined" ? rec?.declinedReason ?? rec?.detail : rec?.detail;
-        const fallback = status === "failed" ? "Tool failed" : status === "declined" ? POLICY_DENIED_TOOL_SUMMARY : "";
-        const value = raw?.trim() ? raw : fallback;
-        return value ? sanitizeAgentError(value) : undefined;
+        const value = raw?.trim() ? raw : status === "declined" ? POLICY_DENIED_TOOL_SUMMARY : "";
+        return value ? sanitizeAgentToolSummary(value) : undefined;
       };
       const endTool = (id: string, status: AgentToolEndStatus) => {
         const rec = tools.get(id);
@@ -508,8 +537,8 @@ export class EphemeralAgentRunner {
         complete(null);
       };
       signal?.addEventListener("abort", onAbort);
-      const dec = decodeAgentModel(model);
       const noOutput = () => textBytes === 0 && files.size === 0;
+      const hasPolicyDenial = () => priorDeclinedTitles.length + declinedTitles.length > 0;
       try {
         handle = adapter.start(
           {
@@ -523,7 +552,7 @@ export class EphemeralAgentRunner {
             ...(systemPrompt ? { appendSystemPrompt: systemPrompt } : {}),
             additionalDirectories: addDirs,
             deniesShell: !allowShell,
-            ...(dec.model ? { model: dec.model } : {}),
+            ...(modelId ? { model: modelId } : {}),
           },
           {
             onChunk: (_seq, delta) => {
@@ -574,23 +603,26 @@ export class EphemeralAgentRunner {
             },
             onDone: () => {
               closeTools(true);
-              if (declinedTitles.length > 0 && noOutput()) policyDenied();
+              if (hasPolicyDenial() && noOutput()) policyDenied();
               else complete({ type: "done", stopReason: "end_turn" });
             },
             onError: (m) => {
               closeTools(false);
-              if (declinedTitles.length > 0 && noOutput()) policyDenied(m);
+              if (hasPolicyDenial() && noOutput()) policyDenied(m);
               else fault(m || "The provider failed to complete the turn.");
             },
             onInterrupted: () => {
               closeTools(false);
-              if (declinedTitles.length > 0) policyDenied();
+              if (hasPolicyDenial()) policyDenied();
               else complete({ type: "error", code: "interrupted", message: "The turn was interrupted." });
             },
           },
         );
       } catch (e) {
-        fault((e as Error)?.message ?? String(e));
+        closeTools(false);
+        const message = (e as Error)?.message ?? String(e);
+        if (hasPolicyDenial() && noOutput()) policyDenied(message);
+        else fault(message);
       }
     });
 

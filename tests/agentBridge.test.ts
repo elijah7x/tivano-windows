@@ -393,6 +393,38 @@ describe("EphemeralAgentRunner", () => {
     expect(((await after)[0] as { session: string }).session).not.toBe(session);
   }, 15_000);
 
+  it("resolves omitted models to the catalog default so explicit and implicit runs share a session", async () => {
+    const f = fakeAdapter((_ctx, cb) => cb.onDone());
+    const runner = new EphemeralAgentRunner(f.engine, () => f.adapter);
+    const cwd = fresh();
+    const first = await collect(runner, { cwd, prompt: "a" });
+    const session = (first[0] as { session: string }).session;
+    expect(f.calls[0]!.ctx.model).toBe("gpt-b");
+    const explicit = await collect(runner, { cwd, prompt: "b", session, model: "codex/gpt-b" });
+    expect(explicit[0]).toEqual({ type: "session", session, resumed: true });
+    const follow = await collect(runner, { cwd, prompt: "c", session });
+    expect(follow[0]).toEqual({ type: "session", session, resumed: true });
+    expect(f.calls.at(-1)!.ctx.model).toBe("gpt-b");
+    const other = await collect(runner, { cwd, prompt: "d", session, model: "codex/gpt-a" });
+    expect((other[0] as { session: string }).session).not.toBe(session);
+    expect(other[0]).toMatchObject({ resumed: false });
+  });
+
+  it("trims session ids and additional directories before use", async () => {
+    const f = fakeAdapter((_ctx, cb) => cb.onDone());
+    const runner = new EphemeralAgentRunner(f.engine, () => f.adapter);
+    const cwd = fresh();
+    const extra = fresh();
+    const blank = await collect(runner, { cwd, prompt: "a", session: "   ", strictSession: true });
+    expect((blank[0] as { type: string }).type).toBe("session");
+    const session = (blank[0] as { session: string }).session;
+    const padded = await collect(runner, { cwd, prompt: "b", session: `  ${session}\n` });
+    expect(padded[0]).toEqual({ type: "session", session, resumed: true });
+    const events = await collect(runner, { cwd, prompt: "c", addDirs: [`  ${extra}  `] });
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+    expect(f.calls.at(-1)!.ctx.additionalDirectories).toEqual([realpathSync(extra)]);
+  });
+
   it("leaves a busy session untouched when --session is reused with a mismatched cwd or model", async () => {
     const releases: (() => void)[] = [];
     const f = fakeAdapter((_ctx, cb) => {
@@ -441,8 +473,21 @@ describe("EphemeralAgentRunner", () => {
     expect((await collect(runner, { cwd, prompt: "x", session: "missing", strictSession: true })).at(-1)).toEqual({
       type: "error",
       code: "session_expired",
-      message: "Session expired or configuration changed.",
+      message: "Session expired or configuration changed",
     });
+  });
+
+  it("wraps the effective system prompt only on a non-native provider's first turn", async () => {
+    const f = fakeAdapter((_ctx, cb) => cb.onDone(), "mock");
+    const events = await collect(new EphemeralAgentRunner(f.engine, () => f.adapter), {
+      cwd: fresh(),
+      prompt: "inspect",
+      systemPrompt: "Reader mode",
+    });
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+    expect(f.calls[0]!.ctx.prompt).toContain("<system_instructions>");
+    expect(f.calls[0]!.ctx.prompt).toContain("Reader mode");
+    expect(f.calls[0]!.ctx.prompt).toContain("</system_instructions>\n\ninspect");
   });
 
   it("--allow-shell approves shell commands while the default policy declines them", async () => {
@@ -468,14 +513,18 @@ describe("EphemeralAgentRunner", () => {
   });
 
   it("uses one recovery turn and then reports policy_denied with the blocked tool title", async () => {
+    let turn = 0;
     const f = fakeAdapter((_ctx, cb) => {
-      cb.onApproval({
-        kind: "command",
-        headline: "Codex requests approval",
-        title: "npm test",
-        symbol: "$",
-        options: [{ id: "decline", title: "Decline", role: "deny", scope: "none" }],
-      });
+      turn += 1;
+      if (turn === 1) {
+        cb.onApproval({
+          kind: "command",
+          headline: "Codex requests approval",
+          title: "npm test",
+          symbol: "$",
+          options: [{ id: "decline", title: "Decline", role: "deny", scope: "none" }],
+        });
+      }
       setTimeout(() => cb.onError("command did not run"), 0);
     });
     const events = await collect(new EphemeralAgentRunner(f.engine, () => f.adapter), { cwd: fresh(), prompt: "test" });
