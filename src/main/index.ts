@@ -68,6 +68,7 @@ import { AttachmentService } from "./attachmentService";
 import { lockdownWebContents } from "./security";
 import { forwardEvents, registerIpc } from "./ipc";
 import { CloseCoordinator } from "./lifecycle";
+import { terminateMcpProcessesAndWait } from "./mcpLiveProcesses";
 import { TerminalService } from "./terminalService";
 import { forkPtyHost } from "./ptyHostLauncher";
 import { spawnWindowsTerminalHost } from "./windowsTerminalHost";
@@ -435,11 +436,19 @@ const coordinator = new CloseCoordinator({
     agentBridge?.dispose();
   },
   disposeChildren: async () => {
+    // P2-84 (MCPLiveProcesses): MCP probes/servers can outlive the window
+    // because a Node child is not owned by the Electron window. End the
+    // tracked tree before the rest of close cleanup decides whether quitting
+    // is clean.
+    const mcpUnconfirmed = await terminateMcpProcessesAndWait();
     await bootstrap;
     const result = adapter
       ? await adapter.dispose()
       : { children: [], orphanedPending: 0 };
     const problems = await disposeJobHelperProbes(probeChildren);
+    for (const child of mcpUnconfirmed) {
+      problems.push(`MCP child pid ${child.pid ?? "?"}: close unconfirmed`);
+    }
     if (terminals) {
       const t = await terminals.dispose();
       problems.push(...t.problems);

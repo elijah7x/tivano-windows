@@ -21,6 +21,11 @@ import {
   type McpServerConfig,
   type McpToolInfo,
 } from "../shared/mcp";
+import { trackMcpProcess } from "./mcpLiveProcesses";
+import {
+  McpHttpSessionExpiredError,
+  McpHttpSessionRecovery,
+} from "./mcpHttpSessionRecovery";
 
 interface RpcMessage {
   jsonrpc?: string;
@@ -328,6 +333,10 @@ async function probeStdioServer(
     return { status: "error", reason: (err as Error)?.message ?? String(err) };
   }
 
+  // P2-84: every stdio MCP child enters the run-wide registry before any
+  // handshake starts, so app quit can end even a probe still in flight.
+  trackMcpProcess(child);
+
   let stderrTail = "";
   child.stderr?.on("data", (d) => {
     stderrTail = (stderrTail + String(d)).slice(-2000);
@@ -557,9 +566,20 @@ async function probeHttpServer(
   } catch {
     return { status: "missing", reason: "A streamable-HTTP server needs an http(s) URL." };
   }
+
+  // P2-84 (MCPHTTPSessionRecovery): initialization is owned by the recovery
+  // object; a 404 on a request carrying Mcp-Session-Id invalidates exactly
+  // that session and gets one re-initialize + retry, never a loop.
+  const recovery = new McpHttpSessionRecovery();
   const signal = AbortSignal.timeout(Math.max(1, timeoutMs));
-  let sessionId: string | null = null;
-  const post = async (msg: object): Promise<{ reply: RpcEnvelope | null; http: number }> => {
+
+  interface Posted {
+    reply: RpcEnvelope | null;
+    http: number;
+    sessionId: string | null;
+  }
+
+  const post = async (msg: object, sessionId: string | null): Promise<Posted> => {
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -574,36 +594,52 @@ async function probeHttpServer(
       body: JSON.stringify(msg),
       signal,
     });
-    const sid = res.headers.get("mcp-session-id");
-    if (sid) sessionId = sid;
+    const responseSessionId = res.headers.get("mcp-session-id");
     if (!res.ok) {
       // Drain so keep-alive sockets don't pin the loop; the status is
-      // the answer.
+      // the answer. 404 with a session is the spec's expired-session signal.
       await res.arrayBuffer().catch(() => {});
-      return { reply: null, http: res.status };
+      if (McpHttpSessionRecovery.isSessionExpired(res.status, sessionId)) {
+        throw new McpHttpSessionExpiredError(res.status);
+      }
+      return { reply: null, http: res.status, sessionId: responseSessionId };
     }
     const ct = res.headers.get("content-type") ?? "";
     if (ct.includes("text/event-stream")) {
       const body = await res.text();
-      return { reply: sseFirstMessage(body), http: res.status };
+      return { reply: sseFirstMessage(body), http: res.status, sessionId: responseSessionId };
     }
     if (ct.includes("application/json")) {
       try {
-        return { reply: (await res.json()) as RpcEnvelope, http: res.status };
+        return {
+          reply: (await res.json()) as RpcEnvelope,
+          http: res.status,
+          sessionId: responseSessionId,
+        };
       } catch {
         throw { kind: "malformed", reason: "invalid JSON body" };
       }
     }
     // 202/204 — notifications and servers that answer "nothing to say".
-    return { reply: null, http: res.status };
+    return { reply: null, http: res.status, sessionId: responseSessionId };
   };
-  const request = async (method: string, params?: object): Promise<RpcEnvelope> => {
-    const { reply, http } = await post({
-      jsonrpc: "2.0",
-      id: 1,
-      method,
-      ...(params ? { params } : {}),
-    });
+
+  let nextId = 1;
+  const requestWithSession = async (
+    method: string,
+    params: object | undefined,
+    sessionId: string | null,
+  ): Promise<{ reply: RpcEnvelope; sessionId: string | null }> => {
+    const id = nextId++;
+    const { reply, http, sessionId: responseSessionId } = await post(
+      {
+        jsonrpc: "2.0",
+        id,
+        method,
+        ...(params ? { params } : {}),
+      },
+      sessionId,
+    );
     if (!reply) {
       throw {
         kind: http >= 400 ? "http" : "malformed",
@@ -611,31 +647,57 @@ async function probeHttpServer(
         reason: `HTTP ${http} — no JSON-RPC reply`,
       };
     }
-    return reply;
+    return { reply, sessionId: responseSessionId };
   };
-  try {
-    const init = await request("initialize", {
-      protocolVersion: MCP_PROTOCOL_VERSION,
-      capabilities: {},
-      clientInfo: MCP_CLIENT_INFO,
-    });
+
+  let serverInfo: { name?: string; version?: string } | undefined;
+  const initialize = async (): Promise<string | null> => {
+    const { reply: init, sessionId } = await requestWithSession(
+      "initialize",
+      {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: MCP_CLIENT_INFO,
+      },
+      null,
+    );
     if (init.error)
       throw { kind: "malformed", reason: init.error.message ?? "initialize failed" };
     const result = init.result as
-      | { serverInfo?: { name?: string; version?: string } }
+      | {
+          protocolVersion?: unknown;
+          serverInfo?: { name?: string; version?: string };
+        }
       | undefined;
     if (typeof result !== "object" || result === null)
       throw { kind: "malformed", reason: "missing result" };
+    serverInfo = result.serverInfo;
+    try {
+      await post({ jsonrpc: "2.0", method: "notifications/initialized" }, sessionId);
+    } catch (error) {
+      if (error instanceof McpHttpSessionExpiredError) {
+        throw { kind: "http", http: error.status };
+      }
+      throw error;
+    }
+    return sessionId;
+  };
 
-    await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+  const request = async (method: string, params?: object): Promise<RpcEnvelope> =>
+    recovery.perform(
+      initialize,
+      async (sessionId) => (await requestWithSession(method, params, sessionId)).reply,
+      (status) => Object.assign(new Error(`HTTP ${status}`), { kind: "http", http: status }),
+    );
 
+  try {
     const tools: McpToolInfo[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MCP_LIST_TOOLS_MAX_PAGES; page++) {
       const reply = await request("tools/list", cursor ? { cursor } : {});
       if (reply.error)
         throw { kind: "malformed", reason: reply.error.message ?? "tools/list failed" };
-      const list = (reply.result as { tools?: unknown } | undefined)?.tools;
+      const list = (reply.result as { tools?: unknown; nextCursor?: unknown } | undefined)?.tools;
       if (!Array.isArray(list)) throw { kind: "malformed", reason: "invalid tool list" };
       for (const item of list) {
         if (
@@ -660,9 +722,9 @@ async function probeHttpServer(
     }
     return {
       status: "connected",
-      ...(result.serverInfo?.name !== undefined ? { serverName: result.serverInfo.name } : {}),
-      ...(result.serverInfo?.version !== undefined
-        ? { serverVersion: result.serverInfo.version }
+      ...(serverInfo?.name !== undefined ? { serverName: serverInfo.name } : {}),
+      ...(serverInfo?.version !== undefined
+        ? { serverVersion: serverInfo.version }
         : {}),
       tools,
     };
@@ -676,6 +738,7 @@ async function probeHttpServer(
       return { status: "error", reason: `The endpoint answered HTTP ${e.http}.` };
     return { status: "error", reason: (err as Error)?.message ?? String(err) };
   } finally {
+    const sessionId = recovery.currentSessionID;
     if (sessionId) {
       try {
         await fetch(url, {
@@ -687,5 +750,6 @@ async function probeHttpServer(
         /* session cleanup is best-effort */
       }
     }
+    recovery.stop();
   }
 }
