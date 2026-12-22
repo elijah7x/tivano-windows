@@ -1,0 +1,401 @@
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
+// Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
+// Offline synthetic OpenCode-shaped Agent Client Protocol peer. It never
+// reads credentials, reaches the network, or starts another process; its only
+// input is JSON-RPC on stdin and its only persistent output is the explicit
+// test log named by ACP_FAKE_LOG.
+
+import { appendFileSync } from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+
+const JSONRPC = "jsonrpc";
+const logFile = process.env.ACP_FAKE_LOG ?? "";
+const requireAuth = process.env.ACP_FAKE_AUTH === "1";
+let authenticated = !requireAuth;
+let mode = "build";
+let model = "opencode/synthetic-large";
+let effort = "medium";
+let sessionCounter = 0;
+let activeSession = "";
+let promptAwaitingCancel = null;
+const serverRequests = new Map();
+
+function log(event) {
+  if (!logFile) return;
+  appendFileSync(logFile, JSON.stringify({ ...event, at: process.hrtime.bigint().toString() }) + "\n");
+}
+function send(message) {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+function respond(id, result) {
+  send({ [JSONRPC]: "2.0", id, result });
+}
+function respondError(id, code, message, data) {
+  const error = { code, message, ...(data === undefined ? {} : { data }) };
+  send({ [JSONRPC]: "2.0", id, error });
+}
+function notify(sessionId, update) {
+  send({ [JSONRPC]: "2.0", method: "session/update", params: { sessionId, update } });
+}
+function serverRequest(id, method, params) {
+  serverRequests.set(String(id), { method });
+  send({ [JSONRPC]: "2.0", id, method, params });
+}
+function configOptions() {
+  return [
+    {
+      id: "model",
+      category: "model",
+      currentValue: model,
+      options: [
+        { value: "opencode/synthetic-large", name: "Synthetic Large" },
+        { value: "opencode/synthetic-small", name: "Synthetic Small" },
+      ],
+    },
+    {
+      id: "mode",
+      category: "mode",
+      currentValue: mode,
+      options: [
+        { value: "plan", name: "Plan" },
+        { value: "build", name: "Build" },
+      ],
+    },
+    {
+      id: "thought_level",
+      category: "thought_level",
+      currentValue: effort,
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+      ],
+    },
+  ];
+}
+function sessionState(sessionId) {
+  return {
+    sessionId,
+    modes: {
+      currentModeId: mode,
+      availableModes: [
+        { id: "plan", name: "Plan" },
+        { id: "build", name: "Build" },
+      ],
+    },
+    models: {
+      currentModelId: model,
+      availableModels: [
+        {
+          modelId: "opencode/synthetic-large",
+          name: "Synthetic Large",
+          description: "Offline large fake model",
+          _meta: {
+            reasoningEfforts: [
+              { value: "low" },
+              { value: "medium", default: true },
+              { value: "high" },
+            ],
+          },
+        },
+        {
+          modelId: "opencode/synthetic-small",
+          name: "Synthetic Small",
+          description: "Offline small fake model",
+          _meta: { reasoningEfforts: [{ value: "low" }, { value: "medium" }] },
+        },
+      ],
+    },
+    configOptions: configOptions(),
+  };
+}
+function promptText(params) {
+  return (params.prompt ?? [])
+    .filter((block) => block?.type === "text")
+    .map((block) => block.text ?? "")
+    .join("\n");
+}
+function finishPrompt(id, _sessionId, stopReason = "end_turn") {
+  respond(id, {
+    stopReason,
+    usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 },
+  });
+}
+function emitBasicTurn(id, sessionId, text) {
+  notify(sessionId, {
+    sessionUpdate: "agent_thought_chunk",
+    content: { type: "text", text: "synthetic thinking" },
+  });
+  notify(sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "Hello" },
+  });
+  notify(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tool-command-1",
+    title: "Run command",
+    kind: "execute",
+    status: "in_progress",
+    rawInput: { command: "echo synthetic" },
+  });
+  notify(sessionId, {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "tool-command-1",
+    status: "completed",
+    content: [{ type: "content", content: { type: "text", text: "synthetic command output" } }],
+    rawOutput: { exitCode: 0 },
+  });
+  notify(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tool-todo-1",
+    title: "todowrite",
+    rawInput: {
+      todos: [
+        { content: "Inspect the fake session", status: "completed" },
+        { content: "Stream a fake reply", status: "in_progress" },
+      ],
+    },
+  });
+  notify(sessionId, {
+    sessionUpdate: "plan",
+    entries: [
+      { content: "Inspect the fake session", status: "completed" },
+      { content: "Stream a fake reply", status: "in_progress" },
+    ],
+  });
+  notify(sessionId, {
+    sessionUpdate: "available_commands_update",
+    availableCommands: [{ name: "synthetic", description: "Synthetic slash command" }],
+  });
+  notify(sessionId, { sessionUpdate: "usage_update", used: 1234, size: 8192 });
+  if (text.includes("edit")) {
+    const file = path.join(process.cwd(), "src", "example.txt");
+    notify(sessionId, {
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-edit-1",
+      title: "Edit file",
+      kind: "edit",
+      status: "completed",
+      locations: [{ path: file }],
+      content: [{ type: "diff", path: file, oldText: "before", newText: "after" }],
+    });
+  }
+  notify(sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: " world" },
+  });
+  finishPrompt(id, sessionId);
+}
+function startApproval(id, sessionId) {
+  notify(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tool-needs-approval",
+    title: "Run command",
+    kind: "execute",
+    status: "in_progress",
+    rawInput: { command: "echo approval" },
+  });
+  serverRequest("perm-1", "session/request_permission", {
+    sessionId,
+    toolCall: {
+      toolCallId: "tool-needs-approval",
+      title: "Run command",
+      kind: "execute",
+      rawInput: { command: "echo approval" },
+    },
+    options: [
+      { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+      { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
+      { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+    ],
+  });
+  serverRequests.get("perm-1").promptRequest = id;
+  serverRequests.get("perm-1").sessionId = sessionId;
+}
+function startQuestion(id, sessionId) {
+  serverRequest("question-1", "elicitation/create", {
+    sessionId,
+    mode: "form",
+    message: "The agent has 2 questions.",
+    requestedSchema: {
+      type: "object",
+      required: ["token"],
+      properties: {
+        region: {
+          type: "string",
+          title: "Region",
+          description: "Choose the synthetic region.",
+          oneOf: [
+            { const: "us", title: "US" },
+            { const: "eu", title: "EU" },
+          ],
+        },
+        region_other: { type: "string", title: "Other region" },
+        token: { type: "string", format: "password", title: "Synthetic token" },
+      },
+    },
+  });
+  serverRequests.get("question-1").promptRequest = id;
+  serverRequests.get("question-1").sessionId = sessionId;
+}
+function handlePrompt(message) {
+  const id = message.id;
+  const params = message.params ?? {};
+  const sessionId = params.sessionId;
+  const text = promptText(params);
+  log({
+    type: "prompt",
+    sessionId,
+    text,
+    images: (params.prompt ?? []).filter((block) => block?.type === "image").map((image) => ({
+      mimeType: image.mimeType,
+      bytes: String(image.data ?? "").length,
+    })),
+  });
+  if (!sessionId || sessionId !== activeSession) {
+    respondError(id, -32000, "unknown session");
+    return;
+  }
+  if (text.includes("cancel-me")) {
+    notify(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "waiting for cancellation" },
+    });
+    promptAwaitingCancel = { id, sessionId };
+    return;
+  }
+  if (text.includes("ask-approval")) {
+    startApproval(id, sessionId);
+    return;
+  }
+  if (text.includes("ask-question")) {
+    startQuestion(id, sessionId);
+    return;
+  }
+  emitBasicTurn(id, sessionId, text);
+}
+function handleClientResponse(message) {
+  const key = String(message.id);
+  const pending = serverRequests.get(key);
+  if (!pending) return;
+  serverRequests.delete(key);
+  log({ type: "client-response", request: key, result: message.result, error: message.error });
+  const outcome = message.result?.outcome;
+  if (key === "perm-1") {
+    const selected = outcome?.outcome === "selected" ? outcome.optionId : "cancelled";
+    notify(pending.sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "tool-needs-approval",
+      status: selected === "reject-once" ? "failed" : "completed",
+    });
+    notify(pending.sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: `permission:${selected}` },
+    });
+    finishPrompt(pending.promptRequest, pending.sessionId);
+    return;
+  }
+  if (key === "question-1") {
+    const accepted = message.result?.action === "accept" ? "accepted" : "cancelled";
+    notify(pending.sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: `question:${accepted}` },
+    });
+    finishPrompt(pending.promptRequest, pending.sessionId);
+  }
+}
+function handleRequest(message) {
+  const { id, method, params = {} } = message;
+  log({ type: "request", id, method, params });
+  if (method === "initialize") {
+    respond(id, {
+      protocolVersion: 1,
+      agentCapabilities: {
+        loadSession: true,
+        sessionCapabilities: { resume: true },
+        promptCapabilities: { image: true },
+        mcpCapabilities: { http: false },
+      },
+      authMethods: [{ id: "synthetic-auth", name: "Synthetic sign-in" }],
+      agentInfo: { name: "opencode-fake", title: "OpenCode fake", version: "9.9.9" },
+    });
+    return;
+  }
+  if (method === "authenticate") {
+    authenticated = true;
+    respond(id, {});
+    return;
+  }
+  if (method === "session/new") {
+    if (!authenticated) {
+      respondError(id, -32000, "authentication required");
+      return;
+    }
+    sessionCounter += 1;
+    activeSession = `opencode-fake-session-${sessionCounter}`;
+    respond(id, sessionState(activeSession));
+    return;
+  }
+  if (method === "session/load" || method === "session/resume") {
+    if (!authenticated) {
+      respondError(id, -32000, "authentication required");
+      return;
+    }
+    activeSession = String(params.sessionId ?? "");
+    if (!activeSession) {
+      respondError(id, -32000, "unknown session");
+      return;
+    }
+    respond(id, sessionState(activeSession));
+    return;
+  }
+  if (method === "session/set_config_option") {
+    if (params.configId === "model") model = String(params.value ?? model);
+    if (params.configId === "mode") mode = String(params.value ?? mode);
+    if (params.configId === "thought_level") effort = String(params.value ?? effort);
+    log({ type: "config", configId: params.configId, value: params.value });
+    respond(id, { configOptions: configOptions() });
+    return;
+  }
+  if (method === "session/set_model" || method === "session/set_mode") {
+    respond(id, {});
+    return;
+  }
+  if (method === "session/prompt") {
+    handlePrompt(message);
+    return;
+  }
+  respondError(id, -32601, "Method not found");
+}
+function handleNotification(message) {
+  log({ type: "notification", method: message.method, params: message.params });
+  if (message.method === "session/cancel" && promptAwaitingCancel) {
+    const pending = promptAwaitingCancel;
+    promptAwaitingCancel = null;
+    notify(pending.sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: " cancelled" },
+    });
+    respond(pending.id, { stopReason: "cancelled" });
+  }
+}
+
+log({ type: "fixture-started", argv: process.argv.slice(2), cwd: process.cwd() });
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    send({ [JSONRPC]: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+    return;
+  }
+  if (typeof message.method === "string") {
+    if (message.id === undefined || message.id === null) handleNotification(message);
+    else handleRequest(message);
+  } else {
+    handleClientResponse(message);
+  }
+});

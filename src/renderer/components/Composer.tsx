@@ -172,7 +172,7 @@ function ContextMeter({ thread }: { thread: ChatThread }): React.JSX.Element | n
 
 export function Composer(props: {
   thread: ChatThread;
-  mode?: "mock" | "synthetic-stdio" | "codex" | undefined;
+  mode?: "mock" | "synthetic-stdio" | "codex" | "acp" | undefined;
   readOnly?: boolean;
   /** Horizontal room reserved for docked floating sub-agent panels
    *  (frozen PanelReserve); undefined leaves the composer's base padding. */

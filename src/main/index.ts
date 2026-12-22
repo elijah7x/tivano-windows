@@ -52,6 +52,8 @@ import {
   type SyntheticScenario,
 } from "./syntheticStdioProvider";
 import { CodexAppServerProvider } from "./codexAppServerProvider";
+import { AcpProvider } from "./acpProvider";
+import { buildOpenCodeEnvironment, detectOpenCodeExecutable } from "./acpRuntimeConfig";
 import { probeCodexInstallation } from "./codexStatusProbe";
 import {
   CODEX_SCHEMA_PIN,
@@ -105,6 +107,7 @@ import { StorageService } from "./storageService";
 
 import { resolveDataRoot } from "./appDataPaths";
 import { probeAndAttestPackagedJobHelper, disposeJobHelperProbes } from "./packagedJobHelper";
+import { makeJobHelperSpawnImpl } from "./providerProcessLifecycle";
 import { packagedJobHelperTestLayout } from "./packagedJobHelperTestHook";
 import { mainT } from "./mainStrings";
 import { presentMainWindowForQuickHandoff } from "./mainWindowFocus";
@@ -375,12 +378,30 @@ async function makeProvider(): Promise<ProviderAdapter> {
       // thread's config.mcp_servers (live-read per bind).
       mcpServers: () => engine!.snapshot().settings.mcpServers ?? [],
     });
-    // Frozen ProviderRegistry: even when this slice ships only the Codex
-    // production binding, turns are routed through the registry boundary so
-    // later provider adapters attach without changing Engine/session ownership.
-    return composeProviderAdapters("codex", [
+    // Frozen ProviderRegistry: turns are routed through the registry boundary
+    // so provider adapters attach without changing Engine/session ownership.
+    // OpenCode joins only when a native executable is discoverable at launch
+    // and the attested job-helper can contain its process tree; no executable
+    // ever comes from renderer input and there is no direct-spawn fallback.
+    const bindings: { id: "codex" | "opencode"; adapter: ProviderAdapter }[] = [
       { id: "codex", adapter: codexAdapter },
-    ]);
+    ];
+    const openCodeExecutable = await detectOpenCodeExecutable();
+    if (openCodeExecutable && treeCapability?.supported && treeCapability.helperPath) {
+      bindings.push({
+        id: "opencode",
+        adapter: new AcpProvider({
+          provider: "opencode",
+          executable: openCodeExecutable,
+          environment: buildOpenCodeEnvironment(openCodeExecutable),
+          clientVersion: app.getVersion(),
+          sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+          lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+          bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+        }),
+      });
+    }
+    return composeProviderAdapters("codex", bindings);
   }
   if (explicitProvider !== "synthetic-stdio") {
     const mockOpts: ConstructorParameters<typeof MockProvider>[0] = {};

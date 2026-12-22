@@ -209,7 +209,7 @@ const vMessage = vObject({
 });
 
 const vProviderThread = vObject({
-  providerId: vEnum(["codex"] as const),
+  providerId: vEnum(PROVIDER_KINDS),
   codexThreadId: vNonEmptyString(200),
   cwd: vNonEmptyString(4000),
   codexHomeId: vNonEmptyString(4000),

@@ -3502,10 +3502,14 @@ export class Engine {
           ...(live.providerThread && live.compactReplyTranscriptOverride
             ? { compactReplyTranscriptOverride: live.compactReplyTranscriptOverride }
             : {}),
-          ...(turnProviderMode === "codex"
+          ...(turnProviderMode === "codex" || turnProviderMode === "acp"
             ? {
                 ...(live.codexModel ? { model: live.codexModel } : {}),
                 ...(live.codexEffort ? { effort: live.codexEffort } : {}),
+              }
+            : {}),
+          ...(turnProviderMode === "codex"
+            ? {
                 ...(live.codexServiceTier
                   ? { serviceTier: live.codexServiceTier }
                   : {}),
@@ -4224,8 +4228,9 @@ export class Engine {
     if (!option) throw new EngineError("unknown approval option");
 
     const approved = option.role === "approve";
-    const isCodex = this.providerModeForThread(thread) === "codex";
-    if (isCodex && approved) {
+    const providerMode = this.providerModeForThread(thread);
+    const writeAcknowledged = providerMode === "codex" || providerMode === "acp";
+    if (writeAcknowledged && approved) {
       // Write-acknowledged approval: the answer commits ONLY when the
       // provider confirms the response bytes hit the wire. Until then the
       // approval stays pending and the turn keeps waiting — a second
@@ -6007,7 +6012,7 @@ export class Engine {
   async codexModels(provider?: ProviderKind): Promise<CodexModelCatalog> {
     const adapter =
       provider === undefined ? this.provider : this.adapterForProviderKind(provider);
-    if (!adapter || adapter.descriptor.mode !== "codex")
+    if (!adapter || (adapter.descriptor.mode !== "codex" && adapter.descriptor.mode !== "acp"))
       return { state: "unsupported", reason: "the active provider has no model catalog" };
     const fetcher = adapter.modelCatalog;
     if (!fetcher)
