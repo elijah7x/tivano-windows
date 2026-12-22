@@ -5,7 +5,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { CodexAccountsManager, type CodexAccountProbe } from "../src/main/codexAccounts";
@@ -231,7 +231,7 @@ describe("CodexAccountsManager", () => {
     const probe: CodexAccountProbe = {
       async authStatus() { return { kind: "signedIn", email: "synthetic@example.test" }; },
       async readPlanLimits(home) {
-        throw new Error(`spawn C:\\synthetic\\codex.exe ENOENT while reading ${join(home, "auth.json")}`);
+        throw new Error(`spawn ${win32.normalize("C:/synthetic/codex.exe")} ENOENT while reading ${join(home, "auth.json")}`);
       },
     };
     const manager = new CodexAccountsManager({ store, defaultHome, probe });
@@ -249,7 +249,7 @@ describe("CodexAccountsManager", () => {
     const exposedText = strings.join("\n");
     expect(exposedText).not.toContain(isolatedHome);
     expect(exposedText).not.toContain(importHome);
-    expect(exposedText).not.toContain("C:\\synthetic\\codex.exe");
+    expect(exposedText).not.toContain(win32.normalize("C:/synthetic/codex.exe"));
     expect(exposedText).not.toContain("auth.json");
     expect(snapshot.accounts.find((entry) => entry.id === account.id)).toMatchObject({ id: account.id });
     expect(snapshot.accounts.find((entry) => entry.id === account.id)).not.toHaveProperty("home");

@@ -5,7 +5,7 @@
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
@@ -361,8 +361,8 @@ describe("F20 engine auto-continue", () => {
     threadOf(engine, th.id).providerThread = {
       providerId: "codex",
       codexThreadId: "cx-old-account",
-      cwd: "C:/synthetic/workspace",
-      codexHomeId: "C:/synthetic/accounts/codex/old",
+      cwd: win32.normalize("C:/synthetic/workspace"),
+      codexHomeId: win32.normalize("C:/synthetic/accounts/codex/old"),
       schemaPin: "0.164.0+6aaac694",
       cliVersion: "unknown",
       savedAt: 1,
@@ -395,8 +395,8 @@ describe("F20 engine auto-continue", () => {
     threadOf(engine, th.id).providerThread = {
       providerId: "codex",
       codexThreadId: "cx-exhausted-account",
-      cwd: "C:/synthetic/workspace",
-      codexHomeId: "C:/synthetic/accounts/codex/exhausted",
+      cwd: win32.normalize("C:/synthetic/workspace"),
+      codexHomeId: win32.normalize("C:/synthetic/accounts/codex/exhausted"),
       schemaPin: "0.164.0+6aaac694",
       cliVersion: "unknown",
       savedAt: 1,
