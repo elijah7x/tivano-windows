@@ -1003,7 +1003,7 @@ export function ChatView(props: {
   const mdCoordFor = (id: string): StreamingMarkdownCoordinator => {
     let c = mdCoordRef.current.get(id);
     if (!c) {
-      c = new StreamingMarkdownCoordinator(() => mdBump());
+      c = new StreamingMarkdownCoordinator(() => mdBump(), undefined, id);
       mdCoordRef.current.set(id, c);
     }
     return c;
@@ -1745,7 +1745,7 @@ export function ChatView(props: {
                 c.dispose();
                 mdCoordRef.current.delete(m.id);
               }
-              return renderMarkdown(source, labels);
+              return renderMarkdown(source, labels, false, null, m.id);
             }
             return mdCoordFor(m.id).parse(source, labels, veil);
           };

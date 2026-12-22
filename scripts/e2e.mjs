@@ -49,7 +49,7 @@ import { runForwardChecks } from "./forwardChecks.mjs";
 import { runReasoningChecks } from "./reasoningChecks.mjs";
 import { runPlanToolChecks } from "./planToolChecks.mjs";
 import { runUsageChecks } from "./usageChecks.mjs";
-import { runMarkdownChecks } from "./markdownChecks.mjs";
+import { runMarkdownChecks, runMarkdownStandalone } from "./markdownChecks.mjs";
 import { runNotifyChecks } from "./notifyChecks.mjs";
 import { runLimitChecks } from "./limitChecks.mjs";
 import { runFolderChecks } from "./folderChecks.mjs";
@@ -129,6 +129,9 @@ if (onlySuite) {
   }
   if (onlySuite === "offhelper") {
     process.exit(await runOffHelperInteractionStandalone());
+  }
+  if (onlySuite === "markdown") {
+    process.exit(await runMarkdownStandalone());
   }
   if (onlySuite === "p279") {
     process.exit(await runP279ChimeraStandalone());

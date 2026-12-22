@@ -324,7 +324,7 @@ export function WorkingIndicator({
           )}
           {visibleThinking.map((m) => (
             <div key={m.id} className="work-thinking">
-              {renderMarkdown(m.content, mdLabels, m.status === "streaming")}
+              {renderMarkdown(m.content, mdLabels, m.status === "streaming", null, m.id)}
             </div>
           ))}
           {visibleWork.map((m) => (
