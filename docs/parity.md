@@ -362,7 +362,7 @@ Extracted from the upstream changelog for 3.2.2 and the source files named in th
 
 | ID | Feature | Status | Notes |
 | --- | --- | --- | --- |
-| P2-97 | Reply tables size columns by how much text they hold, align cells to the top, keep compact tables at their natural width, and render `<br>` and escaped pipes inside cells | `not started` | 3.2.2 (`MarkdownTableLayout.swift`, `MarkdownParser.swift`, `MarkdownView.swift`; cases in `scripts/markdown_table_checks.py`). Extends P2-46. Unchecked against `src/renderer/markdown.ts`. Issue #471. |
+| P2-97 | Reply tables size columns by how much text they hold, align cells to the top, keep compact tables at their natural width, and render `<br>` and escaped pipes inside cells | `partial` | 3.2.2 (`MarkdownTableLayout.swift`, `MarkdownParser.swift`, `MarkdownView.swift`; cases in `scripts/markdown_table_checks.py`). Extends P2-46. Unchecked against `src/renderer/markdown.ts`. Issue #471. (#610) Translated from macOS v3.4.0 `Tivano/UI/Markdown/MarkdownTableLayout.swift`, `Tivano/UI/Markdown/MarkdownParser.swift`, and the TableBlock wiring in `Tivano/UI/Markdown/MarkdownView.swift`; the active v3.4.0 source supersedes the older issue text where it differs. The pull request is sized by those Swift files, which are a faithful parser/solver port rather than a visual redesign. |
 
 ## 9. v3.2.2 → v3.4.0
 
