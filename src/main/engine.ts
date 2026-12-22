@@ -1003,7 +1003,7 @@ export class Engine {
    *  the frozen multi-provider kind space and keep Codex as their stored
    *  compatibility identity; composed production registries carry their
    *  real default explicitly. */
-  private defaultProviderKind(): ProviderKind {
+  defaultProviderKind(): ProviderKind {
     return this.registryProvider().defaultProviderId ?? "codex";
   }
 

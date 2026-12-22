@@ -4,7 +4,7 @@
 // installed-build defaults, and the explicit packaged offline-test switch.
 
 import { describe, expect, it } from "vitest";
-import { launchProviderRoute } from "../src/main/providerSelection";
+import { launchProviderRoute, shouldPinUnconfiguredCodex } from "../src/main/providerSelection";
 
 const route = (
   explicitProvider: string | undefined,
@@ -52,5 +52,24 @@ describe("launchProviderRoute", () => {
 
   it("keeps explicit Codex on the real route even in a test harness", () => {
     expect(route("codex", true, true)).toBe("codex");
+  });
+
+  it("pins ignored packaged test-provider overrides away from host discovery", () => {
+    const input = {
+      savedExecutable: undefined,
+      isPackaged: true,
+      testProvidersAllowed: false,
+    };
+    expect(shouldPinUnconfiguredCodex({ ...input, explicitProvider: "mock" })).toBe(true);
+    expect(shouldPinUnconfiguredCodex({ ...input, explicitProvider: "synthetic-stdio" })).toBe(true);
+    expect(shouldPinUnconfiguredCodex({ ...input, explicitProvider: "unknown" })).toBe(true);
+    expect(shouldPinUnconfiguredCodex({ ...input, explicitProvider: undefined })).toBe(false);
+    expect(shouldPinUnconfiguredCodex({ ...input, explicitProvider: "codex" })).toBe(false);
+    expect(
+      shouldPinUnconfiguredCodex({ ...input, explicitProvider: "mock", testProvidersAllowed: true }),
+    ).toBe(false);
+    expect(
+      shouldPinUnconfiguredCodex({ ...input, explicitProvider: "mock", isPackaged: false }),
+    ).toBe(false);
   });
 });

@@ -361,6 +361,39 @@ describe("P1-55 Codex discovery and user sign-in", () => {
     expect(c.realUnavailableReason).toContain("CODEX_EXECUTABLE_INVALID");
   });
 
+  it("forceUnconfigured ignores fixtures, explicit paths, saved paths and host discovery", () => {
+    const d = freshRoot();
+    const bin = join(d, "bin");
+    mkdirSync(bin);
+    const exe = join(bin, "codex.exe");
+    writeFileSync(exe, "MZ");
+    const dataRoot = freshRoot();
+    const privateHome = resolveCodexHome(dataRoot);
+    const c = resolveCodexRuntime(
+      {
+        PATH: bin,
+        TIVANO_CODEX_EXECUTABLE: exe,
+        TIVANO_CODEX_FIXTURE: join(d, "fixture.mjs"),
+        TIVANO_CODEX_NODE: join(d, "node.exe"),
+        CODEX_HOME: join(d, "user-codex-home"),
+      },
+      dataRoot,
+      {
+        platform: "win32",
+        treeCapability: attested,
+        savedExecutable: exe,
+        forceUnconfigured: true,
+      },
+    );
+    expect(c.mode).toBe("unconfigured");
+    expect(c.configuredFrom).toBe("none");
+    expect(c.executable).toBeUndefined();
+    expect(c.usesUserSignIn).toBeUndefined();
+    expect(c.codexHome).toBe(privateHome.codexHome);
+    expect(c.codexHomeId).toBe(privateHome.codexHomeId);
+    expect(c.realUnavailableReason).toBeUndefined();
+  });
+
   it("detected real mode uses the user's Codex home and login environment", () => {
     const d = freshRoot();
     const bin = join(d, "bin");

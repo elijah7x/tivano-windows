@@ -37,3 +37,12 @@ export function launchProviderRoute(input: LaunchProviderRouteInput): LaunchProv
   if (input.savedExecutable !== undefined || input.isPackaged) return "codex";
   return "test";
 }
+
+export function shouldPinUnconfiguredCodex(input: LaunchProviderRouteInput): boolean {
+  return (
+    input.isPackaged &&
+    !input.testProvidersAllowed &&
+    input.explicitProvider !== undefined &&
+    input.explicitProvider !== "codex"
+  );
+}

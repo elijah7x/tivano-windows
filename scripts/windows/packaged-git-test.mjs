@@ -367,7 +367,7 @@ for (const [k, d] of Object.entries(repos)) before[k] = repoHash(d);
 
 };
 
-// ---- controlled child env — provider vars deliberately MOCK ------------
+// ---- controlled child env — provider vars deliberately MOCK + test-only ------------
 const KEEP_ENV = [
   "SystemRoot", "SystemDrive", "windir", "WINDIR", "COMSPEC", "PATHEXT",
   "TEMP", "TMP", "USERPROFILE", "USERNAME", "USERDOMAIN",
@@ -390,6 +390,8 @@ delete childEnv.PATH;
 childEnv.HOME = fakeHome; // poisoned: its .gitconfig may never be read
 childEnv.USERPROFILE = fakeHome;
 childEnv.TIVANO_DATA_ROOT = dataRoot;
+childEnv.TIVANO_PROVIDER = "mock";
+childEnv.TIVANO_ALLOW_TEST_PROVIDER = "1";
 childEnv.TIVANO_GIT_EXECUTABLE = gitAbs;
 // Every inherited GIT_* variable and credential was dropped.
 

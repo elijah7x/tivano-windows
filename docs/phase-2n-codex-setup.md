@@ -95,9 +95,12 @@ startup resolver reports the concrete reason.
 `resolveCodexRuntime(env, dataRoot, { savedExecutable, treeCapability })`
 keeps the existing order, with the saved value strictly below env routing:
 
-1. `TIVANO_PROVIDER` present and ≠ `codex` → that provider (mock /
-   synthetic-stdio / unknown values keep their behavior); the saved path is
-   ignored entirely.
+1. `TIVANO_PROVIDER` present and ≠ `codex` → the test-provider family in
+   development. In a packaged build that override is honored only when
+   `TIVANO_ALLOW_TEST_PROVIDER=1` is also present; without the test-only
+   switch the launch stays on the Codex family but is pinned
+   `forceUnconfigured`, so fixture, explicit, saved and discovered executables
+   are all ignored and the host CLI cannot be probed accidentally.
 2. `TIVANO_PROVIDER=codex` (explicit) → Codex route; inside it:
    a. `TIVANO_CODEX_FIXTURE` + `TIVANO_CODEX_EXECUTABLE` both set → the
       pre-existing loud refusal; the saved value never resolves the conflict.
@@ -105,10 +108,13 @@ keeps the existing order, with the saved value strictly below env routing:
       (`configuredFrom: "fixture"`); the saved value is not combined into a
       real run.
    c. `TIVANO_CODEX_EXECUTABLE` → `real` (`configuredFrom: "environment"`).
-   d. neither → the saved value is the candidate.
+   d. neither → the saved value is the candidate, with host discovery after
+      that.
 3. `TIVANO_PROVIDER` absent + saved path present → Codex route with the saved
    value as the candidate.
-4. No override and no saved path → unchanged default (mock).
+4. No override and no saved path → the deterministic test default in
+   development; packaged builds use Codex discovery or the honest
+   unconfigured state.
 
 Saved-candidate handling: full `validateCodexExecutable` again at startup —
 structural store validation and live file validation stay separate steps. A

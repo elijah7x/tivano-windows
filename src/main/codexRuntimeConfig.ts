@@ -549,6 +549,7 @@ export function resolveCodexRuntime(
     platform?: NodeJS.Platform;
     treeCapability?: ProcessTreeCapability;
     savedExecutable?: string;
+    forceUnconfigured?: boolean;
   } = {},
 ): CodexRuntimeConfig {
   const platform = opts.platform ?? process.platform;
@@ -559,10 +560,11 @@ export function resolveCodexRuntime(
       helperPath: source.TIVANO_CODEX_JOB_HELPER ?? null,
     });
 
-  const fixture = source.TIVANO_CODEX_FIXTURE?.trim() || null;
-  const realExe = source.TIVANO_CODEX_EXECUTABLE?.trim() || null;
-  const savedExe = opts.savedExecutable?.trim() || null;
-  const detectedExe = !fixture && !realExe && !savedExe
+  const forceUnconfigured = opts.forceUnconfigured === true;
+  const fixture = forceUnconfigured ? null : source.TIVANO_CODEX_FIXTURE?.trim() || null;
+  const realExe = forceUnconfigured ? null : source.TIVANO_CODEX_EXECUTABLE?.trim() || null;
+  const savedExe = forceUnconfigured ? null : opts.savedExecutable?.trim() || null;
+  const detectedExe = !forceUnconfigured && !fixture && !realExe && !savedExe
     ? detectCodexExecutable(source, platform)
     : null;
   const useUserSignIn = !fixture && Boolean(realExe || savedExe || detectedExe);

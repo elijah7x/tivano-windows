@@ -63,7 +63,7 @@ import {
   type CodexRuntimeConfig,
 } from "./codexRuntimeConfig";
 import type { ProviderAdapter, WorkspaceGrant } from "./provider";
-import { launchProviderRoute } from "./providerSelection";
+import { launchProviderRoute, shouldPinUnconfiguredCodex } from "./providerSelection";
 import { composeProviderAdapters } from "./providerRegistry";
 import type { SpawnSpec } from "./stdioTransport";
 import {
@@ -347,19 +347,22 @@ async function makeProvider(): Promise<ProviderAdapter> {
   // TIVANO_PROVIDER=codex. Offline packaged smoke harnesses must set the
   // separate test-only switch as well as TIVANO_PROVIDER, so a single leaked
   // provider variable can never route an installed build onto a fake adapter.
-  const route = launchProviderRoute({
+  const launchInput = {
     explicitProvider,
     savedExecutable: savedExe,
     isPackaged: app.isPackaged,
     testProvidersAllowed: process.env.TIVANO_ALLOW_TEST_PROVIDER === "1",
-  });
+  };
+  const route = launchProviderRoute(launchInput);
+  const pinUnconfiguredCodex = shouldPinUnconfiguredCodex(launchInput);
   if (route === "codex") {
     // The attested packaged-helper verdict — awaited once here; the probe
     // itself has been running since module load in parallel with Electron.
     const treeCapability = (await packagedTreeProbe) ?? undefined;
     codexRuntime = resolveCodexRuntime(process.env, dataRoot, {
       ...(treeCapability ? { treeCapability } : {}),
-      ...(savedExe ? { savedExecutable: savedExe } : {}),
+      ...(savedExe && !pinUnconfiguredCodex ? { savedExecutable: savedExe } : {}),
+      ...(pinUnconfiguredCodex ? { forceUnconfigured: true } : {}),
     });
     const codexAdapter = new CodexAppServerProvider({
       config: codexRuntime,

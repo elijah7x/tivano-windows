@@ -844,8 +844,13 @@ export class LocalControlService {
     let providerKind: ProviderKind | undefined;
     if (provider !== undefined) {
       if (providerOptions !== undefined) {
-        if (!PROVIDER_KINDS.includes(provider as ProviderKind)) fail("unsupported", "provider-unavailable");
-        providerKind = provider as ProviderKind;
+        if (PROVIDER_KINDS.includes(provider as ProviderKind)) {
+          providerKind = provider as ProviderKind;
+        } else if (d.synthetic === true && (provider === d.id || provider === d.mode)) {
+          providerKind = this.engine.defaultProviderKind();
+        } else {
+          fail("unsupported", "provider-unavailable");
+        }
         const offered = providerOptions.find((option) => option.id === providerKind);
         if (!offered || !offered.ready) fail("unsupported", "provider-unavailable");
       } else if (provider !== d.id && provider !== d.mode) {
