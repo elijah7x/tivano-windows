@@ -199,6 +199,11 @@ const childEnv = {};
 for (const k of KEEP_ENV) if (process.env[k] !== undefined) childEnv[k] = process.env[k];
 childEnv.TIVANO_PROVIDER = "codex";
 childEnv.TIVANO_CODEX_EXECUTABLE = stagedCodex;
+// P1-55 real mode intentionally uses the user-sign-in CODEX_HOME. The test
+// therefore supplies an isolated "user" home explicitly; the offline
+// launcher's fixture-state/markers stay inside this task directory and can
+// never touch the host user's real ~/.codex.
+childEnv.CODEX_HOME = join(dataRoot, "user-codex-home");
 childEnv.TIVANO_WORKSPACE_ROOT = workspaceRoot;
 // Intentionally absent: TIVANO_CODEX_JOB_HELPER — an env file must never
 // mint support; the packaged attestation path is the only route.

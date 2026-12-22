@@ -1030,7 +1030,7 @@ export class Engine {
       providerLabel: desc.label,
       home: homedir(),
       worktreesDir: join(this.dataRoot, "worktrees"),
-      mock: true, // every current provider is synthetic
+      mock: desc.synthetic,
       mode: desc.mode,
       ...(desc.compact ? { supportsCompact: true as const } : {}),
       realCli: { status: "not-configured" },

@@ -74,7 +74,7 @@ console.log(`evidence    : ${outDir}`);
 
 // Environment: retain only what a Windows Electron child needs. Every
 // provider/credential/codex/synthetic variable is dropped so nothing
-// inherited can switch the app off its in-process mock provider.
+// inherited can override the explicit offline mock test route.
 const KEEP_ENV = [
   "SystemRoot", "SystemDrive", "windir", "WINDIR", "COMSPEC", "PATHEXT",
   "PATH", "Path", "TEMP", "TMP", "USERPROFILE", "USERNAME", "USERDOMAIN",
@@ -88,6 +88,7 @@ const KEEP_ENV = [
 ];
 const childEnv = {};
 for (const k of KEEP_ENV) if (process.env[k] !== undefined) childEnv[k] = process.env[k];
+childEnv.TIVANO_PROVIDER = "mock";
 childEnv.TIVANO_WORKSPACE_ROOT = workspaceRoot;
 childEnv.TIVANO_MOCK_TICK_MS = "3";
 

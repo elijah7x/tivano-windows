@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Provider contract for the main process only. An adapter produces turns;
 // the engine owns threading/approvals/persistence and re-validates every
@@ -29,8 +29,9 @@ export interface ProviderDescriptor {
    * JSON-RPC protocol (fixture or, when gated in, a real CLI).
    */
   readonly mode: "mock" | "synthetic-stdio" | "codex";
-  /** Always true in this phase — real providers are not wired. */
-  readonly synthetic: true;
+  /** True only for deterministic test/synthetic adapters. A real CLI
+   *  adapter must say false even when it is currently unconfigured. */
+  readonly synthetic: boolean;
   /**
    * Recorded BEFORE spawn for synthetic adapters: the resolved executable
    * and its actual runtime version. Diagnostic only — never probing a

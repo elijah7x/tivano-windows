@@ -193,7 +193,13 @@ function providerStatusTitle(entry: ProviderEntry, t: (key: string, ...args: str
   if (entry.status === "notInstalled") return t("Not installed");
   if (entry.signedOut) return t("Not signed in");
   if (entry.reason) return translateError(t, entry.reason);
-  if (entry.runtimeState === "configured-unverified") return t("configured — unverified");
+  if (entry.checking) return t("Checking…");
+  if (entry.runtimeState === "configured-unverified")
+    return entry.auth === "signedIn" && entry.version
+      ? t("Installed · %@", entry.version)
+      : entry.authMessage
+        ? entry.authMessage
+        : t("configured — unverified");
   if (entry.runtimeState === "unconfigured") return t("Not configured");
   if (entry.runtimeState === "fixture") return t("Signed in");
   if (entry.version) return t("Installed · %@", entry.version);

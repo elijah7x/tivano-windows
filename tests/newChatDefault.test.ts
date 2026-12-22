@@ -1057,7 +1057,10 @@ describe("P2-42 quick:send and Codex availability", () => {
   it("treats unconfigured, unsupported, or unknown Codex as unavailable for presets", () => {
     expect(newChatProviderAvailable("mock", undefined)).toBe(true);
     expect(newChatProviderAvailable("codex", { state: "fixture" })).toBe(true);
-    expect(newChatProviderAvailable("codex", { state: "configured-unverified" })).toBe(true);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified" })).toBe(false);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified", auth: "unknown" })).toBe(false);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified", auth: "signedOut" })).toBe(false);
+    expect(newChatProviderAvailable("codex", { state: "configured-unverified", auth: "signedIn" })).toBe(true);
     expect(newChatProviderAvailable("codex", { state: "unsupported" })).toBe(false);
     expect(newChatProviderAvailable("codex", { state: "unconfigured" })).toBe(false);
     expect(newChatProviderAvailable("codex", undefined)).toBe(false);

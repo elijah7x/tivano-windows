@@ -208,6 +208,8 @@ export class ClientStore {
   private cachedWeatherFlashes: Readonly<Record<string, WeatherFlashStatus>> = {};
   /** P2-51: latest OS system-accent update observed before/after hydrate. */
   private pendingSystemAccentColor: string | null | undefined = undefined;
+  /** P1-55: latest provider-probe AppInfo observed before hydration. */
+  private pendingAppInfo: import("../shared/types").AppInfo | undefined = undefined;
   /** P2-01: per-thread next-prompt predictions + sequence tokens to drop stale replies. */
   private predictions = new Map<string, string>();
   private predictionSeq = new Map<string, number>();
@@ -263,6 +265,7 @@ export class ClientStore {
     this.buffered = [];
     this.snapshotRev = -1;
     this.pendingSystemAccentColor = undefined;
+    this.pendingAppInfo = undefined;
     return ++this.hydrateGen;
   }
 
@@ -277,6 +280,14 @@ export class ClientStore {
     if (e.type === "memory-pressure") {
       clearMarkdownCache();
       emitMemoryPressure(e.critical);
+      return;
+    }
+    if (e.type === "app-info-changed") {
+      this.pendingAppInfo = e.info;
+      if (this.snapshot) {
+        this.snapshot = { ...this.snapshot, info: e.info };
+        this.notify();
+      }
       return;
     }
     if (e.type === "system-accent-changed") {
@@ -304,10 +315,23 @@ export class ClientStore {
     this.pacedNotifyTimers.clear();
     this.clearAllWeatherFlashes();
     this.clearAllPredictions();
-    this.snapshot =
+    const withAccent =
       this.pendingSystemAccentColor !== undefined
         ? { ...s, info: { ...s.info, systemAccentColor: this.pendingSystemAccentColor } }
         : s;
+    const pendingProbeInfo = this.pendingAppInfo
+      ? this.pendingSystemAccentColor !== undefined
+        ? {
+            ...this.pendingAppInfo,
+            // app-info and accent notifications are independent channels;
+            // keep the newest accent even when the provider probe landed first.
+            systemAccentColor: this.pendingSystemAccentColor,
+          }
+        : this.pendingAppInfo
+      : undefined;
+    this.snapshot = pendingProbeInfo
+      ? { ...withAccent, info: pendingProbeInfo }
+      : withAccent;
     this.snapshotRev = s.rev;
     this.limitResumes = { ...(s.limitResumesAt ?? {}) };
     for (const e of this.buffered) {

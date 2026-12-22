@@ -1,26 +1,31 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-10-24.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Codex runtime configuration — trusted-main decisions only. Three states:
 //
 //   "fixture"       TIVANO_CODEX_FIXTURE=<abs .mjs> + TIVANO_CODEX_NODE=<abs>
 //                   → offline app-server protocol fixture. Explicitly
 //                   synthetic — never presented as a real Codex CLI.
-//   "real"          TIVANO_CODEX_EXECUTABLE=<abs codex.exe>
-//                   → real CLI 0.164.0 candidate. Launch still requires the
-//                   process-tree capability (Windows Job helper); until it
-//                   is proven the adapter refuses to start anything real.
-//   "unconfigured"  neither set → CODEX_NOT_CONFIGURED on send.
+//   "real"          explicit/saved codex.exe, or one discovered on PATH or in
+//                   ordinary install locations (frozen ProviderRegistry.
+//                   executable(for:) at v3.4.0, adapted to Windows)
+//                   → real CLI candidate using the user's own Codex sign-in.
+//                   Launch still requires the process-tree capability
+//                   (Windows Job helper); until it is proven the adapter
+//                   refuses to start anything real.
+//   "unconfigured"  neither fixture nor real candidate → CODEX_NOT_CONFIGURED.
 //
-// Invariants enforced HERE, not by the renderer: executable must be an
-// approved absolute native path (Windows: codex.exe only; .cmd/.bat, shell
-// strings, npx and PATH probing are refused); argv is fixed to
-// ["app-server"]; env is rebuilt from a whitelist — never inheriting API
-// keys, tokens, proxy secrets or other provider configuration;
-// CODEX_HOME is an app-private, persistent, main-resolved directory that
-// is never shared with ~/.codex or any production location.
+// Invariants enforced HERE, not by the renderer: an explicit executable must
+// be an approved absolute native path (Windows: codex.exe only; .cmd/.bat and
+// shell strings are refused); argv is fixed; discovery probes only ordinary
+// local paths and never blocks on UNC/file URLs. A real launch mirrors frozen
+// ProviderRegistry.environment(for:): it inherits the login environment, puts
+// the executable directory on PATH and uses the user-owned CODEX_HOME (or
+// ~/.codex). Tivano never reads credential files itself. Fixtures keep the
+// older app-private home so synthetic runs can never touch user sign-in state.
 
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, normalize, sep } from "node:path";
 import {
   PROCESS_TREE_UNSUPPORTED,
   probeProcessTreeSupport,
@@ -78,13 +83,14 @@ export interface CodexRuntimeConfig {
    * or "none". Diagnostics only; routing decisions live in index.ts.
    * Optional so pre-existing hand-built configs stay valid.
    */
-  configuredFrom?: "fixture" | "environment" | "saved" | "none";
+  configuredFrom?: "fixture" | "environment" | "saved" | "detected" | "none";
   /** real only: validated absolute executable path (physical). */
   executable?: string;
   /** fixture only: absolute fixture script + node executable. */
   fixtureScript?: string;
   fixtureNode?: string;
-  /** App-private CODEX_HOME (realpath). */
+  /** CODEX_HOME passed to the CLI — user-owned for a real provider,
+   *  app-private for fixtures and unconfigured test bootstrap. */
   codexHome: string;
   /** Stable identifier stored on thread bindings (realpath). */
   codexHomeId: string;
@@ -96,6 +102,8 @@ export interface CodexRuntimeConfig {
   treeCapability: ProcessTreeCapability;
   /** Why "real" cannot launch even though it is configured. */
   realUnavailableReason?: string;
+  /** True when this runtime intentionally uses the user-owned CLI sign-in. */
+  usesUserSignIn?: boolean;
 }
 
 export class CodexConfigError extends Error {
@@ -358,10 +366,163 @@ export function resolveCodexHome(dataRoot: string): { codexHome: string; codexHo
 }
 
 export interface CodexRuntimeSource {
+  [key: string]: string | undefined;
   TIVANO_CODEX_FIXTURE?: string | undefined;
   TIVANO_CODEX_NODE?: string | undefined;
   TIVANO_CODEX_EXECUTABLE?: string | undefined;
   TIVANO_CODEX_JOB_HELPER?: string | undefined;
+  /** Discovery inputs. Read in trusted main only. */
+  PATH?: string | undefined;
+  Path?: string | undefined;
+  LOCALAPPDATA?: string | undefined;
+  USERPROFILE?: string | undefined;
+  APPDATA?: string | undefined;
+  PROGRAMFILES?: string | undefined;
+  ProgramFiles?: string | undefined;
+  CODEX_HOME?: string | undefined;
+}
+
+/** True only for ordinary local absolute paths. Discovery never probes UNC,
+ * file URLs or shell-like strings — a network stall must never block launch. */
+function localProbePath(candidate: string, platform: NodeJS.Platform): boolean {
+  if (!candidate || candidate.includes("\0")) return false;
+  if (/^file:/i.test(candidate)) return false;
+  if (candidate.startsWith("\\\\") || candidate.startsWith("//")) return false;
+  return platform === "win32"
+    ? /^[A-Za-z]:/.test(candidate) && (candidate[2] === "\\" || candidate[2] === "/")
+    : candidate.startsWith("/");
+}
+
+function executableNames(platform: NodeJS.Platform): readonly string[] {
+  return platform === "win32" ? ["codex.exe"] : ["codex", "codex.exe"];
+}
+
+function validateDetectedExecutable(candidate: string, platform: NodeJS.Platform): string | null {
+  if (!localProbePath(candidate, platform)) return null;
+  try {
+    return validateCodexExecutable(candidate, platform);
+  } catch {
+    return null;
+  }
+}
+
+function npmWindowsCodexCandidates(prefix: string): string[] {
+  const pairs: readonly (readonly [string, string])[] = [
+    ["codex-win32-x64", "x86_64-pc-windows-msvc"],
+    ["codex-win32-arm64", "aarch64-pc-windows-msvc"],
+  ];
+  return pairs.map(([packageDir, triple]) =>
+    join(
+      prefix,
+      "node_modules",
+      "@openai",
+      "codex",
+      "node_modules",
+      "@openai",
+      packageDir,
+      "vendor",
+      triple,
+      "bin",
+      "codex.exe",
+    ),
+  );
+}
+
+/**
+ * Frozen ProviderRegistry.executable(for:) discovery, adapted to Windows:
+ * PATH first, then the ordinary per-user/system install locations. Only
+ * native executables are candidates; .cmd/.bat shims remain launch-refused.
+ * Windows npm exposes only a shim on PATH, so discovery also probes the
+ * nested native executable below the npm prefix — never the shim itself.
+ */
+export function detectCodexExecutable(
+  source: CodexRuntimeSource = {},
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const names = executableNames(platform);
+  const pathValue = platform === "win32"
+    ? source.PATH ?? source.Path ?? ""
+    : source.PATH ?? "";
+  for (const rawDir of pathValue.split(delimiter)) {
+    const dir = rawDir.trim();
+    if (!localProbePath(dir, platform)) continue;
+    for (const name of names) {
+      const hit = validateDetectedExecutable(join(dir, name), platform);
+      if (hit) return hit;
+    }
+    if (platform === "win32") {
+      for (const candidate of npmWindowsCodexCandidates(dir)) {
+        const hit = validateDetectedExecutable(candidate, platform);
+        if (hit) return hit;
+      }
+    }
+  }
+  if (platform === "win32") {
+    const pf = source.ProgramFiles ?? source.PROGRAMFILES;
+    const home = source.USERPROFILE;
+    const fallbackDirs = [
+      home ? join(home, ".local", "bin") : null,
+      home ? join(home, ".npm-global", "bin") : null,
+      home ? join(home, ".volta", "bin") : null,
+      home ? join(home, ".bun", "bin") : null,
+      home ? join(home, ".codex", "bin") : null,
+      source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "codex") : null,
+      source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "Codex") : null,
+      home ? join(home, "AppData", "Local", "codex") : null,
+      pf ? join(pf, "Codex") : null,
+    ];
+    const candidates = fallbackDirs.flatMap((dir) =>
+      dir && localProbePath(dir, platform) ? [join(dir, "codex.exe")] : [],
+    );
+    const npmPrefixes = [
+      source.APPDATA ? join(source.APPDATA, "npm") : null,
+      home ? join(home, "AppData", "Roaming", "npm") : null,
+    ];
+    for (const prefix of npmPrefixes) {
+      if (prefix && localProbePath(prefix, platform)) candidates.push(...npmWindowsCodexCandidates(prefix));
+    }
+    for (const candidate of candidates) {
+      const hit = validateDetectedExecutable(candidate, platform);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/** The user-owned Codex home, mirroring ProviderAccountStore.defaultCodexHome.
+ * Tivano never reads credentials from it; the CLI itself uses its own sign-in. */
+export function userCodexHome(
+  source: CodexRuntimeSource = {},
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const configured = source.CODEX_HOME?.trim();
+  const chosen =
+    configured && isAbsolute(configured) && !configured.includes("\0") && localProbePath(configured, platform)
+      ? configured
+      : join(homedir(), ".codex");
+  return normalize(chosen);
+}
+
+/** Environment for a real Codex child. Frozen ProviderRegistry.environment(for:)
+ * starts from the login environment, puts the executable directory on PATH and
+ * sets CODEX_HOME; unlike the old sandboxed slice it does not manufacture a
+ * private HOME or strip user provider configuration. */
+export function buildRealCodexEnv(
+  codexHome: string,
+  executable: string,
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(source)) {
+    if (typeof v === "string") env[k] = v;
+  }
+  env.CODEX_HOME = codexHome;
+  const exeDir = dirname(executable);
+  const pathKey = platform === "win32" && !("PATH" in env) && "Path" in env ? "Path" : "PATH";
+  const current = env[pathKey] ?? env.PATH ?? env.Path ?? "";
+  env[pathKey] = current ? `${exeDir}${delimiter}${current}` : exeDir;
+  return env;
 }
 
 /**
@@ -391,8 +552,6 @@ export function resolveCodexRuntime(
   } = {},
 ): CodexRuntimeConfig {
   const platform = opts.platform ?? process.platform;
-  const { codexHome, codexHomeId } = resolveCodexHome(dataRoot);
-  const env = buildCodexEnv(codexHome, platform);
   const treeCapability =
     opts.treeCapability ??
     probeProcessTreeSupport({
@@ -403,16 +562,26 @@ export function resolveCodexRuntime(
   const fixture = source.TIVANO_CODEX_FIXTURE?.trim() || null;
   const realExe = source.TIVANO_CODEX_EXECUTABLE?.trim() || null;
   const savedExe = opts.savedExecutable?.trim() || null;
+  const detectedExe = !fixture && !realExe && !savedExe
+    ? detectCodexExecutable(source, platform)
+    : null;
+  const useUserSignIn = !fixture && Boolean(realExe || savedExe || detectedExe);
+  const privateHome = resolveCodexHome(dataRoot);
+  const codexHome = useUserSignIn ? userCodexHome(source, platform) : privateHome.codexHome;
+  const codexHomeId = useUserSignIn ? codexHome : privateHome.codexHomeId;
+  const isolatedEnv = buildCodexEnv(codexHome, platform);
+  const baseArgs = useUserSignIn
+    ? ["app-server"]
+    : ["-c", 'cli_auth_credentials_store="file"', "app-server"];
   const base: CodexRuntimeConfig = {
     mode: "unconfigured",
     configuredFrom: "none",
     codexHome,
     codexHomeId,
-    // The credential-store policy is pinned on argv too — a config file
-    // that merely *tolerates* our line can never silently demote it.
-    args: ["-c", 'cli_auth_credentials_store="file"', "app-server"],
-    env,
+    args: baseArgs,
+    env: isolatedEnv,
     treeCapability,
+    ...(useUserSignIn ? { usesUserSignIn: true } : {}),
   };
 
   if (fixture && realExe) {
@@ -448,43 +617,32 @@ export function resolveCodexRuntime(
     };
   }
 
-  if (realExe) {
+  const realCandidate = realExe
+    ? { value: realExe, from: "environment" as const, invalidPrefix: "" }
+    : savedExe
+      ? { value: savedExe, from: "saved" as const, invalidPrefix: "saved executable no longer valid: " }
+      : detectedExe
+        ? { value: detectedExe, from: "detected" as const, invalidPrefix: "detected executable no longer valid: " }
+        : null;
+  if (realCandidate) {
     let executable: string;
     try {
-      executable = validateCodexExecutable(realExe, platform);
-    } catch (err) {
-      return { ...base, realUnavailableReason: (err as Error).message };
-    }
-    return {
-      ...base,
-      mode: "real",
-      configuredFrom: "environment",
-      executable,
-      ...(treeCapability.supported
-        ? {}
-        : { realUnavailableReason: treeCapability.reason }),
-    };
-  }
-
-  if (savedExe) {
-    // The saved path gets the same full validation as an env candidate.
-    // Failure is loud (reason below) and the stored value is left for the
-    // user to correct — never deleted, never silently substituted.
-    let executable: string;
-    try {
-      executable = validateCodexExecutable(savedExe, platform);
+      executable = validateCodexExecutable(realCandidate.value, platform);
     } catch (err) {
       return {
         ...base,
-        configuredFrom: "saved",
-        realUnavailableReason: `saved executable no longer valid: ${(err as Error).message}`,
+        configuredFrom: realCandidate.from,
+        realUnavailableReason: `${realCandidate.invalidPrefix}${(err as Error).message}`,
       };
     }
     return {
       ...base,
       mode: "real",
-      configuredFrom: "saved",
+      configuredFrom: realCandidate.from,
       executable,
+      args: ["app-server"],
+      env: buildRealCodexEnv(codexHome, executable, { ...source }, platform),
+      usesUserSignIn: true,
       ...(treeCapability.supported
         ? {}
         : { realUnavailableReason: treeCapability.reason }),
