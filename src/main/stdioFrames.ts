@@ -118,11 +118,30 @@ export interface FrameDecoderLimits {
  * protocol-agnostic; the synthetic NDJSON v1 codec and the Codex
  * app-server JSONL codec are two independent implementations of it.
  */
+export interface SizedWireFrame<F> {
+  frame: F;
+  /** Exact inbound byte count of the framed line (without its LF). */
+  byteLength: number;
+}
+
+export interface WireFeedResult<F> {
+  /** Every complete valid frame before the first malformed input, in order. */
+  frames: SizedWireFrame<F>[];
+  /** The first malformed-input failure, positioned AFTER every returned frame. */
+  error?: ProtocolError;
+}
+
 export interface WireCodec<F> {
-  /** Bytes received but not yet framed — for the cumulative stdout budget. */
+  /** Bytes received but not yet framed — diagnostic/backpressure state. */
   readonly pendingBytes: number;
   /** Returns the frames completed in this chunk. Throws ProtocolError. */
   feed(chunk: Uint8Array): F[];
+  /**
+   * Ordered decode result for the transport: valid frames that precede a
+   * malformed input stay visible before the error, exactly in wire order.
+   * Implementations still keep feed() as the throwing convenience form.
+   */
+  feedResult?(chunk: Uint8Array): WireFeedResult<F>;
   /** Flush at EOF — throws on a truncated tail. */
   finish(): void;
   /** Serialize one frame to bytes (incl. LF), enforcing the byte cap. */
@@ -151,23 +170,45 @@ export class NdjsonLineDecoder {
   }
 
   feed(chunk: Uint8Array): string[] {
+    const result = this.feedResult(chunk);
+    if (result.error) throw result.error;
+    return result.lines.map((line) => line.text);
+  }
+
+  /**
+   * Decode every complete line up to the first failure. The failure is
+   * returned, not thrown, so a byte pump can place it after the output the
+   * peer had already produced instead of letting the error jump the queue.
+   */
+  feedResult(chunk: Uint8Array): {
+    lines: { text: string; byteLength: number }[];
+    error?: ProtocolError;
+  } {
     this.buf.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
     this.buffered += chunk.byteLength;
-    const lines: string[] = [];
+    const lines: { text: string; byteLength: number }[] = [];
     for (;;) {
       const pos = this.scanLf();
       if (pos < 0) {
-        if (this.buffered > this.limits.maxFrameBytes)
-          throw new ProtocolError(
-            `frame exceeded ${this.limits.maxFrameBytes} bytes without LF`,
-            "FRAME_TOO_LARGE",
-          );
+        if (this.buffered > this.limits.maxFrameBytes) {
+          return {
+            lines,
+            error: new ProtocolError(
+              `frame exceeded ${this.limits.maxFrameBytes} bytes without LF`,
+              "FRAME_TOO_LARGE",
+            ),
+          };
+        }
         break;
       }
       const line = this.takeBytes(pos); // excludes the LF
-      lines.push(this.decodeLineBytes(line));
+      try {
+        lines.push({ text: this.decodeLineBytes(line), byteLength: line.byteLength });
+      } catch (err) {
+        return { lines, error: err as ProtocolError };
+      }
     }
-    return lines;
+    return { lines };
   }
 
   private finished = false;
@@ -252,15 +293,28 @@ export class NdjsonDecoder implements WireCodec<Envelope> {
   }
 
   feed(chunk: Uint8Array): Envelope[] {
-    return this.lines.feed(chunk).map((line) => {
+    const result = this.feedResult(chunk);
+    if (result.error) throw result.error;
+    return result.frames.map((entry) => entry.frame);
+  }
+
+  feedResult(chunk: Uint8Array): WireFeedResult<Envelope> {
+    const decoded = this.lines.feedResult(chunk);
+    const frames: SizedWireFrame<Envelope>[] = [];
+    for (const line of decoded.lines) {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(line);
+        parsed = JSON.parse(line.text);
       } catch {
-        throw new ProtocolError("frame is not valid JSON", "BAD_JSON");
+        return { frames, error: new ProtocolError("frame is not valid JSON", "BAD_JSON") };
       }
-      return parseEnvelope(parsed);
-    });
+      try {
+        frames.push({ frame: parseEnvelope(parsed), byteLength: line.byteLength });
+      } catch (err) {
+        return { frames, error: err as ProtocolError };
+      }
+    }
+    return decoded.error ? { frames, error: decoded.error } : { frames };
   }
 
   finish(): void {

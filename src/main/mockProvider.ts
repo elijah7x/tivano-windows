@@ -211,6 +211,7 @@ export class MockProvider implements ProviderAdapter {
     const wantsHydraAbsolute = prompt.includes("[mock:hydra-absolute]");
     const wantsHydraBackground = prompt.includes("[mock:hydra-background]");
     const wantsHydraBackgroundHold = prompt.includes("[mock:hydra-background-hold]");
+    const wantsHydraLeadBackgroundHold = prompt.includes("[mock:hydra-lead-background-hold]");
     const wantsHydraRole = prompt.includes("[mock:hydra-role]");
     // P1-37 fixture: `[mock:hydra-identity]` = one delegation whose entry
     // carries the adaptive mode's `identity` number plus `role` title.
@@ -313,7 +314,8 @@ export class MockProvider implements ProviderAdapter {
     // indicator's chevron has thinking steps to open (frozen disclosure).
     const wantsReason = prompt.includes("[mock:reason]");
     const wantsBackground = prompt.includes("[mock:background]");
-    const wantsBackgroundHold = prompt.includes("[mock:background-hold]");
+    const wantsBackgroundHold =
+      prompt.includes("[mock:background-hold]") || prompt.includes("[mock:hydra-lead-background-hold]");
     const touchMatch = /\[mock:touch ([A-Za-z0-9._/-]+)\]/.exec(prompt);
     if (touchMatch?.[1] && ctx.workspace?.directory) {
       const rel = touchMatch[1];
@@ -350,7 +352,7 @@ export class MockProvider implements ProviderAdapter {
       wantsHydraLoopLeadBuild || continueReport || looped ||
       wantsHydraPath || wantsHydraPathFiles || wantsHydraNoFiles ||
       wantsHydraOverlap || wantsHydraOverlapDir || wantsHydraAbsolute ||
-      wantsHydraBackground || wantsHydraBackgroundHold
+      wantsHydraBackground || wantsHydraBackgroundHold || wantsHydraLeadBackgroundHold
     ) {
       const waitManyEntries = JSON.stringify([
         { task: "Hold for approval", prompt: "Work then hold. [mock:approval]", files: [] },
@@ -396,6 +398,8 @@ export class MockProvider implements ProviderAdapter {
           ? '[{"task":"Short watcher","prompt":"Run a short watcher. [mock:background]","files":[]}]'
         : wantsHydraBackgroundHold
           ? '[{"task":"Long watcher","prompt":"Run a long watcher. [mock:background-hold]","files":[]}]'
+        : wantsHydraLeadBackgroundHold
+          ? '[{"task":"Long watcher","prompt":"Run a long watcher.","files":[]}]'
         : wantsHydraOverlap
           ? '[{"task":"First claim","prompt":"Try it.","files":["claimed.txt"]},{"task":"Second claim","prompt":"Try it.","files":["claimed.txt"]}]'
         : wantsHydraQuiet

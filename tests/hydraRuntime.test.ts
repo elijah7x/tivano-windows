@@ -916,7 +916,7 @@ describe("P1-53 Hydra background commands", () => {
     try {
       const { engine, store } = make();
       const lead = engine.createThread(null, "lead");
-      engine.sendTurn(lead.id, "watch [mock:hydra-background-hold]");
+      engine.sendTurn(lead.id, "watch [mock:hydra-lead-background-hold]");
       await waitFor(() =>
         heads(engine, lead.id).length === 1 &&
         heads(engine, lead.id).every((h) => h.hydraHead!.status === "completed") &&
@@ -949,7 +949,40 @@ describe("P1-53 Hydra background commands", () => {
     engine.stopHydraHead(head.id);
     await waitFor(() => reportText(engine, lead.id).includes("Long watcher"));
     expect(reportText(engine, lead.id)).toContain("stopped by the user");
+    expect(reportText(engine, lead.id)).toContain(
+      "[Tivano] Background commands this sub-agent left running were stopped when it finished: Start-Sleep 60 (synthetic background command). Their results are missing; rerun them if they matter.",
+    );
     expect(reportText(engine, lead.id)).not.toContain("wrapped up while background tasks are still running");
+    expect(
+      thread(engine, head.id).messages.some(
+        (m) =>
+          m.kind === "notice" &&
+          m.noticeLevel === "error" &&
+          m.content === "Stopped background tasks with the session: Start-Sleep 60 (synthetic background command).",
+      ),
+    ).toBe(true);
+    expect(thread(engine, lead.id).hydraJobs?.every((j) => !j.isOpen)).toBe(true);
+    store.close();
+  }, 15_000);
+
+  it("a completed head reports the background commands its ending session cut off", async () => {
+    const { engine, store } = make();
+    const lead = engine.createThread(null, "lead");
+    engine.sendTurn(lead.id, "watch [mock:hydra-background-hold]");
+    await waitFor(() => reportText(engine, lead.id).includes("Long watcher"));
+    expect(reportText(engine, lead.id)).toContain(
+      "[Tivano] Background commands this sub-agent left running were stopped when it finished: Start-Sleep 60 (synthetic background command). Their results are missing; rerun them if they matter.",
+    );
+    expect(reportText(engine, lead.id)).not.toContain("wrapped up while background tasks are still running");
+    const head = heads(engine, lead.id)[0]!;
+    expect(
+      thread(engine, head.id).messages.some(
+        (m) =>
+          m.kind === "notice" &&
+          m.noticeLevel === "error" &&
+          m.content === "Stopped background tasks with the session: Start-Sleep 60 (synthetic background command).",
+      ),
+    ).toBe(true);
     expect(thread(engine, lead.id).hydraJobs?.every((j) => !j.isOpen)).toBe(true);
     store.close();
   }, 15_000);
@@ -960,7 +993,7 @@ describe("P1-53 Hydra background commands", () => {
     try {
       const { engine, store } = make();
       const lead = engine.createThread(null, "lead");
-      const firstTurn = engine.sendTurn(lead.id, "watch [mock:hydra-background-hold]");
+      const firstTurn = engine.sendTurn(lead.id, "watch [mock:hydra-lead-background-hold]");
       await waitFor(() =>
         heads(engine, lead.id).length === 1 &&
         heads(engine, lead.id).every((h) => h.hydraHead!.status === "completed") &&
@@ -984,7 +1017,7 @@ describe("P1-53 Hydra background commands", () => {
     try {
       const { engine, store } = make();
       const lead = engine.createThread(null, "lead");
-      const firstTurn = engine.sendTurn(lead.id, "watch [mock:hydra-background-hold]");
+      const firstTurn = engine.sendTurn(lead.id, "watch [mock:hydra-lead-background-hold]");
       await waitFor(() =>
         heads(engine, lead.id).length === 1 &&
         heads(engine, lead.id).every((h) => h.hydraHead!.status === "completed") &&

@@ -28,17 +28,27 @@ interface Collected {
   exits: Array<{ code: number | null; signal: string | null }>;
   closes: Array<{ code: number | null; signal: string | null }>;
   spawnErrors: Error[];
+  order: string[];
 }
 
 function collect(): { hooks: TransportHooks; c: Collected } {
-  const c: Collected = { frames: [], errors: [], exits: [], closes: [], spawnErrors: [] };
+  const c: Collected = { frames: [], errors: [], exits: [], closes: [], spawnErrors: [], order: [] };
   return {
     c,
     hooks: {
-      onFrame: (e) => c.frames.push(e),
-      onProtocolError: (e) => c.errors.push(e),
+      onFrame: (e) => {
+        c.frames.push(e);
+        c.order.push(`frame:${e.seq ?? e.requestId}`);
+      },
+      onProtocolError: (e) => {
+        c.errors.push(e);
+        c.order.push(`error:${(e as TransportError).code ?? e.message}`);
+      },
       onExit: (code, signal) => c.exits.push({ code, signal }),
-      onClose: (code, signal) => c.closes.push({ code, signal }),
+      onClose: (code, signal) => {
+        c.closes.push({ code, signal });
+        c.order.push("close");
+      },
       onSpawnError: (e) => c.spawnErrors.push(e),
     },
   };
@@ -228,13 +238,68 @@ describe("StdioTransport scripted child boundaries", () => {
     expect(child.killed).toEqual(["SIGTERM", "SIGKILL"]);
   });
 
-  it("stdout cumulative budget kills the child and reports OUTPUT_LIMIT", async () => {
-    const { t, c, child } = fakeTransport({ stdoutTotalBytes: 256 });
+  it("the output backlog budget kills the child and reports OUTPUT_LIMIT", async () => {
+    const { t, c, child } = fakeTransport({ stdoutBacklogBytes: 170, frameBatchSize: 1 });
     t.start();
-    child.stdout.write(Buffer.alloc(300, 0x61));
+    const evt = (seq: number): Envelope => ({
+      v: 1,
+      type: "event",
+      requestId: "s1",
+      turnId: "u1",
+      seq,
+      event: "chunk",
+      payload: { delta: "x".repeat(64) },
+    });
+    const line = (e: Envelope) => Buffer.from(JSON.stringify(e) + "\n", "utf8");
+    child.stdout.write(Buffer.concat([line(evt(1)), line(evt(2)), line(evt(3))]));
     await waitFor(() => c.errors.length > 0);
     expect((c.errors[0] as TransportError).code).toBe("OUTPUT_LIMIT");
+    expect(c.errors[0]!.message).toBe("The agent output backlog exceeded 256 MB.");
     expect(child.killed).toContain("SIGKILL");
+    expect(t.outputBacklogBytes).toBe(0);
+  });
+
+  it("accepted output drains before OUTPUT_LIMIT and nothing appears after it", async () => {
+    const { t, c, child } = fakeTransport({ stdoutBacklogBytes: 300, frameBatchSize: 1 });
+    t.start();
+    const evt = (seq: number): Envelope => ({
+      v: 1,
+      type: "event",
+      requestId: "s1",
+      turnId: "u1",
+      seq,
+      event: "chunk",
+      payload: { delta: `d${seq}${"x".repeat(48)}` },
+    });
+    const line = (e: Envelope) => Buffer.from(JSON.stringify(e) + "\n", "utf8");
+    child.stdout.write(Buffer.concat([line(evt(1)), line(evt(2)), line(evt(3)), line(evt(4))]));
+    await waitFor(() => c.errors.length > 0);
+    expect((c.errors[0] as TransportError).code).toBe("OUTPUT_LIMIT");
+    const errorAt = c.order.findIndex((x) => x === "error:OUTPUT_LIMIT");
+    expect(errorAt).toBeGreaterThan(0);
+    expect(c.order.slice(0, errorAt)).toEqual(["frame:1", "frame:2"]);
+    expect(c.order.slice(errorAt + 1).some((x) => x.startsWith("frame:"))).toBe(false);
+    expect(c.frames.map((f) => f.seq)).toEqual([1, 2]);
+    expect(t.outputBacklogBytes).toBe(0);
+  });
+
+  it("valid frames inside the same chunk as malformed JSON land before the error", async () => {
+    const { t, c, child } = fakeTransport({ frameBatchSize: 1 });
+    t.start();
+    const evt = (seq: number): Envelope => ({
+      v: 1,
+      type: "event",
+      requestId: "s1",
+      turnId: "u1",
+      seq,
+      event: "chunk",
+      payload: { delta: `d${seq}` },
+    });
+    const line = (e: Envelope) => Buffer.from(JSON.stringify(e) + "\n", "utf8");
+    child.stdout.write(Buffer.concat([line(evt(1)), line(evt(2)), Buffer.from("not json\n")]));
+    await waitFor(() => c.errors.length > 0);
+    expect((c.errors[0] as TransportError & { code?: string }).code).toBe("BAD_JSON");
+    expect(c.order.slice(0, 3)).toEqual(["frame:1", "frame:2", "error:BAD_JSON"]);
   });
 
   it("stderr cumulative budget kills the child and keeps a bounded tail", async () => {
