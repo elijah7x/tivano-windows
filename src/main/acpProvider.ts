@@ -54,8 +54,10 @@ class AcpTurnBridge {
   terminal = false;
   cancelled = false;
   presentedApprovals = new Set<string>();
+  answeringApprovals = new Set<string>();
   answeredApprovals = new Set<string>();
   presentedQuestions = new Set<string>();
+  answeringQuestions = new Set<string>();
   answeredQuestions = new Set<string>();
   reasoningText = new Map<string, string>();
 
@@ -135,13 +137,19 @@ class AcpTurnBridge {
         return;
       }
       case "requestResolved": {
-        if (this.presentedApprovals.has(event.id) && !this.answeredApprovals.has(event.id)) {
-          this.presentedApprovals.delete(event.id);
-          this.cb.onApprovalWithdrawn?.(event.id);
+        if (this.presentedApprovals.has(event.id)) {
+          if (this.answeredApprovals.has(event.id)) this.presentedApprovals.delete(event.id);
+          else if (!this.answeringApprovals.has(event.id)) {
+            this.presentedApprovals.delete(event.id);
+            this.cb.onApprovalWithdrawn?.(event.id);
+          }
         }
-        if (this.presentedQuestions.has(event.id) && !this.answeredQuestions.has(event.id)) {
-          this.presentedQuestions.delete(event.id);
-          this.cb.onQuestionWithdrawn?.(event.id);
+        if (this.presentedQuestions.has(event.id)) {
+          if (this.answeredQuestions.has(event.id)) this.presentedQuestions.delete(event.id);
+          else if (!this.answeringQuestions.has(event.id)) {
+            this.presentedQuestions.delete(event.id);
+            this.cb.onQuestionWithdrawn?.(event.id);
+          }
         }
         return;
       }
@@ -193,7 +201,7 @@ export class AcpProvider implements ProviderAdapter {
   constructor(private readonly opts: AcpProviderOptions) {
     this.descriptor = {
       id: opts.provider,
-      label: opts.label ?? `${opts.provider} (Agent Client Protocol)`,
+      label: opts.label ?? (opts.provider === "opencode" ? "OpenCode" : opts.provider),
       mode: "acp",
       synthetic: opts.synthetic === true,
     };
@@ -269,7 +277,9 @@ export class AcpProvider implements ProviderAdapter {
       resume: (approved, optionId, providerKey) => {
         const key = providerKey ?? [...bridge.presentedApprovals][0];
         if (!key || !bridge.presentedApprovals.has(key)) return;
+        bridge.answeringApprovals.add(key);
         entry.session.resolveApproval(key, approved ? (optionId ?? "allow") : "decline", (ok) => {
+          bridge.answeringApprovals.delete(key);
           if (!ok) {
             bridge.presentedApprovals.delete(key);
             callbacks.onApprovalWithdrawn?.(key);
@@ -280,10 +290,12 @@ export class AcpProvider implements ProviderAdapter {
           callbacks.onApprovalAnswerWritten?.(key);
         });
       },
-      decline: (optionId) => {
-        const key = [...bridge.presentedApprovals][0];
-        if (!key) return;
+      decline: (optionId, providerKey) => {
+        const key = providerKey ?? [...bridge.presentedApprovals][0];
+        if (!key || !bridge.presentedApprovals.has(key)) return;
+        bridge.answeringApprovals.add(key);
         entry.session.resolveApproval(key, optionId, (ok) => {
+          bridge.answeringApprovals.delete(key);
           if (ok) {
             bridge.answeredApprovals.add(key);
             bridge.presentedApprovals.delete(key);
@@ -296,7 +308,9 @@ export class AcpProvider implements ProviderAdapter {
       },
       answer: (providerKey, answers) => {
         if (!bridge.presentedQuestions.has(providerKey)) return;
+        bridge.answeringQuestions.add(providerKey);
         entry.session.answerQuestion(providerKey, answers, {}, (ok) => {
+          bridge.answeringQuestions.delete(providerKey);
           if (ok) {
             bridge.answeredQuestions.add(providerKey);
             bridge.presentedQuestions.delete(providerKey);

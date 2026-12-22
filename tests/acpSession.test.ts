@@ -93,7 +93,9 @@ interface CallbackState {
   approvals: Array<Record<string, unknown> & { providerKey?: string }>;
   questions: Array<{ providerKey: string; questions: unknown[] }>;
   approvalWrites: string[];
+  approvalWithdrawals: string[];
   questionWrites: string[];
+  questionWithdrawals: string[];
   notices: string[];
   terminal: Promise<"done" | "error" | "interrupted">;
   error?: string;
@@ -103,7 +105,7 @@ function callbacks(): { cb: ProviderCallbacks; state: CallbackState } {
   const terminal = new Promise<"done" | "error" | "interrupted">((resolve) => { settle = resolve; });
   const state: CallbackState = {
     chunks: [], reasoning: [], tools: [], todos: [], usage: [], approvals: [], questions: [],
-    approvalWrites: [], questionWrites: [], notices: [], terminal,
+    approvalWrites: [], approvalWithdrawals: [], questionWrites: [], questionWithdrawals: [], notices: [], terminal,
   };
   return {
     state,
@@ -119,8 +121,10 @@ function callbacks(): { cb: ProviderCallbacks; state: CallbackState } {
       onUsage: (usage) => { state.usage.push(usage); },
       onNotice: (text) => { state.notices.push(text); },
       onApprovalAnswerWritten: (key) => { state.approvalWrites.push(key); },
+      onApprovalWithdrawn: (key) => { state.approvalWithdrawals.push(key); },
       onQuestion: (request) => { state.questions.push(request); },
       onQuestionAnswered: (key) => { state.questionWrites.push(key); },
+      onQuestionWithdrawn: (key) => { state.questionWithdrawals.push(key); },
     },
   };
 }
@@ -138,9 +142,9 @@ function turnContext(workspace: string, prompt: string, extra: Partial<TurnConte
     ...extra,
   };
 }
-function makeProvider(workspace: string, logPath: string, extraEnv: Record<string, string> = {}, seed: Partial<AcpSessionConfiguration> = {}): AcpProvider {
+function makeProvider(workspace: string, logPath: string, extraEnv: Record<string, string> = {}, seed: Partial<AcpSessionConfiguration> = {}, providerKind: ProviderKind = "opencode"): AcpProvider {
   return new AcpProvider({
-    provider: "opencode",
+    provider: providerKind,
     label: "OpenCode (offline ACP fixture)",
     synthetic: true,
     executable: process.execPath,
@@ -203,6 +207,47 @@ describe("shared ACP session through the OpenCode fake peer", () => {
     expect(state.chunks.join("")).toContain("permission:allow-once");
     const response = readLog(logPath).find((row) => row.type === "client-response" && row.request === "perm-1");
     expect(response).toMatchObject({ result: { outcome: { outcome: "selected", optionId: "allow-once" } } });
+    expect(state.approvalWithdrawals).toEqual([]);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("writes a rejection as the selected option and lets the same ACP turn continue", async () => {
+    const { workspace, logPath } = tempWorkspace("approval-reject");
+    const provider = makeProvider(workspace, logPath);
+    const { cb, state } = callbacks();
+    const handle = provider.start(turnContext(workspace, "ask-approval"), cb);
+    const approval = await waitFor(() => state.approvals[0]);
+    handle.decline?.("reject-once", approval.providerKey);
+    await waitFor(() => state.approvalWrites[0]);
+    await expect(state.terminal).resolves.toBe("done");
+    expect(state.chunks.join("")).toContain("permission:reject-once");
+    const response = readLog(logPath).find((row) => row.type === "client-response" && row.request === "perm-1");
+    expect(response).toMatchObject({ result: { outcome: { outcome: "selected", optionId: "reject-once" } } });
+    expect(state.approvalWithdrawals).toEqual([]);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("keeps a form question presented until its answer write is acknowledged", async () => {
+    const { workspace, logPath } = tempWorkspace("question-adapter");
+    const provider = makeProvider(workspace, logPath, {}, {}, "kimi" as ProviderKind);
+    const { cb, state } = callbacks();
+    const handle = provider.start(turnContext(workspace, "ask-question"), cb);
+    const question = await waitFor(() => state.questions[0]);
+    handle.answer?.(question.providerKey, {
+      region: ["EU"],
+      token: ["synthetic-secret"],
+    });
+    await waitFor(() => state.questionWrites[0]);
+    await expect(state.terminal).resolves.toBe("done");
+    expect(state.chunks.join("")).toContain("question:accepted");
+    expect(state.questionWithdrawals).toEqual([]);
+    const response = readLog(logPath).find((row) => row.type === "client-response" && row.request === "question-1");
+    expect(response).toMatchObject({
+      result: {
+        action: "accept",
+        content: { region: "eu", token: "synthetic-secret" },
+      },
+    });
     await disposeProvider(provider);
   }, 15000);
 

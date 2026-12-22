@@ -212,13 +212,15 @@ export interface ProviderTurnHandle {
    */
   resume(approved: boolean, optionId?: string, providerKey?: string): void;
   /**
-   * Codex only: the user DENIED the presented request with a specific
+   * Codex/ACP only: the user DENIED the presented request with a specific
    * option ("cancel" vs "decline" write different payloads). Engines
-   * call this instead of cancel() when the handle offers it.
+   * call this instead of cancel() when the handle offers it. When
+   * `providerKey` is supplied it must still name the presented request;
+   * a stale/withdrawn key is a no-op.
    */
-  decline?(optionId: string): void;
+  decline?(optionId: string, providerKey?: string): void;
   /**
-   * Codex only: answer the PRESENTED question request. `providerKey`
+   * Codex/ACP only: answer the PRESENTED question request. `providerKey`
    * must name the currently presented request — a stale key is a no-op.
    */
   answer?(providerKey: string, answers: Record<string, string[]>): void;
