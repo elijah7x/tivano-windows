@@ -719,4 +719,32 @@ describe("P2-90 Grok Build provider card", () => {
     }), null).find((entry) => entry.id === "grok")!;
     expect(signedOut).toMatchObject({ status: "attention", signedOut: true, auth: "signedOut" });
   });
+
+  it("localizes Grok auth status details and the signed-in account title in zh-Hans", () => {
+    const legacyMessage = "Grok Build 1.x sign-in cannot be verified without the unified CLI; update Grok Build and sign in again.";
+    const legacyHtml = renderToStaticMarkup(section("zh-Hans", defaultSettings(), appInfo({
+      grok: {
+        state: "configured-unverified",
+        executable: "C:\\synthetic\\grok.exe",
+        cliVersion: "1.0.92",
+        auth: "unknown",
+        authMessage: legacyMessage,
+        authChecking: false,
+      },
+    })));
+    expect(legacyHtml).toContain("缺少统一 CLI，无法验证 Grok Build 1.x 的登录状态；请更新 Grok Build 并重新登录。");
+    expect(legacyHtml).not.toContain(legacyMessage);
+
+    const signedInHtml = renderToStaticMarkup(section("zh-Hans", defaultSettings(), appInfo({
+      grok: {
+        state: "configured-unverified",
+        executable: "C:\\synthetic\\grok.exe",
+        cliVersion: "2.0.6",
+        auth: "signedIn",
+        authMessage: "synthetic-user@example.test",
+        authChecking: false,
+      },
+    })));
+    expect(signedInHtml).toContain("已通过 Grok Build CLI 登录");
+  });
 });
