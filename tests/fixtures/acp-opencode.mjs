@@ -479,6 +479,77 @@ function handlePrompt(message) {
     finishPrompt(id, sessionId);
     return;
   }
+  if (text.includes("kimi-idle-continuation")) {
+    notify(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "initial reply" },
+    });
+    kimiWireAppend(sessionId, [
+      { type: "task.started", info: { taskId: "task-1", description: "synthetic background command" } },
+      { type: "turn.prompt", turnId: 1, trigger: "normal" },
+      { type: "turn.ended", turnId: 1, reason: "completed", stopReason: "end_turn" },
+    ]);
+    setTimeout(() => {
+      kimiWireAppend(sessionId, [
+        { type: "task.terminated", info: { taskId: "task-1" } },
+        { type: "turn.prompt", turnId: 2, trigger: "notify" },
+        { type: "context.append_loop_event", event: { type: "content.part", turnId: 2, part: { type: "think", think: "idle detached thinking" } } },
+        { type: "context.append_loop_event", event: { type: "content.part", turnId: 2, part: { type: "text", text: "idle detached reply" } } },
+        { type: "context.append_loop_event", event: { type: "tool.call", turnId: 2, toolCallId: "raw-tool", name: "Read", description: "Read synthetic file", args: { file_path: path.join(process.cwd(), "src", "example.txt") } } },
+      ]);
+      setTimeout(() => {
+        kimiWireAppend(sessionId, [
+          { type: "context.append_loop_event", event: { type: "tool.result", toolCallId: "raw-tool", result: { isError: false, output: "synthetic read output" } } },
+          { type: "turn.ended", turnId: 2, reason: "completed", stopReason: "end_turn" },
+        ]);
+      }, 180);
+    }, 120);
+    finishPrompt(id, sessionId);
+    return;
+  }
+  if (text.includes("kimi-idle-cancel")) {
+    notify(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "initial reply" },
+    });
+    kimiWireAppend(sessionId, [
+      { type: "task.started", info: { taskId: "task-1", description: "synthetic background command" } },
+      { type: "turn.prompt", turnId: 1, trigger: "normal" },
+      { type: "turn.ended", turnId: 1, reason: "completed", stopReason: "end_turn" },
+    ]);
+    setTimeout(() => {
+      kimiWireAppend(sessionId, [
+        { type: "task.terminated", info: { taskId: "task-1" } },
+        { type: "turn.prompt", turnId: 2, trigger: "notify" },
+        { type: "task.started", info: { taskId: "task-2", description: "detached background command" } },
+        { type: "context.append_loop_event", event: { type: "content.part", turnId: 2, part: { type: "text", text: "cancel detached reply" } } },
+      ]);
+    }, 120);
+    finishPrompt(id, sessionId);
+    return;
+  }
+  if (text.includes("kimi-idle-exit")) {
+    notify(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "initial reply" },
+    });
+    kimiWireAppend(sessionId, [
+      { type: "task.started", info: { taskId: "task-1", description: "synthetic background command" } },
+      { type: "turn.prompt", turnId: 1, trigger: "normal" },
+      { type: "turn.ended", turnId: 1, reason: "completed", stopReason: "end_turn" },
+    ]);
+    setTimeout(() => {
+      kimiWireAppend(sessionId, [
+        { type: "task.terminated", info: { taskId: "task-1" } },
+        { type: "turn.prompt", turnId: 2, trigger: "notify" },
+        { type: "task.started", info: { taskId: "task-2", description: "detached background command" } },
+        { type: "context.append_loop_event", event: { type: "content.part", turnId: 2, part: { type: "text", text: "exit detached reply" } } },
+      ]);
+      setTimeout(() => process.exit(0), 240);
+    }, 120);
+    finishPrompt(id, sessionId);
+    return;
+  }
   if (text.includes("kimi-detached")) {
     kimiWireAppend(sessionId, [
       { type: "task.started", info: { taskId: "task-1", description: "synthetic background command" } },
