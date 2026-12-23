@@ -13,6 +13,7 @@ const JSONRPC = "jsonrpc";
 const logFile = process.env.ACP_FAKE_LOG ?? "";
 const requireAuth = process.env.ACP_FAKE_AUTH === "1";
 const speedVariants = process.env.ACP_FAKE_SPEED_VARIANTS === "1";
+const noSessionModels = process.env.ACP_FAKE_NO_SESSION_MODELS === "1";
 const noImage = process.env.ACP_FAKE_NO_IMAGE === "1";
 const lostSession = process.env.ACP_FAKE_LOST_SESSION === "1";
 const reportGuard = process.env.ACP_FAKE_REPORT_GUARD === "1";
@@ -20,7 +21,12 @@ const fakeProvider = process.env.ACP_FAKE_PROVIDER ?? "opencode";
 const isMiniMax = fakeProvider === "minimaxCode";
 const isCommandCode = fakeProvider === "commandcode";
 const isDsh = fakeProvider === "dsh";
+const isDevin = fakeProvider === "devin";
 const isKimi = fakeProvider === "kimi";
+const variantBaseID = isDevin ? "devin-synthetic" : "grok-code-fast-1";
+const variantFastID = `${variantBaseID}-fast`;
+const variantBaseName = isDevin ? "Devin Synthetic" : "Grok Code Fast 1";
+const variantFastName = `${variantBaseName} Fast`;
 let authenticated = !requireAuth;
 let mode = isCommandCode ? "default" : "build";
 let model = isDsh
@@ -29,7 +35,7 @@ let model = isDsh
     ? "MiniMax-M2.5"
     : isCommandCode
       ? "command-large"
-      : speedVariants ? "grok-code-fast-1" : "opencode/synthetic-large";
+      : speedVariants ? variantBaseID : "opencode/synthetic-large";
 let effort = "medium";
 let permission = "supervised";
 let sessionCounter = 0;
@@ -59,7 +65,9 @@ function serverRequest(id, method, params) {
   send({ [JSONRPC]: "2.0", id, method, params });
 }
 function configOptions() {
-  const modelOptions = isDsh
+  const modelOptions = noSessionModels
+    ? []
+    : isDsh
     ? [
       {
         name: "DeepSeek account",
@@ -90,8 +98,8 @@ function configOptions() {
         ]
         : speedVariants
           ? [
-            { value: "grok-code-fast-1", name: "Grok Code Fast 1" },
-            { value: "grok-code-fast-1-fast", name: "Grok Code Fast 1 Fast" },
+            { value: variantBaseID, name: variantBaseName },
+            { value: variantFastID, name: variantFastName },
           ]
           : [
             { value: "opencode/synthetic-large", name: "Synthetic Large" },
@@ -177,10 +185,10 @@ function sessionState(sessionId) {
     },
     models: {
       currentModelId: model,
-      availableModels: speedVariants ? [
+      availableModels: noSessionModels ? [] : speedVariants ? [
         {
-          modelId: "grok-code-fast-1",
-          name: "Grok Code Fast 1",
+          modelId: variantBaseID,
+          name: variantBaseName,
           description: "Offline speed-variant fake model",
           _meta: {
             reasoningEfforts: [
@@ -192,8 +200,8 @@ function sessionState(sessionId) {
           },
         },
         {
-          modelId: "grok-code-fast-1-fast",
-          name: "Grok Code Fast 1 Fast",
+          modelId: variantFastID,
+          name: variantFastName,
           description: "Offline fast fake model",
           _meta: {
             reasoningEfforts: [

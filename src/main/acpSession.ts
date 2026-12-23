@@ -150,6 +150,9 @@ export interface AcpSessionConfiguration {
   model?: string;
   effort?: string;
   fastMode?: boolean;
+  /** Frozen ProviderSession.modelCatalog: the provider registry's last known
+   *  variant families, seeded before the agent's own session catalog arrives. */
+  modelCatalog?: CodexModelOption[];
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
   deniesShell?: boolean;
@@ -463,6 +466,11 @@ export class AcpSession {
   ) {
     this.capabilities = acpCapabilitiesFor(configuration.provider);
     this.runtimeMode = configuration.runtimeMode;
+    this.models = configuration.modelCatalog?.map((model) => ({
+      ...model,
+      efforts: [...model.efforts],
+      ...(model.variants ? { variants: model.variants.map((variant) => ({ ...variant })) } : {}),
+    })) ?? [];
     this.kimi = configuration.provider === "kimi" ? new KimiAcpBridge(this) : undefined;
   }
 

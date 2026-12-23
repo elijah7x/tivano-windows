@@ -151,7 +151,7 @@ const AGENT_PROVIDER_SPECS: readonly ProviderSpec[] = [
     accountLabel: "Devin account",
     executableName: "devin",
     loginCommand: "devin auth login",
-    installCommand: "curl -fsSL https://cli.devin.ai/install.sh | sh",
+    installCommand: "irm https://static.devin.ai/cli/setup.ps1 | iex",
     installUrl: "https://cli.devin.ai",
     supportsSignIn: true,
   },
@@ -433,6 +433,57 @@ function grokEntry(info: AppInfo): ProviderEntry {
   };
 }
 
+function devinEntry(info: AppInfo): ProviderEntry {
+  const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "devin")!;
+  const runtime = info.devin ?? null;
+  const state = runtime?.state ?? "unconfigured";
+  const signedIn = runtime?.auth === "signedIn";
+  const signedOut = runtime?.auth === "signedOut";
+  const checking = runtime?.authChecking === true;
+  const status: ProviderListStatus =
+    state === "unconfigured"
+      ? "notInstalled"
+      : state === "unsupported" || runtime?.reason || signedOut || (!signedIn && !checking)
+        ? "attention"
+        : signedIn
+          ? "ready"
+          : "attention";
+  return {
+    id: spec.id,
+    name: spec.name,
+    route: `${spec.agentName} · ${spec.accountLabel}`,
+    group: "agentCLI",
+    status,
+    reason: runtime?.reason,
+    version: runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined,
+    executable: runtime?.executable ?? null,
+    runtimeState: state,
+    accounts:
+      state === "unconfigured"
+        ? []
+        : [
+          {
+            id: "devin-cli",
+            title: signedIn ? "Signed in through Devin CLI" : "Default account",
+            detail: runtime?.authMessage,
+            active: true,
+          },
+        ],
+    agentName: spec.agentName,
+    accountLabel: spec.accountLabel,
+    executableName: spec.executableName,
+    loginCommand: spec.loginCommand,
+    installCommand: spec.installCommand,
+    installUrl: spec.installUrl,
+    supportsSignIn: spec.supportsSignIn,
+    windowsSupported: true,
+    signedOut,
+    checking,
+    ...(runtime?.auth ? { auth: runtime.auth } : {}),
+    ...(runtime?.authMessage ? { authMessage: runtime.authMessage } : {}),
+  };
+}
+
 function kimiEntry(info: AppInfo): ProviderEntry {
   const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "kimi")!;
   const entry = specEntry(spec, "agentCLI");
@@ -454,6 +505,8 @@ export function providerEntries(info: AppInfo, setup: CodexSetupState | null): P
         ? claudeEntry(info)
         : spec.id === "grok"
           ? grokEntry(info)
+          : spec.id === "devin"
+            ? devinEntry(info)
           : spec.id === "kimi"
             ? kimiEntry(info)
           : spec.id === "commandcode" || spec.id === "minimaxCode" || spec.id === "dsh"

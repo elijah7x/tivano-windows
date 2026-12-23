@@ -730,3 +730,126 @@ describe("DeepSeek Harness guarded final reports", () => {
     await session.stopAndWait(2000);
   }, 15000);
 });
+
+describe("P2-93 Devin ACP fake peer", () => {
+  it("maps every frozen runtime mode onto Devin's launch arguments at the process boundary", async () => {
+    const cases = [
+      ["supervised", false, ["--permission-mode", "auto", "acp"]],
+      ["autoAcceptEdits", false, ["--permission-mode", "accept-edits", "acp"]],
+      ["autoAcceptEdits", true, ["--permission-mode", "auto", "acp"]],
+      ["auto", false, ["--permission-mode", "smart", "acp"]],
+      ["fullAccess", false, ["--permission-mode", "dangerous", "acp"]],
+    ] as const;
+    for (const [runtimeMode, deniesShell, argv] of cases) {
+      const { workspace, logPath } = tempWorkspace(`devin-${runtimeMode}-${deniesShell}`);
+      const provider = makeProvider(workspace, logPath, {}, {}, "devin");
+      const { cb, state } = callbacks();
+      provider.start(turnContext(workspace, `devin ${runtimeMode} ${deniesShell}`, {
+        providerId: "devin",
+        runtimeMode,
+        deniesShell,
+      }), cb);
+      await expect(state.terminal).resolves.toBe("done");
+      expect(readLog(logPath)[0]).toMatchObject({ type: "fixture-started", argv });
+      await disposeProvider(provider);
+    }
+  }, 30000);
+
+  it("auto-authenticates, folds named speed variants, resolves the exact Fast id, and does not walk efforts", async () => {
+    const { workspace, logPath } = tempWorkspace("devin-basic");
+    const provider = makeProvider(workspace, logPath, {
+      ACP_FAKE_AUTH: "1",
+      ACP_FAKE_SPEED_VARIANTS: "1",
+    }, {}, "devin");
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "devin basic edit", {
+      providerId: "devin",
+      model: "devin-synthetic",
+      effort: "high",
+      serviceTier: "true",
+    }), cb);
+    await expect(state.terminal).resolves.toBe("done");
+    expect(state.chunks.join("")).toBe("Hello world");
+
+    const catalog = provider.cachedModelCatalog();
+    expect(catalog?.map((row) => row.id)).toEqual(["devin-synthetic"]);
+    expect(catalog?.[0]).toMatchObject({
+      name: "Devin Synthetic",
+      fastTier: "fast",
+      variants: [
+        { id: "devin-synthetic", isFast: false },
+        { id: "devin-synthetic-fast", isFast: true },
+      ],
+    });
+
+    const log = readLog(logPath);
+    const methods = log.filter((row) => row.type === "request").map((row) => row.method);
+    expect(methods).toContain("authenticate");
+    expect(log[0]).toMatchObject({
+      type: "fixture-started",
+      argv: ["--permission-mode", "auto", "acp"],
+    });
+    const modelWrites = log.filter((row) => row.type === "config" && row.configId === "model").map((row) => row.value);
+    expect(modelWrites).toEqual(["devin-synthetic-fast"]);
+    const effortWrite = log.find((row) => row.type === "config" && row.configId === "thought_level");
+    expect(effortWrite).toMatchObject({ value: "high" });
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("seeds Devin's last known variant families so Fast resolves before the agent list arrives", async () => {
+    const { workspace, logPath } = tempWorkspace("devin-seeded-catalog");
+    const probeLogPath = join(workspace, "probe-peer.jsonl");
+    const environment: Record<string, string> = {
+      ...systemEnv(),
+      ACP_FAKE_LOG: probeLogPath,
+      ACP_FAKE_PROVIDER: "devin",
+      ACP_FAKE_SPEED_VARIANTS: "1",
+    };
+    const provider = new AcpProvider({
+      provider: "devin",
+      label: "Devin (offline ACP fixture)",
+      synthetic: true,
+      executable: process.execPath,
+      clientVersion: "acp-test",
+      environment,
+      makeConfiguration: () => ({ launchSpacingMs: 0 }),
+      sessionOptions: sessionOptions(),
+    });
+    const probed = await provider.modelCatalog();
+    expect(probed?.map((row) => row.id)).toEqual(["devin-synthetic"]);
+
+    environment.ACP_FAKE_LOG = logPath;
+    environment.ACP_FAKE_NO_SESSION_MODELS = "1";
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "devin seeded fast", {
+      providerId: "devin",
+      model: "devin-synthetic",
+      effort: "high",
+      serviceTier: "true",
+    }), cb);
+    await expect(state.terminal).resolves.toBe("done");
+    const modelWrite = readLog(logPath).find((row) => row.type === "config" && row.configId === "model");
+    expect(modelWrite).toMatchObject({ value: "devin-synthetic-fast" });
+    await disposeProvider(provider);
+  }, 20000);
+
+  it("probes the session-owned catalog without a prompt and never walks effort scales", async () => {
+    const { workspace, logPath } = tempWorkspace("devin-catalog");
+    const provider = makeProvider(workspace, logPath, { ACP_FAKE_SPEED_VARIANTS: "1" }, {}, "devin");
+    const catalog = await provider.modelCatalog();
+    expect(catalog?.map((row) => row.id)).toEqual(["devin-synthetic"]);
+    expect(catalog?.[0]).toMatchObject({
+      name: "Devin Synthetic",
+      fastTier: "fast",
+      variants: [
+        { id: "devin-synthetic", isFast: false },
+        { id: "devin-synthetic-fast", isFast: true },
+      ],
+    });
+    const log = readLog(logPath);
+    expect(log.some((row) => row.type === "fixture-started")).toBe(true);
+    expect(log.some((row) => row.type === "prompt")).toBe(false);
+    expect(log.some((row) => row.type === "config" && row.configId === "model")).toBe(false);
+    await disposeProvider(provider);
+  }, 15000);
+});

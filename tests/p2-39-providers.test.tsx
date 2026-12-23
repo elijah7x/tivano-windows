@@ -748,3 +748,80 @@ describe("P2-90 Grok Build provider card", () => {
     expect(signedInHtml).toContain("已通过 Grok Build CLI 登录");
   });
 });
+
+describe("P2-93 Devin provider card", () => {
+  it("is Windows-supported, honestly absent before discovery, and uses the native PowerShell installer command", () => {
+    const devin = providerEntries(appInfo(), null).find((entry) => entry.id === "devin")!;
+    expect(devin).toMatchObject({
+      windowsSupported: true,
+      status: "notInstalled",
+      executable: null,
+      loginCommand: "devin auth login",
+      installCommand: "irm https://static.devin.ai/cli/setup.ps1 | iex",
+    });
+    expect(devin.unsupportedReason).toBeUndefined();
+  });
+
+  it("reflects trusted-main version and auth-status state without exposing credential material", () => {
+    const info = appInfo({
+      devin: {
+        state: "configured-unverified",
+        executable: "C:\synthetic\devin.exe",
+        cliVersion: "0.2.1",
+        auth: "signedIn",
+        authMessage: "Synthetic User",
+        authChecking: false,
+        authCheckedAt: 123,
+      },
+    });
+    const devin = providerEntries(info, null).find((entry) => entry.id === "devin")!;
+    expect(devin).toMatchObject({
+      status: "ready",
+      version: "0.2.1",
+      executable: "C:\synthetic\devin.exe",
+      auth: "signedIn",
+      authMessage: "Synthetic User",
+    });
+    expect(devin.accounts[0]).toMatchObject({ title: "Signed in through Devin CLI", active: true });
+
+    const signedOut = providerEntries(appInfo({
+      devin: {
+        state: "configured-unverified",
+        executable: "C:\synthetic\devin.exe",
+        cliVersion: "0.2.1",
+        auth: "signedOut",
+        authMessage: "Not logged in",
+      },
+    }), null).find((entry) => entry.id === "devin")!;
+    expect(signedOut).toMatchObject({ status: "attention", signedOut: true, auth: "signedOut" });
+  });
+
+  it("localizes the signed-in account title and bounded probe details in zh-Hans", () => {
+    const html = renderToStaticMarkup(section("zh-Hans", defaultSettings(), appInfo({
+      devin: {
+        state: "configured-unverified",
+        executable: "C:\synthetic\devin.exe",
+        cliVersion: "0.2.1",
+        auth: "signedIn",
+        authMessage: "Synthetic User",
+        authChecking: false,
+      },
+    })));
+    expect(html).toContain("已通过 Devin CLI 登录");
+
+    const timedOut = "Devin sign-in check timed out.";
+    const timeoutHtml = renderToStaticMarkup(section("zh-Hans", defaultSettings(), appInfo({
+      devin: {
+        state: "unsupported",
+        executable: "C:\synthetic\devin.exe",
+        cliVersion: "unknown",
+        auth: "unknown",
+        authMessage: timedOut,
+        reason: timedOut,
+        authChecking: false,
+      },
+    })));
+    expect(timeoutHtml).toContain("Devin 登录状态检查超时。");
+    expect(timeoutHtml).not.toContain(timedOut);
+  });
+});

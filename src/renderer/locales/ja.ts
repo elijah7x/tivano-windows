@@ -2917,4 +2917,8 @@ export const ja: Record<string, string> = {
   "Sign in with a Claude subscription account.": "Claude サブスクリプションアカウントでサインインしてください。",
   "This Claude account is already added.": "この Claude アカウントはすでに追加されています。",
   "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "デフォルトの Claude アカウントは公式 Claude CLI でサインインしてください。ターミナルで `claude auth login` を実行してから、再確認してください。",
+  "Signed in through Devin CLI": "Devin CLI でサインイン済み",
+  "Devin CLI probe timed out.": "Devin CLI のプローブがタイムアウトしました。",
+  "Devin sign-in check timed out.": "Devin のサインイン確認がタイムアウトしました。",
+  "Devin CLI version could not be read.": "Devin CLI のバージョンを読み取れませんでした。",
 };

@@ -60,6 +60,7 @@ import {
   buildAntigravityEnvironment,
   buildCommandCodeEnvironment,
   buildDshEnvironment,
+  buildDevinEnvironment,
   buildGrokEnvironment,
   buildKimiEnvironment,
   buildMiniMaxEnvironment,
@@ -67,6 +68,7 @@ import {
   detectAntigravityExecutable,
   detectCommandCodeExecutable,
   detectDshExecutable,
+  detectDevinExecutable,
   detectGrokExecutable,
   detectKimiExecutable,
   detectMiniMaxExecutable,
@@ -74,6 +76,7 @@ import {
 } from "./acpRuntimeConfig";
 import { probeCodexInstallation } from "./codexStatusProbe";
 import { probeGrokInstallation, type GrokRuntimeConfig } from "./grokStatusProbe";
+import { probeDevinInstallation, type DevinRuntimeConfig } from "./devinStatusProbe";
 import { CodexAccountsManager } from "./codexAccounts";
 import { createCodexAccountRuntime } from "./codexAccountRuntime";
 import { ClaudeAccountsManager } from "./claudeAccounts";
@@ -98,6 +101,7 @@ import {
   normalizeOsAccentHex,
   type AppearanceMode,
   type CodexInfo,
+  type DevinInfo,
   type GrokInfo,
   type CodexSetupState,
 } from "../shared/types";
@@ -245,6 +249,7 @@ let claudeAccounts: ClaudeAccountsManager | null = null;
 let claudeRuntime: ClaudeRuntimeConfig | null = null;
 let claudeProviderInstance: ClaudeCodeProvider | null = null;
 let grokRuntime: GrokRuntimeConfig | null = null;
+let devinRuntime: DevinRuntimeConfig | null = null;
 let tivanoCodeStore: TivanoCodeStore | null = null;
 /** Lazily constructed after Electron startup. safeStorage is the Windows
  *  DPAPI-backed primitive; tests may still run with encryption unavailable,
@@ -402,6 +407,32 @@ export function grokInfoFor(cfg: GrokRuntimeConfig): GrokInfo {
   };
 }
 
+/** AppInfo.devin — installation/auth facts owned by trusted main. The
+ *  renderer never receives a way to choose or probe an executable itself. */
+export function devinInfoFor(cfg: DevinRuntimeConfig): DevinInfo {
+  if (cfg.mode !== "real" || !cfg.executable) {
+    return {
+      state: "unconfigured" as const,
+      cliVersion: "unknown",
+      ...(cfg.realUnavailableReason ? { reason: cfg.realUnavailableReason } : {}),
+    };
+  }
+  if (cfg.treeCapability.supported && cfg.treeCapability.helperPath && cfg.treeCapability.runCapable === true) {
+    return {
+      state: "configured-unverified" as const,
+      executable: cfg.executable,
+      cliVersion: "unknown",
+    };
+  }
+  const reason = cfg.realUnavailableReason ?? cfg.treeCapability.reason;
+  return {
+    state: "unsupported" as const,
+    executable: cfg.executable,
+    cliVersion: "unknown",
+    ...(reason ? { reason } : {}),
+  };
+}
+
 async function makeProvider(): Promise<ProviderAdapter> {
   // Persisted setup candidate (P2N). Read once here, like every env var —
   // it can only select the NEXT launch's codex route, never hijack an
@@ -514,6 +545,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       commandCodeExecutable,
       miniMaxExecutable,
       dshExecutable,
+      devinExecutable,
     ] = await Promise.all([
       detectOpenCodeExecutable(),
       detectGrokExecutable(),
@@ -522,6 +554,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       detectCommandCodeExecutable(),
       detectMiniMaxExecutable(),
       detectDshExecutable(),
+      detectDevinExecutable(),
     ]);
     if (grokExecutable) {
       const grokTreeCapability = treeCapability ?? {
@@ -558,6 +591,40 @@ async function makeProvider(): Promise<ProviderAdapter> {
         });
       }
     }
+    if (devinExecutable) {
+      const devinTreeCapability = treeCapability ?? {
+        supported: false as const,
+        platform: process.platform,
+        reason: "PROCESS_TREE_UNSUPPORTED: attested job-helper verdict is unavailable",
+      };
+      const devinRunCapable = devinTreeCapability.supported && devinTreeCapability.helperPath && devinTreeCapability.runCapable === true;
+      devinRuntime = {
+        mode: "real",
+        executable: devinExecutable,
+        env: buildDevinEnvironment(devinExecutable),
+        treeCapability: devinTreeCapability,
+        ...(!devinRunCapable && !devinTreeCapability.reason
+          ? { realUnavailableReason: "PROCESS_TREE_UNSUPPORTED: attested job-helper does not advertise --run probes" }
+          : {}),
+      };
+      if (devinRunCapable) {
+        bindings.push({
+          id: "devin",
+          adapter: new AcpProvider({
+            provider: "devin",
+            label: "Devin",
+            executable: devinExecutable,
+            environment: devinRuntime.env,
+            clientVersion: app.getVersion(),
+            stateDirectory: join(dataRoot, "provider-state", "devin"),
+            sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(devinTreeCapability.helperPath!) },
+            lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+            bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+          }),
+        });
+      }
+    }
+
     if (antigravityExecutable && treeCapability?.supported && treeCapability.helperPath) {
       bindings.push({
         id: "antigravity",
@@ -877,6 +944,19 @@ bootstrap = app.whenReady().then(async () => {
     }
     engine.grokInfo = initialGrokInfo;
   }
+  if (devinRuntime) {
+    const initialDevinInfo = devinInfoFor(devinRuntime);
+    if (
+      devinRuntime.mode === "real" &&
+      devinRuntime.treeCapability.supported &&
+      devinRuntime.treeCapability.runCapable === true
+    ) {
+      initialDevinInfo.auth = "unknown";
+      initialDevinInfo.authChecking = true;
+    }
+    engine.devinInfo = initialDevinInfo;
+  }
+
   engine.systemAccentColor = readSystemAccentColor();
   engine.noteStoreRecovery(store.recoveredFrom, store.recoveredSegmentsFrom);
   // Rebuild authorized workspace grants from the persisted file — each
@@ -1198,6 +1278,41 @@ bootstrap = app.whenReady().then(async () => {
       .catch((err) => {
         const base = grokInfoFor(probedRuntime);
         eng.grokInfo = {
+          ...base,
+          auth: "unknown",
+          authChecking: false,
+          authCheckedAt: Date.now(),
+          authMessage: err instanceof Error ? err.message : String(err),
+        };
+        if (win && !win.isDestroyed())
+          broadcast({ type: "app-info-changed", info: eng.info });
+      });
+  }
+
+  // Frozen ProviderRegistry.refresh/auth(.devin): version and the CLI's own
+  // auth-status verdict are probed through the same attested helper boundary.
+  const activeDevinRuntime = devinRuntime as DevinRuntimeConfig | null;
+  if (activeDevinRuntime?.mode === "real" && eng.devinInfo) {
+    const probedRuntime = activeDevinRuntime;
+    void probeDevinInstallation(probedRuntime)
+      .then((status) => {
+        const base = devinInfoFor(probedRuntime);
+        eng.devinInfo = {
+          ...base,
+          state: status.state === "unsupported" ? "unsupported" : base.state,
+          cliVersion: status.version,
+          auth: status.auth,
+          ...(status.authMessage ? { authMessage: status.authMessage } : {}),
+          ...(status.reason ? { reason: status.reason } : {}),
+          authChecking: false,
+          authCheckedAt: status.checkedAt,
+        };
+        if (win && !win.isDestroyed())
+          broadcast({ type: "app-info-changed", info: eng.info });
+      })
+      .catch((err) => {
+        const base = devinInfoFor(probedRuntime);
+        eng.devinInfo = {
           ...base,
           auth: "unknown",
           authChecking: false,

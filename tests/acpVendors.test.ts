@@ -93,3 +93,36 @@ describe("Grok Build launch arguments", () => {
     })).toEqual(["--add-dir", "D:\assets", "agent", "--always-approve", "stdio"]);
   });
 });
+
+describe("Devin launch arguments", () => {
+  const base = {
+    provider: "devin" as const,
+    workingDirectory: "C:\work\project",
+    additionalDirectories: [] as string[],
+    deniesShell: false,
+    interactionMode: "build" as const,
+  };
+
+  it("maps the four frozen runtime modes onto Devin CLI exactly", () => {
+    expect(acpLaunchArguments({ ...base, runtimeMode: "supervised" })).toEqual([
+      "--permission-mode", "auto", "acp",
+    ]);
+    expect(acpLaunchArguments({ ...base, runtimeMode: "autoAcceptEdits" })).toEqual([
+      "--permission-mode", "accept-edits", "acp",
+    ]);
+    expect(acpLaunchArguments({ ...base, runtimeMode: "auto" })).toEqual([
+      "--permission-mode", "smart", "acp",
+    ]);
+    expect(acpLaunchArguments({ ...base, runtimeMode: "fullAccess" })).toEqual([
+      "--permission-mode", "dangerous", "acp",
+    ]);
+  });
+
+  it("keeps auto instead of accept-edits when shell is denied", () => {
+    expect(acpLaunchArguments({
+      ...base,
+      runtimeMode: "autoAcceptEdits",
+      deniesShell: true,
+    })).toEqual(["--permission-mode", "auto", "acp"]);
+  });
+});
