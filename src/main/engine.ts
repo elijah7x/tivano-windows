@@ -2894,11 +2894,20 @@ export class Engine {
     );
     let promptBody = mentionExtract.rewrittenText;
     let addedContextOrPrefix = false;
-    const attachedImages = attached.flatMap((a) => {
-      const mimeType = attachmentImageMime(a.name);
-      return mimeType ? [{ path: a.path, mimeType }] : [];
-    });
-    const attachedFiles = attached.filter((a) => attachmentImageMime(a.name) === undefined);
+    // Frozen ThreadRuntime filters image attachments only when the selected
+    // provider/model consumes image input. Other providers still receive the
+    // image copy in the ordinary path list rather than losing it entirely.
+    const providerAcceptsImages =
+      this.adapterForThread(thread)?.descriptor.acceptsImages === true;
+    const attachedImages = providerAcceptsImages
+      ? attached.flatMap((a) => {
+          const mimeType = attachmentImageMime(a.name);
+          return mimeType ? [{ path: a.path, mimeType }] : [];
+        })
+      : [];
+    const attachedFiles = attached.filter(
+      (a) => attachmentImageMime(a.name) === undefined || !providerAcceptsImages,
+    );
     if (attachedFiles.length > 0) {
       const filesBlock =
         "Attached files:\n" + attachedFiles.map((a) => `- ${a.path}`).join("\n");

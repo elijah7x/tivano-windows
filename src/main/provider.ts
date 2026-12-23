@@ -48,6 +48,11 @@ export interface ProviderDescriptor {
    * frozen fall-through for unsupported providers.
    */
   readonly compact?: boolean;
+  /** Frozen Provider.supportsImages / model vision capability at provider
+   *  granularity: true only when the adapter consumes TurnContext.images.
+   *  Providers without image input keep image attachments in the textual
+   *  path list instead. */
+  readonly acceptsImages?: boolean;
 }
 
 /**

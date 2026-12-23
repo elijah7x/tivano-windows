@@ -203,6 +203,10 @@ class ClaudeSession {
   private launchHome: string | undefined;
   private launchAccount: ClaudeLaunchAccount | undefined;
   private accountProcessId: string | undefined;
+  private persistedSessionId: string | undefined;
+  private sessionInitSeen = false;
+  private sessionMessageSent = false;
+  private readonly bindingWrites = new Set<string>();
 
   constructor(
     readonly localThreadId: string,
@@ -413,6 +417,9 @@ class ClaudeSession {
 
   private buildSpec(context: TurnContext, cwd: string): SpawnSpec {
     const binding = this.bindingForLaunch();
+    this.persistedSessionId = binding?.codexThreadId;
+    this.sessionInitSeen = false;
+    this.sessionMessageSent = false;
     this.launchAccount = this.accountForLaunch(binding);
     this.launchHome = this.launchAccount?.home ?? this.provider.claudeHomeForLaunch();
     if (this.provider.makeSpec) return this.provider.makeSpec(cwd, context, binding);
@@ -592,12 +599,16 @@ class ClaudeSession {
     run.interruptRequested = false;
     this.mainStream = emptyStream();
     this.emittedTools.clear();
-    this.transport.send({
+    const admitted = this.transport.send({
       type: "user",
       session_id: "",
       message: { role: "user", content },
       parent_tool_use_id: null,
     });
+    if (admitted) {
+      this.sessionMessageSent = true;
+      if (this.sessionInitSeen) this.bindSessionId(run, this.sessionId);
+    }
   }
 
   private async interrupt(run: TurnRun): Promise<void> {
@@ -874,26 +885,38 @@ class ClaudeSession {
     }
   }
 
+  private bindSessionId(run: TurnRun | null, id: string | null): void {
+    if (!id || this.ephemeral || run?.context.ephemeral === true) return;
+    if (this.persistedSessionId === id || this.bindingWrites.has(id)) return;
+    this.bindingWrites.add(id);
+    void this.provider.bindThread(this.localThreadId, {
+      providerId: CLAUDE_PROVIDER_ID,
+      codexThreadId: id,
+      cwd: this.workspace.directory,
+      codexHomeId: this.launchHome ?? this.provider.claudeHomeForLaunch(),
+      ...(this.launchAccount ? { claudeAccountId: this.launchAccount.id } : {}),
+      ...(this.launchAccount ? { claudeUsesDefaultAccount: this.launchAccount.isDefault } : {}),
+      ...(this.launchAccount?.identity ? { claudeIdentity: { ...this.launchAccount.identity } } : {}),
+      schemaPin: CLAUDE_STREAM_JSON_PIN,
+      cliVersion: this.provider.config.cliVersion,
+      savedAt: Date.now(),
+    }).then(() => {
+      this.persistedSessionId = id;
+    }).catch((err) => {
+      this.notice(run, (err as Error).message, "warning");
+    }).finally(() => {
+      this.bindingWrites.delete(id);
+    });
+  }
+
   private handleSystem(run: TurnRun, message: ClaudeMessage): void {
     switch (stringAt(message, "subtype")) {
       case "init": {
         const id = stringAt(message, "session_id");
-        if (!id || id === this.sessionId) return;
-        this.sessionId = id;
-        if (!this.ephemeral && !run.context.ephemeral) {
-          void this.provider.bindThread(this.localThreadId, {
-            providerId: CLAUDE_PROVIDER_ID,
-            codexThreadId: id,
-            cwd: this.workspace.directory,
-            codexHomeId: this.launchHome ?? this.provider.claudeHomeForLaunch(),
-            ...(this.launchAccount ? { claudeAccountId: this.launchAccount.id } : {}),
-            ...(this.launchAccount ? { claudeUsesDefaultAccount: this.launchAccount.isDefault } : {}),
-            ...(this.launchAccount?.identity ? { claudeIdentity: { ...this.launchAccount.identity } } : {}),
-            schemaPin: CLAUDE_STREAM_JSON_PIN,
-            cliVersion: this.provider.config.cliVersion,
-            savedAt: Date.now(),
-          }).catch((err) => this.notice(run, (err as Error).message, "warning"));
-        }
+        if (!id) return;
+        this.sessionInitSeen = true;
+        if (id !== this.sessionId) this.sessionId = id;
+        if (this.sessionMessageSent || this.persistedSessionId !== undefined) this.bindSessionId(run, id);
         return;
       }
       case "compact_boundary":
@@ -1275,6 +1298,7 @@ export class ClaudeCodeProvider implements ProviderAdapter {
       mode: "claude",
       synthetic: opts.config.mode === "fixture",
       compact: true,
+      acceptsImages: true,
       runtimeState: opts.config.mode,
       ...(opts.config.realUnavailableReason ? { unavailableReason: opts.config.realUnavailableReason } : {}),
       ...(opts.config.mode === "fixture"

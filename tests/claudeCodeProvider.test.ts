@@ -471,6 +471,31 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     expect(c.errors).toEqual([]);
   });
 
+  it("binds a new session when the peer echoes the requested id, exactly once", async () => {
+    const { child, provider, specs, bound } = harness();
+    const { cb, c } = collect();
+    provider.start(ctx("hello"), cb);
+    await waitForUser(child);
+
+    const at = specs[0]!.args.indexOf("--session-id");
+    const requested = specs[0]!.args[at + 1];
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(requested).toBeTruthy();
+    expect(bound).toHaveLength(0);
+
+    child.write({ type: "system", subtype: "init", session_id: requested });
+    child.write(result());
+    await waitFor(() => c.done === 1);
+    expect(bound).toHaveLength(1);
+    expect(bound[0]?.codexThreadId).toBe(requested);
+    expect(bound[0]).toMatchObject({
+      providerId: "claude",
+      codexThreadId: requested,
+      codexHomeId: "/fixture-claude-home",
+      schemaPin: CLAUDE_STREAM_JSON_PIN,
+    });
+  });
+
   it("honors a schema-pinned resume binding and never creates a second binding", async () => {
     const binding: ProviderThreadBinding = {
       providerId: "claude",
@@ -531,6 +556,7 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     child.write({ type: "system", subtype: "init", session_id: "managed-session" });
     await waitFor(() => bound.length === 1);
     expect(bound[0]).toMatchObject({
+      codexThreadId: "managed-session",
       codexHomeId: "D:\\managed-claude",
       claudeAccountId: "account-1",
       claudeUsesDefaultAccount: false,
