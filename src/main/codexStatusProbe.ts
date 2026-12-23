@@ -42,6 +42,7 @@ export type ProbeRunner = (
   args: readonly string[],
   env: Record<string, string>,
   timeoutMs: number,
+  cwd?: string,
 ) => Promise<ProbeProcessResult>;
 
 const OUTPUT_LIMIT = 64 * 1024;
@@ -53,7 +54,7 @@ function boundedAppend(current: string, chunk: Buffer): string {
 
 /** Run one payload inside the attested helper's --run exit-code channel. */
 export function jobHelperProbeRunner(config: CodexRuntimeConfig): ProbeRunner {
-  return (executable, args, env, timeoutMs) => {
+  return (executable, args, env, timeoutMs, cwd) => {
     const cap = config.treeCapability;
     if (!cap.supported || !cap.helperPath || cap.runCapable !== true) {
       return Promise.resolve({
@@ -72,9 +73,11 @@ export function jobHelperProbeRunner(config: CodexRuntimeConfig): ProbeRunner {
       const spec: SpawnSpec = {
         executable,
         args: [...args],
-        // The user CODEX_HOME may not exist before first sign-in; cwd
-        // must already exist, while the CLI itself owns creating home.
-        cwd: dirname(executable),
+        // Probes default to the executable directory because the user provider
+        // home may not exist before first sign-in. A caller that proves a
+        // working directory (for example Claude's workspace-scoped auth probe)
+        // supplies that existing directory explicitly.
+        cwd: cwd ?? dirname(executable),
         env,
       };
       try {

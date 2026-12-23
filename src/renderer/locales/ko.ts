@@ -2873,4 +2873,10 @@ export const ko: Record<string, string> = {
   "Anthropic Messages": "Anthropic Messages",
   "No API key is configured. Add one in Settings › Provider management › Tivano Code.": "API 키가 구성되지 않았습니다. 설정 › 제공업체 관리 › Tivano Code에서 추가하세요.",
   "API key configured": "API 키 구성됨",
+  "Claude Code requests approval": "Claude Code가 승인을 요청함",
+  "Claude Code hit a usage limit.": "Claude Code 사용 한도에 도달했습니다.",
+  "Claude Code hit a usage limit. It resets at %@.": "Claude Code 사용 한도에 도달했습니다. %@에 초기화됩니다.",
+  "Sign in with a Claude subscription account.": "Claude 구독 계정으로 로그인하세요.",
+  "This Claude account is already added.": "이 Claude 계정은 이미 추가되었습니다.",
+  "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "기본 Claude 계정은 공식 Claude CLI로 로그인해야 합니다. 터미널에서 `claude auth login`을 실행한 후 다시 확인하세요.",
 };

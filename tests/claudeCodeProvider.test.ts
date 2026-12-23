@@ -454,6 +454,24 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     ]);
   });
 
+  it("queues an image frame larger than the default one-megabyte stdin budget", async () => {
+    const ws = workspace();
+    const png = join(ws.directory, "large.png");
+    const bytes = Buffer.alloc(900 * 1024, 0x61);
+    writeFileSync(png, bytes);
+    const { child, provider } = harness();
+    const { cb, c } = collect();
+    provider.start(ctx("look at the large image", { workspace: ws, images: [{ path: png, mimeType: "image/png" }] }), cb);
+    const user = await waitForUser(child);
+    const content = (user.message as Record<string, unknown>).content as Array<Record<string, unknown>>;
+    expect(content[0]?.type).toBe("image");
+    expect(((content[0]?.source as Record<string, unknown>)?.data as string).length).toBe(bytes.toString("base64").length);
+    expect((content[1] as Record<string, unknown>)?.text).toBe("look at the large image");
+    child.write(result());
+    await waitFor(() => c.done === 1);
+    expect(c.errors).toEqual([]);
+  });
+
   it("interrupts by denying pending tickets and sending the interrupt control", async () => {
     const { child, provider } = harness();
     const { cb, c } = collect();
@@ -520,7 +538,7 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
 
   it("binds a managed account, retargets its home, and validates identity before input", async () => {
     const identity = { accountID: "acct-1", organizationID: "org-1", email: "a@example.com" };
-    const validations: Array<{ accountId: string; expected?: typeof identity | undefined }> = [];
+    const validations: Array<{ accountId: string; expected?: typeof identity | undefined; directory?: string | undefined }> = [];
     const processCounts: string[] = [];
     const { child, provider, specs, bound } = harness({
       provider: {
@@ -534,8 +552,8 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
         }),
         claudeHomeForLaunch: () => "C:\\default-claude",
         claudeAccountForLaunch: () => ({ id: "account-1", home: "D:\\managed-claude", isDefault: false, identity }),
-        validateClaudeAccount: async (accountId, expected) => {
-          validations.push({ accountId, ...(expected ? { expected } : {}) });
+        validateClaudeAccount: async (accountId, expected, directory) => {
+          validations.push({ accountId, ...(expected ? { expected } : {}), ...(directory ? { directory } : {}) });
           return identity;
         },
         beginAccountProcess: (accountId) => { processCounts.push(`begin:${accountId}`); },
@@ -543,11 +561,12 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
       },
     });
     const { cb } = collect();
-    provider.start(ctx("hello"), cb);
+    const context = ctx("hello");
+    provider.start(context, cb);
     const user = await waitForUser(child);
     expect(user.type).toBe("user");
     expect(validations.length).toBeGreaterThan(0);
-    expect(validations[0]).toEqual({ accountId: "account-1", expected: identity });
+    expect(validations[0]).toEqual({ accountId: "account-1", expected: identity, directory: context.workspace!.directory });
     expect(specs[0]?.env.CLAUDE_CONFIG_DIR).toBe("D:\\managed-claude");
     expect(specs[0]?.env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBe("D:\\managed-claude");
     expect(specs[0]?.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST).toBe("1");

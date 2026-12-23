@@ -4282,13 +4282,13 @@ export class Engine {
     const approved = option.role === "approve";
     const providerMode = this.providerModeForThread(thread);
     const writeAcknowledged = providerMode === "codex" || providerMode === "claude" || providerMode === "acp";
-    if (writeAcknowledged && (approved || providerMode === "acp")) {
+    if (writeAcknowledged && (approved || providerMode === "acp" || providerMode === "claude")) {
       // Write-acknowledged approval: the answer commits ONLY when the
       // provider confirms the response bytes hit the wire. Until then the
       // approval stays pending and the turn keeps waiting — a second
       // click with the same option is a no-op, a different one throws.
-      // ACP denials use the same boundary because rejection is an ordinary
-      // protocol outcome and the agent remains free to continue the turn.
+      // ACP/Claude denials use the same boundary because rejection is an
+      // ordinary protocol outcome and the agent remains free to continue.
       if (this.inflightDecisions.has(approvalId)) {
         if (this.inflightDecisions.get(approvalId) === optionId) return;
         throw new EngineError("approval answer is being written");
@@ -6451,8 +6451,8 @@ export class Engine {
   }
 
   /**
-   * Codex/ACP only: the provider confirmed the answer bytes hit the wire — NOW
-   * the approval commits (resolved) and the turn resumes running. If the
+   * Codex/Claude/ACP only: the provider confirmed the answer bytes hit the
+   * wire — NOW the approval commits (resolved) and the turn resumes running. If the
    * recorded in-flight decision is gone (withdrawal/terminal raced it)
    * this ack is a no-op — it can never resurrect state.
    */

@@ -2873,4 +2873,10 @@ export const fr: Record<string, string> = {
   "Anthropic Messages": "Anthropic Messages",
   "No API key is configured. Add one in Settings › Provider management › Tivano Code.": "Aucune clé API n’est configurée. Ajoutez-en une dans Réglages › Gestion des fournisseurs › Tivano Code.",
   "API key configured": "Clé API configurée",
+  "Claude Code requests approval": "Claude Code demande une approbation",
+  "Claude Code hit a usage limit.": "Claude Code a atteint une limite d’utilisation.",
+  "Claude Code hit a usage limit. It resets at %@.": "Claude Code a atteint une limite d’utilisation. Réinitialisation à %@.",
+  "Sign in with a Claude subscription account.": "Connectez-vous avec un compte d’abonnement Claude.",
+  "This Claude account is already added.": "Ce compte Claude est déjà ajouté.",
+  "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "Le compte Claude par défaut doit être connecté avec l’interface CLI Claude officielle. Exécutez `claude auth login` dans un terminal, puis vérifiez à nouveau.",
 };

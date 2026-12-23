@@ -55,7 +55,7 @@ export interface ClaudeAccountsOptions {
   store: ProviderAccountStore;
   defaultHome: string;
   /** main-owned runner for the already validated native claude.exe. */
-  runCli?: ((args: readonly string[], home: string, timeoutMs: number) => Promise<ClaudeCliResult>) | undefined;
+  runCli?: ((args: readonly string[], home: string, timeoutMs: number, cwd?: string) => Promise<ClaudeCliResult>) | undefined;
   /** test seam for the network request; production supplies the bounded OAuth request. */
   fetchUsage?: ((accessToken: string, version?: string | undefined) => Promise<ClaudeUsageResponse>) | undefined;
   /** main-owned environment used for probes. It is only inspected for auth overrides. */
@@ -371,9 +371,9 @@ export class ClaudeAccountsManager {
     return this.opts.environmentForHome?.(home, isDefault) ?? {};
   }
 
-  private async runCli(args: readonly string[], home: string, timeoutMs: number): Promise<ClaudeCliResult> {
+  private async runCli(args: readonly string[], home: string, timeoutMs: number, cwd?: string): Promise<ClaudeCliResult> {
     if (!this.opts.runCli) throw new Error("Claude Code was not found on your PATH.");
-    return this.opts.runCli(args, home, timeoutMs);
+    return this.opts.runCli(args, home, timeoutMs, cwd);
   }
 
   private captureBlocked(): boolean {
@@ -383,12 +383,15 @@ export class ClaudeAccountsManager {
   /** Frozen probeClaudeIdentity: CLI auth status must agree with bounded
    *  `.claude.json` metadata. Account+organization are authoritative; email
    *  is the final consistency check. Results are reused for five minutes. */
-  async probeIdentity(account: ProviderAccount): Promise<ClaudeAccountIdentity> {
+  async probeIdentity(account: ProviderAccount, directory?: string): Promise<ClaudeAccountIdentity> {
     if (this.captureBlocked()) throw new Error("Claude sign-in is unavailable while captures are running.");
     const home = this.homeFor(account);
     const isDefault = providerAccountIsDefault(account);
     const environment = this.environment(home, isDefault);
-    if (claudeSettingsConflict(home, home, environment)) throw new Error("Claude's settings conflict with account verification.");
+    const probeDirectory = directory ?? home;
+    if (claudeSettingsConflict(home, probeDirectory, environment)) {
+      throw new Error("Claude authentication settings conflict with this chat's account. Remove the API key, helper, or provider override before continuing.");
+    }
     const cached = this.identityCache.get(account.id);
     if (cached && comparablePath(cached.home) === comparablePath(home) && this.now() - cached.verifiedAt < IDENTITY_REUSE_MS) {
       const metadata = this.opts.store.claudeIdentity(home, isDefault);
@@ -403,27 +406,27 @@ export class ClaudeAccountsManager {
     const probe = (async (): Promise<ClaudeAccountIdentity> => {
       let result: ClaudeCliResult;
       try {
-        result = await this.runCli(["--setting-sources", "user,project,local", "auth", "status"], home, 20_000);
+        result = await this.runCli(["--setting-sources", "user,project,local", "auth", "status"], home, 20_000, probeDirectory);
       } catch {
-        throw new Error("Claude could not verify this account.");
+        throw new Error("Claude account identity could not be verified. Check your connection and sign-in, then try again. No message was sent.");
       }
-      if (result.code !== 0) throw new Error("Claude reported that this account is not signed in.");
+      if (result.code !== 0) throw new Error("Sign in with a Claude subscription account.");
       let status: unknown;
-      try { status = JSON.parse(result.stdout); } catch { throw new Error("Claude returned invalid sign-in information."); }
+      try { status = JSON.parse(result.stdout); } catch { throw new Error("Sign in with a Claude subscription account."); }
       if (!isRecord(status) || status.loggedIn !== true || status.authMethod !== "claude.ai") {
-        throw new Error("Claude reported that this account is not signed in.");
+        throw new Error("Sign in with a Claude subscription account.");
       }
       if (clean(status.configDirectory) && comparablePath(clean(status.configDirectory)!) !== comparablePath(home)) {
-        throw new Error("Claude's settings conflict with this account.");
+        throw new Error("Claude authentication settings conflict with this chat's account. Remove the API key, helper, or provider override before continuing.");
       }
       const metadata = this.opts.store.claudeIdentity(home, isDefault);
       const accountID = clean(metadata?.accountUuid);
       const organizationID = clean(metadata?.organizationUuid);
       const email = clean(status.email);
-      if (!accountID || !organizationID || !email) throw new Error("Claude did not return enough account information.");
+      if (!accountID || !organizationID || !email) throw new Error("Claude did not provide a verifiable account and organization identity. No message was sent.");
       const metadataEmail = clean(metadata?.emailAddress);
       if (clean(status.orgId) !== organizationID || !metadataEmail || metadataEmail.toLowerCase() !== email.toLowerCase()) {
-        throw new Error("Claude signed in with a different account than expected.");
+        throw new Error("The Claude account or organization changed. Restore the original login to continue this chat.");
       }
       return { accountID, organizationID, email };
     })();
@@ -444,6 +447,7 @@ export class ClaudeAccountsManager {
   async validateAccountForLaunch(
     id: string,
     expected?: ClaudeAccountIdentity | undefined,
+    directory?: string,
   ): Promise<ClaudeAccountIdentity | undefined> {
     const account = this.account(id);
     if (!account || account.provider !== "claude") {
@@ -458,7 +462,7 @@ export class ClaudeAccountsManager {
       throw new Error("The Claude account operation failed. Try again or sign in with Claude.");
     }
     try {
-      const actual = await this.probeIdentity(account);
+      const actual = await this.probeIdentity(account, directory);
       const stored = account.claudeIdentity;
       for (const candidate of [expected, stored]) {
         if (candidate && !claudeAccountIdentityMatches(candidate, actual)) {
@@ -521,7 +525,7 @@ export class ClaudeAccountsManager {
     if (this.captureBlocked()) return "Claude sign-in is unavailable while captures are running.";
     if (this.isBusy(id)) return "This account is busy. Wait for its sessions and account checks to finish.";
     if (!isNewAccount && requiresCleanup(account) && requiresActivation(account)) {
-      return "This Claude account's data is unsafe to reuse. Remove it and add the account again.";
+      return "This Claude account needs local cleanup. Remove it and try again.";
     }
     const expected = [...expectedIdentities];
     if (account.claudeIdentity) expected.push(account.claudeIdentity);
@@ -529,7 +533,7 @@ export class ClaudeAccountsManager {
       expected.push({ accountID: account.accountID, organizationID: account.organizationID, email: account.email ?? "" });
     }
     if (expected.length > 0 && expected.some((identity) => !claudeAccountIdentityMatches(expected[0]!, identity))) {
-      return "Claude signed in with a different account than expected.";
+      return "The Claude account or organization changed. Restore the original login to continue this chat.";
     }
     this.exclusive.add(id);
     this.identityCache.delete(id);
@@ -538,7 +542,7 @@ export class ClaudeAccountsManager {
       if (!account.home) return "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.";
       const home = account.home;
       const login = await this.runCli(["auth", "login"], home, 300_000);
-      if (login.code !== 0) throw new Error("Claude sign-in did not complete.");
+      if (login.code !== 0) throw new Error("Claude sign-in failed. Try signing in again.");
       const identity = await this.probeIdentity(account);
       if (!expected.every((candidate) => claudeAccountIdentityMatches(candidate, identity))) {
         if (!isNewAccount) {
@@ -547,14 +551,14 @@ export class ClaudeAccountsManager {
             if (index >= 0) book.accounts[index] = { ...book.accounts[index]!, claudeImportPending: false, claudeCleanupRequired: true };
           });
         }
-        throw new Error("Claude signed in with a different account than expected.");
+        throw new Error("The Claude account or organization changed. Restore the original login to continue this chat.");
       }
       const duplicate = this.accounts().some((other) => {
         if (other.id === id || other.provider !== "claude" || providerAccountIsDefault(other)) return false;
         if (other.claudeIdentity) return claudeAccountIdentityMatches(other.claudeIdentity, identity);
         return other.accountID === identity.accountID && other.organizationID === identity.organizationID;
       });
-      if (duplicate) throw new Error("That Claude account has already been added.");
+      if (duplicate) throw new Error("This Claude account is already added.");
       const metadata = this.opts.store.claudeIdentity(home, false);
       const organizationName = clean(metadata?.organizationName);
       const ok = this.commitMutation((book) => {

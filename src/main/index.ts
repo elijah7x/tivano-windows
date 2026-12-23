@@ -448,9 +448,9 @@ async function makeProvider(): Promise<ProviderAdapter> {
           ...(account.claudeIdentity ? { identity: { ...account.claudeIdentity } } : {}),
         };
       },
-      validateClaudeAccount: async (accountId, expected) => {
+      validateClaudeAccount: async (accountId, expected, directory) => {
         if (!claudeAccounts) throw new Error("This chat's Claude account is unavailable. Restore the account to continue.");
-        return claudeAccounts.validateAccountForLaunch(accountId, expected);
+        return claudeAccounts.validateAccountForLaunch(accountId, expected, directory);
       },
       accountIdForHome: (home) => claudeAccounts?.accountForHome(home)?.id,
       beginAccountProcess: (accountId) => claudeAccounts?.beginProcess(accountId),

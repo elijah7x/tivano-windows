@@ -3066,6 +3066,12 @@ const zhHans: Record<string, string> = {
   "Latest turn stopped with an error": "最近一轮因错误停止",
   "Couldn't generate a cue right now. Try again.": "现在无法生成脉络。请重试。",
   "No background model is available. Check Settings › Model selection.": "没有可用的后台模型。请检查“设置 › 模型选择”。",
+  "Claude Code requests approval": "Claude Code 请求批准",
+  "Claude Code hit a usage limit.": "Claude Code 已达到用量上限。",
+  "Claude Code hit a usage limit. It resets at %@.": "Claude Code 已达到用量上限。%@ 重置。",
+  "Sign in with a Claude subscription account.": "请使用 Claude 订阅账号登录。",
+  "This Claude account is already added.": "此 Claude 账号已添加。",
+  "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "默认 Claude 账号需通过官方 Claude CLI 登录。请在终端运行 `claude auth login`，然后再检查一次。",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -3217,6 +3223,8 @@ const EXTRA_NOTICE_KEYS = [
   "The endpoint answered HTTP %@.",
   "HTTP %@ — no JSON-RPC reply",
   "MCP servers skipped for this session because their command was not found on PATH: %@",
+  "Claude Code hit a usage limit.",
+  "Claude Code hit a usage limit. It resets at %@.",
   "tomorrow at %@",
   "%@ at %@",
   "cwd: %@",
@@ -3310,7 +3318,7 @@ export function translateNotice(
       args[2] = translateNotice(t, args[2]);
     } else if (key === "Why it did not land: %@.\n\n" && args[0]) {
       args[0] = translateError(t, args[0]);
-    } else if (key === "Usage limit reached. Continuing automatically at %@." && args[0]) {
+    } else if ((key === "Usage limit reached. Continuing automatically at %@." || key === "Claude Code hit a usage limit. It resets at %@.") && args[0]) {
       args[0] = translateNotice(t, args[0]);
     } else if (key === "%@ at %@" && args[0]) {
       args[0] = t(args[0]);

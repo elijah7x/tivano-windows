@@ -44,6 +44,7 @@ export async function runClaudeCliCommand(
   home: string,
   timeoutMs: number,
   spawnImpl?: SpawnImpl,
+  cwd?: string,
 ): Promise<ClaudeCliResult> {
   if (config.mode !== "real" || !config.executable) {
     return { code: null, stdout: "", stderr: "", error: "Claude CLI not found." };
@@ -57,9 +58,10 @@ export async function runClaudeCliCommand(
       args,
       env,
       timeoutMs,
+      cwd,
     ));
   }
-  const spec: SpawnSpec = { executable: config.executable, args: [...args], cwd: home, env };
+  const spec: SpawnSpec = { executable: config.executable, args: [...args], cwd: cwd ?? home, env };
   let child: ChildProcess;
   try {
     child = spawnImpl(spec);
@@ -111,14 +113,14 @@ export async function fetchClaudeUsage(accessToken: string, version?: string | u
 }
 
 export function createClaudeAccountRuntime(config: ClaudeRuntimeConfig): {
-  runCli?: (args: readonly string[], home: string, timeoutMs: number) => Promise<ClaudeCliResult>;
+  runCli?: (args: readonly string[], home: string, timeoutMs: number, cwd?: string) => Promise<ClaudeCliResult>;
   fetchUsage: (accessToken: string, version?: string | undefined) => Promise<ClaudeUsageResponse>;
   environmentForHome: (home: string) => Record<string, string>;
 } {
   const available = config.mode === "real" && config.executable !== undefined;
   return {
     ...(available
-      ? { runCli: (args: readonly string[], home: string, timeoutMs: number) => runClaudeCliCommand(config, args, home, timeoutMs) }
+      ? { runCli: (args: readonly string[], home: string, timeoutMs: number, cwd?: string) => runClaudeCliCommand(config, args, home, timeoutMs, undefined, cwd) }
       : {}),
     fetchUsage: fetchClaudeUsage,
     environmentForHome: (home) => {

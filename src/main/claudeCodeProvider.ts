@@ -301,7 +301,7 @@ class ClaudeSession {
     }
     let actual: ClaudeAccountIdentity | undefined;
     try {
-      actual = await this.provider.validateClaudeAccount(account.id, expected);
+      actual = await this.provider.validateClaudeAccount(account.id, expected, this.workspace.directory);
     } catch (error) {
       throw new ClaudeProviderError(
         error instanceof Error ? error.message : "The Claude account operation failed. Try again or sign in with Claude.",
@@ -507,6 +507,7 @@ class ClaudeSession {
       // bounded original raster instead; 32 MiB is the same outer input-queue
       // budget the frozen provider sessions enforce, never an unbounded pipe.
       frameBytes: 32 * 1024 * 1024,
+      stdinQueueBytes: 32 * 1024 * 1024,
       ...this.provider.transportLimits,
     };
     let transport: StdioTransport<ClaudeMessage> | null = null;
@@ -595,7 +596,6 @@ class ClaudeSession {
       return;
     }
     this.invalidateContextUsage();
-    this.turnActive = true;
     run.interruptRequested = false;
     this.mainStream = emptyStream();
     this.emittedTools.clear();
@@ -605,10 +605,13 @@ class ClaudeSession {
       message: { role: "user", content },
       parent_tool_use_id: null,
     });
-    if (admitted) {
-      this.sessionMessageSent = true;
-      if (this.sessionInitSeen) this.bindSessionId(run, this.sessionId);
+    if (!admitted) {
+      this.terminal(run, "error", "Claude Code stopped before finishing.");
+      return;
     }
+    this.turnActive = true;
+    this.sessionMessageSent = true;
+    if (this.sessionInitSeen) this.bindSessionId(run, this.sessionId);
   }
 
   private async interrupt(run: TurnRun): Promise<void> {
@@ -1268,7 +1271,7 @@ export interface ClaudeCodeProviderOptions {
   claudeAccountForLaunch?: (() => ClaudeLaunchAccount | undefined) | undefined;
   /** Verify a managed account immediately before user input is written. The
    *  callback owns all CLI probes and returns the verified identity. */
-  validateClaudeAccount?: ((accountId: string, expected?: ClaudeAccountIdentity | undefined) => Promise<ClaudeAccountIdentity | undefined>) | undefined;
+  validateClaudeAccount?: ((accountId: string, expected?: ClaudeAccountIdentity | undefined, directory?: string) => Promise<ClaudeAccountIdentity | undefined>) | undefined;
   /** Main-only account lifecycle hooks. Ids never expose homes to callers. */
   accountIdForHome?: ((home: string) => string | undefined) | undefined;
   beginAccountProcess?: ((accountId: string) => boolean | void) | undefined;
@@ -1322,14 +1325,14 @@ export class ClaudeCodeProvider implements ProviderAdapter {
     return this.opts.claudeAccountForLaunch?.();
   }
 
-  validateClaudeAccount(accountId: string, expected?: ClaudeAccountIdentity | undefined): Promise<ClaudeAccountIdentity | undefined> {
+  validateClaudeAccount(accountId: string, expected?: ClaudeAccountIdentity | undefined, directory?: string): Promise<ClaudeAccountIdentity | undefined> {
     if (!this.opts.validateClaudeAccount) {
       return Promise.reject(new ClaudeProviderError(
         "This chat's Claude account is unavailable. Restore the account to continue.",
         "CLAUDE_ACCOUNT_INVALID",
       ));
     }
-    return this.opts.validateClaudeAccount(accountId, expected);
+    return this.opts.validateClaudeAccount(accountId, expected, directory);
   }
 
   accountIdForHome(home: string): string | undefined {

@@ -532,4 +532,12 @@ describe("theme", () => {
       expect(out, lang).not.toContain("Hydra");
     }
   });
+
+  it("translates Claude approval and usage-limit text", () => {
+    expect(translate("zh-Hans", "Claude Code requests approval")).toBe("Claude Code 请求批准");
+    const t = (k: string, ...v: string[]) => translate("zh-Hans", k, v);
+    expect(translateNotice(t, "Claude Code hit a usage limit.")).toBe("Claude Code 已达到用量上限。");
+    expect(translateNotice(t, "Claude Code hit a usage limit. It resets at tomorrow at 9:00 AM."))
+      .toBe("Claude Code 已达到用量上限。明天 9:00 AM 重置。");
+  });
 });

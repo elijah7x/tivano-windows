@@ -2872,4 +2872,10 @@ export const zhHant: Record<string, string> = {
   "Anthropic Messages": "Anthropic Messages",
   "No API key is configured. Add one in Settings › Provider management › Tivano Code.": "尚未設定 API 金鑰。請在「設定 › 服務商配置 › Tivano Code」中新增。",
   "API key configured": "API 金鑰已設定",
+  "Claude Code requests approval": "Claude Code 請求核准",
+  "Claude Code hit a usage limit.": "Claude Code 已達到用量上限。",
+  "Claude Code hit a usage limit. It resets at %@.": "Claude Code 已達到用量上限。將於 %@ 重設。",
+  "Sign in with a Claude subscription account.": "請使用 Claude 訂閱帳號登入。",
+  "This Claude account is already added.": "此 Claude 帳號已加入。",
+  "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "預設 Claude 帳號需透過官方 Claude CLI 登入。請在終端機執行 `claude auth login`，然後再檢查一次。",
 };

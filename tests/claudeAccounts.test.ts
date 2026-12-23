@@ -43,9 +43,10 @@ function writeLogin(home: string, identity = { account: "acct-1", org: "org-1", 
   }));
 }
 
-function fakeCli(writes: string[], loginResult: (home: string) => void = writeLogin) {
-  return async (args: readonly string[], home: string, _timeoutMs: number): Promise<ClaudeCliResult> => {
+function fakeCli(writes: string[], loginResult: (home: string) => void = writeLogin, cwds?: string[]) {
+  return async (args: readonly string[], home: string, _timeoutMs: number, cwd?: string): Promise<ClaudeCliResult> => {
     writes.push(args.join(" "));
+    cwds?.push(cwd ?? "");
     if (args[0] === "auth" && args[1] === "login") {
       loginResult(home);
       return { code: 0, stdout: "", stderr: "" };
@@ -69,17 +70,19 @@ function fakeCli(writes: string[], loginResult: (home: string) => void = writeLo
   };
 }
 
-function harness() {
+function harness(now?: () => number) {
   const dir = root();
   const userHome = join(dir, "user");
   const data = join(dir, "data");
   mkdirSync(userHome, { recursive: true });
   const store = new ProviderAccountStore(data, { userHome });
   const calls: string[] = [];
+  const cwds: string[] = [];
   const manager = new ClaudeAccountsManager({
     store,
     defaultHome: join(userHome, ".claude"),
-    runCli: fakeCli(calls),
+    runCli: fakeCli(calls, writeLogin, cwds),
+    ...(now ? { now } : {}),
     fetchUsage: async (token, version) => {
       expect(token).toBe("synthetic-token");
       expect(version).toBe("2.1.7");
@@ -95,7 +98,7 @@ function harness() {
       };
     },
   });
-  return { manager, store, userHome, data, calls };
+  return { manager, store, userHome, data, calls, cwds };
 }
 
 describe("ClaudeAccountsManager", () => {
@@ -127,8 +130,30 @@ describe("ClaudeAccountsManager", () => {
   it("rejects a duplicate verified Claude identity and removes a failed first activation", async () => {
     const h = harness();
     expect(await h.manager.addAccount()).toBeUndefined();
-    expect(await h.manager.addAccount()).toBe("That Claude account has already been added.");
+    expect(await h.manager.addAccount()).toBe("This Claude account is already added.");
     expect(h.manager.accounts().filter((account) => account.home)).toHaveLength(1);
+  });
+
+  it("uses the launch workspace when checking Claude authentication settings", async () => {
+    let now = 1_000_000;
+    const h = harness(() => now);
+    expect(await h.manager.addAccount()).toBeUndefined();
+    const account = h.manager.accounts().find((row) => row.home)!;
+
+    const cleanWs = join(root(), "clean-workspace");
+    mkdirSync(cleanWs, { recursive: true });
+    now += 300_001;
+    await expect(h.manager.validateAccountForLaunch(account.id, account.claudeIdentity, cleanWs)).resolves.toEqual(account.claudeIdentity);
+    expect(h.cwds.at(-1)).toBe(cleanWs);
+
+    const ws = join(root(), "workspace");
+    mkdirSync(join(ws, ".claude"), { recursive: true });
+    writeFileSync(join(ws, ".claude", "settings.local.json"), JSON.stringify({
+      env: { ANTHROPIC_API_KEY: "synthetic-override" },
+    }));
+    await expect(h.manager.validateAccountForLaunch(account.id, account.claudeIdentity, ws)).rejects.toThrow(
+      "Claude authentication settings conflict with this chat's account.",
+    );
   });
 
   it("manual selection is durable and managed launch environments strip auth overrides", async () => {
