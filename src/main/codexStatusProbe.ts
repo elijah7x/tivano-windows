@@ -52,7 +52,7 @@ function boundedAppend(current: string, chunk: Buffer): string {
 }
 
 /** Run one payload inside the attested helper's --run exit-code channel. */
-export function jobHelperProbeRunner(config: CodexRuntimeConfig): ProbeRunner {
+export function jobHelperProbeRunner(config: Pick<CodexRuntimeConfig, "treeCapability">): ProbeRunner {
   return (executable, args, env, timeoutMs) => {
     const cap = config.treeCapability;
     if (!cap.supported || !cap.helperPath || cap.runCapable !== true) {

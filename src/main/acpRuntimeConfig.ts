@@ -89,3 +89,62 @@ export function buildOpenCodeEnvironment(
   env[pathKey] = current ? `${exeDir}${delimiter}${current}` : exeDir;
   return env;
 }
+
+/** PATH first, then ordinary per-user Grok Build locations. The official
+ *  Windows installer writes `%USERPROFILE%\.grok\bin\grok.exe`; PATH wins
+ *  when the user deliberately put another installation first. Discovery
+ *  performs filesystem existence checks only; it never launches or probes the
+ *  CLI and never reads its configuration or credentials. */
+export async function detectGrokExecutable(
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  const explicit = source.TIVANO_GROK_EXECUTABLE?.trim();
+  if (explicit) return validated(explicit, platform);
+  const names = platform === "win32" ? ["grok.exe"] : ["grok", "grok.exe"];
+  const pathValue = platform === "win32" ? source.PATH ?? source.Path ?? "" : source.PATH ?? "";
+  for (const rawDir of pathValue.split(delimiter)) {
+    const dir = rawDir.trim();
+    if (!localProbePath(dir, platform)) continue;
+    for (const name of names) {
+      const hit = await validated(join(dir, name), platform);
+      if (hit) return hit;
+    }
+  }
+  const home = platform === "win32" ? source.USERPROFILE : source.HOME;
+  const grokHome = source.GROK_HOME?.trim() || (home ? join(home, ".grok") : null);
+  const candidates = platform === "win32"
+    ? [
+        grokHome ? join(grokHome, "bin", "grok.exe") : null,
+        home ? join(home, ".local", "bin", "grok.exe") : null,
+        source.APPDATA ? join(source.APPDATA, "npm", "grok.exe") : null,
+        source.APPDATA ? join(source.APPDATA, "npm", "node_modules", "@xai-official", "grok", "bin", "grok.exe") : null,
+        source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "Grok Build", "grok.exe") : null,
+        source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "grok", "grok.exe") : null,
+        source.ProgramFiles ? join(source.ProgramFiles, "Grok Build", "grok.exe") : null,
+        source.PROGRAMFILES ? join(source.PROGRAMFILES, "Grok Build", "grok.exe") : null,
+      ]
+    : [
+        grokHome ? join(grokHome, "bin", "grok") : null,
+        home ? join(home, ".local", "bin", "grok") : null,
+        "/usr/local/bin/grok",
+        "/opt/homebrew/bin/grok",
+      ];
+  for (const candidate of candidates) {
+    const hit = await validated(candidate, platform);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Frozen ProviderRegistry.environment(for:) adapted to Windows. Grok keeps
+ *  account state inside its own CLI configuration; Tivano supplies only the
+ *  login environment plus the executable directory on PATH and never reads
+ *  the credential files itself. */
+export function buildGrokEnvironment(
+  executable: string,
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  return buildOpenCodeEnvironment(executable, source, platform);
+}

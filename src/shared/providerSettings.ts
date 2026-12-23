@@ -162,8 +162,8 @@ const AGENT_PROVIDER_SPECS: readonly ProviderSpec[] = [
     accountLabel: "Grok, Cursor or X plan, or API key",
     executableName: "grok",
     loginCommand: "grok login",
-    installCommand: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
-    installUrl: "https://docs.grok.com/build/whats-new",
+    installCommand: "irm https://x.ai/cli/unified/install.ps1 | iex",
+    installUrl: "https://docs.grok.com/build/agents-window/help/getting-started/install",
     supportsSignIn: true,
   },
   {
@@ -342,9 +342,60 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
   };
 }
 
+function grokEntry(info: AppInfo): ProviderEntry {
+  const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "grok")!;
+  const runtime = info.grok ?? null;
+  const state = runtime?.state ?? "unconfigured";
+  const signedIn = runtime?.auth === "signedIn";
+  const signedOut = runtime?.auth === "signedOut";
+  const checking = runtime?.authChecking === true;
+  const status: ProviderListStatus =
+    state === "unconfigured"
+      ? "notInstalled"
+      : state === "unsupported" || runtime?.reason || signedOut || (!signedIn && !checking)
+        ? "attention"
+        : signedIn
+          ? "ready"
+          : "attention";
+  return {
+    id: spec.id,
+    name: spec.name,
+    route: `${spec.agentName} · ${spec.accountLabel}`,
+    group: "agentCLI",
+    status,
+    reason: runtime?.reason,
+    version: runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined,
+    executable: runtime?.executable ?? null,
+    runtimeState: state,
+    accounts:
+      state === "unconfigured"
+        ? []
+        : [
+          {
+            id: "grok-cli",
+            title: signedIn ? "Signed in through Grok Build CLI" : "Default account",
+            detail: runtime?.authMessage,
+            active: true,
+          },
+        ],
+    agentName: spec.agentName,
+    accountLabel: spec.accountLabel,
+    executableName: spec.executableName,
+    loginCommand: spec.loginCommand,
+    installCommand: spec.installCommand,
+    installUrl: spec.installUrl,
+    supportsSignIn: spec.supportsSignIn,
+    windowsSupported: true,
+    signedOut,
+    checking,
+    ...(runtime?.auth ? { auth: runtime.auth } : {}),
+    ...(runtime?.authMessage ? { authMessage: runtime.authMessage } : {}),
+  };
+}
+
 export function providerEntries(info: AppInfo, setup: CodexSetupState | null): ProviderEntry[] {
   const entries: ProviderEntry[] = AGENT_PROVIDER_SPECS.map((spec) =>
-    spec.id === "codex" ? codexEntry(info, setup) : specEntry(spec, "agentCLI"),
+    spec.id === "codex" ? codexEntry(info, setup) : spec.id === "grok" ? grokEntry(info) : specEntry(spec, "agentCLI"),
   );
   const tivanoCode = specEntry(TIVANO_CODE_SPEC, "tivanoCode");
   const tivanoCodeOption = info.providerOptions?.find((option) => option.id === "tivanoCode");

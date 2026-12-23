@@ -12,9 +12,12 @@ import readline from "node:readline";
 const JSONRPC = "jsonrpc";
 const logFile = process.env.ACP_FAKE_LOG ?? "";
 const requireAuth = process.env.ACP_FAKE_AUTH === "1";
+const speedVariants = process.env.ACP_FAKE_SPEED_VARIANTS === "1";
+const noImage = process.env.ACP_FAKE_NO_IMAGE === "1";
+const lostSession = process.env.ACP_FAKE_LOST_SESSION === "1";
 let authenticated = !requireAuth;
 let mode = "build";
-let model = "opencode/synthetic-large";
+let model = speedVariants ? "grok-code-fast-1" : "opencode/synthetic-large";
 let effort = "medium";
 let sessionCounter = 0;
 let activeSession = "";
@@ -48,7 +51,10 @@ function configOptions() {
       id: "model",
       category: "model",
       currentValue: model,
-      options: [
+      options: speedVariants ? [
+        { value: "grok-code-fast-1", name: "Grok Code Fast 1" },
+        { value: "grok-code-fast-1-fast", name: "Grok Code Fast 1 Fast" },
+      ] : [
         { value: "opencode/synthetic-large", name: "Synthetic Large" },
         { value: "opencode/synthetic-small", name: "Synthetic Small" },
       ],
@@ -70,6 +76,7 @@ function configOptions() {
         { value: "low", name: "Low" },
         { value: "medium", name: "Medium" },
         { value: "high", name: "High" },
+        ...(speedVariants ? [{ value: "xhigh", name: "Extra High" }] : []),
       ],
     },
   ];
@@ -86,7 +93,34 @@ function sessionState(sessionId) {
     },
     models: {
       currentModelId: model,
-      availableModels: [
+      availableModels: speedVariants ? [
+        {
+          modelId: "grok-code-fast-1",
+          name: "Grok Code Fast 1",
+          description: "Offline speed-variant fake model",
+          _meta: {
+            reasoningEfforts: [
+              { value: "low" },
+              { value: "medium", default: true },
+              { value: "high" },
+              { value: "xhigh" },
+            ],
+          },
+        },
+        {
+          modelId: "grok-code-fast-1-fast",
+          name: "Grok Code Fast 1 Fast",
+          description: "Offline fast fake model",
+          _meta: {
+            reasoningEfforts: [
+              { value: "low" },
+              { value: "medium", default: true },
+              { value: "high" },
+              { value: "xhigh" },
+            ],
+          },
+        },
+      ] : [
         {
           modelId: "opencode/synthetic-large",
           name: "Synthetic Large",
@@ -319,7 +353,7 @@ function handleRequest(message) {
       agentCapabilities: {
         loadSession: true,
         sessionCapabilities: { resume: true },
-        promptCapabilities: { image: true },
+        promptCapabilities: { image: !noImage },
         mcpCapabilities: { http: false },
       },
       authMethods: [{ id: "synthetic-auth", name: "Synthetic sign-in" }],
@@ -345,6 +379,10 @@ function handleRequest(message) {
   if (method === "session/load" || method === "session/resume") {
     if (!authenticated) {
       respondError(id, -32000, "authentication required");
+      return;
+    }
+    if (method === "session/load" && lostSession) {
+      respondError(id, -32000, "session not found", { code: "FS_NOT_FOUND" });
       return;
     }
     activeSession = String(params.sessionId ?? "");
