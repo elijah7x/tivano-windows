@@ -242,7 +242,14 @@ export function Composer(props: {
   const slash = readOnly ? null : quickSlashQueryAt(text, caret);
   const mention = readOnly || slash ? null : mentionQueryAt(text, caret);
   const launchMode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
-  const mode = thread.provider === "claude" || thread.provider === "codex" ? thread.provider : launchMode;
+  // Mock and synthetic launches occupy the Codex registry slot as test
+  // doubles; their honest synthetic label wins over the frozen stored kind.
+  const mode =
+    launchMode === "mock" || launchMode === "synthetic-stdio"
+      ? launchMode
+      : thread.provider === "claude" || thread.provider === "codex"
+        ? thread.provider
+        : launchMode;
   const recent = clientStore.snapshot?.recentCommands?.[mode] ?? [];
   const [providerCommands, setProviderCommands] = useState<SlashCommand[]>([]);
   const [providerCommandError, setProviderCommandError] = useState<string | null>(null);
