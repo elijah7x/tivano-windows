@@ -105,14 +105,14 @@ export interface IpcOptions {
   /** P1-05 Codex account picker/sign-in surface. State is read-only across
    *  IPC; mutations stay small account operations owned by main. */
   providerAccounts?: {
-    state(): unknown;
-    refresh(): Promise<unknown>;
-    setMode(mode: ProviderAccountSwitchMode): unknown;
-    select(id: string): unknown;
-    add(): Promise<unknown> | unknown;
-    import(ids: string[]): Promise<unknown> | unknown;
-    signIn(id: string): Promise<unknown>;
-    consumeReset(creditId?: string): Promise<unknown>;
+    state(provider?: "codex" | "claude"): unknown;
+    refresh(provider?: "codex" | "claude"): Promise<unknown>;
+    setMode(mode: ProviderAccountSwitchMode, provider?: "codex" | "claude"): unknown;
+    select(id: string, provider?: "codex" | "claude"): unknown;
+    add(provider?: "codex" | "claude"): Promise<unknown> | unknown;
+    import(ids: string[], provider?: "codex" | "claude"): Promise<unknown> | unknown;
+    signIn(id: string, provider?: "codex" | "claude"): Promise<unknown>;
+    consumeReset(creditId?: string, provider?: "codex" | "claude"): Promise<unknown>;
   };
   /**
    * F05 draft attachments (main-owned picker + library copies). The
@@ -1150,14 +1150,14 @@ export function registerIpc(opts: IpcOptions): () => void {
     if (!opts.providerAccounts) throw new ValidationError("provider accounts are not available");
     return opts.providerAccounts;
   };
-  handle("providerAccounts:state", () => providerAccounts().state());
-  handle("providerAccounts:refresh", () => providerAccounts().refresh());
-  handle("providerAccounts:set-mode", (p) => providerAccounts().setMode(p.mode));
-  handle("providerAccounts:select", (p) => providerAccounts().select(p.id));
-  handle("providerAccounts:add", () => providerAccounts().add());
-  handle("providerAccounts:import", (p) => providerAccounts().import(p.ids));
-  handle("providerAccounts:sign-in", (p) => providerAccounts().signIn(p.id));
-  handle("providerAccounts:consume-reset", (p) => providerAccounts().consumeReset(p.creditId));
+  handle("providerAccounts:state", (p) => providerAccounts().state(p.provider));
+  handle("providerAccounts:refresh", (p) => providerAccounts().refresh(p.provider));
+  handle("providerAccounts:set-mode", (p) => providerAccounts().setMode(p.mode, p.provider));
+  handle("providerAccounts:select", (p) => providerAccounts().select(p.id, p.provider));
+  handle("providerAccounts:add", (p) => providerAccounts().add(p.provider));
+  handle("providerAccounts:import", (p) => providerAccounts().import(p.ids, p.provider));
+  handle("providerAccounts:sign-in", (p) => providerAccounts().signIn(p.id, p.provider));
+  handle("providerAccounts:consume-reset", (p) => providerAccounts().consumeReset(p.creditId, p.provider));
 
   // P2-89 Tivano Code endpoint management. The returned state is redacted;
   // key material never leaves main. Renderer edits cannot point tools or

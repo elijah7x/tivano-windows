@@ -30,6 +30,9 @@ export interface ChatProviderOption {
   label: string;
   synthetic: boolean;
   ready: boolean;
+  runtimeState?: "fixture" | "real" | "unconfigured" | "unsupported";
+  unavailableReason?: string;
+  version?: string;
 }
 
 export interface RegistryProviderAdapter extends ProviderAdapter {
@@ -116,6 +119,11 @@ export function composeProviderAdapters(
         label: binding.label ?? binding.adapter.descriptor.label,
         synthetic: binding.adapter.descriptor.synthetic,
         ready: binding.adapter.isAvailable?.() ?? true,
+        ...(binding.adapter.descriptor.runtimeState ? { runtimeState: binding.adapter.descriptor.runtimeState } : {}),
+        ...(binding.adapter.descriptor.unavailableReason ? { unavailableReason: binding.adapter.descriptor.unavailableReason } : {}),
+        ...(binding.adapter.descriptor.runtimeInfo?.version && binding.adapter.descriptor.runtimeInfo.version !== "unknown"
+          ? { version: binding.adapter.descriptor.runtimeInfo.version }
+          : {}),
       }));
     },
 

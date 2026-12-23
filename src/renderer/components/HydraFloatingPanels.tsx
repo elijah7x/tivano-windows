@@ -45,7 +45,7 @@ const sameMetrics = (a: Metrics, b: Metrics): boolean =>
 export function HydraFloatingPanels(props: {
   threadId: string;
   heads: ChatThread[];
-  mode: "mock" | "synthetic-stdio" | "codex" | "acp" | "tivano-code";
+  mode: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp" | "tivano-code";
   settings?: Settings | undefined;
   readOnly?: boolean | undefined;
   focusSeq?: number | undefined;
