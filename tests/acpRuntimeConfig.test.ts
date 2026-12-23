@@ -1,6 +1,6 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// Offline OpenCode launch-discovery tests: synthetic empty files only. These
+// Offline ACP launch-discovery tests: synthetic empty files only. These
 // tests never launch a CLI, inspect credentials, or touch the network.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -12,12 +12,14 @@ import {
   buildDshEnvironment,
   buildDevinEnvironment,
   buildGrokEnvironment,
+  buildKimiEnvironment,
   buildMiniMaxEnvironment,
   buildOpenCodeEnvironment,
   detectCommandCodeExecutable,
   detectDshExecutable,
   detectDevinExecutable,
   detectGrokExecutable,
+  detectKimiExecutable,
   detectMiniMaxExecutable,
   detectOpenCodeExecutable,
   validateAcpExecutable,
@@ -144,9 +146,9 @@ describe("Grok Build ACP executable discovery", () => {
     const dir = root();
     writeFileSync(join(dir, "grok.cmd"), "echo script-shim");
     expect(await detectGrokExecutable({ PATH: dir }, process.platform)).toBeNull();
-    await expect(validateAcpExecutable("relative\grok.exe", "win32")).rejects.toThrow(/local absolute/);
+    await expect(validateAcpExecutable("relative\\grok.exe", "win32")).rejects.toThrow(/local absolute/);
     await expect(validateAcpExecutable("file:///C:/grok.exe", "win32")).rejects.toThrow(/local absolute/);
-    await expect(validateAcpExecutable("\\server\share\grok.exe", "win32")).rejects.toThrow(/local absolute/);
+    await expect(validateAcpExecutable("\\\\server\\share\\grok.exe", "win32")).rejects.toThrow(/local absolute/);
   });
 
   it("inherits the login environment and prepends the executable directory", () => {
@@ -159,6 +161,43 @@ describe("Grok Build ACP executable discovery", () => {
   });
 });
 
+describe("Kimi Code ACP executable discovery", () => {
+  function fakeKimi(dir: string, platform: NodeJS.Platform): string {
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const exe = join(bin, platform === "win32" ? "kimi.exe" : "kimi");
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    return exe;
+  }
+
+  it("prefers the trusted-main override and then PATH discovery without launching", async () => {
+    const dir = root();
+    const exe = fakeKimi(dir, process.platform);
+    expect(await detectKimiExecutable({ TIVANO_KIMI_EXECUTABLE: exe, PATH: "" }, process.platform)).toBe(exe);
+    expect(await detectKimiExecutable({ PATH: join(dir, "bin") }, process.platform)).toBe(exe);
+  });
+
+  it("finds a native npm package executable but never accepts the .cmd shim", async () => {
+    if (process.platform !== "win32") return;
+    const dir = root();
+    const appData = join(dir, "Roaming");
+    const exe = join(appData, "npm", "node_modules", "@moonshot-ai", "kimi-code", "bin", "kimi.exe");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    writeFileSync(join(appData, "npm", "kimi.cmd"), "echo script-shim");
+    expect(await detectKimiExecutable({ PATH: "", APPDATA: appData }, "win32")).toBe(exe);
+    await expect(validateAcpExecutable(join(appData, "npm", "kimi.cmd"), "win32")).rejects.toThrow(/script shim/);
+  });
+
+  it("inherits the login environment and prepends the executable directory", () => {
+    const dir = root();
+    const exe = fakeKimi(dir, process.platform);
+    const env = buildKimiEnvironment(exe, { PATH: "existing-path", MARKER: "synthetic" }, process.platform);
+    expect(env.MARKER).toBe("synthetic");
+    expect(env.PATH?.split(delimiter)[0]).toBe(join(dir, "bin"));
+    expect(env.PATH).toContain("existing-path");
+  });
+});
 
 describe("P2-92 ACP executable discovery", () => {
   function fakeSimpleExecutable(dir: string, executable: string): string {

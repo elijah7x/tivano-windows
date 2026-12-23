@@ -231,7 +231,7 @@ describe("shared ACP session through the OpenCode fake peer", () => {
 
   it("keeps a form question presented until its answer write is acknowledged", async () => {
     const { workspace, logPath } = tempWorkspace("question-adapter");
-    const provider = makeProvider(workspace, logPath, {}, {}, "kimi" as ProviderKind);
+    const provider = makeProvider(workspace, logPath, { KIMI_CODE_HOME: join(workspace, "kimi-home") }, {}, "kimi" as ProviderKind);
     const { cb, state } = callbacks();
     const handle = provider.start(turnContext(workspace, "ask-question"), cb);
     const question = await waitFor(() => state.questions[0]);
@@ -329,7 +329,10 @@ describe("shared ACP session through the OpenCode fake peer", () => {
 describe("shared ACP question forms through a capability-enabled fake peer", () => {
   it("presents elicitation/create as questions and writes schema-shaped answers", async () => {
     const { workspace, logPath } = tempWorkspace("question");
-    const config = baseConfiguration(workspace, logPath, { provider: "kimi" as ProviderKind });
+    const config = baseConfiguration(workspace, logPath, {
+      provider: "kimi" as ProviderKind,
+      environment: { ...systemEnv(), ACP_FAKE_LOG: logPath, ACP_FAKE_PROVIDER: "kimi", KIMI_CODE_HOME: join(workspace, "kimi-home") },
+    });
     const session = new AcpSession(config, sessionOptions());
     cleanups.push(async () => { await session.stopAndWait(2000); });
     const events: AcpSessionEvent[] = [];

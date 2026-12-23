@@ -88,8 +88,12 @@ describe("i18n", () => {
         expect(baseSet.has(k), `${lang}: extra key ${k}`).toBe(true);
         const v = translate(lang, k);
         expect(v.length, `${lang}: ${k}`).toBeGreaterThan(0);
-        const expectedVars = k.match(/%@|%d/g) ?? [];
-        const actualVars = v.match(/%@|%d/g) ?? [];
+        const placeholders = (text: string) =>
+          (text.match(/%\d+\$[@d]|%@|%d/g) ?? []).map((token) =>
+            token.endsWith("$@") ? "%@" : token.endsWith("$d") ? "%d" : token,
+          );
+        const expectedVars = placeholders(k);
+        const actualVars = placeholders(v);
         expect(actualVars, `${lang}: placeholder mismatch for ${k}`).toEqual(expectedVars);
       }
     }
@@ -388,6 +392,12 @@ describe("i18n", () => {
     expect(translate("zh-Hans", "Lead %@, heads %@ effort", ["$&%@", "high"])).toBe(
       "主导 $&%@，执行 high 强度",
     );
+    expect(
+      translate("zh-Hans", "%@ exited while background tasks were still running: %@. They were stopped.", [
+        "Kimi Code",
+        "detached background command",
+      ]),
+    ).toBe("Kimi Code 在后台任务仍在运行时退出：detached background command。这些后台任务已停止。");
     expect(
       translateNotice(
         t,

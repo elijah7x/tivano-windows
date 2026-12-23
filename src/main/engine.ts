@@ -124,6 +124,7 @@ import {
 import type { RegistryProviderAdapter } from "./providerRegistry";
 import type {
   ProviderAdapter,
+  ProviderCallbacks,
   ProviderSlashCommand,
   ProviderTurnHandle,
   ReasoningActivity,
@@ -449,6 +450,10 @@ export class Engine {
    *  background command descriptions per thread. A lead's report/job
    *  waits for them, but only up to the frozen 30-minute hold. */
   private readonly hydraBackgroundTasks = new Map<string, string[]>();
+  /** Frozen ThreadRuntime.backgroundTaskFinishedSinceTurn: latched when the
+   *  thread-level task list shrinks, consumed by the next provider-opened
+   *  background turn for its user-visible continuation notice. */
+  private readonly backgroundTaskFinishedSinceTurn = new Set<string>();
   /** Frozen HydraLifecycleState.stoppedTasks: command descriptions already
    *  cut off with a head's session, held until that head's next report
    *  consumes them. Keyed by head thread id. */
@@ -2718,7 +2723,7 @@ export class Engine {
   /** Provider background-task lifecycle, scoped to the owning lead. An
    *  empty update releases the hold and lets the deferred report/job
    *  settle; a new authored turn has already cleared stale state. */
-  private onProviderBackgroundTasks(
+  onProviderBackgroundTasks(
     threadId: string,
     descriptions: readonly string[],
   ): void {
@@ -2726,6 +2731,8 @@ export class Engine {
     if (!thread) return;
     const leadId = thread.hydraHead?.leadId ?? thread.id;
     const clean = descriptions.map((d) => d.trim()).filter(Boolean).slice(0, 20);
+    if (clean.length < (this.hydraBackgroundTasks.get(threadId)?.length ?? 0))
+      this.backgroundTaskFinishedSinceTurn.add(threadId);
     if (clean.length) {
       this.hydraBackgroundTasks.set(threadId, [...new Set(clean)].slice(0, 20));
     } else {
@@ -2750,6 +2757,7 @@ export class Engine {
     const active = this.hydraBackgroundTasks.get(thread.id) ?? [];
     if (!active.length) return [];
     this.hydraBackgroundTasks.delete(thread.id);
+    this.backgroundTaskFinishedSinceTurn.delete(thread.id);
     this.appendNotice(
       thread,
       `Stopped background tasks with the session: ${active.join(", ")}.`,
@@ -2764,6 +2772,51 @@ export class Engine {
       );
     }
     return active;
+  }
+
+  /** Frozen ProviderEvent.exited background-task tail. The provider session
+   *  owns the processes, but the engine owns the thread-level ledger: when the
+   *  transport dies without an orderly task.terminated update, every reported
+   *  command is stopped with it instead of remaining forever "running". */
+  onProviderSessionExited(threadId: string, error?: string, replacementTurnId?: string): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    if (!thread) return;
+    const active = this.hydraBackgroundTasks.get(thread.id) ?? [];
+    const liveTurn =
+      thread.turn &&
+      thread.turn.id !== replacementTurnId &&
+      (thread.turn.status === "running" || thread.turn.status === "waiting-approval")
+        ? thread.turn.id
+        : undefined;
+    // Even when the last task already ended, a dead session can never be the
+    // continuation that consumes the latched finish: reset it here exactly as
+    // the frozen ProviderEvent.exited path does.
+    if (!active.length && !liveTurn) {
+      this.backgroundTaskFinishedSinceTurn.delete(thread.id);
+      return;
+    }
+    if (active.length) this.onProviderBackgroundTasks(thread.id, []);
+    // onProviderBackgroundTasks([]) is also the ordinary "a task finished"
+    // signal. A dead session can never consume that latch as a continuation,
+    // so the frozen ProviderEvent.exited path clears it after the ledger.
+    this.backgroundTaskFinishedSinceTurn.delete(thread.id);
+    const name = this.adapterForThread(thread)?.descriptor.label ?? "The agent";
+    if (active.length) {
+      this.appendNotice(
+        thread,
+        `${name} exited while background tasks were still running: ${active.join(", ")}. They were stopped.`,
+        "error",
+        liveTurn,
+      );
+      if (thread.hydraHead) {
+        const prior = this.hydraStoppedBackgroundTasks.get(thread.id) ?? [];
+        this.hydraStoppedBackgroundTasks.set(
+          thread.id,
+          [...new Set([...prior, ...active])].slice(0, 20),
+        );
+      }
+    }
+    if (liveTurn) this.failTurn(threadId, liveTurn, error ?? name + " stopped unexpectedly.");
   }
 
   /** Frozen takeBackgroundTasksStopped: a report consumes the stopped-command
@@ -2815,6 +2868,125 @@ export class Engine {
       (call) => call.state === "completed" && (call.kind === "edit" || (call.paths?.length ?? 0) > 0),
     );
     return built || verified || edits;
+  }
+
+  /** Every provider callback is scoped to one engine turn. The same binding
+   *  serves user-started turns and provider-started detached turns. */
+  private callbacksForTurn(threadId: string, turnId: string): ProviderCallbacks {
+    return {
+      // F03 quiet watchdog (frozen noteSessionEvent): every provider
+      // callback is a session event — the silence clock resets here so
+      // the ticker below never has to chase per-event bookkeeping.
+      onChunk: (seq, delta) => { this.noteTurnEvent(turnId); this.onProviderChunk(threadId, turnId, seq, delta); },
+      onMessageText: (seq, text) => { this.noteTurnEvent(turnId); this.onProviderMessageText(threadId, turnId, seq, text); },
+      onApproval: (req) => { this.noteTurnEvent(turnId); this.onProviderApproval(threadId, turnId, req); },
+      onDone: () => { this.noteTurnEvent(turnId); this.finishTurn(threadId, turnId, "done"); },
+      onError: (msg) => { this.noteTurnEvent(turnId); this.failTurn(threadId, turnId, msg); },
+      onInterrupted: () => { this.noteTurnEvent(turnId); this.interruptTurn(threadId, turnId); },
+      onToolActivity: (a) => { this.noteTurnEvent(turnId); this.onToolActivity(threadId, turnId, a); },
+      onReasoning: (a) => { this.noteTurnEvent(turnId); this.onReasoning(threadId, turnId, a); },
+      onPlan: (a) => { this.noteTurnEvent(turnId); this.onPlan(threadId, turnId, a); },
+      onTodos: (steps) => { this.noteTurnEvent(turnId); this.onTodos(threadId, turnId, steps); },
+      onUsage: (u) => { this.noteTurnEvent(turnId); this.onUsage(threadId, turnId, u); },
+      onFileChanges: (paths) => { this.noteTurnEvent(turnId); this.onProviderFileChanges(threadId, turnId, paths); },
+      onBackgroundTasks: (descriptions) => { this.noteTurnEvent(turnId); this.onProviderBackgroundTasks(threadId, descriptions); },
+      onNotice: (text, level) => { this.noteTurnEvent(turnId); this.onProviderNotice(threadId, turnId, text, level); },
+      onUsageLimit: (resetsAt) => { this.noteTurnEvent(turnId); this.noteLimit(threadId, resetsAt ?? null); },
+      onApprovalWithdrawn: (key) => { this.noteTurnEvent(turnId); this.onApprovalWithdrawn(threadId, turnId, key); },
+      onApprovalAnswerWritten: (key) => { this.noteTurnEvent(turnId); this.onApprovalAnswerWritten(threadId, turnId, key); },
+      onQuestion: (req) => { this.noteTurnEvent(turnId); this.onProviderQuestion(threadId, turnId, req); },
+      onQuestionAnswered: (key) => { this.noteTurnEvent(turnId); this.onQuestionAnswered(threadId, turnId, key); },
+      onQuestionWithdrawn: (key) => { this.noteTurnEvent(turnId); this.onQuestionWithdrawn(threadId, turnId, key); },
+      onModelReport: (model, effort) => { this.noteTurnEvent(turnId); this.onModelReport(threadId, model, effort); },
+      onCompactReplyOverride: (override) => {
+        this.noteTurnEvent(turnId);
+        this.store.update(() => {
+          const cur = this.store.state.threads.find((t) => t.id === threadId);
+          if (!cur) return;
+          if (override === null) delete cur.compactReplyTranscriptOverride;
+          else cur.compactReplyTranscriptOverride = override;
+        });
+      },
+      onTurnStarted: (providerTurnId) => { this.noteTurnEvent(turnId); this.onProviderTurnStarted(threadId, turnId, providerTurnId); },
+    };
+  }
+
+  /**
+   * Frozen ThreadRuntime.openBackgroundTurn: a provider such as Kimi can
+   * resume by itself after background work. The engine owns the new turn —
+   * there is deliberately no synthetic user message — and hands the adapter
+   * ordinary turn-scoped callbacks plus a registration point for cancellation
+   * and server-request writes.
+   */
+  openDetachedProviderTurn(
+    threadId: string,
+  ): { callbacks: ProviderCallbacks; registerHandle(handle: ProviderTurnHandle): void } | undefined {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    if (!thread || thread.isArchived || this.revertingThreads.has(threadId)) return undefined;
+    if (this.workGate !== "open") return undefined;
+    if (
+      thread.turn &&
+      (thread.turn.status === "running" || thread.turn.status === "waiting-approval")
+    )
+      return undefined;
+    if (!this.store.ownsWrites) return undefined;
+    this.ensureThreadLoaded(threadId);
+    this.cancelPendingThreadCue(threadId);
+    if (thread.projectId) this.wakeShelvedProject(thread.projectId);
+
+    const now = Date.now();
+    const turn: Turn = {
+      id: randomUUID(),
+      threadId,
+      status: "running",
+      seq: 0,
+      startedAt: now,
+      assistantMessageId: randomUUID(),
+    };
+    const assistantMsg: Message = {
+      id: turn.assistantMessageId,
+      role: "assistant",
+      content: "",
+      status: "streaming",
+      ts: now,
+      turnId: turn.id,
+    };
+    this.store.update(() => {
+      thread.messages.push(assistantMsg);
+      thread.turn = turn;
+      thread.updatedAt = now;
+      thread.activityAt = now;
+    });
+    this.clearLimitWait(threadId);
+    this.syncAttentionHook();
+    this.emit({ type: "thread-updated", thread });
+    this.emit({ type: "turn-status", threadId, turnId: turn.id, status: "running" });
+    this.updateSleepGuard();
+    this.turnLastEvent.set(turn.id, now);
+    this.armQuietWatchdog();
+
+    const finishedTask = this.backgroundTaskFinishedSinceTurn.delete(threadId);
+    const name = this.adapterForThread(thread)?.descriptor.label ?? "The agent";
+    this.appendNotice(
+      thread,
+      finishedTask
+        ? name + " picked the work back up after a background task finished."
+        : name + " picked the work back up on its own.",
+      "info",
+      turn.id,
+    );
+
+    return {
+      callbacks: this.callbacksForTurn(threadId, turn.id),
+      registerHandle: (handle) => {
+        const current = this.store.state.threads.find((candidate) => candidate.id === threadId);
+        if (
+          current?.turn?.id === turn.id &&
+          (current.turn.status === "running" || current.turn.status === "waiting-approval")
+        )
+          this.handles.set(threadId, handle);
+      },
+    };
   }
 
   sendTurn(
@@ -3578,42 +3750,7 @@ export class Engine {
             ? { hydraPolicy }
             : {}),
         },
-        {
-          // F03 quiet watchdog (frozen noteSessionEvent): every provider
-          // callback is a session event — the silence clock resets here so
-          // the ticker below never has to chase per-event bookkeeping.
-          onChunk: (seq, delta) => { this.noteTurnEvent(turn.id); this.onProviderChunk(threadId, turn.id, seq, delta); },
-          onMessageText: (seq, text) => { this.noteTurnEvent(turn.id); this.onProviderMessageText(threadId, turn.id, seq, text); },
-          onApproval: (req) => { this.noteTurnEvent(turn.id); this.onProviderApproval(threadId, turn.id, req); },
-          onDone: () => { this.noteTurnEvent(turn.id); this.finishTurn(threadId, turn.id, "done"); },
-          onError: (msg) => { this.noteTurnEvent(turn.id); this.failTurn(threadId, turn.id, msg); },
-          onInterrupted: () => { this.noteTurnEvent(turn.id); this.interruptTurn(threadId, turn.id); },
-          onToolActivity: (a) => { this.noteTurnEvent(turn.id); this.onToolActivity(threadId, turn.id, a); },
-          onReasoning: (a) => { this.noteTurnEvent(turn.id); this.onReasoning(threadId, turn.id, a); },
-          onPlan: (a) => { this.noteTurnEvent(turn.id); this.onPlan(threadId, turn.id, a); },
-          onTodos: (steps) => { this.noteTurnEvent(turn.id); this.onTodos(threadId, turn.id, steps); },
-          onUsage: (u) => { this.noteTurnEvent(turn.id); this.onUsage(threadId, turn.id, u); },
-          onFileChanges: (paths) => { this.noteTurnEvent(turn.id); this.onProviderFileChanges(threadId, turn.id, paths); },
-          onBackgroundTasks: (descriptions) => { this.noteTurnEvent(turn.id); this.onProviderBackgroundTasks(threadId, descriptions); },
-          onNotice: (text, level) => { this.noteTurnEvent(turn.id); this.onProviderNotice(threadId, turn.id, text, level); },
-          onUsageLimit: (resetsAt) => { this.noteTurnEvent(turn.id); this.noteLimit(threadId, resetsAt ?? null); },
-          onApprovalWithdrawn: (key) => { this.noteTurnEvent(turn.id); this.onApprovalWithdrawn(threadId, turn.id, key); },
-          onApprovalAnswerWritten: (key) => { this.noteTurnEvent(turn.id); this.onApprovalAnswerWritten(threadId, turn.id, key); },
-          onQuestion: (req) => { this.noteTurnEvent(turn.id); this.onProviderQuestion(threadId, turn.id, req); },
-          onQuestionAnswered: (key) => { this.noteTurnEvent(turn.id); this.onQuestionAnswered(threadId, turn.id, key); },
-          onQuestionWithdrawn: (key) => { this.noteTurnEvent(turn.id); this.onQuestionWithdrawn(threadId, turn.id, key); },
-          onModelReport: (model, effort) => { this.noteTurnEvent(turn.id); this.onModelReport(threadId, model, effort); },
-          onCompactReplyOverride: (override) => {
-            this.noteTurnEvent(turn.id);
-            this.store.update(() => {
-              const cur = this.store.state.threads.find((t) => t.id === threadId);
-              if (!cur) return;
-              if (override === null) delete cur.compactReplyTranscriptOverride;
-              else cur.compactReplyTranscriptOverride = override;
-            });
-          },
-          onTurnStarted: (providerTurnId) => { this.noteTurnEvent(turn.id); this.onProviderTurnStarted(threadId, turn.id, providerTurnId); },
-        },
+        this.callbacksForTurn(threadId, turn.id),
       );
       this.handles.set(threadId, handle);
       // Frozen hasStartedTurn: latched the moment a turn actually

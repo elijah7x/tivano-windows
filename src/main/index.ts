@@ -62,6 +62,7 @@ import {
   buildDshEnvironment,
   buildDevinEnvironment,
   buildGrokEnvironment,
+  buildKimiEnvironment,
   buildMiniMaxEnvironment,
   buildOpenCodeEnvironment,
   detectAntigravityExecutable,
@@ -69,6 +70,7 @@ import {
   detectDshExecutable,
   detectDevinExecutable,
   detectGrokExecutable,
+  detectKimiExecutable,
   detectMiniMaxExecutable,
   detectOpenCodeExecutable,
 } from "./acpRuntimeConfig";
@@ -539,6 +541,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       openCodeExecutable,
       grokExecutable,
       antigravityExecutable,
+      kimiExecutable,
       commandCodeExecutable,
       miniMaxExecutable,
       dshExecutable,
@@ -547,6 +550,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       detectOpenCodeExecutable(),
       detectGrokExecutable(),
       detectAntigravityExecutable(),
+      detectKimiExecutable(),
       detectCommandCodeExecutable(),
       detectMiniMaxExecutable(),
       detectDshExecutable(),
@@ -580,6 +584,9 @@ async function makeProvider(): Promise<ProviderAdapter> {
             sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(grokTreeCapability.helperPath!) },
             lookupBinding: (tid) => engine!.lookupProviderThread(tid),
             bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+            openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
+            onBackgroundTasks: (tid, descriptions) => engine!.onProviderBackgroundTasks(tid, descriptions),
+            onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
           }),
         });
       }
@@ -630,6 +637,27 @@ async function makeProvider(): Promise<ProviderAdapter> {
           sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
           lookupBinding: (tid) => engine!.lookupProviderThread(tid),
           bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+          openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
+          onBackgroundTasks: (tid, descriptions) => engine!.onProviderBackgroundTasks(tid, descriptions),
+          onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
+        }),
+      });
+    }
+    if (kimiExecutable && treeCapability?.supported && treeCapability.helperPath) {
+      bindings.push({
+        id: "kimi",
+        adapter: new AcpProvider({
+          provider: "kimi",
+          label: "Kimi Code",
+          executable: kimiExecutable,
+          environment: buildKimiEnvironment(kimiExecutable),
+          clientVersion: app.getVersion(),
+          sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+          lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+          bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+          openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
+          onBackgroundTasks: (tid, descriptions) => engine!.onProviderBackgroundTasks(tid, descriptions),
+          onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
         }),
       });
     }
@@ -668,6 +696,9 @@ async function makeProvider(): Promise<ProviderAdapter> {
             sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
             lookupBinding: (tid) => engine!.lookupProviderThread(tid),
             bindThread: (tid, threadBinding) => engine!.bindProviderThread(tid, threadBinding),
+            openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
+            onBackgroundTasks: (tid, descriptions) => engine!.onProviderBackgroundTasks(tid, descriptions),
+            onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
           }),
         });
       }
@@ -683,6 +714,9 @@ async function makeProvider(): Promise<ProviderAdapter> {
           sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
           lookupBinding: (tid) => engine!.lookupProviderThread(tid),
           bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+          openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
+          onBackgroundTasks: (tid, descriptions) => engine!.onProviderBackgroundTasks(tid, descriptions),
+          onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
         }),
       });
     }

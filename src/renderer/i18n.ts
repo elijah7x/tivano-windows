@@ -1812,7 +1812,15 @@ const zhHans: Record<string, string> = {
   "cancelled": "已取消",
   "%@ compacts its own context.": "%@ 自行压缩上下文。",
   "Sign in to %@ in Settings › Provider management, then try again.": "请先在“设置 › 服务商配置”中登录 %@，然后重试。",
+  "%@ picked the work back up after a background task finished.": "后台任务完成后，%@ 已继续工作。",
+  "%@ picked the work back up on its own.": "%@ 已自行继续工作。",
+  "%@ exited while background tasks were still running: %@. They were stopped.": "%1$@ 在后台任务仍在运行时退出：%2$@。这些后台任务已停止。",
+  "%@ stopped unexpectedly.": "%@ 意外停止了。",
   "Sign in to Kimi Code with `kimi login`, then try again.": "请先运行 `kimi login` 登录 Kimi Code，然后重试。",
+  "Kimi Code is installed, but its Windows process containment is unavailable.": "Kimi Code 已安装，但 Windows 进程树隔离不可用。",
+  "Kimi Code ended the turn without a reply. This usually means a usage limit, an expired membership or a network error. Run `kimi` in a terminal to see the cause.": "Kimi Code 结束了这一轮但没有回复，通常是用量已达上限、会员已过期或网络出错。在终端运行 `kimi` 可查看具体原因。",
+  "Kimi Code did not advertise the requested permission or interaction mode. Choose a supported mode and try again.": "Kimi Code 未提供所选的权限或交互模式。请选择支持的模式后重试。",
+  "a background command": "一条后台命令",
   "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key in Settings › Provider management › DeepSeek.": "DeepSeek Harness 需要已登录的 DeepSeek 账号或 DeepSeek API 密钥。请在 DeepSeek Harness 应用中登录，或在“设置 › 服务商配置 › DeepSeek”中添加密钥。",
   "MiniMax Code requires authentication for its selected route. Check the MiniMax Code authentication status in Settings.": "MiniMax Code 当前所选接入方式需要认证，请在“设置”中查看其认证状态。",
   "MiniMax Code authentication could not be checked.": "无法检查 MiniMax Code 的认证状态。",
@@ -3126,7 +3134,7 @@ export function translate(lang: AppLanguageId, key: string, vars?: string[]): st
   // Upstream uses %@ for objects and %d for counts — both are positional.
   if (vars?.length) {
     let i = 0;
-    s = s.replace(/%(d+)$lld|%(d+)$@|%(d+)$d|%lld|%@|%d/g, (m, lldN, atN, dN) => {
+    s = s.replace(/%(\d+)\$lld|%(\d+)\$@|%(\d+)\$d|%lld|%@|%d/g, (m, lldN, atN, dN) => {
       const explicit = Number(lldN ?? atN ?? dN);
       if (Number.isFinite(explicit) && explicit >= 1) return vars[explicit - 1] ?? m;
       return i < vars.length ? vars[i++]! : m;
@@ -3170,6 +3178,7 @@ const ERROR_TEMPLATE_KEYS = [
   "%@ did not start a session.",
   "Tool-free reporting is not enabled for %@ in Tivano.",
   "This version of %@ does not accept images. Update %@ to send images.",
+  "%@ stopped unexpectedly.",
   "MiniMax Code failed during %@ (ACP %d). %@",
   "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.",
 ] as const;
@@ -3232,6 +3241,10 @@ const EXTRA_NOTICE_KEYS = [
   "%@'s work did not land and was kept as a patch.\n%@\n\n%@Apply it with `git apply --3way %@` and settle what conflicts.",
   "%@'s unfinished work was kept as a recovery patch.\n%@\n\nIts copy is then removed. Review the patch against your checkout before applying it with `git apply --3way %@`.",
   "Why it did not land: %@.\n\n",
+  "%@ picked the work back up after a background task finished.",
+  "%@ picked the work back up on its own.",
+  "%@ exited while background tasks were still running: %@. They were stopped.",
+  "%@ stopped unexpectedly.",
   "%@ is waiting for your answer. Open it from the sub-agent card to reply.",
   "%@ is waiting for your answer. Open it from the Hydra panel to reply.",
   "%@ is waiting for your answer. Open it from the sub-agents panel to reply.",

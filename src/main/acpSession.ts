@@ -27,6 +27,14 @@ import {
 } from "./acpCapabilities";
 import { parseAcpQuestionForm, acpQuestionFormResponse, type AcpQuestionForm } from "./acpQuestionForm";
 import {
+  KimiAcpBridge,
+  isKimiPermissionPlan,
+  isKimiPermissionQuestion,
+  kimiLoginRequiredMessage,
+  makeKimiPermissionQuestion,
+  resolveKimiWantedMode,
+} from "./acpKimi";
+import {
   commandCodeUsageLimitFailure,
   isCommandCodeUnauthenticated,
   isUnsupportedCommandCodeAcpSubcommand,
@@ -207,6 +215,7 @@ export type AcpSessionEvent =
   | { type: "tokenSpend"; totalTokens: number; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; model?: string }
   | { type: "usageLimit"; resetsAt?: number | undefined }
   | { type: "notice"; level: "info" | "warning" | "error"; message: string }
+  | { type: "backgroundTasks"; descriptions: string[] }
   | { type: "turnCompleted"; status: "completed" | "failed" | "interrupted"; error?: string }
   | { type: "exited"; error?: string };
 
@@ -398,6 +407,7 @@ export interface AcpSessionOptions {
 export class AcpSession {
   onEvent?: (event: AcpSessionEvent) => void;
   readonly capabilities: AcpCapabilities;
+  readonly kimi: KimiAcpBridge | undefined;
   readonly eventQueue = new SessionEventQueue();
   transport: StdioTransport<AcpWireMessage> | undefined;
   connection: AcpJsonRpc | undefined;
@@ -461,6 +471,7 @@ export class AcpSession {
       efforts: [...model.efforts],
       ...(model.variants ? { variants: model.variants.map((variant) => ({ ...variant })) } : {}),
     })) ?? [];
+    this.kimi = configuration.provider === "kimi" ? new KimiAcpBridge(this) : undefined;
   }
 
   get isRunning(): boolean {
@@ -614,6 +625,7 @@ export class AcpSession {
         if (!(error instanceof AcpRpcError) || !/auth/i.test(error.message) || this.authMethods.length === 0
           || (this.configuration.provider === "dsh" && this.configuration.resumeID))
           throw error;
+        if (this.configuration.provider === "kimi") throw new AcpSessionError(kimiLoginRequiredMessage);
         if (this.capabilities.suppressesAutoAuthenticate)
           throw new AcpSessionError(`Sign in to ${acpProviderDisplayName(this.configuration.provider)} in Settings › Provider management, then try again.`);
         await this.deadlineRequest("authenticate", { methodId: this.authMethods[0] });
@@ -630,10 +642,12 @@ export class AcpSession {
         });
       }
       if (!this.sessionID) throw new AcpSessionError(`${acpProviderDisplayName(this.configuration.provider)} did not start a session.`);
+      if (this.configuration.provider === "kimi" && applyingSelection) this.kimi?.startWireTailer(this.sessionID);
       if (this.isStopping || connection.isClosed) throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
       this.isReady = true;
       return this.sessionID;
     } catch (error) {
+      this.kimi?.shutDownStartFailure();
       const mapped = this.mapCapabilityStartError(error as Error, this.transport?.stderrTail() ?? "");
       this.eventQueue.cancel();
       if (started) await this.disposeTransport();
@@ -1017,7 +1031,14 @@ export class AcpSession {
     }
     if (!this.capabilities.usesSessionModes) return;
     if (await this.applyMappedSessionMode(input.interaction, input.generation)) return;
-    const wantedMode = input.interaction === "plan" ? this.planMode : this.buildMode;
+    const wantedMode = this.configuration.provider === "kimi"
+      ? resolveKimiWantedMode({
+        runtimeMode: this.runtimeMode,
+        interaction: input.interaction,
+        defaultMode: input.interaction === "plan" ? this.planMode : this.buildMode,
+        availableModeIDs: this.availableModeIDs,
+      })
+      : input.interaction === "plan" ? this.planMode : this.buildMode;
     if (wantedMode && wantedMode !== this.currentMode) {
       if (this.configuration.provider === "minimaxCode") validateMiniMaxModeSelection(this.availableModeIDs, wantedMode);
       if (this.modeConfigID) await this.setConfigOption(this.modeConfigID, wantedMode);
@@ -1203,6 +1224,8 @@ export class AcpSession {
     this.thoughtID = undefined;
     this.promptProducedOutput = false;
     this.promptPreparing = false;
+    this.kimi?.beginPrompt();
+    this.kimi?.updateWireTailerActivity();
     this.emit({ type: "turnStarted" });
     const connection = this.connection;
     const sessionID = this.sessionID;
@@ -1215,11 +1238,13 @@ export class AcpSession {
         }
         const result = await connection.request("session/prompt", { sessionId: sessionID, prompt }, { timeoutMs: null });
         await this.eventQueue.drainCurrent();
+        if (this.kimi && await this.kimi.deferPromptCompletion(str(obj(result)?.stopReason), generation)) return;
         this.finishPrompt(str(obj(result)?.stopReason), undefined, generation, obj(result)?.usage);
       } catch (error) {
         this.holdsClose = true;
         await this.eventQueue.drainCurrent();
         this.holdsClose = false;
+        this.kimi?.notePromptError();
         this.finishPrompt(undefined, error as Error, generation);
         if (this.heldCloseTail !== undefined) {
           const tail = this.heldCloseTail;
@@ -1256,6 +1281,7 @@ export class AcpSession {
     this.pendingPermissions.clear();
     this.cancelQuestions();
     this.connection.notify("session/cancel", { sessionId: this.sessionID });
+    if (this.kimi?.interruptDetachedTurn(generation)) return;
     if (this.cancelDeadline) clearTimeout(this.cancelDeadline);
     this.cancelDeadline = setTimeout(() => {
       if (this.promptGeneration === generation && this.promptActive && this.cancelRequested)
@@ -1337,6 +1363,8 @@ export class AcpSession {
     this.promptGeneration = undefined;
     this.promptActive = false;
     this.promptPreparing = false;
+    this.kimi?.updateWireTailerActivity();
+    void this.kimi?.shutDownWire(true);
     if (this.cancelDeadline) clearTimeout(this.cancelDeadline);
     this.cancelDeadline = undefined;
     this.eventQueue.cancel();
@@ -1391,6 +1419,12 @@ export class AcpSession {
 
   private enqueueEvent(operation: () => void | Promise<void>): void {
     this.eventQueue.enqueue(operation);
+  }
+  enqueueKimiEvent(operation: () => void | Promise<void>): void {
+    this.enqueueEvent(operation);
+  }
+  finishKimiPrompt(stopReason?: string, error?: Error, generation?: string): void {
+    this.finishPrompt(stopReason, error, generation);
   }
   private emit(event: AcpSessionEvent): void {
     this.onEvent?.(event);
@@ -1541,7 +1575,22 @@ export class AcpSession {
     const options = arr(obj(params)?.options).map(obj).filter((v): v is Json => !!v);
     const toolCall = this.mergeToolDetails(obj(obj(params)?.toolCall) ?? {});
     const call = this.makeToolCall(toolCall);
-    const automatic = this.automaticOption(call.kind, toolCall, options);
+    const isQuestion = this.configuration.provider === "kimi" && isKimiPermissionQuestion(toolCall, options);
+    const isPlan = this.configuration.provider === "kimi" && isKimiPermissionPlan(options);
+    if (isQuestion) {
+      const parsed = makeKimiPermissionQuestion({
+        key,
+        title: call.title,
+        detail: call.detail ?? this.permissionDetail(toolCall),
+        options,
+      });
+      if (parsed) {
+        this.pendingQuestions.set(key, { rpcID: id, form: null, permissionOptions: parsed.optionIDs });
+        this.emit({ type: "question", request: parsed.request });
+        return;
+      }
+    }
+    const automatic = !isPlan && !isQuestion ? this.automaticOption(call.kind, toolCall, options) : undefined;
     if (automatic) {
       this.connection?.respond(id, { outcome: { outcome: "selected", optionId: automatic } });
       return;
@@ -1576,7 +1625,7 @@ export class AcpSession {
       ...(rejectOnceID ? { rejectOnceID } : {}),
       ...(rejectAlwaysID ? { rejectAlwaysID } : {}),
     });
-    const kind = call.kind === "command" ? "command" : call.kind === "edit" ? "fileChange" : "tool";
+    const kind = isPlan ? "plan" : call.kind === "command" ? "command" : call.kind === "edit" ? "fileChange" : "tool";
     this.emit({
       type: "approval",
       request: {
@@ -1656,6 +1705,11 @@ export class AcpSession {
     if (!this.promptActive || (generation !== undefined && this.promptGeneration !== generation)) return;
     this.promptActive = false;
     this.promptPreparing = false;
+    const suppressKimiEmpty = this.kimi?.suppressesEmptyTurnFailure === true;
+    const kimiFailureOutcome = this.kimi?.turnFailureOutcome();
+    this.kimi?.resetTurnTracking();
+    this.kimi?.updateWireTailerActivity();
+    this.kimi?.pruneDetachedToolStateIfIdle();
     this.promptGeneration = undefined;
     if (this.cancelDeadline) clearTimeout(this.cancelDeadline);
     this.cancelDeadline = undefined;
@@ -1704,6 +1758,10 @@ export class AcpSession {
     if (this.cancelRequested || stopReason === "cancelled") this.emit({ type: "turnCompleted", status: "interrupted" });
     else if (error) this.emit({ type: "turnCompleted", status: "failed", error: this.promptErrorText(error) });
     else if (stopReason === "refusal") this.emit({ type: "turnCompleted", status: "failed", error: "The agent declined this request." });
+    else if (this.configuration.provider === "kimi" && kimiFailureOutcome)
+      this.emit({ type: "turnCompleted", status: "failed", error: kimiFailureOutcome });
+    else if (this.configuration.provider === "kimi" && !this.promptProducedOutput && !suppressKimiEmpty)
+      this.emit({ type: "turnCompleted", status: "failed", error: this.kimi!.emptyOrFailedTurnMessage() });
     else if (this.configuration.provider === "minimaxCode" && stopReason !== "end_turn") {
       this.emit({
         type: "turnCompleted",
@@ -1719,6 +1777,8 @@ export class AcpSession {
   }
 
   private promptErrorText(error: Error): string {
+    if (this.configuration.provider === "kimi" && error instanceof AcpRpcError && error.code === -32000 && /auth/i.test(error.message))
+      return kimiLoginRequiredMessage;
     if (this.configuration.provider === "minimaxCode" && error instanceof AcpRpcError)
       return miniMaxFailure(error, "session/prompt");
     if (this.configuration.provider === "dsh") return dshFailure(error);
@@ -1756,6 +1816,7 @@ export class AcpSession {
     if (this.handleMiniMaxClose()) return;
     const lines = lastTextLines(tail);
     this.connection?.markClosed(lines ?? "The agent process exited.");
+    if (this.configuration.provider === "kimi") void this.kimi?.shutDownWire(false);
     if (this.promptActive)
       this.finishPrompt(undefined, new AcpSessionError(lines ?? "The agent exited."));
     if (!this.isStopping) this.emit({ type: "exited", ...(lines ? { error: lines } : {}) });
