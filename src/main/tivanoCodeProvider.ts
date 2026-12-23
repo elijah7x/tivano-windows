@@ -504,12 +504,14 @@ export class TivanoCodeProvider implements ProviderAdapter {
       activity: (activity) => callbacks.onToolActivity?.(activity),
       fileChanges: (paths) => callbacks.onFileChanges?.(paths),
       isCancelled: () => signal.aborted,
+      signal,
     });
     const definitions = context.interactionMode === "plan"
       ? TivanoCodeTools.definitions().filter((tool) => tool.name === "read_file" || tool.name === "list_files" || tool.name === "search_text")
       : TivanoCodeTools.definitions();
 
     let finalText = "";
+    let outputSeq = 0;
     for (let roundNumber = 0; roundNumber < MAX_ROUNDS_PER_TURN; roundNumber++) {
       if (signal.aborted) return;
       this.compactStateIfNeeded(state, resolved.model, system);
@@ -547,7 +549,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
           roundHadWireEvents = true;
           if (event.type === "text") {
             roundText += event.delta;
-            callbacks.onChunk(0, event.delta);
+            callbacks.onChunk(++outputSeq, event.delta);
           } else if (event.type === "thinking") {
             roundThinking += event.delta;
             callbacks.onReasoning?.({ itemId: `thinking-${context.turnId}`, delta: event.delta });
@@ -586,12 +588,23 @@ export class TivanoCodeProvider implements ProviderAdapter {
         this.saveSession(context.threadId);
         return;
       }
-      const results = [];
-      for (const call of roundCalls) {
-        if (signal.aborted) return;
+      const executeOne = async (call: AgentToolCall) => {
         const result = await tools.execute(call.name, call.argumentsJSON, call.id);
-        results.push({ callID: call.id, name: call.name, output: result.output, ...(result.isError ? { isError: true } : {}) });
+        return { callID: call.id, name: call.name, output: result.output, ...(result.isError ? { isError: true } : {}) };
+      };
+      const readOnly = (call: AgentToolCall) => call.name === "read_file" || call.name === "list_files" || call.name === "search_text";
+      let results: Awaited<ReturnType<typeof executeOne>>[] = [];
+      if (roundCalls.every(readOnly)) {
+        // Frozen AgentLoop batches a read-only round concurrently while
+        // preserving the model's call order in the replayed tool message.
+        results = await Promise.all(roundCalls.map(executeOne));
+      } else {
+        for (const call of roundCalls) {
+          if (signal.aborted) return;
+          results.push(await executeOne(call));
+        }
       }
+      if (signal.aborted) return;
       state.messages.push({ id: randomUUID(), role: "tool", content: "", toolResults: results });
       this.saveSession(context.threadId);
     }

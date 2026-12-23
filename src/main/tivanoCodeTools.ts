@@ -29,6 +29,7 @@ export interface TivanoCodeToolContext {
   activity(activity: ToolActivity): void;
   fileChanges(paths: readonly string[]): void;
   isCancelled(): boolean;
+  signal?: AbortSignal;
 }
 
 export interface TivanoCodeToolResult {
@@ -399,6 +400,7 @@ export class TivanoCodeTools {
         windowsHide: true,
         maxBuffer: 2 * 1024 * 1024,
         env: { ...process.env, CI: process.env.CI ?? "1" },
+        ...(this.context.signal ? { signal: this.context.signal } : {}),
       });
       const combined = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`.trim();
       const timeline = truncateTivanoToolOutput(combined, 12_000);
