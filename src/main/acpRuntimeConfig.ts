@@ -223,6 +223,8 @@ interface SimpleAcpDiscovery {
   programDirs: string[];
   /** Additional roots below %LOCALAPPDATA% that end in the executable's bin directory. */
   localAppDataBinDirs?: string[];
+  /** Whether the generic npm global-prefix fallback applies to this CLI. */
+  npmAppData?: boolean;
 }
 
 /** Shared PATH-first discovery for the small native ACP CLIs. Discovery is a
@@ -270,7 +272,7 @@ async function detectSimpleAcpExecutable(
   const home = source.USERPROFILE;
   const candidates = [
     ...spec.userDirs.map((name) => home ? join(home, name, `${spec.executable}.exe`) : null),
-    source.APPDATA ? join(source.APPDATA, "npm", `${spec.executable}.exe`) : null,
+    ...(spec.npmAppData === false ? [] : [source.APPDATA ? join(source.APPDATA, "npm", `${spec.executable}.exe`) : null]),
     ...(spec.localAppDataBinDirs ?? []).map((name) => source.LOCALAPPDATA ? join(source.LOCALAPPDATA, name, `${spec.executable}.exe`) : null),
     ...spec.programDirs.flatMap((name) => [
       source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", name, `${spec.executable}.exe`) : null,
@@ -335,11 +337,13 @@ export async function detectDevinExecutable(
   return detectSimpleAcpExecutable({
     override: "TIVANO_DEVIN_EXECUTABLE",
     executable: "devin",
-    userDirs: [join(".devin", "bin"), join(".local", "bin")],
-    programDirs: ["Devin", "devin"],
+    userDirs: [join(".local", "bin")],
+    programDirs: [],
     // Official Windows installer: %LOCALAPPDATA%/devin/cli/bin/devin.exe.
     // The pre-product-subdir layout used %LOCALAPPDATA%/devin/bin/devin.exe.
+    // Devin is not an npm-installed CLI and has no documented Program Files layout.
     localAppDataBinDirs: [join("devin", "cli", "bin"), join("devin", "bin")],
+    npmAppData: false,
   }, source, platform);
 }
 

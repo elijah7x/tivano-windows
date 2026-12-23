@@ -45,16 +45,10 @@ function devinTransportFailure(result: ProbeProcessResult): string | null {
   return null;
 }
 
-function boundedMessage(text: string): string | undefined {
-  const clean = stripAnsi(text).trim();
-  if (!clean) return undefined;
-  return clean.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-2).join(" ").slice(0, 300);
-}
-
 export function parseDevinVersion(text: string): string | null {
   const clean = stripAnsi(text);
-  const match = /\b(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)\b/.exec(clean);
-  return match?.[1] ?? null;
+  const match = /\d+\.\d+(?:\.\d+)?(?:[-.][0-9A-Za-z]+)?/.exec(clean);
+  return match?.[0] ?? null;
 }
 
 /** Frozen ProviderRegistry.auth(.devin): `devin auth status` decides sign-in
@@ -68,12 +62,7 @@ export function parseDevinAuthStatus(result: ProbeProcessResult): {
   if (result.timedOut) return { auth: "unknown", message: "Devin sign-in check timed out." };
   if (result.spawnError) return { auth: "unknown", message: result.spawnError };
   const text = stripAnsi(result.stdout + result.stderr);
-  if (/not logged in/i.test(text)) {
-    return {
-      auth: "signedOut",
-      ...(boundedMessage(text) ? { message: boundedMessage(text)! } : {}),
-    };
-  }
+  if (/not logged in/i.test(text)) return { auth: "signedOut" };
   if (/logged in/i.test(text)) {
     const name = /^Name:\s*(.+)$/im.exec(text)?.[1]?.trim();
     return {
@@ -81,10 +70,7 @@ export function parseDevinAuthStatus(result: ProbeProcessResult): {
       ...(name ? { message: name } : {}),
     };
   }
-  return {
-    auth: "unknown",
-    ...(boundedMessage(text) ? { message: boundedMessage(text)! } : {}),
-  };
+  return { auth: "unknown" };
 }
 
 /** Launch discovery is trusted-main input here. Like the macOS registry,

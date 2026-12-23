@@ -291,7 +291,7 @@ describe("P2-93 Devin ACP executable discovery", () => {
     await expect(validateAcpExecutable(join(dir, "devin.cmd"), "win32")).rejects.toThrow(/script shim/);
   });
 
-  it("finds the official Windows installer entrypoint under LOCALAPPDATA", async () => {
+  it("finds the official Windows installer entrypoints under LOCALAPPDATA", async () => {
     if (process.platform !== "win32") return;
     const dir = root();
     const localAppData = join(dir, "LocalAppData");
@@ -299,6 +299,28 @@ describe("P2-93 Devin ACP executable discovery", () => {
     mkdirSync(dirname(exe), { recursive: true });
     writeFileSync(exe, "synthetic offline executable placeholder");
     expect(await detectDevinExecutable({ PATH: "", LOCALAPPDATA: localAppData }, "win32")).toBe(exe);
+
+    const legacyDir = root();
+    const legacyAppData = join(legacyDir, "LocalAppData");
+    const legacyExe = join(legacyAppData, "devin", "bin", "devin.exe");
+    mkdirSync(dirname(legacyExe), { recursive: true });
+    writeFileSync(legacyExe, "synthetic offline executable placeholder");
+    expect(await detectDevinExecutable({ PATH: "", LOCALAPPDATA: legacyAppData }, "win32")).toBe(legacyExe);
+  });
+
+  it("does not invent npm or Program Files install locations for Devin", async () => {
+    if (process.platform !== "win32") return;
+    const dir = root();
+    const appData = join(dir, "AppData");
+    const programFiles = join(dir, "Program Files");
+    for (const exe of [
+      join(appData, "npm", "devin.exe"),
+      join(programFiles, "Devin", "devin.exe"),
+    ]) {
+      mkdirSync(dirname(exe), { recursive: true });
+      writeFileSync(exe, "synthetic offline executable placeholder");
+    }
+    expect(await detectDevinExecutable({ PATH: "", APPDATA: appData, ProgramFiles: programFiles }, "win32")).toBeNull();
   });
 
   it("inherits the login environment and prepends the executable directory", () => {

@@ -55,6 +55,7 @@ describe("parseDevinAuthStatus", () => {
 describe("parseDevinVersion", () => {
   it("extracts a semantic version from bounded CLI output", () => {
     expect(parseDevinVersion("devin version 0.2.1 (synthetic)\n")).toBe("0.2.1");
+    expect(parseDevinVersion("devin 0.2.1-beta3\n")).toBe("0.2.1-beta3");
     expect(parseDevinVersion("no version here")).toBeNull();
   });
 });
