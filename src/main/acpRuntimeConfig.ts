@@ -164,3 +164,54 @@ export async function detectAntigravityExecutable(source: Record<string, string 
   return null;
 }
 export function buildAntigravityEnvironment(executable: string, source: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> { return buildOpenCodeEnvironment(executable, source, platform); }
+
+/** PATH first, then ordinary per-user Kimi Code locations. Discovery performs
+ *  filesystem existence checks only; it never launches or probes the CLI and
+ *  never reads its configuration or credentials. Windows requires a native
+ *  kimi.exe; npm .cmd/.bat shims stay launch-refused. */
+export async function detectKimiExecutable(
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  const explicit = source.TIVANO_KIMI_EXECUTABLE?.trim();
+  if (explicit) return validated(explicit, platform);
+  const names = platform === "win32" ? ["kimi.exe"] : ["kimi", "kimi.exe"];
+  const pathValue = platform === "win32" ? source.PATH ?? source.Path ?? "" : source.PATH ?? "";
+  for (const rawDir of pathValue.split(delimiter)) {
+    const dir = rawDir.trim();
+    if (!localProbePath(dir, platform)) continue;
+    for (const name of names) {
+      const hit = await validated(join(dir, name), platform);
+      if (hit) return hit;
+    }
+  }
+  if (platform !== "win32") return null;
+  const home = source.USERPROFILE;
+  const candidates = [
+    home ? join(home, ".kimi-code", "bin", "kimi.exe") : null,
+    home ? join(home, ".kimi", "bin", "kimi.exe") : null,
+    home ? join(home, ".local", "bin", "kimi.exe") : null,
+    source.APPDATA ? join(source.APPDATA, "npm", "kimi.exe") : null,
+    source.APPDATA ? join(source.APPDATA, "npm", "node_modules", "@moonshot-ai", "kimi-code", "bin", "kimi.exe") : null,
+    source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "Kimi Code", "kimi.exe") : null,
+    source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "kimi-code", "kimi.exe") : null,
+    source.ProgramFiles ? join(source.ProgramFiles, "Kimi Code", "kimi.exe") : null,
+    source.PROGRAMFILES ? join(source.PROGRAMFILES, "Kimi Code", "kimi.exe") : null,
+    source.ProgramFiles ? join(source.ProgramFiles, "kimi-code", "kimi.exe") : null,
+    source.PROGRAMFILES ? join(source.PROGRAMFILES, "kimi-code", "kimi.exe") : null,
+  ];
+  for (const candidate of candidates) {
+    const hit = await validated(candidate, platform);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Frozen ProviderRegistry.environment(for:) adapted to Windows. */
+export function buildKimiEnvironment(
+  executable: string,
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  return buildOpenCodeEnvironment(executable, source, platform);
+}

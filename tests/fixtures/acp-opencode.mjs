@@ -5,7 +5,7 @@
 // input is JSON-RPC on stdin and its only persistent output is the explicit
 // test log named by ACP_FAKE_LOG.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 
@@ -66,6 +66,9 @@ function configOptions() {
       options: [
         { value: "plan", name: "Plan" },
         { value: "build", name: "Build" },
+        { value: "default", name: "Default" },
+        { value: "auto", name: "Auto" },
+        { value: "yolo", name: "Yolo" },
       ],
     },
     {
@@ -89,6 +92,9 @@ function sessionState(sessionId) {
       availableModes: [
         { id: "plan", name: "Plan" },
         { id: "build", name: "Build" },
+        { id: "default", name: "Default" },
+        { id: "auto", name: "Auto" },
+        { id: "yolo", name: "Yolo" },
       ],
     },
     models: {
@@ -247,6 +253,43 @@ function startApproval(id, sessionId) {
   serverRequests.get("perm-1").promptRequest = id;
   serverRequests.get("perm-1").sessionId = sessionId;
 }
+function kimiWireAppend(sessionId, rows) {
+  const home = process.env.KIMI_CODE_HOME;
+  if (!home) return;
+  const dir = path.join(home, "sessions", sessionId, "agents", "main");
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(path.join(dir, "wire.jsonl"), rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+}
+function startKimiPermissionQuestion(id, sessionId) {
+  serverRequest("kimi-perm-1", "session/request_permission", {
+    sessionId,
+    toolCall: {
+      toolCallId: "kimi-question-tool",
+      title: "AskUserQuestion",
+      kind: "other",
+      content: [{ type: "content", content: { type: "text", text: "Choose the synthetic answer." } }],
+    },
+    options: [
+      { optionId: "q0_yes", name: "Yes", kind: "allow_once" },
+      { optionId: "q0_no", name: "No", kind: "allow_once" },
+      { optionId: "reject", name: "Reject", kind: "reject_once" },
+    ],
+  });
+  serverRequests.get("kimi-perm-1").promptRequest = id;
+  serverRequests.get("kimi-perm-1").sessionId = sessionId;
+}
+function startKimiPlan(id, sessionId) {
+  serverRequest("kimi-plan-1", "session/request_permission", {
+    sessionId,
+    toolCall: { toolCallId: "kimi-plan-tool", title: "Synthetic plan", kind: "other" },
+    options: [
+      { optionId: "plan_accept", name: "Accept plan", kind: "allow_once" },
+      { optionId: "plan_reject", name: "Reject plan", kind: "reject_once" },
+    ],
+  });
+  serverRequests.get("kimi-plan-1").promptRequest = id;
+  serverRequests.get("kimi-plan-1").sessionId = sessionId;
+}
 function startQuestion(id, sessionId) {
   serverRequest("question-1", "elicitation/create", {
     sessionId,
@@ -312,6 +355,38 @@ function handlePrompt(message) {
     startQuestion(id, sessionId);
     return;
   }
+  if (text.includes("ask-kimi-permission")) {
+    startKimiPermissionQuestion(id, sessionId);
+    return;
+  }
+  if (text.includes("ask-kimi-plan")) {
+    startKimiPlan(id, sessionId);
+    return;
+  }
+  if (text.includes("kimi-empty")) {
+    finishPrompt(id, sessionId);
+    return;
+  }
+  if (text.includes("kimi-detached")) {
+    kimiWireAppend(sessionId, [
+      { type: "task.started", info: { taskId: "task-1", description: "synthetic background command" } },
+      { type: "turn.prompt", turnId: 1, trigger: "normal" },
+      { type: "turn.ended", turnId: 1, reason: "completed", continuation: "turn", stopReason: "prompt_only" },
+    ]);
+    setTimeout(() => {
+      kimiWireAppend(sessionId, [
+        { type: "turn.prompt", turnId: 2, trigger: "notify" },
+        { type: "context.append_loop_event", event: { type: "content.part", turnId: 2, part: { type: "think", think: "detached thinking" } } },
+        { type: "context.append_loop_event", event: { type: "content.part", turnId: 2, part: { type: "text", text: "detached reply" } } },
+        { type: "context.append_loop_event", event: { type: "tool.call", turnId: 2, toolCallId: "raw-tool", name: "Read", description: "Read synthetic file", args: { file_path: path.join(process.cwd(), "src", "example.txt") } } },
+        { type: "context.append_loop_event", event: { type: "tool.result", toolCallId: "raw-tool", result: { isError: false, output: "synthetic read output" } } },
+        { type: "task.terminated", info: { taskId: "task-1" } },
+        { type: "turn.ended", turnId: 2, reason: "completed", stopReason: "end_turn" },
+      ]);
+    }, 120);
+    finishPrompt(id, sessionId, "prompt_only");
+    return;
+  }
   emitBasicTurn(id, sessionId, text);
 }
 function handleClientResponse(message) {
@@ -331,6 +406,15 @@ function handleClientResponse(message) {
     notify(pending.sessionId, {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: `permission:${selected}` },
+    });
+    finishPrompt(pending.promptRequest, pending.sessionId);
+    return;
+  }
+  if (key === "kimi-perm-1" || key === "kimi-plan-1") {
+    const selected = outcome?.outcome === "selected" ? outcome.optionId : "cancelled";
+    notify(pending.sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: `kimi-request:${selected}` },
     });
     finishPrompt(pending.promptRequest, pending.sessionId);
     return;

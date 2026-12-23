@@ -57,9 +57,11 @@ import { AcpProvider } from "./acpProvider";
 import {
   buildAntigravityEnvironment,
   buildGrokEnvironment,
+  buildKimiEnvironment,
   buildOpenCodeEnvironment,
   detectAntigravityExecutable,
   detectGrokExecutable,
+  detectKimiExecutable,
   detectOpenCodeExecutable,
 } from "./acpRuntimeConfig";
 import { probeCodexInstallation } from "./codexStatusProbe";
@@ -453,10 +455,11 @@ async function makeProvider(): Promise<ProviderAdapter> {
         }),
       },
     ];
-    const [openCodeExecutable, grokExecutable, antigravityExecutable] = await Promise.all([
+    const [openCodeExecutable, grokExecutable, antigravityExecutable, kimiExecutable] = await Promise.all([
       detectOpenCodeExecutable(),
       detectGrokExecutable(),
       detectAntigravityExecutable(),
+      detectKimiExecutable(),
     ]);
     if (grokExecutable) {
       const grokTreeCapability = treeCapability ?? {
@@ -498,6 +501,21 @@ async function makeProvider(): Promise<ProviderAdapter> {
           label: "Antigravity",
           executable: antigravityExecutable,
           environment: buildAntigravityEnvironment(antigravityExecutable),
+          clientVersion: app.getVersion(),
+          sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+          lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+          bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+        }),
+      });
+    }
+    if (kimiExecutable && treeCapability?.supported && treeCapability.helperPath) {
+      bindings.push({
+        id: "kimi",
+        adapter: new AcpProvider({
+          provider: "kimi",
+          label: "Kimi Code",
+          executable: kimiExecutable,
+          environment: buildKimiEnvironment(kimiExecutable),
           clientVersion: app.getVersion(),
           sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
           lookupBinding: (tid) => engine!.lookupProviderThread(tid),

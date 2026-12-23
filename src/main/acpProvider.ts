@@ -172,6 +172,9 @@ class AcpTurnBridge {
       case "notice":
         this.cb.onNotice?.(event.message, event.level);
         return;
+      case "backgroundTasks":
+        this.cb.onBackgroundTasks?.(event.descriptions);
+        return;
       case "turnCompleted":
         this.finish(event.status, event.error);
         return;

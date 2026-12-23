@@ -173,7 +173,7 @@ const AGENT_PROVIDER_SPECS: readonly ProviderSpec[] = [
     accountLabel: "Kimi membership or API key",
     executableName: "kimi",
     loginCommand: "kimi login",
-    installCommand: "npm install -g @moonshot-ai/kimi-code",
+    installCommand: "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
     installUrl: "https://www.kimi.com/code/docs/en/kimi-code-cli/",
     supportsSignIn: true,
   },
@@ -393,9 +393,22 @@ function grokEntry(info: AppInfo): ProviderEntry {
   };
 }
 
+function kimiEntry(info: AppInfo): ProviderEntry {
+  const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "kimi")!;
+  const entry = specEntry(spec, "agentCLI");
+  const option = info.providerOptions?.find((row) => row.id === "kimi");
+  if (!option) return entry;
+  entry.windowsSupported = true;
+  delete entry.unsupportedReason;
+  entry.status = option.ready ? "ready" : "attention";
+  entry.reason = option.ready ? undefined : "Kimi Code is installed, but its Windows process containment is unavailable.";
+  entry.accounts = [{ id: "kimi-cli", title: "Default account", active: true }];
+  return entry;
+}
+
 export function providerEntries(info: AppInfo, setup: CodexSetupState | null): ProviderEntry[] {
   const entries: ProviderEntry[] = AGENT_PROVIDER_SPECS.map((spec) =>
-    spec.id === "codex" ? codexEntry(info, setup) : spec.id === "grok" ? grokEntry(info) : specEntry(spec, "agentCLI"),
+    spec.id === "codex" ? codexEntry(info, setup) : spec.id === "grok" ? grokEntry(info) : spec.id === "kimi" ? kimiEntry(info) : specEntry(spec, "agentCLI"),
   );
   const tivanoCode = specEntry(TIVANO_CODE_SPEC, "tivanoCode");
   const tivanoCodeOption = info.providerOptions?.find((option) => option.id === "tivanoCode");
