@@ -13,6 +13,7 @@ import type { ProviderCallbacks, ProviderTurnHandle, TurnContext } from "../src/
 import { AcpProvider } from "../src/main/acpProvider";
 import {
   AcpSession,
+  AcpSessionLostError,
   type AcpSessionConfiguration,
   type AcpSessionEvent,
   type AcpSessionOptions,
@@ -444,5 +445,39 @@ describe("Grok Build ACP provider through the offline fake peer", () => {
     const methods = readLog(logPath).filter((row) => row.type === "request").map((row) => row.method);
     expect(methods).not.toContain("authenticate");
     await disposeProvider(provider);
+  }, 15000);
+
+  it("rejects image prompts unless the Grok agent advertises image input", async () => {
+    const { workspace, logPath } = tempWorkspace("grok-image-reject");
+    const environment = { ...systemEnv(), ACP_FAKE_LOG: logPath, ACP_FAKE_NO_IMAGE: "1" };
+    const session = new AcpSession(
+      baseConfiguration(workspace, logPath, { provider: "grok", environment }),
+      sessionOptions(),
+    );
+    cleanups.push(async () => { await session.stopAndWait(2000); });
+    await session.start();
+    await expect(session.send({
+      text: "image rejected",
+      images: [{ mimeType: "image/png", data: "c3ludGhldGlj" }],
+      runtimeMode: "supervised",
+      interactionMode: "build",
+    })).rejects.toThrow("This version of Grok Build CLI does not accept images. Update Grok Build CLI to send images.");
+    expect(readLog(logPath).some((row) => row.type === "request" && row.method === "session/prompt")).toBe(false);
+    await session.stopAndWait(2000);
+  }, 15000);
+
+  it("maps Grok's frozen FS_NOT_FOUND session/load error to AcpSessionLostError", async () => {
+    const { workspace, logPath } = tempWorkspace("grok-lost-session");
+    const environment = { ...systemEnv(), ACP_FAKE_LOG: logPath, ACP_FAKE_LOST_SESSION: "1" };
+    const session = new AcpSession(
+      baseConfiguration(workspace, logPath, { provider: "grok", environment, resumeID: "missing-grok-session" }),
+      sessionOptions(),
+    );
+    cleanups.push(async () => { await session.stopAndWait(2000); });
+    await expect(session.start()).rejects.toBeInstanceOf(AcpSessionLostError);
+    const methods = readLog(logPath).filter((row) => row.type === "request").map((row) => row.method);
+    expect(methods).toContain("session/load");
+    expect(methods).not.toContain("session/new");
+    await session.stopAndWait(2000);
   }, 15000);
 });

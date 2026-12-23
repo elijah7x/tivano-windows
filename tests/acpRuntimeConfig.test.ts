@@ -109,6 +109,17 @@ describe("Grok Build ACP executable discovery", () => {
     expect(await detectGrokExecutable({ PATH: "", USERPROFILE: home }, "win32")).toBe(exe);
   });
 
+  it("finds the npm global Grok package location without accepting a shim", async () => {
+    if (process.platform !== "win32") return;
+    const dir = root();
+    const appData = join(dir, "Roaming");
+    const exe = join(appData, "npm", "node_modules", "@xai-official", "grok", "bin", "grok.exe");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    writeFileSync(join(appData, "npm", "grok.cmd"), "echo script-shim");
+    expect(await detectGrokExecutable({ PATH: "", APPDATA: appData }, "win32")).toBe(exe);
+  });
+
   it("honors GROK_HOME before the default per-user installation root", async () => {
     if (process.platform !== "win32") return;
     const dir = root();

@@ -118,7 +118,7 @@ export async function detectGrokExecutable(
         grokHome ? join(grokHome, "bin", "grok.exe") : null,
         home ? join(home, ".local", "bin", "grok.exe") : null,
         source.APPDATA ? join(source.APPDATA, "npm", "grok.exe") : null,
-        source.APPDATA ? join(source.APPDATA, "npm", "node_modules", "@xai", "grok", "bin", "grok.exe") : null,
+        source.APPDATA ? join(source.APPDATA, "npm", "node_modules", "@xai-official", "grok", "bin", "grok.exe") : null,
         source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "Grok Build", "grok.exe") : null,
         source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "grok", "grok.exe") : null,
         source.ProgramFiles ? join(source.ProgramFiles, "Grok Build", "grok.exe") : null,

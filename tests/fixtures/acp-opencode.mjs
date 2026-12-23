@@ -13,6 +13,8 @@ const JSONRPC = "jsonrpc";
 const logFile = process.env.ACP_FAKE_LOG ?? "";
 const requireAuth = process.env.ACP_FAKE_AUTH === "1";
 const speedVariants = process.env.ACP_FAKE_SPEED_VARIANTS === "1";
+const noImage = process.env.ACP_FAKE_NO_IMAGE === "1";
+const lostSession = process.env.ACP_FAKE_LOST_SESSION === "1";
 let authenticated = !requireAuth;
 let mode = "build";
 let model = speedVariants ? "grok-code-fast-1" : "opencode/synthetic-large";
@@ -351,7 +353,7 @@ function handleRequest(message) {
       agentCapabilities: {
         loadSession: true,
         sessionCapabilities: { resume: true },
-        promptCapabilities: { image: true },
+        promptCapabilities: { image: !noImage },
         mcpCapabilities: { http: false },
       },
       authMethods: [{ id: "synthetic-auth", name: "Synthetic sign-in" }],
@@ -377,6 +379,10 @@ function handleRequest(message) {
   if (method === "session/load" || method === "session/resume") {
     if (!authenticated) {
       respondError(id, -32000, "authentication required");
+      return;
+    }
+    if (method === "session/load" && lostSession) {
+      respondError(id, -32000, "session not found", { code: "FS_NOT_FOUND" });
       return;
     }
     activeSession = String(params.sessionId ?? "");

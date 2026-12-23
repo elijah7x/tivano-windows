@@ -34,7 +34,7 @@ import {
   type AcpRpcId,
   type AcpWireMessage,
 } from "./acpProtocol";
-import { acpLaunchArguments, acpProviderDisplayName, shellReadOnlyApprovalAllows } from "./acpVendors";
+import { acpLaunchArguments, acpProviderAgentName, acpProviderDisplayName, shellReadOnlyApprovalAllows } from "./acpVendors";
 import {
   DEFAULT_TRANSPORT_LIMITS,
   StdioTransport,
@@ -494,7 +494,7 @@ export class AcpSession {
           interaction: this.configuration.interactionMode,
         });
       }
-      if (!this.sessionID) throw new AcpSessionError(`${this.configuration.provider} did not start a session.`);
+      if (!this.sessionID) throw new AcpSessionError(`${acpProviderDisplayName(this.configuration.provider)} did not start a session.`);
       if (this.isStopping || connection.isClosed) throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
       this.isReady = true;
       return this.sessionID;
@@ -786,12 +786,12 @@ export class AcpSession {
   /** Starts a prompt. The protocol reply and finish event arrive asynchronously. */
   async send(input: AcpTurnInput): Promise<void> {
     if (this.capabilities.rejectsFinalReport && input.isFinalReport)
-      throw new AcpSessionError(`Tool-free reporting is not enabled for ${this.configuration.provider} in Tivano.`);
+      throw new AcpSessionError(`Tool-free reporting is not enabled for ${acpProviderAgentName(this.configuration.provider)} in Tivano.`);
     if (!this.isReady || this.isStopping || !this.connection || this.connection.isClosed || !this.sessionID)
       throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
     if (this.promptActive) throw new AcpSessionError("ACP session already has an active turn", "ACP_NOT_RUNNING");
     if (this.capabilities.requiresAdvertisedImages && input.images?.length && !this.acceptsImages)
-      throw new AcpSessionError(`This version of ${this.configuration.provider} does not accept images. Update ${this.configuration.provider} to send images.`);
+      throw new AcpSessionError(`This version of ${acpProviderAgentName(this.configuration.provider)} does not accept images. Update ${acpProviderAgentName(this.configuration.provider)} to send images.`);
     const generation = `${Date.now()}-${++this.counter}`;
     this.promptGeneration = generation;
     this.promptActive = true;
