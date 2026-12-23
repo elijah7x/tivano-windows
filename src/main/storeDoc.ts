@@ -208,11 +208,20 @@ const vMessage = vObject({
   hydraBrief: vOptional(vBoolean),
 });
 
+const vClaudeThreadIdentity = vObject({
+  accountID: vNonEmptyString(200),
+  organizationID: vNonEmptyString(200),
+  email: vNonEmptyString(320),
+});
+
 const vProviderThread = vObject({
   providerId: vEnum(PROVIDER_KINDS),
   codexThreadId: vNonEmptyString(200),
   cwd: vNonEmptyString(4000),
   codexHomeId: vNonEmptyString(4000),
+  claudeAccountId: vOptional(vNonEmptyString(120)),
+  claudeUsesDefaultAccount: vOptional(vBoolean),
+  claudeIdentity: vOptional(vClaudeThreadIdentity),
   schemaPin: vNonEmptyString(120),
   cliVersion: vNonEmptyString(200),
   savedAt: vTs,

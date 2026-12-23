@@ -141,7 +141,7 @@ import {
   formatReset as limitFormatReset,
 } from "./usageLimit";
 import { limitHandoffText } from "./limitHandoff";
-import { AttachmentService } from "./attachmentService";
+import { AttachmentService, attachmentImageMime } from "./attachmentService";
 import { branchTitle, sliceThreadForBranch, type ThreadBranchPoint } from "./threadBranch";
 import { mainT } from "./mainStrings";
 import {
@@ -298,6 +298,9 @@ export class Engine {
     prepareAutomaticSwitch(threadId: string, resetsAt: number | null): { nextAccountId: string; fromTitle: string; nextTitle: string } | null;
     earliestRecovery(threadId: string): { accountId: string; date: number; title: string; fromTitle: string; isUsedAccount: boolean } | null;
     commitAutomaticSwitch(nextAccountId: string): void;
+  } | undefined;
+  private claudeAccountHooks?: {
+    noteLimit(threadId: string, resetsAt: number | null): void;
   } | undefined;
   /** Margin past the reset before resuming (frozen 60s). Injectable for
    *  tests via TIVANO_LIMIT_MARGIN_MS — the 5s floor stays frozen. */
@@ -593,6 +596,10 @@ export class Engine {
    *  the account manager itself needs the already constructed provider. */
   setCodexAccountHooks(hooks: Engine["codexAccountHooks"] | undefined): void {
     this.codexAccountHooks = hooks;
+  }
+
+  setClaudeAccountHooks(hooks: Engine["claudeAccountHooks"] | undefined): void {
+    this.claudeAccountHooks = hooks;
   }
 
   /** P2-74: load CHANGELOG.md and token ledger off the critical pre-window path. */
@@ -1051,6 +1058,14 @@ export class Engine {
    *  acquiring mock or Codex privileges. */
   private providerModeForThread(thread: ChatThread): ProviderAdapter["descriptor"]["mode"] {
     return this.adapterForThread(thread)?.descriptor.mode ?? this.provider.descriptor.mode;
+  }
+
+  /** Codex and Claude both own durable provider sessions, write-acknowledged
+   *  server requests, native model/effort parameters and background tasks.
+   *  Mock/synthetic providers remain the conservative test counterparts. */
+  private providerHasDurableSession(thread: ChatThread): boolean {
+    const mode = this.providerModeForThread(thread);
+    return mode === "codex" || mode === "claude" || mode === "acp";
   }
 
   get info(): AppInfo {
@@ -2883,9 +2898,23 @@ export class Engine {
     );
     let promptBody = mentionExtract.rewrittenText;
     let addedContextOrPrefix = false;
-    if (attached.length > 0) {
+    // Frozen ThreadRuntime filters image attachments only when the selected
+    // provider/model consumes image input. Other providers still receive the
+    // image copy in the ordinary path list rather than losing it entirely.
+    const providerAcceptsImages =
+      this.adapterForThread(thread)?.descriptor.acceptsImages === true;
+    const attachedImages = providerAcceptsImages
+      ? attached.flatMap((a) => {
+          const mimeType = attachmentImageMime(a.name);
+          return mimeType ? [{ path: a.path, mimeType }] : [];
+        })
+      : [];
+    const attachedFiles = attached.filter(
+      (a) => attachmentImageMime(a.name) === undefined || !providerAcceptsImages,
+    );
+    if (attachedFiles.length > 0) {
       const filesBlock =
-        "Attached files:\n" + attached.map((a) => `- ${a.path}`).join("\n");
+        "Attached files:\n" + attachedFiles.map((a) => `- ${a.path}`).join("\n");
       promptBody = promptBody ? promptBody + "\n\n" + filesBlock : filesBlock;
       addedContextOrPrefix = true;
     }
@@ -3233,7 +3262,7 @@ export class Engine {
         if (!cur) return;
         // Same before-snapshot gate every local start passes through —
         // a send landing local gets its checkpoint capture first.
-        this.startProviderThroughGate(thread, turn, prompt, workspace, opts);
+        this.startProviderThroughGate(thread, turn, prompt, workspace, opts, attachedImages);
       };
       void this.worktrees
         .autoWorktreeEligibility(projectId)
@@ -3293,7 +3322,7 @@ export class Engine {
                 return;
               }
               try {
-                this.startProviderThroughGate(thread, turn, prompt, ws, opts);
+                this.startProviderThroughGate(thread, turn, prompt, ws, opts, attachedImages);
               } catch (err) {
                 this.failTurnSync(
                   thread,
@@ -3342,7 +3371,7 @@ export class Engine {
       return turn;
     }
 
-    this.startProviderThroughGate(thread, turn, prompt, workspace, opts);
+    this.startProviderThroughGate(thread, turn, prompt, workspace, opts, attachedImages);
     return turn;
   }
 
@@ -3365,6 +3394,7 @@ export class Engine {
     prompt: string,
     workspace: WorkspaceGrant | undefined,
     opts?: { authored?: boolean; hydraReport?: number[]; hydraBrief?: boolean },
+    images: { path: string; mimeType: string }[] = [],
   ): void {
     const live = this.store.state.threads.find((t) => t.id === thread.id);
     if (
@@ -3379,21 +3409,21 @@ export class Engine {
         .then((mayStart) => {
           if (!mayStart) return;
           try {
-            this.startProvider(thread, turn, prompt, workspace, opts);
+            this.startProvider(thread, turn, prompt, workspace, opts, images);
           } catch (err) {
             this.failTurnSync(thread, turn, (err as Error)?.message ?? String(err));
           }
         })
         .catch((err) => {
           try {
-            this.startProvider(thread, turn, prompt, workspace, opts);
+            this.startProvider(thread, turn, prompt, workspace, opts, images);
           } catch (e) {
             this.failTurnSync(thread, turn, (e as Error)?.message ?? String(e ?? err));
           }
         });
       return;
     }
-    this.startProvider(thread, turn, prompt, workspace, opts);
+    this.startProvider(thread, turn, prompt, workspace, opts, images);
   }
 
   /** Start the provider for a live turn. Re-proves thread+turn identity
@@ -3406,6 +3436,7 @@ export class Engine {
     text: string,
     workspace: WorkspaceGrant | undefined,
     opts?: { authored?: boolean; hydraReport?: number[]; hydraBrief?: boolean },
+    images: { path: string; mimeType: string }[] = [],
   ): void {
     const live = this.store.state.threads.find((t) => t.id === thread.id);
     const liveTurn = live?.turn;
@@ -3481,7 +3512,7 @@ export class Engine {
       wireText = this.prependTurnPrefix(wireText, continuationPrompt(pendingContinuation) + "\n\n");
     const turnProviderMode = this.providerModeForThread(live);
     const hydraPolicy =
-      turnProviderMode === "codex"
+      turnProviderMode === "codex" || turnProviderMode === "claude"
         ? this.codexHydraPolicy(live)
         : undefined;
     const resolveSkill = async (prompt: string) => this.skillForWireText(prompt, workspace);
@@ -3498,6 +3529,7 @@ export class Engine {
           turnId: turn.id,
           providerId: this.providerKindForThread(live),
           ...(workspace ? { workspace } : {}),
+          ...(images.length ? { images } : {}),
           resolveSkill,
           skillAccepted,
           // F17: user-chosen per-thread overrides — Codex only, sent
@@ -3525,13 +3557,13 @@ export class Engine {
           ...(live.providerThread && live.compactReplyTranscriptOverride
             ? { compactReplyTranscriptOverride: live.compactReplyTranscriptOverride }
             : {}),
-          ...(turnProviderMode === "codex" || turnProviderMode === "acp" || turnProviderMode === "tivano-code"
+          ...(turnProviderMode === "codex" || turnProviderMode === "claude" || turnProviderMode === "acp" || turnProviderMode === "tivano-code"
             ? {
                 ...(live.codexModel ? { model: live.codexModel } : {}),
                 ...(live.codexEffort ? { effort: live.codexEffort } : {}),
               }
             : {}),
-          ...(turnProviderMode === "codex" || turnProviderMode === "acp"
+          ...(turnProviderMode === "codex" || turnProviderMode === "claude" || turnProviderMode === "acp"
             ? {
                 ...(live.codexServiceTier
                   ? { serviceTier: live.codexServiceTier }
@@ -3560,6 +3592,7 @@ export class Engine {
           onFileChanges: (paths) => { this.noteTurnEvent(turn.id); this.onProviderFileChanges(threadId, turn.id, paths); },
           onBackgroundTasks: (descriptions) => { this.noteTurnEvent(turn.id); this.onProviderBackgroundTasks(threadId, descriptions); },
           onNotice: (text, level) => { this.noteTurnEvent(turn.id); this.onProviderNotice(threadId, turn.id, text, level); },
+          onUsageLimit: (resetsAt) => { this.noteTurnEvent(turn.id); this.noteLimit(threadId, resetsAt ?? null); },
           onApprovalWithdrawn: (key) => { this.noteTurnEvent(turn.id); this.onApprovalWithdrawn(threadId, turn.id, key); },
           onApprovalAnswerWritten: (key) => { this.noteTurnEvent(turn.id); this.onApprovalAnswerWritten(threadId, turn.id, key); },
           onQuestion: (req) => { this.noteTurnEvent(turn.id); this.onProviderQuestion(threadId, turn.id, req); },
@@ -3711,7 +3744,7 @@ export class Engine {
     // adapter may synchronously report its dying tasks as finished while
     // its process is torn down, which must not erase their names.
     this.checkpoints?.turnCancelled(threadId, turn.id);
-    if (thread.hydraHead !== undefined || this.providerModeForThread(thread) !== "codex")
+    if (thread.hydraHead !== undefined || !this.providerHasDurableSession(thread))
       this.captureStoppedBackgroundTasks(thread, turn.id);
     this.handles.get(threadId)?.cancel();
     this.handles.delete(threadId);
@@ -3851,7 +3884,7 @@ export class Engine {
           turn.id,
         );
         this.checkpoints?.turnCancelled(thread.id, turn.id);
-        if (thread.hydraHead !== undefined || this.providerModeForThread(thread) !== "codex")
+        if (thread.hydraHead !== undefined || !this.providerHasDurableSession(thread))
           this.captureStoppedBackgroundTasks(thread, turn.id);
         this.handles.get(thread.id)?.cancel();
         this.handles.delete(thread.id);
@@ -4254,14 +4287,14 @@ export class Engine {
 
     const approved = option.role === "approve";
     const providerMode = this.providerModeForThread(thread);
-    const writeAcknowledged = providerMode === "codex" || providerMode === "acp";
-    if (writeAcknowledged && (approved || providerMode === "acp")) {
+    const writeAcknowledged = providerMode === "codex" || providerMode === "claude" || providerMode === "acp";
+    if (writeAcknowledged && (approved || providerMode === "acp" || providerMode === "claude")) {
       // Write-acknowledged approval: the answer commits ONLY when the
       // provider confirms the response bytes hit the wire. Until then the
       // approval stays pending and the turn keeps waiting — a second
       // click with the same option is a no-op, a different one throws.
-      // ACP denials use the same boundary because rejection is an ordinary
-      // protocol outcome and the agent remains free to continue the turn.
+      // ACP/Claude denials use the same boundary because rejection is an
+      // ordinary protocol outcome and the agent remains free to continue.
       if (this.inflightDecisions.has(approvalId)) {
         if (this.inflightDecisions.get(approvalId) === optionId) return;
         throw new EngineError("approval answer is being written");
@@ -4303,7 +4336,7 @@ export class Engine {
       // A deny-class option the provider understands ("cancel" ⇒ frozen
       // "cancel" payload) writes through decline(); everything else is
       // the plain interrupt path.
-      if (thread.hydraHead !== undefined || this.providerModeForThread(thread) !== "codex")
+      if (thread.hydraHead !== undefined || !this.providerHasDurableSession(thread))
         this.captureStoppedBackgroundTasks(thread, turn.id);
       const h = this.handles.get(threadId);
       if (h?.decline) h.decline(optionId);
@@ -6042,7 +6075,7 @@ export class Engine {
   async codexModels(provider?: ProviderKind): Promise<CodexModelCatalog> {
     const adapter =
       provider === undefined ? this.provider : this.adapterForProviderKind(provider);
-    if (!adapter || (adapter.descriptor.mode !== "codex" && adapter.descriptor.mode !== "acp" && adapter.descriptor.mode !== "tivano-code"))
+    if (!adapter || !["codex", "claude", "acp", "tivano-code"].includes(adapter.descriptor.mode))
       return { state: "unsupported", reason: "the active provider has no model catalog" };
     const fetcher = adapter.modelCatalog;
     if (!fetcher)
@@ -6424,8 +6457,8 @@ export class Engine {
   }
 
   /**
-   * Codex/ACP only: the provider confirmed the answer bytes hit the wire — NOW
-   * the approval commits (resolved) and the turn resumes running. If the
+   * Codex/Claude/ACP only: the provider confirmed the answer bytes hit the
+   * wire — NOW the approval commits (resolved) and the turn resumes running. If the
    * recorded in-flight decision is gone (withdrawal/terminal raced it)
    * this ack is a no-op — it can never resurrect state.
    */
@@ -7463,7 +7496,7 @@ export class Engine {
     // the one case a mere turn interruption may leave them running.
     if (
       status !== "done" &&
-      (thread.hydraHead !== undefined || this.providerModeForThread(thread) !== "codex")
+      (thread.hydraHead !== undefined || !this.providerHasDurableSession(thread))
     )
       this.captureStoppedBackgroundTasks(thread, turn.id);
     this.flushPendingChunk(thread.id);
@@ -7874,7 +7907,7 @@ export class Engine {
     const s = this.store.state.settings;
     const launch = this.hydraLaunchFor(lead);
     if (!launch) return "";
-    const keepsInSystemPrompt = this.providerModeForThread(lead) === "codex";
+    const keepsInSystemPrompt = this.providerHasDurableSession(lead);
     const team = this.hydraTeamLine(lead.id);
     // Frozen v2QueuedHeadsNote: while the cap holds delegations back,
     // every lead prompt opens with the queue state so the lead never
@@ -11259,7 +11292,10 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     const existing = this.limitNoted.get(threadId);
     if (existing !== undefined && existing !== null && resetsAt === null) return;
     this.limitNoted.set(threadId, resetsAt);
-    this.codexAccountHooks?.noteLimit(threadId, resetsAt);
+    if (this.lookupProviderThread(threadId)?.providerId === "claude")
+      this.claudeAccountHooks?.noteLimit(threadId, resetsAt);
+    else
+      this.codexAccountHooks?.noteLimit(threadId, resetsAt);
   }
 
   /**

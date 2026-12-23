@@ -4,13 +4,29 @@
 // Tivano for macOS v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb):
 //   Tivano/Core/Models/ProviderAccount.swift
 //   Tivano/Services/Providers/ProviderAccounts.swift
-// The concrete provider slice currently implemented on Windows is Codex;
-// the shapes keep the upstream provider-generic names so Claude can use the
-// same book when its Windows adapter lands.
+// The shapes keep the upstream provider-generic names; Codex and Claude share
+// one durable book while each provider manager owns its own credential rules.
 
 import type { PlanLimits } from "./planLimits";
 
-export type ProviderAccountProvider = "codex";
+export type ProviderAccountProvider = "codex" | "claude";
+
+/** Frozen ClaudeAccountIdentity: account+organization decide sameness; email
+ *  is a display label and a final consistency check, never the primary key. */
+export interface ClaudeAccountIdentity {
+  accountID: string;
+  organizationID: string;
+  email: string;
+}
+
+export function claudeAccountIdentityMatches(
+  lhs: Pick<ClaudeAccountIdentity, "accountID" | "organizationID" | "email">,
+  rhs: Pick<ClaudeAccountIdentity, "accountID" | "organizationID" | "email">,
+): boolean {
+  return lhs.accountID === rhs.accountID
+    && lhs.organizationID === rhs.organizationID
+    && lhs.email.toLowerCase() === rhs.email.toLowerCase();
+}
 export type ProviderAccountSwitchMode = "manual" | "automatic";
 
 export interface ProviderAccount {
@@ -24,6 +40,12 @@ export interface ProviderAccount {
   accountID?: string | undefined;
   organizationID?: string | undefined;
   organizationName?: string | undefined;
+  /** Claude-only verified identity bound at sign-in. */
+  claudeIdentity?: ClaudeAccountIdentity | undefined;
+  /** Claude-only durable safety states (upstream requiresClaudeActivation /
+   *  requiresClaudeCleanup are derived from these two persisted flags). */
+  claudeImportPending?: boolean | undefined;
+  claudeCleanupRequired?: boolean | undefined;
   /** Epoch milliseconds. */
   addedAt: number;
 }
@@ -93,6 +115,10 @@ export interface CodexAccountsSnapshot {
   /** Milliseconds since epoch when this snapshot was produced. */
   updatedAt: number;
 }
+
+/** Claude uses the same renderer-safe snapshot shape. It never exposes
+ *  executable paths, CLAUDE_CONFIG_DIR values, credential paths, or tokens. */
+export type ClaudeAccountsSnapshot = CodexAccountsSnapshot;
 
 export function emptyProviderAccountBook(): ProviderAccountBookData {
   return { accounts: [], active: {}, switchModes: {} };

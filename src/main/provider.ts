@@ -28,7 +28,7 @@ export interface ProviderDescriptor {
    * controlled local child process; "codex" speaks the pinned app-server
    * JSON-RPC protocol (fixture or, when gated in, a real CLI).
    */
-  readonly mode: "mock" | "synthetic-stdio" | "codex" | "acp" | "tivano-code";
+  readonly mode: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp" | "tivano-code";
   /** True only for deterministic test/synthetic adapters. A real CLI
    *  adapter must say false even when it is currently unconfigured. */
   readonly synthetic: boolean;
@@ -38,12 +38,21 @@ export interface ProviderDescriptor {
    * real provider CLI.
    */
   readonly runtimeInfo?: { executable: string; version: string };
+  /** Bounded runtime availability detail for provider pickers/cards. This is
+   *  never an executable path, credential path, account home or raw CLI state. */
+  readonly runtimeState?: "fixture" | "real" | "unconfigured" | "unsupported";
+  readonly unavailableReason?: string;
   /**
    * F09: the provider runs `/compact` itself (frozen supportsCompact).
    * Absent → the composer sends "/compact" as ordinary text, matching the
    * frozen fall-through for unsupported providers.
    */
   readonly compact?: boolean;
+  /** Frozen Provider.supportsImages / model vision capability at provider
+   *  granularity: true only when the adapter consumes TurnContext.images.
+   *  Providers without image input keep image attachments in the textual
+   *  path list instead. */
+  readonly acceptsImages?: boolean;
 }
 
 /**
@@ -142,6 +151,9 @@ export interface ProviderCallbacks {
   onBackgroundTasks?(descriptions: readonly string[]): void;
   /** Non-fatal provider/engine note shown inline (bounded length). */
   onNotice?(text: string, level?: "info" | "warning" | "error"): void;
+  /** The provider explicitly reported that the account's usage limit is
+   *  spent. `resetsAt` is epoch milliseconds when the wire event named one. */
+  onUsageLimit?(resetsAt?: number): void;
   /**
    * The server-side request behind a previously presented approval went
    * away (serverRequest/resolved, connection loss, terminal event, a
@@ -316,6 +328,10 @@ export interface TurnContext {
   /** Frozen recordCommand ordering: the adapter reports the structured
    *  skill only after turn/start has been accepted by the provider. */
   skillAccepted?: (skill: { name: string; path: string }) => void;
+  /** Frozen TurnInput.images: main-owned library copies of image attachments.
+   *  Non-image files remain path references in the prompt; providers without
+   *  vision input ignore this bounded descriptor list. */
+  images?: { path: string; mimeType: string }[];
 }
 
 /** Outcome of one child teardown, for evidence and the close gate. */

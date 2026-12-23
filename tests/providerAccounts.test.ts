@@ -166,11 +166,31 @@ describe("CodexAccountsManager", () => {
   it("discards a failed added account only after the book mutation succeeds", async () => {
     const { store, defaultHome } = fixture();
     let cliHome = "";
+    let claudeWritten = false;
+    const claudeAccount: ProviderAccount = {
+      id: randomUUID(),
+      provider: "claude",
+      addedAt: 2,
+      claudeIdentity: {
+        accountID: "claude-account",
+        organizationID: "claude-org",
+        email: "claude@example.test",
+      },
+    };
     const manager = new CodexAccountsManager({
       store,
       defaultHome,
       async runCli(_args, home) {
         cliHome = home;
+        if (!claudeWritten) {
+          claudeWritten = true;
+          const disk = store.load();
+          store.save({
+            accounts: [...disk.accounts, claudeAccount],
+            active: { ...disk.active, claude: claudeAccount.id },
+            switchModes: { ...disk.switchModes, claude: "manual" },
+          });
+        }
         return { code: 1, stdout: "", stderr: `synthetic sign-in failure at ${home}\\auth.json` };
       },
     });
@@ -180,7 +200,48 @@ describe("CodexAccountsManager", () => {
     expect(error).not.toContain(cliHome);
     expect(error).not.toContain("auth.json");
     expect(manager.accounts()).toHaveLength(1);
-    expect(store.load().accounts).toHaveLength(1);
+    const after = store.load();
+    expect(after.accounts.filter((account) => account.provider === "codex")).toHaveLength(1);
+    expect(after.accounts.some((account) => account.provider === "claude" && account.id === claudeAccount.id)).toBe(true);
+    expect(after.active.claude).toBe(claudeAccount.id);
+    expect(after.switchModes.claude).toBe("manual");
+  });
+
+  it("preserves independently written Claude rows when removing a Codex account", async () => {
+    const { store, defaultHome } = fixture();
+    const codexId = randomUUID();
+    const codexAccount: ProviderAccount = {
+      id: codexId,
+      provider: "codex",
+      home: store.makeHome(codexId, defaultHome),
+      addedAt: 1,
+    };
+    store.save({ accounts: [codexAccount], active: { codex: codexId }, switchModes: {} });
+    const manager = new CodexAccountsManager({ store, defaultHome });
+    const claudeAccount: ProviderAccount = {
+      id: randomUUID(),
+      provider: "claude",
+      addedAt: 2,
+      claudeIdentity: {
+        accountID: "claude-account",
+        organizationID: "claude-org",
+        email: "claude@example.test",
+      },
+    };
+    const disk = store.load();
+    store.save({
+      accounts: [...disk.accounts, claudeAccount],
+      active: { ...disk.active, claude: claudeAccount.id },
+      switchModes: { ...disk.switchModes, claude: "manual" },
+    });
+
+    await manager.remove(codexId);
+
+    const after = store.load();
+    expect(after.accounts.some((account) => account.id === codexId)).toBe(false);
+    expect(after.accounts.some((account) => account.provider === "claude" && account.id === claudeAccount.id)).toBe(true);
+    expect(after.active.claude).toBe(claudeAccount.id);
+    expect(after.switchModes.claude).toBe("manual");
   });
 
   it("does not let a stale clean usage read clear a newer exhaustion stop", () => {
@@ -246,6 +307,35 @@ describe("CodexAccountsManager", () => {
     expect(manager.snapshot().states[expired.id]?.auth).toEqual({ kind: "signedOut" });
     expect(manager.isUsable(expired.id)).toBe(false);
     expect(manager.nextAccount(fallbackDefault.id)).toBeNull();
+  });
+
+  it("preserves independently written Claude rows when Codex later mutates the shared book", () => {
+    const { store, defaultHome } = fixture();
+    const manager = new CodexAccountsManager({ store, defaultHome });
+    const claudeAccount: ProviderAccount = {
+      id: randomUUID(),
+      provider: "claude",
+      addedAt: 2,
+      claudeIdentity: {
+        accountID: "claude-account",
+        organizationID: "claude-org",
+        email: "claude@example.test",
+      },
+    };
+    const disk = store.load();
+    store.save({
+      accounts: [...disk.accounts, claudeAccount],
+      active: { ...disk.active, claude: claudeAccount.id },
+      switchModes: { ...disk.switchModes, claude: "manual" },
+    });
+
+    manager.setSwitchMode("automatic");
+
+    const after = store.load();
+    expect(after.accounts.some((account) => account.provider === "claude" && account.id === claudeAccount.id)).toBe(true);
+    expect(after.active.claude).toBe(claudeAccount.id);
+    expect(after.switchModes.claude).toBe("manual");
+    expect(after.switchModes.codex).toBe("automatic");
   });
 
   it("serializes only opaque account DTOs and redacts credential or executable paths", async () => {
