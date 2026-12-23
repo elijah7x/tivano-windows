@@ -494,7 +494,11 @@ export class KimiAcpBridge {
     const tailer = this.tailer;
     this.tailer = undefined;
     this.tailerActive = false;
-    if (tailer) await tailer.shutDown();
+    // The Swift tailer shuts down synchronously inside shutDownKimiWire and all
+    // state clears in the same linear sequence. File-handle close is async in
+    // Node, so start the close here but clear state in Swift's order before
+    // awaiting it.
+    const shutdown = tailer?.shutDown();
     this.awaitingDetachedTurn = false;
     this.canAttachNormalTurn = false;
     this.uncommittedUserPrompts = 0;
@@ -507,6 +511,7 @@ export class KimiAcpBridge {
       this.activeTasks = [];
       if (clearBackgroundTasks) this.session.onEvent?.({ type: "backgroundTasks", descriptions: [] });
     }
+    if (shutdown) await shutdown;
   }
   shutDownStartFailure(): void {
     const tailer = this.tailer;
