@@ -147,6 +147,41 @@ describe("probeCopilotInstallation", () => {
     expect(result.auth).toBe("unknown");
     expect(result.reason).toContain("version");
   }, 10000);
+
+  it("reports unsupported without probing when the process-tree capability is missing", async () => {
+    const { directory, logPath } = workspace();
+    const config = runtime(directory, logPath);
+    config.treeCapability = {
+      supported: false,
+      platform: process.platform,
+      reason: "synthetic: no job-object containment on this build",
+    };
+    const result = await probeCopilotInstallation(config, async () => {
+      throw new Error("the version runner must never execute without tree containment");
+    });
+    expect(result.state).toBe("unsupported");
+    expect(result.version).toBe("unknown");
+    expect(result.auth).toBe("unknown");
+    expect(result.reason).toBe("synthetic: no job-object containment on this build");
+  }, 10000);
+
+  it("reports unsupported when the attested job-helper cannot run probes", async () => {
+    const { directory, logPath } = workspace();
+    const config = runtime(directory, logPath);
+    config.treeCapability = {
+      supported: true,
+      platform: process.platform,
+      mechanism: "windows-job-object",
+      helperPath: "C:\\synthetic\\tivano-job-helper.exe",
+      runCapable: false,
+    };
+    const result = await probeCopilotInstallation(config, async () => {
+      throw new Error("the version runner must never execute when --run is unattested");
+    });
+    expect(result.state).toBe("unsupported");
+    expect(result.reason).toContain("PROCESS_TREE_UNSUPPORTED");
+    expect(result.reason).toContain("--run");
+  }, 10000);
 });
 
 describe("copilotPlanLimitsFromQuota", () => {

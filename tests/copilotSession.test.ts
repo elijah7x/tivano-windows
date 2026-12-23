@@ -3,7 +3,7 @@
 // P2-94 Copilot fake-peer tests. Every child is tests/fixtures/copilot-cli.mjs:
 // no real Copilot CLI, credential file, account, or network access is touched.
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,10 @@ import type { ProviderCallbacks, TurnContext } from "../src/main/provider";
 import type { ProviderThreadBinding } from "../src/shared/types";
 import { CopilotProvider } from "../src/main/copilotProvider";
 import { CopilotContentLengthDecoder, CopilotWireCodec } from "../src/main/copilotProtocol";
+import { Engine } from "../src/main/engine";
+import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
+import { composeProviderAdapters } from "../src/main/providerRegistry";
+import { Store } from "../src/main/store";
 import {
   CopilotSession,
   copilotAuthenticationFromResult,
@@ -262,16 +266,50 @@ describe("CopilotSession through the offline fake peer", () => {
     const session = new CopilotSession(configuration(workspace, logPath), copilotOptions());
     collect(session);
     await session.start();
+    await session.send({ text: "first", runtimeMode: "supervised", interactionMode: "build" });
+    await session.send({ text: "second", runtimeMode: "supervised", interactionMode: "build" });
     await session.compact();
     await session.rollback(2);
     const rows = readLog(logPath).filter((row) => row.type === "request");
     const methods = rows.map((row) => row.method);
     expect(methods).toEqual(expect.arrayContaining(["session.history.compact", "session.history.listRewindPoints", "session.history.rewind"]));
+    // Two admitted turns produce two rewind points; rolling back two turns
+    // selects the checkpoint recorded before the first of them.
     expect(rows.find((row) => row.method === "session.history.rewind")?.params).toMatchObject({
       eventId: "event-1",
       mode: "conversation",
     });
     await disposeSession(session);
+  }, 10000);
+
+  it("streams reasoning deltas and the completed reasoning text", async () => {
+    const { workspace, logPath } = tempWorkspace("reasoning");
+    const session = new CopilotSession(configuration(workspace, logPath, "reasoning"), copilotOptions());
+    const events = collect(session);
+    await session.start();
+    await session.send({ text: "think", runtimeMode: "supervised", interactionMode: "build" });
+    const deltas = events.filter((event) => event.type === "reasoningDelta").map((event) => event.type === "reasoningDelta" ? event.text : "");
+    expect(deltas).toEqual(["thinking ", "hard"]);
+    expect(events.some((event) => event.type === "reasoningCompleted" && event.text === "thinking hard")).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: "turnCompleted", status: "completed" });
+    await disposeSession(session);
+  }, 10000);
+
+  it("fails the stranded turn when the peer emits a malformed frame mid-turn", async () => {
+    const { workspace, logPath } = tempWorkspace("malformed");
+    const session = new CopilotSession(configuration(workspace, logPath, "malformed-after-start"), copilotOptions());
+    const events = collect(session);
+    await session.start();
+    await expect(session.send({ text: "boom", runtimeMode: "supervised", interactionMode: "build" }))
+      .rejects.toThrow(/invalid JSON|malformed|protocol/i);
+    // The frozen bridge contract: a wire failure can never complete the turn
+    // it stranded — the terminal state is failed, never completed.
+    const terminal = events.find((event) => event.type === "turnCompleted");
+    expect(terminal).toMatchObject({ type: "turnCompleted", status: "failed" });
+    if (terminal?.type !== "turnCompleted") throw new Error("terminal missing");
+    expect(terminal.error).toBeTruthy();
+    expect(events.some((event) => event.type === "exited")).toBe(true);
+    expect(events.some((event) => event.type === "turnCompleted" && event.status === "completed")).toBe(false);
   }, 10000);
 });
 
@@ -386,16 +424,37 @@ describe("CopilotProvider adapter", () => {
       sessionOptions: copilotOptions(),
       clientVersion: "copilot-test",
     });
-    const { cb, state } = callbacks();
-    provider.start(turnContext(workspace, "bridge rollback"), cb);
-    await expect(state.terminal).resolves.toBe("done");
+    const first = callbacks();
+    provider.start(turnContext(workspace, "bridge rollback one"), first.cb);
+    await expect(first.state.terminal).resolves.toBe("done");
+    const second = callbacks();
+    provider.start({ ...turnContext(workspace, "bridge rollback two"), turnId: "copilot-turn-2" }, second.cb);
+    await expect(second.state.terminal).resolves.toBe("done");
     const nextSessionId = await provider.rollback("copilot-thread", "provider-turn", {
       workspace: { projectId: "project", directory: workspace },
       removedTurnCount: 2,
     });
     expect(nextSessionId).toEqual(expect.any(String));
+    // Two admitted turns → two rewind points; count 2 selects the checkpoint
+    // before the first removed turn.
     const rewind = readLog(logPath).find((row) => row.type === "request" && row.method === "session.history.rewind");
     expect(rewind?.params).toMatchObject({ eventId: "event-1", mode: "conversation" });
+    const result = await provider.dispose();
+    expect(result.children.every((child) => child.confirmed)).toBe(true);
+  }, 15000);
+
+  it("reports an error terminal, never done, when the peer frame is malformed mid-turn", async () => {
+    const { workspace, logPath } = tempWorkspace("provider-malformed");
+    const provider = new CopilotProvider({
+      executable: process.execPath,
+      environment: { ...systemEnv(), COPILOT_FIXTURE_LOG: logPath, COPILOT_FIXTURE_SCENARIO: "malformed-after-start" },
+      sessionOptions: copilotOptions(),
+      clientVersion: "copilot-test",
+    });
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "malformed bridge"), cb);
+    await expect(state.terminal).resolves.toBe("error");
+    expect(state.error).toBeTruthy();
     const result = await provider.dispose();
     expect(result.children.every((child) => child.confirmed)).toBe(true);
   }, 15000);
@@ -422,4 +481,87 @@ describe("Copilot probe translations", () => {
       .toEqual({ auth: "signedOut", message: "Signed in as user · no Copilot access" });
     expect(copilotAuthenticationFromResult({ authInfo: { login: "user" } })).toEqual({ auth: "signedIn", message: "user" });
   });
+});
+
+describe("Copilot engine rewind integration", () => {
+  function engineRig(scenario: string) {
+    const root = mkdtempSync(join(tmpdir(), "tivano-copilot-engine-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }));
+    const { workspace, logPath } = tempWorkspace(`engine-${scenario}`);
+    mkdirSync(workspace, { recursive: true });
+    const store = new Store(root);
+    store.open();
+    cleanups.push(() => store.close());
+    const paths = new ProjectRuntimePaths([workspace], join(root, "grants.json"), root);
+    let engine!: Engine;
+    const provider = new CopilotProvider({
+      executable: process.execPath,
+      environment: { ...systemEnv(), COPILOT_FIXTURE_LOG: logPath, COPILOT_FIXTURE_SCENARIO: scenario },
+      sessionOptions: copilotOptions(),
+      clientVersion: "copilot-test",
+      lookupBinding: (threadId) => engine.lookupProviderThread(threadId),
+      bindThread: (threadId, binding) => engine.bindProviderThread(threadId, binding),
+    });
+    cleanups.push(async () => { await provider.dispose(); });
+    const registry = composeProviderAdapters("copilot", [{ id: "copilot", adapter: provider }]);
+    engine = new Engine(store, registry, root, "0.0.0-test", paths);
+    const project = engine.createProject("proj");
+    paths.registerManaged(project.id, workspace);
+    const thread = engine.createThread(project.id, "copilot chat", { provider: "copilot" });
+    return { store, engine, provider, threadId: thread.id, logPath };
+  }
+
+  function threadTurns(rig: ReturnType<typeof engineRig>) {
+    return rig.store.state.threads.find((thread) => thread.id === rig.threadId)!;
+  }
+  function userTexts(rig: ReturnType<typeof engineRig>): string[] {
+    return threadTurns(rig).messages.filter((message) => message.role === "user").map((message) => message.content);
+  }
+  async function sendAndWait(rig: ReturnType<typeof engineRig>, text: string) {
+    const turn = rig.engine.sendTurn(rig.threadId, text);
+    await waitFor(() => {
+      const current = threadTurns(rig);
+      return current.turn?.id === turn.id && current.turn.status === "done" ? true : undefined;
+    });
+    return turn;
+  }
+
+  it("rewinds the live Copilot session by removed-turn count and keeps earlier history", async () => {
+    const rig = engineRig("chat");
+    await sendAndWait(rig, "first");
+    const second = await sendAndWait(rig, "second");
+    await sendAndWait(rig, "third");
+    expect(userTexts(rig)).toEqual(["first", "second", "third"]);
+
+    // Reverting the second turn removes it and everything after: two turns.
+    // Copilot has no provider turn ids — the frozen count-based rewind must
+    // run without one.
+    await rig.engine.revertTurn(rig.threadId, second.id);
+    expect(userTexts(rig)).toEqual(["first"]);
+    const rows = readLog(rig.logPath).filter((row) => row.type === "request");
+    const rewind = rows.find((row) => row.method === "session.history.rewind");
+    // Three admitted turns → checkpoints event-1..3; removing two turns
+    // rewinds to the checkpoint recorded before turn two.
+    expect(rewind?.params).toMatchObject({ eventId: "event-2", mode: "conversation" });
+    // The provider binding survives: the same-session conversation continues
+    // from the rewound checkpoint rather than starting over.
+    expect(threadTurns(rig).providerThread).toBeDefined();
+    expect(threadTurns(rig).messages.some((m) => m.role === "assistant" && m.content.includes("Copilot fixture reply"))).toBe(true);
+  }, 30000);
+
+  it("preserves the pre-revert timeline when the Copilot rewind write fails", async () => {
+    const rig = engineRig("rewind-failure");
+    const first = await sendAndWait(rig, "first");
+    await sendAndWait(rig, "second");
+    const before = userTexts(rig);
+    expect(before).toEqual(["first", "second"]);
+
+    await expect(rig.engine.revertTurn(rig.threadId, first.id) as Promise<void>).rejects.toThrow(/rewind/i);
+    // The local timeline must be untouched: applyRewind only runs after the
+    // provider rewind succeeds.
+    expect(userTexts(rig)).toEqual(["first", "second"]);
+    expect(threadTurns(rig).providerThread).toBeDefined();
+    const rows = readLog(rig.logPath).filter((row) => row.type === "request");
+    expect(rows.some((row) => row.method === "session.history.rewind")).toBe(true);
+  }, 30000);
 });

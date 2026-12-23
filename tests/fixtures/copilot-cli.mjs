@@ -14,6 +14,7 @@ let buffer = Buffer.alloc(0);
 let sessionId = null;
 let pendingSendId = null;
 let serverRequestSerial = 0;
+let rewindPoints = 0;
 
 function log(type, extra = {}) {
   if (!logPath) return;
@@ -78,7 +79,9 @@ function startToolTurn() {
 }
 
 function malformedChunk() {
-  process.stdout.write("Content-Length: 7\r\n\r\n{bad}\n");
+  // A well-formed length prefix carrying a body that is not JSON: the frame
+  // is complete, so the client decoder (not the transport) must fail.
+  process.stdout.write("Content-Length: 5\r\n\r\n{bad}");
 }
 
 function parseContentLength(header) {
@@ -131,6 +134,9 @@ function handleMessage(message) {
       return;
     case "session.send":
       pendingSendId = id;
+      // Every admitted prompt records one rewind point, mirroring the CLI's
+      // per-user-turn history checkpointing.
+      rewindPoints += 1;
       if (scenario === "permission") {
         sessionEvent("permission.requested", {
           requestId: "perm-1",
@@ -171,6 +177,11 @@ function handleMessage(message) {
         finishSend("Patch applied");
       } else if (scenario === "malformed-after-start") {
         malformedChunk();
+      } else if (scenario === "reasoning") {
+        sessionEvent("assistant.reasoning_delta", { reasoningId: "reason-1", deltaContent: "thinking " });
+        sessionEvent("assistant.reasoning_delta", { reasoningId: "reason-1", deltaContent: "hard" });
+        sessionEvent("assistant.reasoning", { reasoningId: "reason-1", content: "thinking hard" });
+        finishSend();
       } else {
         finishSend();
       }
@@ -194,9 +205,18 @@ function handleMessage(message) {
       sessionEvent("session.compaction_complete", { success: true });
       return;
     case "session.history.listRewindPoints":
-      respond(id, { points: [{ eventId: "event-1" }, { eventId: "event-2" }] });
+      respond(id, {
+        points: Array.from({ length: rewindPoints }, (_, index) => ({ eventId: `event-${index + 1}` })),
+      });
       return;
     case "session.history.rewind":
+      if (scenario === "rewind-failure") {
+        respond(id, { outcome: "error", error: "fixture rewind failure" });
+        return;
+      }
+      // event-N is the checkpoint recorded before turn N; rewinding to it
+      // drops that turn and every later one.
+      if (params.eventId) rewindPoints = Math.max(0, Number(String(params.eventId).replace("event-", "")) - 1);
       respond(id, { outcome: "success" });
       return;
     case "models.list":

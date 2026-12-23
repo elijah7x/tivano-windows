@@ -408,7 +408,9 @@ function copilotEntry(info: AppInfo): ProviderEntry {
     installCommand: spec.installCommand,
     installUrl: spec.installUrl,
     supportsSignIn: spec.supportsSignIn,
-    windowsSupported: state !== "unconfigured",
+    // The Copilot adapter is wired on Windows; an unconfigured card is
+    // "Not installed" guidance, never the unsupported-provider fallback.
+    windowsSupported: true,
     signedOut,
     checking,
     ...(runtime?.auth ? { auth: runtime.auth } : {}),

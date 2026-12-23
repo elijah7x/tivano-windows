@@ -1999,6 +1999,13 @@ const zhHans: Record<string, string> = {
   "Signed in through Codex CLI": "已通过 Codex CLI 登录",
   "Signed in through Grok Build CLI": "已通过 Grok Build CLI 登录",
   "Signed in through Devin CLI": "已通过 Devin CLI 登录",
+  "Signed in through Copilot CLI": "已通过 Copilot CLI 登录",
+  "Signed in as %@ · no Copilot access": "已登录：%@ · 无 Copilot 访问权限",
+  "Enable it in your GitHub Copilot settings first": "请先在 GitHub Copilot 设置中启用",
+  "Copilot CLI probe timed out.": "Copilot CLI 探测超时。",
+  "Copilot CLI version could not be read.": "无法读取 Copilot CLI 版本。",
+  "This `copilot` does not speak the SDK protocol. Update it with `copilot update`.": "此 `copilot` 不支持 SDK 协议。请用 `copilot update` 更新。",
+  "/%@ opens a dialog that only Copilot's own terminal UI can show.": "/%@ 打开的对话框只能在 Copilot 自己的终端界面中显示。",
   "Not signed in": "未登录",
   "Installed · %@": "已安装 · %@",
   "Claude Code": "Claude Code",
@@ -3174,6 +3181,7 @@ const ERROR_TEMPLATE_KEYS = [
   "could not open %@: %@",
   "network folders are not supported as project folders: %@",
   "job-helper --run failed before payload evidence could be trusted (exit %@)",
+  "Signed in as %@ · no Copilot access",
   "Sign in to %@ in Settings › Provider management, then try again.",
   "%@ did not start a session.",
   "Tool-free reporting is not enabled for %@ in Tivano.",
@@ -3234,6 +3242,7 @@ let noticeTemplates: { key: string; re: RegExp }[] | undefined;
 const WEEKDAY_PATTERN = "(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
 const NOTICE_PREFIXES = ["Hydra:", "Hydra settings:", "Sub-agents:", "Auto-merge"];
 const EXTRA_NOTICE_KEYS = [
+  "/%@ opens a dialog that only Copilot's own terminal UI can show.",
   "Restart stopped sub-agent %@ before it finished.",
   "Restart stopped sub-agents %@ before they finished.",
   "%@'s work landed; the lead is settling a conflict in 1 file.\n%@\n\nThe checkout had moved on where %@ was working, so the merge was three-way and left markers in this file. The lead resolves them before the work goes out; nothing to do on your side.",

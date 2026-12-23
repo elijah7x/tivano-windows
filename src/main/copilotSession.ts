@@ -1287,7 +1287,13 @@ export class CopilotSession {
   private protocolFailure(error: Error): void {
     this.connection?.failAllPending(error.message);
     if (!this.isStopping) {
-      if (this.turnActive) this.finishTurn(false);
+      // Frozen CopilotSession bridge: a wire/protocol failure strands the
+      // live turn permanently. Without a recorded error finishTurn would
+      // report success for a conversation the peer can never complete.
+      if (this.turnActive) {
+        this.turnError ??= error.message;
+        this.finishTurn(false);
+      }
       this.emit({ type: "exited", error: error.message });
     }
     void this.disposeTransport();
@@ -1407,7 +1413,7 @@ export function copilotModelsFromList(result: unknown): CodexModelOption[] {
   const models: CodexModelOption[] = [{
     id: "auto",
     name: "Auto",
-    detail: "Let Copilot choose the best model for the task",
+    detail: "Copilot picks the model for each request",
     efforts: [],
     isDefault: true,
   }];

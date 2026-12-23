@@ -555,7 +555,15 @@ export class CopilotProvider implements ProviderAdapter {
     if (!Number.isInteger(turns) || turns < 1)
       throw new Error("Copilot has no rewind point for that turn.");
     await entry.session.rollback(turns);
-    return entry.session.sessionID ?? null;
+    const sessionID = entry.session.sessionID ?? null;
+    // Frozen ThreadRuntime.revert stopSession(): once the rewind lands the
+    // live process is torn down. The next turn resumes the same persisted
+    // Copilot session id from the rewound history instead of continuing a
+    // process whose in-memory state predates the rewind.
+    this.sessions.delete(localThreadId);
+    entry.session.stop();
+    await entry.session.stopAndWait(5000).catch(() => undefined);
+    return sessionID;
   }
 
   async dispose(): Promise<AdapterDisposeResult> {

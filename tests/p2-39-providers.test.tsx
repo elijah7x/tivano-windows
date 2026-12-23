@@ -825,3 +825,82 @@ describe("P2-93 Devin provider card", () => {
     expect(timeoutHtml).not.toContain(timedOut);
   });
 });
+
+describe("P2-94 Copilot provider card", () => {
+  it("is Windows-supported even before discovery and uses the npm installer command", () => {
+    const copilot = providerEntries(appInfo(), null).find((entry) => entry.id === "copilot")!;
+    expect(copilot).toMatchObject({
+      windowsSupported: true,
+      status: "notInstalled",
+      executable: null,
+      loginCommand: "copilot login",
+      installCommand: "npm install -g @github/copilot",
+    });
+    // The adapter is wired on Windows: the card must never fall back to the
+    // unsupported-provider copy, installed or not.
+    expect(copilot.unsupportedReason).toBeUndefined();
+  });
+
+  it("reflects trusted-main version and auth state without exposing credential material", () => {
+    const info = appInfo({
+      copilot: {
+        state: "configured-unverified",
+        executable: "C:\synthetic\copilot.exe",
+        cliVersion: "0.0.346",
+        auth: "signedIn",
+        authMessage: "synthetic-user",
+        authChecking: false,
+        authCheckedAt: 123,
+      },
+    });
+    const copilot = providerEntries(info, null).find((entry) => entry.id === "copilot")!;
+    expect(copilot).toMatchObject({
+      status: "ready",
+      version: "0.0.346",
+      executable: "C:\synthetic\copilot.exe",
+      auth: "signedIn",
+      authMessage: "synthetic-user",
+    });
+    expect(copilot.accounts[0]).toMatchObject({ title: "Signed in through Copilot CLI", active: true });
+
+    const signedOut = providerEntries(appInfo({
+      copilot: {
+        state: "configured-unverified",
+        executable: "C:\synthetic\copilot.exe",
+        cliVersion: "0.0.346",
+        auth: "signedOut",
+        authMessage: "Signed in as synthetic-user · no Copilot access",
+      },
+    }), null).find((entry) => entry.id === "copilot")!;
+    expect(signedOut).toMatchObject({ status: "attention", signedOut: true, auth: "signedOut" });
+  });
+
+  it("localizes the signed-in account title and bounded probe details in zh-Hans", () => {
+    const html = renderToStaticMarkup(section("zh-Hans", defaultSettings(), appInfo({
+      copilot: {
+        state: "configured-unverified",
+        executable: "C:\synthetic\copilot.exe",
+        cliVersion: "0.0.346",
+        auth: "signedIn",
+        authMessage: "synthetic-user",
+        authChecking: false,
+      },
+    })));
+    expect(html).toContain("已通过 Copilot CLI 登录");
+
+    const timedOut = "Copilot CLI probe timed out.";
+    const timeoutHtml = renderToStaticMarkup(section("zh-Hans", defaultSettings(), appInfo({
+      copilot: {
+        state: "unsupported",
+        executable: "C:\synthetic\copilot.exe",
+        cliVersion: "unknown",
+        auth: "unknown",
+        authMessage: timedOut,
+        reason: timedOut,
+        authChecking: false,
+      },
+    })));
+    expect(timeoutHtml).toContain("Copilot CLI 探测超时。");
+    expect(timeoutHtml).not.toContain(timedOut);
+  });
+});

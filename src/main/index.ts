@@ -1413,7 +1413,10 @@ bootstrap = app.whenReady().then(async () => {
   const activeCopilotRuntime = copilotRuntime as CopilotRuntimeConfig | null;
   if (activeCopilotRuntime?.mode === "real" && eng.copilotInfo) {
     const probedRuntime = activeCopilotRuntime;
-    void probeCopilotInstallation(probedRuntime)
+    // Frozen CopilotSession.probe arguments: user and builtin MCP servers
+    // stay disabled on probes exactly like on the model-catalog read.
+    void copilotProbeMcpArguments()
+      .then((mcpArguments) => probeCopilotInstallation(probedRuntime, undefined, { mcpArguments }))
       .then((status) => {
         const base = copilotInfoFor(probedRuntime);
         eng.copilotInfo = {
