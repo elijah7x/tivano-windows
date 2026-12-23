@@ -66,11 +66,105 @@ function estimateTokens(text: string): number {
 }
 
 function estimateMessageTokens(message: AgentMessage): number {
-  let total = estimateTokens(message.content ?? "");
+  let total = estimateTokens(message.content ?? "") + 8;
   if (message.thinking) total += estimateTokens(message.thinking);
-  for (const call of message.toolCalls ?? []) total += estimateTokens(call.name + call.argumentsJSON);
-  for (const result of message.toolResults ?? []) total += estimateTokens(result.output);
+  if (message.thinkingRedactedData) total += estimateTokens(message.thinkingRedactedData);
+  for (const call of message.toolCalls ?? []) total += estimateTokens(call.name) + estimateTokens(call.argumentsJSON) + 16;
+  for (const result of message.toolResults ?? []) total += estimateTokens(result.name) + estimateTokens(result.output) + 16;
   return total;
+}
+
+function estimateMessagesTokens(messages: readonly AgentMessage[], systemPrompt: string, compactionSummary?: string): number {
+  return messages.reduce((sum, message) => sum + estimateMessageTokens(message), estimateTokens(systemPrompt) + (compactionSummary ? estimateTokens(compactionSummary) + 64 : 0));
+}
+
+function reserveTokens(contextWindow: number): number {
+  return contextWindow > 0 ? Math.min(20_000, Math.floor(contextWindow / 5)) : 0;
+}
+
+function utf8Head(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  return Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8").replace(/[\uFFFD]+$/u, "");
+}
+
+function singleLinePreview(text: string, limit: number): string {
+  return text.replace(/\s+/gu, " ").trim().slice(0, limit);
+}
+
+const SOFT_MASK_MARKER = "[Tool output omitted for context budget:";
+const SOFT_MASK_MIN_BYTES = 240;
+const SOFT_MASK_KEEP_RECENT_TOOL_RESULTS = 8;
+
+/** Frozen wire-only soft masking: durable transcript output stays intact,
+ *  while all but the newest eight large tool results are replaced in this
+ *  request copy once occupancy reaches 65% of the context window. */
+function applySoftMasking(
+  messages: readonly AgentMessage[],
+  estimatedTokens: number,
+  contextWindow: number,
+): AgentMessage[] {
+  if (!(contextWindow > 0 && estimatedTokens >= contextWindow * 0.65)) return [...messages];
+  const locations: { messageIndex: number; resultIndex: number }[] = [];
+  messages.forEach((message, messageIndex) => {
+    (message.toolResults ?? []).forEach((_result, resultIndex) => locations.push({ messageIndex, resultIndex }));
+  });
+  if (locations.length <= SOFT_MASK_KEEP_RECENT_TOOL_RESULTS) return [...messages];
+  const maskTargets = new Set(locations.slice(0, -SOFT_MASK_KEEP_RECENT_TOOL_RESULTS).map((location) => `${location.messageIndex}:${location.resultIndex}`));
+  return messages.map((message, messageIndex) => {
+    if (!message.toolResults?.length) return { ...message };
+    let changed = false;
+    const toolResults = message.toolResults.map((result, resultIndex) => {
+      if (!maskTargets.has(`${messageIndex}:${resultIndex}`)) return result;
+      if (Buffer.byteLength(result.output, "utf8") <= SOFT_MASK_MIN_BYTES || result.output.includes(SOFT_MASK_MARKER)) return result;
+      const preview = singleLinePreview(result.output, 120);
+      changed = true;
+      return {
+        ...result,
+        output: `${SOFT_MASK_MARKER} ${result.name}, ${Buffer.byteLength(result.output, "utf8")} bytes. Re-run the tool if you need the full output.${preview ? ` Preview: ${preview}` : ""}]`,
+      };
+    });
+    return changed ? { ...message, toolResults } : { ...message };
+  });
+}
+
+function serializeMessageForSummary(message: AgentMessage): string | null {
+  const role = message.role === "user" ? "USER" : message.role === "assistant" ? "ASSISTANT" : "TOOL";
+  const lines: string[] = [];
+  const text = message.content.trim();
+  if (text) lines.push(utf8Head(text, 2_400));
+  for (const call of message.toolCalls ?? []) lines.push(`call ${call.name}(${utf8Head(call.argumentsJSON, 400)})`);
+  for (const result of message.toolResults ?? []) lines.push(`${result.isError ? "result(error)" : "result"} ${result.name}: ${utf8Head(result.output, 800)}`);
+  if (lines.length === 0) return null;
+  return `[${role}]\n${lines.join("\n")}`;
+}
+
+function summarizerChunks(messages: readonly AgentMessage[], maxBytes = 42_000): AgentMessage[][] {
+  const chunks: AgentMessage[][] = [];
+  let current: AgentMessage[] = [];
+  let currentBytes = 0;
+  for (const message of messages) {
+    const size = Buffer.byteLength(serializeMessageForSummary(message) ?? "", "utf8");
+    if (current.length > 0 && currentBytes + size + 2 > maxBytes) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(message);
+    currentBytes += size + 2;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+function deterministicFallbackSummary(previousSummary: string | undefined, messages: readonly AgentMessage[]): string {
+  const lines = messages.map((message) => {
+    const text = singleLinePreview(message.content, 240);
+    const tools = (message.toolCalls ?? []).map((call) => `called ${call.name}`).join("; ");
+    const results = (message.toolResults ?? []).map((result) => `${result.isError ? "failed" : "ran"} ${result.name}`).join("; ");
+    const detail = [text, tools, results].filter(Boolean).join("; ");
+    return detail ? `${message.role}: ${detail}` : "";
+  }).filter(Boolean).slice(-100);
+  return `${previousSummary ? `${previousSummary}\n\n` : ""}Earlier conversation compacted locally. Important points:\n${lines.join("\n")}`.slice(0, 60_000);
 }
 
 function dayString(date = new Date()): string {
@@ -336,60 +430,124 @@ export class TivanoCodeProvider implements ProviderAdapter {
     this.transcripts.remove(localThreadId);
   }
 
-  private activeMessages(state: TivanoCodeSessionState): AgentMessage[] {
+  private activeTail(state: TivanoCodeSessionState): AgentMessage[] {
     if (!state.compactedBeforeId) return state.messages;
     const index = state.messages.findIndex((message) => message.id === state.compactedBeforeId);
-    const tail = index >= 0 ? state.messages.slice(index) : state.messages;
-    if (!state.compactionSummary) return tail;
+    return index >= 0 ? state.messages.slice(index) : state.messages;
+  }
+
+  private activeMessages(state: TivanoCodeSessionState): AgentMessage[] {
+    const tail = this.activeTail(state);
+    if (!state.compactionSummary || !state.compactedBeforeId) return tail;
     return [{
       id: "compaction-summary",
       role: "user",
-      content: `Summary of earlier conversation:\n${state.compactionSummary}`,
+      content: `[Earlier conversation summary]\n\n${state.compactionSummary}`,
     }, ...tail];
   }
 
-  private compactStateIfNeeded(state: TivanoCodeSessionState, model: TivanoCodeModelSpec, system: string): void {
-    const active = this.activeMessages(state);
-    const total = active.reduce((sum, message) => sum + estimateMessageTokens(message), estimateTokens(system));
-    const threshold = Math.max(8_000, Math.floor(model.contextWindow * 0.8));
-    if (total <= threshold || active.length < 8) return;
-    let tailTokens = 0;
-    let cut = active.length - 1;
-    for (; cut >= 2; cut--) {
-      const current = active[cut];
-      if (!current) break;
-      const next = tailTokens + estimateMessageTokens(current);
-      if (next > RECENT_KEEP_TOKENS) break;
-      tailTokens = next;
+  /** Frozen cut selection: keep about 20k recent tokens, snap the first kept
+   *  message to a user boundary, and never split an assistant/tool pair. */
+  private findCompactionCut(active: readonly AgentMessage[], contextWindow: number): number | undefined {
+    if (active.length < 2) return undefined;
+    const candidates = active.map((message, index) => ({ message, index })).filter(({ message, index }) => index > 0 && message.role === "user").map(({ index }) => index);
+    if (candidates.length === 0) return undefined;
+    const targetKeep = contextWindow > 0 ? Math.min(RECENT_KEEP_TOKENS, Math.max(4_000, Math.floor(contextWindow / 4))) : RECENT_KEEP_TOKENS;
+    let keptTokens = 0;
+    let targetIndex = active.length - 1;
+    for (let index = active.length - 1; index >= 0; index -= 1) {
+      keptTokens += estimateMessageTokens(active[index]!);
+      targetIndex = index;
+      if (keptTokens >= targetKeep) break;
     }
-    const compacted = active.slice(0, Math.max(1, cut));
-    const tail = active.slice(Math.max(1, cut));
-    if (tail.length < 2 || compacted.length < 2) return;
-    const lines = compacted.map((message) => {
-      const text = message.content.replace(/\s+/gu, " ").trim();
-      return `${message.role}: ${text.slice(0, 240)}${text.length > 240 ? "…" : ""}`;
-    }).filter((line) => !line.endsWith(": ")).slice(-80);
-    const summary = `${state.compactionSummary ? `${state.compactionSummary}\n\n` : ""}Earlier conversation compacted locally because it approached the model context window. Important points:\n${lines.join("\n")}`.slice(0, 60_000);
-    state.compactionSummary = summary;
-    const firstTail = tail[0];
-    if (!firstTail) return;
-    state.compactedBeforeId = firstTail.id;
+    const maxKeptBudget = contextWindow > 0 ? Math.max(4_000, contextWindow - reserveTokens(contextWindow)) : Number.MAX_SAFE_INTEGER;
+    const earlierOrEqual = [...candidates].reverse().find((index) => index <= targetIndex);
+    if (earlierOrEqual !== undefined) {
+      const tailTokens = active.slice(earlierOrEqual).reduce((sum, message) => sum + estimateMessageTokens(message), 0);
+      if (tailTokens <= maxKeptBudget) return earlierOrEqual;
+    }
+    return candidates.find((index) => index > targetIndex) ?? candidates[candidates.length - 1];
+  }
+
+  private async summarizeChunk(
+    chunk: readonly AgentMessage[],
+    previousSummary: string | undefined,
+    resolved: { endpoint: TivanoCodeEndpoint; key: string; model: TivanoCodeModelSpec },
+    signal: AbortSignal,
+  ): Promise<string> {
+    const serialized = `${previousSummary?.trim() ? `[PREVIOUS SUMMARY]\n${previousSummary.trim()}\n\n` : ""}${chunk.map(serializeMessageForSummary).filter(Boolean).join("\n\n")}`;
+    const systemPrompt = "You are summarizing an earlier section of a coding session so the agent can continue seamlessly.\nWrite a concise, factual Markdown summary covering:\n1. Goal and user requirements\n2. Completed work and modified files (exact paths)\n3. Key decisions, constraints, and discoveries\n4. Open issues, errors, or remaining work\nKeep exact file paths, symbol names, commands, and error details. Do not invent facts or call tools.";
+    let output = "";
+    const summaryModel = { ...resolved.model, maxOutputTokens: Math.min(2_048, Math.max(512, resolved.model.maxOutputTokens)) };
+    for await (const event of streamTivanoCode({
+      endpoint: resolved.endpoint,
+      apiKey: resolved.key,
+      model: summaryModel,
+      systemPrompt,
+      messages: [{ id: randomUUID(), role: "user", content: `Summarize the conversation segment below:\n\n${serialized}` }],
+      tools: [],
+      signal,
+    }, this.fetchImpl)) {
+      if (signal.aborted) throw new Error("cancelled");
+      if (event.type === "text") output += event.delta;
+    }
+    return output.trim();
+  }
+
+  private async compactStateIfNeeded(
+    threadId: string,
+    state: TivanoCodeSessionState,
+    resolved: { endpoint: TivanoCodeEndpoint; key: string; model: TivanoCodeModelSpec },
+    system: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const active = this.activeTail(state);
+    const estimated = estimateMessagesTokens(this.activeMessages(state), system);
+    const threshold = Math.max(1, resolved.model.contextWindow - reserveTokens(resolved.model.contextWindow));
+    if (estimated <= threshold) return;
+    const cut = this.findCompactionCut(active, resolved.model.contextWindow);
+    if (cut === undefined) return;
+    const toSummarize = active.slice(0, cut);
+    const firstKept = active[cut];
+    if (!firstKept || toSummarize.length === 0) return;
+    let runningSummary = state.compactionSummary;
+    for (const chunk of summarizerChunks(toSummarize)) {
+      if (signal.aborted) return;
+      try {
+        const generated = await this.summarizeChunk(chunk, runningSummary, resolved, signal);
+        runningSummary = generated || deterministicFallbackSummary(runningSummary, chunk);
+      } catch (error) {
+        if (signal.aborted) return;
+        runningSummary = deterministicFallbackSummary(runningSummary, chunk);
+      }
+    }
+    state.compactionSummary = (runningSummary?.trim() || deterministicFallbackSummary(state.compactionSummary, toSummarize)).slice(0, 60_000);
+    state.compactedBeforeId = firstKept.id;
+    this.saveSession(threadId);
   }
 
   async compact(localThreadId: string): Promise<void> {
     const state = this.session(localThreadId);
     const resolved = this.resolveModel();
     if (!resolved || state.messages.length === 0) throw new Error("Nothing to compact yet.");
-    const model = resolved.model;
-    const active = this.activeMessages(state);
-    const tail = active.slice(-2);
-    const compacted = active.slice(0, Math.max(0, active.length - tail.length));
-    if (compacted.length === 0) throw new Error("Nothing to compact yet.");
-    const lines = compacted.map((message) => `${message.role}: ${message.content.replace(/\s+/gu, " ").trim().slice(0, 240)}`).filter((line) => !line.endsWith(": ")).slice(-100);
-    state.compactionSummary = `Compacted conversation. Important points:\n${lines.join("\n")}`.slice(0, 60_000);
-    const fallbackTail = tail[0] ?? active[active.length - 1];
-    if (!fallbackTail) throw new Error("Nothing to compact yet.");
-    state.compactedBeforeId = fallbackTail.id;
+    const active = this.activeTail(state);
+    const cut = this.findCompactionCut(active, resolved.model.contextWindow);
+    if (cut === undefined) throw new Error("Nothing to compact yet.");
+    const toSummarize = active.slice(0, cut);
+    const firstKept = active[cut];
+    if (!firstKept || toSummarize.length === 0) throw new Error("Nothing to compact yet.");
+    const signal = new AbortController().signal;
+    let runningSummary = state.compactionSummary;
+    for (const chunk of summarizerChunks(toSummarize)) {
+      try {
+        const generated = await this.summarizeChunk(chunk, runningSummary, resolved, signal);
+        runningSummary = generated || deterministicFallbackSummary(runningSummary, chunk);
+      } catch {
+        runningSummary = deterministicFallbackSummary(runningSummary, chunk);
+      }
+    }
+    state.compactionSummary = (runningSummary?.trim() || deterministicFallbackSummary(state.compactionSummary, toSummarize)).slice(0, 60_000);
+    state.compactedBeforeId = firstKept.id;
     this.saveSession(localThreadId);
   }
 
@@ -514,8 +672,10 @@ export class TivanoCodeProvider implements ProviderAdapter {
     let outputSeq = 0;
     for (let roundNumber = 0; roundNumber < MAX_ROUNDS_PER_TURN; roundNumber++) {
       if (signal.aborted) return;
-      this.compactStateIfNeeded(state, resolved.model, system);
-      const requestMessages = this.activeMessages(state);
+      await this.compactStateIfNeeded(context.threadId, state, resolved, system, signal);
+      const activeForWire = this.activeMessages(state);
+      const estimatedForWire = estimateMessagesTokens(activeForWire, system);
+      const requestMessages = applySoftMasking(activeForWire, estimatedForWire, resolved.model.contextWindow);
       let roundText = "";
       let roundThinking = "";
       let roundThinkingSignature: string | undefined;
