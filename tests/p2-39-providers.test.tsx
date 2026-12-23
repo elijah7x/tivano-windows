@@ -672,3 +672,51 @@ describe("P2-39 Settings > Providers view", () => {
     await act(async () => root.unmount());
   });
 });
+
+describe("P2-90 Grok Build provider card", () => {
+  it("is Windows-supported, honestly absent before discovery, and uses the Windows PowerShell installer command", () => {
+    const grok = providerEntries(appInfo(), null).find((entry) => entry.id === "grok")!;
+    expect(grok).toMatchObject({
+      windowsSupported: true,
+      status: "notInstalled",
+      executable: null,
+      loginCommand: "grok login",
+      installCommand: "irm https://x.ai/cli/unified/install.ps1 | iex",
+    });
+    expect(grok.unsupportedReason).toBeUndefined();
+  });
+
+  it("reflects trusted-main version and whoami state without exposing any credential material", () => {
+    const info = appInfo({
+      grok: {
+        state: "configured-unverified",
+        executable: "C:\synthetic\grok.exe",
+        cliVersion: "0.1.7567",
+        auth: "signedIn",
+        authMessage: "synthetic-user@example.test",
+        authChecking: false,
+        authCheckedAt: 123,
+      },
+    });
+    const grok = providerEntries(info, null).find((entry) => entry.id === "grok")!;
+    expect(grok).toMatchObject({
+      status: "ready",
+      version: "0.1.7567",
+      executable: "C:\synthetic\grok.exe",
+      auth: "signedIn",
+      authMessage: "synthetic-user@example.test",
+    });
+    expect(grok.accounts[0]).toMatchObject({ title: "Signed in through Grok Build CLI", active: true });
+
+    const signedOut = providerEntries(appInfo({
+      grok: {
+        state: "configured-unverified",
+        executable: "C:\synthetic\grok.exe",
+        cliVersion: "0.1.7567",
+        auth: "signedOut",
+        authMessage: "Not logged in",
+      },
+    }), null).find((entry) => entry.id === "grok")!;
+    expect(signedOut).toMatchObject({ status: "attention", signedOut: true, auth: "signedOut" });
+  });
+});

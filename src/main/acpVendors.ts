@@ -8,6 +8,28 @@
 
 import type { InteractionMode, ProviderKind, RuntimeMode } from "../shared/types";
 
+/** Frozen ProviderKind.displayName for the ACP vendors this shared layer can name. */
+export function acpProviderDisplayName(provider: ProviderKind): string {
+  switch (provider) {
+    case "codex": return "Codex";
+    case "claude": return "Claude Code";
+    case "opencode": return "OpenCode";
+    case "grok": return "Grok Build";
+    case "tivanoCode": return "Tivano Code";
+    case "devin": return "Devin";
+    case "antigravity": return "Antigravity";
+    case "copilot": return "Copilot";
+    case "commandcode": return "Command Code";
+    case "pi": return "Pi";
+    case "omp": return "omp";
+    case "kimi": return "Kimi Code";
+    case "dsh": return "DeepSeek Harness";
+    case "minimaxCode": return "MiniMax Code";
+    case "zcode": return "ZCode";
+    default: return provider;
+  }
+}
+
 export interface AcpLaunchInput {
   provider: ProviderKind;
   runtimeMode: RuntimeMode;

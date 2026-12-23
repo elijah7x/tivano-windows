@@ -291,7 +291,7 @@ describe("shared ACP session through the OpenCode fake peer", () => {
   it("sends image blocks in the shared session prompt shape", async () => {
     const { workspace, logPath } = tempWorkspace("image");
     const session = new AcpSession(baseConfiguration(workspace, logPath), sessionOptions());
-    cleanups.push(async () => session.stopAndWait(2000));
+    cleanups.push(async () => { await session.stopAndWait(2000); });
     await session.start();
     const events: AcpSessionEvent[] = [];
     session.onEvent = (event) => events.push(event);
@@ -310,7 +310,7 @@ describe("shared ACP session through the OpenCode fake peer", () => {
   it("cancels a live prompt with session/cancel and completes it as interrupted", async () => {
     const { workspace, logPath } = tempWorkspace("cancel");
     const session = new AcpSession(baseConfiguration(workspace, logPath), sessionOptions());
-    cleanups.push(async () => session.stopAndWait(2000));
+    cleanups.push(async () => { await session.stopAndWait(2000); });
     await session.start();
     const events: AcpSessionEvent[] = [];
     session.onEvent = (event) => events.push(event);
@@ -329,7 +329,7 @@ describe("shared ACP question forms through a capability-enabled fake peer", () 
     const { workspace, logPath } = tempWorkspace("question");
     const config = baseConfiguration(workspace, logPath, { provider: "kimi" as ProviderKind });
     const session = new AcpSession(config, sessionOptions());
-    cleanups.push(async () => session.stopAndWait(2000));
+    cleanups.push(async () => { await session.stopAndWait(2000); });
     const events: AcpSessionEvent[] = [];
     session.onEvent = (event) => events.push(event);
     await session.start();
@@ -354,5 +354,95 @@ describe("shared ACP question forms through a capability-enabled fake peer", () 
       },
     });
     await session.stopAndWait(2000);
+  }, 15000);
+});
+
+describe("Grok Build ACP provider through the offline fake peer", () => {
+  it("probes the provider-owned catalog through a temporary session without sending a prompt", async () => {
+    const { workspace, logPath } = tempWorkspace("grok-catalog");
+    const provider = makeProvider(workspace, logPath, { ACP_FAKE_SPEED_VARIANTS: "1" }, {}, "grok");
+    const catalog = await provider.modelCatalog();
+    expect(catalog?.map((row) => row.id)).toEqual(["grok-code-fast-1"]);
+    expect(catalog?.[0]).toMatchObject({
+      name: "Grok Code Fast 1",
+      fastTier: "fast",
+      variants: [
+        { id: "grok-code-fast-1", isFast: false },
+        { id: "grok-code-fast-1-fast", isFast: true },
+      ],
+    });
+    const log = readLog(logPath);
+    expect(log.some((row) => row.type === "fixture-started")).toBe(true);
+    expect(log.some((row) => row.type === "prompt")).toBe(false);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("launches with Grok's permission arguments, deduplicates additional directories, folds speed variants, and wires effort/Fast state", async () => {
+    const { workspace, logPath } = tempWorkspace("grok-basic");
+    const extra = join(workspace, "extra-dir");
+    const provider = makeProvider(
+      workspace,
+      logPath,
+      { ACP_FAKE_SPEED_VARIANTS: "1" },
+      { additionalDirectories: [extra, extra, workspace] },
+      "grok",
+    );
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "grok basic edit", {
+      providerId: "grok",
+      model: "grok-code-fast-1",
+      effort: "high",
+      serviceTier: "true",
+    }), cb);
+    await expect(state.terminal).resolves.toBe("done");
+    expect(state.chunks.join("")).toBe("Hello world");
+
+    const catalog = provider.cachedModelCatalog();
+    expect(catalog?.map((row) => row.id)).toEqual(["grok-code-fast-1"]);
+    expect(catalog?.[0]).toMatchObject({
+      name: "Grok Code Fast 1",
+      fastTier: "fast",
+      variants: [
+        { id: "grok-code-fast-1", isFast: false },
+        { id: "grok-code-fast-1-fast", isFast: true },
+      ],
+    });
+    expect(catalog?.[0]?.efforts).toEqual(["low", "medium", "high", "xhigh"]);
+
+    const log = readLog(logPath);
+    expect(log[0]).toMatchObject({
+      type: "fixture-started",
+      argv: ["--permission-mode", "default", "--add-dir", extra, "agent", "stdio"],
+    });
+    const modelWrite = log.find((row) => row.type === "config" && row.configId === "model");
+    expect(modelWrite).toMatchObject({ value: "grok-code-fast-1-fast" });
+    const effortWrite = log.find((row) => row.type === "config" && row.configId === "thought_level");
+    expect(effortWrite).toMatchObject({ value: "high" });
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("resumes through session/load with the persisted provider session id", async () => {
+    const { workspace, logPath } = tempWorkspace("grok-resume");
+    const provider = makeProvider(workspace, logPath, {}, { resumeID: "saved-grok-session" }, "grok");
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "grok resume", { providerId: "grok" }), cb);
+    await expect(state.terminal).resolves.toBe("done");
+    const methods = readLog(logPath).filter((row) => row.type === "request").map((row) => row.method);
+    expect(methods).toContain("session/load");
+    expect(methods).not.toContain("session/resume");
+    expect(methods.filter((method) => method === "session/new")).toHaveLength(0);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("does not auto-authenticate Grok; it asks the user to sign in through provider settings", async () => {
+    const { workspace, logPath } = tempWorkspace("grok-auth");
+    const provider = makeProvider(workspace, logPath, { ACP_FAKE_AUTH: "1" }, {}, "grok");
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "grok auth", { providerId: "grok" }), cb);
+    await expect(state.terminal).resolves.toBe("error");
+    expect(state.error).toContain("Sign in to Grok Build in Settings › Provider management");
+    const methods = readLog(logPath).filter((row) => row.type === "request").map((row) => row.method);
+    expect(methods).not.toContain("authenticate");
+    await disposeProvider(provider);
   }, 15000);
 });

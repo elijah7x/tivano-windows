@@ -1397,6 +1397,29 @@ export interface CodexInfo {
   authCheckedAt?: number;
 }
 
+/** Grok Build CLI runtime status exposed by main. The shape deliberately
+ *  mirrors ProviderRegistry.refresh/auth: executable presence/version and
+ *  the CLI's own whoami verdict only; credentials stay inside the CLI. */
+export interface GrokInfo {
+  state: "configured-unverified" | "unsupported" | "unconfigured";
+  executable?: string;
+  cliVersion: string;
+  reason?: string;
+  auth?: "unknown" | "signedOut" | "signedIn";
+  authMessage?: string;
+  authChecking?: boolean;
+  authCheckedAt?: number;
+}
+
+/** One provider-owned id behind a folded model row (frozen ModelVariant).
+ *  Effort is absent when variants differ by speed alone and effort is a
+ *  separate provider setting, as Grok Build advertises it. */
+export interface CodexModelVariant {
+  id: string;
+  effort?: string;
+  isFast: boolean;
+}
+
 /** One model the provider's model/list reported (frozen ModelOption).
  *  The catalog is provider-owned state — listed here exactly as reported. */
 export interface CodexModelOption {
@@ -1409,6 +1432,8 @@ export interface CodexModelOption {
   isDefault: boolean;
   /** Faster service-tier id when advertised ("fast"/"priority" in id+name). */
   fastTier?: string;
+  /** Provider-listed ids folded into this row for effort/Fast selection. */
+  variants?: CodexModelVariant[];
 }
 
 /** Honest model-catalog answer for models:list — never a fabricated list. */
@@ -1519,6 +1544,8 @@ export interface AppInfo {
   syntheticRuntime?: { executable: string; version: string };
   /** Codex adapter runtime status — present whenever mode is "codex". */
   codex?: CodexInfo;
+  /** Grok Build adapter runtime status — present when a native CLI was bound. */
+  grok?: GrokInfo;
   /** Set when corrupt store data or orphaned turn segments were preserved aside. */
   recoveredFrom?: string;
   /** Set when turn segments were preserved aside during recovery. */

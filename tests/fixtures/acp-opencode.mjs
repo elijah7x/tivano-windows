@@ -12,9 +12,10 @@ import readline from "node:readline";
 const JSONRPC = "jsonrpc";
 const logFile = process.env.ACP_FAKE_LOG ?? "";
 const requireAuth = process.env.ACP_FAKE_AUTH === "1";
+const speedVariants = process.env.ACP_FAKE_SPEED_VARIANTS === "1";
 let authenticated = !requireAuth;
 let mode = "build";
-let model = "opencode/synthetic-large";
+let model = speedVariants ? "grok-code-fast-1" : "opencode/synthetic-large";
 let effort = "medium";
 let sessionCounter = 0;
 let activeSession = "";
@@ -48,7 +49,10 @@ function configOptions() {
       id: "model",
       category: "model",
       currentValue: model,
-      options: [
+      options: speedVariants ? [
+        { value: "grok-code-fast-1", name: "Grok Code Fast 1" },
+        { value: "grok-code-fast-1-fast", name: "Grok Code Fast 1 Fast" },
+      ] : [
         { value: "opencode/synthetic-large", name: "Synthetic Large" },
         { value: "opencode/synthetic-small", name: "Synthetic Small" },
       ],
@@ -70,6 +74,7 @@ function configOptions() {
         { value: "low", name: "Low" },
         { value: "medium", name: "Medium" },
         { value: "high", name: "High" },
+        ...(speedVariants ? [{ value: "xhigh", name: "Extra High" }] : []),
       ],
     },
   ];
@@ -86,7 +91,34 @@ function sessionState(sessionId) {
     },
     models: {
       currentModelId: model,
-      availableModels: [
+      availableModels: speedVariants ? [
+        {
+          modelId: "grok-code-fast-1",
+          name: "Grok Code Fast 1",
+          description: "Offline speed-variant fake model",
+          _meta: {
+            reasoningEfforts: [
+              { value: "low" },
+              { value: "medium", default: true },
+              { value: "high" },
+              { value: "xhigh" },
+            ],
+          },
+        },
+        {
+          modelId: "grok-code-fast-1-fast",
+          name: "Grok Code Fast 1 Fast",
+          description: "Offline fast fake model",
+          _meta: {
+            reasoningEfforts: [
+              { value: "low" },
+              { value: "medium", default: true },
+              { value: "high" },
+              { value: "xhigh" },
+            ],
+          },
+        },
+      ] : [
         {
           modelId: "opencode/synthetic-large",
           name: "Synthetic Large",

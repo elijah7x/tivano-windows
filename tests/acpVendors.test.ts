@@ -4,7 +4,7 @@
 // child process, credential, fixture CLI, or network is involved.
 
 import { describe, expect, it } from "vitest";
-import { shellReadOnlyApprovalAllows } from "../src/main/acpVendors";
+import { acpLaunchArguments, shellReadOnlyApprovalAllows } from "../src/main/acpVendors";
 
 describe("shellReadOnlyApprovalAllows", () => {
   it("allows only commands whose every simple command is a proven reader", () => {
@@ -50,5 +50,46 @@ describe("shellReadOnlyApprovalAllows", () => {
     expect(shellReadOnlyApprovalAllows("echo hi; rm file")).toBe(false);
     // Separators are safe only when every separated command is itself read-only.
     expect(shellReadOnlyApprovalAllows("echo hi && cat file")).toBe(true);
+  });
+});
+
+describe("Grok Build launch arguments", () => {
+  const base = {
+    provider: "grok" as const,
+    workingDirectory: "C:\work\project",
+    additionalDirectories: [] as string[],
+    deniesShell: false,
+    interactionMode: "build" as const,
+  };
+
+  it("maps the four frozen runtime modes onto the Grok CLI exactly", () => {
+    expect(acpLaunchArguments({ ...base, runtimeMode: "supervised" })).toEqual([
+      "--permission-mode", "default", "agent", "stdio",
+    ]);
+    expect(acpLaunchArguments({ ...base, runtimeMode: "autoAcceptEdits" })).toEqual([
+      "--permission-mode", "acceptEdits", "agent", "stdio",
+    ]);
+    expect(acpLaunchArguments({ ...base, runtimeMode: "auto" })).toEqual([
+      "--permission-mode", "auto", "agent", "stdio",
+    ]);
+    expect(acpLaunchArguments({ ...base, runtimeMode: "fullAccess" })).toEqual([
+      "agent", "--always-approve", "stdio",
+    ]);
+  });
+
+  it("uses default instead of acceptEdits when shell is denied and emits deduplicated --add-dir pairs before agent stdio", () => {
+    expect(acpLaunchArguments({
+      ...base,
+      runtimeMode: "autoAcceptEdits",
+      deniesShell: true,
+      additionalDirectories: ["C:\work\project", "D:\assets", "D:\assets"],
+    })).toEqual([
+      "--permission-mode", "default", "--add-dir", "D:\assets", "agent", "stdio",
+    ]);
+    expect(acpLaunchArguments({
+      ...base,
+      runtimeMode: "fullAccess",
+      additionalDirectories: ["D:\assets"],
+    })).toEqual(["--add-dir", "D:\assets", "agent", "--always-approve", "stdio"]);
   });
 });

@@ -263,8 +263,9 @@ export interface TurnContext {
   model?: string;
   effort?: string;
   /**
-   * User-selected Codex service tier for THIS turn — sent verbatim as
-   * turn/start's `serviceTierForTurn`. Ignored by non-Codex adapters.
+   * User-selected service tier for THIS turn. Codex sends it verbatim as
+   * turn/start's `serviceTierForTurn`; ACP providers translate their
+   * advertised fast tier into the protocol's boolean fast selection.
    */
   serviceTier?: string;
   /**

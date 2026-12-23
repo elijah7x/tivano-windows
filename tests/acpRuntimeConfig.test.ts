@@ -8,7 +8,11 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  buildGrokEnvironment,
+
   buildOpenCodeEnvironment,
+  detectGrokExecutable,
+
   detectOpenCodeExecutable,
   validateAcpExecutable,
 } from "../src/main/acpRuntimeConfig";
@@ -76,5 +80,64 @@ describe("OpenCode ACP launch environment", () => {
     const key = process.platform === "win32" && !("PATH" in env) && "Path" in env ? "Path" : "PATH";
     expect(env[key]?.split(delimiter)[0]).toBe(join(dir, "bin"));
     expect(env[key]).toContain("existing-path");
+  });
+});
+
+describe("Grok Build ACP executable discovery", () => {
+  function fakeGrok(dir: string, platform: NodeJS.Platform): string {
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const exe = join(bin, platform === "win32" ? "grok.exe" : "grok");
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    return exe;
+  }
+
+  it("prefers an explicit trusted-main executable override and then PATH discovery", async () => {
+    const dir = root();
+    const exe = fakeGrok(dir, process.platform);
+    expect(await detectGrokExecutable({ TIVANO_GROK_EXECUTABLE: exe, PATH: "" }, process.platform)).toBe(exe);
+    expect(await detectGrokExecutable({ PATH: join(dir, "bin") }, process.platform)).toBe(exe);
+  });
+
+  it("finds the official per-user Windows installer location without launching the CLI", async () => {
+    if (process.platform !== "win32") return;
+    const dir = root();
+    const home = join(dir, "home");
+    const exe = join(home, ".grok", "bin", "grok.exe");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    expect(await detectGrokExecutable({ PATH: "", USERPROFILE: home }, "win32")).toBe(exe);
+  });
+
+  it("honors GROK_HOME before the default per-user installation root", async () => {
+    if (process.platform !== "win32") return;
+    const dir = root();
+    const customHome = join(dir, "custom-grok-home");
+    const defaultHome = join(dir, "home");
+    const customExe = join(customHome, "bin", "grok.exe");
+    const defaultExe = join(defaultHome, ".grok", "bin", "grok.exe");
+    mkdirSync(dirname(customExe), { recursive: true });
+    mkdirSync(dirname(defaultExe), { recursive: true });
+    writeFileSync(customExe, "synthetic offline executable placeholder");
+    writeFileSync(defaultExe, "synthetic offline executable placeholder");
+    expect(await detectGrokExecutable({ PATH: "", USERPROFILE: defaultHome, GROK_HOME: customHome }, "win32")).toBe(customExe);
+  });
+
+  it("refuses relative paths, URLs, UNC paths and script shims", async () => {
+    const dir = root();
+    writeFileSync(join(dir, "grok.cmd"), "echo script-shim");
+    expect(await detectGrokExecutable({ PATH: dir }, process.platform)).toBeNull();
+    await expect(validateAcpExecutable("relative\grok.exe", "win32")).rejects.toThrow(/local absolute/);
+    await expect(validateAcpExecutable("file:///C:/grok.exe", "win32")).rejects.toThrow(/local absolute/);
+    await expect(validateAcpExecutable("\\server\share\grok.exe", "win32")).rejects.toThrow(/local absolute/);
+  });
+
+  it("inherits the login environment and prepends the executable directory", () => {
+    const dir = root();
+    const exe = fakeGrok(dir, process.platform);
+    const env = buildGrokEnvironment(exe, { PATH: "existing-path", MARKER: "synthetic" }, process.platform);
+    expect(env.MARKER).toBe("synthetic");
+    expect(env.PATH?.split(delimiter)[0]).toBe(join(dir, "bin"));
+    expect(env.PATH).toContain("existing-path");
   });
 });
