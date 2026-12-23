@@ -604,7 +604,12 @@ async function* sseEvents(response: TivanoCodeFetchResponse): AsyncGenerator<{ e
     yield { event: ev, data };
   };
   for (;;) {
-    const chunk = await reader.read();
+    let chunk: { done: boolean; value?: Uint8Array };
+    try {
+      chunk = await reader.read();
+    } catch (error) {
+      throw new TivanoCodeWireError("transport", (error as Error)?.message ?? String(error));
+    }
     if (chunk.done) break;
     buffer += decoder.decode(chunk.value, { stream: true });
     buffer = buffer.replace(/\r\n/gu, "\n");
@@ -612,6 +617,7 @@ async function* sseEvents(response: TivanoCodeFetchResponse): AsyncGenerator<{ e
     while ((index = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, index);
       buffer = buffer.slice(index + 1);
+      if (Buffer.byteLength(line, "utf8") > 16 * 1024 * 1024) throw new TivanoCodeWireError("http", "The server sent a stream line larger than 16 MB.", 200);
       if (line === "") {
         for (const item of flush()) yield item;
       } else if (line.startsWith("event:")) {
@@ -769,7 +775,7 @@ function headersFor(
   const extra = endpoint.extraHeaders ?? {};
   const headers: Record<string, string> = {
     "content-type": "application/json",
-    accept: protocol === "anthropic-messages" ? "text/event-stream" : "application/json",
+    accept: protocol === "openai-chat" ? "application/json" : "text/event-stream",
     "user-agent": "Tivano-Windows/3.4.0",
     ...extra,
   };
@@ -961,9 +967,18 @@ export async function* streamTivanoCode(
   };
 
   const anthropicTerminal = { stopReason: "", completed: false };
+  let sawOpenAIDone = false;
+  let sawOpenAICompleted = false;
+  let sawResponsesTerminal = false;
   for await (const part of sseEvents(response)) {
     if (request.signal?.aborted) return;
-    if (part.data.trim() === "[DONE]") break;
+    if (part.data.trim() === "[DONE]") {
+      if (protocol === "openai-chat") {
+        sawOpenAIDone = true;
+        break;
+      }
+      continue;
+    }
     let json: Record<string, unknown>;
     try {
       json = JSON.parse(part.data) as Record<string, unknown>;
@@ -996,6 +1011,7 @@ export async function* streamTivanoCode(
         }
         if (typeof choice.finish_reason === "string" && choice.finish_reason) {
           for (const row of toolAccumulators.values()) yield* finishTool(row);
+          sawOpenAICompleted = true;
           yield { type: "completed", stopReason: choice.finish_reason };
         }
       }
@@ -1052,6 +1068,7 @@ export async function* streamTivanoCode(
           if (tracked) tracked.emitted = true;
         }
       } else if (type === "response.completed" || type === "response.incomplete" || type === "response.failed") {
+        sawResponsesTerminal = true;
         const responseObject = typeof json.response === "object" && json.response !== null ? json.response as Record<string, unknown> : {};
         const usage = responseObject.usage as Record<string, unknown> | undefined;
         if (usage) {
@@ -1122,9 +1139,18 @@ export async function* streamTivanoCode(
       throw new TivanoCodeWireError("transport", extractErrorMessage(part.data));
     }
   }
+  if (protocol === "openai-chat" && !sawOpenAIDone) {
+    throw new TivanoCodeWireError("http", "The response stream ended prematurely before [DONE].", 200);
+  }
+  if (protocol === "openai-responses" && !sawResponsesTerminal) {
+    throw new TivanoCodeWireError("http", "The response stream ended prematurely before a terminal response event.", 200);
+  }
+  if (protocol === "anthropic-messages" && !anthropicTerminal.completed) {
+    throw new TivanoCodeWireError("http", "The Anthropic event stream ended prematurely before message_stop.", 200);
+  }
   for (const row of toolAccumulators.values()) yield* finishTool(row);
-  if (protocol === "anthropic-messages" && !anthropicTerminal.completed && anthropicTerminal.stopReason) {
-    yield { type: "completed", stopReason: anthropicTerminal.stopReason };
+  if (protocol === "openai-chat" && !sawOpenAICompleted) {
+    yield { type: "completed" };
   }
 }
 

@@ -55,7 +55,7 @@ interface TivanoCodeSessionState {
 
 interface ActiveTurn {
   cancel(): void;
-  resume(approved: boolean): void;
+  resume(approved: boolean, optionId?: string): void;
 }
 
 const MAX_ROUNDS_PER_TURN = 200;
@@ -103,8 +103,9 @@ function applySoftMasking(
   messages: readonly AgentMessage[],
   estimatedTokens: number,
   contextWindow: number,
+  force = false,
 ): AgentMessage[] {
-  if (!(contextWindow > 0 && estimatedTokens >= contextWindow * 0.65)) return [...messages];
+  if (!(force || (contextWindow > 0 && estimatedTokens >= contextWindow * 0.65))) return [...messages];
   const locations: { messageIndex: number; resultIndex: number }[] = [];
   messages.forEach((message, messageIndex) => {
     (message.toolResults ?? []).forEach((_result, resultIndex) => locations.push({ messageIndex, resultIndex }));
@@ -501,11 +502,12 @@ export class TivanoCodeProvider implements ProviderAdapter {
     resolved: { endpoint: TivanoCodeEndpoint; key: string; model: TivanoCodeModelSpec },
     system: string,
     signal: AbortSignal,
+    force = false,
   ): Promise<void> {
     const active = this.activeTail(state);
     const estimated = estimateMessagesTokens(this.activeMessages(state), system);
     const threshold = Math.max(1, resolved.model.contextWindow - reserveTokens(resolved.model.contextWindow));
-    if (estimated <= threshold) return;
+    if (!force && estimated <= threshold) return;
     const cut = this.findCompactionCut(active, resolved.model.contextWindow);
     if (cut === undefined) return;
     const toSummarize = active.slice(0, cut);
@@ -569,6 +571,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
   start(context: TurnContext, callbacks: ProviderCallbacks): ProviderTurnHandle {
     const abort = new AbortController();
     let cancelled = false;
+    let approveAllRemaining = false;
     let approvalResolve: ((approved: boolean) => void) | null = null;
     const activeTurn: ActiveTurn = {
       cancel: () => {
@@ -576,7 +579,8 @@ export class TivanoCodeProvider implements ProviderAdapter {
         abort.abort();
         approvalResolve?.(false);
       },
-      resume: (approved) => {
+      resume: (approved, optionId) => {
+        if (approved && optionId === "always") approveAllRemaining = true;
         const resolve = approvalResolve;
         approvalResolve = null;
         resolve?.(approved);
@@ -588,6 +592,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
       try {
         await this.runTurn(context, callbacks, abort.signal, async (kind, title, detail) => {
           if (cancelled) return false;
+          if (approveAllRemaining) return true;
           const providerKey = `tivano-code-${context.turnId}-${randomUUID()}`;
           const approvedPromise = new Promise<boolean>((resolve) => {
             approvalResolve = resolve;
@@ -600,8 +605,9 @@ export class TivanoCodeProvider implements ProviderAdapter {
             symbol: kind === "command" ? "terminal" : "doc",
             providerKey,
             options: [
-              { id: "deny", title: "Deny", role: "deny", scope: "none" },
-              { id: "once", title: "Allow once", role: "approve", scope: "once" },
+              { id: "allow", title: "Approve", role: "approve", scope: "once" },
+              { id: "always", title: "Approve for turn", role: "approve", scope: "turn" },
+              { id: "decline", title: "Decline", role: "deny", scope: "none" },
             ],
           });
           return approvedPromise;
@@ -621,7 +627,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
 
     return {
       cancel: () => activeTurn.cancel(),
-      resume: (approved) => activeTurn.resume(approved),
+      resume: (approved, optionId) => activeTurn.resume(approved, optionId),
     };
   }
 
@@ -629,7 +635,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
     context: TurnContext,
     callbacks: ProviderCallbacks,
     signal: AbortSignal,
-    approve: (kind: "command" | "edit", title: string, detail?: string) => Promise<boolean>,
+    approve: (kind: "command" | "edit" | "read" | "search", title: string, detail?: string) => Promise<boolean>,
   ): Promise<void> {
     const workspace = context.workspace;
     if (!workspace) throw new Error("WORKSPACE_NOT_CONFIGURED: Tivano Code requires an authorized workspace");
@@ -659,6 +665,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
       ...(context.additionalDirectories ? { additionalDirectories: context.additionalDirectories } : {}),
       ...(context.deniesShell ? { deniesShell: true } : {}),
       ...(context.runtimeMode ? { runtimeMode: context.runtimeMode } : {}),
+      ...(context.interactionMode ? { interactionMode: context.interactionMode } : {}),
       approve,
       activity: (activity) => callbacks.onToolActivity?.(activity),
       fileChanges: (paths) => callbacks.onFileChanges?.(paths),
@@ -674,9 +681,12 @@ export class TivanoCodeProvider implements ProviderAdapter {
     for (let roundNumber = 0; roundNumber < MAX_ROUNDS_PER_TURN; roundNumber++) {
       if (signal.aborted) return;
       await this.compactStateIfNeeded(context.threadId, state, resolved, system, signal);
-      const activeForWire = this.activeMessages(state);
-      const estimatedForWire = estimateMessagesTokens(activeForWire, system);
-      const requestMessages = applySoftMasking(activeForWire, estimatedForWire, resolved.model.contextWindow);
+      const buildRequestMessages = (forceMask = false) => {
+        const activeForWire = this.activeMessages(state);
+        const estimatedForWire = estimateMessagesTokens(activeForWire, system);
+        return applySoftMasking(activeForWire, estimatedForWire, resolved.model.contextWindow, forceMask);
+      };
+      let requestMessages = buildRequestMessages();
       let roundText = "";
       let roundThinking = "";
       let roundThinkingSignature: string | undefined;
@@ -733,16 +743,40 @@ export class TivanoCodeProvider implements ProviderAdapter {
           }
         }
       };
-      await this.streamWithRetries(
-        streamRound,
-        signal,
-        () => roundHadWireEvents,
-        () => roundHadVisibleOutput,
-        (hadVisibleOutput) => {
-          callbacks.onNotice?.(`${resolved.endpoint.name} lost the connection while answering. That reply was cut off, and this response is restarting.`, "warning");
-          if (hadVisibleOutput) callbacks.onMessageText?.(++outputSeq, finalText);
-        },
-      );
+      let contextRecoveryAttempted = false;
+      for (;;) {
+        try {
+          await this.streamWithRetries(
+            streamRound,
+            signal,
+            () => roundHadWireEvents,
+            () => roundHadVisibleOutput,
+            (hadVisibleOutput) => {
+              callbacks.onNotice?.(`${resolved.endpoint.name} lost the connection while answering. That reply was cut off, and this response is restarting.`, "warning");
+              if (hadVisibleOutput) callbacks.onMessageText?.(++outputSeq, finalText);
+            },
+          );
+          break;
+        } catch (error) {
+          if (signal.aborted || !(error instanceof TivanoCodeWireError) || error.kind !== "context-length" || contextRecoveryAttempted) throw error;
+          contextRecoveryAttempted = true;
+          const previousCompactionId = state.compactedBeforeId;
+          const previousSummary = state.compactionSummary;
+          const previousMaskedEstimate = estimateMessagesTokens(requestMessages, system);
+          if (roundHadVisibleOutput) callbacks.onMessageText?.(++outputSeq, finalText);
+          await this.compactStateIfNeeded(context.threadId, state, resolved, system, signal, true);
+          const compactionChanged = state.compactedBeforeId !== previousCompactionId || state.compactionSummary !== previousSummary;
+          requestMessages = buildRequestMessages(true);
+          const maskedEstimate = estimateMessagesTokens(requestMessages, system);
+          if (compactionChanged) {
+            callbacks.onNotice?.("Context compacted automatically after hitting the context limit.", "info");
+          } else if (maskedEstimate < previousMaskedEstimate) {
+            callbacks.onNotice?.("Older tool outputs were condensed to fit the context window.", "info");
+          } else {
+            throw error;
+          }
+        }
+      }
       if (signal.aborted) return;
       if (roundThinking) callbacks.onReasoning?.({ itemId: `thinking-${context.turnId}`, done: true, finalText: roundThinking });
       const assistant: AgentMessage = {
@@ -767,16 +801,28 @@ export class TivanoCodeProvider implements ProviderAdapter {
         return { callID: call.id, name: call.name, output: result.output, ...(result.isError ? { isError: true } : {}) };
       };
       const readOnly = (call: AgentToolCall) => call.name === "read_file" || call.name === "list_files" || call.name === "search_text";
-      let results: Awaited<ReturnType<typeof executeOne>>[] = [];
-      if (roundCalls.every(readOnly)) {
-        // Frozen AgentLoop batches a read-only round concurrently while
-        // preserving the model's call order in the replayed tool message.
-        results = await Promise.all(roundCalls.map(executeOne));
-      } else {
-        for (const call of roundCalls) {
-          if (signal.aborted) return;
+      const batchableRead = (call: AgentToolCall) => readOnly(call) && !tools.approvalRequiredForTool(call.name);
+      const results: Awaited<ReturnType<typeof executeOne>>[] = [];
+      // Frozen AgentLoop batching: consecutive approval-free read-only calls
+      // run concurrently (at most four in flight) while every mutating,
+      // unknown, or approval-bearing call is a serial barrier. Result order
+      // still follows the model's call order exactly.
+      let callIndex = 0;
+      while (callIndex < roundCalls.length) {
+        if (signal.aborted) return;
+        const call = roundCalls[callIndex]!;
+        if (!batchableRead(call)) {
           results.push(await executeOne(call));
+          callIndex += 1;
+          continue;
         }
+        let end = callIndex;
+        while (end < roundCalls.length && batchableRead(roundCalls[end]!)) end += 1;
+        for (let batchStart = callIndex; batchStart < end; batchStart += 4) {
+          if (signal.aborted) return;
+          results.push(...await Promise.all(roundCalls.slice(batchStart, Math.min(end, batchStart + 4)).map(executeOne)));
+        }
+        callIndex = end;
       }
       if (signal.aborted) return;
       state.messages.push({ id: randomUUID(), role: "tool", content: "", toolResults: results });

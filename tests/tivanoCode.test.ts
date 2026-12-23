@@ -212,9 +212,9 @@ describe("P2-89 wire transports", () => {
   });
 
   it("posts the Responses shape and parses function-call output items", async () => {
-    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const calls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
     const fetchImpl: TivanoCodeFetch = async (url, init) => {
-      calls.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
+      calls.push({ url, headers: init.headers, body: JSON.parse(init.body) as Record<string, unknown> });
       return sseResponse([
         'data: {"type":"response.output_text.delta","delta":"answer"}',
         '',
@@ -234,6 +234,7 @@ describe("P2-89 wire transports", () => {
       tools: [],
     }, fetchImpl));
     expect(calls[0]?.url).toBe("https://responses.invalid/v1/responses");
+    expect(calls[0]?.headers.accept).toBe("text/event-stream");
     expect(calls[0]?.body.instructions).toBe("system");
     expect(calls[0]?.body.input).toEqual([{ type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] }]);
     expect(events.some((event) => event.type === "toolCall" && event.call.id === "fc1")).toBe(true);
@@ -256,6 +257,8 @@ describe("P2-89 wire transports", () => {
         'data: {"type":"content_block_stop","index":1}',
         '',
         'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}',
+        '',
+        'data: {"type":"message_stop"}',
         '',
       ].join("\n"));
     };
@@ -318,6 +321,22 @@ describe("P2-89 wire transports", () => {
     const context = streamTivanoCode(request, async () => sseResponse("maximum context length exceeded", 400));
     await expect(collect(context)).rejects.toMatchObject({ kind: "context-length" });
     expect(new TivanoCodeWireError("transport", "x").name).toBe("TivanoCodeWireError");
+  });
+
+  it("rejects truncated streams that end before the protocol terminal event", async () => {
+    const base = {
+      apiKey: "synthetic-key",
+      model: { id: "model-x", name: "Model X", contextWindow: 1000, maxOutputTokens: 100 },
+      systemPrompt: "system",
+      messages: [],
+      tools: [],
+    };
+    const chat = streamTivanoCode({ ...base, endpoint: endpointFor("openai-chat") }, async () => sseResponse('data: {"choices":[{"delta":{"content":"cut"}}]}'));
+    await expect(collect(chat)).rejects.toMatchObject({ kind: "http", statusCode: 200, message: expect.stringContaining("before [DONE]") });
+    const responses = streamTivanoCode({ ...base, endpoint: endpointFor("openai-responses") }, async () => sseResponse('data: {"type":"response.output_text.delta","delta":"cut"}'));
+    await expect(collect(responses)).rejects.toMatchObject({ kind: "http", statusCode: 200, message: expect.stringContaining("terminal response event") });
+    const anthropic = streamTivanoCode({ ...base, endpoint: endpointFor("anthropic-messages") }, async () => sseResponse('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"cut"}}'));
+    await expect(collect(anthropic)).rejects.toMatchObject({ kind: "http", statusCode: 200, message: expect.stringContaining("before message_stop") });
   });
 });
 
@@ -414,6 +433,99 @@ describe("P2-89 bounded tools and provider round trip", () => {
     await expect(provider.rollback("thread-1", "missing-turn")).rejects.toThrow(/no Tivano Code turn ID/);
     await expect(provider.rollback("thread-1", "turn-1")).resolves.toBe("thread-1");
     expect(provider.hasSession("thread-1")).toBe(true);
+    await provider.dispose();
+  });
+
+  it("recovers once from a context-length rejection by summarizing earlier turns and retrying", async () => {
+    const root = tmp("tivano-code-context-data-");
+    const workspace = tmp("tivano-code-context-ws-");
+    const store = new TivanoCodeStore(root, protector, {});
+    store.upsert({
+      id: "tiny",
+      name: "Tiny",
+      baseURL: "https://tiny.invalid/v1",
+      wireProtocol: "openai-chat",
+      auth: { kind: "none" },
+      models: [{ id: "tiny-model", name: "Tiny Model", contextWindow: 20_000, maxOutputTokens: 512, isDefault: true }],
+      isEnabled: true,
+      autoDiscoverModels: false,
+    });
+
+    let ordinaryRequests = 0;
+    let summaryRequests = 0;
+    let retrySawSummary = false;
+    const fetchImpl: TivanoCodeFetch = async (_url, init) => {
+      const body = JSON.parse(init.body) as { messages?: { role?: string; content?: unknown }[] };
+      const system = String(body.messages?.[0]?.content ?? "");
+      if (system.includes("summarizing an earlier section")) {
+        summaryRequests += 1;
+        return sseResponse([
+          'data: {"choices":[{"delta":{"content":"Earlier work was completed."}}]}',
+          '',
+          'data: {"choices":[{"finish_reason":"stop"}]}',
+          '',
+          'data: [DONE]',
+          '',
+        ].join("\n"));
+      }
+      ordinaryRequests += 1;
+      if (ordinaryRequests === 1) {
+        return sseResponse([
+          'data: {"choices":[{"delta":{"content":"first answer"}}]}',
+          '',
+          'data: {"choices":[{"finish_reason":"stop"}]}',
+          '',
+          'data: [DONE]',
+          '',
+        ].join("\n"));
+      }
+      if (ordinaryRequests === 2) {
+        return sseResponse("maximum context length exceeded", 400);
+      }
+      retrySawSummary = JSON.stringify(body).includes("Earlier work was completed.");
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"recovered answer"}}]}',
+        '',
+        'data: {"choices":[{"finish_reason":"stop"}]}',
+        '',
+        'data: [DONE]',
+        '',
+      ].join("\n"));
+    };
+
+    const provider = new TivanoCodeProvider({ store, dataRoot: root, fetchImpl, sleep: async () => {} });
+    const runTurn = (turnId: string, prompt: string) => new Promise<{ error: string; chunks: string[]; notices: string[] }>((resolve) => {
+      const chunks: string[] = [];
+      const notices: string[] = [];
+      provider.start({
+        prompt,
+        threadId: "thread-context",
+        turnId,
+        providerId: "tivanoCode",
+        workspace: { projectId: "project-1", directory: workspace },
+        runtimeMode: "fullAccess",
+        model: "tiny/tiny-model",
+      }, {
+        onChunk: (_seq, delta) => chunks.push(delta),
+        onApproval: () => {},
+        onDone: () => resolve({ error: "", chunks, notices }),
+        onError: (message) => resolve({ error: message, chunks, notices }),
+        onNotice: (message) => notices.push(message),
+      });
+    });
+
+    const first = await runTurn("turn-a", "first prompt");
+    expect(first.error).toBe("");
+    const second = await runTurn("turn-b", "second prompt");
+    expect(second.error).toBe("");
+    expect(second.chunks.join("")).toBe("recovered answer");
+    expect(second.notices).toContain("Context compacted automatically after hitting the context limit.");
+    expect(ordinaryRequests).toBe(3);
+    expect(summaryRequests).toBe(1);
+    expect(retrySawSummary).toBe(true);
+    const transcript = readFileSync(join(root, "tivano-code", "transcripts", "thread-context.json"), "utf8");
+    expect(transcript).toContain("Earlier work was completed.");
+    expect(transcript).toContain("compactedBeforeId");
     await provider.dispose();
   });
 });

@@ -15,17 +15,21 @@ import { promisify } from "node:util";
 import type { ToolActivity } from "./provider";
 
 const execFileAsync = promisify(execFile);
-const READ_LIMIT = 64_000;
+const READ_LIMIT = 48_000;
 const LIST_LIMIT = 2_000;
-const SEARCH_LIMIT = 200;
-const COMMAND_OUTPUT_LIMIT = 64_000;
+const SEARCH_RESULT_LIMIT = 200;
+const SEARCH_OUTPUT_LIMIT = 24_000;
+const SEARCH_OUTPUT_LINES = 500;
+const COMMAND_OUTPUT_LIMIT = 24_000;
+const COMMAND_OUTPUT_LINES = 500;
 
 export interface TivanoCodeToolContext {
   workspaceDir: string;
   additionalDirectories?: readonly string[];
   deniesShell?: boolean;
   runtimeMode?: "supervised" | "autoAcceptEdits" | "auto" | "fullAccess";
-  approve(kind: "command" | "edit", title: string, detail?: string): Promise<boolean>;
+  interactionMode?: "build" | "plan";
+  approve(kind: "command" | "edit" | "read" | "search", title: string, detail?: string): Promise<boolean>;
   activity(activity: ToolActivity): void;
   fileChanges(paths: readonly string[]): void;
   isCancelled(): boolean;
@@ -41,13 +45,43 @@ export interface TivanoCodeToolResult {
 function utf8SliceHead(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
   const buf = Buffer.from(text, "utf8");
-  return buf.subarray(0, maxBytes).toString("utf8").replace(/[\uFFFD]+$/u, "");
+  const sliced = buf.subarray(0, maxBytes).toString("utf8").replace(/^[\uFFFD]+|[\uFFFD]+$/gu, "");
+  const newline = sliced.lastIndexOf("\n");
+  return newline >= 0 && sliced.length - newline < 200 ? sliced.slice(0, newline) : sliced;
 }
 
-export function truncateTivanoToolOutput(text: string, maxBytes = COMMAND_OUTPUT_LIMIT): string {
+function utf8SliceTail(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
-  const marker = `\n... [truncated ${Buffer.byteLength(text, "utf8") - maxBytes} bytes (${Buffer.byteLength(text, "utf8")} bytes total)] ...\n`;
-  return `${utf8SliceHead(text, Math.max(64, maxBytes - marker.length))}${marker}`;
+  const buf = Buffer.from(text, "utf8");
+  const sliced = buf.subarray(Math.max(0, buf.length - maxBytes)).toString("utf8").replace(/^[\uFFFD]+|[\uFFFD]+$/gu, "");
+  const newline = sliced.indexOf("\n");
+  return newline >= 0 && newline < 200 ? sliced.slice(newline + 1) : sliced;
+}
+
+/** Frozen TivanoCodeTools.truncateModelOutput: preserve both head and tail,
+ *  with explicit line/byte counts and a recovery hint for the model. */
+export function truncateTivanoToolOutput(text: string, maxBytes = COMMAND_OUTPUT_LIMIT, maxLines?: number, hint?: string): string {
+  const originalBytes = Buffer.byteLength(text, "utf8");
+  const hintSuffix = hint ? `; ${hint}` : "";
+  let working = text;
+  if (maxLines !== undefined && maxLines >= 2) {
+    const lines = working.split("\n");
+    if (lines.length > maxLines) {
+      const headCount = Math.floor(maxLines / 2);
+      const tailCount = maxLines - headCount;
+      const omitted = lines.length - maxLines;
+      working = `${lines.slice(0, headCount).join("\n")}\n... [truncated ${omitted} lines (${originalBytes} bytes total)${hintSuffix}] ...\n${lines.slice(-tailCount).join("\n")}`;
+    }
+  }
+  if (Buffer.byteLength(working, "utf8") <= maxBytes || maxBytes <= 256) return working;
+  const markerTemplate = `\n... [truncated ${Buffer.byteLength(working, "utf8") - maxBytes} bytes (${originalBytes} bytes total)${hintSuffix}] ...\n`;
+  const budget = Math.max(64, maxBytes - Buffer.byteLength(markerTemplate, "utf8") - 32);
+  const headBudget = Math.floor(budget / 2);
+  const tailBudget = budget - headBudget;
+  const head = utf8SliceHead(working, headBudget);
+  const tail = utf8SliceTail(working, tailBudget);
+  const omittedBytes = Math.max(0, originalBytes - Buffer.byteLength(head, "utf8") - Buffer.byteLength(tail, "utf8"));
+  return `${head}\n... [truncated ${omittedBytes} bytes (${originalBytes} bytes total)${hintSuffix}] ...\n${tail}`;
 }
 
 function canonical(dir: string): string {
@@ -243,6 +277,13 @@ export class TivanoCodeTools {
     const file = this.resolvePath(String(args.path ?? ""));
     const display = this.displayPath(file);
     this.emit(callId, "read", display, "started");
+    if (this.requiresApproval("read")) {
+      const approved = await this.context.approve("read", `Read ${display}`, String(args.path ?? ""));
+      if (!approved) {
+        this.emit(callId, "read", display, "declined");
+        return { output: "The user declined this action. Ask how to proceed instead of retrying it.", isError: true };
+      }
+    }
     const text = readFileSync(file, "utf8");
     let body = text;
     if (args.start_line !== undefined || args.line_count !== undefined) {
@@ -258,7 +299,7 @@ export class TivanoCodeTools {
     } else if (Array.from(text).length > 60_000) {
       body = `${Array.from(text).slice(0, 60_000).join("")}\n…(truncated, ${Array.from(text).length} chars total; read the rest with start_line and line_count)`;
     }
-    const output = truncateTivanoToolOutput(body, READ_LIMIT);
+    const output = truncateTivanoToolOutput(body, READ_LIMIT, undefined, "use start_line and line_count to read a narrower range");
     this.emit(callId, "read", display, "completed", output);
     return { output: output || "(empty file)" };
   }
@@ -266,7 +307,14 @@ export class TivanoCodeTools {
   private async listFiles(args: Record<string, unknown>, callId: string): Promise<TivanoCodeToolResult> {
     const dir = this.resolvePath(String(args.path ?? "."));
     const display = this.displayPath(dir);
-    this.emit(callId, "read", display, "started");
+    this.emit(callId, "search", display, "started");
+    if (this.requiresApproval("search")) {
+      const approved = await this.context.approve("search", display, String(args.path ?? ""));
+      if (!approved) {
+        this.emit(callId, "search", display, "declined");
+        return { output: "The user declined this action. Ask how to proceed instead of retrying it.", isError: true };
+      }
+    }
     if (!statSync(dir).isDirectory()) throw new Error("Path is not a directory.");
     const recursive = args.recursive === true;
     const rows: string[] = [];
@@ -281,8 +329,8 @@ export class TivanoCodeTools {
       }
     };
     visit(dir, 0);
-    const output = rows.join("\n") || "(empty directory)";
-    this.emit(callId, "read", display, "completed", output);
+    const output = truncateTivanoToolOutput(rows.join("\n") || "(empty directory)", SEARCH_OUTPUT_LIMIT, SEARCH_OUTPUT_LINES, "pass a subdirectory path");
+    this.emit(callId, "search", display, "completed", output);
     return { output };
   }
 
@@ -292,10 +340,17 @@ export class TivanoCodeTools {
     const root = this.resolvePath(String(args.path ?? "."));
     const display = this.displayPath(root);
     this.emit(callId, "search", `${pattern} in ${display}`, "started");
+    if (this.requiresApproval("search")) {
+      const approved = await this.context.approve("search", `Search for “${pattern}”`, String(args.path ?? ""));
+      if (!approved) {
+        this.emit(callId, "search", `${pattern} in ${display}`, "declined");
+        return { output: "The user declined this action. Ask how to proceed instead of retrying it.", isError: true };
+      }
+    }
     const regex = args.regex === true ? new RegExp(pattern, "u") : null;
     const rows: string[] = [];
     const scanFile = (file: string) => {
-      if (rows.length >= SEARCH_LIMIT) return;
+      if (rows.length >= SEARCH_RESULT_LIMIT) return;
       let text = "";
       try {
         if (statSync(file).size > 1_000_000) return;
@@ -303,13 +358,13 @@ export class TivanoCodeTools {
       } catch { return; }
       const lines = text.split(/\r?\n/u);
       for (const [index, line] of lines.entries()) {
-        if (rows.length >= SEARCH_LIMIT) return;
+        if (rows.length >= SEARCH_RESULT_LIMIT) return;
         if (regex ? regex.test(line) : line.includes(pattern))
           rows.push(`${this.displayPath(file)}:${index + 1}: ${line.slice(0, 500)}`);
       }
     };
     const visit = (current: string, depth: number) => {
-      if (rows.length >= SEARCH_LIMIT || depth > 8) return;
+      if (rows.length >= SEARCH_RESULT_LIMIT || depth > 8) return;
       const st = statSync(current);
       if (st.isFile()) { scanFile(current); return; }
       if (!st.isDirectory()) return;
@@ -319,17 +374,25 @@ export class TivanoCodeTools {
       }
     };
     visit(root, 0);
-    const output = rows.join("\n") || "No matches.";
+    const output = truncateTivanoToolOutput(rows.join("\n") || "No matches.", SEARCH_OUTPUT_LIMIT, SEARCH_OUTPUT_LINES, "narrow the search pattern or path");
     this.emit(callId, "search", `${pattern} in ${display}`, "completed", output);
     return { output };
   }
 
-  private editApprovalMode(): boolean {
-    return this.context.runtimeMode === "supervised";
+  private requiresApproval(kind: "command" | "edit" | "read" | "search"): boolean {
+    if (this.context.interactionMode === "plan" && (kind === "command" || kind === "edit")) return true;
+    if (this.context.runtimeMode === "supervised") return true;
+    if (this.context.runtimeMode === "autoAcceptEdits" || this.context.runtimeMode === "auto") return kind === "command";
+    return false;
   }
 
-  private commandApprovalMode(): boolean {
-    return this.context.runtimeMode === "supervised" || this.context.runtimeMode === "autoAcceptEdits" || this.context.runtimeMode === "auto";
+  approvalRequiredForTool(name: string): boolean {
+    const kind = name === "read_file" ? "read" as const
+      : name === "list_files" || name === "search_text" ? "search" as const
+      : name === "write_file" || name === "edit_file" ? "edit" as const
+      : name === "run_command" ? "command" as const
+      : undefined;
+    return kind === undefined || this.requiresApproval(kind);
   }
 
   private async writeFile(args: Record<string, unknown>, callId: string): Promise<TivanoCodeToolResult> {
@@ -337,7 +400,7 @@ export class TivanoCodeTools {
     const content = String(args.content ?? "");
     const display = this.displayPath(file);
     this.emit(callId, "edit", display, "started");
-    if (this.editApprovalMode()) {
+    if (this.requiresApproval("edit")) {
       const approved = await this.context.approve("edit", display, `Write ${display} (${Buffer.byteLength(content, "utf8")} bytes).`);
       if (!approved) {
         this.emit(callId, "edit", display, "declined");
@@ -365,7 +428,7 @@ export class TivanoCodeTools {
     if (first < 0) throw new Error(`That exact text was not found in ${display}. Read the file and copy it exactly.`);
     const occurrences = before.split(oldText).length - 1;
     if (occurrences !== 1) throw new Error(`That text appears ${occurrences} times in ${display}. Include more context so it matches once.`);
-    if (this.editApprovalMode()) {
+    if (this.requiresApproval("edit")) {
       const approved = await this.context.approve("edit", display, `Edit ${display}.`);
       if (!approved) {
         this.emit(callId, "edit", display, "declined");
@@ -385,7 +448,7 @@ export class TivanoCodeTools {
     if (!command) throw new Error("Command is empty.");
     if (this.context.deniesShell) return { output: "Shell command execution is disabled in this session.", isError: true };
     this.emit(callId, "command", command, "started");
-    if (this.commandApprovalMode()) {
+    if (this.requiresApproval("command")) {
       const approved = await this.context.approve("command", command, `Run in ${this.displayPath(this.context.workspaceDir)}.`);
       if (!approved) {
         this.emit(callId, "command", command, "declined");
@@ -405,14 +468,14 @@ export class TivanoCodeTools {
       const combined = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`.trim();
       const timeline = truncateTivanoToolOutput(combined, 12_000);
       this.emit(callId, "command", command, "completed", timeline);
-      return { output: combined ? `exit 0\n${truncateTivanoToolOutput(combined)}` : "(exit 0, no output)" };
+      return { output: combined ? `exit 0\n${truncateTivanoToolOutput(combined, COMMAND_OUTPUT_LIMIT, COMMAND_OUTPUT_LINES)}` : "(exit 0, no output)" };
     } catch (error) {
       const err = error as Error & { stdout?: string; stderr?: string; code?: number };
       const combined = `${err.stdout ?? ""}${err.stderr ? `\n${err.stderr}` : ""}`.trim();
       const exitCode = typeof err.code === "number" ? err.code : 1;
       const timeline = truncateTivanoToolOutput(combined || err.message, 12_000);
       this.emit(callId, "command", command, "failed", timeline);
-      return { output: combined ? `exit ${exitCode}\n${truncateTivanoToolOutput(combined)}` : `(exit ${exitCode}, no output)`, isError: true };
+      return { output: combined ? `exit ${exitCode}\n${truncateTivanoToolOutput(combined, COMMAND_OUTPUT_LIMIT, COMMAND_OUTPUT_LINES)}` : `(exit ${exitCode}, no output)`, isError: true };
     }
   }
 }
