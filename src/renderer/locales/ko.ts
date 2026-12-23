@@ -1563,6 +1563,7 @@ export const ko: Record<string, string> = {
   "Signed in through Codex CLI": "Codex CLI를 통해 로그인됨",
   "Not signed in": "로그인되지 않음",
   "Installed · %@": "설치됨 · %@",
+  "Claude Code": "Claude Code",
   "Claude Code's recommended model": "Claude Code 권장 모델",
   "Fable 5.2 · Most capable for your hardest and longest-running tasks": "Fable 5.2 · 가장 어렵고 오래 걸리는 작업에 최적화된 최고 성능 모델",
   "Fable 5.1 · Most capable for your hardest and longest-running tasks": "Fable 5.1 · 가장 어렵고 오래 걸리는 작업에 최적화된 최고 성능 모델",

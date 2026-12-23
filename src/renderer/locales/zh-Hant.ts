@@ -1563,6 +1563,7 @@ export const zhHant: Record<string, string> = {
   "Signed in through Codex CLI": "已透過 Codex CLI 登入",
   "Not signed in": "未登入",
   "Installed · %@": "已安裝 · %@",
+  "Claude Code": "Claude Code",
   "Claude Code's recommended model": "Claude Code 推薦的模型",
   "Fable 5.2 · Most capable for your hardest and longest-running tasks": "Fable 5.2 · 面對最困難、耗時最長的任務時效能最強",
   "Fable 5.1 · Most capable for your hardest and longest-running tasks": "Fable 5.1 · 面對最困難、耗時最長的任務時效能最強",

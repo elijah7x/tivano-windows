@@ -1563,6 +1563,7 @@ export const fr: Record<string, string> = {
   "Signed in through Codex CLI": "Connecté via Codex CLI",
   "Not signed in": "Non connecté",
   "Installed · %@": "Installé · %@",
+  "Claude Code": "Claude Code",
   "Claude Code's recommended model": "Modèle recommandé par Claude Code",
   "Fable 5.2 · Most capable for your hardest and longest-running tasks": "Fable 5.2 · Le plus performant pour vos tâches les plus complexes et les plus longues",
   "Fable 5.1 · Most capable for your hardest and longest-running tasks": "Fable 5.1 · Le plus performant pour vos tâches les plus complexes et les plus longues",

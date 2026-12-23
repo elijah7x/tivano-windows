@@ -1563,6 +1563,7 @@ export const ja: Record<string, string> = {
   "Signed in through Codex CLI": "Codex CLI でサインイン済み",
   "Not signed in": "サインインしていません",
   "Installed · %@": "インストール済み · %@",
+  "Claude Code": "Claude Code",
   "Claude Code's recommended model": "Claude Code の推奨モデル",
   "Fable 5.2 · Most capable for your hardest and longest-running tasks": "Fable 5.2 · 最も困難で長時間のタスクに最適な高性能モデル",
   "Fable 5.1 · Most capable for your hardest and longest-running tasks": "Fable 5.1 · 最も困難で長時間のタスクに最適な高性能モデル",
