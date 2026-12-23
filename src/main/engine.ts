@@ -180,6 +180,7 @@ import type {
   ChimeraCasting,
   ChimeraCastingRow,
   CodexInfo,
+  CopilotInfo,
   DevinInfo,
   GrokInfo,
   CodexModelCatalog,
@@ -1022,6 +1023,8 @@ export class Engine {
   grokInfo?: GrokInfo;
   /** Devin runtime status for AppInfo — supplied by bootstrap (index.ts). */
   devinInfo?: DevinInfo;
+  /** Copilot runtime status for AppInfo — supplied by bootstrap (index.ts). */
+  copilotInfo?: CopilotInfo;
   /** P2-51: OS system accent color (6-char uppercase RGB hex or null)
    *  supplied and kept current by the Electron main bootstrap. */
   systemAccentColor: string | null = null;
@@ -1123,6 +1126,7 @@ export class Engine {
       ...(this.codexInfo ? { codex: this.codexInfo } : {}),
       ...(this.grokInfo ? { grok: this.grokInfo } : {}),
       ...(this.devinInfo ? { devin: this.devinInfo } : {}),
+      ...(this.copilotInfo ? { copilot: this.copilotInfo } : {}),
       ...(this.recoveredFrom ? { recoveredFrom: this.recoveredFrom } : {}),
       ...(this.recoveredSegmentsFrom
         ? { recoveredSegmentsFrom: this.recoveredSegmentsFrom }
@@ -11856,6 +11860,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
             ),
             ...(thread.codexModel ? { model: thread.codexModel } : {}),
             ...(hydraPolicy !== undefined ? { hydraPolicy } : {}),
+            removedTurnCount: removed.size,
           },
         );
         this.assertMutable();

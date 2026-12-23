@@ -177,6 +177,7 @@ export interface AcpApprovalEvent {
   kind: "command" | "fileChange" | "tool" | "plan";
   title: string;
   detail?: string;
+  reason?: string;
   options: AcpApprovalOption[];
   toolItemID?: string;
 }
@@ -192,7 +193,7 @@ export interface AcpToolUpdate {
   title?: string;
   detail?: string;
   edits?: { path: string; old: string; new: string }[];
-  status?: "running" | "completed" | "failed";
+  status?: "running" | "completed" | "failed" | "declined";
   output?: string;
   exitCode?: number;
   images?: unknown[];

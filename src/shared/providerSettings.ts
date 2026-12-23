@@ -365,6 +365,57 @@ function claudeEntry(info: AppInfo): ProviderEntry {
   };
 }
 
+function copilotEntry(info: AppInfo): ProviderEntry {
+  const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "copilot")!;
+  const runtime = info.copilot ?? null;
+  const state = runtime?.state ?? "unconfigured";
+  const signedIn = runtime?.auth === "signedIn";
+  const signedOut = runtime?.auth === "signedOut";
+  const checking = runtime?.authChecking === true;
+  const status: ProviderListStatus =
+    state === "unconfigured"
+      ? "notInstalled"
+      : state === "unsupported" || runtime?.reason || signedOut || (!signedIn && !checking)
+        ? "attention"
+        : signedIn
+          ? "ready"
+          : "attention";
+  return {
+    id: spec.id,
+    name: spec.name,
+    route: `${spec.agentName} · ${spec.accountLabel}`,
+    group: "agentCLI",
+    status,
+    reason: runtime?.reason,
+    version: runtime?.cliVersion && runtime.cliVersion !== "unknown" ? runtime.cliVersion : undefined,
+    executable: runtime?.executable ?? null,
+    runtimeState: state,
+    accounts:
+      state === "unconfigured"
+        ? []
+        : [
+          {
+            id: "copilot-cli",
+            title: signedIn ? "Signed in through Copilot CLI" : "Default account",
+            detail: runtime?.authMessage,
+            active: true,
+          },
+        ],
+    agentName: spec.agentName,
+    accountLabel: spec.accountLabel,
+    executableName: spec.executableName,
+    loginCommand: spec.loginCommand,
+    installCommand: spec.installCommand,
+    installUrl: spec.installUrl,
+    supportsSignIn: spec.supportsSignIn,
+    windowsSupported: state !== "unconfigured",
+    signedOut,
+    checking,
+    ...(runtime?.auth ? { auth: runtime.auth } : {}),
+    ...(runtime?.authMessage ? { authMessage: runtime.authMessage } : {}),
+  };
+}
+
 function acpCliEntry(info: AppInfo, id: "commandcode" | "minimaxCode" | "dsh"): ProviderEntry {
   const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === id)!;
   const entry = specEntry(spec, "agentCLI");
@@ -509,6 +560,8 @@ export function providerEntries(info: AppInfo, setup: CodexSetupState | null): P
             ? devinEntry(info)
           : spec.id === "kimi"
             ? kimiEntry(info)
+          : spec.id === "copilot"
+            ? copilotEntry(info)
           : spec.id === "commandcode" || spec.id === "minimaxCode" || spec.id === "dsh"
             ? acpCliEntry(info, spec.id)
             : specEntry(spec, "agentCLI"),
