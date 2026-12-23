@@ -18,6 +18,7 @@ import {
   type AcpSessionEvent,
   type AcpSessionOptions,
 } from "../src/main/acpSession";
+import { MINIMAX_CLOSE_MESSAGE } from "../src/main/acpMiniMax";
 import type { ProviderKind } from "../src/shared/types";
 
 const fixture = fileURLToPath(new URL("./fixtures/acp-opencode.mjs", import.meta.url));
@@ -150,7 +151,7 @@ function makeProvider(workspace: string, logPath: string, extraEnv: Record<strin
     synthetic: true,
     executable: process.execPath,
     clientVersion: "acp-test",
-    environment: { ...systemEnv(), ACP_FAKE_LOG: logPath, ...extraEnv },
+    environment: { ...systemEnv(), ACP_FAKE_LOG: logPath, ACP_FAKE_PROVIDER: providerKind, ...extraEnv },
     makeConfiguration: () => ({ launchSpacingMs: 0, ...seed }),
     sessionOptions: sessionOptions(),
   });
@@ -478,6 +479,251 @@ describe("Grok Build ACP provider through the offline fake peer", () => {
     const methods = readLog(logPath).filter((row) => row.type === "request").map((row) => row.method);
     expect(methods).toContain("session/load");
     expect(methods).not.toContain("session/new");
+    await session.stopAndWait(2000);
+  }, 15000);
+});
+
+describe("P2-92 provider-specific ACP fake peers", () => {
+  it("Command Code catalog probing walks effort scales, restores the original model, and never sends a prompt", async () => {
+    const { workspace, logPath } = tempWorkspace("command-catalog");
+    const provider = makeProvider(workspace, logPath, {}, {}, "commandcode");
+    const catalog = await provider.modelCatalog();
+    expect(catalog?.map((row) => row.id)).toEqual(["command-large", "command-small"]);
+    expect(catalog?.map((row) => row.efforts)).toEqual([
+      ["low", "medium", "high"],
+      ["low", "medium", "high"],
+    ]);
+    expect(catalog?.[0]?.isDefault).toBe(true);
+    expect(catalog?.[1]?.isDefault).toBe(false);
+    const log = readLog(logPath);
+    expect(log.some((row) => row.type === "prompt")).toBe(false);
+    expect(log.some((row) => row.type === "config" && row.configId === "mode")).toBe(false);
+    const modelWrites = log.filter((row) => row.type === "config" && row.configId === "model").map((row) => row.value);
+    expect(modelWrites).toEqual(["command-small", "command-large"]);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("DeepSeek Harness catalog probing filters keyless routes and restores the original route-qualified model", async () => {
+    const { workspace, logPath } = tempWorkspace("dsh-catalog");
+    const provider = makeProvider(workspace, logPath, {}, {}, "dsh");
+    const catalog = await provider.modelCatalog();
+    expect(catalog?.map((row) => row.id)).toEqual([
+      '["deepseek-account","deepseek-flash"]',
+      '["deepseek-account","deepseek-v4-pro"]',
+    ]);
+    expect(catalog?.map((row) => row.efforts)).toEqual([
+      ["low", "medium", "high"],
+      ["low", "medium", "high"],
+    ]);
+    expect(catalog?.[0]?.isDefault).toBe(true);
+    const log = readLog(logPath);
+    expect(log.some((row) => row.type === "prompt")).toBe(false);
+    const modelWrites = log.filter((row) => row.type === "config" && row.configId === "model").map((row) => row.value);
+    expect(modelWrites).toEqual(['["deepseek-account","deepseek-v4-pro"]', '["deepseek-account","deepseek-flash"]']);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("MiniMax Code catalog probing applies no persisted permission and sends no prompt", async () => {
+    const { workspace, logPath } = tempWorkspace("minimax-catalog");
+    const provider = makeProvider(workspace, logPath, {}, {}, "minimaxCode");
+    const catalog = await provider.modelCatalog();
+    expect(catalog?.map((row) => row.id)).toEqual(["MiniMax-M2.5", "MiniMax-M2.5:thinking"]);
+    expect(catalog?.map((row) => row.efforts)).toEqual([
+      ["low", "medium", "high"],
+      ["low", "medium", "high"],
+    ]);
+    const log = readLog(logPath);
+    expect(log.some((row) => row.type === "prompt")).toBe(false);
+    expect(log.some((row) => row.type === "config" && row.configId === "permissionMode")).toBe(false);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("DeepSeek Harness resumes exactly, receives its permission environment, and filters route-qualified models without a key", async () => {
+    const { workspace, logPath } = tempWorkspace("dsh");
+    const provider = makeProvider(workspace, logPath, {}, { resumeID: "saved-dsh-session" }, "dsh");
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "dsh basic", {
+      providerId: "dsh",
+      model: '["deepseek-account","deepseek-flash"]',
+    }), cb);
+    await expect(state.terminal).resolves.toBe("done");
+
+    const catalog = provider.cachedModelCatalog();
+    expect(catalog?.map((row) => row.id)).toEqual([
+      '["deepseek-account","deepseek-flash"]',
+      '["deepseek-account","deepseek-v4-pro"]',
+    ]);
+    expect(catalog?.map((row) => row.name)).toEqual(["V4.1 Flash", "V4 Pro"]);
+    expect(catalog?.[0]?.isDefault).toBe(true);
+
+    const log = readLog(logPath);
+    expect(log[0]).toMatchObject({ type: "fixture-started", argv: ["--profile", "acp"], permissionMode: "workspace-write" });
+    const methods = log.filter((row) => row.type === "request").map((row) => row.method);
+    expect(methods).toContain("session/resume");
+    expect(methods).not.toContain("session/load");
+    expect(methods).not.toContain("session/new");
+    expect(log.some((row) => row.type === "config" && row.configId === "mode")).toBe(false);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("MiniMax Code validates its handshake, resumes, applies process permission, exact model and exact effort", async () => {
+    const { workspace, logPath } = tempWorkspace("minimax");
+    const provider = makeProvider(workspace, logPath, {}, { resumeID: "saved-minimax-session" }, "minimaxCode");
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "minimax basic", {
+      providerId: "minimaxCode",
+      model: "MiniMax-M2.5",
+      effort: "high",
+    }), cb);
+    await expect(state.terminal).resolves.toBe("done");
+
+    expect(provider.cachedModelCatalog()?.map((row) => row.id)).toEqual([
+      "MiniMax-M2.5",
+      "MiniMax-M2.5:thinking",
+    ]);
+    const log = readLog(logPath);
+    const methods = log.filter((row) => row.type === "request").map((row) => row.method);
+    expect(methods).toContain("session/resume");
+    expect(methods).not.toContain("session/load");
+    expect(log.some((row) => row.type === "config" && row.configId === "permissionMode" && row.value === "default")).toBe(true);
+    expect(log.some((row) => row.type === "config" && row.configId === "reasoning_effort" && row.value === "high")).toBe(true);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("MiniMax Code treats scalar rawOutput as tool output", async () => {
+    const { workspace, logPath } = tempWorkspace("minimax-raw");
+    const provider = makeProvider(workspace, logPath, {}, {}, "minimaxCode");
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "minimax-raw", {
+      providerId: "minimaxCode",
+      model: "MiniMax-M2.5",
+    }), cb);
+    await expect(state.terminal).resolves.toBe("done");
+    expect(state.tools.some((tool) => tool.status === "completed" && String(tool.detail).includes("synthetic raw minimax output"))).toBe(true);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("MiniMax Code reports process exit with fixed text instead of provider stderr", async () => {
+    const { workspace, logPath } = tempWorkspace("minimax-exit");
+    const environment = { ...systemEnv(), ACP_FAKE_LOG: logPath, ACP_FAKE_PROVIDER: "minimaxCode" };
+    const session = new AcpSession(
+      baseConfiguration(workspace, logPath, { provider: "minimaxCode", environment }),
+      sessionOptions(),
+    );
+    cleanups.push(async () => { await session.stopAndWait(2000); });
+    await session.start();
+    const events: AcpSessionEvent[] = [];
+    session.onEvent = (event) => events.push(event);
+    await session.send({ text: "exit-after-turn", runtimeMode: "supervised", interactionMode: "build" });
+    await waitFor(() => events.find((event) => event.type === "exited"));
+    const exited = events.find((event) => event.type === "exited");
+    expect(exited).toMatchObject({ error: MINIMAX_CLOSE_MESSAGE });
+    expect(JSON.stringify(events)).not.toContain("synthetic provider stderr detail");
+    await session.stopAndWait(2000);
+  }, 15000);
+
+  it("Command Code resumes, applies the frozen session mode map, and auto-approves a proven read-only shell command in auto mode", async () => {
+    const { workspace, logPath } = tempWorkspace("commandcode");
+    const provider = makeProvider(workspace, logPath, {}, { resumeID: "saved-command-session" }, "commandcode");
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "ask-readonly-approval", {
+      providerId: "commandcode",
+      model: "command-large",
+      runtimeMode: "auto",
+    }), cb);
+    await expect(state.terminal).resolves.toBe("done");
+
+    expect(state.approvals).toEqual([]);
+    expect(state.chunks.join("")).toContain("permission:allow-once");
+    const log = readLog(logPath);
+    const methods = log.filter((row) => row.type === "request").map((row) => row.method);
+    expect(methods).toContain("session/resume");
+    expect(methods).not.toContain("session/load");
+    expect(log.some((row) => row.type === "config" && row.configId === "mode" && row.value === "auto-accept")).toBe(true);
+    const response = log.find((row) => row.type === "client-response" && row.request === "perm-1");
+    expect(response).toMatchObject({ result: { outcome: { outcome: "selected", optionId: "allow-once" } } });
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("Command Code reports input, output and cached-input token-spend accounting", async () => {
+    const { workspace, logPath } = tempWorkspace("commandcode-spend");
+    const environment = { ...systemEnv(), ACP_FAKE_LOG: logPath, ACP_FAKE_PROVIDER: "commandcode" };
+    const session = new AcpSession(
+      baseConfiguration(workspace, logPath, { provider: "commandcode", environment }),
+      sessionOptions(),
+    );
+    cleanups.push(async () => { await session.stopAndWait(2000); });
+    await session.start();
+    const events: AcpSessionEvent[] = [];
+    session.onEvent = (event) => events.push(event);
+    await session.send({ text: "command spend", runtimeMode: "supervised", interactionMode: "build" });
+    await waitFor(() => events.find((event) => event.type === "turnCompleted"));
+    expect(events).toContainEqual({
+      type: "tokenSpend",
+      totalTokens: 23,
+      inputTokens: 11,
+      outputTokens: 7,
+      cachedInputTokens: 3,
+      model: "command-large",
+    });
+    await session.stopAndWait(2000);
+  }, 15000);
+
+  it("Command Code emits usage-limit state and the reset-aware provider message", async () => {
+    const { workspace, logPath } = tempWorkspace("commandcode-usage");
+    const environment = { ...systemEnv(), ACP_FAKE_LOG: logPath, ACP_FAKE_PROVIDER: "commandcode" };
+    const session = new AcpSession(
+      baseConfiguration(workspace, logPath, { provider: "commandcode", environment }),
+      sessionOptions(),
+    );
+    cleanups.push(async () => { await session.stopAndWait(2000); });
+    await session.start();
+    const events: AcpSessionEvent[] = [];
+    session.onEvent = (event) => events.push(event);
+    await session.send({ text: "usage-limit", runtimeMode: "supervised", interactionMode: "build" });
+    await waitFor(() => events.find((event) => event.type === "turnCompleted"));
+    expect(events.some((event) => event.type === "usageLimit" && event.resetsAt === Date.parse("2027-01-02T03:04:05.000Z"))).toBe(true);
+    expect(events).toContainEqual({
+      type: "turnCompleted",
+      status: "failed",
+      error: "Synthetic Command Code usage window is exhausted.",
+    });
+    await session.stopAndWait(2000);
+  }, 15000);
+});
+
+describe("DeepSeek Harness guarded final reports", () => {
+  it("writes Tivano's report guard patch and waits for the synthetic ready notification before sending", async () => {
+    const { workspace, logPath } = tempWorkspace("dsh-report-guard");
+    const stateDirectory = join(workspace, "state");
+    const environment = {
+      ...systemEnv(),
+      ACP_FAKE_LOG: logPath,
+      ACP_FAKE_PROVIDER: "dsh",
+      ACP_FAKE_REPORT_GUARD: "1",
+    };
+    const session = new AcpSession(
+      baseConfiguration(workspace, logPath, {
+        provider: "dsh",
+        environment,
+        stateDirectory,
+        dshFinalReport: true,
+      }),
+      sessionOptions(),
+    );
+    cleanups.push(async () => { await session.stopAndWait(2000); });
+    await session.start();
+    const events: AcpSessionEvent[] = [];
+    session.onEvent = (event) => events.push(event);
+    await session.send({ text: "final report", runtimeMode: "supervised", interactionMode: "build", isFinalReport: true });
+    await waitFor(() => events.find((event) => event.type === "turnCompleted"));
+    expect(events).toContainEqual({ type: "turnCompleted", status: "completed" });
+    const started = readLog(logPath)[0] ?? {};
+    expect(started.type).toBe("fixture-started");
+    expect(started.argv).toContain("--profile");
+    expect(started.argv).toContain("--patch");
+    expect(readFileSync(join(stateDirectory, "tivano-patches", "report-guard.mjs"), "utf8")).toContain("tivano/report_guard_ready");
+    expect(readFileSync(join(stateDirectory, "tivano-patches", "report-guard.yml"), "utf8")).toContain("tivano-report-guard");
     await session.stopAndWait(2000);
   }, 15000);
 });

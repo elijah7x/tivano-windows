@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Japanese (ja) translation catalog (P2-49).
 
@@ -1473,7 +1473,13 @@ export const ja: Record<string, string> = {
   "Context compacted.": "コンテキストを圧縮しました。",
   "5-hour limit": "5 時間の制限",
   "team": "チーム",
+  "Command Code did not advertise the requested permission mode. No prompt was sent.": "Command Code は要求された権限モードを提供していません。プロンプトは送信されませんでした。",
+  "Command Code is not signed in. Run `cmd login` in Terminal, or add a Studio API key in Settings › Provider management › Command Code.": "Command Code はサインインしていません。ターミナルで `cmd login` を実行するか、「設定 › プロバイダー管理 › Command Code」で Studio API キーを追加してください。",
+  "Command Code is rate limited. Wait for the window to reset, or buy on-demand credits, which are never throttled.": "Command Code はレート制限されています。ウィンドウがリセットされるまで待つか、スロットルされないオンデマンドクレジットを購入してください。",
+  "Command Code needs cmd 1.74.0 or later for Tivano chats. Update Command Code and try again.": "Tivano のチャットには cmd 1.74.0 以降が必要です。Command Code を更新してもう一度お試しください。",
   "Command Code listed no models.": "Command Code にモデルが一覧表示されませんでした。",
+  "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.": "DeepSeek Harness にはサインイン済みの DeepSeek アカウントまたは DeepSeek API キーが必要です。DeepSeek Harness アプリでサインインするか、「設定 › プロバイダー管理 › Tivano Code」の DeepSeek エンドポイントにキーを追加してください。",
+  "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.": "以前の MiniMax Code セッションにより、CLI に保存された権限モードが %@（本来は %@）のままです。MiniMax Code 0.7.7+ では ACP の権限変更はプロセスごとに保持されるため、ターミナルの mcode で希望のモードを復元してください。",
   "Command Code no longer has this conversation; starting a new one.": "Command Code にこの会話がなくなったため、新しい会話を開始します。",
   "thinking": "思考",
   "DeepSeek has no balance left. Top up at platform.deepseek.com, then try again.": "DeepSeek の残高がありません。platform.deepseek.com でチャージしてからやり直してください。",
