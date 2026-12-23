@@ -36,6 +36,7 @@ import {
   powerSaveBlocker,
   screen,
   shell,
+  safeStorage,
   systemPreferences,
 } from "electron";
 import { mkdirSync, mkdtempSync } from "node:fs";
@@ -73,7 +74,9 @@ import {
 } from "./codexRuntimeConfig";
 import type { ProviderAdapter, WorkspaceGrant } from "./provider";
 import { launchProviderRoute, shouldPinUnconfiguredCodex } from "./providerSelection";
-import { composeProviderAdapters } from "./providerRegistry";
+import { composeProviderAdapters, type ProviderRegistryBinding } from "./providerRegistry";
+import { TivanoCodeProvider } from "./tivanoCodeProvider";
+import { TivanoCodeStore } from "./tivanoCodeStore";
 import type { SpawnSpec } from "./stdioTransport";
 import {
   normalizeOsAccentHex,
@@ -224,6 +227,14 @@ let codexAccounts: CodexAccountsManager | null = null;
 let claudeAccounts: ClaudeAccountsManager | null = null;
 let claudeRuntime: ClaudeRuntimeConfig | null = null;
 let claudeProviderInstance: ClaudeCodeProvider | null = null;
+let tivanoCodeStore: TivanoCodeStore | null = null;
+/** Lazily constructed after Electron startup. safeStorage is the Windows
+ *  DPAPI-backed primitive; tests may still run with encryption unavailable,
+ *  in which case endpoints exist but keys cannot be written. */
+function getTivanoCodeStore(): TivanoCodeStore {
+  tivanoCodeStore ??= new TivanoCodeStore(dataRoot, safeStorage);
+  return tivanoCodeStore;
+}
 
 // Packaged job-helper attestation is kicked off HERE — at module load, in
 // parallel with Electron startup — and shared by BOTH consumers: the
@@ -397,8 +408,18 @@ async function makeProvider(): Promise<ProviderAdapter> {
     // Frozen ProviderRegistry: turns are routed through the registry boundary
     // so each thread's persisted provider identity owns its session and a
     // missing/unknown provider fails closed instead of substituting another CLI.
-    const bindings: { id: "codex" | "claude" | "opencode"; adapter: ProviderAdapter }[] = [
+    const bindings: ProviderRegistryBinding[] = [
       { id: "codex", adapter: codexAdapter },
+      // Tivano Code is the built-in network engine: it needs no helper
+      // executable and is therefore bound even when every key is absent.
+      // Its picker row honestly reports not-ready until a key exists.
+      {
+        id: "tivanoCode",
+        adapter: new TivanoCodeProvider({
+          store: getTivanoCodeStore(),
+          dataRoot,
+        }),
+      },
     ];
 
     // Claude joins as an independently owned provider. Its runtime is pinned
@@ -1423,6 +1444,7 @@ bootstrap = app.whenReady().then(async () => {
 
   registerIpc({
     engine: eng,
+    tivanoCode: getTivanoCodeStore(),
     allowedUrl,
     broadcast,
     terminals,

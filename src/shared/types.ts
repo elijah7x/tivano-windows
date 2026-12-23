@@ -1464,7 +1464,7 @@ export interface CodexSetupState {
   /** Raw TIVANO_PROVIDER value at bootstrap (null = unset). */
   providerOverride: string | null;
   /** Provider actually launched this run. */
-  launchProvider: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp";
+  launchProvider: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp" | "tivano-code";
   /** Which source produced this launch's codex runtime (null = not codex). */
   effectiveSource: "fixture" | "environment" | "saved" | "detected" | "none" | null;
   /** Executable this launch resolved (real mode only). */
@@ -1518,7 +1518,7 @@ export interface AppInfo {
   /** True only when the launch provider is synthetic/test-only. */
   mock: boolean;
   /** Provider kind shown in the UI. */
-  mode: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp";
+  mode: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp" | "tivano-code";
   /** F09: present (true) only when the provider runs `/compact` itself —
    *  the composer sends the command as plain text otherwise (frozen
    *  fall-through for unsupported providers). */
