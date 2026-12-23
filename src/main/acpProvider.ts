@@ -4,7 +4,7 @@
 // is ported in acpSession.ts; this file only adapts its events to the Windows
 // engine contract and owns per-local-thread session lifetimes.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -32,6 +32,8 @@ export interface AcpProviderOptions {
   executable?: string;
   environment?: Record<string, string>;
   clientVersion?: string;
+  /** Product-owned state root for vendor guard records (never provider credentials). */
+  stateDirectory?: string;
   /** Test and production launch seam. The adapter never guesses a CLI path. */
   makeConfiguration?: (context: TurnContext) => Partial<Omit<AcpSessionConfiguration, "provider" | "workingDirectory" | "runtimeMode" | "interactionMode">>;
   sessionOptions?: AcpSessionOptions;
@@ -245,6 +247,7 @@ export class AcpProvider implements ProviderAdapter {
       ...(ctx.deniesShell !== undefined ? { deniesShell: ctx.deniesShell } : {}),
       ...(ctx.additionalDirectories ? { additionalDirectories: ctx.additionalDirectories } : {}),
       ...(this.opts.clientVersion || supplied.clientVersion ? { clientVersion: supplied.clientVersion ?? this.opts.clientVersion! } : {}),
+      ...(this.opts.stateDirectory || supplied.stateDirectory ? { stateDirectory: supplied.stateDirectory ?? this.opts.stateDirectory! } : {}),
     };
   }
 
@@ -368,6 +371,9 @@ export class AcpProvider implements ProviderAdapter {
           }
           await entry.session.send({
             text: ctx.prompt,
+            ...(ctx.images?.length
+              ? { images: ctx.images.map((image) => ({ mimeType: image.mimeType, data: readFileSync(image.path).toString("base64") })) }
+              : {}),
             runtimeMode: ctx.runtimeMode ?? "supervised",
             interactionMode: ctx.interactionMode ?? "build",
             ...(ctx.model ? { model: ctx.model } : {}),
@@ -403,7 +409,9 @@ export class AcpProvider implements ProviderAdapter {
    *  session state. The probe is a short-lived, helper-contained session in a
    *  temporary directory; no prompt is sent and no user workspace is touched. */
   private async probeModelCatalog(): Promise<CodexModelOption[] | null> {
-    if (!this.opts.executable || !namesAcpModelVariants(this.opts.provider)) return null;
+    const probesSessionCatalog = namesAcpModelVariants(this.opts.provider)
+      || ["commandcode", "dsh", "minimaxCode"].includes(this.opts.provider);
+    if (!this.opts.executable || !probesSessionCatalog) return null;
     const directory = join(tmpdir(), "tivano-catalog");
     mkdirSync(directory, { recursive: true });
     const configuration: AcpSessionConfiguration = {
@@ -414,6 +422,7 @@ export class AcpProvider implements ProviderAdapter {
       runtimeMode: "supervised",
       interactionMode: "build",
       ...(this.opts.clientVersion ? { clientVersion: this.opts.clientVersion } : {}),
+      ...(this.opts.stateDirectory ? { stateDirectory: this.opts.stateDirectory } : {}),
     };
     const session = this.opts.sessionFactory?.(configuration) ?? new AcpSession(configuration, this.opts.sessionOptions ?? {});
     this.catalogProbeSession = session;
@@ -424,9 +433,11 @@ export class AcpProvider implements ProviderAdapter {
       await Promise.race([
         starting,
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error("Grok Build model catalog probe timed out")), 180_000);
+          timer = setTimeout(() => reject(new Error(`${this.opts.provider} model catalog probe timed out`)), 180_000);
         }),
       ]);
+      if (this.opts.provider === "minimaxCode") await session.probeMiniMaxModelEfforts();
+      else await session.probeModelEfforts();
       if (session.models.length) {
         this.catalog = session.models.map((model) => ({
           ...model,

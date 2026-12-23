@@ -15,10 +15,23 @@ const requireAuth = process.env.ACP_FAKE_AUTH === "1";
 const speedVariants = process.env.ACP_FAKE_SPEED_VARIANTS === "1";
 const noImage = process.env.ACP_FAKE_NO_IMAGE === "1";
 const lostSession = process.env.ACP_FAKE_LOST_SESSION === "1";
+const reportGuard = process.env.ACP_FAKE_REPORT_GUARD === "1";
+const fakeProvider = process.env.ACP_FAKE_PROVIDER ?? "opencode";
+const isMiniMax = fakeProvider === "minimaxCode";
+const isCommandCode = fakeProvider === "commandcode";
+const isDsh = fakeProvider === "dsh";
+const isKimi = fakeProvider === "kimi";
 let authenticated = !requireAuth;
-let mode = "build";
-let model = speedVariants ? "grok-code-fast-1" : "opencode/synthetic-large";
+let mode = isCommandCode ? "default" : "build";
+let model = isDsh
+  ? '["deepseek-account","deepseek-flash"]'
+  : isMiniMax
+    ? "MiniMax-M2.5"
+    : isCommandCode
+      ? "command-large"
+      : speedVariants ? "grok-code-fast-1" : "opencode/synthetic-large";
 let effort = "medium";
+let permission = "supervised";
 let sessionCounter = 0;
 let activeSession = "";
 let promptAwaitingCancel = null;
@@ -46,34 +59,94 @@ function serverRequest(id, method, params) {
   send({ [JSONRPC]: "2.0", id, method, params });
 }
 function configOptions() {
+  const modelOptions = isDsh
+    ? [
+      {
+        name: "DeepSeek account",
+        group: "deepseek-account",
+        options: [
+          { value: '["deepseek-account","deepseek-flash"]', name: "DeepSeek-V4.1-Flash" },
+          { value: '["deepseek-account","deepseek-v4-pro"]', name: "DeepSeek-V4-Pro" },
+        ],
+      },
+      {
+        name: "API key",
+        group: "deepseek-official",
+        options: [
+          { value: '["deepseek-official","deepseek-v4-flash"]', name: "deepseek-v4-flash" },
+          { value: '["deepseek-official","deepseek-v4-pro"]', name: "deepseek-v4-pro" },
+        ],
+      },
+    ]
+    : isMiniMax
+      ? [
+        { value: "MiniMax-M2.5", name: "MiniMax M2.5" },
+        { value: "MiniMax-M2.5:thinking", name: "MiniMax M2.5 Thinking" },
+      ]
+      : isCommandCode
+        ? [
+          { value: "command-large", name: "Command Large" },
+          { value: "command-small", name: "Command Small" },
+        ]
+        : speedVariants
+          ? [
+            { value: "grok-code-fast-1", name: "Grok Code Fast 1" },
+            { value: "grok-code-fast-1-fast", name: "Grok Code Fast 1 Fast" },
+          ]
+          : [
+            { value: "opencode/synthetic-large", name: "Synthetic Large" },
+            { value: "opencode/synthetic-small", name: "Synthetic Small" },
+          ];
+  const modeValues = isCommandCode
+    ? [
+      { value: "plan", name: "Plan" },
+      { value: "default", name: "Default" },
+      { value: "auto-accept", name: "Auto accept" },
+      { value: "bypass", name: "Bypass" },
+    ]
+    : [
+      { value: "plan", name: "Plan" },
+      { value: "build", name: "Build" },
+    ];
   return [
     {
       id: "model",
       category: "model",
+      type: "select",
       currentValue: model,
-      options: speedVariants ? [
-        { value: "grok-code-fast-1", name: "Grok Code Fast 1" },
-        { value: "grok-code-fast-1-fast", name: "Grok Code Fast 1 Fast" },
-      ] : [
-        { value: "opencode/synthetic-large", name: "Synthetic Large" },
-        { value: "opencode/synthetic-small", name: "Synthetic Small" },
-      ],
+      options: modelOptions,
     },
     {
       id: "mode",
       category: "mode",
+      type: "select",
       currentValue: mode,
+      options: isKimi
+        ? [
+          { value: "plan", name: "Plan" },
+          { value: "build", name: "Build" },
+          { value: "default", name: "Default" },
+          { value: "auto", name: "Auto" },
+          { value: "yolo", name: "Yolo" },
+        ]
+        : modeValues,
+    },
+    ...(isMiniMax ? [{
+      id: "permissionMode",
+      category: "_permission",
+      type: "select",
+      currentValue: permission,
+      _meta: { "minimax-code/scope": "process" },
       options: [
-        { value: "plan", name: "Plan" },
-        { value: "build", name: "Build" },
         { value: "default", name: "Default" },
         { value: "auto", name: "Auto" },
-        { value: "yolo", name: "Yolo" },
+        { value: "bypassPermissions", name: "Bypass permissions" },
       ],
-    },
+    }] : []),
     {
-      id: "thought_level",
-      category: "thought_level",
+      id: isMiniMax ? "reasoning_effort" : "thought_level",
+      category: isMiniMax ? "reasoning_effort" : "thought_level",
+      type: "select",
       currentValue: effort,
       options: [
         { value: "low", name: "Low" },
@@ -89,7 +162,12 @@ function sessionState(sessionId) {
     sessionId,
     modes: {
       currentModeId: mode,
-      availableModes: [
+      availableModes: isCommandCode ? [
+        { id: "plan", name: "Plan" },
+        { id: "default", name: "Default" },
+        { id: "auto-accept", name: "Auto accept" },
+        { id: "bypass", name: "Bypass" },
+      ] : [
         { id: "plan", name: "Plan" },
         { id: "build", name: "Build" },
         { id: "default", name: "Default" },
@@ -159,7 +237,9 @@ function promptText(params) {
 function finishPrompt(id, _sessionId, stopReason = "end_turn") {
   respond(id, {
     stopReason,
-    usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 },
+    usage: isCommandCode
+      ? { inputTokens: 11, outputTokens: 7, cachedReadTokens: 3, cachedWriteTokens: 2 }
+      : { inputTokens: 11, outputTokens: 7, totalTokens: 18 },
   });
 }
 function emitBasicTurn(id, sessionId, text) {
@@ -227,14 +307,14 @@ function emitBasicTurn(id, sessionId, text) {
   });
   finishPrompt(id, sessionId);
 }
-function startApproval(id, sessionId) {
+function startApproval(id, sessionId, command = "echo approval") {
   notify(sessionId, {
     sessionUpdate: "tool_call",
     toolCallId: "tool-needs-approval",
     title: "Run command",
     kind: "execute",
     status: "in_progress",
-    rawInput: { command: "echo approval" },
+    rawInput: { command },
   });
   serverRequest("perm-1", "session/request_permission", {
     sessionId,
@@ -242,7 +322,7 @@ function startApproval(id, sessionId) {
       toolCallId: "tool-needs-approval",
       title: "Run command",
       kind: "execute",
-      rawInput: { command: "echo approval" },
+      rawInput: { command },
     },
     options: [
       { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
@@ -336,7 +416,10 @@ function handlePrompt(message) {
   }
   if (text.includes("exit-after-turn")) {
     emitBasicTurn(id, sessionId, text);
-    setTimeout(() => process.exit(0), 75);
+    setTimeout(() => {
+      if (isMiniMax) process.stderr.write("synthetic provider stderr detail\n");
+      process.exit(0);
+    }, 75);
     return;
   }
   if (text.includes("cancel-me")) {
@@ -347,8 +430,37 @@ function handlePrompt(message) {
     promptAwaitingCancel = { id, sessionId };
     return;
   }
+  if (text.includes("ask-readonly-approval")) {
+    startApproval(id, sessionId, "git status");
+    return;
+  }
   if (text.includes("ask-approval")) {
     startApproval(id, sessionId);
+    return;
+  }
+  if (text.includes("usage-limit")) {
+    respondError(id, -32000, "Internal error", {
+      kind: "usage_limit",
+      message: "Synthetic Command Code usage window is exhausted.",
+      resetsAt: "2027-01-02T03:04:05.000Z",
+    });
+    return;
+  }
+  if (text.includes("minimax-raw")) {
+    notify(sessionId, {
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-minimax-raw",
+      title: "MiniMax raw tool",
+      kind: "other",
+      status: "in_progress",
+    });
+    notify(sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "tool-minimax-raw",
+      status: "completed",
+      rawOutput: "synthetic raw minimax output",
+    });
+    finishPrompt(id, sessionId);
     return;
   }
   if (text.includes("ask-question")) {
@@ -441,7 +553,11 @@ function handleRequest(message) {
         mcpCapabilities: { http: false },
       },
       authMethods: [{ id: "synthetic-auth", name: "Synthetic sign-in" }],
-      agentInfo: { name: "opencode-fake", title: "OpenCode fake", version: "9.9.9" },
+      agentInfo: isMiniMax
+        ? { name: "minimax-code", title: "MiniMax fake", version: "0.7.7" }
+        : isCommandCode
+          ? { name: "command-code", title: "Command Code fake", version: "1.74.0" }
+          : { name: "opencode-fake", title: "OpenCode fake", version: "9.9.9" },
     });
     return;
   }
@@ -480,7 +596,8 @@ function handleRequest(message) {
   if (method === "session/set_config_option") {
     if (params.configId === "model") model = String(params.value ?? model);
     if (params.configId === "mode") mode = String(params.value ?? mode);
-    if (params.configId === "thought_level") effort = String(params.value ?? effort);
+    if (params.configId === "thought_level" || params.configId === "reasoning_effort") effort = String(params.value ?? effort);
+    if (params.configId === "permissionMode") permission = String(params.value ?? permission);
     log({ type: "config", configId: params.configId, value: params.value });
     respond(id, { configOptions: configOptions() });
     return;
@@ -508,7 +625,8 @@ function handleNotification(message) {
   }
 }
 
-log({ type: "fixture-started", argv: process.argv.slice(2), cwd: process.cwd() });
+log({ type: "fixture-started", argv: process.argv.slice(2), cwd: process.cwd(), permissionMode: process.env.DSH_PERMISSION_MODE });
+if (reportGuard) send({ [JSONRPC]: "2.0", method: "tivano/report_guard_ready", params: { version: 1 } });
 process.on("exit", (code) => log({ type: "fixture-exit", code }));
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {

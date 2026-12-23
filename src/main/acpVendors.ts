@@ -100,6 +100,8 @@ export function acpLaunchArguments(input: AcpLaunchInput): string[] {
       }
       break;
     }
+    case "dsh":
+      return ["--profile", "acp"];
     case "antigravity": {
       const args = ["acp", "--add-dir", input.workingDirectory];
       const seen = new Set([input.workingDirectory]);

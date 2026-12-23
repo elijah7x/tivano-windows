@@ -365,6 +365,23 @@ function claudeEntry(info: AppInfo): ProviderEntry {
   };
 }
 
+function acpCliEntry(info: AppInfo, id: "commandcode" | "minimaxCode" | "dsh"): ProviderEntry {
+  const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === id)!;
+  const entry = specEntry(spec, "agentCLI");
+  const option = info.providerOptions?.find((row) => row.id === id);
+  if (!option) return entry;
+  entry.windowsSupported = true;
+  delete entry.unsupportedReason;
+  entry.status = option.ready ? "ready" : "attention";
+  entry.reason = option.ready
+    ? undefined
+    : option.unavailableReason ?? `${spec.name} is installed, but its Windows process containment is unavailable.`;
+  entry.version = option.version;
+  entry.runtimeState = option.runtimeState ?? (option.ready ? "real" : "unsupported");
+  entry.accounts = [{ id: `${id}-cli`, title: "Default account", active: true }];
+  return entry;
+}
+
 function grokEntry(info: AppInfo): ProviderEntry {
   const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "grok")!;
   const runtime = info.grok ?? null;
@@ -439,6 +456,8 @@ export function providerEntries(info: AppInfo, setup: CodexSetupState | null): P
           ? grokEntry(info)
           : spec.id === "kimi"
             ? kimiEntry(info)
+          : spec.id === "commandcode" || spec.id === "minimaxCode" || spec.id === "dsh"
+            ? acpCliEntry(info, spec.id)
             : specEntry(spec, "agentCLI"),
   );
   const tivanoCode = specEntry(TIVANO_CODE_SPEC, "tivanoCode");

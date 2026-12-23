@@ -79,6 +79,7 @@ function configuration(input: {
     environment: {
       ...systemEnv(),
       ACP_FAKE_LOG: input.logPath,
+      ACP_FAKE_PROVIDER: "kimi",
       ...(input.kimiHome ? { KIMI_CODE_HOME: input.kimiHome } : {}),
       ...input.environment,
     },

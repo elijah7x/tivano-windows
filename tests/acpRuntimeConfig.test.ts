@@ -8,13 +8,17 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  buildCommandCodeEnvironment,
+  buildDshEnvironment,
   buildGrokEnvironment,
-
   buildKimiEnvironment,
+  buildMiniMaxEnvironment,
   buildOpenCodeEnvironment,
+  detectCommandCodeExecutable,
+  detectDshExecutable,
   detectGrokExecutable,
   detectKimiExecutable,
-
+  detectMiniMaxExecutable,
   detectOpenCodeExecutable,
   validateAcpExecutable,
 } from "../src/main/acpRuntimeConfig";
@@ -190,5 +194,68 @@ describe("Kimi Code ACP executable discovery", () => {
     expect(env.MARKER).toBe("synthetic");
     expect(env.PATH?.split(delimiter)[0]).toBe(join(dir, "bin"));
     expect(env.PATH).toContain("existing-path");
+  });
+});
+
+describe("P2-92 ACP executable discovery", () => {
+  function fakeSimpleExecutable(dir: string, executable: string): string {
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const exe = join(bin, process.platform === "win32" ? `${executable}.exe` : executable);
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    return exe;
+  }
+
+  it("discovers Command Code, MiniMax Code and DeepSeek Harness only as native executables", async () => {
+    const dir = root();
+    for (const [executable, detect, override] of [
+      ["cmd", detectCommandCodeExecutable, "TIVANO_COMMANDCODE_EXECUTABLE"],
+      ["mcode", detectMiniMaxExecutable, "TIVANO_MINIMAX_EXECUTABLE"],
+      ["dsh", detectDshExecutable, "TIVANO_DSH_EXECUTABLE"],
+    ] as const) {
+      const exe = fakeSimpleExecutable(dir, executable);
+      expect(await detect({ [override]: exe, PATH: "" }, process.platform)).toBe(exe);
+      expect(await detect({ PATH: join(dir, "bin") }, process.platform)).toBe(exe);
+      writeFileSync(join(dir, "bin", `${executable}.cmd`), "echo script-shim");
+    }
+  });
+
+  it("does not mistake the Windows command processor in System32 for Command Code", async () => {
+    if (process.platform !== "win32") return;
+    const dir = root();
+    const systemRoot = join(dir, "Windows");
+    const system32 = join(systemRoot, "System32");
+    mkdirSync(system32, { recursive: true });
+    writeFileSync(join(system32, "cmd.exe"), "synthetic windows command processor placeholder");
+    const exe = fakeSimpleExecutable(dir, "cmd");
+    expect(await detectCommandCodeExecutable({
+      PATH: `${system32}${delimiter}${join(dir, "bin")}`,
+      SystemRoot: systemRoot,
+    }, "win32")).toBe(exe);
+    expect(await detectCommandCodeExecutable({ PATH: system32, SystemRoot: systemRoot }, "win32")).toBeNull();
+  });
+
+  it("builds ordinary inherited environments and removes injected Git config rows for dsh", () => {
+    const dir = root();
+    const cmd = fakeSimpleExecutable(dir, "cmd");
+    const mcode = fakeSimpleExecutable(dir, "mcode");
+    const dsh = fakeSimpleExecutable(dir, "dsh");
+    for (const env of [
+      buildCommandCodeEnvironment(cmd, { PATH: "existing-path", MARKER: "synthetic" }, process.platform),
+      buildMiniMaxEnvironment(mcode, { PATH: "existing-path", MARKER: "synthetic" }, process.platform),
+      buildDshEnvironment(dsh, { PATH: "existing-path", MARKER: "synthetic" }, process.platform),
+    ]) {
+      expect(env.MARKER).toBe("synthetic");
+      expect(env.PATH).toContain("existing-path");
+    }
+    const dshEnv = buildDshEnvironment(dsh, {
+      PATH: "existing-path",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "credential.helper",
+      GIT_CONFIG_VALUE_0: "synthetic",
+    }, process.platform);
+    expect(dshEnv.GIT_CONFIG_COUNT).toBeUndefined();
+    expect(dshEnv.GIT_CONFIG_KEY_0).toBeUndefined();
+    expect(dshEnv.GIT_CONFIG_VALUE_0).toBeUndefined();
   });
 });
