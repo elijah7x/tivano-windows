@@ -342,6 +342,29 @@ function codexEntry(info: AppInfo, setup: CodexSetupState | null): ProviderEntry
   };
 }
 
+function claudeEntry(info: AppInfo): ProviderEntry {
+  const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "claude")!;
+  const base = specEntry(spec, "agentCLI");
+  const offered = info.providerOptions?.find((option) => option.id === "claude");
+  if (!offered) return base;
+  const state = offered.runtimeState ?? (offered.ready ? "real" : "unconfigured");
+  return {
+    ...base,
+    status: state === "unconfigured"
+      ? "notInstalled"
+      : state === "unsupported"
+        ? "attention"
+        : offered.ready ? "ready" : "attention",
+    ...(offered.unavailableReason ? { reason: offered.unavailableReason } : {}),
+    ...(offered.version ? { version: offered.version } : {}),
+    runtimeState: state,
+    accounts: [],
+    windowsSupported: true,
+    unsupportedReason: undefined,
+    checking: false,
+  };
+}
+
 function grokEntry(info: AppInfo): ProviderEntry {
   const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "grok")!;
   const runtime = info.grok ?? null;
@@ -395,7 +418,13 @@ function grokEntry(info: AppInfo): ProviderEntry {
 
 export function providerEntries(info: AppInfo, setup: CodexSetupState | null): ProviderEntry[] {
   const entries: ProviderEntry[] = AGENT_PROVIDER_SPECS.map((spec) =>
-    spec.id === "codex" ? codexEntry(info, setup) : spec.id === "grok" ? grokEntry(info) : specEntry(spec, "agentCLI"),
+    spec.id === "codex"
+      ? codexEntry(info, setup)
+      : spec.id === "claude"
+        ? claudeEntry(info)
+        : spec.id === "grok"
+          ? grokEntry(info)
+          : specEntry(spec, "agentCLI"),
   );
   const tivanoCode = specEntry(TIVANO_CODE_SPEC, "tivanoCode");
   const tivanoCodeOption = info.providerOptions?.find((option) => option.id === "tivanoCode");

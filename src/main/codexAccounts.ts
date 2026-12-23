@@ -151,10 +151,32 @@ export class CodexAccountsManager {
     }
   }
 
+  private saveMerged(book: ProviderAccountBookData): ProviderAccountBookData | null {
+    // ProviderAccountStore is one shared multi-provider book. Claude writes
+    // through its own manager after this one has loaded, so every Codex write
+    // first reloads the disk state and preserves rows/keys Codex does not own.
+    const disk = this.opts.store.load();
+    const merged: ProviderAccountBookData = {
+      accounts: [
+        ...book.accounts.filter((account) => account.provider === "codex"),
+        ...disk.accounts.filter((account) => account.provider !== "codex"),
+      ],
+      active: { ...disk.active },
+      switchModes: { ...disk.switchModes },
+    };
+    if (book.active.codex) merged.active.codex = book.active.codex;
+    else delete merged.active.codex;
+    if (book.switchModes.codex) merged.switchModes.codex = book.switchModes.codex;
+    else delete merged.switchModes.codex;
+    return this.opts.store.save(merged) ? merged : null;
+  }
+
   private persist(): boolean {
-    const ok = this.opts.store.save(this.book);
-    if (ok) this.emit();
-    return ok;
+    const merged = this.saveMerged(this.book);
+    if (!merged) return false;
+    this.book = cloneBook(merged);
+    this.emit();
+    return true;
   }
 
   private emit(): void {
@@ -331,8 +353,9 @@ export class CodexAccountsManager {
     const updated = cloneBook(this.book);
     updated.accounts = updated.accounts.filter((candidate) => candidate.id !== id);
     if (updated.active.codex === id) delete updated.active.codex;
-    if (!this.opts.store.save(updated)) return;
-    this.book = updated;
+    const merged = this.saveMerged(updated);
+    if (!merged) return;
+    this.book = cloneBook(merged);
     this.generations.delete(id);
     this.states.delete(id);
     this.limitNotedAt.delete(id);

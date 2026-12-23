@@ -40,7 +40,7 @@ import { AttachChip } from "./AttachChip";
 import { ModelPicker } from "./ModelPicker";
 import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
-import { PlanLimitsPanel, useCodexAccounts } from "./ProvidersSection";
+import { PlanLimitsPanel, useProviderAccounts } from "./ProvidersSection";
 import { anchoredPopoverPortal, anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
@@ -70,16 +70,16 @@ function fmtTokens(n: number): string {
 /** F19 context ring — the last provider-reported context-window reading.
  *  Click opens a small popover with the raw numbers. Absent entirely
  *  until a provider reports (no fabricated ring). */
-function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "synthetic-stdio" | "codex" | "acp" | "tivano-code" | undefined }): React.JSX.Element | null {
+function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp" | "tivano-code" | undefined }): React.JSX.Element | null {
   const t = useT();
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const usage = thread.contextUsage;
-  const showPlanLimits = mode === "codex" && clientStore.snapshot?.settings.showsProviderUsage !== false;
-  const codexAccounts = useCodexAccounts(open && showPlanLimits);
-  const activeAccount = codexAccounts.snapshot?.accounts.find((account) => account.id === codexAccounts.snapshot?.activeAccountId)
-    ?? codexAccounts.snapshot?.accounts[0];
-  const activeAccountState = activeAccount ? codexAccounts.snapshot?.states[activeAccount.id] : undefined;
+  const showPlanLimits = (mode === "codex" || mode === "claude") && clientStore.snapshot?.settings.showsProviderUsage !== false;
+  const providerAccounts = useProviderAccounts(open && showPlanLimits, mode === "claude" ? "claude" : "codex");
+  const activeAccount = providerAccounts.snapshot?.accounts.find((account) => account.id === providerAccounts.snapshot?.activeAccountId)
+    ?? providerAccounts.snapshot?.accounts[0];
+  const activeAccountState = activeAccount ? providerAccounts.snapshot?.states[activeAccount.id] : undefined;
   const { popRef: ctxPopRef, position: ctxPopPos } = useAnchoredPopover<HTMLDivElement>({
     open: open && usage != null,
     targetKey: open ? `${thread.id}:context` : null,
@@ -176,8 +176,9 @@ function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "s
               <PlanLimitsPanel
                 limits={activeAccountState?.limits}
                 loading={activeAccountState?.isChecking === true}
-                invokeAccount={codexAccounts.invokeAccount}
-                reload={() => void codexAccounts.reload(true)}
+                invokeAccount={providerAccounts.invokeAccount}
+                reload={() => void providerAccounts.reload(true)}
+                providerName={mode === "claude" ? "Claude Code" : "Codex"}
               />
             </div>
           )}
@@ -189,7 +190,7 @@ function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "s
 
 export function Composer(props: {
   thread: ChatThread;
-  mode?: "mock" | "synthetic-stdio" | "codex" | "acp" | "tivano-code" | undefined;
+  mode?: "mock" | "synthetic-stdio" | "codex" | "claude" | "acp" | "tivano-code" | undefined;
   readOnly?: boolean;
   /** Horizontal room reserved for docked floating sub-agent panels
    *  (frozen PanelReserve); undefined leaves the composer's base padding. */
@@ -240,7 +241,15 @@ export function Composer(props: {
   // caret. Provider skills are part of the same slash candidate list.
   const slash = readOnly ? null : quickSlashQueryAt(text, caret);
   const mention = readOnly || slash ? null : mentionQueryAt(text, caret);
-  const mode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
+  const launchMode = props.mode ?? clientStore.snapshot?.info.mode ?? "mock";
+  // Mock and synthetic launches occupy the Codex registry slot as test
+  // doubles; their honest synthetic label wins over the frozen stored kind.
+  const mode =
+    launchMode === "mock" || launchMode === "synthetic-stdio"
+      ? launchMode
+      : thread.provider === "claude" || thread.provider === "codex"
+        ? thread.provider
+        : launchMode;
   const recent = clientStore.snapshot?.recentCommands?.[mode] ?? [];
   const [providerCommands, setProviderCommands] = useState<SlashCommand[]>([]);
   const [providerCommandError, setProviderCommandError] = useState<string | null>(null);
@@ -530,11 +539,13 @@ export function Composer(props: {
   const pickChatMention = (target: ChatThread) =>
     replaceMention(encodeThreadMentionToken(target.id, threadDisplayTitle(target.title, t) || t("Untitled")));
   const providerName =
-    props.mode === "synthetic-stdio"
+    mode === "synthetic-stdio"
       ? t("Synthetic stdio")
-      : props.mode === "codex"
+      : mode === "codex"
         ? t("Codex")
-        : t("Mock Provider");
+        : mode === "claude"
+          ? t("Claude Code")
+          : t("Mock Provider");
 
   const send = () => {
     if (readOnly) return;
@@ -1013,7 +1024,7 @@ export function Composer(props: {
           </div>
           <div className="composer-controls">
             <div className="composer-controls-left">
-              {(props.mode === "codex" || props.mode === "acp") && <ModelPicker thread={thread} readOnly={readOnly} />}
+              {(mode === "codex" || mode === "claude" || mode === "acp") && <ModelPicker thread={thread} readOnly={readOnly} />}
             </div>
             <span className="composer-controls-flex" aria-hidden="true" />
             <RuntimeModePicker thread={thread} readOnly={readOnly} />
@@ -1089,7 +1100,7 @@ export function Composer(props: {
                 />
               )}
             </span>
-            <ContextMeter thread={thread} mode={props.mode} />
+            <ContextMeter thread={thread} mode={mode} />
             <button
               type="button"
               className={`send-btn primary${sendEnabled && !readOnly ? " on" : ""}`}

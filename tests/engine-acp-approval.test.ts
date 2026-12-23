@@ -103,6 +103,15 @@ class ControlledAcpAdapter implements ProviderAdapter {
   }
 }
 
+class ControlledClaudeAdapter extends ControlledAcpAdapter {
+  override readonly descriptor: ProviderDescriptor = {
+    id: "claude",
+    label: "Controlled Claude (synthetic — no real provider)",
+    mode: "claude",
+    synthetic: true,
+  };
+}
+
 interface Rig {
   engine: Engine;
   store: Store;
@@ -111,7 +120,7 @@ interface Rig {
   events: AppEvent[];
 }
 
-function rig(provider: ControlledAcpAdapter): Rig {
+function rig(provider: ControlledAcpAdapter, kind: "opencode" | "claude" = "opencode"): Rig {
   const root = tmp();
   const wsRoot = tmp();
   const workspace = join(wsRoot, "proj-ws");
@@ -120,7 +129,7 @@ function rig(provider: ControlledAcpAdapter): Rig {
   store.open();
   const paths = new ProjectRuntimePaths([wsRoot], join(root, "grants.json"), root);
   const events: AppEvent[] = [];
-  const registry = composeProviderAdapters("opencode", [{ id: "opencode", adapter: provider }]);
+  const registry = composeProviderAdapters(kind, [{ id: kind, adapter: provider }]);
   const engine = new Engine(store, registry, root, "0.0.0-test", paths);
   engine.onEvent((event) => events.push(event));
   const project = engine.createProject("proj");
@@ -181,6 +190,39 @@ describe("engine × ACP approval write-ack", () => {
       await waitFor(() => turnOf(r).status === "done");
       const thread = r.store.state.threads.find((candidate) => candidate.id === r.threadId)!;
       expect(thread.messages.map((message) => message.content).join("")).toContain("continued after rejection");
+    } finally {
+      await controlled.dispose();
+      r.store.close();
+    }
+  }, 10000);
+
+  it("keeps a Claude denial inside the same turn until the write ack and accepts later output", async () => {
+    const controlled = new ControlledClaudeAdapter();
+    const r = rig(controlled, "claude");
+    try {
+      r.engine.sendTurn(r.threadId, "synthetic claude approval");
+      await waitFor(() => approvalEvents(r).length === 1);
+      const first = approvalEvents(r)[0]!;
+
+      r.engine.resolveApproval(r.threadId, first.id, "reject-once");
+      await tick();
+      expect(controlled.writes).toEqual([{ action: "deny", optionId: "reject-once", providerKey: "perm-1" }]);
+      expect(turnOf(r).approval!.status).toBe("pending");
+      expect(turnOf(r).status).toBe("waiting-approval");
+
+      controlled.acknowledge("perm-1");
+      await tick();
+      expect(turnOf(r).approval!.status).toBe("resolved");
+      expect(turnOf(r).approval!.resolvedOptionId).toBe("reject-once");
+      expect(turnOf(r).status).toBe("running");
+
+      controlled.chunk("claude continued after denial");
+      controlled.presentApproval("perm-2");
+      await waitFor(() => approvalEvents(r).length === 2);
+      controlled.done();
+      await waitFor(() => turnOf(r).status === "done");
+      const thread = r.store.state.threads.find((candidate) => candidate.id === r.threadId)!;
+      expect(thread.messages.map((message) => message.content).join("")).toContain("claude continued after denial");
     } finally {
       await controlled.dispose();
       r.store.close();
