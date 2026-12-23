@@ -1220,3 +1220,9 @@ export function tivanoCodeErrorIsTransient(error: unknown): boolean {
     (error.kind === "http" && typeof error.statusCode === "number" && [429, 500, 502, 503, 504, 529].includes(error.statusCode))
   );
 }
+
+/** Mid-stream AgentLoop retries are narrower than connection-establishment
+ *  retries: only an actual transport loss restarts an already emitting round. */
+export function tivanoCodeErrorIsTransport(error: unknown): boolean {
+  return error instanceof TivanoCodeWireError && error.kind === "transport";
+}

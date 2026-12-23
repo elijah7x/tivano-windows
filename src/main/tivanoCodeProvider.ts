@@ -39,6 +39,7 @@ import { TivanoCodeTools } from "./tivanoCodeTools";
 import {
   streamTivanoCode,
   tivanoCodeErrorIsTransient,
+  tivanoCodeErrorIsTransport,
   TivanoCodeWireError,
   type AgentMessage,
   type AgentToolCall,
@@ -684,6 +685,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
       let usage: AgentMessage["usage"];
       let completed = false;
       let roundHadWireEvents = false;
+      let roundHadVisibleOutput = false;
       const streamRound = async (): Promise<void> => {
         // A retry restarts the wire request wholesale; partial deltas from the
         // failed attempt must not duplicate into the replayed assistant turn.
@@ -695,6 +697,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
         usage = undefined;
         completed = false;
         roundHadWireEvents = false;
+        roundHadVisibleOutput = false;
         for await (const event of streamTivanoCode({
           endpoint: resolved.endpoint,
           apiKey: resolved.key,
@@ -709,9 +712,11 @@ export class TivanoCodeProvider implements ProviderAdapter {
           roundHadWireEvents = true;
           if (event.type === "text") {
             roundText += event.delta;
+            roundHadVisibleOutput = true;
             callbacks.onChunk(++outputSeq, event.delta);
           } else if (event.type === "thinking") {
             roundThinking += event.delta;
+            roundHadVisibleOutput = true;
             callbacks.onReasoning?.({ itemId: `thinking-${context.turnId}`, delta: event.delta });
           } else if (event.type === "thinkingSignature") {
             roundThinkingSignature = `${roundThinkingSignature ?? ""}${event.signature}`;
@@ -728,7 +733,16 @@ export class TivanoCodeProvider implements ProviderAdapter {
           }
         }
       };
-      await this.streamWithRetries(streamRound, signal, () => roundHadWireEvents);
+      await this.streamWithRetries(
+        streamRound,
+        signal,
+        () => roundHadWireEvents,
+        () => roundHadVisibleOutput,
+        (hadVisibleOutput) => {
+          callbacks.onNotice?.(`${resolved.endpoint.name} lost the connection while answering. That reply was cut off, and this response is restarting.`, "warning");
+          if (hadVisibleOutput) callbacks.onMessageText?.(++outputSeq, finalText);
+        },
+      );
       if (signal.aborted) return;
       if (roundThinking) callbacks.onReasoning?.({ itemId: `thinking-${context.turnId}`, done: true, finalText: roundThinking });
       const assistant: AgentMessage = {
@@ -775,20 +789,35 @@ export class TivanoCodeProvider implements ProviderAdapter {
     operation: () => Promise<void>,
     signal: AbortSignal,
     hadWireEvents: () => boolean,
+    hadVisibleOutput: () => boolean,
+    onMidstreamRestart: (hadVisibleOutput: boolean) => void,
   ): Promise<void> {
-    let attempt = 0;
+    let preStreamAttempt = 0;
+    let midStreamAttempt = 0;
     for (;;) {
       try {
         await operation();
         return;
       } catch (error) {
-        // Frozen RetryPolicy covers connection establishment/status only. Once
-        // any SSE item has been consumed, retrying would duplicate user-visible
-        // output, so a mid-stream transport failure remains fatal for the round.
-        if (signal.aborted || hadWireEvents() || !tivanoCodeErrorIsTransient(error) || attempt >= RETRY_DELAYS_MS.length) throw error;
+        if (signal.aborted) throw error;
         const wire = error as TivanoCodeWireError;
-        await this.sleep(Math.min(8_000, wire.retryAfterMs ?? RETRY_DELAYS_MS[attempt] ?? 4_000));
-        attempt += 1;
+        if (!hadWireEvents()) {
+          // Frozen RetryPolicy: connection establishment and non-2xx status
+          // retry 429/500/502/503/504/529, overload and transient transport
+          // up to three times before the first SSE item is consumed.
+          if (!tivanoCodeErrorIsTransient(error) || preStreamAttempt >= RETRY_DELAYS_MS.length) throw error;
+          await this.sleep(Math.min(30_000, wire.retryAfterMs ?? RETRY_DELAYS_MS[preStreamAttempt] ?? 4_000));
+          preStreamAttempt += 1;
+          continue;
+        }
+        // Frozen AgentLoop mid-stream recovery is deliberately narrower: a
+        // transport loss may restart twice, while protocol/rate-limit errors
+        // after output remain fatal. The owning UI message is reset before
+        // the replacement stream begins so no duplicated prose can persist.
+        if (!tivanoCodeErrorIsTransport(error) || midStreamAttempt >= 2) throw error;
+        onMidstreamRestart(hadVisibleOutput());
+        await this.sleep(RETRY_DELAYS_MS[midStreamAttempt] ?? 2_000);
+        midStreamAttempt += 1;
       }
     }
   }
