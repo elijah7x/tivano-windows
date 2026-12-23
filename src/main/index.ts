@@ -58,10 +58,16 @@ import { resolveClaudeRuntime } from "./claudeRuntimeConfig";
 import { AcpProvider } from "./acpProvider";
 import {
   buildAntigravityEnvironment,
+  buildCommandCodeEnvironment,
+  buildDshEnvironment,
   buildGrokEnvironment,
+  buildMiniMaxEnvironment,
   buildOpenCodeEnvironment,
   detectAntigravityExecutable,
+  detectCommandCodeExecutable,
+  detectDshExecutable,
   detectGrokExecutable,
+  detectMiniMaxExecutable,
   detectOpenCodeExecutable,
 } from "./acpRuntimeConfig";
 import { probeCodexInstallation } from "./codexStatusProbe";
@@ -494,14 +500,24 @@ async function makeProvider(): Promise<ProviderAdapter> {
     claudeProviderInstance = claudeAdapter;
     bindings.push({ id: "claude", adapter: claudeAdapter });
 
-    // OpenCode, Grok and Antigravity join only when native executables are
-    // discoverable at launch and the attested job-helper can contain their
-    // process trees; no executable ever comes from renderer input and there is
-    // no direct-spawn fallback.
-    const [openCodeExecutable, grokExecutable, antigravityExecutable] = await Promise.all([
+    // ACP CLIs join only when native executables are discoverable at launch
+    // and the attested job-helper can contain their process trees; no
+    // executable ever comes from renderer input and there is no direct-spawn
+    // fallback.
+    const [
+      openCodeExecutable,
+      grokExecutable,
+      antigravityExecutable,
+      commandCodeExecutable,
+      miniMaxExecutable,
+      dshExecutable,
+    ] = await Promise.all([
       detectOpenCodeExecutable(),
       detectGrokExecutable(),
       detectAntigravityExecutable(),
+      detectCommandCodeExecutable(),
+      detectMiniMaxExecutable(),
+      detectDshExecutable(),
     ]);
     if (grokExecutable) {
       const grokTreeCapability = treeCapability ?? {
@@ -549,6 +565,45 @@ async function makeProvider(): Promise<ProviderAdapter> {
           bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
         }),
       });
+    }
+    if (treeCapability?.supported && treeCapability.helperPath) {
+      const simpleAcpBindings = [
+        {
+          id: "commandcode" as const,
+          label: "Command Code",
+          executable: commandCodeExecutable,
+          environment: commandCodeExecutable ? buildCommandCodeEnvironment(commandCodeExecutable) : undefined,
+        },
+        {
+          id: "minimaxCode" as const,
+          label: "MiniMax Code",
+          executable: miniMaxExecutable,
+          environment: miniMaxExecutable ? buildMiniMaxEnvironment(miniMaxExecutable) : undefined,
+        },
+        {
+          id: "dsh" as const,
+          label: "DeepSeek Harness",
+          executable: dshExecutable,
+          environment: dshExecutable ? buildDshEnvironment(dshExecutable) : undefined,
+        },
+      ];
+      for (const binding of simpleAcpBindings) {
+        if (!binding.executable || !binding.environment) continue;
+        bindings.push({
+          id: binding.id,
+          adapter: new AcpProvider({
+            provider: binding.id,
+            label: binding.label,
+            executable: binding.executable,
+            environment: binding.environment,
+            clientVersion: app.getVersion(),
+            stateDirectory: join(dataRoot, "provider-state", binding.id),
+            sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+            lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+            bindThread: (tid, threadBinding) => engine!.bindProviderThread(tid, threadBinding),
+          }),
+        });
+      }
     }
     if (openCodeExecutable && treeCapability?.supported && treeCapability.helperPath) {
       bindings.push({

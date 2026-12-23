@@ -1900,6 +1900,10 @@ const zhHans: Record<string, string> = {
   "team": "团队",
   "Command Code listed no models.": "Command Code 未列出任何模型。",
   "Command Code no longer has this conversation; starting a new one.": "Command Code 已没有这段对话，将开始新的对话。",
+  "Command Code did not advertise the requested permission mode. No prompt was sent.": "Command Code 未提供所选权限模式，未发送提示词。",
+  "Command Code is not signed in. Run `cmd login` in Terminal, or add a Studio API key in Settings › Provider management › Command Code.": "Command Code 尚未登录。请在终端运行 `cmd login`，或在“设置 › 服务商配置 › Command Code”中添加 Studio API 密钥。",
+  "Command Code is rate limited. Wait for the window to reset, or buy on-demand credits, which are never throttled.": "Command Code 触发了速率限制。请等待额度窗口重置，或购买按需额度，按需额度不受限流影响。",
+  "Command Code needs cmd 1.74.0 or later for Tivano chats. Update Command Code and try again.": "Tivano 对话需要 cmd 1.74.0 或更高版本。请更新 Command Code 后重试。",
   "thinking": "思考",
   "DeepSeek has no balance left. Top up at platform.deepseek.com, then try again.": "DeepSeek 余额已用尽。请在 platform.deepseek.com 充值后重试。",
   "DeepSeek is rate-limited right now. Wait a moment and try again.": "DeepSeek 当前触发速率限制。请稍等片刻再试。",
@@ -2537,6 +2541,7 @@ const zhHans: Record<string, string> = {
   "DeepSeek Harness at %@ cannot inherit the desktop app's marketplace profile, and retrying will fail the same way. Use the CLI bundled with the DeepSeek Harness app, or set it as the Binary path in Settings › Providers › DeepSeek Harness.": "位于 %@ 的 DeepSeek Harness 无法继承桌面应用的市场配置，重试也会以同样方式失败。请使用 DeepSeek Harness 应用自带的 CLI，或在“设置 › 服务商配置 › DeepSeek Harness”中将其设为可执行文件路径。",
   "DeepSeek Harness could not load Tivano's configuration. Update DeepSeek Harness or check your profile patches, then try again.": "DeepSeek Harness 无法加载 Tivano 的配置。请更新 DeepSeek Harness 或检查你的配置补丁后重试。",
   "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key in Settings › Providers › DeepSeek.": "DeepSeek Harness 需要已登录的 DeepSeek 账号或 DeepSeek API 密钥。请在 DeepSeek Harness 应用中登录，或在“设置 › 服务商配置 › DeepSeek”中添加密钥。",
+  "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.": "DeepSeek Harness 需要已登录的 DeepSeek 账号或 DeepSeek API 密钥。请在 DeepSeek Harness 应用中登录，或在“设置 › 服务商配置 › Tivano Code”的 DeepSeek 端点中添加密钥。",
   "MiniMax Code asked a question in a form Tivano cannot display. The request was declined.": "MiniMax Code 的提问表单无法在 Tivano 中显示，已拒绝该请求。",
   "MiniMax Code currently uses text input in Tivano. Image attachments, plan balances and token-spend accounting are not enabled.": "MiniMax Code 目前在 Tivano 中使用文本输入，暂未启用图片附件、套餐余额和 token 消耗统计。",
   "MiniMax Code did not advertise the requested interaction mode.": "MiniMax Code 未提供所选交互模式。",
@@ -2549,6 +2554,7 @@ const zhHans: Record<string, string> = {
   "MiniMax Code is not installed. Install the official mcode CLI, then refresh Providers. Authentication is configured separately in MiniMax Code.": "尚未安装 MiniMax Code。请安装官方 mcode CLI，然后刷新服务商列表。认证需在 MiniMax Code 中单独配置。",
   "MiniMax Code needs a configured API key or Token Plan sign-in. Configure a key with mcode provider set-minimax-key, or run mcode login.": "MiniMax Code 需要已配置的 API 密钥或 Token Plan 登录。请使用 mcode provider set-minimax-key 配置密钥，或运行 mcode login。",
   "MiniMax Code stopped at a limit before completing the turn.": "MiniMax Code 因达到限制而停止，本轮尚未完成。",
+  "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.": "先前的 MiniMax Code 会话将 CLI 已保存的权限模式留在了 %@（原为 %@）。MiniMax Code 0.7.7+ 的 ACP 权限更改仅对当前进程生效，请在终端 mcode 中恢复你偏好的权限模式。",
   "Z.ai declined the reset.": "Z.ai 拒绝了这次重置。",
   "Z.ai needs a GLM Coding Plan key. Standard API keys will not work here. Nothing to install.": "Z.ai 需要 GLM Coding Plan 密钥，此入口不支持 Standard API 密钥。无需安装。",
   "Z.ai rejected the API key. Check your GLM Coding Plan key in Settings › Providers › Z.ai. Your plan may have expired; a Standard API key will not work here.": "Z.ai 拒绝了此 API 密钥。请在“设置 › 服务商配置 › Z.ai”中检查 GLM Coding Plan 密钥。套餐可能已到期；此入口不支持 Standard API 密钥。",
@@ -3160,6 +3166,8 @@ const ERROR_TEMPLATE_KEYS = [
   "%@ did not start a session.",
   "Tool-free reporting is not enabled for %@ in Tivano.",
   "This version of %@ does not accept images. Update %@ to send images.",
+  "MiniMax Code failed during %@ (ACP %d). %@",
+  "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.",
 ] as const;
 
 let errorTemplates: { key: string; re: RegExp }[] | undefined;

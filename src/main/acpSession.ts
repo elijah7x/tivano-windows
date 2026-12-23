@@ -8,6 +8,7 @@
 // Vendor differences enter through ACPCapabilities or acpVendors.ts; this
 // shared state machine carries no provider-specific branches.
 
+import { spawn } from "node:child_process";
 import { isAbsolute, relative, resolve } from "node:path";
 import type {
   CodexModelOption,
@@ -25,6 +26,50 @@ import {
   type AcpCapabilities,
 } from "./acpCapabilities";
 import { parseAcpQuestionForm, acpQuestionFormResponse, type AcpQuestionForm } from "./acpQuestionForm";
+import {
+  commandCodeUsageLimitFailure,
+  isCommandCodeUnauthenticated,
+  isUnsupportedCommandCodeAcpSubcommand,
+  lastTextLines,
+  parseCommandCodeAgentVersion,
+} from "./acpCommandCode";
+import {
+  dshBashExitCode,
+  dshFailure,
+  dshModelsFromConfig,
+  dshPermissionMode,
+  flattenDshModelRows,
+  dshUserProfilePatch,
+  isDshBridgeDisposed,
+  prepareDshReportGuardPatch,
+  resolveDshModelID,
+} from "./acpDeepSeek";
+import {
+  MiniMaxPermissionGuard,
+  applyMiniMaxEffortOption,
+  applyMiniMaxPermissionOption,
+  confirmMiniMaxExactValue,
+  makeMiniMaxAcpState,
+  miniMaxFailure,
+  miniMaxPermissionMode,
+  miniMaxRawToolOutput,
+  miniMaxTokenPlanSnapshot,
+  miniMaxTokenSpend,
+  miniMaxVersionAtLeast,
+  resetMiniMaxConfigOptions,
+  shouldSkipMiniMaxConfigOption,
+  shouldSkipMiniMaxModelOption,
+  validateMiniMaxConfigResult,
+  validateMiniMaxEffortSelection,
+  validateMiniMaxHandshake,
+  validateMiniMaxModeSelection,
+  validateMiniMaxModelSelection,
+  MINIMAX_CLOSE_MESSAGE,
+  MINIMAX_EMPTY_VARIANT_REJECTION,
+  MINIMAX_INVALID_ACP_RESULT,
+  MINIMAX_UNCONFIRMED_PERMISSION,
+  MINIMAX_MISSING_PERMISSION,
+} from "./acpMiniMax";
 import { acpModelProviderID, collapseAcpModelVariants, namesAcpModelVariants, orderedAcpEfforts } from "./acpModelFamilies";
 import { ANTIGRAVITY_SEED, collapseAntigravityModels, normalizeAntigravityModel } from "./antigravitySupport";
 import {
@@ -104,6 +149,11 @@ export interface AcpSessionConfiguration {
   mcpServers?: unknown[];
   clientVersion?: string;
   launchSpacingMs?: number;
+  /** Product-owned state root used only for Tivano's own vendor guard records;
+   *  provider configuration and credentials remain inside the provider CLI. */
+  stateDirectory?: string;
+  /** Frozen ProviderSession.dshFinalReport: this session exists only for a guarded final report. */
+  dshFinalReport?: boolean;
 }
 
 export interface AcpApprovalOption {
@@ -151,7 +201,8 @@ export type AcpSessionEvent =
   | { type: "modeChanged"; interaction: InteractionMode }
   | { type: "title"; title: string }
   | { type: "usage"; usedTokens: number; windowTokens: number }
-  | { type: "tokenSpend"; totalTokens: number; model?: string }
+  | { type: "tokenSpend"; totalTokens: number; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; model?: string }
+  | { type: "usageLimit"; resetsAt?: number | undefined }
   | { type: "notice"; level: "info" | "warning" | "error"; message: string }
   | { type: "turnCompleted"; status: "completed" | "failed" | "interrupted"; error?: string }
   | { type: "exited"; error?: string };
@@ -389,6 +440,9 @@ export class AcpSession {
   currentModel: string | undefined;
   currentEffort: string | undefined;
   currentFast: boolean | undefined;
+  readonly miniMaxState = makeMiniMaxAcpState();
+  initialDshModel: string | undefined;
+  dshReportGuardReady = false;
   private holdsClose = false;
   private heldCloseTail: string | undefined;
   private closePromise: Promise<ChildCleanupResult> | undefined;
@@ -418,13 +472,69 @@ export class AcpSession {
     };
   }
 
+  /** Runs the provider CLI itself (not the ACP session) with a bounded wait.
+   *  This is used only for MiniMax's documented `provider list --json` probe;
+   *  test spawn-spec wrappers receive the same arguments without touching a
+   *  real provider or credentials. */
+  private runProviderCommand(args: string[], timeoutMs = 20000): Promise<{ stdout: string; stderr: string }> {
+    const spec = this.spawnSpec(args);
+    return new Promise((resolvePromise, rejectPromise) => {
+      const child = this.options.spawnImpl
+        ? this.options.spawnImpl(spec)
+        : spawn(spec.executable, spec.args, {
+          cwd: spec.cwd,
+          env: spec.env,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        });
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      const finish = (error?: Error, code?: number | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error) rejectPromise(error);
+        else if (code !== 0) rejectPromise(new Error("MiniMax Code provider list failed."));
+        else resolvePromise({ stdout, stderr });
+      };
+      const timer = setTimeout(() => {
+        child.kill();
+        finish(new Error("MiniMax Code provider list timed out."));
+      }, timeoutMs);
+      timer.unref();
+      child.stdout?.on("data", (chunk) => { stdout += String(chunk); });
+      child.stderr?.on("data", (chunk) => { stderr += String(chunk); });
+      child.once("error", (error) => finish(error));
+      child.once("close", (code) => finish(undefined, code));
+    });
+  }
+
+  /** Frozen 0.6.12 Token Plan workaround: inspect the provider-list snapshot
+   *  once; any probe failure conservatively leaves model variants untouched. */
+  private async detectMiniMaxEmptyVariant(): Promise<void> {
+    if (this.configuration.provider !== "minimaxCode" || this.miniMaxState.agentVersion !== "0.6.12") return;
+    try {
+      const result = await this.runProviderCommand(["provider", "list", "--json"]);
+      this.miniMaxState.hasEmptyVariantBug = miniMaxTokenPlanSnapshot(result.stdout);
+    } catch {
+      this.miniMaxState.hasEmptyVariantBug = false;
+    }
+  }
+
   async start(applyingSelection = true): Promise<string> {
     if (this.isReady && !this.isStopping && this.connection && !this.connection.isClosed && this.sessionID)
       return this.sessionID;
     if (this.isStarting || this.connection || this.isStopping) throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
     this.isStarting = true;
+    this.miniMaxState.appliesPermission = applyingSelection;
     let started = false;
     try {
+      if (this.configuration.provider === "dsh" && applyingSelection)
+        this.configuration.environment = {
+          ...this.configuration.environment,
+          DSH_PERMISSION_MODE: dshPermissionMode(this.configuration.runtimeMode),
+        };
       const args = acpLaunchArguments({
         provider: this.configuration.provider,
         runtimeMode: this.configuration.runtimeMode,
@@ -433,6 +543,16 @@ export class AcpSession {
         additionalDirectories: this.configuration.additionalDirectories ?? [],
         deniesShell: this.configuration.deniesShell === true,
       });
+      if (this.configuration.provider === "dsh") {
+        const profilePatch = dshUserProfilePatch(this.configuration.environment);
+        if (profilePatch) args.splice(2, 0, "--patch", profilePatch);
+        if (this.configuration.dshFinalReport && this.configuration.stateDirectory) {
+          args.push("--patch", prepareDshReportGuardPatch(this.configuration.stateDirectory));
+          // Readiness belongs to the process being spawned, never to an earlier
+          // session that happened to load the same patch file.
+          this.dshReportGuardReady = false;
+        }
+      }
       await waitForAcpLaunchGate(this.configuration.provider, this.configuration.launchSpacingMs);
       const limits = this.options.transportLimits ?? DEFAULT_TRANSPORT_LIMITS;
       const transport = new StdioTransport<AcpWireMessage>(
@@ -464,6 +584,10 @@ export class AcpSession {
         clientCapabilities: this.clientCapabilities(),
         clientInfo: { name: "tivano", title: "Tivano", version: this.configuration.clientVersion ?? "unknown" },
       })) ?? {};
+      if (this.configuration.provider === "minimaxCode") {
+        validateMiniMaxHandshake(initialized, this.miniMaxState);
+        await this.detectMiniMaxEmptyVariant();
+      }
       const agentCaps = obj(initialized.agentCapabilities) ?? {};
       this.canLoadSessions = bool(agentCaps.loadSession) === true;
       const resumeCap = obj(agentCaps.sessionCapabilities)?.resume;
@@ -479,7 +603,8 @@ export class AcpSession {
       try {
         session = await this.openSession();
       } catch (error) {
-        if (!(error instanceof AcpRpcError) || !/auth/i.test(error.message) || this.authMethods.length === 0)
+        if (!(error instanceof AcpRpcError) || !/auth/i.test(error.message) || this.authMethods.length === 0
+          || (this.configuration.provider === "dsh" && this.configuration.resumeID))
           throw error;
         if (this.capabilities.suppressesAutoAuthenticate)
           throw new AcpSessionError(`Sign in to ${acpProviderDisplayName(this.configuration.provider)} in Settings › Provider management, then try again.`);
@@ -487,6 +612,7 @@ export class AcpSession {
         session = await this.openSession();
       }
       this.applySessionState(obj(session) ?? {});
+      if (this.configuration.provider === "minimaxCode") await this.applyMiniMaxPermissions();
       if (applyingSelection) {
         await this.applySelection({
           model: this.configuration.model,
@@ -500,13 +626,14 @@ export class AcpSession {
       this.isReady = true;
       return this.sessionID;
     } catch (error) {
+      const mapped = this.mapCapabilityStartError(error as Error, this.transport?.stderrTail() ?? "");
       this.eventQueue.cancel();
       if (started) await this.disposeTransport();
       this.transport = undefined;
       this.connection = undefined;
       this.sessionID = undefined;
       this.expectedSessionID = undefined;
-      throw error;
+      throw mapped ?? error;
     } finally {
       this.isStarting = false;
     }
@@ -524,9 +651,8 @@ export class AcpSession {
     if (!minimum) return;
     const raw = trimmed(obj(initialized.agentInfo)?.version);
     if (!raw) return;
-    const match = /^(\d+)\.(\d+)\.(\d+)/.exec(raw);
-    if (!match) return;
-    const version = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const version = parseCommandCodeAgentVersion(raw);
+    if (!version) return;
     const required = [minimum.major, minimum.minor, minimum.patch];
     for (let i = 0; i < 3; i++) {
       if (version[i]! > required[i]!) return;
@@ -541,10 +667,38 @@ export class AcpSession {
     try {
       return await this.connection.request(method, params, { timeoutMs });
     } catch (error) {
-      if (error instanceof AcpRpcError && this.capabilities.unauthenticatedMessage && error.code === -32000 && /auth/i.test(error.message))
+      if (error instanceof AcpRpcError && this.configuration.provider === "minimaxCode")
+        throw new AcpSessionError(miniMaxFailure(error, method));
+      if (this.configuration.provider === "dsh" && error instanceof Error && isDshBridgeDisposed(error)) this.stop();
+      if (error instanceof AcpRpcError && this.configuration.provider === "dsh")
+        throw new AcpSessionError(dshFailure(error));
+      if (
+        error instanceof AcpRpcError
+        && this.capabilities.unauthenticatedMessage
+        && error.code === -32000
+        && (this.configuration.provider === "commandcode" ? isCommandCodeUnauthenticated(error) : /auth/i.test(error.message))
+      )
         throw new AcpSessionError(this.capabilities.unauthenticatedMessage);
       throw error;
     }
+  }
+
+  private mapCapabilityStartError(error: Error, tail: string): Error | undefined {
+    const evidence = [error.message, tail].map((text) => text.trim()).filter(Boolean).join("\n");
+    if (this.capabilities.minimumVersion && isUnsupportedCommandCodeAcpSubcommand(evidence))
+      return new AcpSessionError(this.capabilities.minimumVersion.message);
+    if (
+      this.capabilities.unauthenticatedMessage
+      && error instanceof AcpRpcError
+      && !error.isLocalClose
+      && error.code === -32000
+      && (this.configuration.provider === "commandcode" ? isCommandCodeUnauthenticated(error) : /auth/i.test(error.message))
+    ) return new AcpSessionError(this.capabilities.unauthenticatedMessage);
+    if ((this.capabilities.minimumVersion || this.capabilities.unauthenticatedMessage) && error instanceof AcpRpcError && error.isLocalClose) {
+      const lines = lastTextLines(tail);
+      if (lines) return new AcpSessionError(lines);
+    }
+    return undefined;
   }
 
   private async openSession(): Promise<unknown> {
@@ -632,6 +786,13 @@ export class AcpSession {
     let efforts: string[] = [];
     let hasFast = false;
     const previousModels = this.models;
+    if (this.configuration.provider === "minimaxCode") {
+      resetMiniMaxConfigOptions(this.miniMaxState);
+      this.modelConfigID = undefined;
+      this.currentModel = undefined;
+      this.currentEffort = undefined;
+      this.models = [];
+    }
     this.effortConfigID = undefined;
     this.fastConfigID = undefined;
     this.fastConfigIsBoolean = false;
@@ -639,16 +800,23 @@ export class AcpSession {
     for (const option of options) {
       const id = str(option.id);
       if (!id) continue;
+      if (this.configuration.provider === "minimaxCode" && shouldSkipMiniMaxConfigOption(option)) continue;
       const values = flattenValues(arr(option.options));
       const current = str(option.currentValue);
       const category = id === "model" || id === "reasoning_effort" ? id : str(option.category) ?? id;
+      if (
+        this.configuration.provider === "minimaxCode"
+        && category === "_permission"
+        && applyMiniMaxPermissionOption(this.miniMaxState, option, id, values, current)
+      ) continue;
       if (category === "model") {
         this.modelConfigID = id;
         if (current) this.currentModel = this.capabilities.usesParameterizedModels ? baseModelID(current) : current;
         const knownByID = new Map(previousModels.map((model) => [this.capabilities.usesExactModelIDs ? model.id : baseModelID(model.id), model]));
-        const list = values.flatMap((value) => {
+        let list = values.flatMap((value) => {
           const rawID = str(value.value);
           if (!rawID) return [];
+          if (this.configuration.provider === "minimaxCode" && shouldSkipMiniMaxModelOption(this.miniMaxState, rawID, this.currentModel)) return [];
           const valueID = this.capabilities.usesParameterizedModels ? baseModelID(rawID) : rawID;
           const known = knownByID.get(this.capabilities.usesExactModelIDs ? valueID : baseModelID(valueID));
           return [{
@@ -661,6 +829,17 @@ export class AcpSession {
             ...(known?.fastTier ? { fastTier: known.fastTier } : {}),
           } satisfies CodexModelOption];
         });
+        if (this.configuration.provider === "dsh") {
+          const grouped = dshModelsFromConfig(
+            flattenDshModelRows(arr(option.options)),
+            current,
+            this.configuration.environment,
+            knownByID,
+            this.initialDshModel,
+          );
+          this.initialDshModel = grouped.initialDshModel;
+          list = grouped.models;
+        }
         if (list.length) this.models = this.configuration.provider === "antigravity" ? collapseAntigravityModels(list) : namesAcpModelVariants(this.configuration.provider) ? collapseAcpModelVariants(list) : list;
       } else if (category === "mode" && this.capabilities.usesSessionModes) {
         this.modeConfigID = id;
@@ -668,6 +847,15 @@ export class AcpSession {
         this.resolveModes(values.flatMap((value) => str(value.value) ?? []));
       } else if (["thought_level", "effort", "reasoning_effort"].includes(category)) {
         const scale = values.flatMap((value) => str(value.value) ?? []);
+        if (this.configuration.provider === "minimaxCode") {
+          const miniMaxScale = applyMiniMaxEffortOption(this.miniMaxState, scale, current);
+          if (miniMaxScale.length) {
+            this.effortConfigID = id;
+            this.currentEffort = current && scale.includes(current) ? current : undefined;
+            efforts = miniMaxScale;
+          }
+          continue;
+        }
         const known = new Set(["off", "none", "low", "medium", "high", "xhigh", "max", "extra-high"]);
         if (!scale.some((v) => known.has(v.toLowerCase()))) continue;
         this.effortConfigID = id;
@@ -694,7 +882,7 @@ export class AcpSession {
       }
       return next;
     });
-    if (this.models.length) this.emit({ type: "models", models: this.models, ...(this.currentModel ? { current: this.currentModel } : {}) });
+    if (this.models.length || this.configuration.provider === "minimaxCode") this.emit({ type: "models", models: this.models, ...(this.currentModel ? { current: this.currentModel } : {}) });
   }
 
   sameSelectedModel(lhs: string | undefined, rhs: string | undefined): boolean {
@@ -706,6 +894,8 @@ export class AcpSession {
       const catalog = [...this.models, ...ANTIGRAVITY_SEED.filter((seed) => !this.models.some((row) => row.id === seed.id))];
       return normalizeAntigravityModel(model, effort, catalog).model ?? model;
     }
+    if (this.configuration.provider === "minimaxCode") return model;
+    if (this.configuration.provider === "dsh") return resolveDshModelID(model, this.models);
     if (this.capabilities.usesParameterizedModels) return baseModelID(model);
     const family = this.models.find((row) => row.id === model);
     if (family) return acpModelProviderID(family, effort, fastMode);
@@ -716,21 +906,100 @@ export class AcpSession {
     return acpModelProviderID(containing, effort ?? variant.effort, fastMode);
   }
 
+  private reconcileLegacyMiniMaxPermissionGuard(): void {
+    if (this.miniMaxState.checkedLegacyPermissionRestore) return;
+    this.miniMaxState.checkedLegacyPermissionRestore = true;
+    const original = MiniMaxPermissionGuard.recordedOriginal(this.configuration.stateDirectory);
+    const reported = this.miniMaxState.currentPermission;
+    if (!original || !reported) return;
+    if (reported === original) {
+      MiniMaxPermissionGuard.clear(this.configuration.stateDirectory);
+      return;
+    }
+    this.emit({
+      type: "notice",
+      level: "warning",
+      message: `An earlier MiniMax Code session left the CLI's saved permission mode as ${reported} instead of ${original}. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.`,
+    });
+  }
+
+  private async applyMiniMaxPermissions(): Promise<void> {
+    // Catalog and effort probes never send prompts and must not touch the persisted mode.
+    if (!this.miniMaxState.appliesPermission) return;
+    const wanted = miniMaxPermissionMode(this.runtimeMode);
+    const id = this.miniMaxState.permissionConfigID;
+    if (!id || !this.miniMaxState.permissionValues.has(wanted)) throw new AcpSessionError(MINIMAX_MISSING_PERMISSION);
+    if (miniMaxVersionAtLeast(this.miniMaxState.agentVersion, 0, 7, 7) && this.miniMaxState.permissionIsProcessScoped) {
+      this.reconcileLegacyMiniMaxPermissionGuard();
+      if (this.miniMaxState.currentPermission !== wanted) await this.setConfigOption(id, wanted);
+    } else {
+      if (!this.miniMaxState.permissionGuarded) {
+        this.miniMaxState.permissionGuarded = true;
+        MiniMaxPermissionGuard.begin(this, this.miniMaxState.currentPermission, this.configuration.stateDirectory);
+      }
+      // Pre-0.7.7 writes the user's persisted mode, so only write when needed or
+      // when an earlier interrupted session still owes the file the wanted value.
+      const original = MiniMaxPermissionGuard.recordedOriginal(this.configuration.stateDirectory);
+      if (this.miniMaxState.currentPermission !== wanted || (original !== undefined && original !== this.miniMaxState.currentPermission))
+        await this.setConfigOption(id, wanted);
+    }
+    if (this.miniMaxState.currentPermission !== wanted) throw new AcpSessionError(MINIMAX_UNCONFIRMED_PERMISSION);
+  }
+
+  private stopMiniMaxPermissionGuard(): boolean {
+    if (this.miniMaxState.permissionGuarded) {
+      this.miniMaxState.permissionGuarded = false;
+      const original = MiniMaxPermissionGuard.end(this, this.configuration.stateDirectory);
+      if (original === this.miniMaxState.currentPermission) {
+        MiniMaxPermissionGuard.clear(this.configuration.stateDirectory);
+      } else if (original && this.connection && !this.connection.isClosed) {
+        this.miniMaxState.restorePromise = (async () => {
+          try {
+            await this.restoreMiniMaxPermission(original);
+          } finally {
+            await this.disposeTransport();
+          }
+        })();
+      }
+    }
+    return this.miniMaxState.restorePromise !== undefined;
+  }
+
+  private async restoreMiniMaxPermission(original: string): Promise<void> {
+    const id = this.miniMaxState.permissionConfigID;
+    if (!id || !this.miniMaxState.permissionValues.has(original)) return;
+    try {
+      await Promise.race([
+        this.setConfigOption(id, original),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("MiniMax permission restore timed out")), 2000)),
+      ]);
+      MiniMaxPermissionGuard.clear(this.configuration.stateDirectory);
+    } catch {
+      // A failed write keeps the product-owned restore record for the next session.
+    }
+  }
+
   private async applySelection(input: { model?: string | undefined; effort?: string | undefined; fastMode: boolean; interaction: InteractionMode; generation?: string | undefined }): Promise<void> {
     this.checkSelectionActive(input.generation);
     if (!this.connection || !this.sessionID) throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
+    if (this.configuration.provider === "minimaxCode") await this.applyMiniMaxPermissions();
     if (input.model) {
+      if (this.configuration.provider === "minimaxCode")
+        validateMiniMaxModelSelection(this.miniMaxState, this.modelConfigID, this.models, input.model, this.currentModel);
       const wireID = this.providerIDFor(input.model, input.effort, input.fastMode);
       if (!this.sameSelectedModel(wireID, this.currentModel)) {
         if (this.modelConfigID) await this.setConfigOption(this.modelConfigID, wireID);
         else await this.deadlineRequest("session/set_model", { sessionId: this.sessionID, modelId: wireID });
         this.checkSelectionActive(input.generation);
+        if (this.configuration.provider === "minimaxCode") confirmMiniMaxExactValue(this.currentModel, wireID);
         this.currentModel = wireID;
       }
     }
+    if (this.configuration.provider === "minimaxCode") validateMiniMaxEffortSelection(this.miniMaxState, this.effortConfigID, input.effort);
     if (input.effort && this.effortConfigID && input.effort !== this.currentEffort) {
       await this.setConfigOption(this.effortConfigID, input.effort);
       this.checkSelectionActive(input.generation);
+      if (this.configuration.provider === "minimaxCode") confirmMiniMaxExactValue(this.currentEffort, input.effort);
       this.currentEffort = input.effort;
     }
     if (this.fastConfigID && this.currentFast !== input.fastMode) {
@@ -742,6 +1011,7 @@ export class AcpSession {
     if (await this.applyMappedSessionMode(input.interaction, input.generation)) return;
     const wantedMode = input.interaction === "plan" ? this.planMode : this.buildMode;
     if (wantedMode && wantedMode !== this.currentMode) {
+      if (this.configuration.provider === "minimaxCode") validateMiniMaxModeSelection(this.availableModeIDs, wantedMode);
       if (this.modeConfigID) await this.setConfigOption(this.modeConfigID, wantedMode);
       else if (this.hasModeAPI) await this.deadlineRequest("session/set_mode", { sessionId: this.sessionID, modeId: wantedMode });
       this.checkSelectionActive(input.generation);
@@ -774,8 +1044,104 @@ export class AcpSession {
   async setConfigOption(configID: string, value: string): Promise<void> {
     if (!this.sessionID) throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
     const result = await this.deadlineRequest("session/set_config_option", { sessionId: this.sessionID, configId: configID, value });
+    if (this.configuration.provider === "minimaxCode") validateMiniMaxConfigResult(result);
     const options = arr(obj(result)?.configOptions).map(obj).filter((v): v is Json => !!v);
     if (options.length) this.applyConfigOptions(options);
+  }
+
+  /** Frozen ACPSession.probeModelEfforts for providers whose effort scale is
+   *  reported only for the current model. The catalog probe session is
+   *  disposable, walks rows without a scale, restores the original selection,
+   *  and never sends a prompt. */
+  async probeModelEfforts(): Promise<void> {
+    if (!this.modelConfigID || namesAcpModelVariants(this.configuration.provider)) return;
+    const original = this.configuration.provider === "dsh"
+      ? (this.models.find((model) => model.isDefault)?.id ?? this.currentModel)
+      : this.currentModel;
+    if (!original) return;
+    for (const model of this.models) {
+      if (model.efforts.length) continue;
+      try {
+        await this.setConfigOption(this.modelConfigID, model.id);
+        this.currentModel = model.id;
+      } catch {
+        // The scale walk refines a list already reported: a switch the agent
+        // rejects or times out loses one model's levels, never the list.
+      }
+    }
+    if (!this.sameSelectedModel(original, this.currentModel)) {
+      try {
+        await this.setConfigOption(this.modelConfigID, original);
+        this.currentModel = original;
+      } catch {
+        // The probe session is discarded right after; keep the catalog rows.
+      }
+    }
+    if (this.configuration.provider !== "dsh") {
+      this.models = this.models.map((model) => ({
+        ...model,
+        isDefault: this.sameSelectedModel(model.id, original),
+      }));
+    }
+    this.emit({ type: "models", models: this.models, ...(this.currentModel ? { current: this.currentModel } : {}) });
+  }
+
+  /** Frozen probeModels + probeMiniMaxModelEfforts. Catalog probe sessions are
+   *  disposable: each model is selected only to make MiniMax report that
+   *  model's reasoning-effort scale, and no prompt is ever sent. */
+  async probeMiniMaxModelEfforts(): Promise<CodexModelOption[]> {
+    if (this.configuration.provider !== "minimaxCode") return this.models;
+    const original = this.currentModel;
+    if (!original) return this.models;
+    const discovered = this.models.map((model) => ({
+      ...model,
+      efforts: [...model.efforts],
+      ...(model.variants ? { variants: model.variants.map((variant) => ({ ...variant })) } : {}),
+    }));
+    const { resumeID: _probeResumeID, ...probeBaseConfiguration } = this.configuration;
+    const copyEfforts = (target: CodexModelOption, rows: readonly CodexModelOption[]) => {
+      const row = rows.find((candidate) => candidate.id === target.id);
+      if (!row) return;
+      target.efforts = [...row.efforts];
+      if (row.defaultEffort) target.defaultEffort = row.defaultEffort;
+      else delete target.defaultEffort;
+    };
+
+    const probesInPlace = miniMaxVersionAtLeast(this.miniMaxState.agentVersion, 0, 7, 10) && !!this.modelConfigID;
+    if (probesInPlace && this.modelConfigID) {
+      for (const target of discovered) {
+        if (target.id === original) continue;
+        try {
+          await this.setConfigOption(this.modelConfigID, target.id);
+          if (this.currentModel !== target.id) throw new AcpSessionError(MINIMAX_INVALID_ACP_RESULT);
+          copyEfforts(target, this.models);
+        } catch {
+          // Per-model probing is best-effort exactly as upstream; a rejected or
+          // unavailable variant keeps the effort scale already advertised for it.
+        }
+      }
+      for (const target of discovered) target.isDefault = target.id === original;
+    } else if (this.modelConfigID) {
+      for (const target of discovered) {
+        if (target.id === original) continue;
+        const probe = new AcpSession({ ...probeBaseConfiguration }, this.options);
+        try {
+          await probe.start(false);
+          if (!probe.modelConfigID) throw new AcpSessionError(MINIMAX_INVALID_ACP_RESULT);
+          await probe.setConfigOption(probe.modelConfigID, target.id);
+          if (probe.currentModel !== target.id) throw new AcpSessionError(MINIMAX_INVALID_ACP_RESULT);
+          copyEfforts(target, probe.models);
+        } catch {
+          // Keep the provider-advertised row when its probe cannot be sampled.
+        } finally {
+          await probe.stopAndWait(3000).catch(() => undefined);
+        }
+      }
+    }
+
+    this.models = discovered;
+    this.emit({ type: "models", models: this.models, ...(this.currentModel ? { current: this.currentModel } : {}) });
+    return this.models.map((model) => ({ ...model, efforts: [...model.efforts] }));
   }
 
   private async setBooleanConfigOption(configID: string, value: boolean): Promise<void> {
@@ -792,6 +1158,9 @@ export class AcpSession {
   async send(input: AcpTurnInput): Promise<void> {
     if (this.capabilities.rejectsFinalReport && input.isFinalReport)
       throw new AcpSessionError(`Tool-free reporting is not enabled for ${acpProviderAgentName(this.configuration.provider)} in Tivano.`);
+    if (this.configuration.provider === "dsh" && (input.isFinalReport || this.configuration.dshFinalReport)
+      && !(input.isFinalReport && this.configuration.dshFinalReport && this.dshReportGuardReady))
+      throw new AcpSessionError("DeepSeek Harness could not enable tool-free reporting. Update DeepSeek Harness and try again.");
     if (!this.isReady || this.isStopping || !this.connection || this.connection.isClosed || !this.sessionID)
       throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
     if (this.promptActive) throw new AcpSessionError("ACP session already has an active turn", "ACP_NOT_RUNNING");
@@ -963,11 +1332,22 @@ export class AcpSession {
     if (this.cancelDeadline) clearTimeout(this.cancelDeadline);
     this.cancelDeadline = undefined;
     this.eventQueue.cancel();
-    void this.disposeTransport();
+    if (this.configuration.provider === "minimaxCode" && this.stopMiniMaxPermissionGuard()) {
+      void this.miniMaxState.restorePromise?.catch(() => undefined);
+    } else {
+      void this.disposeTransport();
+    }
   }
 
   async stopAndWait(timeoutMs = 5000): Promise<ChildCleanupResult | undefined> {
     this.stop();
+    // A pre-0.7.7 MiniMax restore must finish while that CLI still answers;
+    // closing the transport first would destroy the only connection able to
+    // write the user's original mode back.
+    if (this.configuration.provider === "minimaxCode" && this.miniMaxState.restorePromise) {
+      await this.miniMaxState.restorePromise.catch(() => undefined);
+      this.miniMaxState.restorePromise = undefined;
+    }
     const cleanup = await Promise.race([
       this.disposeTransport(),
       new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), timeoutMs)),
@@ -986,6 +1366,7 @@ export class AcpSession {
   }
 
   private protocolFailure(error: Error): void {
+    if (this.configuration.provider === "dsh" && isDshBridgeDisposed(error)) this.stop();
     this.connection?.failAllPending(error.message);
     if (!this.isStopping) this.enqueueEvent(() => {
       if (this.promptActive) this.finishPrompt(undefined, error);
@@ -1008,6 +1389,11 @@ export class AcpSession {
   }
 
   async handleNotification(method: string, params: unknown): Promise<void> {
+    if (method === "tivano/report_guard_ready" && this.configuration.provider === "dsh"
+      && this.configuration.dshFinalReport && !this.isStopping && obj(params)?.version === 1) {
+      this.dshReportGuardReady = true;
+      return;
+    }
     if (method !== "session/update" || !this.acceptsSession(params) || this.isReplaying) return;
     const update = obj(obj(params)?.update);
     if (!update) return;
@@ -1279,26 +1665,79 @@ export class AcpSession {
     this.pendingQuestions.clear();
     for (const key of resolved) this.emit({ type: "requestResolved", id: key });
     const usageObject = obj(usage);
-    if (this.capabilities.reportsTurnUsage && usageObject) {
-      const inputTokens = int(usageObject.inputTokens) ?? 0;
-      const outputTokens = int(usageObject.outputTokens) ?? 0;
-      const cachedRead = int(usageObject.cachedReadTokens) ?? 0;
-      const cachedWrite = int(usageObject.cachedWriteTokens) ?? 0;
+    if (this.configuration.provider === "minimaxCode" && usageObject) {
+      const spend = miniMaxTokenSpend(usageObject);
+      if (spend) this.emit({
+        type: "tokenSpend",
+        totalTokens: spend.totalTokens,
+        ...(spend.inputTokens !== undefined ? { inputTokens: spend.inputTokens } : {}),
+        ...(spend.outputTokens !== undefined ? { outputTokens: spend.outputTokens } : {}),
+        ...(spend.cachedInputTokens !== undefined ? { cachedInputTokens: spend.cachedInputTokens } : {}),
+        ...(this.currentModel ? { model: this.currentModel } : {}),
+      });
+    } else if (this.capabilities.reportsTurnUsage && usageObject) {
+      const inputTokens = int(usageObject.inputTokens);
+      const outputTokens = int(usageObject.outputTokens);
+      const cachedRead = int(usageObject.cachedReadTokens);
+      const cachedWrite = int(usageObject.cachedWriteTokens);
       const reported = int(usageObject.totalTokens) ?? 0;
-      const total = reported > 0 ? reported : inputTokens + outputTokens + cachedRead + cachedWrite;
-      if (total > 0) this.emit({ type: "tokenSpend", totalTokens: total, ...(this.currentModel ? { model: this.currentModel } : {}) });
+      const total = reported > 0
+        ? reported
+        : (inputTokens ?? 0) + (outputTokens ?? 0) + (cachedRead ?? 0) + (cachedWrite ?? 0);
+      if (total > 0) this.emit({
+        type: "tokenSpend",
+        totalTokens: total,
+        ...(inputTokens !== undefined ? { inputTokens } : {}),
+        ...(outputTokens !== undefined ? { outputTokens } : {}),
+        ...(cachedRead !== undefined ? { cachedInputTokens: cachedRead } : {}),
+        ...(this.currentModel ? { model: this.currentModel } : {}),
+      });
     }
     if (this.cancelRequested || stopReason === "cancelled") this.emit({ type: "turnCompleted", status: "interrupted" });
     else if (error) this.emit({ type: "turnCompleted", status: "failed", error: this.promptErrorText(error) });
     else if (stopReason === "refusal") this.emit({ type: "turnCompleted", status: "failed", error: "The agent declined this request." });
-    else this.emit({ type: "turnCompleted", status: "completed" });
+    else if (this.configuration.provider === "minimaxCode" && stopReason !== "end_turn") {
+      this.emit({
+        type: "turnCompleted",
+        status: "failed",
+        error: stopReason === "max_tokens" || stopReason === "max_turn_requests"
+          ? "MiniMax Code stopped at a limit before completing the turn."
+          : "MiniMax Code returned an invalid ACP result.",
+      });
+    } else this.emit({ type: "turnCompleted", status: "completed" });
+    if (this.configuration.provider === "dsh" && error && isDshBridgeDisposed(error)) this.stop();
+    if (this.configuration.provider === "minimaxCode" && (this.cancelRequested || error || stopReason !== "end_turn")) this.stop();
     this.cancelRequested = false;
   }
 
   private promptErrorText(error: Error): string {
-    if (error instanceof AcpRpcError && this.capabilities.unauthenticatedMessage && error.code === -32000 && /auth/i.test(error.message))
+    if (this.configuration.provider === "minimaxCode" && error instanceof AcpRpcError)
+      return miniMaxFailure(error, "session/prompt");
+    if (this.configuration.provider === "dsh") return dshFailure(error);
+    if (error instanceof AcpRpcError && this.capabilities.unauthenticatedMessage && error.code === -32000
+      && (this.configuration.provider === "commandcode" ? isCommandCodeUnauthenticated(error) : /auth/i.test(error.message)))
       return this.capabilities.unauthenticatedMessage;
+    if (error instanceof AcpRpcError && this.capabilities.emitsUsageLimitErrors) {
+      const limit = commandCodeUsageLimitFailure(error);
+      if (limit) {
+        this.emit({ type: "usageLimit", ...(limit.resetsAt !== undefined ? { resetsAt: limit.resetsAt } : {}) });
+        return limit.message;
+      }
+    }
     return error.message;
+  }
+
+  private handleMiniMaxClose(): boolean {
+    if (this.configuration.provider !== "minimaxCode") return false;
+    this.connection?.markClosed(MINIMAX_CLOSE_MESSAGE);
+    if (this.miniMaxState.permissionGuarded) {
+      this.miniMaxState.permissionGuarded = false;
+      MiniMaxPermissionGuard.end(this, this.configuration.stateDirectory);
+    }
+    if (this.isStarting || this.isStopping) return true;
+    if (this.promptActive) this.finishPrompt(undefined, new AcpSessionError(MINIMAX_CLOSE_MESSAGE));
+    else this.emit({ type: "exited", error: MINIMAX_CLOSE_MESSAGE });
+    return true;
   }
 
   private handleClose(tail: string): void {
@@ -1306,10 +1745,12 @@ export class AcpSession {
       this.heldCloseTail = tail;
       return;
     }
-    this.connection?.markClosed(tail || "The agent process exited.");
+    if (this.handleMiniMaxClose()) return;
+    const lines = lastTextLines(tail);
+    this.connection?.markClosed(lines ?? "The agent process exited.");
     if (this.promptActive)
-      this.finishPrompt(undefined, new AcpSessionError(tail.trim() || "The agent exited."));
-    if (!this.isStopping) this.emit({ type: "exited", ...(tail.trim() ? { error: tail.trim() } : {}) });
+      this.finishPrompt(undefined, new AcpSessionError(lines ?? "The agent exited."));
+    if (!this.isStopping) this.emit({ type: "exited", ...(lines ? { error: lines } : {}) });
   }
 
   private nextID(prefix: string): string {
@@ -1436,9 +1877,17 @@ export class AcpSession {
       return [];
     }).join("\n");
     const raw = obj(updateValue.rawOutput);
+    if (this.configuration.provider === "minimaxCode") {
+      const rawOutput = miniMaxRawToolOutput(updateValue.rawOutput);
+      if (!output && rawOutput) output = rawOutput;
+    }
     if (raw) {
       if (!output) output = [str(raw.stdout), str(raw.stderr), str(raw.output)].filter((v): v is string => !!v).join("\n");
       const exitCode = int(raw.exitCode) ?? int(obj(raw.metadata)?.exit);
+      if (exitCode !== undefined) result.exitCode = exitCode;
+    }
+    if (this.configuration.provider === "dsh" && result.exitCode === undefined) {
+      const exitCode = dshBashExitCode(str(updateValue.title), str(updateValue.status), output);
       if (exitCode !== undefined) result.exitCode = exitCode;
     }
     if (output && output !== "(no output)") result.output = output;

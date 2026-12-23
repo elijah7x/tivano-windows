@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Korean (ko) translation catalog (P2-49).
 
@@ -1473,7 +1473,13 @@ export const ko: Record<string, string> = {
   "Context compacted.": "컨텍스트가 압축되었습니다.",
   "5-hour limit": "5시간 한도",
   "team": "팀",
+  "Command Code did not advertise the requested permission mode. No prompt was sent.": "Command Code가 요청한 권한 모드를 제공하지 않아 프롬프트를 전송하지 않았습니다.",
+  "Command Code is not signed in. Run `cmd login` in Terminal, or add a Studio API key in Settings › Provider management › Command Code.": "Command Code에 로그인되어 있지 않습니다. 터미널에서 `cmd login`을 실행하거나 설정 › 제공자 관리 › Command Code에서 Studio API 키를 추가하세요.",
+  "Command Code is rate limited. Wait for the window to reset, or buy on-demand credits, which are never throttled.": "Command Code가 속도 제한에 걸렸습니다. 사용량 윈도우가 재설정될 때까지 기다리거나, 제한되지 않는 온디맨드 크레딧을 구매하세요.",
+  "Command Code needs cmd 1.74.0 or later for Tivano chats. Update Command Code and try again.": "Tivano 채팅에는 cmd 1.74.0 이상이 필요합니다. Command Code를 업데이트한 후 다시 시도하세요.",
   "Command Code listed no models.": "Command Code가 모델을 나열하지 않았습니다.",
+  "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.": "DeepSeek Harness에는 로그인된 DeepSeek 계정 또는 DeepSeek API 키가 필요합니다. DeepSeek Harness 앱에서 로그인하거나 설정 › 제공자 관리 › Tivano Code의 DeepSeek 엔드포인트에 키를 추가하세요.",
+  "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.": "이전 MiniMax Code 세션으로 인해 CLI에 저장된 권한 모드가 %@(원래는 %@)로 남아 있습니다. MiniMax Code 0.7.7+에서는 ACP 권한 변경이 프로세스별로 유지되므로 터미널 mcode에서 원하는 모드를 복원하세요.",
   "Command Code no longer has this conversation; starting a new one.": "Command Code에 이 대화가 더 이상 없어 새 대화를 시작합니다.",
   "thinking": "사고",
   "DeepSeek has no balance left. Top up at platform.deepseek.com, then try again.": "DeepSeek 잔액이 부족합니다. platform.deepseek.com에서 충전한 후 다시 시도하세요.",

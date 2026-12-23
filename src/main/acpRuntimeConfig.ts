@@ -164,3 +164,127 @@ export async function detectAntigravityExecutable(source: Record<string, string 
   return null;
 }
 export function buildAntigravityEnvironment(executable: string, source: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> { return buildOpenCodeEnvironment(executable, source, platform); }
+
+interface SimpleAcpDiscovery {
+  override: string;
+  executable: string;
+  userDirs: string[];
+  programDirs: string[];
+}
+
+/** Shared PATH-first discovery for the small native ACP CLIs. Discovery is a
+ *  bounded filesystem existence check only: it never launches the CLI, reads
+ *  its configuration, or treats a renderer-supplied path as trusted. */
+async function detectSimpleAcpExecutable(
+  spec: SimpleAcpDiscovery,
+  source: Record<string, string | undefined>,
+  platform: NodeJS.Platform,
+): Promise<string | null> {
+  const explicit = source[spec.override]?.trim();
+  if (explicit) return validated(explicit, platform);
+  const names = platform === "win32" ? [`${spec.executable}.exe`] : [spec.executable, `${spec.executable}.exe`];
+  const pathValue = platform === "win32" ? source.PATH ?? source.Path ?? "" : source.PATH ?? "";
+  for (const rawDir of pathValue.split(delimiter)) {
+    const dir = rawDir.trim();
+    if (!localProbePath(dir, platform)) continue;
+    // `cmd.exe` is also the Windows command processor in System32. That
+    // built-in is never Command Code and would otherwise win every PATH scan.
+    if (spec.executable === "cmd") {
+      const systemRoot = (source.SystemRoot ?? source.windir ?? "C:\\Windows").replace(/[\\/]+$/, "");
+      const normalized = dir.replace(/\//g, "\\").replace(/[\\/]+$/, "").toLowerCase();
+      if ([join(systemRoot, "System32"), join(systemRoot, "SysWOW64")]
+        .map((systemDir) => systemDir.replace(/\//g, "\\").toLowerCase())
+        .includes(normalized)) continue;
+    }
+    for (const name of names) {
+      const hit = await validated(join(dir, name), platform);
+      if (hit) return hit;
+    }
+  }
+  if (platform !== "win32") {
+    const home = source.HOME;
+    const unixCandidates = [
+      home ? join(home, ".local", "bin", spec.executable) : null,
+      `/usr/local/bin/${spec.executable}`,
+      `/opt/homebrew/bin/${spec.executable}`,
+    ];
+    for (const candidate of unixCandidates) {
+      const hit = await validated(candidate, platform);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const home = source.USERPROFILE;
+  const candidates = [
+    ...spec.userDirs.map((name) => home ? join(home, name, `${spec.executable}.exe`) : null),
+    source.APPDATA ? join(source.APPDATA, "npm", `${spec.executable}.exe`) : null,
+    ...spec.programDirs.flatMap((name) => [
+      source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", name, `${spec.executable}.exe`) : null,
+      source.ProgramFiles ? join(source.ProgramFiles, name, `${spec.executable}.exe`) : null,
+      source.PROGRAMFILES ? join(source.PROGRAMFILES, name, `${spec.executable}.exe`) : null,
+    ]),
+  ];
+  for (const candidate of candidates) {
+    const hit = await validated(candidate, platform);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** ProviderRegistry executable discovery for `cmd`, adapted to native Windows. */
+export async function detectCommandCodeExecutable(
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  return detectSimpleAcpExecutable({
+    override: "TIVANO_COMMANDCODE_EXECUTABLE",
+    executable: "cmd",
+    userDirs: [join(".commandcode", "bin"), join(".local", "bin")],
+    programDirs: ["Command Code", "commandcode"],
+  }, source, platform);
+}
+
+/** ProviderRegistry executable discovery for `mcode`, adapted to native Windows. */
+export async function detectMiniMaxExecutable(
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  return detectSimpleAcpExecutable({
+    override: "TIVANO_MINIMAX_EXECUTABLE",
+    executable: "mcode",
+    userDirs: [join(".minimax", "bin"), join(".minimax-code", "bin"), join(".local", "bin")],
+    programDirs: ["MiniMax Code", "minimax-code"],
+  }, source, platform);
+}
+
+/** ProviderRegistry executable discovery for `dsh`, adapted to native Windows. */
+export async function detectDshExecutable(
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  return detectSimpleAcpExecutable({
+    override: "TIVANO_DSH_EXECUTABLE",
+    executable: "dsh",
+    userDirs: [join(".dsh", "bin"), join(".deepseek-harness", "bin"), join(".local", "bin")],
+    programDirs: ["DeepSeek Harness", "deepseek-harness"],
+  }, source, platform);
+}
+
+export function buildCommandCodeEnvironment(executable: string, source: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> { return buildOpenCodeEnvironment(executable, source, platform); }
+export function buildMiniMaxEnvironment(executable: string, source: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> { return buildOpenCodeEnvironment(executable, source, platform); }
+
+/** DshCLI.applyBaseEnvironment at v3.4.0. dsh strips variables whose names
+ *  contain credential words from tools, leaving a malformed GIT_CONFIG_COUNT
+ *  set behind; remove the whole injected Git config set. The DeepSeek key is
+ *  deliberately not invented here: CLI/account-owned configuration remains in
+ *  dsh, and an explicitly configured process environment passes through. */
+export function buildDshEnvironment(
+  executable: string,
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const env = buildOpenCodeEnvironment(executable, source, platform);
+  for (const name of Object.keys(env))
+    if (name === "GIT_CONFIG_COUNT" || name.startsWith("GIT_CONFIG_KEY_") || name.startsWith("GIT_CONFIG_VALUE_")) delete env[name];
+  return env;
+}

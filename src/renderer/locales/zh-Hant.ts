@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Traditional Chinese (zh-Hant) translation catalog (P2-49).
 
@@ -1473,7 +1473,13 @@ export const zhHant: Record<string, string> = {
   "Context compacted.": "上下文已壓縮。",
   "5-hour limit": "5 小時額度",
   "team": "團隊",
+  "Command Code did not advertise the requested permission mode. No prompt was sent.": "Command Code 未提供所要求的權限模式，未傳送提示詞。",
+  "Command Code is not signed in. Run `cmd login` in Terminal, or add a Studio API key in Settings › Provider management › Command Code.": "Command Code 尚未登入。請在終端機執行 `cmd login`，或在「設定 › 供應商管理 › Command Code」中新增 Studio API 金鑰。",
+  "Command Code is rate limited. Wait for the window to reset, or buy on-demand credits, which are never throttled.": "Command Code 已達速率限制。請等待額度窗口重置，或購買隨用隨付點數；隨用隨付點數不受節流影響。",
+  "Command Code needs cmd 1.74.0 or later for Tivano chats. Update Command Code and try again.": "Tivano 對話需要 cmd 1.74.0 或更新版本。請更新 Command Code 後重試。",
   "Command Code listed no models.": "Command Code 未列出任何模型。",
+  "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.": "DeepSeek Harness 需要已登入的 DeepSeek 帳號或 DeepSeek API 金鑰。請在 DeepSeek Harness 應用程式中登入，或在「設定 › 供應商管理 › Tivano Code」的 DeepSeek 端點中新增金鑰。",
+  "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.": "先前的 MiniMax Code 工作階段將 CLI 儲存的權限模式留在 %@（原本為 %@）。MiniMax Code 0.7.7+ 的 ACP 權限變更僅套用於個別處理程序，請在終端機 mcode 中還原你偏好的模式。",
   "Command Code no longer has this conversation; starting a new one.": "Command Code 已沒有這段對話；將開啟新的對話。",
   "thinking": "思考",
   "DeepSeek has no balance left. Top up at platform.deepseek.com, then try again.": "DeepSeek 餘額已用盡。請前往 platform.deepseek.com 儲值後再試。",

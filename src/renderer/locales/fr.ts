@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-22.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // French (fr) translation catalog (P2-49).
 
@@ -1473,7 +1473,13 @@ export const fr: Record<string, string> = {
   "Context compacted.": "Contexte compacté.",
   "5-hour limit": "Limite de 5 heures",
   "team": "équipe",
+  "Command Code did not advertise the requested permission mode. No prompt was sent.": "Command Code n’a pas annoncé le mode d’autorisation demandé. Aucun prompt n’a été envoyé.",
+  "Command Code is not signed in. Run `cmd login` in Terminal, or add a Studio API key in Settings › Provider management › Command Code.": "Command Code n’est pas connecté. Exécutez `cmd login` dans Terminal, ou ajoutez une clé Studio API dans Réglages › Gestion des fournisseurs › Command Code.",
+  "Command Code is rate limited. Wait for the window to reset, or buy on-demand credits, which are never throttled.": "Command Code est limité par le débit. Attendez la réinitialisation de la fenêtre, ou achetez des crédits à la demande, qui ne sont jamais limités.",
+  "Command Code needs cmd 1.74.0 or later for Tivano chats. Update Command Code and try again.": "Command Code nécessite cmd 1.74.0 ou une version ultérieure pour les discussions Tivano. Mettez à jour Command Code, puis réessayez.",
   "Command Code listed no models.": "Command Code n’a listé aucun modèle.",
+  "DeepSeek Harness needs a signed-in DeepSeek account or a DeepSeek API key. Sign in with the DeepSeek Harness app, or add a key to the DeepSeek endpoint in Settings › Provider management › Tivano Code.": "DeepSeek Harness nécessite un compte DeepSeek connecté ou une clé API DeepSeek. Connectez-vous avec l’app DeepSeek Harness, ou ajoutez une clé au point de terminaison DeepSeek dans Réglages › Gestion des fournisseurs › Tivano Code.",
+  "An earlier MiniMax Code session left the CLI's saved permission mode as %@ instead of %@. MiniMax Code 0.7.7+ keeps ACP permission changes per-process, so restore your preferred mode in terminal mcode.": "Une session MiniMax Code précédente a laissé le mode d’autorisation enregistré de la CLI sur %@ au lieu de %@. MiniMax Code 0.7.7+ conserve les changements d’autorisation ACP par processus ; restaurez votre mode préféré dans mcode en terminal.",
   "Command Code no longer has this conversation; starting a new one.": "Command Code ne dispose plus de cette conversation ; démarrage d’une nouvelle conversation.",
   "thinking": "réflexion",
   "DeepSeek has no balance left. Top up at platform.deepseek.com, then try again.": "Votre solde DeepSeek est épuisé. Rechargez votre compte sur platform.deepseek.com, puis réessayez.",
