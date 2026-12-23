@@ -148,3 +148,19 @@ export function buildGrokEnvironment(
 ): Record<string, string> {
   return buildOpenCodeEnvironment(executable, source, platform);
 }
+
+/** PATH and ordinary per-user Antigravity locations; native executables only. */
+export async function detectAntigravityExecutable(source: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Promise<string | null> {
+  const explicit = source.TIVANO_ANTIGRAVITY_EXECUTABLE?.trim();
+  if (explicit) return validated(explicit, platform);
+  const names = platform === "win32" ? ["agy.exe"] : ["agy", "agy.exe"];
+  const pathValue = platform === "win32" ? source.PATH ?? source.Path ?? "" : source.PATH ?? "";
+  for (const rawDir of pathValue.split(delimiter)) { const dir = rawDir.trim(); if (!localProbePath(dir, platform)) continue; for (const name of names) { const hit = await validated(join(dir, name), platform); if (hit) return hit; } }
+  const home = platform === "win32" ? source.USERPROFILE : source.HOME;
+  const candidates = platform === "win32"
+    ? [home ? join(home, ".local", "bin", "agy.exe") : null, home ? join(home, ".antigravity", "bin", "agy.exe") : null, source.APPDATA ? join(source.APPDATA, "npm", "agy.exe") : null, source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", "Antigravity", "agy.exe") : null, source.ProgramFiles ? join(source.ProgramFiles, "Antigravity", "agy.exe") : null]
+    : [home ? join(home, ".local", "bin", "agy") : null, "/usr/local/bin/agy", "/opt/homebrew/bin/agy"];
+  for (const candidate of candidates) { const hit = await validated(candidate, platform); if (hit) return hit; }
+  return null;
+}
+export function buildAntigravityEnvironment(executable: string, source: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> { return buildOpenCodeEnvironment(executable, source, platform); }

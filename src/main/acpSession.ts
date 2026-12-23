@@ -26,6 +26,7 @@ import {
 } from "./acpCapabilities";
 import { parseAcpQuestionForm, acpQuestionFormResponse, type AcpQuestionForm } from "./acpQuestionForm";
 import { acpModelProviderID, collapseAcpModelVariants, namesAcpModelVariants, orderedAcpEfforts } from "./acpModelFamilies";
+import { ANTIGRAVITY_SEED, collapseAntigravityModels, normalizeAntigravityModel } from "./antigravitySupport";
 import {
   AcpJsonRpc,
   AcpRpcError,
@@ -623,7 +624,7 @@ export class AcpSession {
       } satisfies CodexModelOption];
     });
     if (!list.length) return;
-    this.models = namesAcpModelVariants(this.configuration.provider) ? collapseAcpModelVariants(list) : list;
+    this.models = this.configuration.provider === "antigravity" ? collapseAntigravityModels(list) : namesAcpModelVariants(this.configuration.provider) ? collapseAcpModelVariants(list) : list;
     this.emit({ type: "models", models: this.models, ...(this.currentModel ? { current: this.currentModel } : {}) });
   }
 
@@ -660,7 +661,7 @@ export class AcpSession {
             ...(known?.fastTier ? { fastTier: known.fastTier } : {}),
           } satisfies CodexModelOption];
         });
-        if (list.length) this.models = namesAcpModelVariants(this.configuration.provider) ? collapseAcpModelVariants(list) : list;
+        if (list.length) this.models = this.configuration.provider === "antigravity" ? collapseAntigravityModels(list) : namesAcpModelVariants(this.configuration.provider) ? collapseAcpModelVariants(list) : list;
       } else if (category === "mode" && this.capabilities.usesSessionModes) {
         this.modeConfigID = id;
         this.currentMode = current ?? this.currentMode;
@@ -701,6 +702,10 @@ export class AcpSession {
   }
 
   private providerIDFor(model: string, effort?: string, fastMode = false): string {
+    if (this.configuration.provider === "antigravity") {
+      const catalog = [...this.models, ...ANTIGRAVITY_SEED.filter((seed) => !this.models.some((row) => row.id === seed.id))];
+      return normalizeAntigravityModel(model, effort, catalog).model ?? model;
+    }
     if (this.capabilities.usesParameterizedModels) return baseModelID(model);
     const family = this.models.find((row) => row.id === model);
     if (family) return acpModelProviderID(family, effort, fastMode);

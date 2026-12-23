@@ -55,8 +55,10 @@ import {
 import { CodexAppServerProvider } from "./codexAppServerProvider";
 import { AcpProvider } from "./acpProvider";
 import {
+  buildAntigravityEnvironment,
   buildGrokEnvironment,
   buildOpenCodeEnvironment,
+  detectAntigravityExecutable,
   detectGrokExecutable,
   detectOpenCodeExecutable,
 } from "./acpRuntimeConfig";
@@ -451,9 +453,10 @@ async function makeProvider(): Promise<ProviderAdapter> {
         }),
       },
     ];
-    const [openCodeExecutable, grokExecutable] = await Promise.all([
+    const [openCodeExecutable, grokExecutable, antigravityExecutable] = await Promise.all([
       detectOpenCodeExecutable(),
       detectGrokExecutable(),
+      detectAntigravityExecutable(),
     ]);
     if (grokExecutable) {
       const grokTreeCapability = treeCapability ?? {
@@ -486,6 +489,21 @@ async function makeProvider(): Promise<ProviderAdapter> {
           }),
         });
       }
+    }
+    if (antigravityExecutable && treeCapability?.supported && treeCapability.helperPath) {
+      bindings.push({
+        id: "antigravity",
+        adapter: new AcpProvider({
+          provider: "antigravity",
+          label: "Antigravity",
+          executable: antigravityExecutable,
+          environment: buildAntigravityEnvironment(antigravityExecutable),
+          clientVersion: app.getVersion(),
+          sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+          lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+          bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+        }),
+      });
     }
     if (openCodeExecutable && treeCapability?.supported && treeCapability.helperPath) {
       bindings.push({
