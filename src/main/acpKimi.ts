@@ -176,7 +176,7 @@ export class KimiWireTailer {
   private handlePath: string | undefined;
   private handleIdentity: string | undefined;
   private offset = 0;
-  private remainder: AllowSharedBuffer = Buffer.alloc(0);
+  private remainder: Buffer = Buffer.alloc(0);
   private pendingLines: string[] = [];
   private pendingBytes = 0;
   private resolvedDirectory: string | undefined;
