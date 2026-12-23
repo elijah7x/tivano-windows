@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AttachmentService } from "../src/main/attachmentService";
 import { Engine } from "../src/main/engine";
 import { MockProvider } from "../src/main/mockProvider";
+import type { ProviderCallbacks, ProviderTurnHandle, TurnContext } from "../src/main/provider";
 import { Store } from "../src/main/store";
 import type { ChatThread } from "../src/shared/types";
 
@@ -37,6 +38,21 @@ function make(root = tmp()) {
   const engine = new Engine(store, new MockProvider({ tickMs: 1 }), root, "0.0.0-test");
   return { store, engine };
 }
+
+class ImageInputMockProvider extends MockProvider {
+  images: readonly { path: string; mimeType: string }[] = [];
+
+  constructor() {
+    super({ tickMs: 1 });
+    Object.assign(this, { descriptor: { ...this.descriptor, acceptsImages: true } });
+  }
+
+  override start(ctx: TurnContext, cb: ProviderCallbacks): ProviderTurnHandle {
+    this.images = ctx.images ?? [];
+    return super.start(ctx, cb);
+  }
+}
+
 const threadOf = (engine: Engine, id: string): ChatThread =>
   engine.snapshot().threads.find((t) => t.id === id)!;
 const file = (i: number) => ({
@@ -125,6 +141,43 @@ describe("F05 engine pending attachments", () => {
     expect(reply).toContain("- /lib/1/file-1.txt");
     // Provisional title falls back to the attachment name, not "".
     expect(th.title).toBe("file-1.txt");
+  });
+
+  it("keeps image copies in the path list for providers without image input", async () => {
+    const { engine } = make();
+    const t = engine.createThread(null);
+    engine.addAttachments(t.id, [{
+      id: "img1",
+      name: "screen.png",
+      size: 128,
+      path: "/lib/img/screen.png",
+    }]);
+    engine.sendTurn(t.id, "look at the screenshot");
+    await waitFor(() => threadOf(engine, t.id).turn?.status === "done");
+    const reply = threadOf(engine, t.id).messages.find((m) => m.role === "assistant")!.content;
+    expect(reply).toContain("Attached files:");
+    expect(reply).toContain("- /lib/img/screen.png");
+  });
+
+  it("routes image copies only as image input when the provider consumes them", async () => {
+    const root = tmp();
+    const store = new Store(root);
+    store.open();
+    const provider = new ImageInputMockProvider();
+    const engine = new Engine(store, provider, root, "0.0.0-test");
+    const t = engine.createThread(null);
+    engine.addAttachments(t.id, [{
+      id: "img1",
+      name: "screen.png",
+      size: 128,
+      path: "/lib/img/screen.png",
+    }]);
+    engine.sendTurn(t.id, "look at the screenshot");
+    await waitFor(() => threadOf(engine, t.id).turn?.status === "done");
+    expect(provider.images).toEqual([{ path: "/lib/img/screen.png", mimeType: "image/png" }]);
+    const reply = threadOf(engine, t.id).messages.find((m) => m.role === "assistant")!.content;
+    expect(reply).not.toContain("Attached files:");
+    expect(reply).not.toContain("/lib/img/screen.png");
   });
 
   it("keeps pending sets isolated per thread", () => {

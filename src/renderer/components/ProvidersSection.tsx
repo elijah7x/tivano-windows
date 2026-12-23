@@ -164,17 +164,28 @@ function asAccountsSnapshot(value: unknown): CodexAccountsSnapshot | null {
 
 /** Settings-side mirror of ProviderAccounts. The renderer sees only the
  *  snapshot DTO; every mutation is a small main-owned account operation. */
-export function useCodexAccounts(enabled: boolean): {
+export function useProviderAccounts(enabled: boolean, provider: "codex" | "claude"): {
   snapshot: CodexAccountsSnapshot | null;
   invokeAccount: AccountAction;
   reload: (force?: boolean) => Promise<void>;
 } {
   const [snapshot, setSnapshot] = useState<CodexAccountsSnapshot | null>(null);
+  const scopedPayload = useCallback((payload: unknown) => {
+    const base = typeof payload === "object" && payload !== null && !Array.isArray(payload)
+      ? { ...(payload as Record<string, unknown>) }
+      : {};
+    // Codex remains the pre-multi-provider default on the main side. Only
+    // Claude needs the bounded discriminator across IPC.
+    return provider === "codex" ? base : { ...base, provider };
+  }, [provider]);
   const reload = useCallback(async (force = false) => {
     if (!enabled) return;
-    const result = asAccountsSnapshot(await callApi(force ? "providerAccounts:refresh" : "providerAccounts:state", {}));
+    const result = asAccountsSnapshot(await callApi(
+      force ? "providerAccounts:refresh" : "providerAccounts:state",
+      scopedPayload({}),
+    ));
     if (result) setSnapshot(result);
-  }, [enabled]);
+  }, [enabled, scopedPayload]);
   useEffect(() => {
     if (enabled) void reload(false).catch(() => {});
   }, [enabled, reload]);
@@ -189,15 +200,19 @@ export function useCodexAccounts(enabled: boolean): {
   }, [enabled, probing, reload]);
   const invokeAccount = useCallback(async (channel: RequestChannel, payload: unknown) => {
     if (!enabled) return null;
-    const result = await callApi(channel, payload);
+    const result = await callApi(channel, scopedPayload(payload));
     const nested = typeof result === "object" && result !== null
       ? asAccountsSnapshot((result as { state?: unknown }).state)
       : null;
     if (nested) setSnapshot(nested);
     else await reload(false).catch(() => {});
     return result;
-  }, [enabled, reload]);
+  }, [enabled, reload, scopedPayload]);
   return { snapshot, invokeAccount, reload };
+}
+
+export function useCodexAccounts(enabled: boolean): ReturnType<typeof useProviderAccounts> {
+  return useProviderAccounts(enabled, "codex");
 }
 
 function usageWindows(state: ProviderAccountState | undefined): PlanLimitWindow[] {
@@ -343,6 +358,7 @@ export function PlanLimitsPanel(props: {
   loading: boolean;
   invokeAccount: AccountAction;
   reload: () => void;
+  providerName?: string | undefined;
 }): React.JSX.Element {
   const t = useT();
   const limits = props.limits;
@@ -358,7 +374,7 @@ export function PlanLimitsPanel(props: {
           {limits.resetCredits && <BankedResets credits={limits.resetCredits} invokeAccount={props.invokeAccount} onAfter={props.reload} />}
           {limits.problem && <p className="dim">{t(limits.problem)}</p>}
         </>
-      ) : !props.loading ? <p className="dim">{t("%@ did not report plan limits.", "Codex")}</p> : null}
+      ) : !props.loading ? <p className="dim">{t("%@ did not report plan limits.", props.providerName ?? "Codex")}</p> : null}
     </div>
   );
 }
@@ -366,6 +382,7 @@ export function PlanLimitsPanel(props: {
 function CodexAccountsControl(props: {
   snapshot: CodexAccountsSnapshot | null;
   invokeAccount: AccountAction;
+  provider?: "codex" | "claude" | undefined;
 }): React.JSX.Element {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
@@ -423,17 +440,19 @@ function CodexAccountsControl(props: {
     );
   };
   return (
-    <div className="prov-accounts-live" data-testid="codex-accounts-control">
+    <div className="prov-accounts-live" data-testid={`${props.provider ?? "codex"}-accounts-control`}>
       <ChromeRow
         className="prov-row"
         title={t("Accounts")}
         detail={<span className="dim">{detail || t("Checking…")}</span>}
         control={
           <span className="prov-account-header-actions">
-            <span className="prov-mode-picker" role="group" aria-label={t("Account selection")}>
-              <button type="button" className={snapshot?.switchMode !== "automatic" ? "active" : ""} disabled={busy} onClick={() => void act("providerAccounts:set-mode", { mode: "manual" })}>{t("Manual")}</button>
-              <button type="button" className={snapshot?.switchMode === "automatic" ? "active" : ""} disabled={busy} onClick={() => void act("providerAccounts:set-mode", { mode: "automatic" })}>{t("Automatic")}</button>
-            </span>
+            {(props.provider ?? "codex") === "codex" && (
+              <span className="prov-mode-picker" role="group" aria-label={t("Account selection")}>
+                <button type="button" className={snapshot?.switchMode !== "automatic" ? "active" : ""} disabled={busy} onClick={() => void act("providerAccounts:set-mode", { mode: "manual" })}>{t("Manual")}</button>
+                <button type="button" className={snapshot?.switchMode === "automatic" ? "active" : ""} disabled={busy} onClick={() => void act("providerAccounts:set-mode", { mode: "automatic" })}>{t("Automatic")}</button>
+              </span>
+            )}
             <ChromeButton aria-label={t("Add account")} disabled={busy} onClick={() => void act("providerAccounts:add", {})}>{t("Add account")}</ChromeButton>
             {accounts.length > 1 && (
               <button type="button" className="prov-disclosure" aria-expanded={expanded} aria-label={t("Accounts")} onClick={() => setExpanded(!expanded)}>
@@ -491,22 +510,23 @@ function ProviderUsageSection(props: {
   const showsLimits = LIMIT_PROVIDERS.has(entry.id);
   const showsCredits = CREDIT_PROVIDERS.has(entry.id);
   if (!showsLimits && !showsCredits) return null;
-  const liveCodex = entry.id === "codex" && props.codexAccountsAvailable;
-  const active = liveCodex
+  const liveAccounts = (entry.id === "codex" || entry.id === "claude") && props.codexAccountsAvailable;
+  const active = liveAccounts
     ? props.codexSnapshot?.accounts.find((account) => account.id === props.codexSnapshot?.activeAccountId) ?? props.codexSnapshot?.accounts[0]
     : undefined;
   const activeState = active ? props.codexSnapshot?.states[active.id] : undefined;
   return (
     <div className="prov-usage" data-testid="provider-usage">
-      {showsLimits && liveCodex && (
+      {showsLimits && liveAccounts && (
         <PlanLimitsPanel
           limits={activeState?.limits}
           loading={activeState?.isChecking === true}
           invokeAccount={props.invokeAccount}
           reload={props.reloadCodex}
+          providerName={entry.name}
         />
       )}
-      {showsLimits && !liveCodex && (
+      {showsLimits && !liveAccounts && (
         <div className="prov-usage-block">
           <div className="prov-usage-head">
             <span>{t("Remaining plan limits")}</span>
@@ -773,9 +793,18 @@ function ProviderCard(props: {
   codexAccountsAvailable: boolean;
   invokeAccount: AccountAction;
   reloadCodex: () => void;
+  claudeSnapshot: CodexAccountsSnapshot | null;
+  claudeAccountsAvailable: boolean;
+  invokeClaudeAccount: AccountAction;
+  reloadClaude: () => void;
 }): React.JSX.Element {
   const t = useT();
   const { entry, settings } = props;
+  const usesClaudeAccounts = entry.id === "claude";
+  const accountSnapshot = usesClaudeAccounts ? props.claudeSnapshot : props.codexSnapshot;
+  const accountsAvailable = usesClaudeAccounts ? props.claudeAccountsAvailable : props.codexAccountsAvailable;
+  const invokeAccount = usesClaudeAccounts ? props.invokeClaudeAccount : props.invokeAccount;
+  const reloadAccounts = usesClaudeAccounts ? props.reloadClaude : props.reloadCodex;
   const unsupported = !entry.windowsSupported;
   const effectDetail = entry.savedEffect === "pending-restart"
     ? t("Takes effect on next launch")
@@ -823,10 +852,10 @@ function ProviderCard(props: {
       {settings.showsProviderUsage !== false && (
         <ProviderUsageSection
           entry={entry}
-          codexSnapshot={props.codexSnapshot}
-          codexAccountsAvailable={props.codexAccountsAvailable}
-          invokeAccount={props.invokeAccount}
-          reloadCodex={props.reloadCodex}
+          codexSnapshot={accountSnapshot}
+          codexAccountsAvailable={accountsAvailable}
+          invokeAccount={invokeAccount}
+          reloadCodex={reloadAccounts}
         />
       )}
       {settings.showsProviderBinaryPaths === true && (
@@ -869,10 +898,14 @@ function ProviderCard(props: {
         </>
       )}
       {entry.id === "tivanoCode" && <TivanoCodeEndpointsControl />}
-      {entry.id === "codex" && props.codexAccountsAvailable ? (
+      {(entry.id === "codex" || entry.id === "claude") && accountsAvailable ? (
         <>
           <ChromeRowDivider />
-          <CodexAccountsControl snapshot={props.codexSnapshot} invokeAccount={props.invokeAccount} />
+          <CodexAccountsControl
+            snapshot={accountSnapshot}
+            invokeAccount={invokeAccount}
+            provider={entry.id === "claude" ? "claude" : "codex"}
+          />
         </>
       ) : entry.accounts.length > 0 ? (
         <>
@@ -1029,6 +1062,10 @@ export function ProvidersSection(props: {
   const codexAccountsAvailable = props.info.mode === "codex";
   const codexAccountsEnabled = codexVisible && codexAccountsAvailable;
   const codexAccounts = useCodexAccounts(codexAccountsEnabled);
+  const claudeVisible = visible.some((entry) => entry.id === "claude");
+  const claudeAccountsAvailable = props.info.providerOptions?.some((option) => option.id === "claude") === true;
+  const claudeAccountsEnabled = claudeVisible && claudeAccountsAvailable;
+  const claudeAccounts = useProviderAccounts(claudeAccountsEnabled, "claude");
   const current = visible.find((e) => e.id === selected) ?? null;
   const select = (id: string | null) => {
     setSelected(id);
@@ -1046,6 +1083,7 @@ export function ProvidersSection(props: {
       await Promise.all([
         props.onRefresh?.(),
         codexAccountsEnabled ? codexAccounts.reload(true) : Promise.resolve(),
+        claudeAccountsEnabled ? claudeAccounts.reload(true) : Promise.resolve(),
       ]);
     } finally {
       setChecking(false);
@@ -1149,6 +1187,10 @@ export function ProvidersSection(props: {
                 codexAccountsAvailable={codexAccountsAvailable}
                 invokeAccount={codexAccounts.invokeAccount}
                 reloadCodex={() => void codexAccounts.reload(true)}
+                claudeSnapshot={claudeAccounts.snapshot}
+                claudeAccountsAvailable={claudeAccountsAvailable}
+                invokeClaudeAccount={claudeAccounts.invokeAccount}
+                reloadClaude={() => void claudeAccounts.reload(true)}
               />
             ))}
           </div>

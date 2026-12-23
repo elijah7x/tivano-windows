@@ -88,4 +88,44 @@ describe("provider thread binding (Codex resume seam)", () => {
     expect(after.providerThread?.codexThreadId).toBe("cx-foreign");
     store.close();
   });
+
+  it("persists Claude account binding fields through a store reopen", async () => {
+    const root = freshRoot();
+    const t1 = makeEngine(root);
+    const thread = t1.engine.createThread(null, "claude chat");
+    thread.provider = "claude";
+    await t1.engine.bindProviderThread(thread.id, {
+      providerId: "claude",
+      codexThreadId: "claude-session-1",
+      cwd: "/w",
+      codexHomeId: "/data/claude-account-home",
+      claudeAccountId: "account-1",
+      claudeUsesDefaultAccount: false,
+      claudeIdentity: {
+        accountID: "acct-1",
+        organizationID: "org-1",
+        email: "claude@example.test",
+      },
+      schemaPin: "claude-stream-json-v1",
+      cliVersion: "2.1.0",
+      savedAt: Date.now(),
+    });
+    t1.store.close();
+
+    const t2 = makeEngine(root);
+    const persisted = t2.engine.lookupProviderThread(thread.id);
+    expect(persisted).toMatchObject({
+      providerId: "claude",
+      codexThreadId: "claude-session-1",
+      claudeAccountId: "account-1",
+      claudeUsesDefaultAccount: false,
+      claudeIdentity: {
+        accountID: "acct-1",
+        organizationID: "org-1",
+        email: "claude@example.test",
+      },
+      schemaPin: "claude-stream-json-v1",
+    });
+    t2.store.close();
+  });
 });

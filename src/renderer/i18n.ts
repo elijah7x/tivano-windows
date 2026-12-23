@@ -1987,6 +1987,7 @@ const zhHans: Record<string, string> = {
   "Signed in through Codex CLI": "已通过 Codex CLI 登录",
   "Not signed in": "未登录",
   "Installed · %@": "已安装 · %@",
+  "Claude Code": "Claude Code",
   "Claude Code's recommended model": "Claude Code 推荐的模型",
   "Fable 5.2 · Most capable for your hardest and longest-running tasks": "Fable 5.2 · 处理最难、耗时最长的任务时最强大",
   "Fable 5.1 · Most capable for your hardest and longest-running tasks": "Fable 5.1 · 处理最难、耗时最长的任务时最强大",
@@ -3065,6 +3066,27 @@ const zhHans: Record<string, string> = {
   "Latest turn stopped with an error": "最近一轮因错误停止",
   "Couldn't generate a cue right now. Try again.": "现在无法生成脉络。请重试。",
   "No background model is available. Check Settings › Model selection.": "没有可用的后台模型。请检查“设置 › 模型选择”。",
+  "Claude Code requests approval": "Claude Code 请求批准",
+  "Claude Code hit a usage limit.": "Claude Code 已达到用量上限。",
+  "Claude Code hit a usage limit. It resets at %@.": "Claude Code 已达到用量上限。%@ 重置。",
+  "Claude Code stopped before finishing.": "Claude Code 未完成即停止。",
+  "Claude Code exited.": "Claude Code 已退出。",
+  "Claude Code was not found on your PATH.": "在你的 PATH 中未找到 Claude Code。",
+  "Shell command": "Shell 命令",
+  "Read file": "读取文件",
+  "Write file": "写入文件",
+  "Edit file": "编辑文件",
+  "Edit notebook": "编辑 Notebook",
+  "Find files": "查找文件",
+  "Search the web": "搜索网络",
+  "Fetch page": "抓取页面",
+  "List files": "列出文件",
+  "Subagent": "子代理",
+  "Tivano could not save the account selection.": "Tivano 无法保存账号选择。",
+  "The account no longer exists.": "该账号已不存在。",
+  "Sign in with a Claude subscription account.": "请使用 Claude 订阅账号登录。",
+  "This Claude account is already added.": "此 Claude 账号已添加。",
+  "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "默认 Claude 账号需通过官方 Claude CLI 登录。请在终端运行 `claude auth login`，然后再检查一次。",
 };
 
 const dictionaries: Record<LanguageId, Record<string, string>> = {
@@ -3216,6 +3238,8 @@ const EXTRA_NOTICE_KEYS = [
   "The endpoint answered HTTP %@.",
   "HTTP %@ — no JSON-RPC reply",
   "MCP servers skipped for this session because their command was not found on PATH: %@",
+  "Claude Code hit a usage limit.",
+  "Claude Code hit a usage limit. It resets at %@.",
   "tomorrow at %@",
   "%@ at %@",
   "cwd: %@",
@@ -3309,7 +3333,7 @@ export function translateNotice(
       args[2] = translateNotice(t, args[2]);
     } else if (key === "Why it did not land: %@.\n\n" && args[0]) {
       args[0] = translateError(t, args[0]);
-    } else if (key === "Usage limit reached. Continuing automatically at %@." && args[0]) {
+    } else if ((key === "Usage limit reached. Continuing automatically at %@." || key === "Claude Code hit a usage limit. It resets at %@.") && args[0]) {
       args[0] = translateNotice(t, args[0]);
     } else if (key === "%@ at %@" && args[0]) {
       args[0] = t(args[0]);

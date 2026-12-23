@@ -29,7 +29,9 @@ afterEach(() => {
   clientStore.setDraft("t-1", "");
 });
 
-function seed(language: LanguageId = "en"): void {
+type ComposerMode = Parameters<typeof Composer>[0]["mode"];
+
+function seed(language: LanguageId = "en", mode: ComposerMode = "codex"): void {
   const settings: Settings = { ...defaultSettings(), language };
   clientStore.snapshot = {
     projects: [],
@@ -37,7 +39,7 @@ function seed(language: LanguageId = "en"): void {
     selectedThreadId: null,
     activeTurns: {},
     settings,
-    info: { mode: "codex", supportsCompact: true },
+    info: { mode, supportsCompact: true },
   } as unknown as Snapshot;
 }
 
@@ -55,13 +57,13 @@ function makeThread(over: Partial<ChatThread> = {}): ChatThread {
   } as ChatThread;
 }
 
-function render(thread: ChatThread, lang: LanguageId = "en"): string {
-  seed(lang);
+function render(thread: ChatThread, lang: LanguageId = "en", mode: ComposerMode = "codex"): string {
+  seed(lang, mode);
   return renderToStaticMarkup(
     createElement(
       LanguageContext.Provider,
       { value: lang },
-      createElement(Composer, { thread, mode: "codex" }),
+      createElement(Composer, { thread, mode }),
     ),
   );
 }
@@ -86,6 +88,18 @@ describe("Composer (P0-12 one rounded card)", () => {
     expect(html).not.toContain(">Send<");
     // The placeholder names the provider.
     expect(html).toContain("Ask Codex to build, fix or explain");
+  });
+
+  it("keeps mock and synthetic launch labels when the test double occupies the Codex slot", () => {
+    const thread = makeThread({ provider: "codex" });
+    expect(render(thread, "en", "mock")).toContain("Ask Mock Provider to build, fix or explain");
+    expect(render(thread, "en", "synthetic-stdio")).toContain("Ask Synthetic stdio to build, fix or explain");
+  });
+
+  it("uses the thread's Claude provider on a real multi-provider launch", () => {
+    expect(render(makeThread({ provider: "claude" }), "en", "codex")).toContain(
+      "Ask Claude Code to build, fix or explain",
+    );
   });
 
   it("shows the running stop state inside the round button", () => {

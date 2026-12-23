@@ -152,8 +152,27 @@ export class CodexAccountsManager {
   }
 
   private persist(): boolean {
-    const ok = this.opts.store.save(this.book);
-    if (ok) this.emit();
+    // ProviderAccountStore is one shared multi-provider book. Claude writes
+    // through its own manager after this one has loaded, so every Codex write
+    // first reloads the disk state and preserves rows/keys Codex does not own.
+    const disk = this.opts.store.load();
+    const merged: ProviderAccountBookData = {
+      accounts: [
+        ...this.book.accounts.filter((account) => account.provider === "codex"),
+        ...disk.accounts.filter((account) => account.provider !== "codex"),
+      ],
+      active: { ...disk.active },
+      switchModes: { ...disk.switchModes },
+    };
+    if (this.book.active.codex) merged.active.codex = this.book.active.codex;
+    else delete merged.active.codex;
+    if (this.book.switchModes.codex) merged.switchModes.codex = this.book.switchModes.codex;
+    else delete merged.switchModes.codex;
+    const ok = this.opts.store.save(merged);
+    if (ok) {
+      this.book = cloneBook(merged);
+      this.emit();
+    }
     return ok;
   }
 

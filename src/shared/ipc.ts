@@ -995,14 +995,29 @@ export const requestValidators = {
   "codex:clear": vObject({}),
   // P1-05 provider accounts: account ids are opaque store identities; no
   // executable, CODEX_HOME path, environment or credential crosses IPC.
-  "providerAccounts:state": vObject({}),
-  "providerAccounts:refresh": vObject({}),
-  "providerAccounts:set-mode": vObject({ mode: vEnum(["manual", "automatic"] as const) }),
-  "providerAccounts:select": vObject({ id: vProviderAccountOpaqueId }),
-  "providerAccounts:add": vObject({}),
-  "providerAccounts:import": vObject({ ids: vArray(vProviderAccountOpaqueId, 20) }),
-  "providerAccounts:sign-in": vObject({ id: vProviderAccountOpaqueId }),
-  "providerAccounts:consume-reset": vObject({ creditId: vOptional(vNonEmptyString(200)) }),
+  "providerAccounts:state": vObject({ provider: vOptional(vEnum(["codex", "claude"] as const)) }),
+  "providerAccounts:refresh": vObject({ provider: vOptional(vEnum(["codex", "claude"] as const)) }),
+  "providerAccounts:set-mode": vObject({
+    mode: vEnum(["manual", "automatic"] as const),
+    provider: vOptional(vEnum(["codex", "claude"] as const)),
+  }),
+  "providerAccounts:select": vObject({
+    id: vProviderAccountOpaqueId,
+    provider: vOptional(vEnum(["codex", "claude"] as const)),
+  }),
+  "providerAccounts:add": vObject({ provider: vOptional(vEnum(["codex", "claude"] as const)) }),
+  "providerAccounts:import": vObject({
+    ids: vArray(vProviderAccountOpaqueId, 20),
+    provider: vOptional(vEnum(["codex", "claude"] as const)),
+  }),
+  "providerAccounts:sign-in": vObject({
+    id: vProviderAccountOpaqueId,
+    provider: vOptional(vEnum(["codex", "claude"] as const)),
+  }),
+  "providerAccounts:consume-reset": vObject({
+    creditId: vOptional(vNonEmptyString(200)),
+    provider: vOptional(vEnum(["codex", "claude"] as const)),
+  }),
   // P2-89: endpoint DTOs carry no secret material; set-key is write-only.
   "tivanoCode:state": vObject({}),
   "tivanoCode:upsert-endpoint": vObject({ endpoint: vTivanoCodeEndpoint }),

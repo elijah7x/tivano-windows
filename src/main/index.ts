@@ -53,11 +53,15 @@ import {
   type SyntheticScenario,
 } from "./syntheticStdioProvider";
 import { CodexAppServerProvider } from "./codexAppServerProvider";
+import { ClaudeCodeProvider, type ClaudeRuntimeConfig } from "./claudeCodeProvider";
+import { resolveClaudeRuntime } from "./claudeRuntimeConfig";
 import { AcpProvider } from "./acpProvider";
 import { buildOpenCodeEnvironment, detectOpenCodeExecutable } from "./acpRuntimeConfig";
 import { probeCodexInstallation } from "./codexStatusProbe";
 import { CodexAccountsManager } from "./codexAccounts";
 import { createCodexAccountRuntime } from "./codexAccountRuntime";
+import { ClaudeAccountsManager } from "./claudeAccounts";
+import { createClaudeAccountRuntime } from "./claudeAccountRuntime";
 import { ProviderAccountStore } from "./providerAccountStore";
 import {
   CODEX_SCHEMA_PIN,
@@ -220,8 +224,10 @@ let adapter: ProviderAdapter | null = null;
 let codexRuntime: CodexRuntimeConfig | null = null;
 let codexProviderInstance: CodexAppServerProvider | null = null;
 let codexAccounts: CodexAccountsManager | null = null;
+let claudeAccounts: ClaudeAccountsManager | null = null;
+let claudeRuntime: ClaudeRuntimeConfig | null = null;
+let claudeProviderInstance: ClaudeCodeProvider | null = null;
 let tivanoCodeStore: TivanoCodeStore | null = null;
-
 /** Lazily constructed after Electron startup. safeStorage is the Windows
  *  DPAPI-backed primitive; tests may still run with encryption unavailable,
  *  in which case endpoints exist but keys cannot be written. */
@@ -390,7 +396,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       lookupBinding: (tid) => engine!.lookupProviderThread(tid),
       bindThread: (tid, b) => engine!.bindProviderThread(tid, b),
       onThreadNotice: (tid, text, level) =>
-        engine!.onThreadNotice(tid, text, level),
+        engine!.onThreadNotice(tid, text, level ?? "info"),
       // F18: the Settings-connected MCP registry rides into each new
       // thread's config.mcp_servers (live-read per bind).
       mcpServers: () => engine!.snapshot().settings.mcpServers ?? [],
@@ -400,10 +406,8 @@ async function makeProvider(): Promise<ProviderAdapter> {
     });
     codexProviderInstance = codexAdapter;
     // Frozen ProviderRegistry: turns are routed through the registry boundary
-    // so provider adapters attach without changing Engine/session ownership.
-    // OpenCode joins only when a native executable is discoverable at launch
-    // and the attested job-helper can contain its process tree; no executable
-    // ever comes from renderer input and there is no direct-spawn fallback.
+    // so each thread's persisted provider identity owns its session and a
+    // missing/unknown provider fails closed instead of substituting another CLI.
     const bindings: ProviderRegistryBinding[] = [
       { id: "codex", adapter: codexAdapter },
       // Tivano Code is the built-in network engine: it needs no helper
@@ -417,6 +421,47 @@ async function makeProvider(): Promise<ProviderAdapter> {
         }),
       },
     ];
+
+    // Claude joins as an independently owned provider. Its runtime is pinned
+    // at launch like Codex's: explicit fixture/executable first, ordinary
+    // native CLI discovery second, never a renderer-supplied path or shell shim.
+    claudeRuntime = resolveClaudeRuntime(process.env, dataRoot, {
+      ...(treeCapability ? { treeCapability } : {}),
+    });
+    const pinnedClaudeHome = claudeRuntime.claudeHome;
+    const claudeAdapter = new ClaudeCodeProvider({
+      config: claudeRuntime,
+      lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+      bindThread: (tid, b) => engine!.bindProviderThread(tid, b),
+      onThreadNotice: (tid, text, level) =>
+        engine!.onThreadNotice(tid, text, level ?? "info"),
+      // Account selection is main-owned. Existing sessions keep their launch
+      // home; a newly started Claude session uses the active account at that moment.
+      claudeHomeForLaunch: () => claudeAccounts?.activeHome() ?? pinnedClaudeHome,
+      claudeAccountForLaunch: () => {
+        const account = claudeAccounts?.activeAccount();
+        if (!account || !claudeAccounts) return undefined;
+        return {
+          id: account.id,
+          home: claudeAccounts.homeFor(account),
+          isDefault: account.home == null,
+          ...(account.claudeIdentity ? { identity: { ...account.claudeIdentity } } : {}),
+        };
+      },
+      validateClaudeAccount: async (accountId, expected, directory) => {
+        if (!claudeAccounts) throw new Error("This chat's Claude account is unavailable. Restore the account to continue.");
+        return claudeAccounts.validateAccountForLaunch(accountId, expected, directory);
+      },
+      accountIdForHome: (home) => claudeAccounts?.accountForHome(home)?.id,
+      beginAccountProcess: (accountId) => claudeAccounts?.beginProcess(accountId),
+      endAccountProcess: (accountId) => claudeAccounts?.endProcess(accountId),
+    });
+    claudeProviderInstance = claudeAdapter;
+    bindings.push({ id: "claude", adapter: claudeAdapter });
+
+    // OpenCode joins only when a native executable is discoverable at launch
+    // and the attested job-helper can contain its process tree; no executable
+    // ever comes from renderer input and there is no direct-spawn fallback.
     const openCodeExecutable = await detectOpenCodeExecutable();
     if (openCodeExecutable && treeCapability?.supported && treeCapability.helperPath) {
       bindings.push({
@@ -714,6 +759,30 @@ bootstrap = app.whenReady().then(async () => {
     void codexAccounts.refreshAll(false).catch(() => {});
   } else {
     codexAccounts = null;
+  }
+  if (claudeProviderInstance && claudeRuntime) {
+    const runtime = createClaudeAccountRuntime(claudeRuntime);
+    const accountStore = new ProviderAccountStore(dataRoot);
+    claudeAccounts = new ClaudeAccountsManager({
+      store: accountStore,
+      defaultHome: accountStore.defaultClaudeHome(claudeRuntime.claudeHome),
+      ...(runtime.runCli ? { runCli: runtime.runCli } : {}),
+      fetchUsage: runtime.fetchUsage,
+      environmentForHome: (home) => runtime.environmentForHome(home),
+    });
+    const accounts = claudeAccounts;
+    engine.setClaudeAccountHooks({
+      noteLimit(threadId, resetsAt) {
+        const binding = engine?.lookupProviderThread(threadId);
+        const account = (binding?.claudeAccountId ? accounts.account(binding.claudeAccountId) : undefined)
+          ?? accounts.accountForHome(binding?.codexHomeId ?? "")
+          ?? accounts.activeAccount();
+        if (account) accounts.noteLimit(account.id, resetsAt ?? undefined);
+      },
+    });
+    void claudeAccounts.refreshAll(false).catch(() => {});
+  } else {
+    claudeAccounts = null;
   }
   engine.recoverInFlight();
   if (bootstrapClosing) engine.shutdown();
@@ -1454,55 +1523,98 @@ bootstrap = app.whenReady().then(async () => {
       save: () => codexSetup.save(),
       clear: () => codexSetup.clear(),
     },
-    ...(codexAccounts
+    ...(codexAccounts || claudeAccounts
       ? {
           providerAccounts: {
-            state: () => {
-              codexAccounts!.importCandidates();
-              return codexAccounts!.snapshot();
+            state: (provider: "codex" | "claude" = "codex") => {
+              if (provider === "claude") {
+                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
+                return claudeAccounts.snapshot();
+              }
+              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
+              codexAccounts.importCandidates();
+              return codexAccounts.snapshot();
             },
-            refresh: async () => {
-              codexAccounts!.importCandidates();
-              await codexAccounts!.refreshAll(true);
-              return codexAccounts!.snapshot();
+            refresh: async (provider: "codex" | "claude" = "codex") => {
+              if (provider === "claude") {
+                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
+                await claudeAccounts.refreshAll(true);
+                return claudeAccounts.snapshot();
+              }
+              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
+              codexAccounts.importCandidates();
+              await codexAccounts.refreshAll(true);
+              return codexAccounts.snapshot();
             },
-            setMode: (mode: "manual" | "automatic") => {
-              codexAccounts!.setSwitchMode(mode);
-              return codexAccounts!.snapshot();
+            setMode: (mode: "manual" | "automatic", provider: "codex" | "claude" = "codex") => {
+              if (provider === "claude") {
+                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
+                if (mode !== "manual") throw new EngineError("Claude account switching is manual only.");
+                claudeAccounts.setSwitchMode(mode);
+                return claudeAccounts.snapshot();
+              }
+              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
+              codexAccounts.setSwitchMode(mode);
+              return codexAccounts.snapshot();
             },
-            select: (id: string) => {
-              codexAccounts!.use(id);
-              return codexAccounts!.snapshot();
+            select: (id: string, provider: "codex" | "claude" = "codex") => {
+              if (provider === "claude") {
+                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
+                claudeAccounts.use(id);
+                return claudeAccounts.snapshot();
+              }
+              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
+              codexAccounts.use(id);
+              return codexAccounts.snapshot();
             },
-            add: async () => {
-              const error = await codexAccounts!.addAccount();
-              return { error, state: codexAccounts!.snapshot() };
+            add: async (provider: "codex" | "claude" = "codex") => {
+              if (provider === "claude") {
+                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
+                const error = await claudeAccounts.addAccount();
+                return { error, state: claudeAccounts.snapshot() };
+              }
+              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
+              const error = await codexAccounts.addAccount();
+              return { error, state: codexAccounts.snapshot() };
             },
-            import: async (ids: string[]) => {
-              await codexAccounts!.importAccounts(ids.map((id) => ({ id })));
-              return { state: codexAccounts!.snapshot() };
+            import: async (ids: string[], provider: "codex" | "claude" = "codex") => {
+              if (provider === "claude") {
+                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
+                throw new EngineError("Claude accounts are added by signing in with the official Claude CLI.");
+              }
+              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
+              await codexAccounts.importAccounts(ids.map((id) => ({ id })));
+              return { state: codexAccounts.snapshot() };
             },
-            signIn: async (id: string) => {
-              const error = await codexAccounts!.signIn(id);
-              return { error, state: codexAccounts!.snapshot() };
+            signIn: async (id: string, provider: "codex" | "claude" = "codex") => {
+              if (provider === "claude") {
+                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
+                const error = await claudeAccounts.signIn(id);
+                return { error, state: claudeAccounts.snapshot() };
+              }
+              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
+              const error = await codexAccounts.signIn(id);
+              return { error, state: codexAccounts.snapshot() };
             },
-            consumeReset: async (creditId?: string) => {
-              const active = codexAccounts!.activeAccount();
+            consumeReset: async (creditId?: string, provider: "codex" | "claude" = "codex") => {
+              if (provider === "claude") throw new EngineError("Claude does not expose banked usage resets.");
+              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
+              const active = codexAccounts.activeAccount();
               if (!active || !codexProviderInstance) throw new EngineError("Codex is unavailable.");
               let outcome;
               try {
                 outcome = await codexProviderInstance.consumeResetCreditOneShot(
-                  codexAccounts!.homeFor(active),
+                  codexAccounts.homeFor(active),
                   creditId,
                 );
               } catch (error) {
                 return {
-                  error: codexAccounts!.redactRendererError(error),
-                  state: codexAccounts!.snapshot(),
+                  error: codexAccounts.redactRendererError(error),
+                  state: codexAccounts.snapshot(),
                 };
               }
-              await codexAccounts!.refreshAccount(active.id, true);
-              return { outcome, state: codexAccounts!.snapshot() };
+              await codexAccounts.refreshAccount(active.id, true);
+              return { outcome, state: codexAccounts.snapshot() };
             },
           },
         }

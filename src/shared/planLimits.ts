@@ -298,3 +298,67 @@ export function parseCodexRateLimits(result: unknown): PlanLimits {
   }
   return base;
 }
+
+/** Frozen PlanLimitsReader.parseClaudeUsage. `limits` rows win over the
+ *  legacy top-level five-hour/seven-day objects; enabled extra usage is
+ *  appended after both. Fractional seconds are dropped because upstream
+ *  Claude writes microsecond timestamps unsupported by strict ISO parsers. */
+export function parseClaudeUsage(rootInput: unknown, planNameInput?: string | undefined): PlanLimits | null {
+  if (!isObject(rootInput)) return null;
+  const parseClaudeDate = (value: unknown): number | undefined => {
+    const text = stringValue(value);
+    if (!text) return undefined;
+    const parsed = Date.parse(text.replace(/\.\d+/, ""));
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+  const windows: PlanLimitWindow[] = [];
+  const rows = Array.isArray(rootInput.limits) ? rootInput.limits : [];
+  rows.forEach((row, index) => {
+    if (!isObject(row)) return;
+    const percent = numberValue(row.percent);
+    if (percent === undefined) return;
+    const kind = stringValue(row.kind) ?? "";
+    const group = planName(stringValue(row.group)) ?? "Usage";
+    const scope = isObject(row.scope) && isObject(row.scope.model)
+      ? stringValue(row.scope.model.display_name)
+      : undefined;
+    const title = kind === "session"
+      ? "5-hour limit"
+      : kind === "weekly_all"
+        ? "Weekly · all models"
+        : scope ? `${group} · ${scope}` : group;
+    windows.push({
+      id: `${kind}-${index}`,
+      title,
+      percent,
+      resetsAt: parseClaudeDate(row.resets_at),
+      kind: "quota",
+    });
+  });
+  if (windows.length === 0) {
+    for (const [key, title] of [["five_hour", "5-hour limit"], ["seven_day", "Weekly · all models"]] as const) {
+      const row = rootInput[key];
+      if (!isObject(row)) continue;
+      const percent = numberValue(row.utilization);
+      if (percent === undefined) continue;
+      windows.push({ id: key, title, percent, resetsAt: parseClaudeDate(row.resets_at), kind: "quota" });
+    }
+  }
+  const extra = rootInput.extra_usage;
+  if (isObject(extra) && extra.is_enabled === true) {
+    const percent = numberValue(extra.utilization);
+    if (percent !== undefined) windows.push({ id: "extra-usage", title: "Extra usage", percent, kind: "quota" });
+  }
+  if (windows.length === 0) return null;
+  return { ...(planNameInput ? { planName: planNameInput } : {}), windows };
+}
+
+/** Frozen ClaudeLogin.planName: title-case the subscription and append the
+ *  first `<n>x` multiplier found in the rate-limit tier. */
+export function claudePlanName(subscriptionType?: string | undefined, rateLimitTier?: string | undefined): string | undefined {
+  let name = planName(subscriptionType);
+  if (!name) return undefined;
+  const multiplier = rateLimitTier?.match(/\d+x/)?.[0];
+  if (multiplier) name += ` (${multiplier})`;
+  return name;
+}
