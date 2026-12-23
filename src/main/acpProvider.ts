@@ -4,6 +4,9 @@
 // is ported in acpSession.ts; this file only adapts its events to the Windows
 // engine contract and owns per-local-thread session lifetimes.
 
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   AdapterDisposeResult,
   ChildCleanupResult,
@@ -20,6 +23,7 @@ import {
   type AcpSessionEvent,
   type AcpSessionOptions,
 } from "./acpSession";
+import { namesAcpModelVariants } from "./acpModelFamilies";
 
 export interface AcpProviderOptions {
   provider: ProviderKind;
@@ -197,6 +201,9 @@ export class AcpProvider implements ProviderAdapter {
   readonly descriptor: ProviderDescriptor;
   private readonly sessions = new Map<string, SessionEntry>();
   private catalog: CodexModelOption[] | null = null;
+  private catalogProbe: Promise<CodexModelOption[] | null> | null = null;
+  private catalogProbeSession: AcpSession | null = null;
+  private readonly catalogProbeChildren: ChildCleanupResult[] = [];
 
   constructor(private readonly opts: AcpProviderOptions) {
     this.descriptor = {
@@ -231,6 +238,7 @@ export class AcpProvider implements ProviderAdapter {
       interactionMode: ctx.interactionMode ?? "build",
       ...(ctx.model ? { model: ctx.model } : {}),
       ...(ctx.effort ? { effort: ctx.effort } : {}),
+      ...(ctx.serviceTier ? { fastMode: true } : {}),
       ...(ctx.deniesShell !== undefined ? { deniesShell: ctx.deniesShell } : {}),
       ...(ctx.additionalDirectories ? { additionalDirectories: ctx.additionalDirectories } : {}),
       ...(this.opts.clientVersion || supplied.clientVersion ? { clientVersion: supplied.clientVersion ?? this.opts.clientVersion! } : {}),
@@ -361,6 +369,7 @@ export class AcpProvider implements ProviderAdapter {
             interactionMode: ctx.interactionMode ?? "build",
             ...(ctx.model ? { model: ctx.model } : {}),
             ...(ctx.effort ? { effort: ctx.effort } : {}),
+            fastMode: ctx.serviceTier !== undefined && ctx.serviceTier !== "",
           });
         } catch (error) {
           bridge.finish("failed", (error as Error).message);
@@ -387,14 +396,64 @@ export class AcpProvider implements ProviderAdapter {
     return this.catalog?.map((model) => ({ ...model })) ?? null;
   }
 
+  /** Frozen ACPSession.probeModels for providers whose catalog is carried in
+   *  session state. The probe is a short-lived, helper-contained session in a
+   *  temporary directory; no prompt is sent and no user workspace is touched. */
+  private async probeModelCatalog(): Promise<CodexModelOption[] | null> {
+    if (!this.opts.executable || !namesAcpModelVariants(this.opts.provider)) return null;
+    const directory = join(tmpdir(), "tivano-catalog");
+    mkdirSync(directory, { recursive: true });
+    const configuration: AcpSessionConfiguration = {
+      provider: this.opts.provider,
+      executable: this.opts.executable,
+      workingDirectory: directory,
+      environment: this.opts.environment ?? {},
+      runtimeMode: "supervised",
+      interactionMode: "build",
+      ...(this.opts.clientVersion ? { clientVersion: this.opts.clientVersion } : {}),
+    };
+    const session = this.opts.sessionFactory?.(configuration) ?? new AcpSession(configuration, this.opts.sessionOptions ?? {});
+    this.catalogProbeSession = session;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const starting = session.start(false);
+      starting.catch(() => undefined);
+      await Promise.race([
+        starting,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error("Grok Build model catalog probe timed out")), 180_000);
+        }),
+      ]);
+      if (session.models.length) {
+        this.catalog = session.models.map((model) => ({
+          ...model,
+          ...(model.variants ? { variants: model.variants.map((variant) => ({ ...variant })) } : {}),
+        }));
+      }
+      return this.cachedModelCatalog();
+    } finally {
+      if (timer) clearTimeout(timer);
+      const cleanup = await session.stopAndWait(5000).catch(() => undefined);
+      if (cleanup?.pid !== undefined) this.catalogProbeChildren.push(cleanup);
+      if (this.catalogProbeSession === session) this.catalogProbeSession = null;
+    }
+  }
+
   async modelCatalog(): Promise<CodexModelOption[] | null> {
-    return this.cachedModelCatalog();
+    const cached = this.cachedModelCatalog();
+    if (cached) return cached;
+    this.catalogProbe ??= this.probeModelCatalog().finally(() => {
+      this.catalogProbe = null;
+    });
+    return this.catalogProbe;
   }
 
   async dispose(): Promise<AdapterDisposeResult> {
+    this.catalogProbeSession?.stop();
+    if (this.catalogProbe) await this.catalogProbe.catch(() => null);
     const entries = [...this.sessions.values()];
     this.sessions.clear();
-    const children: ChildCleanupResult[] = [];
+    const children: ChildCleanupResult[] = this.catalogProbeChildren.splice(0);
     for (const entry of entries) {
       entry.session.stop();
       const transport = entry.session.transport;

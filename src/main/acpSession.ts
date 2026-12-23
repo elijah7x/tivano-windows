@@ -25,6 +25,7 @@ import {
   type AcpCapabilities,
 } from "./acpCapabilities";
 import { parseAcpQuestionForm, acpQuestionFormResponse, type AcpQuestionForm } from "./acpQuestionForm";
+import { acpModelProviderID, collapseAcpModelVariants, namesAcpModelVariants, orderedAcpEfforts } from "./acpModelFamilies";
 import {
   AcpJsonRpc,
   AcpRpcError,
@@ -33,7 +34,7 @@ import {
   type AcpRpcId,
   type AcpWireMessage,
 } from "./acpProtocol";
-import { acpLaunchArguments, shellReadOnlyApprovalAllows } from "./acpVendors";
+import { acpLaunchArguments, acpProviderAgentName, acpProviderDisplayName, shellReadOnlyApprovalAllows } from "./acpVendors";
 import {
   DEFAULT_TRANSPORT_LIMITS,
   StdioTransport,
@@ -188,15 +189,6 @@ function boolValue(value: unknown): boolean | undefined {
   const s = str(value)?.toLowerCase();
   return s === "true" ? true : s === "false" ? false : undefined;
 }
-function orderedEfforts(values: string[]): string[] {
-  const order = ["off", "none", "low", "medium", "high", "xhigh", "max", "extra-high"];
-  return [...values].sort((a, b) => {
-    const ai = order.indexOf(a.toLowerCase());
-    const bi = order.indexOf(b.toLowerCase());
-    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi) || a.localeCompare(b);
-  });
-}
-
 /** Todo items across provider shapes. Unknown statuses stay pending. */
 export function parseAcpTodoItems(value: unknown): TodoStep[] {
   return arr(value).flatMap((item) => {
@@ -489,7 +481,7 @@ export class AcpSession {
         if (!(error instanceof AcpRpcError) || !/auth/i.test(error.message) || this.authMethods.length === 0)
           throw error;
         if (this.capabilities.suppressesAutoAuthenticate)
-          throw new AcpSessionError(`Sign in to ${this.configuration.provider} in Settings › Provider management, then try again.`);
+          throw new AcpSessionError(`Sign in to ${acpProviderDisplayName(this.configuration.provider)} in Settings › Provider management, then try again.`);
         await this.deadlineRequest("authenticate", { methodId: this.authMethods[0] });
         session = await this.openSession();
       }
@@ -502,7 +494,7 @@ export class AcpSession {
           interaction: this.configuration.interactionMode,
         });
       }
-      if (!this.sessionID) throw new AcpSessionError(`${this.configuration.provider} did not start a session.`);
+      if (!this.sessionID) throw new AcpSessionError(`${acpProviderDisplayName(this.configuration.provider)} did not start a session.`);
       if (this.isStopping || connection.isClosed) throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
       this.isReady = true;
       return this.sessionID;
@@ -625,14 +617,14 @@ export class AcpSession {
         id,
         name: str(entry.name) ?? id,
         ...(str(entry.description) ? { detail: str(entry.description)! } : {}),
-        efforts: orderedEfforts(efforts.flatMap((effort) => str(effort.value) ?? [])),
+        efforts: orderedAcpEfforts(efforts.flatMap((effort) => str(effort.value) ?? [])),
         ...(defaultEffort ? { defaultEffort } : {}),
         isDefault: id === current,
       } satisfies CodexModelOption];
     });
     if (!list.length) return;
-    this.models = list;
-    this.emit({ type: "models", models: list, ...(this.currentModel ? { current: this.currentModel } : {}) });
+    this.models = namesAcpModelVariants(this.configuration.provider) ? collapseAcpModelVariants(list) : list;
+    this.emit({ type: "models", models: this.models, ...(this.currentModel ? { current: this.currentModel } : {}) });
   }
 
   applyConfigOptions(options: Json[]): void {
@@ -668,7 +660,7 @@ export class AcpSession {
             ...(known?.fastTier ? { fastTier: known.fastTier } : {}),
           } satisfies CodexModelOption];
         });
-        if (list.length) this.models = list;
+        if (list.length) this.models = namesAcpModelVariants(this.configuration.provider) ? collapseAcpModelVariants(list) : list;
       } else if (category === "mode" && this.capabilities.usesSessionModes) {
         this.modeConfigID = id;
         this.currentMode = current ?? this.currentMode;
@@ -679,7 +671,7 @@ export class AcpSession {
         if (!scale.some((v) => known.has(v.toLowerCase()))) continue;
         this.effortConfigID = id;
         this.currentEffort = current;
-        efforts = id === "reasoning_effort" ? scale : orderedEfforts(scale);
+        efforts = id === "reasoning_effort" ? scale : orderedAcpEfforts(scale);
       } else if (category === "model_config" && id === "fast") {
         this.fastConfigID = id;
         this.fastConfigIsBoolean = str(option.type) === "boolean";
@@ -689,11 +681,17 @@ export class AcpSession {
     }
     this.models = this.models.map((model) => {
       const isCurrent = this.sameSelectedModel(model.id, this.currentModel);
-      return {
+      const next: CodexModelOption = {
         ...model,
         ...(isCurrent && efforts.length ? { efforts, defaultEffort: this.currentEffort ?? model.defaultEffort } : {}),
-        ...(isCurrent && hasFast ? { fastTier: "true" } : {}),
       };
+      // Frozen ACPSession.applyConfigOptions: a row of variants takes Fast
+      // from its variants, not from a separate config option.
+      if (isCurrent && !next.variants?.length) {
+        if (hasFast) next.fastTier = "true";
+        else delete next.fastTier;
+      }
+      return next;
     });
     if (this.models.length) this.emit({ type: "models", models: this.models, ...(this.currentModel ? { current: this.currentModel } : {}) });
   }
@@ -704,12 +702,13 @@ export class AcpSession {
 
   private providerIDFor(model: string, effort?: string, fastMode = false): string {
     if (this.capabilities.usesParameterizedModels) return baseModelID(model);
+    const family = this.models.find((row) => row.id === model);
+    if (family) return acpModelProviderID(family, effort, fastMode);
+    const containing = this.models.find((row) => row.variants?.some((variant) => variant.id === model));
+    const variant = containing?.variants?.find((row) => row.id === model);
+    if (!containing || !variant) return model;
     if (!effort && !fastMode) return model;
-    const row = this.models.find((m) => m.id === model);
-    if (!row) return model;
-    const effortPart = effort ?? row.defaultEffort;
-    const suffix = [effortPart ? `effort=${effortPart}` : "", fastMode ? "fast=true" : ""].filter(Boolean).join(",");
-    return suffix ? `${baseModelID(model)}[${suffix}]` : model;
+    return acpModelProviderID(containing, effort ?? variant.effort, fastMode);
   }
 
   private async applySelection(input: { model?: string | undefined; effort?: string | undefined; fastMode: boolean; interaction: InteractionMode; generation?: string | undefined }): Promise<void> {
@@ -787,12 +786,12 @@ export class AcpSession {
   /** Starts a prompt. The protocol reply and finish event arrive asynchronously. */
   async send(input: AcpTurnInput): Promise<void> {
     if (this.capabilities.rejectsFinalReport && input.isFinalReport)
-      throw new AcpSessionError(`Tool-free reporting is not enabled for ${this.configuration.provider} in Tivano.`);
+      throw new AcpSessionError(`Tool-free reporting is not enabled for ${acpProviderAgentName(this.configuration.provider)} in Tivano.`);
     if (!this.isReady || this.isStopping || !this.connection || this.connection.isClosed || !this.sessionID)
       throw new AcpSessionError("ACP session is not running", "ACP_NOT_RUNNING");
     if (this.promptActive) throw new AcpSessionError("ACP session already has an active turn", "ACP_NOT_RUNNING");
     if (this.capabilities.requiresAdvertisedImages && input.images?.length && !this.acceptsImages)
-      throw new AcpSessionError(`This version of ${this.configuration.provider} does not accept images. Update ${this.configuration.provider} to send images.`);
+      throw new AcpSessionError(`This version of ${acpProviderAgentName(this.configuration.provider)} does not accept images. Update ${acpProviderAgentName(this.configuration.provider)} to send images.`);
     const generation = `${Date.now()}-${++this.counter}`;
     this.promptGeneration = generation;
     this.promptActive = true;
@@ -962,10 +961,14 @@ export class AcpSession {
     void this.disposeTransport();
   }
 
-  async stopAndWait(timeoutMs = 5000): Promise<void> {
+  async stopAndWait(timeoutMs = 5000): Promise<ChildCleanupResult | undefined> {
     this.stop();
-    await Promise.race([this.disposeTransport(), new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
+    const cleanup = await Promise.race([
+      this.disposeTransport(),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), timeoutMs)),
+    ]);
     await this.eventQueue.drainCurrent();
+    return cleanup;
   }
 
   private disposeTransport(): Promise<ChildCleanupResult> {

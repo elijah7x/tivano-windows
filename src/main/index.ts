@@ -56,8 +56,14 @@ import { CodexAppServerProvider } from "./codexAppServerProvider";
 import { ClaudeCodeProvider, type ClaudeRuntimeConfig } from "./claudeCodeProvider";
 import { resolveClaudeRuntime } from "./claudeRuntimeConfig";
 import { AcpProvider } from "./acpProvider";
-import { buildOpenCodeEnvironment, detectOpenCodeExecutable } from "./acpRuntimeConfig";
+import {
+  buildGrokEnvironment,
+  buildOpenCodeEnvironment,
+  detectGrokExecutable,
+  detectOpenCodeExecutable,
+} from "./acpRuntimeConfig";
 import { probeCodexInstallation } from "./codexStatusProbe";
+import { probeGrokInstallation, type GrokRuntimeConfig } from "./grokStatusProbe";
 import { CodexAccountsManager } from "./codexAccounts";
 import { createCodexAccountRuntime } from "./codexAccountRuntime";
 import { ClaudeAccountsManager } from "./claudeAccounts";
@@ -82,6 +88,7 @@ import {
   normalizeOsAccentHex,
   type AppearanceMode,
   type CodexInfo,
+  type GrokInfo,
   type CodexSetupState,
 } from "../shared/types";
 import { ProjectRuntimePaths } from "./projectRuntimePaths";
@@ -227,6 +234,7 @@ let codexAccounts: CodexAccountsManager | null = null;
 let claudeAccounts: ClaudeAccountsManager | null = null;
 let claudeRuntime: ClaudeRuntimeConfig | null = null;
 let claudeProviderInstance: ClaudeCodeProvider | null = null;
+let grokRuntime: GrokRuntimeConfig | null = null;
 let tivanoCodeStore: TivanoCodeStore | null = null;
 /** Lazily constructed after Electron startup. safeStorage is the Windows
  *  DPAPI-backed primitive; tests may still run with encryption unavailable,
@@ -358,6 +366,32 @@ export function codexInfoFor(cfg: CodexRuntimeConfig): CodexInfo {
   }
 }
 
+/** AppInfo.grok — installation/auth facts owned by trusted main. The
+ *  renderer never receives a way to choose or probe an executable itself. */
+export function grokInfoFor(cfg: GrokRuntimeConfig): GrokInfo {
+  if (cfg.mode !== "real" || !cfg.executable) {
+    return {
+      state: "unconfigured",
+      cliVersion: "unknown",
+      ...(cfg.realUnavailableReason ? { reason: cfg.realUnavailableReason } : {}),
+    };
+  }
+  if (cfg.treeCapability.supported && cfg.treeCapability.helperPath && cfg.treeCapability.runCapable === true) {
+    return {
+      state: "configured-unverified",
+      executable: cfg.executable,
+      cliVersion: "unknown",
+    };
+  }
+  const reason = cfg.realUnavailableReason ?? cfg.treeCapability.reason;
+  return {
+    state: "unsupported",
+    executable: cfg.executable,
+    cliVersion: "unknown",
+    ...(reason ? { reason } : {}),
+  };
+}
+
 async function makeProvider(): Promise<ProviderAdapter> {
   // Persisted setup candidate (P2N). Read once here, like every env var —
   // it can only select the NEXT launch's codex route, never hijack an
@@ -459,10 +493,45 @@ async function makeProvider(): Promise<ProviderAdapter> {
     claudeProviderInstance = claudeAdapter;
     bindings.push({ id: "claude", adapter: claudeAdapter });
 
-    // OpenCode joins only when a native executable is discoverable at launch
-    // and the attested job-helper can contain its process tree; no executable
-    // ever comes from renderer input and there is no direct-spawn fallback.
-    const openCodeExecutable = await detectOpenCodeExecutable();
+    // OpenCode and Grok join only when native executables are discoverable at
+    // launch and the attested job-helper can contain their process trees; no
+    // executable ever comes from renderer input and there is no direct-spawn fallback.
+    const [openCodeExecutable, grokExecutable] = await Promise.all([
+      detectOpenCodeExecutable(),
+      detectGrokExecutable(),
+    ]);
+    if (grokExecutable) {
+      const grokTreeCapability = treeCapability ?? {
+        supported: false as const,
+        platform: process.platform,
+        reason: "PROCESS_TREE_UNSUPPORTED: attested job-helper verdict is unavailable",
+      };
+      const grokRunCapable = grokTreeCapability.supported && grokTreeCapability.helperPath && grokTreeCapability.runCapable === true;
+      grokRuntime = {
+        mode: "real",
+        executable: grokExecutable,
+        env: buildGrokEnvironment(grokExecutable),
+        treeCapability: grokTreeCapability,
+        ...(!grokRunCapable && !grokTreeCapability.reason
+          ? { realUnavailableReason: "PROCESS_TREE_UNSUPPORTED: attested job-helper does not advertise --run probes" }
+          : {}),
+      };
+      if (grokRunCapable) {
+        bindings.push({
+          id: "grok",
+          adapter: new AcpProvider({
+            provider: "grok",
+            label: "Grok Build",
+            executable: grokExecutable,
+            environment: grokRuntime.env,
+            clientVersion: app.getVersion(),
+            sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(grokTreeCapability.helperPath!) },
+            lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+            bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+          }),
+        });
+      }
+    }
     if (openCodeExecutable && treeCapability?.supported && treeCapability.helperPath) {
       bindings.push({
         id: "opencode",
@@ -688,6 +757,18 @@ bootstrap = app.whenReady().then(async () => {
       initialCodexInfo.authChecking = true;
     }
     engine.codexInfo = initialCodexInfo;
+  }
+  if (grokRuntime) {
+    const initialGrokInfo = grokInfoFor(grokRuntime);
+    if (
+      grokRuntime.mode === "real" &&
+      grokRuntime.treeCapability.supported &&
+      grokRuntime.treeCapability.runCapable === true
+    ) {
+      initialGrokInfo.auth = "unknown";
+      initialGrokInfo.authChecking = true;
+    }
+    engine.grokInfo = initialGrokInfo;
   }
   engine.systemAccentColor = readSystemAccentColor();
   engine.noteStoreRecovery(store.recoveredFrom, store.recoveredSegmentsFrom);
@@ -975,6 +1056,41 @@ bootstrap = app.whenReady().then(async () => {
       .catch((err) => {
         const base = codexInfoFor(probedRuntime);
         eng.codexInfo = {
+          ...base,
+          auth: "unknown",
+          authChecking: false,
+          authCheckedAt: Date.now(),
+          authMessage: err instanceof Error ? err.message : String(err),
+        };
+        if (win && !win.isDestroyed())
+          broadcast({ type: "app-info-changed", info: eng.info });
+      });
+  }
+
+  // Frozen ProviderRegistry.refresh/auth(.grok): version and the CLI's own
+  // whoami verdict are probed through the same attested helper boundary.
+  const activeGrokRuntime = grokRuntime as GrokRuntimeConfig | null;
+  if (activeGrokRuntime?.mode === "real" && eng.grokInfo) {
+    const probedRuntime = activeGrokRuntime;
+    void probeGrokInstallation(probedRuntime)
+      .then((status) => {
+        const base = grokInfoFor(probedRuntime);
+        eng.grokInfo = {
+          ...base,
+          state: status.state === "unsupported" ? "unsupported" : base.state,
+          cliVersion: status.version,
+          auth: status.auth,
+          ...(status.authMessage ? { authMessage: status.authMessage } : {}),
+          ...(status.reason ? { reason: status.reason } : {}),
+          authChecking: false,
+          authCheckedAt: status.checkedAt,
+        };
+        if (win && !win.isDestroyed())
+          broadcast({ type: "app-info-changed", info: eng.info });
+      })
+      .catch((err) => {
+        const base = grokInfoFor(probedRuntime);
+        eng.grokInfo = {
           ...base,
           auth: "unknown",
           authChecking: false,

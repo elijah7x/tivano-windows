@@ -142,7 +142,7 @@ export function ProviderAccountsRow(props: {
           {props.accounts.map((a) => (
             <li key={a.id} data-account-id={a.id}>
               <span>{t(a.title)}</span>
-              {a.detail && <span className="dim mono">{a.detail}</span>}
+              {a.detail && <span className="dim mono">{translateError(t, a.detail)}</span>}
               {a.active && <span className="prov-tag">{t("In use")}</span>}
             </li>
           ))}
@@ -556,7 +556,7 @@ function providerStatusTitle(entry: ProviderEntry, t: (key: string, ...args: str
     return entry.auth === "signedIn" && entry.version
       ? t("Installed · %@", entry.version)
       : entry.authMessage
-        ? entry.authMessage
+        ? translateError(t, entry.authMessage)
         : t("configured — unverified");
   if (entry.runtimeState === "unconfigured") return t("Not configured");
   if (entry.runtimeState === "fixture") return t("Signed in");

@@ -455,6 +455,16 @@ describe("i18n", () => {
     ).toContain("TIVANO_PROVIDER=mock");
     expect(translateError(t, "editor is not available: terminal")).toBe("编辑器不可用：terminal");
     expect(translateError(t, "could not open Terminal: missing")).toBe("无法打开 终端：missing");
+    expect(translateError(t, "job-helper --run failed before payload evidence could be trusted (exit 17)")).toBe(
+      "job-helper --run 在获得可信负载证据前失败（退出码 17）",
+    );
+    expect(translateError(t, "Grok Build model catalog probe timed out")).toBe("Grok Build 模型目录探测超时");
+    expect(translateError(t, "Grok Build 1.x sign-in cannot be verified without the unified CLI; update Grok Build and sign in again.")).toBe(
+      "缺少统一 CLI，无法验证 Grok Build 1.x 的登录状态；请更新 Grok Build 并重新登录。",
+    );
+    expect(translateError(t, "Sign in to Grok Build in Settings › Provider management, then try again.")).toBe(
+      "请先在“设置 › 服务商配置”中登录 Grok Build，然后重试。",
+    );
     expect(
       translateError(
         t,

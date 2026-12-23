@@ -8,6 +8,51 @@
 
 import type { InteractionMode, ProviderKind, RuntimeMode } from "../shared/types";
 
+/** Frozen ProviderKind.displayName for the ACP vendors this shared layer can name. */
+export function acpProviderDisplayName(provider: ProviderKind): string {
+  switch (provider) {
+    case "codex": return "Codex";
+    case "claude": return "Claude Code";
+    case "opencode": return "OpenCode";
+    case "grok": return "Grok Build";
+    case "tivanoCode": return "Tivano Code";
+    case "devin": return "Devin";
+    case "antigravity": return "Antigravity";
+    case "copilot": return "Copilot";
+    case "commandcode": return "Command Code";
+    case "pi": return "Pi";
+    case "omp": return "omp";
+    case "kimi": return "Kimi Code";
+    case "dsh": return "DeepSeek Harness";
+    case "minimaxCode": return "MiniMax Code";
+    case "zcode": return "ZCode";
+    default: return provider;
+  }
+}
+
+/** Frozen ProviderKind.agentName: the program running the tool loop, used in
+ *  user-facing capability errors rather than the raw provider id. */
+export function acpProviderAgentName(provider: ProviderKind): string {
+  switch (provider) {
+    case "codex": return "Codex CLI";
+    case "claude": return "Claude Code CLI";
+    case "opencode": return "OpenCode CLI";
+    case "grok": return "Grok Build CLI";
+    case "tivanoCode": return "Tivano Code";
+    case "devin": return "Devin CLI";
+    case "antigravity": return "Antigravity CLI";
+    case "copilot": return "Copilot CLI";
+    case "commandcode": return "Command Code CLI";
+    case "pi": return "Pi CLI";
+    case "omp": return "omp CLI";
+    case "kimi": return "Kimi Code CLI";
+    case "dsh": return "dsh CLI";
+    case "minimaxCode": return "MiniMax Code CLI";
+    case "zcode": return "ZCode CLI";
+    default: return provider;
+  }
+}
+
 export interface AcpLaunchInput {
   provider: ProviderKind;
   runtimeMode: RuntimeMode;

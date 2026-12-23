@@ -179,6 +179,7 @@ import type {
   ChimeraCasting,
   ChimeraCastingRow,
   CodexInfo,
+  GrokInfo,
   CodexModelCatalog,
   CodexQuestionRequest,
   FollowUpItem,
@@ -1011,6 +1012,8 @@ export class Engine {
   /** Codex runtime status for AppInfo — supplied by bootstrap (index.ts)
    *  because it owns the resolved CodexRuntimeConfig. */
   codexInfo?: CodexInfo;
+  /** Grok Build runtime status for AppInfo — supplied by bootstrap (index.ts). */
+  grokInfo?: GrokInfo;
   /** P2-51: OS system accent color (6-char uppercase RGB hex or null)
    *  supplied and kept current by the Electron main bootstrap. */
   systemAccentColor: string | null = null;
@@ -1110,6 +1113,7 @@ export class Engine {
       realCli: { status: "not-configured" },
       ...(desc.runtimeInfo ? { syntheticRuntime: desc.runtimeInfo } : {}),
       ...(this.codexInfo ? { codex: this.codexInfo } : {}),
+      ...(this.grokInfo ? { grok: this.grokInfo } : {}),
       ...(this.recoveredFrom ? { recoveredFrom: this.recoveredFrom } : {}),
       ...(this.recoveredSegmentsFrom
         ? { recoveredSegmentsFrom: this.recoveredSegmentsFrom }
@@ -3559,13 +3563,15 @@ export class Engine {
                 ...(live.codexEffort ? { effort: live.codexEffort } : {}),
               }
             : {}),
-          ...(turnProviderMode === "codex" || turnProviderMode === "claude"
+          ...(turnProviderMode === "codex" || turnProviderMode === "claude" || turnProviderMode === "acp"
             ? {
                 ...(live.codexServiceTier
                   ? { serviceTier: live.codexServiceTier }
                   : {}),
-                ...(hydraPolicy !== undefined ? { hydraPolicy } : {}),
               }
+            : {}),
+          ...(turnProviderMode === "codex" && hydraPolicy !== undefined
+            ? { hydraPolicy }
             : {}),
         },
         {
