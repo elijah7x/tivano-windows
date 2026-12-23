@@ -1388,6 +1388,7 @@ export const ja: Record<string, string> = {
   "%@ compacts its own context.": "%@ は自身のコンテキストを圧縮します。",
   "Sign in to %@ in Settings › Provider management, then try again.": "設定 › プロバイダー管理 で %@ にサインインしてから、もう一度お試しください。",
   "Sign in to Kimi Code with `kimi login`, then try again.": "`kimi login` で Kimi Code にサインインしてから、もう一度お試しください。",
+  "Kimi Code is installed, but its Windows process containment is unavailable.": "Kimi Code はインストールされていますが、Windows のプロセスツリー containment を利用できません。",
   "Kimi Code ended the turn without a reply. This usually means a usage limit, an expired membership or a network error. Run `kimi` in a terminal to see the cause.": "Kimi Code は応答しないままターンを終了しました。通常は利用制限、メンバーシップ期限切れ、またはネットワークエラーが原因です。ターミナルで `kimi` を実行して原因を確認してください。",
   "Kimi Code did not advertise the requested permission or interaction mode. Choose a supported mode and try again.": "Kimi Code は要求された権限または対話モードをアドバタイズしませんでした。対応するモードを選んで再試行してください。",
   "a background command": "バックグラウンドコマンド",

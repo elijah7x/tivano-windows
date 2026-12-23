@@ -1813,6 +1813,7 @@ const zhHans: Record<string, string> = {
   "%@ compacts its own context.": "%@ 自行压缩上下文。",
   "Sign in to %@ in Settings › Provider management, then try again.": "请先在“设置 › 服务商配置”中登录 %@，然后重试。",
   "Sign in to Kimi Code with `kimi login`, then try again.": "请先运行 `kimi login` 登录 Kimi Code，然后重试。",
+  "Kimi Code is installed, but its Windows process containment is unavailable.": "Kimi Code 已安装，但 Windows 进程树隔离不可用。",
   "Kimi Code ended the turn without a reply. This usually means a usage limit, an expired membership or a network error. Run `kimi` in a terminal to see the cause.": "Kimi Code 未回复就结束了本轮。这通常意味着额度已达上限、会员已过期或网络出错。请在终端运行 `kimi` 查看原因。",
   "Kimi Code did not advertise the requested permission or interaction mode. Choose a supported mode and try again.": "Kimi Code 未声明所请求的权限或交互模式。请选择受支持的模式后重试。",
   "a background command": "一个后台命令",

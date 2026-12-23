@@ -1388,6 +1388,7 @@ export const zhHant: Record<string, string> = {
   "%@ compacts its own context.": "%@ 會自行壓縮上下文。",
   "Sign in to %@ in Settings › Provider management, then try again.": "請先在 設定 › 供應商管理 中登入 %@，再試一次。",
   "Sign in to Kimi Code with `kimi login`, then try again.": "請先執行 `kimi login` 登入 Kimi Code，再試一次。",
+  "Kimi Code is installed, but its Windows process containment is unavailable.": "Kimi Code 已安裝，但 Windows 處理序樹狀結構隔離不可用。",
   "Kimi Code ended the turn without a reply. This usually means a usage limit, an expired membership or a network error. Run `kimi` in a terminal to see the cause.": "Kimi Code 未回覆就結束了本輪。這通常代表額度已達上限、會員已過期或網路錯誤。請在終端機執行 `kimi` 查看原因。",
   "Kimi Code did not advertise the requested permission or interaction mode. Choose a supported mode and try again.": "Kimi Code 未宣告所要求的權限或互動模式。請選擇支援的模式後再試一次。",
   "a background command": "一個背景命令",

@@ -1388,6 +1388,7 @@ export const ko: Record<string, string> = {
   "%@ compacts its own context.": "%@에서 자체 컨텍스트를 압축합니다.",
   "Sign in to %@ in Settings › Provider management, then try again.": "설정 › 제공자 관리에서 %@에 로그인한 후 다시 시도하세요.",
   "Sign in to Kimi Code with `kimi login`, then try again.": "`kimi login`으로 Kimi Code에 로그인한 후 다시 시도하세요.",
+  "Kimi Code is installed, but its Windows process containment is unavailable.": "Kimi Code가 설치되어 있지만 Windows 프로세스 트리 격리를 사용할 수 없습니다.",
   "Kimi Code ended the turn without a reply. This usually means a usage limit, an expired membership or a network error. Run `kimi` in a terminal to see the cause.": "Kimi Code가 응답 없이 턴을 종료했습니다. 일반적으로 사용량 한도, 멤버십 만료 또는 네트워크 오류 때문입니다. 터미널에서 `kimi`를 실행해 원인을 확인하세요.",
   "Kimi Code did not advertise the requested permission or interaction mode. Choose a supported mode and try again.": "Kimi Code가 요청한 권한 또는 상호 작용 모드를 advertise하지 않았습니다. 지원되는 모드를 선택하고 다시 시도하세요.",
   "a background command": "백그라운드 명령",

@@ -1388,6 +1388,7 @@ export const fr: Record<string, string> = {
   "%@ compacts its own context.": "%@ compacte son propre contexte.",
   "Sign in to %@ in Settings › Provider management, then try again.": "Connectez-vous à %@ dans Réglages › Gestion des fournisseurs, puis réessayez.",
   "Sign in to Kimi Code with `kimi login`, then try again.": "Connectez-vous à Kimi Code avec `kimi login`, puis réessayez.",
+  "Kimi Code is installed, but its Windows process containment is unavailable.": "Kimi Code est installé, mais le confinement de son arborescence de processus Windows est indisponible.",
   "Kimi Code ended the turn without a reply. This usually means a usage limit, an expired membership or a network error. Run `kimi` in a terminal to see the cause.": "Kimi Code a terminé le tour sans répondre. Cela signifie généralement une limite d’utilisation atteinte, un abonnement expiré ou une erreur réseau. Exécutez `kimi` dans un terminal pour voir la cause.",
   "Kimi Code did not advertise the requested permission or interaction mode. Choose a supported mode and try again.": "Kimi Code n’a pas annoncé le mode d’autorisation ou d’interaction demandé. Choisissez un mode pris en charge, puis réessayez.",
   "a background command": "une commande en arrière-plan",
