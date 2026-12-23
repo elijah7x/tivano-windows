@@ -1,8 +1,11 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-24.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // ProviderAdapter bridge for the shared ACP session. The session/state machine
 // is ported in acpSession.ts; this file only adapts its events to the Windows
-// engine contract and owns per-local-thread session lifetimes.
+// engine contract and owns per-local-thread session lifetimes. The detached
+// background-turn and session-exit event boundary follows Tivano for macOS
+// v3.4.0 (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+//   Tivano/App/Runtime/ThreadRuntime.swift
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +28,11 @@ import {
 } from "./acpSession";
 import { namesAcpModelVariants } from "./acpModelFamilies";
 
+export interface AcpDetachedTurnOpening {
+  callbacks: ProviderCallbacks;
+  registerHandle(handle: ProviderTurnHandle): void;
+}
+
 export interface AcpProviderOptions {
   provider: ProviderKind;
   label?: string;
@@ -43,6 +51,15 @@ export interface AcpProviderOptions {
    *  boundary Codex uses; the adapter never writes the store itself. */
   lookupBinding?: (localThreadId: string) => ProviderThreadBinding | undefined;
   bindThread?: (localThreadId: string, binding: ProviderThreadBinding) => Promise<void>;
+  /** Frozen ThreadRuntime.openBackgroundTurn: the engine owns the turn and
+   *  callback identity for work a provider starts while the user is idle. */
+  openDetachedTurn?: (localThreadId: string) => AcpDetachedTurnOpening | undefined;
+  /** Frozen ThreadRuntime .backgroundTasks handling: task state is thread
+   *  level, so updates outside every live turn still reach the engine. */
+  onBackgroundTasks?: (localThreadId: string, descriptions: readonly string[]) => void;
+  /** Frozen ThreadRuntime .exited handling: a session exit is session-level,
+   *  not turn-level, and decides the fate of still-running background tasks. */
+  onSessionExited?: (localThreadId: string, error?: string, replacementTurnId?: string) => void;
 }
 
 interface SessionEntry {
@@ -74,7 +91,15 @@ class AcpTurnBridge {
   ) {}
 
   handleEvent(event: AcpSessionEvent): void {
-    if (this.terminal || this.cancelled) return;
+    if (this.terminal) return;
+    if (this.cancelled) {
+      // Cancellation scopes out every user-visible callback, but the dead
+      // wire turn still has to retire the bridge. Otherwise a cancelled
+      // detached turn would occupy the session entry forever and suppress a
+      // later provider-started turn.
+      if (event.type === "turnCompleted" || event.type === "exited") this.terminal = true;
+      return;
+    }
     switch (event.type) {
       case "turnStarted":
         // ACP ordinarily exposes no per-turn rollback identity. The frozen
@@ -174,6 +199,9 @@ class AcpTurnBridge {
       case "notice":
         this.cb.onNotice?.(event.message, event.level);
         return;
+      case "backgroundTasks":
+        this.cb.onBackgroundTasks?.(event.descriptions);
+        return;
       case "turnCompleted":
         this.finish(event.status, event.error);
         return;
@@ -256,9 +284,15 @@ export class AcpProvider implements ProviderAdapter {
     // isClosed is cleared only after the queued close event is delivered, so
     // checking transport.closed as well avoids racing a just-exited CLI.
     const transportDead = existing?.session.transport?.closed === true || existing?.session.transport?.exited === true;
-    if (existing && (transportDead || (!existing.session.isRunning && !existing.starting && !(existing.current && !existing.current.terminal)))) {
+    if (existing && (transportDead || existing.session.isStopping || (!existing.session.isRunning && !existing.starting && !(existing.current && !existing.current.terminal)))) {
+      const startOwnsExit = existing.starting !== undefined || existing.session.isStarting;
       existing.session.stop();
       this.sessions.delete(ctx.threadId);
+      // A close event can still be queued behind the user's next send. Once
+      // this entry is replaced that tail is foreign by design, so settle the
+      // old session's thread-level task ledger here. replacementTurnId keeps
+      // the brand-new turn from being mistaken for the old session's turn.
+      if (!startOwnsExit) this.opts.onSessionExited?.(ctx.threadId, undefined, ctx.turnId);
     } else if (existing) {
       return existing;
     }
@@ -266,20 +300,62 @@ export class AcpProvider implements ProviderAdapter {
     const session = this.opts.sessionFactory?.(configuration) ?? new AcpSession(configuration, this.opts.sessionOptions ?? {});
     const created: SessionEntry = { session, current: undefined, starting: undefined };
     session.onEvent = (event) => {
+      // Session entries are single-owner. A stopped/replaced process can still
+      // emit close-tail events after the next session was admitted; those are
+      // foreign to this entry and must never contaminate its live turn.
+      if (this.sessions.get(ctx.threadId) !== created) return;
       if (event.type === "models") this.catalog = event.models.map((model) => ({ ...model }));
-      if (event.type === "exited" && this.sessions.get(ctx.threadId) === created)
+      let exitHandledAtSessionLevel = false;
+      if (event.type === "exited") {
         this.sessions.delete(ctx.threadId);
-      created.current?.handleEvent(event);
+        // Frozen ThreadRuntime explicitly leaves a start-time exit to the
+        // pending start() failure; that path owns the more precise launch
+        // error and any start-over decision. Once the session was ready the
+        // exit is session-level and the engine settles turn/task state.
+        if (!created.starting && !created.session.isStarting && this.opts.onSessionExited) {
+          this.opts.onSessionExited(ctx.threadId, event.error);
+          exitHandledAtSessionLevel = true;
+        }
+      }
+      let current = created.current;
+      if (current?.terminal) {
+        if (created.current === current) created.current = undefined;
+        current = undefined;
+      }
+      if (!current && event.type === "turnStarted") {
+        const opened = this.opts.openDetachedTurn?.(ctx.threadId);
+        if (opened) {
+          current = new AcpTurnBridge(created.session, ctx, opened.callbacks);
+          created.current = current;
+          opened.registerHandle(this.turnHandle(created, current, opened.callbacks));
+        }
+      }
+      // Background tasks belong to the thread/session rather than one turn in
+      // the frozen runtime. They still settle after the user cancelled the
+      // turn whose bridge used to carry them; every other post-cancel event
+      // remains scoped out by the bridge.
+      if (event.type === "backgroundTasks" && (!current || current.cancelled)) {
+        this.opts.onBackgroundTasks?.(ctx.threadId, event.descriptions);
+        return;
+      }
+      if (!current) return;
+      // With an engine session-exit hook the process end is session-level
+      // exactly as in ThreadRuntime: the engine decides the live turn's fate
+      // and this per-turn callback identity is never reused to infer it.
+      if (event.type === "exited" && exitHandledAtSessionLevel) {
+        current.terminal = true;
+        if (created.current === current) created.current = undefined;
+        return;
+      }
+      current.handleEvent(event);
+      if (current.terminal && created.current === current) created.current = undefined;
     };
     this.sessions.set(ctx.threadId, created);
     return created;
   }
 
-  start(ctx: TurnContext, callbacks: ProviderCallbacks): ProviderTurnHandle {
-    const entry = this.entryFor(ctx);
-    const bridge = new AcpTurnBridge(entry.session, ctx, callbacks);
-    entry.current = bridge;
-    const handle: ProviderTurnHandle = {
+  private turnHandle(entry: SessionEntry, bridge: AcpTurnBridge, callbacks: ProviderCallbacks): ProviderTurnHandle {
+    return {
       cancel: () => {
         if (bridge.terminal) return;
         bridge.cancelled = true;
@@ -333,6 +409,13 @@ export class AcpProvider implements ProviderAdapter {
         });
       },
     };
+  }
+
+  start(ctx: TurnContext, callbacks: ProviderCallbacks): ProviderTurnHandle {
+    const entry = this.entryFor(ctx);
+    const bridge = new AcpTurnBridge(entry.session, ctx, callbacks);
+    entry.current = bridge;
+    const handle = this.turnHandle(entry, bridge, callbacks);
     queueMicrotask(() => {
       void (async () => {
         try {
