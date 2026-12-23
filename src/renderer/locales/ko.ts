@@ -2909,4 +2909,8 @@ export const ko: Record<string, string> = {
   "Sign in with a Claude subscription account.": "Claude 구독 계정으로 로그인하세요.",
   "This Claude account is already added.": "이 Claude 계정은 이미 추가되었습니다.",
   "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "기본 Claude 계정은 공식 Claude CLI로 로그인해야 합니다. 터미널에서 `claude auth login`을 실행한 후 다시 확인하세요.",
+  "Signed in through Devin CLI": "Devin CLI를 통해 로그인됨",
+  "Devin CLI probe timed out.": "Devin CLI 검사 시간이 초과되었습니다.",
+  "Devin sign-in check timed out.": "Devin 로그인 상태 확인 시간이 초과되었습니다.",
+  "Devin CLI version could not be read.": "Devin CLI 버전을 읽을 수 없습니다.",
 };

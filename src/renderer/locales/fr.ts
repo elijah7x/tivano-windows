@@ -2909,4 +2909,8 @@ export const fr: Record<string, string> = {
   "Sign in with a Claude subscription account.": "Connectez-vous avec un compte d’abonnement Claude.",
   "This Claude account is already added.": "Ce compte Claude est déjà ajouté.",
   "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "Le compte Claude par défaut doit être connecté avec l’interface CLI Claude officielle. Exécutez `claude auth login` dans un terminal, puis vérifiez à nouveau.",
+  "Signed in through Devin CLI": "Connecté via Devin CLI",
+  "Devin CLI probe timed out.": "La vérification de Devin CLI a expiré.",
+  "Devin sign-in check timed out.": "La vérification de connexion Devin a expiré.",
+  "Devin CLI version could not be read.": "Impossible de lire la version de Devin CLI.",
 };

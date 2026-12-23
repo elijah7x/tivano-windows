@@ -1423,6 +1423,11 @@ export interface GrokInfo {
   authCheckedAt?: number;
 }
 
+/** Devin CLI runtime status exposed by main. It intentionally has the
+ *  same bounded installation/version/auth shape as the other ACP CLI status
+ *  surfaces; account credentials remain inside Devin CLI. */
+export type DevinInfo = GrokInfo;
+
 /** One provider-owned id behind a folded model row (frozen ModelVariant).
  *  Effort is absent when variants differ by speed alone and effort is a
  *  separate provider setting, as Grok Build advertises it. */
@@ -1561,6 +1566,8 @@ export interface AppInfo {
   codex?: CodexInfo;
   /** Grok Build adapter runtime status — present when a native CLI was bound. */
   grok?: GrokInfo;
+  /** Devin adapter runtime status — present when a native CLI was bound. */
+  devin?: DevinInfo;
   /** Set when corrupt store data or orphaned turn segments were preserved aside. */
   recoveredFrom?: string;
   /** Set when turn segments were preserved aside during recovery. */

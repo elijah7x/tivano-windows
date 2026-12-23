@@ -10,11 +10,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildCommandCodeEnvironment,
   buildDshEnvironment,
+  buildDevinEnvironment,
   buildGrokEnvironment,
   buildMiniMaxEnvironment,
   buildOpenCodeEnvironment,
   detectCommandCodeExecutable,
   detectDshExecutable,
+  detectDevinExecutable,
   detectGrokExecutable,
   detectMiniMaxExecutable,
   detectOpenCodeExecutable,
@@ -218,5 +220,54 @@ describe("P2-92 ACP executable discovery", () => {
     expect(dshEnv.GIT_CONFIG_COUNT).toBeUndefined();
     expect(dshEnv.GIT_CONFIG_KEY_0).toBeUndefined();
     expect(dshEnv.GIT_CONFIG_VALUE_0).toBeUndefined();
+  });
+});
+
+
+describe("P2-93 Devin ACP executable discovery", () => {
+  function fakeDevin(dir: string): string {
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const exe = join(bin, process.platform === "win32" ? "devin.exe" : "devin");
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    return exe;
+  }
+
+  it("prefers the trusted-main override and then PATH without launching the CLI", async () => {
+    const dir = root();
+    const exe = fakeDevin(dir);
+    expect(await detectDevinExecutable({ TIVANO_DEVIN_EXECUTABLE: exe, PATH: "" }, process.platform)).toBe(exe);
+    expect(await detectDevinExecutable({ PATH: join(dir, "bin") }, process.platform)).toBe(exe);
+  });
+
+  it("checks bounded per-user native install locations and refuses script shims", async () => {
+    if (process.platform !== "win32") return;
+    const dir = root();
+    const home = join(dir, "home");
+    const exe = join(home, ".local", "bin", "devin.exe");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    writeFileSync(join(dir, "devin.cmd"), "echo script-shim");
+    expect(await detectDevinExecutable({ PATH: dir, USERPROFILE: home }, "win32")).toBe(exe);
+    await expect(validateAcpExecutable(join(dir, "devin.cmd"), "win32")).rejects.toThrow(/script shim/);
+  });
+
+  it("finds the official Windows installer entrypoint under LOCALAPPDATA", async () => {
+    if (process.platform !== "win32") return;
+    const dir = root();
+    const localAppData = join(dir, "LocalAppData");
+    const exe = join(localAppData, "devin", "cli", "bin", "devin.exe");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "synthetic offline executable placeholder");
+    expect(await detectDevinExecutable({ PATH: "", LOCALAPPDATA: localAppData }, "win32")).toBe(exe);
+  });
+
+  it("inherits the login environment and prepends the executable directory", () => {
+    const dir = root();
+    const exe = fakeDevin(dir);
+    const env = buildDevinEnvironment(exe, { PATH: "existing-path", MARKER: "synthetic" }, process.platform);
+    expect(env.MARKER).toBe("synthetic");
+    expect(env.PATH?.split(delimiter)[0]).toBe(join(dir, "bin"));
+    expect(env.PATH).toContain("existing-path");
   });
 });

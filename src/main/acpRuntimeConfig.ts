@@ -170,6 +170,8 @@ interface SimpleAcpDiscovery {
   executable: string;
   userDirs: string[];
   programDirs: string[];
+  /** Additional roots below %LOCALAPPDATA% that end in the executable's bin directory. */
+  localAppDataBinDirs?: string[];
 }
 
 /** Shared PATH-first discovery for the small native ACP CLIs. Discovery is a
@@ -218,6 +220,7 @@ async function detectSimpleAcpExecutable(
   const candidates = [
     ...spec.userDirs.map((name) => home ? join(home, name, `${spec.executable}.exe`) : null),
     source.APPDATA ? join(source.APPDATA, "npm", `${spec.executable}.exe`) : null,
+    ...(spec.localAppDataBinDirs ?? []).map((name) => source.LOCALAPPDATA ? join(source.LOCALAPPDATA, name, `${spec.executable}.exe`) : null),
     ...spec.programDirs.flatMap((name) => [
       source.LOCALAPPDATA ? join(source.LOCALAPPDATA, "Programs", name, `${spec.executable}.exe`) : null,
       source.ProgramFiles ? join(source.ProgramFiles, name, `${spec.executable}.exe`) : null,
@@ -268,6 +271,36 @@ export async function detectDshExecutable(
     userDirs: [join(".dsh", "bin"), join(".deepseek-harness", "bin"), join(".local", "bin")],
     programDirs: ["DeepSeek Harness", "deepseek-harness"],
   }, source, platform);
+}
+
+/** ProviderRegistry executable discovery for `devin`, adapted to native
+ *  Windows. The macOS registry prefers `.local/bin/devin`; Windows discovery
+ *  keeps PATH first and then checks only bounded per-user/per-machine native
+ *  executable locations. It never launches the CLI or reads its sign-in state. */
+export async function detectDevinExecutable(
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  return detectSimpleAcpExecutable({
+    override: "TIVANO_DEVIN_EXECUTABLE",
+    executable: "devin",
+    userDirs: [join(".devin", "bin"), join(".local", "bin")],
+    programDirs: ["Devin", "devin"],
+    // Official Windows installer: %LOCALAPPDATA%/devin/cli/bin/devin.exe.
+    // The pre-product-subdir layout used %LOCALAPPDATA%/devin/bin/devin.exe.
+    localAppDataBinDirs: [join("devin", "cli", "bin"), join("devin", "bin")],
+  }, source, platform);
+}
+
+/** Frozen ProviderRegistry.environment(for:) for Devin, adapted to Windows.
+ *  The CLI owns account and credential state; Tivano supplies only the login
+ *  environment with the executable directory first on PATH. */
+export function buildDevinEnvironment(
+  executable: string,
+  source: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  return buildOpenCodeEnvironment(executable, source, platform);
 }
 
 export function buildCommandCodeEnvironment(executable: string, source: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Record<string, string> { return buildOpenCodeEnvironment(executable, source, platform); }

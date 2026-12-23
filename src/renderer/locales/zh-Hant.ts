@@ -2908,4 +2908,8 @@ export const zhHant: Record<string, string> = {
   "Sign in with a Claude subscription account.": "請使用 Claude 訂閱帳號登入。",
   "This Claude account is already added.": "此 Claude 帳號已加入。",
   "The default Claude account is signed in by the official Claude CLI. Run `claude auth login` in a terminal, then check again.": "預設 Claude 帳號需透過官方 Claude CLI 登入。請在終端機執行 `claude auth login`，然後再檢查一次。",
+  "Signed in through Devin CLI": "已透過 Devin CLI 登入",
+  "Devin CLI probe timed out.": "Devin CLI 探測逾時。",
+  "Devin sign-in check timed out.": "Devin 登入狀態檢查逾時。",
+  "Devin CLI version could not be read.": "無法讀取 Devin CLI 版本。",
 };

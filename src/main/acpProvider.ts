@@ -230,6 +230,8 @@ export class AcpProvider implements ProviderAdapter {
       supplied.resumeID = persisted.codexThreadId;
     const executable = supplied.executable ?? this.opts.executable;
     if (!executable) throw new Error("ACP_EXECUTABLE_NOT_CONFIGURED: no executable is configured for this provider");
+    const needsSessionModelCatalog = namesAcpModelVariants(this.opts.provider)
+      || ["dsh", "minimaxCode", "antigravity"].includes(this.opts.provider);
     return {
       ...supplied,
       provider: this.opts.provider,
@@ -239,6 +241,15 @@ export class AcpProvider implements ProviderAdapter {
       runtimeMode: ctx.runtimeMode ?? "supervised",
       interactionMode: ctx.interactionMode ?? "build",
       ...(ctx.model ? { model: ctx.model } : {}),
+      ...(needsSessionModelCatalog && this.catalog
+        ? {
+          modelCatalog: this.catalog.map((model) => ({
+            ...model,
+            efforts: [...model.efforts],
+            ...(model.variants ? { variants: model.variants.map((variant) => ({ ...variant })) } : {}),
+          })),
+        }
+        : {}),
       ...(ctx.effort ? { effort: ctx.effort } : {}),
       ...(ctx.serviceTier ? { fastMode: true } : {}),
       ...(ctx.deniesShell !== undefined ? { deniesShell: ctx.deniesShell } : {}),
