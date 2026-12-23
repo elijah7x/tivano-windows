@@ -380,6 +380,12 @@ export const REQUEST_CHANNELS = [
   "providerAccounts:import",
   "providerAccounts:sign-in",
   "providerAccounts:consume-reset",
+  "tivanoCode:state",
+  "tivanoCode:upsert-endpoint",
+  "tivanoCode:remove-endpoint",
+  "tivanoCode:discover-models",
+  "tivanoCode:set-key",
+  "tivanoCode:clear-key",
   "control:status",
   "control:retry",
   "remoteMcp:status",
@@ -460,6 +466,35 @@ const vQuickCommand = vObject({
   name: vNonEmptyString(128),
   detail: vMaxString(500),
   isBuiltIn: vBoolean,
+});
+
+// P2-89 Tivano Code endpoint edits. The secret itself uses the dedicated
+// set-key channel and is never accepted inside an endpoint object.
+const vTivanoCodeModel = vObject({
+  id: vNonEmptyString(200),
+  name: vNonEmptyString(200),
+  detail: vOptional(vMaxString(500)),
+  contextWindow: vInt(1, 4_000_000),
+  maxOutputTokens: vInt(1, 1_000_000),
+  supportsVision: vOptional(vBoolean),
+  reasoningEfforts: vOptional(vArray(vNonEmptyString(40), 12)),
+  defaultEffort: vOptional(vNonEmptyString(40)),
+  isDefault: vOptional(vBoolean),
+  isCustom: vOptional(vBoolean),
+});
+const vTivanoCodeEndpoint = vObject({
+  id: vNonEmptyString(120),
+  name: vNonEmptyString(120),
+  baseURL: vMaxString(2000),
+  wireProtocol: vEnum(["openai-chat", "openai-responses", "anthropic-messages"] as const),
+  auth: vObject({
+    kind: vEnum(["dpapi", "env", "none"] as const),
+    variable: vOptional(vNonEmptyString(160)),
+  }),
+  models: vArray(vTivanoCodeModel, 128),
+  isEnabled: vBoolean,
+  autoDiscoverModels: vBoolean,
+  presetKind: vOptional(vNonEmptyString(80)),
 });
 
 export const requestValidators = {
@@ -968,6 +1003,13 @@ export const requestValidators = {
   "providerAccounts:import": vObject({ ids: vArray(vProviderAccountOpaqueId, 20) }),
   "providerAccounts:sign-in": vObject({ id: vProviderAccountOpaqueId }),
   "providerAccounts:consume-reset": vObject({ creditId: vOptional(vNonEmptyString(200)) }),
+  // P2-89: endpoint DTOs carry no secret material; set-key is write-only.
+  "tivanoCode:state": vObject({}),
+  "tivanoCode:upsert-endpoint": vObject({ endpoint: vTivanoCodeEndpoint }),
+  "tivanoCode:remove-endpoint": vObject({ id: vNonEmptyString(120) }),
+  "tivanoCode:discover-models": vObject({ id: vNonEmptyString(120) }),
+  "tivanoCode:set-key": vObject({ id: vNonEmptyString(120), key: vNonEmptyString(4096) }),
+  "tivanoCode:clear-key": vObject({ id: vNonEmptyString(120) }),
   // Per-thread model/effort overrides (F17). The catalog read names only a
   // bounded ProviderKind — never an executable or adapter detail — and the
   // list stays provider-owned. set-model carries bounded string-or-null

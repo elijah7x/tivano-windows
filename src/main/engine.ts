@@ -3521,7 +3521,7 @@ export class Engine {
           ...(live.providerThread && live.compactReplyTranscriptOverride
             ? { compactReplyTranscriptOverride: live.compactReplyTranscriptOverride }
             : {}),
-          ...(turnProviderMode === "codex" || turnProviderMode === "acp"
+          ...(turnProviderMode === "codex" || turnProviderMode === "acp" || turnProviderMode === "tivano-code"
             ? {
                 ...(live.codexModel ? { model: live.codexModel } : {}),
                 ...(live.codexEffort ? { effort: live.codexEffort } : {}),
@@ -6036,7 +6036,7 @@ export class Engine {
   async codexModels(provider?: ProviderKind): Promise<CodexModelCatalog> {
     const adapter =
       provider === undefined ? this.provider : this.adapterForProviderKind(provider);
-    if (!adapter || (adapter.descriptor.mode !== "codex" && adapter.descriptor.mode !== "acp"))
+    if (!adapter || (adapter.descriptor.mode !== "codex" && adapter.descriptor.mode !== "acp" && adapter.descriptor.mode !== "tivano-code"))
       return { state: "unsupported", reason: "the active provider has no model catalog" };
     const fetcher = adapter.modelCatalog;
     if (!fetcher)
@@ -6838,9 +6838,12 @@ export class Engine {
   private maybeGenerateTitle(threadId: string, prompt: string): void {
     const opts = this.textGenOptions();
     if (!opts) return;
-    const gen = this.provider.generateTitle?.bind(this.provider);
+    const ownerThread = this.store.state.threads.find((t) => t.id === threadId);
+    if (!ownerThread) return;
+    const ownerAdapter = this.adapterForThread(ownerThread) ?? this.provider;
+    const gen = ownerAdapter.generateTitle?.bind(ownerAdapter);
     if (!gen) return;
-    const atSend = this.store.state.threads.find((t) => t.id === threadId)?.title;
+    const atSend = ownerThread.title;
     void gen(prompt, opts)
       .then((raw) => {
         const title = raw ? extractTitle(raw) : null;
@@ -6869,7 +6872,8 @@ export class Engine {
     const opts = this.textGenOptions();
     if (!opts) return;
     if (thread.titleUserSet) return;
-    const gen = this.provider.generateTitle?.bind(this.provider);
+    const ownerAdapter = this.adapterForThread(thread) ?? this.provider;
+    const gen = ownerAdapter.generateTitle?.bind(ownerAdapter);
     if (!gen) return;
     const done = countUserTurns(thread);
     if (done - (thread.titleReviewTurns ?? 0) < 6) return;
@@ -7072,7 +7076,8 @@ export class Engine {
       }
       return;
     }
-    const gen = this.provider.generateThreadCue?.bind(this.provider);
+    const ownerAdapter = this.adapterForThread(initial) ?? this.provider;
+    const gen = ownerAdapter.generateThreadCue?.bind(ownerAdapter);
     const opts = this.textGenOptions();
     if (!gen || !opts) {
       if (manual) {
@@ -7215,7 +7220,8 @@ export class Engine {
     ) {
       return { prediction: null };
     }
-    const gen = this.provider.generateNextPrompt?.bind(this.provider);
+    const ownerAdapter = this.adapterForThread(thread) ?? this.provider;
+    const gen = ownerAdapter.generateNextPrompt?.bind(ownerAdapter);
     if (!gen) return { prediction: null };
     const context = buildPredictionContext(thread.messages);
     if (!context.trim()) return { prediction: null };
@@ -7328,8 +7334,10 @@ export class Engine {
    */
   async compactThread(threadId: string): Promise<void> {
     this.assertMutable();
-    if (!this.provider.compact) return;
-    const thread = this.mustThread(threadId);
+    const threadForAdapter = this.mustThread(threadId);
+    const owningAdapter = this.adapterForThread(threadForAdapter) ?? this.provider;
+    if (!owningAdapter.compact) return;
+    const thread = threadForAdapter;
     this.ensureThreadLoaded(threadId);
     const turn = thread.turn;
     if (
@@ -7341,7 +7349,7 @@ export class Engine {
     this.recordCommand("compact");
     this.appendNotice(thread, "Compacting context.", "info");
     try {
-      await this.provider.compact(threadId);
+      await owningAdapter.compact(threadId);
     } catch (err) {
       const code = (err as { code?: string }).code;
       this.appendNotice(
@@ -11644,12 +11652,17 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
 
       if (targetProviderTurnId) {
         const existingBinding = thread.providerThread;
-        if (!existingBinding) {
-          throw new EngineError("The original Codex conversation is unavailable.");
+        const owningAdapter = this.adapterForThread(thread) ?? this.provider;
+        const tivanoCodeOwned = owningAdapter.descriptor.mode === "tivano-code";
+        if (!existingBinding && !tivanoCodeOwned) {
+          throw new EngineError(owningAdapter.descriptor.mode === "codex" ? "The original Codex conversation is unavailable." : "The original provider conversation is unavailable.");
         }
+        const rollback = owningAdapter.rollback ?? this.provider.rollback;
+        if (!rollback) throw new EngineError("provider does not support conversation rewind");
         const workspace = this.resolveAuthorizedWorkspace(thread);
         const hydraPolicy = this.codexHydraPolicy(thread);
-        const nextThreadId = await this.provider.rollback!(
+        const nextThreadId = await rollback.call(
+          owningAdapter.rollback ? owningAdapter : this.provider,
           threadId,
           targetProviderTurnId,
           {

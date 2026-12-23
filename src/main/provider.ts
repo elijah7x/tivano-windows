@@ -28,7 +28,7 @@ export interface ProviderDescriptor {
    * controlled local child process; "codex" speaks the pinned app-server
    * JSON-RPC protocol (fixture or, when gated in, a real CLI).
    */
-  readonly mode: "mock" | "synthetic-stdio" | "codex" | "acp";
+  readonly mode: "mock" | "synthetic-stdio" | "codex" | "acp" | "tivano-code";
   /** True only for deterministic test/synthetic adapters. A real CLI
    *  adapter must say false even when it is currently unconfigured. */
   readonly synthetic: boolean;

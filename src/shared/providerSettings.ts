@@ -346,7 +346,20 @@ export function providerEntries(info: AppInfo, setup: CodexSetupState | null): P
   const entries: ProviderEntry[] = AGENT_PROVIDER_SPECS.map((spec) =>
     spec.id === "codex" ? codexEntry(info, setup) : specEntry(spec, "agentCLI"),
   );
-  entries.push(specEntry(TIVANO_CODE_SPEC, "tivanoCode"));
+  const tivanoCode = specEntry(TIVANO_CODE_SPEC, "tivanoCode");
+  const tivanoCodeOption = info.providerOptions?.find((option) => option.id === "tivanoCode");
+  if (tivanoCodeOption) {
+    tivanoCode.windowsSupported = true;
+    delete tivanoCode.unsupportedReason;
+    tivanoCode.status = tivanoCodeOption.ready ? "ready" : "attention";
+    tivanoCode.reason = tivanoCodeOption.ready
+      ? undefined
+      : "No API key is configured. Add one in Settings › Provider management › Tivano Code.";
+    tivanoCode.accounts = tivanoCodeOption.ready
+      ? [{ id: "tivano-code-keys", title: "API key configured", active: true }]
+      : [];
+  }
+  entries.push(tivanoCode);
   if (info.mode !== "codex" && info.providerId !== "codex") {
     entries.push({
       id: info.providerId,

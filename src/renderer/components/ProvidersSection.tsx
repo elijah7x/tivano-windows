@@ -13,6 +13,7 @@
 // because the upstream trademarks and icons are not licensed for this port.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { TivanoCodeAuthKind, TivanoCodeEndpointPublic, TivanoCodeState, TivanoCodeWireProtocol } from "../../shared/tivanoCode";
 import type { AppInfo, CodexSetupState, Settings } from "../../shared/types";
 import type { CodexAccountsSnapshot, ProviderAccountState, ProviderAccountView } from "../../shared/providerAccounts";
 import type { RequestChannel } from "../../shared/ipc";
@@ -39,6 +40,8 @@ import {
   ChromeRow,
   ChromeRowDivider,
   ChromeSection,
+  ChromeSelect,
+  ChromeTextInput,
   ChromeSwitch,
 } from "./ChromeControls";
 
@@ -541,6 +544,228 @@ function providerStatusTitle(entry: ProviderEntry, t: (key: string, ...args: str
   return t("Installed");
 }
 
+function endpointForWrite(endpoint: TivanoCodeEndpointPublic): Omit<TivanoCodeEndpointPublic, "keyConfigured" | "extraHeaders"> {
+  const { keyConfigured: _keyConfigured, extraHeaders: _extraHeaders, ...rest } = endpoint;
+  return rest;
+}
+
+function protocolLabel(protocol: TivanoCodeWireProtocol): string {
+  return protocol === "anthropic-messages"
+    ? "Anthropic Messages"
+    : protocol === "openai-responses"
+      ? "OpenAI Responses"
+      : "OpenAI Chat";
+}
+
+function blankCustomEndpoint(protocol: TivanoCodeWireProtocol): Omit<TivanoCodeEndpointPublic, "keyConfigured" | "extraHeaders"> {
+  const suffix = Math.random().toString(16).slice(2, 8);
+  const label = protocolLabel(protocol);
+  return {
+    id: `custom-${protocol}-${suffix}`,
+    name: `Custom ${label}`,
+    baseURL: "",
+    wireProtocol: protocol,
+    auth: { kind: "dpapi" },
+    models: [],
+    isEnabled: false,
+    autoDiscoverModels: true,
+  };
+}
+
+function useTivanoCode(enabled: boolean): {
+  state: TivanoCodeState | null;
+  reload: () => Promise<void>;
+} {
+  const [state, setState] = useState<TivanoCodeState | null>(null);
+  const reload = useCallback(async () => {
+    if (!enabled) return;
+    const value = await callApi("tivanoCode:state", {});
+    if (
+      typeof value === "object" && value !== null &&
+      Array.isArray((value as Partial<TivanoCodeState>).endpoints) &&
+      Array.isArray((value as Partial<TivanoCodeState>).templates)
+    ) setState(value as TivanoCodeState);
+  }, [enabled]);
+  useEffect(() => {
+    if (!enabled) return;
+    void reload().catch(() => {});
+  }, [enabled, reload]);
+  return { state, reload };
+}
+
+function TivanoCodeEndpointEditor(props: {
+  endpoint: TivanoCodeEndpointPublic;
+  reload: () => Promise<void>;
+}): React.JSX.Element {
+  const t = useT();
+  const endpoint = props.endpoint;
+  const [name, setName] = useState(endpoint.name);
+  const [baseURL, setBaseURL] = useState(endpoint.baseURL);
+  const [apiKey, setApiKey] = useState("");
+  const [authKind, setAuthKind] = useState<TivanoCodeAuthKind>(endpoint.auth.kind);
+  const [envVariable, setEnvVariable] = useState(endpoint.auth.variable ?? "");
+  const [modelId, setModelId] = useState("");
+  const [modelName, setModelName] = useState("");
+  const saveEndpoint = async (patch: Partial<TivanoCodeEndpointPublic>) => {
+    const next = { ...endpoint, ...patch };
+    await callApi("tivanoCode:upsert-endpoint", { endpoint: endpointForWrite(next) });
+    await props.reload();
+  };
+  const saveDetails = async () => {
+    await saveEndpoint({
+      name: name.trim() || endpoint.id,
+      baseURL: baseURL.trim(),
+      auth: authKind === "env"
+        ? { kind: "env", variable: envVariable.trim() || "API_KEY" }
+        : authKind === "none"
+          ? { kind: "none" }
+          : { kind: "dpapi" },
+    });
+  };
+  const addModel = async () => {
+    const id = modelId.trim();
+    if (!id) return;
+    const nameValue = modelName.trim() || id;
+    await saveEndpoint({
+      models: [
+        ...endpoint.models.filter((model) => model.id !== id),
+        {
+          id,
+          name: nameValue,
+          contextWindow: 128000,
+          maxOutputTokens: 16384,
+          isCustom: true,
+        },
+      ],
+    });
+    setModelId("");
+    setModelName("");
+  };
+  const removeModel = async (id: string) => {
+    await saveEndpoint({ models: endpoint.models.filter((model) => model.id !== id) });
+  };
+  const discoverModels = async () => {
+    await callApi("tivanoCode:discover-models", { id: endpoint.id });
+    await props.reload();
+  };
+  const stateLabel = endpoint.auth.kind === "none"
+    ? t("No key required")
+    : endpoint.keyConfigured
+      ? t("Configured")
+      : t("API key required");
+  return (
+    <div className="prov-row" data-testid="tivano-endpoint" data-endpoint-id={endpoint.id}>
+      <div className="prov-row-text">
+        <strong>{endpoint.name}</strong>
+        <span className="dim">{endpoint.baseURL || t("No URL")} · {t(protocolLabel(endpoint.wireProtocol))} · {endpoint.models.length === 1 ? t("1 model") : t("%@ models", String(endpoint.models.length))} · {stateLabel}</span>
+        <ChromeTextInput aria-label={t("Endpoint name")} value={name} onChange={(e) => setName(e.target.value)} placeholder={endpoint.id} />
+        <ChromeTextInput aria-label={t("Endpoint URL")} value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder="https://api.example.com/v1" />
+        <label className="dim">
+          {t("Key storage")}
+          <ChromeSelect aria-label={t("Key storage")} value={authKind} onChange={(event) => setAuthKind(event.target.value as TivanoCodeAuthKind)}>
+            <option value="dpapi">{t("Windows encrypted storage")}</option>
+            <option value="env">{t("Environment variable")}</option>
+            <option value="none">{t("No key required")}</option>
+          </ChromeSelect>
+        </label>
+        {authKind === "env" && (
+          <ChromeTextInput aria-label={t("Environment variable")} value={envVariable} onChange={(e) => setEnvVariable(e.target.value)} placeholder="API_KEY" />
+        )}
+        <span className="dim">{t("Models")}: {endpoint.models.length === 0 ? t("No models yet") : ""}</span>
+        {endpoint.models.map((model) => (
+          <span key={model.id} className="dim">
+            {model.name} · {model.id} · {model.contextWindow.toLocaleString()} {t("tokens")}
+            <ChromeButton size="compact" onClick={() => void removeModel(model.id)}>{t("Remove model")}</ChromeButton>
+          </span>
+        ))}
+        <ChromeTextInput aria-label={t("Model id")} value={modelId} onChange={(e) => setModelId(e.target.value)} placeholder={t("Model id")} />
+        <ChromeTextInput aria-label={t("Model name")} value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder={t("Model name (optional)")} />
+        {endpoint.auth.kind === "dpapi" && (
+          <ChromeTextInput aria-label={t("API key")} type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={endpoint.keyConfigured ? t("Replace saved API key") : t("API key")} autoComplete="off" />
+        )}
+      </div>
+      <span className="prov-status">
+        <ChromeSwitch aria-label={t("Enable endpoint")} checked={endpoint.isEnabled} onChange={() => void saveEndpoint({ isEnabled: !endpoint.isEnabled })} />
+        <ChromeButton onClick={() => void saveDetails()}>{t("Save")}</ChromeButton>
+        <ChromeButton onClick={() => void addModel()} disabled={!modelId.trim()}>{t("Add model")}</ChromeButton>
+        <ChromeButton disabled={!endpoint.keyConfigured} onClick={() => void discoverModels()}>{t("Fetch models")}</ChromeButton>
+        {endpoint.auth.kind === "dpapi" && (
+          <>
+            <ChromeButton disabled={!apiKey.trim()} onClick={() => void (async () => {
+              await callApi("tivanoCode:set-key", { id: endpoint.id, key: apiKey });
+              setApiKey("");
+              await props.reload();
+            })()}>{t("Save key")}</ChromeButton>
+            <ChromeButton disabled={!endpoint.keyConfigured} onClick={() => void (async () => {
+              await callApi("tivanoCode:clear-key", { id: endpoint.id });
+              await props.reload();
+            })()}>{t("Clear key")}</ChromeButton>
+          </>
+        )}
+        <ChromeButton destructive onClick={() => void (async () => {
+          await callApi("tivanoCode:remove-endpoint", { id: endpoint.id });
+          await props.reload();
+        })()}>{t("Remove")}</ChromeButton>
+      </span>
+    </div>
+  );
+}
+
+function TivanoCodeEndpointsControl(): React.JSX.Element {
+  const t = useT();
+  const { state, reload } = useTivanoCode(true);
+  const templates = state?.templates ?? [];
+  const [templateId, setTemplateId] = useState("");
+  const selectedTemplate = templates.find((template) => template.id === templateId) ?? templates[0];
+  const addCustom = async (protocol: TivanoCodeWireProtocol) => {
+    await callApi("tivanoCode:upsert-endpoint", { endpoint: blankCustomEndpoint(protocol) });
+    await reload();
+  };
+  const addTemplate = async () => {
+    if (!selectedTemplate) return;
+    const endpoint = endpointForWrite(selectedTemplate);
+    if ((state?.endpoints ?? []).some((row) => row.id === endpoint.id)) {
+      let suffix = 2;
+      while ((state?.endpoints ?? []).some((row) => row.id === `${endpoint.id}-${suffix}`)) suffix += 1;
+      endpoint.id = `${endpoint.id}-${suffix}`;
+    }
+    await callApi("tivanoCode:upsert-endpoint", { endpoint });
+    await reload();
+  };
+  return (
+    <>
+      <ChromeRowDivider />
+      <div className="prov-row" data-testid="tivano-code-endpoints">
+        <div className="prov-row-text">
+          <strong>{t("Endpoints")}</strong>
+          <span className="dim">
+            {state
+              ? t("%@ of %@ endpoints ready", String(state.readyEndpoints), String(state.endpoints.length))
+              : t("Loading endpoints…")}
+            {!state?.encryptionAvailable && ` · ${t("Windows DPAPI encryption is unavailable")}`}
+          </span>
+        </div>
+        <span className="prov-status">
+          {templates.length > 0 && (
+            <>
+              <ChromeSelect aria-label={t("Endpoint template")} value={selectedTemplate?.id ?? ""} onChange={(event) => setTemplateId(event.target.value)}>
+                {templates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+              </ChromeSelect>
+              <ChromeButton onClick={() => void addTemplate()}>{t("Add endpoint")}</ChromeButton>
+            </>
+          )}
+          <ChromeButton onClick={() => void addCustom("openai-chat")}>{t("Custom OpenAI Chat")}</ChromeButton>
+          <ChromeButton onClick={() => void addCustom("openai-responses")}>{t("Custom OpenAI Responses")}</ChromeButton>
+          <ChromeButton onClick={() => void addCustom("anthropic-messages")}>{t("Custom Anthropic Messages")}</ChromeButton>
+        </span>
+      </div>
+      {(state?.endpoints ?? []).map((endpoint) => (
+        <TivanoCodeEndpointEditor key={`${endpoint.id}:${endpoint.models.length}:${endpoint.keyConfigured}`} endpoint={endpoint} reload={reload} />
+      ))}
+    </>
+  );
+}
+
 function ProviderCard(props: {
   entry: ProviderEntry;
   settings: Settings;
@@ -643,6 +868,7 @@ function ProviderCard(props: {
           />
         </>
       )}
+      {entry.id === "tivanoCode" && <TivanoCodeEndpointsControl />}
       {entry.id === "codex" && props.codexAccountsAvailable ? (
         <>
           <ChromeRowDivider />

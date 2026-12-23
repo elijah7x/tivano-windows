@@ -25,6 +25,8 @@ import { serializeOutgoing } from "../shared/replyQuote";
 import { sameDirectoryPath } from "./projectRuntimePaths";
 import type { DraftCommand } from "../shared/slashCommands";
 import type { ProviderAccountSwitchMode } from "../shared/providerAccounts";
+import { listTivanoCodeModels } from "./tivanoCodeTransport";
+import { mergeDiscoveredTivanoCodeModels } from "./tivanoCodeCatalog";
 
 export interface IpcOptions {
   engine: Engine;
@@ -173,6 +175,9 @@ export interface IpcOptions {
     install(): { state: "installed"; path: string; target: string; dir: string };
     uninstall(): { state: "absent"; dir: string };
   };
+  /** P2-89: main-owned Tivano Code endpoint/key store. Endpoint rows are
+   *  redacted before crossing IPC; plaintext keys are write-only input. */
+  tivanoCode?: import("./tivanoCodeStore").TivanoCodeStore;
 }
 
 export function registerIpc(opts: IpcOptions): () => void {
@@ -1153,6 +1158,44 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("providerAccounts:import", (p) => providerAccounts().import(p.ids));
   handle("providerAccounts:sign-in", (p) => providerAccounts().signIn(p.id));
   handle("providerAccounts:consume-reset", (p) => providerAccounts().consumeReset(p.creditId));
+
+  // P2-89 Tivano Code endpoint management. The returned state is redacted;
+  // key material never leaves main. Renderer edits cannot point tools or
+  // processes anywhere because endpoints are consumed only as HTTPS model
+  // endpoints by the provider adapter.
+  const tivanoCode = () => {
+    if (!opts.tivanoCode) throw new ValidationError("Tivano Code settings are not available");
+    return opts.tivanoCode;
+  };
+  handle("tivanoCode:state", () => tivanoCode().state());
+  handle("tivanoCode:upsert-endpoint", (p) => {
+    // exactOptionalPropertyTypes: validators carry optional keys as undefined;
+    // the store's durable shape uses absent keys instead. JSON round-tripping
+    // this already structurally validated DTO drops only those undefineds.
+    const stored = tivanoCode().upsert(JSON.parse(JSON.stringify(p.endpoint)) as import("../shared/tivanoCode").TivanoCodeEndpoint);
+    const pub = tivanoCode().publicList().find((endpoint) => endpoint.id === stored.id);
+    return { endpoint: pub ?? null };
+  });
+  handle("tivanoCode:remove-endpoint", (p) => ({ removed: tivanoCode().remove(p.id) }));
+  handle("tivanoCode:discover-models", async (p) => {
+    const endpoint = tivanoCode().get(p.id);
+    if (!endpoint) throw new ValidationError("unknown Tivano Code endpoint");
+    const key = tivanoCode().resolveKey(endpoint);
+    if (key === null) throw new ValidationError("API key is not configured for this endpoint");
+    const discovered = await listTivanoCodeModels(endpoint, key);
+    endpoint.models = mergeDiscoveredTivanoCodeModels(endpoint, discovered);
+    const stored = tivanoCode().upsert(endpoint);
+    const pub = tivanoCode().publicList().find((row) => row.id === stored.id);
+    return { endpoint: pub ?? null, discoveredCount: discovered.length };
+  });
+  handle("tivanoCode:set-key", (p) => {
+    tivanoCode().setKey(p.id, p.key);
+    return { configured: true };
+  });
+  handle("tivanoCode:clear-key", (p) => {
+    tivanoCode().clearKey(p.id);
+    return { configured: false };
+  });
 
   // Per-thread model/effort overrides (F17). The catalog read names only a
   // bounded provider identity — provider-owned state only; set-model resolves
