@@ -36,6 +36,7 @@ import {
   powerSaveBlocker,
   screen,
   shell,
+  safeStorage,
   systemPreferences,
 } from "electron";
 import { mkdirSync, mkdtempSync } from "node:fs";
@@ -69,7 +70,9 @@ import {
 } from "./codexRuntimeConfig";
 import type { ProviderAdapter, WorkspaceGrant } from "./provider";
 import { launchProviderRoute, shouldPinUnconfiguredCodex } from "./providerSelection";
-import { composeProviderAdapters } from "./providerRegistry";
+import { composeProviderAdapters, type ProviderRegistryBinding } from "./providerRegistry";
+import { TivanoCodeProvider } from "./tivanoCodeProvider";
+import { TivanoCodeStore } from "./tivanoCodeStore";
 import type { SpawnSpec } from "./stdioTransport";
 import {
   normalizeOsAccentHex,
@@ -217,6 +220,15 @@ let adapter: ProviderAdapter | null = null;
 let codexRuntime: CodexRuntimeConfig | null = null;
 let codexProviderInstance: CodexAppServerProvider | null = null;
 let codexAccounts: CodexAccountsManager | null = null;
+let tivanoCodeStore: TivanoCodeStore | null = null;
+
+/** Lazily constructed after Electron startup. safeStorage is the Windows
+ *  DPAPI-backed primitive; tests may still run with encryption unavailable,
+ *  in which case endpoints exist but keys cannot be written. */
+function getTivanoCodeStore(): TivanoCodeStore {
+  tivanoCodeStore ??= new TivanoCodeStore(dataRoot, safeStorage);
+  return tivanoCodeStore;
+}
 
 // Packaged job-helper attestation is kicked off HERE — at module load, in
 // parallel with Electron startup — and shared by BOTH consumers: the
@@ -392,8 +404,18 @@ async function makeProvider(): Promise<ProviderAdapter> {
     // OpenCode joins only when a native executable is discoverable at launch
     // and the attested job-helper can contain its process tree; no executable
     // ever comes from renderer input and there is no direct-spawn fallback.
-    const bindings: { id: "codex" | "opencode"; adapter: ProviderAdapter }[] = [
+    const bindings: ProviderRegistryBinding[] = [
       { id: "codex", adapter: codexAdapter },
+      // Tivano Code is the built-in network engine: it needs no helper
+      // executable and is therefore bound even when every key is absent.
+      // Its picker row honestly reports not-ready until a key exists.
+      {
+        id: "tivanoCode",
+        adapter: new TivanoCodeProvider({
+          store: getTivanoCodeStore(),
+          dataRoot,
+        }),
+      },
     ];
     const openCodeExecutable = await detectOpenCodeExecutable();
     if (openCodeExecutable && treeCapability?.supported && treeCapability.helperPath) {
@@ -1353,6 +1375,7 @@ bootstrap = app.whenReady().then(async () => {
 
   registerIpc({
     engine: eng,
+    tivanoCode: getTivanoCodeStore(),
     allowedUrl,
     broadcast,
     terminals,
