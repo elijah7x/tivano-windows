@@ -6,6 +6,7 @@
 // snapshot already contains. Drafts live per thread id (not in component
 // state) so switching threads, remounts and failed sends never lose text.
 // P1-52 draft append joins/activation translate v3.4.0 AppControlService+Draft.swift.
+// P2-101 optimistic outgoing rows translate v3.5.1 ThreadRuntime+Submission.swift.
 
 import type { AppEvent, RequestChannel } from "../shared/ipc";
 import type { DraftCommand } from "../shared/slashCommands";
@@ -166,6 +167,16 @@ interface Draft {
   quotes?: ReplyQuote[];
 }
 
+/** A sent prompt whose engine turn has not opened yet. Renderer-only,
+ * replaced verbatim by the persisted user row; translates the contract of
+ * v3.5.1 ThreadRuntime+Submission.swift's OutgoingMessage. */
+export interface OutgoingDraftMessage {
+  id: string;
+  text: string;
+  attachments: AttachmentRef[];
+  ts: number;
+}
+
 type InvokeFn = (channel: RequestChannel, payload: unknown) => Promise<unknown>;
 
 export class ClientStore {
@@ -185,6 +196,8 @@ export class ClientStore {
    *  threads:resend while it is set. Ephemeral like drafts. */
   private editTargets = new Map<string, { turnId: string; messageId: string }>();
   private pendingSends = new Set<string>();
+  private outgoing = new Map<string, OutgoingDraftMessage[]>();
+  private outgoingSeq = 0;
   /** P0-21 quick sends waiting for their default worktree, keyed by the
    *  new thread. The fingerprint is the frozen untouched-draft check: an
    *  edit, removed chip, quote/command, deletion, or already-started turn
@@ -765,6 +778,49 @@ export class ClientStore {
     void this.sendDraft(threadId);
   }
 
+  outgoingMessages(threadId: string): OutgoingDraftMessage[] {
+    return this.outgoing.get(threadId) ?? [];
+  }
+
+  private showOutgoing(threadId: string, text: string, attachments: AttachmentRef[] | undefined): OutgoingDraftMessage | null {
+    if (!text.trim() && !(attachments?.length)) return null;
+    this.outgoingSeq += 1;
+    const message: OutgoingDraftMessage = {
+      id: `outgoing-${this.outgoingSeq}`,
+      text,
+      attachments: (attachments ?? []).map((a) => ({ ...a })),
+      ts: Date.now(),
+    };
+    this.outgoing.set(threadId, [...(this.outgoing.get(threadId) ?? []), message].slice(-4));
+    this.notify();
+    return message;
+  }
+
+  private discardOutgoing(threadId: string, id: string | undefined): void {
+    if (!id) return;
+    const kept = (this.outgoing.get(threadId) ?? []).filter((m) => m.id !== id);
+    if (kept.length) this.outgoing.set(threadId, kept);
+    else this.outgoing.delete(threadId);
+  }
+
+  private reconcileOutgoing(thread: ChatThread): void {
+    const list = this.outgoing.get(thread.id);
+    if (!list?.length) return;
+    const userRows = thread.messages.filter((m) => m.role === "user");
+    const adopted = new Set<string>();
+    const kept = list.filter((out) => {
+      const match = userRows.find((m) =>
+        !adopted.has(m.id) && m.content === out.text && m.ts >= out.ts,
+      );
+      if (!match) return true;
+      adopted.add(match.id);
+      return false;
+    });
+    if (kept.length === list.length) return;
+    if (kept.length) this.outgoing.set(thread.id, kept);
+    else this.outgoing.delete(thread.id);
+  }
+
   /**
    * Send this thread's current draft. The thread id, text and draft
    * version are captured up-front: success clears the draft only if it is
@@ -815,12 +871,24 @@ export class ClientStore {
         const target = this.editTargets.get(threadId);
         if (target) {
           // F09 resend: rewind to before the edited turn, then send.
-          await this.invoke("threads:resend", { threadId, turnId: target.turnId, text });
+          const optimistic = this.showOutgoing(threadId, text, d?.attachments);
+          try {
+            await this.invoke("threads:resend", { threadId, turnId: target.turnId, text });
+          } catch (error) {
+            this.discardOutgoing(threadId, optimistic?.id);
+            throw error;
+          }
           this.editTargets.delete(threadId);
           this.reportEditState(threadId, false);
           this.markAttendedSend(threadId);
         } else {
-          await this.invoke("turns:send", { threadId, text });
+          const optimistic = this.showOutgoing(threadId, text, d?.attachments);
+          try {
+            await this.invoke("turns:send", { threadId, text });
+          } catch (error) {
+            this.discardOutgoing(threadId, optimistic?.id);
+            throw error;
+          }
           this.markAttendedSend(threadId);
         }
       }
@@ -837,13 +905,14 @@ export class ClientStore {
 
   /** F08: same draft-clear discipline as sendDraft — success clears the
    *  submitted version only; text typed mid-flight is never lost. */
-  private async draftTo(threadId: string, channel: "followUps:enqueue" | "followUps:interrupt-send"): Promise<void> {
+  private async draftTo(threadId: string, channel: "followUps:enqueue" | "followUps:interrupt-send", optimisticBubble = false): Promise<void> {
     const d = this.drafts.get(threadId);
     const text = d ? this.outgoingText(d) : "";
     if (!text || this.pendingSends.has(threadId)) return;
     this.clearPrediction(threadId, false);
     const version = d!.version;
     this.pendingSends.add(threadId);
+    const optimistic = optimisticBubble ? this.showOutgoing(threadId, text, d?.attachments) : null;
     this.notify();
     try {
       await this.invoke(channel, { threadId, text });
@@ -851,6 +920,7 @@ export class ClientStore {
       const cur = this.drafts.get(threadId);
       if (cur && cur.version === version) this.drafts.delete(threadId);
     } catch (e) {
+      this.discardOutgoing(threadId, optimistic?.id);
       this.reportError(e instanceof Error ? e.message : String(e));
     } finally {
       this.pendingSends.delete(threadId);
@@ -892,7 +962,7 @@ export class ClientStore {
 
   /** Enter while a turn runs: stop it and send as soon as the stop lands. */
   async interruptSendDraft(threadId: string): Promise<void> {
-    await this.draftTo(threadId, "followUps:interrupt-send");
+    await this.draftTo(threadId, "followUps:interrupt-send", true);
   }
 
   private dropThreadState(threadId: string): void {
@@ -903,6 +973,7 @@ export class ClientStore {
     this.drafts.delete(threadId);
     if (this.editTargets.delete(threadId)) this.reportEditState(threadId, false);
     this.pendingSends.delete(threadId);
+    this.outgoing.delete(threadId);
     if (this.snapshot?.threadDirectories) delete this.snapshot.threadDirectories[threadId];
   }
 
@@ -980,6 +1051,7 @@ export class ClientStore {
         s.threads = [...s.threads.filter((t) => t.id !== event.thread.id), event.thread];
         break;
       case "thread-updated":
+        this.reconcileOutgoing(event.thread);
         if (event.thread.isArchived || event.thread.turn?.status !== "done") {
           this.clearPrediction(event.thread.id, false);
         }
@@ -1174,6 +1246,8 @@ export class ClientStore {
         break;
       }
       case "turn-unsent": {
+        const stillOutgoing = this.outgoing.get(event.threadId)?.find((m) => m.text === event.text);
+        if (stillOutgoing) this.discardOutgoing(event.threadId, stillOutgoing.id);
         // Frozen retainUnsentMessage: a send rolled back before reaching
         // a provider returns to the composer; when the composer already
         // holds a draft the text waits at the FRONT of the follow-up

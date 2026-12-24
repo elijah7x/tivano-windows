@@ -2,7 +2,8 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Ports v3.4.0 Tivano/App/Views/Chat/TimelineRows.swift,
 // Tivano/App/Views/Chat/ThreadTimeline.swift, and the timeline spacing of
-// Tivano/UI/Theme/TypeScale.swift.
+// Tivano/UI/Theme/TypeScale.swift. Optimistic submission presentation is
+// translated from v3.5.1 Tivano/App/Runtime/ThreadRuntime+Submission.swift.
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
 
@@ -2173,6 +2174,39 @@ export function ChatView(props: {
             ? [originRow, ...rows]
             : rows;
         })()}
+        {clientStore.outgoingMessages(thread.id)
+          .filter((outgoing) =>
+            !thread.messages.some((m) =>
+              m.role === "user" && m.content === outgoing.text && m.ts >= outgoing.ts,
+            ),
+          )
+          .map((outgoing) => {
+            const peeled = peelQuotes(outgoing.text);
+            const body = peeled?.body ?? outgoing.text;
+            return (
+              <article key={outgoing.id} className="msg user done plain-user outgoing-optimistic">
+                <div className="user-message-stack">
+                  {outgoing.attachments.length > 0 && (
+                    <span className="msg-attach">
+                      {outgoing.attachments.map((a) => (
+                        <AttachChip key={a.id} threadId={thread.id} id={a.id} name={a.name} size={a.size} ro />
+                      ))}
+                    </span>
+                  )}
+                  {(peeled?.quotes ?? []).length > 0 && (
+                    <span className="user-quote-chips">
+                      {(peeled?.quotes ?? []).map((q) => (
+                        <span className="quote-chip ro" key={q.id} title={q.text}>
+                          <span className="quote-chip-text">{quoteExcerpt(q.text)}</span>
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                  {body !== "" && <UserBubbleSurface>{body}</UserBubbleSurface>}
+                </div>
+              </article>
+            );
+          })}
         {/* F03: frozen WorkingIndicator — the live working line at the
             timeline's tail while the turn runs. showsWorkingCard picks
             the card carrying the turn's progress bar; off renders the

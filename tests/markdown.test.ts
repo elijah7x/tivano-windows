@@ -155,6 +155,13 @@ describe("safe markdown rendering", () => {
     expect(isSafeLink("https://user:pw@example.com")).toBe(false);
     expect(isSafeLink("https://example.com")).toBe(true);
   });
+
+  it("ends bare web links at full-width CJK punctuation and preserves the following words", () => {
+    const found = walk(md("看 https://example.com/spec。下一句https://example.com/next"));
+    expect(found.hrefs).toEqual(["https://example.com/spec", "https://example.com/next"]);
+    expect(found.text).toContain("。下一句");
+    expect(found.text).toBe("看 https://example.com/spec。下一句https://example.com/next");
+  });
 });
 
 describe("fenced code blocks", () => {

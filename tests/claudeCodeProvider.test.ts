@@ -357,6 +357,78 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     await waitFor(() => c.done === 1);
   });
 
+  it("auto-approves ordinary tool requests in confirmed full access without a card", async () => {
+    const { child, provider } = harness();
+    const { cb, c } = collect();
+    provider.start(ctx("full access", { runtimeMode: "fullAccess" }), cb);
+    await waitForUser(child);
+    child.write({
+      type: "control_request",
+      request_id: "srv-auto",
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "Edit",
+        input: { file_path: "src/a.ts", old_string: "a", new_string: "b" },
+      },
+    });
+    await waitFor(() => child.log.some((m) =>
+      m.type === "control_response" && ((m.response as Record<string, unknown>)?.request_id === "srv-auto")
+    ));
+    expect(c.approvals).toEqual([]);
+    const response = child.log.find((m) =>
+      m.type === "control_response" && ((m.response as Record<string, unknown>)?.request_id === "srv-auto")
+    )!;
+    const payload = (response.response as Record<string, unknown>).response as Record<string, unknown>;
+    expect(payload.behavior).toBe("allow");
+    expect(payload.updatedInput).toEqual({ file_path: "src/a.ts", old_string: "a", new_string: "b" });
+    child.write(result());
+    await waitFor(() => c.done === 1);
+  });
+
+  it("does not auto-approve a prompt the CLI explicitly marks as requiring user interaction", async () => {
+    const { child, provider } = harness();
+    const { cb, c } = collect();
+    const handle = provider.start(ctx("full access", { runtimeMode: "fullAccess" }), cb);
+    await waitForUser(child);
+    child.write({
+      type: "control_request",
+      request_id: "srv-explicit",
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "Edit",
+        requires_user_interaction: true,
+        input: { file_path: "src/a.ts", old_string: "a", new_string: "b" },
+      },
+    });
+    await waitFor(() => c.approvals.length === 1);
+    expect(child.log.some((m) =>
+      m.type === "control_response" && ((m.response as Record<string, unknown>)?.request_id === "srv-explicit")
+    )).toBe(false);
+    handle.resume(true, "allow", "srv-explicit");
+    await waitFor(() => c.approvalWrites.includes("srv-explicit"));
+  });
+
+  it("does not auto-approve shell commands when the run denies shell access", async () => {
+    const { child, provider } = harness();
+    const { cb, c } = collect();
+    provider.start(ctx("full access", { runtimeMode: "fullAccess", deniesShell: true }), cb);
+    await waitForUser(child);
+    child.write({
+      type: "control_request",
+      request_id: "srv-shell",
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "Bash",
+        input: { command: "npm test" },
+      },
+    });
+    await waitFor(() => c.approvals.length === 1);
+    expect(c.approvals[0]?.title).toBe("npm test");
+    expect(child.log.some((m) =>
+      m.type === "control_response" && ((m.response as Record<string, unknown>)?.request_id === "srv-shell")
+    )).toBe(false);
+  });
+
   it("maps plan approval to the frozen plan card and denial response", async () => {
     const { child, provider } = harness();
     const { cb, c } = collect();
@@ -680,6 +752,34 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     child.stdout.write("not-json\n");
     await waitFor(() => c.errors.length === 1, 9000);
     expect(c.errors[0]).toMatch(/JSON|exited|frame/i);
+  });
+
+  it("probes Claude models with initialize only, exact catalog arguments, and caches the fresh answer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tivano-claude-catalog-fixture-"));
+    roots.push(dir);
+    const script = join(dir, "synthetic-claude-fixture.mjs");
+    writeFileSync(script, "// synthetic fixture identity\n");
+    const { child, provider, specs } = harness({
+      provider: { config: config({ fixtureScript: script }) },
+    });
+    const models = await provider.modelCatalog(true);
+    expect(models?.some((m) => m.id === "sonnet" && m.name === "Sonnet")).toBe(true);
+    expect(specs).toHaveLength(1);
+    const args = specs[0]!.args.slice(1);
+    expect(args).toEqual([
+      "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+      "--setting-sources", "user",
+      "--settings", JSON.stringify({ disableAllHooks: true }),
+      "--strict-mcp-config", "--no-session-persistence",
+    ]);
+    expect(child.log).toHaveLength(1);
+    expect(child.log[0]).toMatchObject({
+      type: "control_request",
+      request: { subtype: "initialize", hooks: null },
+    });
+    expect(child.log.some((m) => m.type === "user")).toBe(false);
+    await provider.modelCatalog();
+    expect(specs).toHaveLength(1);
   });
 
   it("refuses unconfigured and unsupported runtimes before launch", () => {

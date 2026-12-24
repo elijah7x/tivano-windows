@@ -285,6 +285,41 @@ describe("P2-89 wire transports", () => {
     expect(events.some((event) => event.type === "usage" && event.usage.inputTokens === 12)).toBe(true);
   });
 
+  it("uses x-api-key for OpenCode Claude routes and bearer auth only for Command Code", async () => {
+    const terminalSse = [
+      'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}',
+      '',
+      'data: {"type":"message_stop"}',
+      '',
+    ].join("\n");
+    const headersFor = async (presetKind: string): Promise<Record<string, string>> => {
+      const calls: Record<string, string>[] = [];
+      const endpoint = {
+        ...endpointFor("openai-chat", "https://opencode.ai/zen/v1"),
+        presetKind,
+      };
+      await collect(streamTivanoCode({
+        endpoint,
+        apiKey: "synthetic-key",
+        model: { id: "claude-sonnet-5", name: "Claude", contextWindow: 1000, maxOutputTokens: 100 },
+        systemPrompt: "system",
+        messages: [{ id: "u1", role: "user", content: "hello" }],
+        tools: [],
+      }, async (_url, init) => {
+        calls.push(init.headers);
+        return sseResponse(terminalSse);
+      }));
+      return calls[0]!;
+    };
+
+    const openCode = await headersFor("opencodeZen");
+    expect(openCode["x-api-key"]).toBe("synthetic-key");
+    expect(openCode.authorization).toBeUndefined();
+    const commandCode = await headersFor("commandCode");
+    expect(commandCode.authorization).toBe("Bearer synthetic-key");
+    expect(commandCode["x-api-key"]).toBeUndefined();
+  });
+
   it("discovers models through the protocol-correct GET URL and merges without dropping custom rows", async () => {
     const calls: { url: string; method: string; authorization: string | undefined }[] = [];
     const endpoint = endpointFor("openai-chat", "https://chat.invalid/v1/chat/completions");

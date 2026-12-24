@@ -7,6 +7,7 @@
 // Foo.ts:12 (main's resolver decides whether one names a real file).
 // Dangerous schemes, data: blobs and non-http scheme:// URLs degrade to
 // plain text.
+// Bare-link punctuation splitting ports v3.5.1 MarkdownLinkTarget.swift.
 // Table parsing/rendering portions port Tivano macOS v3.4.0
 // Tivano/UI/Markdown/MarkdownParser.swift, MarkdownTableLayout.swift and
 // the TableBlock wiring in Tivano/UI/Markdown/MarkdownView.swift.
@@ -71,6 +72,35 @@ type Token =
   | { kind: "link"; text: string; url: string }
   | { kind: "img"; alt: string; url: string };
 
+// v3.5.1 MarkdownLinkTarget.endingBareLinksAtPunctuation: CJK prose does
+// not put a space after full-width punctuation, so the autolinker must hand
+// that punctuation and the following words back to plain text.
+const URL_ENDING_PUNCTUATION = /[，。；：！？、（）【】《》〈〉「」『』〔〕“”‘’…]/u;
+const BARE_WEB_URL = /https?:\/\/[^\s<>"']+/iu;
+
+function bareWebTokens(text: string): Token[] {
+  const out: Token[] = [];
+  let pos = 0;
+  while (pos < text.length) {
+    const match = BARE_WEB_URL.exec(text.slice(pos));
+    if (!match) break;
+    const start = pos + match.index;
+    if (start > pos) out.push({ kind: "text", text: text.slice(pos, start) });
+    const raw = match[0];
+    const punctuationAt = raw.search(URL_ENDING_PUNCTUATION);
+    const linkLength = punctuationAt >= 0 ? punctuationAt : raw.length;
+    const label = raw.slice(0, linkLength);
+    if (label) out.push({ kind: "link", text: label, url: label });
+    pos = start + linkLength;
+  }
+  if (pos < text.length) out.push({ kind: "text", text: text.slice(pos) });
+  return out;
+}
+
+function appendPlainText(tokens: Token[], text: string): void {
+  tokens.push(...bareWebTokens(text));
+}
+
 function inlineTokens(text: string): Token[] {
   const tokens: Token[] = [];
   // img | link | `code` | **strong** | *em* | ~~del~~
@@ -79,7 +109,7 @@ function inlineTokens(text: string): Token[] {
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    if (m.index > last) tokens.push({ kind: "text", text: text.slice(last, m.index) });
+    if (m.index > last) appendPlainText(tokens, text.slice(last, m.index));
     if (m[1] !== undefined && m[2] !== undefined) {
       tokens.push({ kind: "img", alt: m[1], url: m[2] });
     } else if (m[3] !== undefined && m[4] !== undefined) {
@@ -95,7 +125,7 @@ function inlineTokens(text: string): Token[] {
     }
     last = m.index + m[0].length;
   }
-  if (last < text.length) tokens.push({ kind: "text", text: text.slice(last) });
+  if (last < text.length) appendPlainText(tokens, text.slice(last));
   return tokens;
 }
 
