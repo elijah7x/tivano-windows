@@ -39,6 +39,7 @@ import {
 import { makeJobHelperSpawnImpl, type ProcessTreeCapability } from "./providerProcessLifecycle";
 import { formatReset as formatUsageReset, matches as usageLimitMatches, resetTime as usageLimitResetTime } from "./usageLimit";
 import { retargetClaudeEnvForAccount } from "./claudeRuntimeConfig";
+import { externalAccountFingerprintKey } from "./externalAccountFingerprint";
 import {
   arrayAt,
   boolAt,
@@ -202,6 +203,7 @@ class ClaudeSession {
   private compactWaiters: { resolve(): void; reject(err: Error): void }[] = [];
   private launchHome: string | undefined;
   private launchAccount: ClaudeLaunchAccount | undefined;
+  private launchExternalAccountKey: string | undefined;
   private accountProcessId: string | undefined;
   private persistedSessionId: string | undefined;
   private sessionInitSeen = false;
@@ -376,7 +378,24 @@ class ClaudeSession {
     }
   }
 
+  private async restartForExternalAccountChange(): Promise<void> {
+    const old = this.transport;
+    this.transport = null;
+    this.stopping = true;
+    this.started = false;
+    this.closed = true;
+    this.releaseAccountProcess();
+    this.launchExternalAccountKey = undefined;
+    if (old) await old.dispose();
+    this.stopping = false;
+  }
+
   private async ensureStarted(context: TurnContext): Promise<void> {
+    if (this.provider.config.mode === "real" && this.hasLiveSession && this.started) {
+      const currentKey = externalAccountFingerprintKey("claude", this.provider.claudeHomeForLaunch());
+      if (currentKey !== this.launchExternalAccountKey)
+        await this.restartForExternalAccountChange();
+    }
     if (this.hasLiveSession && this.started) return;
     if (this.starting) return this.starting;
     this.starting = this.startProcess(context).finally(() => { this.starting = null; });
@@ -386,7 +405,16 @@ class ClaudeSession {
   private bindingForLaunch(): ProviderThreadBinding | undefined {
     if (this.ephemeral) return undefined;
     const binding = this.provider.lookupBinding(this.localThreadId);
-    return binding?.providerId === CLAUDE_PROVIDER_ID && binding.schemaPin === CLAUDE_STREAM_JSON_PIN
+    if (binding?.providerId !== CLAUDE_PROVIDER_ID || binding.schemaPin !== CLAUDE_STREAM_JSON_PIN) return undefined;
+    if (this.provider.config.mode !== "real") return binding;
+    // v3.5.1 external-account ownership: a managed/legacy account home can
+    // never retarget a launch. Only a binding from the current default CLI home
+    // with the same account-metadata key may resume; every other row starts a
+    // fresh conversation under the external account now signed in.
+    const home = this.provider.claudeHomeForLaunch();
+    if (comparableHome(binding.codexHomeId) !== comparableHome(home)) return undefined;
+    const currentKey = externalAccountFingerprintKey("claude", home);
+    return binding.externalAccountKey !== undefined && binding.externalAccountKey === currentKey
       ? binding
       : undefined;
   }
@@ -422,8 +450,11 @@ class ClaudeSession {
     this.sessionMessageSent = false;
     this.launchAccount = this.accountForLaunch(binding);
     this.launchHome = this.launchAccount?.home ?? this.provider.claudeHomeForLaunch();
-    if (this.provider.makeSpec) return this.provider.makeSpec(cwd, context, binding);
     const cfg = this.provider.config;
+    this.launchExternalAccountKey = cfg.mode === "real"
+      ? externalAccountFingerprintKey("claude", this.launchHome)
+      : undefined;
+    if (this.provider.makeSpec) return this.provider.makeSpec(cwd, context, binding);
     const id = binding?.codexThreadId ?? randomUUID().toLowerCase();
     const mode = claudePermissionMode(context.runtimeMode, context.interactionMode);
     this.permissionMode = mode;
@@ -897,6 +928,7 @@ class ClaudeSession {
       codexThreadId: id,
       cwd: this.workspace.directory,
       codexHomeId: this.launchHome ?? this.provider.claudeHomeForLaunch(),
+      ...(this.launchExternalAccountKey !== undefined ? { externalAccountKey: this.launchExternalAccountKey } : {}),
       ...(this.launchAccount ? { claudeAccountId: this.launchAccount.id } : {}),
       ...(this.launchAccount ? { claudeUsesDefaultAccount: this.launchAccount.isDefault } : {}),
       ...(this.launchAccount?.identity ? { claudeIdentity: { ...this.launchAccount.identity } } : {}),

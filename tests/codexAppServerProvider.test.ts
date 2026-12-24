@@ -22,6 +22,7 @@ import type { CodexRuntimeConfig } from "../src/main/codexRuntimeConfig";
 import type { ProviderCallbacks, TurnContext, WorkspaceGrant } from "../src/main/provider";
 import type { ApprovalRequest, CodexQuestionRequest } from "../src/shared/types";
 import type { ChildProcess } from "node:child_process";
+import { externalAccountFingerprintKey } from "../src/main/externalAccountFingerprint";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/codex-app-server.mjs", import.meta.url));
 const NODE = process.execPath;
@@ -964,7 +965,80 @@ describe("scripted wire — protocol precision", () => {
     await p.dispose();
   });
 
-  it("binding for a different CODEX_HOME refuses to resume", async () => {
+  it("real mode resumes a binding only when its external-account key matches the CLI login", async () => {
+    const child = new ScriptedChild();
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "tivano-codex-external-")));
+    roots.push(home);
+    writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "sk-synthetic-one" }));
+    const ws = tmpWorkspace();
+    const binding: ProviderThreadBinding = {
+      providerId: "codex",
+      codexThreadId: "cx-external-old",
+      cwd: realpathSync(ws),
+      codexHomeId: home,
+      externalAccountKey: externalAccountFingerprintKey("codex", home),
+      schemaPin: "0.164.0+6aaac694",
+      cliVersion: "unknown",
+      savedAt: 1,
+    };
+    const realConfig = cfg({
+      mode: "real",
+      executable: "D:\codex\codex.exe",
+      codexHome: home,
+      codexHomeId: home,
+      env: { CODEX_HOME: home },
+      treeCapability: { supported: true, platform: "win32", mechanism: "windows-job-object", helperPath: "D:\helper.exe" },
+    });
+    const { p } = provider({ spawnImpl: scripted([child]).spawnImpl, lookupBinding: () => binding }, realConfig);
+    const { cb } = cbCollect();
+    p.start(ctx("resume external", { workspace: { projectId: "p1", directory: ws } }), cb);
+    const init = await child.next();
+    child.write({ id: init.id as number, result: { userAgent: "f", codexHome: home, platformFamily: "u", platformOs: "o" } });
+    await child.next();
+    const resume = await child.next();
+    expect(resume.method).toBe("thread/resume");
+    expect((resume.params as { threadId: string }).threadId).toBe("cx-external-old");
+    await p.dispose();
+  });
+
+  it("real mode ignores legacy or wrong-account bindings and starts a fresh external-account conversation", async () => {
+    for (const externalAccountKey of [undefined, "0".repeat(64)]) {
+      const child = new ScriptedChild();
+      const home = realpathSync(mkdtempSync(join(tmpdir(), "tivano-codex-external-")));
+      roots.push(home);
+      writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "sk-synthetic-current" }));
+      const ws = tmpWorkspace();
+      const binding: ProviderThreadBinding = {
+        providerId: "codex",
+        codexThreadId: "cx-wrong-account",
+        cwd: realpathSync(ws),
+        codexHomeId: home,
+        ...(externalAccountKey ? { externalAccountKey } : {}),
+        schemaPin: "0.164.0+6aaac694",
+        cliVersion: "unknown",
+        savedAt: 1,
+      };
+      const realConfig = cfg({
+        mode: "real",
+        executable: "D:\codex\codex.exe",
+        codexHome: home,
+        codexHomeId: home,
+        env: { CODEX_HOME: home },
+        treeCapability: { supported: true, platform: "win32", mechanism: "windows-job-object", helperPath: "D:\helper.exe" },
+      });
+      const { p } = provider({ spawnImpl: scripted([child]).spawnImpl, lookupBinding: () => binding }, realConfig);
+      const { cb } = cbCollect();
+      p.start(ctx("fresh external", { workspace: { projectId: "p1", directory: ws } }), cb);
+      const init = await child.next();
+      child.write({ id: init.id as number, result: { userAgent: "f", codexHome: home, platformFamily: "u", platformOs: "o" } });
+      await child.next();
+      const start = await child.next();
+      expect(start.method).toBe("thread/start");
+      await p.dispose();
+    }
+  });
+
+  it("a server-report CODEX_HOME mismatch fails closed before any thread use", async () => {
     const child = new ScriptedChild();
     const foreign: ProviderThreadBinding = {
       providerId: "codex", codexThreadId: "cx-old", cwd: "/w",
@@ -981,7 +1055,7 @@ describe("scripted wire — protocol precision", () => {
       result: { userAgent: "f", codexHome: "/OTHER/home", platformFamily: "u", platformOs: "o" },
     });
     await waitFor(() => c.errors.length === 1);
-    expect(c.errors[0]).toContain("CODEX_RESUME_FAILED");
+    expect(c.errors[0]).toContain("CODEX_HOME mismatch");
     await p.dispose();
   });
 

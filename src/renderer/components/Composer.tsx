@@ -42,6 +42,14 @@ import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { PlanLimitsPanel, useProviderAccounts } from "./ProvidersSection";
 import { anchoredPopoverPortal, anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import {
+  piCreditsBreakdown,
+  piUsageHasDisplayableData,
+  piUsageMoney,
+  piUsageRemainingFraction,
+  piUsageRemainingPercentText,
+  type PiUsageSnapshot,
+} from "../../shared/piUsage";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
 type MentionFilter = "all" | "files" | "chats";
@@ -67,6 +75,80 @@ function fmtTokens(n: number): string {
   return String(n);
 }
 
+function resetText(date: number, now = Date.now()): string {
+  const diff = date - now;
+  if (diff <= 0) return "soon";
+  const minutes = Math.round(diff / 60_000);
+  if (minutes < 60) return `in ${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `in ${hours}h`;
+  return new Date(date).toLocaleString();
+}
+
+/** Frozen UsagePopover Pi sections: plan-limit windows first, prepaid credits
+ *  second, then this Pi session's token/cost counters. Every value is the
+ *  provider extension's sanitized report or a locally accumulated provider
+ *  event; nothing is inferred from transcript text. */
+function PiUsagePanel(props: { thread: ChatThread; snapshot: PiUsageSnapshot | undefined }): React.JSX.Element | null {
+  const t = useT();
+  const snap = props.snapshot;
+  const tokens = props.thread.piSessionTokens ?? 0;
+  const cost = props.thread.piSessionCostUSD ?? 0;
+  if (!piUsageHasDisplayableData(snap) && tokens <= 0 && cost <= 0) return null;
+  return (
+    <div className="prov-usage-block pi-usage-panel" data-testid="pi-usage-panel">
+      {snap && (snap.windows.length > 0 || snap.problem) && (
+        <>
+          <div className="prov-usage-head">
+            <span>{snap.providerName ? t("Usage limits · %@", snap.providerName) : t("Usage limits")}</span>
+          </div>
+          {snap.windows.map((window) => {
+            const fraction = piUsageRemainingFraction(window.percent);
+            const danger = fraction <= 0.05;
+            const warning = !danger && fraction <= 0.20;
+            return (
+              <div className="plan-limit-row" data-limit-id={window.id} key={window.id}>
+                <div className="plan-limit-head">
+                  <span>{window.title}</span>
+                  <span className="dim">{window.resetsAt ? t("Resets %@", resetText(window.resetsAt)) : ""}</span>
+                  <span className={danger ? "plan-danger" : warning ? "plan-warning" : "dim"}>{t("%@ remaining", piUsageRemainingPercentText(window.percent))}</span>
+                </div>
+                {window.detail && (
+                  <div className="dim plan-limit-detail">
+                    {window.detailKind === "credits" && window.detailRemaining && window.detailTotal
+                      ? t("%@ of %@ credits remaining", window.detailRemaining, window.detailTotal)
+                      : window.detailKind === "calls" && window.detailRemaining && window.detailTotal
+                        ? t("%@ of %@ calls remaining", window.detailRemaining, window.detailTotal)
+                        : window.detail}
+                  </div>
+                )}
+                <div className="plan-bar" role="meter" aria-label={window.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)}>
+                  <div className={`plan-bar-fill${danger ? " danger" : warning ? " warning" : ""}`} style={{ width: `${Math.round(fraction * 100)}%` }} />
+                </div>
+              </div>
+            );
+          })}
+          {snap.problem && <p className="dim">{snap.problem}</p>}
+        </>
+      )}
+      {snap?.creditsInfo && (
+        <div className="pi-credits-block" data-testid="pi-credits-block">
+          <div className="prov-usage-head"><span>{t("Remaining credits")}</span></div>
+          <div className="ctx-pop-row">{piUsageMoney(snap.creditsInfo.total, snap.creditsInfo.currency)}</div>
+          {piCreditsBreakdown(snap.creditsInfo) && <div className="ctx-pop-row dim">{piCreditsBreakdown(snap.creditsInfo)}</div>}
+          {!snap.creditsInfo.isUsable && <div className="ctx-pop-row dim">{t("%@ declines turns until the balance is topped up.", snap.providerName ?? "Pi")}</div>}
+        </div>
+      )}
+      {(tokens > 0 || cost > 0) && (
+        <div className="pi-session-usage" data-testid="pi-session-usage">
+          <div className="prov-usage-head"><span>{t("Session usage")}</span></div>
+          <div className="ctx-pop-row">{t("%@ tokens", fmtTokens(tokens))}{cost > 0 ? ` · ${piUsageMoney(cost, "USD")}` : ""}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** F19 context ring — the last provider-reported context-window reading.
  *  Click opens a small popover with the raw numbers. Absent entirely
  *  until a provider reports (no fabricated ring). */
@@ -75,21 +157,24 @@ function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "s
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const usage = thread.contextUsage;
+  const piUsage = thread.piUsage;
+  const piProvider = thread.provider === "pi" || thread.provider === "tivanoCode" || piUsage !== undefined;
+  const showPiUsage = piProvider && clientStore.snapshot?.settings.showsProviderUsage !== false;
   const showPlanLimits = (mode === "codex" || mode === "claude") && clientStore.snapshot?.settings.showsProviderUsage !== false;
   const providerAccounts = useProviderAccounts(open && showPlanLimits, mode === "claude" ? "claude" : "codex");
   const activeAccount = providerAccounts.snapshot?.accounts.find((account) => account.id === providerAccounts.snapshot?.activeAccountId)
     ?? providerAccounts.snapshot?.accounts[0];
   const activeAccountState = activeAccount ? providerAccounts.snapshot?.states[activeAccount.id] : undefined;
   const { popRef: ctxPopRef, position: ctxPopPos } = useAnchoredPopover<HTMLDivElement>({
-    open: open && usage != null,
+    open: open && (usage != null || piUsage != null || (thread.piSessionTokens ?? 0) > 0 || (thread.piSessionCostUSD ?? 0) > 0),
     targetKey: open ? `${thread.id}:context` : null,
     anchorRef: buttonRef,
-    estimatedSize: showPlanLimits ? { width: 330, height: 300 } : { width: 190, height: 96 },
+    estimatedSize: showPlanLimits || showPiUsage ? { width: 330, height: 330 } : { width: 190, height: 96 },
     preferredSide: "top",
     align: "end",
     constrainSideHeight: true,
     gap: 6,
-    layoutKey: `${usage?.usedTokens ?? ""}:${usage?.windowTokens ?? ""}`,
+    layoutKey: `${usage?.usedTokens ?? ""}:${usage?.windowTokens ?? ""}:${piUsage?.fetchedAt ?? ""}:${thread.piSessionTokens ?? 0}`,
   });
   useEffect(() => {
     if (!open) return;
@@ -115,9 +200,16 @@ function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "s
       window.removeEventListener("blur", blur);
     };
   }, [open, ctxPopRef]);
-  if (!usage) return null;
+  useEffect(() => {
+    if (!open || !showPiUsage || piUsage?.refreshable !== true) return;
+    const refresh = () => void api().invoke("threads:refresh-provider-usage", { threadId: thread.id }).catch(() => null);
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    return () => window.clearInterval(timer);
+  }, [open, showPiUsage, piUsage?.refreshable, thread.id]);
+  if (!usage && !piUsage && (thread.piSessionTokens ?? 0) <= 0 && (thread.piSessionCostUSD ?? 0) <= 0) return null;
   const fraction =
-    usage.windowTokens && usage.windowTokens > 0
+    usage?.windowTokens && usage.windowTokens > 0
       ? Math.min(Math.max(usage.usedTokens / usage.windowTokens, 0), 1)
       : null;
   const pct = fraction === null ? null : Math.round(fraction * 100);
@@ -161,16 +253,19 @@ function ContextMeter({ thread, mode }: { thread: ChatThread; mode?: "mock" | "s
           style={anchoredPopoverStyle(ctxPopPos)}
         >
           <div className="ctx-pop-head">{t("Usage")}</div>
-          <div className="ctx-pop-row">
-            {usage.windowTokens
-              ? t("%@ / %@ tokens", fmtTokens(usage.usedTokens), fmtTokens(usage.windowTokens))
-              : t("%@ tokens used", fmtTokens(usage.usedTokens))}
-          </div>
+          {usage && (
+            <div className="ctx-pop-row">
+              {usage.windowTokens
+                ? t("%@ / %@ tokens", fmtTokens(usage.usedTokens), fmtTokens(usage.windowTokens))
+                : t("%@ tokens used", fmtTokens(usage.usedTokens))}
+            </div>
+          )}
           {pct !== null && (
             <div className="ctx-pop-row dim">
               {t("%@ of the context window used", `${pct}%`)}
             </div>
           )}
+          {showPiUsage && <PiUsagePanel thread={thread} snapshot={piUsage} />}
           {showPlanLimits && (
             <div className="ctx-pop-plan" data-testid="composer-plan-limits">
               <PlanLimitsPanel

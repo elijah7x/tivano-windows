@@ -215,15 +215,6 @@ export function useCodexAccounts(enabled: boolean): ReturnType<typeof useProvide
   return useProviderAccounts(enabled, "codex");
 }
 
-function usageWindows(state: ProviderAccountState | undefined): PlanLimitWindow[] {
-  const windows = (state?.limits?.windows ?? []).filter((window) => window.kind === "quota" && !window.id.includes("extra"));
-  const selected = [
-    windows.find((window) => window.title.startsWith("5-hour")),
-    windows.find((window) => window.title.startsWith("Weekly")),
-  ].filter((window): window is PlanLimitWindow => window !== undefined);
-  return selected.length ? selected : windows.slice(0, 2);
-}
-
 function resetText(date: number, now = Date.now()): string {
   const seconds = Math.max(0, Math.floor((date - now) / 1000));
   if (seconds < 86_400) {
@@ -236,37 +227,6 @@ function resetText(date: number, now = Date.now()): string {
     : { month: "short", day: "numeric" });
 }
 
-function accountStatusDetail(
-  account: ProviderAccountView,
-  state: ProviderAccountState | undefined,
-  active: boolean,
-  t: (key: string, ...vars: string[]) => string,
-): { detail: string; notice: string | null; needsSignIn: boolean } {
-  const parts = [
-    state?.limits?.planName ?? account.plan,
-    account.email === providerAccountViewTitle(account) ? undefined : account.email,
-    account.organizationName ?? account.organizationID,
-  ].filter((part): part is string => typeof part === "string" && part.length > 0);
-  const problem = state?.problem ?? state?.limits?.problem;
-  const authProblem = state?.limits?.problemKind === "authentication" || state?.auth?.kind === "signedOut";
-  let notice: string | null = null;
-  if (state?.isSigningIn) parts.push(t("Waiting for sign-in…"));
-  else if (state?.isChecking) parts.push(t("Checking…"));
-  else if (state?.auth?.kind === "signedOut") {
-    parts.push(t("Signed out"));
-    notice = problem ?? null;
-  } else if (problem) {
-    notice = problem;
-    parts.push(authProblem ? t("Login expired") : problem);
-  } else if (state?.exhaustedUntil !== undefined && state.exhaustedUntil > Date.now()) {
-    parts.push(t("Usage limit reached · resets %@", resetText(state.exhaustedUntil)));
-  } else if (active) parts.push(t("In use"));
-  return {
-    detail: parts.join(" · "),
-    notice,
-    needsSignIn: state?.isSigningIn !== true && (state?.auth?.kind === "signedOut" || authProblem),
-  };
-}
 
 function UsageBar(props: { window: PlanLimitWindow }): React.JSX.Element {
   const t = useT();
@@ -375,110 +335,6 @@ export function PlanLimitsPanel(props: {
           {limits.problem && <p className="dim">{t(limits.problem)}</p>}
         </>
       ) : !props.loading ? <p className="dim">{t("%@ did not report plan limits.", props.providerName ?? "Codex")}</p> : null}
-    </div>
-  );
-}
-
-function CodexAccountsControl(props: {
-  snapshot: CodexAccountsSnapshot | null;
-  invokeAccount: AccountAction;
-  provider?: "codex" | "claude" | undefined;
-}): React.JSX.Element {
-  const t = useT();
-  const [expanded, setExpanded] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const snapshot = props.snapshot;
-  const accounts = snapshot?.accounts ?? [];
-  const candidates = snapshot?.importCandidates ?? [];
-  const active = accounts.find((account) => account.id === snapshot?.activeAccountId) ?? accounts[0];
-  const activeState = active ? snapshot?.states[active.id] : undefined;
-  const activeWindows = usageWindows(activeState);
-  const needs = accounts.filter((account) => accountStatusDetail(account, snapshot?.states[account.id], account.id === active?.id, t).needsSignIn).length;
-  const detail = [
-    active ? providerAccountViewTitle(active) : null,
-    ...activeWindows.map((window) => `${t(window.title)} · ${t("%@ remaining", remainingPercentText(window))}`),
-    needs === 1 ? t("1 account needs sign-in") : needs > 1 ? t("%lld accounts need sign-in", String(needs)) : null,
-  ].filter(Boolean).join(" · ");
-  const act = async (channel: RequestChannel, payload: unknown) => {
-    setBusy(true);
-    try { await props.invokeAccount(channel, payload); }
-    finally { setBusy(false); }
-  };
-  const importAccounts = async () => {
-    setImporting(true);
-    try { await props.invokeAccount("providerAccounts:import", { ids: candidates.map((candidate) => candidate.id) }); }
-    finally { setImporting(false); }
-  };
-  const row = (account: ProviderAccountView) => {
-    const state = snapshot?.states[account.id];
-    const isActive = account.id === active?.id;
-    const status = accountStatusDetail(account, state, isActive, t);
-    const windows = usageWindows(state);
-    return (
-      <div className="prov-account-live-row" key={account.id} data-account-id={account.id} title={status.notice ?? undefined}>
-        <div className="prov-row-text">
-          <strong>{providerAccountViewTitle(account)}{isActive ? " ✓" : ""}</strong>
-          {status.detail && <span className="dim">{status.detail}</span>}
-        </div>
-        <div className="prov-account-windows">
-          {windows.map((window) => (
-            <span key={window.id} className={remainingFraction(window) <= 0.05 ? "plan-danger" : remainingFraction(window) <= 0.2 ? "plan-warning" : "dim"}>
-              {t(window.title)} · {t("%@ remaining", remainingPercentText(window))}
-            </span>
-          ))}
-        </div>
-        <div className="prov-account-actions">
-          {!isActive && state?.auth?.kind === "signedIn" && (
-            <ChromeButton disabled={busy} onClick={() => void act("providerAccounts:select", { id: account.id })}>{t("Use this account")}</ChromeButton>
-          )}
-          <ChromeButton disabled={busy || state?.isSigningIn === true} onClick={() => void act("providerAccounts:sign-in", { id: account.id })}>
-            {state?.isSigningIn ? t("Waiting for sign-in…") : t("Sign in again")}
-          </ChromeButton>
-        </div>
-      </div>
-    );
-  };
-  return (
-    <div className="prov-accounts-live" data-testid={`${props.provider ?? "codex"}-accounts-control`}>
-      <ChromeRow
-        className="prov-row"
-        title={t("Accounts")}
-        detail={<span className="dim">{detail || t("Checking…")}</span>}
-        control={
-          <span className="prov-account-header-actions">
-            {(props.provider ?? "codex") === "codex" && (
-              <span className="prov-mode-picker" role="group" aria-label={t("Account selection")}>
-                <button type="button" className={snapshot?.switchMode !== "automatic" ? "active" : ""} disabled={busy} onClick={() => void act("providerAccounts:set-mode", { mode: "manual" })}>{t("Manual")}</button>
-                <button type="button" className={snapshot?.switchMode === "automatic" ? "active" : ""} disabled={busy} onClick={() => void act("providerAccounts:set-mode", { mode: "automatic" })}>{t("Automatic")}</button>
-              </span>
-            )}
-            <ChromeButton aria-label={t("Add account")} disabled={busy} onClick={() => void act("providerAccounts:add", {})}>{t("Add account")}</ChromeButton>
-            {accounts.length > 1 && (
-              <button type="button" className="prov-disclosure" aria-expanded={expanded} aria-label={t("Accounts")} onClick={() => setExpanded(!expanded)}>
-                {expanded ? "▾" : "▸"}
-              </button>
-            )}
-          </span>
-        }
-      />
-      {accounts.length === 1 && row(accounts[0]!)}
-      {accounts.length > 1 && expanded && accounts.map(row)}
-      {candidates.length > 0 && (
-        <>
-          <ChromeRowDivider />
-          <ChromeRow
-            className="prov-row"
-            title={t("Found %lld Codex accounts saved by other tools", String(candidates.length))}
-            detail={<span className="dim">{t("Importing copies their sign-in into Tivano. The copy in the other tool may need to sign in again after Tivano refreshes it.")}</span>}
-            control={(
-              <ChromeButton disabled={busy || importing} onClick={() => void importAccounts()}>
-                {importing ? t("Checking…") : t("Import")}
-              </ChromeButton>
-            )}
-          />
-        </>
-      )}
     </div>
   );
 }
@@ -900,16 +756,7 @@ function ProviderCard(props: {
         </>
       )}
       {entry.id === "tivanoCode" && <TivanoCodeEndpointsControl />}
-      {(entry.id === "codex" || entry.id === "claude") && accountsAvailable ? (
-        <>
-          <ChromeRowDivider />
-          <CodexAccountsControl
-            snapshot={accountSnapshot}
-            invokeAccount={invokeAccount}
-            provider={entry.id === "claude" ? "claude" : "codex"}
-          />
-        </>
-      ) : entry.accounts.length > 0 ? (
+      {entry.accounts.length > 0 ? (
         <>
           <ChromeRowDivider />
           <ProviderAccountsRow accounts={entry.accounts} />

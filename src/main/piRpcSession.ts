@@ -13,7 +13,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type {
   CodexModelOption,
   CodexQuestion,
@@ -23,6 +23,7 @@ import type {
   TodoStep,
 } from "../shared/types";
 import * as UsageLimitSignal from "./usageLimit";
+import { parsePiUsageSnapshot, PI_USAGE_STATUS_KEY, type PiUsageSnapshot } from "../shared/piUsage";
 import {
   installOmpGateExtension,
   installPiGateExtension,
@@ -54,6 +55,8 @@ const obj = (value: unknown): Json | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Json : undefined;
 const arr = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const str = (value: unknown): string | undefined => typeof value === "string" ? value : undefined;
+const numberValue = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const intValue = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) ? value : undefined;
 const numValue = (value: unknown): number | undefined =>
@@ -140,6 +143,8 @@ export interface PiSessionConfiguration {
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
   appendSystemPrompt?: string;
+  /** Ephemeral sessions never receive the persistent usage-cache path. */
+  ephemeral?: boolean;
   /** Product-owned support root for the gate extension and per-session gate files. */
   supportDirectory: string;
 }
@@ -191,6 +196,8 @@ export type PiSessionEvent =
   | { type: "question"; request: { id: string; questions: CodexQuestion[] } }
   | { type: "requestResolved"; id: string }
   | { type: "usage"; usedTokens: number; windowTokens?: number | undefined }
+  | { type: "piUsage"; snapshot: PiUsageSnapshot | undefined }
+  | { type: "sessionCost"; costUSD: number }
   | { type: "tokenSpend"; totalTokens: number; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; model?: string }
   | { type: "usageLimit"; resetsAt?: number | undefined }
   | { type: "notice"; level: "info" | "warning" | "error"; message: string }
@@ -326,6 +333,8 @@ export class PiRpcSession {
   private activeModel: string | undefined;
   private promptID: string | undefined;
   private turnActive = false;
+  private supportsUsageRefresh = false;
+  private lastUsageRefreshRequestAt = 0;
   private preparation: symbol | undefined;
   private interruptRequested = false;
   private readonly launchID = randomUUID().slice(0, 8);
@@ -487,6 +496,7 @@ export class PiRpcSession {
     const env = {
       ...this.configuration.environment,
       TIVANO_PI_GATE: this.gateFile,
+      ...(this.configuration.ephemeral === true ? {} : { TIVANO_PI_USAGE_CACHE: join(this.configuration.supportDirectory, "usage-cache.json") }),
       PI_SKIP_VERSION_CHECK: "1",
     };
     return { args, env };
@@ -620,6 +630,16 @@ export class PiRpcSession {
       this.writeGate(input.isFinalReport === true);
       if (!this.continuePreparation(token)) return;
       if (input.model && input.model !== this.model) {
+        if (!this.isOmp) {
+          const providerOf = (value: string | undefined) => {
+            const at = value?.indexOf("/") ?? -1;
+            return at > 0 ? value!.slice(0, at) : undefined;
+          };
+          if (providerOf(input.model) !== providerOf(this.model)) {
+            this.supportsUsageRefresh = false;
+            this.emit({ type: "piUsage", snapshot: undefined });
+          }
+        }
         const slash = input.model.indexOf("/");
         if (slash > 0 && slash < input.model.length - 1) {
           if (this.isOmp) {
@@ -692,6 +712,21 @@ export class PiRpcSession {
     } finally {
       if (this.preparation === token) this.preparation = undefined;
     }
+  }
+
+  /** ExternalPiSession.requestUsageRefresh: a debounced slash-command prompt
+   *  asks the loaded usage extension to refresh without interrupting a turn. */
+  requestUsageRefresh(): void {
+    if (this.isOmp || !this.isRunning || !this.supportsUsageRefresh || this.turnActive || this.preparation) return;
+    const now = Date.now();
+    const elapsed = now - this.lastUsageRefreshRequestAt;
+    if (elapsed >= 0 && elapsed < 10_000) return;
+    this.lastUsageRefreshRequestAt = now;
+    this.sendLine({
+      id: `tivano-usage-refresh-${randomUUID()}`,
+      type: "prompt",
+      message: "/tivano-usage-refresh",
+    });
   }
 
   interrupt(): void {
@@ -994,6 +1029,9 @@ export class PiRpcSession {
         }
       }
     }
+    const usageCost = obj(message.usage)?.cost;
+    const cost = typeof usageCost === "number" && Number.isFinite(usageCost) ? usageCost : numberValue(obj(usageCost)?.total);
+    if (cost !== undefined && cost > 0) this.emit({ type: "sessionCost", costUSD: cost });
     const usage = obj(message.usage);
     if (usage) {
       const numbers = this.usageNumbers(usage);
@@ -1283,6 +1321,7 @@ export class PiRpcSession {
   }
 
   private handleUnmatchedResponse(id: string, message: Json): void {
+    if (id.startsWith("tivano-usage-refresh-")) return;
     if (this.isOmp) {
       if (id !== this.promptID) return;
       if (message.success === false) {
@@ -1589,7 +1628,20 @@ export class PiRpcSession {
     const method = str(message.method);
     if (!method) return;
     const params = obj(message.params) ?? message;
-    if (method === "setStatus") return;
+    if (method === "setStatus") {
+      const key = str(params.statusKey) ?? str(params.key);
+      if (key !== PI_USAGE_STATUS_KEY) return;
+      const text = str(params.statusText) ?? str(params.text);
+      if (text === undefined) {
+        this.supportsUsageRefresh = false;
+        this.emit({ type: "piUsage", snapshot: undefined });
+        return;
+      }
+      const snapshot = parsePiUsageSnapshot(text);
+      this.supportsUsageRefresh = snapshot?.refreshable === true;
+      this.emit({ type: "piUsage", snapshot });
+      return;
+    }
     if (method === "cancel") {
       const target = str(params.targetId) ?? str(message.id);
       if (!target) return;

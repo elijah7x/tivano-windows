@@ -218,7 +218,13 @@ class PiTurnBridge {
         this.cb.onUsage?.({ usedTokens: event.usedTokens, ...(event.windowTokens !== undefined ? { windowTokens: event.windowTokens } : {}) });
         return;
       case "tokenSpend":
-        this.cb.onUsage?.({ usedTokens: event.totalTokens, sessionTotalTokens: event.totalTokens });
+        this.cb.onTokenSpend?.(event.totalTokens);
+        return;
+      case "piUsage":
+        this.cb.onPiUsage?.(event.snapshot);
+        return;
+      case "sessionCost":
+        this.cb.onPiSessionCost?.(event.costUSD);
         return;
       case "usageLimit":
         this.cb.onUsageLimit?.(event.resetsAt);
@@ -296,6 +302,7 @@ export class PiProvider implements ProviderAdapter {
       ...(ctx.model ? { model: ctx.model } : {}),
       ...(ctx.effort ? { effort: ctx.effort } : {}),
       ...(ctx.appendSystemPrompt ? { appendSystemPrompt: ctx.appendSystemPrompt } : {}),
+      ...(ctx.ephemeral === true ? { ephemeral: true } : {}),
     };
   }
 
@@ -388,6 +395,7 @@ export class PiProvider implements ProviderAdapter {
           }
         });
       },
+      refreshUsage: () => entry.session.requestUsageRefresh(),
       answer: (providerKey, answers) => {
         if (!bridge.presentedQuestions.has(providerKey)) return;
         bridge.answeringQuestions.add(providerKey);
@@ -509,6 +517,10 @@ export class PiProvider implements ProviderAdapter {
       this.catalogProbe = null;
     });
     return this.catalogProbe;
+  }
+
+  refreshUsage(localThreadId: string): void {
+    this.sessions.get(localThreadId)?.session.requestUsageRefresh();
   }
 
   async compact(localThreadId: string): Promise<void> {

@@ -620,28 +620,14 @@ describe("P2-39 Settings > Providers view", () => {
     expect(text).toContain("Weekly");
     expect(text).toContain("Banked resets");
     expect(text).toContain("1 available");
-    expect(text).toContain("Synthetic Personal");
-    expect(text).toContain("Found 1 Codex accounts saved by other tools");
-
-    await fire(buttons(container, (b) => b.textContent === "Import")[0]!, "onClick");
-    expect(calls).toContainEqual({
-      channel: "providerAccounts:import",
-      payload: { ids: ["0123456789abcdef0123456789abcdef"] },
-    });
-
-    const disclosure = buttons(container, (b) => b.getAttribute("aria-label") === "Accounts" && b.getAttribute("aria-expanded") === "false")[0]!;
-    await fire(disclosure, "onClick");
-    expect(container.textContent).toContain("Synthetic Work");
-    await fire(buttons(container, (b) => b.textContent === "Use this account")[0]!, "onClick");
-    expect(calls).toContainEqual({
-      channel: "providerAccounts:select",
-      payload: { id: "11111111-1111-4111-8111-111111111111" },
-    });
-
-    await fire(buttons(container, (b) => b.textContent === "Automatic")[0]!, "onClick");
-    expect(calls).toContainEqual({ channel: "providerAccounts:set-mode", payload: { mode: "automatic" } });
-    await fire(buttons(container, (b) => b.textContent === "Sign in again")[0]!, "onClick");
-    expect(calls.some((call) => call.channel === "providerAccounts:sign-in")).toBe(true);
+    // P2-100: external CLI sign-in owns the account. Settings still show the
+    // active account's usage, but no import/list/switch/sign-in controls remain.
+    expect(text).not.toContain("Found 1 Codex accounts saved by other tools");
+    expect(buttons(container, (b) => b.textContent === "Import")).toHaveLength(0);
+    expect(buttons(container, (b) => b.textContent === "Use this account")).toHaveLength(0);
+    expect(buttons(container, (b) => b.textContent === "Automatic")).toHaveLength(0);
+    expect(buttons(container, (b) => b.textContent === "Sign in again")).toHaveLength(0);
+    expect(calls.some((call) => String(call.channel).startsWith("providerAccounts:") && call.channel !== "providerAccounts:state" && call.channel !== "providerAccounts:refresh" && call.channel !== "providerAccounts:consume-reset")).toBe(false);
 
     await fire(buttons(container, (b) => b.textContent === "Use reset")[0]!, "onClick");
     await fire(buttons(container, (b) => b.textContent === "Reset now")[0]!, "onClick");

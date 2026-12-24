@@ -30,6 +30,7 @@ import {
   planLimitsFailure,
   type PlanLimits,
 } from "../shared/planLimits";
+import { externalAccountFingerprintKey } from "./externalAccountFingerprint";
 import { ProviderAccountStore } from "./providerAccountStore";
 
 const REFRESH_THROTTLE_MS = 300_000;
@@ -254,8 +255,9 @@ export class ClaudeAccountsManager {
   }
 
   activeAccount(): ProviderAccount | undefined {
-    const rows = this.accounts();
-    return rows.find((account) => account.id === this.book.active.claude) ?? rows[0];
+    // v3.5.1 external-account ownership: the CLI-owned default login is the
+    // only live account; legacy managed rows are never selected.
+    return this.accounts().find((account) => providerAccountIsDefault(account)) ?? this.accounts()[0];
   }
 
   homeFor(account: ProviderAccount): string {
@@ -282,11 +284,10 @@ export class ClaudeAccountsManager {
   }
 
   use(id: string): void {
+    // Account selection is retired: only the external CLI default account can
+    // be active. Accepting the default id keeps older renderers harmless.
     const account = this.account(id);
-    if (!account || requiresActivation(account) || requiresCleanup(account) || this.isBusy(id)) return;
-    const ok = this.commitMutation((book) => { book.active.claude = id; });
-    if (!ok) throw new Error("Tivano could not save the account selection.");
-    this.identityCache.delete(id);
+    if (!account || !providerAccountIsDefault(account)) return;
     void this.refreshAccount(id, true).catch(() => {});
   }
 
@@ -303,7 +304,8 @@ export class ClaudeAccountsManager {
   }
 
   snapshot(): ClaudeAccountsSnapshot {
-    const rows = this.accounts();
+    // v3.5.1 exposes only the live external CLI account.
+    const rows = this.accounts().filter((account) => providerAccountIsDefault(account));
     const active = this.activeAccount();
     const states: Record<string, ProviderAccountState> = {};
     for (const account of rows) {
@@ -714,6 +716,8 @@ export class ClaudeAccountsManager {
     const state = this.states.get(id);
     if (!force && state?.fetchedAt !== undefined && this.now() - state.fetchedAt < REFRESH_THROTTLE_MS) return;
     const startedAt = this.now();
+    const home = this.homeFor(account);
+    const accountKeyAtStart = externalAccountFingerprintKey("claude", home);
     const canRead = await this.beginCredentialRead(id);
     if (!canRead) return;
     this.setState(id, { isChecking: true });
@@ -730,6 +734,7 @@ export class ClaudeAccountsManager {
         if (credentials) auth = { kind: "unknown" };
       }
       const limits = await this.readPlanLimitsLocked(account);
+      if (externalAccountFingerprintKey("claude", home) !== accountKeyAtStart) return;
       const current = cloneState(this.states.get(id));
       this.states.set(id, {
         ...current,
@@ -753,7 +758,8 @@ export class ClaudeAccountsManager {
   }
 
   async refreshAll(force = false): Promise<void> {
-    for (const account of this.accounts()) await this.refreshAccount(account.id, force);
+    const active = this.activeAccount();
+    if (active) await this.refreshAccount(active.id, force);
   }
 
   private setState(id: string, patch: Partial<ProviderAccountState>): void {
