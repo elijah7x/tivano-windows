@@ -77,6 +77,14 @@ import {
 import { probeCodexInstallation } from "./codexStatusProbe";
 import { probeGrokInstallation, type GrokRuntimeConfig } from "./grokStatusProbe";
 import { probeDevinInstallation, type DevinRuntimeConfig } from "./devinStatusProbe";
+import { CopilotProvider } from "./copilotProvider";
+import { probeCopilotInstallation } from "./copilotStatusProbe";
+import {
+  buildCopilotEnvironment,
+  copilotProbeMcpArguments,
+  detectCopilotExecutable,
+  type CopilotRuntimeConfig,
+} from "./copilotRuntimeConfig";
 import { CodexAccountsManager } from "./codexAccounts";
 import { createCodexAccountRuntime } from "./codexAccountRuntime";
 import { ClaudeAccountsManager } from "./claudeAccounts";
@@ -108,6 +116,7 @@ import {
   normalizeOsAccentHex,
   type AppearanceMode,
   type CodexInfo,
+  type CopilotInfo,
   type DevinInfo,
   type GrokInfo,
   type CodexSetupState,
@@ -257,6 +266,7 @@ let claudeRuntime: ClaudeRuntimeConfig | null = null;
 let claudeProviderInstance: ClaudeCodeProvider | null = null;
 let grokRuntime: GrokRuntimeConfig | null = null;
 let devinRuntime: DevinRuntimeConfig | null = null;
+let copilotRuntime: CopilotRuntimeConfig | null = null;
 let tivanoCodeStore: TivanoCodeStore | null = null;
 /** Lazily constructed after Electron startup. safeStorage is the Windows
  *  DPAPI-backed primitive; tests may still run with encryption unavailable,
@@ -440,6 +450,32 @@ export function devinInfoFor(cfg: DevinRuntimeConfig): DevinInfo {
   };
 }
 
+/** AppInfo.copilot — the same bounded trusted-main installation/auth facts;
+ *  Copilot account credentials remain inside the CLI. */
+export function copilotInfoFor(cfg: CopilotRuntimeConfig): CopilotInfo {
+  if (cfg.mode !== "real" || !cfg.executable) {
+    return {
+      state: "unconfigured" as const,
+      cliVersion: "unknown",
+      ...(cfg.realUnavailableReason ? { reason: cfg.realUnavailableReason } : {}),
+    };
+  }
+  if (cfg.treeCapability.supported && cfg.treeCapability.helperPath && cfg.treeCapability.runCapable === true) {
+    return {
+      state: "configured-unverified" as const,
+      executable: cfg.executable,
+      cliVersion: "unknown",
+    };
+  }
+  const reason = cfg.realUnavailableReason ?? cfg.treeCapability.reason;
+  return {
+    state: "unsupported" as const,
+    executable: cfg.executable,
+    cliVersion: "unknown",
+    ...(reason ? { reason } : {}),
+  };
+}
+
 async function makeProvider(): Promise<ProviderAdapter> {
   // Persisted setup candidate (P2N). Read once here, like every env var —
   // it can only select the NEXT launch's codex route, never hijack an
@@ -567,6 +603,42 @@ async function makeProvider(): Promise<ProviderAdapter> {
       detectPiLaunch(),
       detectOmpExecutable(),
     ]);
+    const copilotExecutable = await detectCopilotExecutable();
+    if (copilotExecutable) {
+      const copilotTreeCapability = treeCapability ?? {
+        supported: false as const,
+        platform: process.platform,
+        reason: "PROCESS_TREE_UNSUPPORTED: attested job-helper verdict is unavailable",
+      };
+      const copilotRunCapable = copilotTreeCapability.supported && copilotTreeCapability.helperPath && copilotTreeCapability.runCapable === true;
+      copilotRuntime = {
+        mode: "real",
+        executable: copilotExecutable,
+        env: buildCopilotEnvironment(copilotExecutable),
+        treeCapability: copilotTreeCapability,
+        ...(!copilotRunCapable && !copilotTreeCapability.reason
+          ? { realUnavailableReason: "PROCESS_TREE_UNSUPPORTED: attested job-helper does not advertise --run probes" }
+          : {}),
+      };
+      if (copilotRunCapable) {
+        bindings.push({
+          id: "copilot",
+          adapter: new CopilotProvider({
+            provider: "copilot",
+            label: "Copilot",
+            executable: copilotExecutable,
+            environment: copilotRuntime.env,
+            clientVersion: app.getVersion(),
+            stateDirectory: join(dataRoot, "provider-state", "copilot"),
+            probeMcpArguments: await copilotProbeMcpArguments(),
+            mcpServers: () => engine!.snapshot().settings.mcpServers ?? [],
+            sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(copilotTreeCapability.helperPath!) },
+            lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+            bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+          }),
+        });
+      }
+    }
     if (grokExecutable) {
       const grokTreeCapability = treeCapability ?? {
         supported: false as const,
@@ -1006,6 +1078,18 @@ bootstrap = app.whenReady().then(async () => {
     }
     engine.devinInfo = initialDevinInfo;
   }
+  if (copilotRuntime) {
+    const initialCopilotInfo = copilotInfoFor(copilotRuntime);
+    if (
+      copilotRuntime.mode === "real" &&
+      copilotRuntime.treeCapability.supported &&
+      copilotRuntime.treeCapability.runCapable === true
+    ) {
+      initialCopilotInfo.auth = "unknown";
+      initialCopilotInfo.authChecking = true;
+    }
+    engine.copilotInfo = initialCopilotInfo;
+  }
 
   engine.systemAccentColor = readSystemAccentColor();
   engine.noteStoreRecovery(store.recoveredFrom, store.recoveredSegmentsFrom);
@@ -1363,6 +1447,44 @@ bootstrap = app.whenReady().then(async () => {
       .catch((err) => {
         const base = devinInfoFor(probedRuntime);
         eng.devinInfo = {
+          ...base,
+          auth: "unknown",
+          authChecking: false,
+          authCheckedAt: Date.now(),
+          authMessage: err instanceof Error ? err.message : String(err),
+        };
+        if (win && !win.isDestroyed())
+          broadcast({ type: "app-info-changed", info: eng.info });
+      });
+  }
+
+  // Frozen ProviderRegistry.refresh/auth(.copilot): version evidence and the
+  // CLI-owned account verdict arrive through the same attested helper boundary.
+  const activeCopilotRuntime = copilotRuntime as CopilotRuntimeConfig | null;
+  if (activeCopilotRuntime?.mode === "real" && eng.copilotInfo) {
+    const probedRuntime = activeCopilotRuntime;
+    // Frozen CopilotSession.probe arguments: user and builtin MCP servers
+    // stay disabled on probes exactly like on the model-catalog read.
+    void copilotProbeMcpArguments()
+      .then((mcpArguments) => probeCopilotInstallation(probedRuntime, undefined, { mcpArguments }))
+      .then((status) => {
+        const base = copilotInfoFor(probedRuntime);
+        eng.copilotInfo = {
+          ...base,
+          state: status.state === "unsupported" ? "unsupported" : base.state,
+          cliVersion: status.version,
+          auth: status.auth,
+          ...(status.authMessage ? { authMessage: status.authMessage } : {}),
+          ...(status.reason ? { reason: status.reason } : {}),
+          authChecking: false,
+          authCheckedAt: status.checkedAt,
+        };
+        if (win && !win.isDestroyed())
+          broadcast({ type: "app-info-changed", info: eng.info });
+      })
+      .catch((err) => {
+        const base = copilotInfoFor(probedRuntime);
+        eng.copilotInfo = {
           ...base,
           auth: "unknown",
           authChecking: false,
