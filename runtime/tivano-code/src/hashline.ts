@@ -2,12 +2,60 @@
 // Each line is tagged with a 1-indexed line number and a 2-letter content hash from a 16-letter
 // nibble alphabet so edits verify live file state before mutating disk.
 
-/** Bun's built-in xxHash32; this package has no Bun type definitions. */
-declare const Bun: {
-	hash: {
-		xxHash32(input: string, seed?: number): number;
-	};
-};
+/**
+ * Node-compatible replacement for Bun.hash.xxHash32 (the only Bun API this file uses).
+ * xxHash32 processes the UTF-8 bytes with the standard four-lane xxHash32 round;
+ * hashline anchors depend on exact values, not on process-local randomness.
+ */
+function rotateLeft32(value: number, count: number): number {
+	return ((value << count) | (value >>> (32 - count))) | 0;
+}
+
+function xxHash32Round(accumulator: number, lane: number): number {
+	let next = (accumulator + Math.imul(lane, 2246822519)) | 0;
+	next = rotateLeft32(next, 13);
+	return Math.imul(next, 2654435761);
+}
+
+function xxHash32(input: string, seed = 0): number {
+	const bytes = Buffer.from(input, "utf8");
+	const length = bytes.length;
+	let offset = 0;
+	let hash = 0;
+	if (length >= 16) {
+		let lane1 = (seed + 2654435761 + 2246822519) | 0;
+		let lane2 = (seed + 2246822519) | 0;
+		let lane3 = seed | 0;
+		let lane4 = (seed - 2654435761) | 0;
+		const limit = length - 16;
+		while (offset <= limit) {
+			lane1 = xxHash32Round(lane1, bytes.readUInt32LE(offset)); offset += 4;
+			lane2 = xxHash32Round(lane2, bytes.readUInt32LE(offset)); offset += 4;
+			lane3 = xxHash32Round(lane3, bytes.readUInt32LE(offset)); offset += 4;
+			lane4 = xxHash32Round(lane4, bytes.readUInt32LE(offset)); offset += 4;
+		}
+		hash = (rotateLeft32(lane1, 1) + rotateLeft32(lane2, 7) + rotateLeft32(lane3, 12) + rotateLeft32(lane4, 18)) | 0;
+	} else {
+		hash = (seed + 374761393) | 0;
+	}
+	hash = (hash + length) | 0;
+	while (offset + 4 <= length) {
+		hash = (hash + Math.imul(bytes.readUInt32LE(offset), 3266489917)) | 0;
+		hash = Math.imul(rotateLeft32(hash, 17), 668265263);
+		offset += 4;
+	}
+	while (offset < length) {
+		hash = (hash + Math.imul(bytes[offset]!, 374761393)) | 0;
+		hash = Math.imul(rotateLeft32(hash, 11), 2654435761);
+		offset += 1;
+	}
+	hash ^= hash >>> 15;
+	hash = Math.imul(hash, 2246822519);
+	hash ^= hash >>> 13;
+	hash = Math.imul(hash, 3266489917);
+	hash ^= hash >>> 16;
+	return hash >>> 0;
+}
 
 export const NIBBLE_STR = "ZPMQVRWSNKTXJBYH";
 
@@ -333,7 +381,7 @@ export function applyHashlineEdits(
 					}
 					const normLines = normalizeOpLines(op.lines, opIndex);
 					if (!normLines.ok) return normLines;
-					validated.push({ op: "insert_after", opIndex, pos, lines: normLines.lines });
+					validated.push({ op: "insert_after", opIndex, ...(pos === undefined ? {} : { pos }), lines: normLines.lines });
 					break;
 				}
 				case "insert_before": {
@@ -350,7 +398,7 @@ export function applyHashlineEdits(
 					}
 					const normLines = normalizeOpLines(op.lines, opIndex);
 					if (!normLines.ok) return normLines;
-					validated.push({ op: "insert_before", opIndex, pos, lines: normLines.lines });
+					validated.push({ op: "insert_before", opIndex, ...(pos === undefined ? {} : { pos }), lines: normLines.lines });
 					break;
 				}
 				default: {

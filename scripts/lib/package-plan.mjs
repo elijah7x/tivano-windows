@@ -142,11 +142,13 @@ export const REQUIRED_WIN_PTY_FILES = [
   "node_modules/node-pty/prebuilds/win32-x64/winpty-agent.exe",
 ];
 
-/** Dist payloads the ASAR must contain — the EXACT six files; a broad
+/** Dist payloads the ASAR must contain — the exact application files; a broad
  *  `dist/**` would also ship stray build leftovers. */
 export const REQUIRED_DIST_FILES = [
   "dist/main/index.cjs",
   "dist/main/ptyHost.cjs",
+  "dist/main/tivanoCodeRuntime.cjs",
+  "dist/main/quickjs.wasm",
   "dist/preload/index.cjs",
   "dist/renderer/index.html",
   "dist/renderer/renderer.js",
@@ -162,6 +164,8 @@ export const REQUIRED_ASAR_ENTRIES = [
   "TRADEMARK.md",
   "dist/main/index.cjs",
   "dist/main/ptyHost.cjs",
+  "dist/main/tivanoCodeRuntime.cjs",
+  "dist/main/quickjs.wasm",
   "dist/preload/index.cjs",
   "dist/renderer/index.html",
   "dist/renderer/renderer.js",
@@ -829,4 +833,3 @@ export function inspectBuiltOutput(outDir, ROOT) {
   }
   return { problems, topArtifacts: top, unpackedManifest, asarEntryCount: asarEntries.length };
 }
-

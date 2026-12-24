@@ -42,37 +42,75 @@ interface ModelConfig {
   };
 }
 
+function effortForLevel(level: ThinkingLevel, efforts: Set<string>): string | null {
+  if (efforts.has(level)) return level;
+  if (level === "xhigh" && efforts.has("extra-high")) return "xhigh";
+  if (level === "off") return efforts.has("none") ? "none" : efforts.has("disabled") ? "disabled" : null;
+  return null;
+}
+
 function thinkingMap(model: TivanoCodeModelSpec): Partial<Record<ThinkingLevel, string | null>> | undefined {
   const efforts = new Set(model.reasoningEfforts ?? []);
   if (efforts.size === 0) return undefined;
   const map: Partial<Record<ThinkingLevel, string | null>> = {};
-  for (const level of PI_LEVELS) {
-    if (efforts.has(level)) map[level] = level;
-    else if (level === "xhigh" && efforts.has("max")) map[level] = null;
-    else if (level === "minimal" && efforts.has("low")) map[level] = "low";
-    else map[level] = null;
-  }
+  for (const level of PI_LEVELS) map[level] = effortForLevel(level, efforts);
   return map;
 }
 
-function modelConfig(endpoint: TivanoCodeEndpoint, model: TivanoCodeModelSpec): ModelConfig {
+function sdkBaseURL(raw: string, api: string): string {
+  let url = raw.trim().replace(/\/+$/u, "");
+  if (api === "openai-completions" && url.endsWith("/chat/completions")) url = url.slice(0, -"/chat/completions".length);
+  if (api === "openai-responses" && url.endsWith("/responses")) url = url.slice(0, -"/responses".length);
+  if (api === "anthropic-messages") {
+    if (url.endsWith("/messages")) url = url.slice(0, -"/messages".length);
+    if (url.endsWith("/v1")) url = url.slice(0, -"/v1".length);
+  }
+  return url;
+}
+
+function headerValue(headers: Record<string, string>, wanted: string): string | undefined {
+  const key = Object.keys(headers).find((name) => name.toLowerCase() === wanted.toLowerCase());
+  return key ? headers[key] : undefined;
+}
+
+function isOpenCodeHost(raw: string): boolean {
+  try { return new URL(raw).hostname.toLowerCase() === "opencode.ai" || new URL(raw).hostname.toLowerCase().endsWith(".opencode.ai"); }
+  catch { return raw.includes("opencode.ai"); }
+}
+
+function modelConfig(endpoint: TivanoCodeEndpoint, model: TivanoCodeModelSpec, sessionID?: string): ModelConfig {
   const api = endpoint.wireProtocol === "anthropic-messages" ? "anthropic-messages" : endpoint.wireProtocol === "openai-responses" ? "openai-responses" : "openai-completions";
   const headers: Record<string, string> = { "User-Agent": "Tivano/3.5.1 Windows", ...(endpoint.extraHeaders ?? {}) };
-  if ((endpoint.presetKind === "opencodeGo" || endpoint.presetKind === "opencodeZen") && !Object.keys(headers).some((k) => k.toLowerCase() === "x-opencode-session")) headers["x-opencode-session"] = randomUUID();
+  if ((endpoint.presetKind === "opencodeGo" || endpoint.presetKind === "opencodeZen") && !headerValue(headers, "x-opencode-session")) headers["x-opencode-session"] = sessionID ?? randomUUID();
   const bare = model.id.toLowerCase();
   const routesClaude = (endpoint.presetKind === "opencodeGo" || endpoint.presetKind === "opencodeZen" || endpoint.presetKind === "commandCode") && bare.includes("claude");
   const routedApi = routesClaude ? "anthropic-messages" : api;
+  const openCode = (endpoint.presetKind === "opencodeGo" || endpoint.presetKind === "opencodeZen") || isOpenCodeHost(endpoint.baseURL);
+  // v3.5.1 TivanoCodePiModels.modelConfig: OpenCode's Anthropic route requires
+  // x-api-key and rejects Bearer-only auth. Command Code is the only preset whose
+  // saved compat asks for bearer auth; ordinary Anthropic Messages uses x-api-key.
+  const useBearer = endpoint.presetKind === "commandCode";
+  const ownsAuthorization = headerValue(headers, "authorization") !== undefined;
+  const gateway = routedApi === "anthropic-messages" && !/^https:\/\/api\.anthropic\.com(?:\/|$)/iu.test(endpoint.baseURL);
+  const reasoning = (model.reasoningEfforts ?? []).length > 0;
+  const adaptive = routedApi === "anthropic-messages" && /(?:sonnet|opus|haiku)-(?:4[-.]?[78]|5)|fable-5|mythos-5/iu.test(bare);
+  const wire: Record<string, unknown> = {};
+  if (routedApi === "anthropic-messages") {
+    if ((useBearer || ownsAuthorization) && !openCode) wire.bearerOnly = true;
+    if (gateway) wire.stripMessageExtras = true;
+    if (reasoning) {
+      wire.reasoningOff = adaptive ? "adaptive" : "omit";
+      if (!adaptive) wire.thinkingBudgets = { minimal: 1024, low: 2048, medium: 8192, high: 16384, xhigh: 32768, max: 32768 };
+    }
+  }
   return {
     provider: `tivano-${endpoint.id}`,
     api: routedApi,
-    baseUrl: endpoint.baseURL,
+    baseUrl: sdkBaseURL(endpoint.baseURL, routedApi),
     headers,
-    authHeader: endpoint.auth.kind !== "none",
+    authHeader: useBearer && !ownsAuthorization,
     omitMaxTokens: endpoint.presetKind === "openrouter" ? true : null,
-    wire: {
-      ...(routedApi === "anthropic-messages" && endpoint.auth.kind !== "none" ? { bearerOnly: endpoint.presetKind === "opencodeGo" || endpoint.presetKind === "opencodeZen" || endpoint.presetKind === "commandCode" } : {}),
-      ...(endpoint.presetKind === "anthropic" || endpoint.presetKind === "kimiCode" || endpoint.presetKind === "minimax" ? { stripMessageExtras: true } : {}),
-    },
+    wire,
     model: {
       id: model.id,
       name: model.name || model.id,
@@ -87,8 +125,10 @@ function modelConfig(endpoint: TivanoCodeEndpoint, model: TivanoCodeModelSpec): 
 
 function endpointThinkingLevel(model: TivanoCodeModelSpec, effort?: string): ThinkingLevel | null {
   const selected = effort ?? model.defaultEffort;
-  if (!selected) return null;
-  return PI_LEVELS.includes(selected as ThinkingLevel) ? selected as ThinkingLevel : "medium";
+  if (!selected || !(model.reasoningEfforts ?? []).includes(selected)) return null;
+  if (selected === "none" || selected === "disabled") return "off";
+  if (selected === "extra-high") return "xhigh";
+  return PI_LEVELS.includes(selected as ThinkingLevel) ? selected as ThinkingLevel : null;
 }
 
 function sessionFileFor(dir: string, sessionID: string): string {
@@ -101,6 +141,8 @@ interface SessionEntry {
   detach: () => void;
   current?: ActiveTurn;
   opening?: Promise<void>;
+  modelKey?: string;
+  effort?: string | null;
 }
 
 interface ActiveTurn {
@@ -245,7 +287,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
     this.sessions.set(ctx.threadId, entry);
     const open = {
       type: "open_session", session: sessionID, cwd: ctx.workspace!.directory, sessionFile,
-      model: modelConfig(resolved.endpoint, resolved.model), apiKey: resolved.key,
+      model: modelConfig(resolved.endpoint, resolved.model, sessionID), apiKey: resolved.key,
       thinkingLevel: endpointThinkingLevel(resolved.model, ctx.effort),
       gate: {
         runtimeMode: ctx.runtimeMode ?? "supervised", interactionMode: ctx.interactionMode ?? "build",
@@ -255,6 +297,8 @@ export class TivanoCodeProvider implements ProviderAdapter {
       additionalDirectories: ctx.additionalDirectories ?? [], readOnlyFiles: [], deniesShell: ctx.deniesShell === true,
       seedMessages: resume ? [] : this.legacySeed(ctx.threadId),
     };
+    entry.modelKey = tivanoCodeFullModelId(resolved.endpoint.id, resolved.model.id);
+    entry.effort = ctx.effort ?? resolved.model.defaultEffort ?? null;
     entry.opening = channel.request(open, 30_000).then((response) => {
       if (response.success !== true) throw new Error(str(response.error) ?? "The Tivano Code runtime could not open the session.");
     });
@@ -306,7 +350,13 @@ export class TivanoCodeProvider implements ProviderAdapter {
     }
     if (type === "message_update") return this.handleMessageUpdate(turn, line);
     if (type === "message_end") {
-      const usage = obj(obj(line.message)?.usage) ?? obj(line.usage);
+      const message = obj(line.message) ?? line;
+      const stopReason = str(message.stopReason) ?? str(message.stop_reason);
+      if (stopReason === "error") {
+        const messageError = str(message.errorMessage) ?? str(message.error) ?? str(line.errorMessage) ?? str(line.error);
+        if (messageError) turn.error = bounded(messageError);
+      }
+      const usage = obj(message.usage) ?? obj(line.usage);
       const input = num(usage?.inputTokens) ?? num(usage?.input_tokens) ?? num(usage?.totalTokens) ?? num(usage?.total_tokens);
       if (input !== undefined) {
         const total = num(usage?.totalTokens) ?? num(usage?.total_tokens) ?? input;
@@ -356,6 +406,11 @@ export class TivanoCodeProvider implements ProviderAdapter {
     if (type === "compaction_start") { turn.cb.onNotice?.("Compacting the conversation…", "info"); return; }
     if (type === "compaction_end") { turn.cb.onNotice?.("Conversation compacted", "info"); return; }
     if (type === "auto_retry_start") { turn.cb.onNotice?.(bounded(str(line.errorMessage) ?? str(line.error) ?? "Tivano Code is retrying."), "warning"); return; }
+    if (type === "auto_retry_end" && line.success === false) {
+      const finalError = bounded(str(line.finalError) ?? str(line.errorMessage) ?? str(line.error) ?? "The model request failed after retries.");
+      this.finish(turn, "failed", finalError);
+      return;
+    }
     if (type === "agent_end") {
       if (line.willRetry === true) return;
       const error = str(line.error) ?? turn.error;
@@ -435,6 +490,28 @@ export class TivanoCodeProvider implements ProviderAdapter {
         entry = await this.entryFor(ctx, resolved);
         entry.current = turn;
         callbacks.onModelReport?.(tivanoCodeFullModelId(resolved.endpoint.id, resolved.model.id), ctx.effort ?? resolved.model.defaultEffort ?? null);
+        // Every live turn refreshes the mutable gate before prompting; the runtime
+        // treats set_gate as session state and open_session only supplies its initial value.
+        const gateResponse = await entry.channel.request({ type: "set_gate", gate: {
+          runtimeMode: ctx.runtimeMode ?? "supervised", interactionMode: ctx.interactionMode ?? "build",
+          finalReport: false, systemPrompt: ctx.appendSystemPrompt?.trim() ?? "",
+        } }, 30_000);
+        if (gateResponse.success !== true) throw new Error(str(gateResponse.error) ?? "Tivano Code could not update the session gate.");
+        const modelKey = tivanoCodeFullModelId(resolved.endpoint.id, resolved.model.id);
+        const effort = ctx.effort ?? resolved.model.defaultEffort ?? null;
+        if (entry.modelKey !== modelKey) {
+          const modelResponse = await entry.channel.request({ type: "set_model", model: modelConfig(resolved.endpoint, resolved.model, entry.sessionID), apiKey: resolved.key, thinkingLevel: endpointThinkingLevel(resolved.model, effort ?? undefined) }, 30_000);
+          if (modelResponse.success !== true) throw new Error(str(modelResponse.error) ?? "Tivano Code could not switch the model.");
+          entry.modelKey = modelKey;
+          entry.effort = effort;
+        } else if ((entry.effort ?? null) !== effort) {
+          const level = endpointThinkingLevel(resolved.model, effort ?? undefined);
+          if (level) {
+            const levelResponse = await entry.channel.request({ type: "set_thinking_level", level }, 30_000);
+            if (levelResponse.success !== true) throw new Error(str(levelResponse.error) ?? "Tivano Code could not switch the thinking level.");
+          }
+          entry.effort = effort;
+        }
         const images = ctx.images?.slice(0, resolved.model.supportsVision ? 8 : 0).map((image) => ({ type: "image" as const, mimeType: image.mimeType, data: readFileSync(image.path).toString("base64") }));
         const response = await entry.channel.request({ type: "prompt", message: ctx.prompt, ...(images?.length ? { images } : {}) }, 30_000);
         if (response.success !== true) throw new Error(str(response.error) ?? "Tivano Code could not start the turn.");
@@ -480,6 +557,40 @@ export class TivanoCodeProvider implements ProviderAdapter {
     if (!entry) throw new Error("The selected message has no live Tivano Code session, so its history cannot be safely reverted.");
     const response = await entry.channel.request({ type: "branch", entryId: targetTurnId }, 30_000);
     if (response.success !== true) throw new Error(str(response.error) ?? "Tivano Code could not rewind the conversation.");
-    return localThreadId;
+    return entry.sessionID;
+  }
+
+  /** v3.5.1 rollback fallback for turns created before Pi entry ids existed:
+   *  match the branch's user-entry texts, then branch to the entry before the
+   *  first removed prompt. Kept public for the engine migration path and tests. */
+  async rollbackRemoving(localThreadId: string, prompts: string[], keptCount: number, beforeEntryID?: string): Promise<string> {
+    const entry = this.sessions.get(localThreadId);
+    if (!entry) throw new Error("The selected message has no live Tivano Code session, so its history cannot be safely reverted.");
+    let target = beforeEntryID ?? null;
+    if (!target) {
+      const branchResponse = await entry.channel.request({ type: "get_branch_messages" }, 30_000);
+      if (branchResponse.success !== true) throw new Error(str(branchResponse.error) ?? "Tivano Code could not inspect the conversation branch.");
+      const rows = arr(obj(branchResponse.data)?.messages).map((row) => ({ entryId: str(obj(row)?.entryId), text: str(obj(row)?.text) ?? "" }));
+      let scan = rows.length - 1;
+      let removed = 0;
+      let minIndex = rows.length;
+      for (const prompt of prompts) {
+        let found = -1;
+        for (let index = scan; index >= 0; index -= 1) {
+          if (rows[index]!.text === prompt) { found = index; break; }
+        }
+        if (found < 0) continue;
+        removed += 1;
+        minIndex = Math.min(minIndex, found);
+        scan = found - 1;
+      }
+      if (removed === 0 || minIndex >= rows.length) throw new Error("Tivano Code could not find the selected prompts on the active branch.");
+      target = minIndex > 0 ? rows[minIndex - 1]!.entryId ?? null : rows[0]!.entryId ?? null;
+      if (!target) throw new Error("Tivano Code could not identify the rewind point on the active branch.");
+    }
+    const response = await entry.channel.request({ type: "branch", entryId: target }, 30_000);
+    if (response.success !== true) throw new Error(str(response.error) ?? "Tivano Code could not rewind the conversation.");
+    void keptCount;
+    return entry.sessionID;
   }
 }
