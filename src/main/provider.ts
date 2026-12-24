@@ -488,7 +488,8 @@ export interface ProviderAdapter {
   compact?(localThreadId: string): Promise<void>;
   /**
    * F09 / P2-58: rewind a bound provider conversation to before
-   * `targetTurnId` (Codex only; frozen CodexSession.rollback(from:)).
+   * `targetTurnId` when the provider owns a rewindable history (frozen
+   * CodexSession.rollback(from:) / CopilotSession.rollback(turns:)).
    * Returns the surviving provider thread id (unchanged on thread/revert,
    * new id on thread/fork, null when the first turn was rewound and the
    * original thread was archived).
@@ -501,6 +502,10 @@ export interface ProviderAdapter {
       runtimeMode?: import("../shared/types").RuntimeMode;
       model?: string;
       hydraPolicy?: string;
+      /** Number of consecutive user-turn rewind points being removed.
+       *  Copilot's rewind API is count-based rather than provider-turn-id
+       *  based; adapters that can address a turn id may ignore this. */
+      removedTurnCount?: number;
     },
   ): Promise<string | null>;
   /**
