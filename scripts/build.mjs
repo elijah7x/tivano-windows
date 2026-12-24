@@ -73,6 +73,8 @@ await build({
   outfile: join(out, "main", "tivanoCodeRuntime.cjs"),
 });
 
+copyFileSync(join(root, "node_modules/quickjs-wasi/quickjs.wasm"), join(out, "main", "quickjs.wasm"));
+
 await build({
   bundle: true,
   platform: "browser",
