@@ -1312,6 +1312,42 @@ export const PROVIDER_KINDS = [
 ] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
+/** Frozen Provider.supportsCompact @ v3.5.1: these providers run `/compact`
+ *  themselves; every other provider receives the command as ordinary text.
+ *  An absent legacy Windows thread identity predates multi-provider stores
+ *  and keeps its original Codex meaning. */
+export function providerSupportsCompact(provider: string | undefined): boolean {
+  const kind = provider ?? "codex";
+  return kind === "codex" ||
+    kind === "claude" ||
+    kind === "copilot" ||
+    kind === "tivanoCode" ||
+    kind === "pi" ||
+    kind === "omp";
+}
+
+export function mainReportedSupportsCompact(
+  info:
+    | {
+        supportsCompact?: true;
+        providerOptions?: readonly {
+          id: ProviderKind;
+          supportsCompact?: true;
+        }[];
+      }
+    | undefined,
+  provider: string | undefined,
+): boolean {
+  if (!info || !providerSupportsCompact(provider)) return false;
+  const kind = provider ?? "codex";
+  if (info.providerOptions !== undefined) {
+    return info.providerOptions.some(
+      (option) => option.id === kind && option.supportsCompact === true,
+    );
+  }
+  return kind === "codex" && info.supportsCompact === true;
+}
+
 /**
  * F06 runtime modes — frozen Provider.swift @ v3.4.0. The array order is
  * the frozen RuntimeMode.allCases/menu order. The mode is a per-thread
@@ -1544,6 +1580,7 @@ export interface AppInfo {
     runtimeState?: "fixture" | "real" | "unconfigured" | "unsupported";
     unavailableReason?: string;
     version?: string;
+    supportsCompact?: true;
   }[];
   /** True only when the launch provider is synthetic/test-only. */
   mock: boolean;

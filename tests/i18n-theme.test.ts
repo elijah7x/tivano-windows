@@ -41,6 +41,16 @@ describe("i18n", () => {
     expect(translate("en", "a key with no entry")).toBe("a key with no entry");
   });
 
+  it("translates ZCode transport errors in zh-Hans", () => {
+    const t = (k: string, ...v: string[]) => translate("zh-Hans", k, v);
+    expect(translateError(t, "ZCode timed out during session/create.")).toBe(
+      "ZCode 在 session/create 期间超时。",
+    );
+    expect(translateError(t, "The agent input queue is full or the connection closed.")).toBe(
+      "智能体输入队列已满，或连接已关闭。",
+    );
+  });
+
   it("every zh-Hans entry is a non-empty translation", () => {
     for (const k of zhHansKeys()) {
       const v = translate("zh-Hans", k);
