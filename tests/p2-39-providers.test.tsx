@@ -135,9 +135,9 @@ function installDom(calls: Calls, accountSnapshot?: unknown): Document {
     activeElement: null,
     createElement: (tagName: string) => {
       const el = createElementNode(tagName);
-      Object.defineProperty(el, "focus", {
-        configurable: true,
-        value: () => dispatchFocus(el),
+      define(el, {
+        ...noop,
+        focus: () => dispatchFocus(el),
       });
       if ((el as { style?: unknown }).style === undefined) {
         Object.defineProperty(el, "style", { value: {}, writable: true, configurable: true });

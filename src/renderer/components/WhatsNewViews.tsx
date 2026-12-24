@@ -27,6 +27,7 @@ import {
 } from "../../shared/whatsNew";
 import { useT } from "../locale";
 import { tryCall } from "../client";
+import { TivanoAppIcon, UpdateCategoryIcon } from "./BrandIcons";
 import {
   ChromeButton,
   ChromeCard,
@@ -138,11 +139,7 @@ export function WhatsNewRow(props: {
             return (
               <div key={category} className="whatsnew-cat">
                 <div className="whatsnew-cat-head">
-                  <span
-                    className="whatsnew-cat-dot"
-                    style={{ background: meta.color }}
-                    aria-hidden="true"
-                  />
+                  <UpdateCategoryIcon category={category} size={16} />
                   <span>{t(meta.titleKey)}</span>
                 </div>
                 <ul className="whatsnew-bullets">
@@ -262,7 +259,9 @@ export function VersionUpdateAccessory(props: {
         aria-label={t("Tivano %@", props.appVersion)}
       >
         <span className="version-pill-content">
-          <span className="version-app-mini-icon" aria-hidden="true">T</span>
+          <span className="version-app-mini-icon" aria-hidden="true">
+            <TivanoAppIcon size={18} />
+          </span>
           <span className="version-pill-strong mono">v{props.appVersion}</span>
         </span>
       </span>
@@ -331,7 +330,9 @@ export function VersionSection(props: {
       <ChromeSection title={t("Version information")}>
         <ChromeCard className="version-card">
           <div className="version-app-head">
-            <div className="version-app-icon" aria-hidden="true">T</div>
+            <div className="version-app-icon" aria-hidden="true">
+              <TivanoAppIcon size={56} />
+            </div>
             <div className="version-app-copy">
               <div className="version-card-name">Tivano</div>
               <div className="version-card-ver">

@@ -22,6 +22,7 @@ import { personaAt } from "../../shared/hydraDelegation";
 import type { ChatThread, Settings } from "../../shared/types";
 import { callApi, clientStore } from "../client";
 import { useT } from "../locale";
+import { ChimeraBrandMark } from "./BrandIcons";
 import type { SettingsPageId } from "./SettingsModal";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
@@ -77,34 +78,7 @@ export function scheduleHydraAutoIntro(opts: {
 const hex = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
 export function ChimeraMarkSvg(): React.JSX.Element {
-  return (
-    <svg
-      className="chimera-mark-icon"
-      width="18"
-      height="16"
-      viewBox="0 0 18 16"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M9 1.6L11.7 5.6L9 8.2L6.3 5.6L9 1.6Z" fill="currentColor" />
-      <path
-        d="M2.2 5.4L6.4 6.6L7.4 10.6L3.4 11.4L2.2 5.4Z"
-        fill="currentColor"
-        opacity="0.88"
-      />
-      <path
-        d="M15.8 5.4L11.6 6.6L10.6 10.6L14.6 11.4L15.8 5.4Z"
-        fill="currentColor"
-        opacity="0.88"
-      />
-      <path
-        d="M6.2 12.6H11.8"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <ChimeraBrandMark width={18} height={16} className="chimera-mark-icon" />;
 }
 
 export function HydraMark(props: {

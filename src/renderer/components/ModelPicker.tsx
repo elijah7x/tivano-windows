@@ -53,6 +53,7 @@ import {
   type PickerEntry,
 } from "../../shared/modelList";
 import { useT } from "../locale";
+import { ProviderIcon } from "./BrandIcons";
 import { translateError } from "../i18n";
 import { api, callApi, tryCall, clientStore } from "../client";
 
@@ -138,21 +139,15 @@ export interface ModelPickerProps {
 
 
 /** The provider's leading icon on the fused chip (frozen
- *  ModelEffortButton's ProviderIcon, size 14). Mirrors the codex glyph
- *  used on the welcome providers list. */
-export function ChipProviderGlyph({ size = 14 }: { size?: number }): React.JSX.Element {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <rect
-        x="2" y="2.5" width="12" height="11" rx="2.5"
-        fill="none" stroke="currentColor" strokeWidth="1.3"
-      />
-      <path
-        d="M5 6.3 7.2 8 5 9.7M8.5 9.8H11"
-        fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"
-      />
-    </svg>
-  );
+ *  ModelEffortButton's ProviderIcon, size 14). */
+export function ChipProviderGlyph({
+  size = 14,
+  provider = "codex",
+}: {
+  size?: number;
+  provider?: string | undefined;
+}): React.JSX.Element {
+  return <ProviderIcon provider={provider} size={size} />;
 }
 
 interface SubagentChoiceRowProps {
@@ -1231,7 +1226,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           }}
         >
           <span className="me-provider" aria-hidden="true">
-            <ChipProviderGlyph size={14} />
+            <ChipProviderGlyph size={14} provider={pickerProvider} />
           </span>
           {isFastOn && (
             <span className="me-fast" aria-hidden="true">⚡</span>

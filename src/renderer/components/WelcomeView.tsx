@@ -14,6 +14,7 @@ import type { AppInfo, CodexSetupState } from "../../shared/types";
 import { api, callApi, clientStore, tryCall } from "../client";
 import { translateError } from "../i18n";
 import { useT } from "../locale";
+import { ProviderIcon, hasProviderAsset } from "./BrandIcons";
 import type { SettingsPageId } from "./SettingsModal";
 
 export const CODEX_INSTALL_URL = "https://developers.openai.com/codex/cli";
@@ -172,29 +173,8 @@ function ChatBubbleSvg({ size = 18 }: { size?: number }): React.JSX.Element {
 }
 
 function ProviderGlyph({ id, size = 16 }: { id: string; size?: number }): React.JSX.Element {
-  if (id === "codex") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <rect
-          x="2"
-          y="2.5"
-          width="12"
-          height="11"
-          rx="2.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.3"
-        />
-        <path
-          d="M5 6.3 7.2 8 5 9.7M8.5 9.8H11"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
+  if (hasProviderAsset(id)) {
+    return <ProviderIcon provider={id} size={size} />;
   }
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
