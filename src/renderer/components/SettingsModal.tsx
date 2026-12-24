@@ -48,6 +48,7 @@ import { ProvidersSection } from "./ProvidersSection";
 import { ConversationSettingsPage } from "./ConversationSettingsPage";
 import { StorageSettingsPage } from "./StorageSettingsPage";
 import { VersionSection, VersionUpdateAccessory } from "./WhatsNewViews";
+import { HushwoodStudioPage } from "./HushwoodStudioPage";
 import {
   fontSizesAreDefault,
   resolveFontSizes,
@@ -74,7 +75,8 @@ export type SettingsPageId =
   | "hydra"
   | "connections"
   | "storage"
-  | "about";
+  | "about"
+  | "hushwood";
 
 /** SettingsPage order at the current v3.4.0 reference, minus pages whose
  *  feature areas do not exist on Windows yet (Token usage, Experimental,
@@ -89,6 +91,7 @@ export const SETTINGS_PAGES: readonly { id: SettingsPageId; label: string }[] = 
   { id: "connections", label: "Connections" },
   { id: "storage", label: "Storage" },
   { id: "about", label: "Version" },
+  { id: "hushwood", label: "hushwood" },
 ];
 
 /** P1-39: frozen per-mode Workspace summaries (upstream verbatim). */
@@ -803,6 +806,11 @@ export function SettingsModal(props: {
             worktreesDir={info.worktreesDir}
           />
         );
+
+      case "hushwood":
+        return <HushwoodStudioPage />;
+
+
 
       case "about":
         return (

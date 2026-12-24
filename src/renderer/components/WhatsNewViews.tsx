@@ -1,13 +1,13 @@
 // Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-21.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
-// P0-31/P2-55: Settings › Version. Ported from Tivano for macOS v3.4.0
-// (13d5b6355dba04b3bdf15579fd2918e0666885bb):
+// Settings › Version. Ported from Tivano for macOS v3.5.1
+// (3a5aed4f306ca57c5dbfa5cc364acc53d78a9e7b):
 //   Tivano/App/Views/Settings/VersionSettingsPage.swift
 //   Tivano/App/Views/Settings/AboutUpdateViews.swift
 //   Tivano/App/Views/Settings/WhatsNewViews.swift
 //   Tivano/App/UpdateChannel+Display.swift
-// Windows cannot sign or fetch app updates yet (W-07/W-08), so the frozen
-// update rows keep their shape but truthfully disable their controls.
+// Windows cannot sign or fetch app updates yet (W-07/W-08), so the update
+// preferences tray keeps the v3.5.1 shape but truthfully disables its controls.
 
 import { useState } from "react";
 import type {
@@ -27,7 +27,7 @@ import {
 } from "../../shared/whatsNew";
 import { useT } from "../locale";
 import { tryCall } from "../client";
-import { TivanoAppIcon, UpdateCategoryIcon } from "./BrandIcons";
+import { FamilyTotemIcon, TivanoAppIcon, UpdateCategoryIcon } from "./BrandIcons";
 import {
   ChromeButton,
   ChromeCard,
@@ -103,10 +103,17 @@ export function WhatsNewRow(props: {
   onOpenReleases: () => void;
 }): React.JSX.Element {
   const t = useT();
+  const [selectedCategory, setSelectedCategory] = useState<ReleaseNoteCategory | null>(null);
   const summary = whatsNewSummaryLine(props.digest, t);
-  const nonEmptyCategories = RELEASE_NOTE_CATEGORIES.filter(
-    (category) => props.digest.categories[category].length > 0,
-  );
+  const sections = RELEASE_NOTE_CATEGORIES
+    .map((category) => ({ category, bullets: props.digest.categories[category] }))
+    .filter((section) => section.bullets.length > 0);
+  const visibleSections = selectedCategory === null
+    ? sections
+    : sections.filter((section) => section.category === selectedCategory);
+  const activeCategory = selectedCategory !== null && sections.some((section) => section.category === selectedCategory)
+    ? selectedCategory
+    : null;
 
   return (
     <div className="whatsnew-row-wrap">
@@ -123,28 +130,54 @@ export function WhatsNewRow(props: {
           </div>
           {summary && <div className="whatsnew-row-detail">{summary}</div>}
         </div>
-        <span
-          className={`whatsnew-chevron${props.expanded ? " open" : ""}`}
-          aria-hidden="true"
-        >
-          ▸
-        </span>
+        <span className={`whatsnew-chevron${props.expanded ? " open" : ""}`} aria-hidden="true">▸</span>
       </button>
 
       {props.expanded && (
         <div className="whatsnew-body">
-          {nonEmptyCategories.map((category) => {
-            const meta = CATEGORY_META[category];
-            const bullets = props.digest.categories[category];
+          {sections.length >= 2 && (
+            <div className="release-filter-bar" role="tablist" aria-label={t("Release notes filter")}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeCategory === null}
+                className={`release-filter-tab${activeCategory === null ? " selected" : ""}`}
+                onClick={() => setSelectedCategory(null)}
+              >
+                <span>{t("All")}</span>
+              </button>
+              {sections.map((section) => {
+                const selected = activeCategory === section.category;
+                return (
+                  <button
+                    key={section.category}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    className={`release-filter-tab${selected ? " selected" : ""}`}
+                    onClick={() => setSelectedCategory(section.category)}
+                  >
+                    <span>{t(CATEGORY_META[section.category].titleKey)}</span>
+                    <span className="release-filter-count">{section.bullets.length}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {visibleSections.map((section) => {
+            const meta = CATEGORY_META[section.category];
+            const showsHeading = activeCategory === null;
             return (
-              <div key={category} className="whatsnew-cat">
-                <div className="whatsnew-cat-head">
-                  <UpdateCategoryIcon category={category} size={16} />
-                  <span>{t(meta.titleKey)}</span>
-                </div>
-                <ul className="whatsnew-bullets">
-                  {bullets.map((bullet, idx) => (
-                    <li key={idx}>{bullet}</li>
+              <div key={section.category} className="whatsnew-cat">
+                {showsHeading && (
+                  <div className="whatsnew-cat-head">
+                    <UpdateCategoryIcon category={section.category} size={16} />
+                    <span>{t(meta.titleKey)}</span>
+                  </div>
+                )}
+                <ul className="whatsnew-bullets" data-category={section.category}>
+                  {section.bullets.map((bullet, idx) => (
+                    <li key={idx} data-filtered-heading={showsHeading ? "0" : "1"}>{bullet}</li>
                   ))}
                 </ul>
               </div>
@@ -154,23 +187,12 @@ export function WhatsNewRow(props: {
             {props.digest.versionCount > 1 && props.digest.oldestIncludedVersion && (
               <>
                 <span className="whatsnew-footer-note">
-                  {t(
-                    "Includes %d versions since %@",
-                    String(props.digest.versionCount),
-                    props.digest.oldestIncludedVersion,
-                  )}
+                  {t("Includes %d versions since %@", String(props.digest.versionCount), props.digest.oldestIncludedVersion)}
                 </span>
-                <span className="whatsnew-footer-sep" aria-hidden="true">
-                  ·
-                </span>
+                <span className="whatsnew-footer-sep" aria-hidden="true">·</span>
               </>
             )}
-            <button
-              type="button"
-              className="whatsnew-releases-link"
-              title={t("View all releases on GitHub")}
-              onClick={props.onOpenReleases}
-            >
+            <button type="button" className="whatsnew-releases-link" title={t("View all releases on GitHub")} onClick={props.onOpenReleases}>
               {t("All release notes")} ↗
             </button>
           </div>
@@ -331,7 +353,8 @@ export function VersionSection(props: {
         <ChromeCard className="version-card">
           <div className="version-app-head">
             <div className="version-app-icon" aria-hidden="true">
-              <TivanoAppIcon size={56} />
+              <FamilyTotemIcon app="tivano" size={58} className="totem-mono" />
+              <FamilyTotemIcon app="tivano" colored size={58} className="totem-color" />
             </div>
             <div className="version-app-copy">
               <div className="version-card-name">Tivano</div>
