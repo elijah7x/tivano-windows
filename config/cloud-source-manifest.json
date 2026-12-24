@@ -40,6 +40,7 @@
     "tests/windows/terminal-owner-runner.mjs",
     "tests/windows/terminal-session.mjs",
     "cli/tivano.mjs",
+    "runtime/tivano-code/package.json",
     "runtime/tivano-code/src/**",
     "src/**",
     "config/cloud-source-manifest.json"
@@ -59,7 +60,8 @@
     "tests/windows/terminal-harness.mjs+terminal-owner-runner.mjs": "native --terminal ConPTY contract suite (NDJSON protocol, credit flow control, Job/console/containment proofs) for the 1.3.0 helper",
     "tests/windows/terminal-session.mjs": "shared session-side logic imported by terminal-harness.mjs (stdout ingest, sessionReady, diagnostics) — the harness fails to load without it",
     "cli/tivano.mjs": "local-control CLI client shipped as an extraResource — packaged CLI acceptance needs the real file in the bundle",
-    "runtime/tivano-code/src/**": "shared Tivano Code runtime sidecar source bundled into dist/main/tivanoCodeRuntime.cjs"
+    "runtime/tivano-code/src/**": "shared Tivano Code runtime sidecar source bundled into dist/main/tivanoCodeRuntime.cjs",
+    "runtime/tivano-code/package.json": "runtime package metadata imported by the bundled sidecar host"
   },
   "exclude": [
     "node_modules/**",

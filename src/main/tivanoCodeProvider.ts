@@ -8,7 +8,7 @@
 // runtime/tivano-code; this adapter owns endpoints, sessions and UI events.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, copyFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CodexModelOption, ProviderThreadBinding } from "../shared/types";
 import { splitTivanoCodeModelId, tivanoCodeFullModelId, type TivanoCodeEndpoint, type TivanoCodeModelSpec } from "../shared/tivanoCode";
@@ -137,6 +137,14 @@ function sessionFileFor(dir: string, sessionID: string): string {
   return join(dir, `${sessionID.replace(/[^a-z0-9-]/giu, "").slice(0, 120)}.jsonl`);
 }
 
+function isPiSessionID(sessionID: string): boolean {
+  return /^pi-[a-z0-9-]+$/iu.test(sessionID);
+}
+
+function legacyTranscriptFileFor(dataRoot: string, threadId: string): string {
+  return join(dataRoot, "tivano-code", "transcripts", `${threadId.replace(/[^a-z0-9-]/giu, "").slice(0, 80) || "thread"}.json`);
+}
+
 interface SessionEntry {
   sessionID: string;
   channel: TivanoCodeRuntimeChannel;
@@ -227,44 +235,81 @@ export class TivanoCodeProvider implements ProviderAdapter {
 
   hasSession(localThreadId: string): boolean { return this.sessions.has(localThreadId); }
 
-  endSession(localThreadId: string): void {
-    const entry = this.sessions.get(localThreadId);
-    if (!entry) return;
+  private deleteStoredConversation(localThreadId: string, sessionID?: string, binding?: ProviderThreadBinding): void {
+    const ids = new Set<string>();
+    const add = (candidate: string | undefined) => {
+      if (candidate && isPiSessionID(candidate)) ids.add(candidate);
+    };
+    add(sessionID);
+    const persisted = binding ?? this.options.lookupBinding?.(localThreadId);
+    if (persisted?.providerId === "tivanoCode") add(persisted.codexThreadId);
+    for (const id of ids) {
+      try { rmSync(sessionFileFor(this.host.sessionDirectory, id), { force: true }); } catch {}
+    }
+    try { rmSync(legacyTranscriptFileFor(this.options.dataRoot, localThreadId), { force: true }); } catch {}
+  }
+
+  private closeSession(localThreadId: string, entry: SessionEntry, deleteData: boolean): void {
     if (entry.current) entry.current.cancelled = true;
-    entry.channel.send({ type: "abort", id: `abort-${randomUUID()}` });
+    try { entry.channel.send({ type: "abort", id: `abort-${randomUUID()}` }); } catch {}
     entry.channel.close();
     entry.detach();
-    this.sessions.delete(localThreadId);
+    if (this.sessions.get(localThreadId) === entry) this.sessions.delete(localThreadId);
+    if (deleteData) this.deleteStoredConversation(localThreadId, entry.sessionID);
+  }
+
+  endSession(localThreadId: string): void {
+    const entry = this.sessions.get(localThreadId);
+    if (entry) this.closeSession(localThreadId, entry, false);
+  }
+
+  deleteSessionData(localThreadId: string, binding?: ProviderThreadBinding): void {
+    const entry = this.sessions.get(localThreadId);
+    if (entry) this.closeSession(localThreadId, entry, true);
+    else this.deleteStoredConversation(localThreadId, undefined, binding);
   }
 
   async dispose(): Promise<AdapterDisposeResult> {
-    for (const id of [...this.sessions.keys()]) this.endSession(id);
+    for (const [id, entry] of [...this.sessions.entries()]) this.closeSession(id, entry, false);
     this.host.shutdown();
     return { children: [], orphanedPending: 0 };
   }
 
-  private legacySeed(threadId: string): { role: "user" | "assistant"; text: string }[] {
-    const file = join(this.options.dataRoot, "tivano-code", "transcripts", `${threadId.replace(/[^a-z0-9-]/giu, "").slice(0, 80) || "thread"}.json`);
+  private legacyTranscriptMessages(threadId: string): { id?: string; role: "user" | "assistant"; text: string }[] {
+    const file = legacyTranscriptFileFor(this.options.dataRoot, threadId);
     if (!existsSync(file)) return [];
     try {
-      const raw = JSON.parse(readFileSync(file, "utf8")) as { messages?: { role?: unknown; content?: unknown }[] };
-      const rows = (raw.messages ?? []).flatMap((m) => {
+      const raw = JSON.parse(readFileSync(file, "utf8")) as { messages?: { id?: unknown; role?: unknown; content?: unknown }[] };
+      return (raw.messages ?? []).flatMap((m) => {
         const role = m.role === "user" ? "user" as const : m.role === "assistant" ? "assistant" as const : null;
         const text = typeof m.content === "string" ? m.content.trim() : "";
-        return role && text ? [{ role, text }] : [];
+        const id = typeof m.id === "string" ? m.id : undefined;
+        return role && text ? [{ ...(id ? { id } : {}), role, text }] : [];
       });
-      const out: { role: "user" | "assistant"; text: string }[] = [];
-      let total = 0;
-      for (const row of rows.slice(-40)) {
-        if (total + row.text.length > 60_000) break;
-        total += row.text.length;
-        out.push(row);
-      }
-      return out;
     } catch { return []; }
   }
 
-  private async entryFor(ctx: TurnContext, resolved: { endpoint: TivanoCodeEndpoint; key: string | null; model: TivanoCodeModelSpec }): Promise<SessionEntry> {
+  private legacySeed(threadId: string): { role: "user" | "assistant"; text: string }[] {
+    const rows = this.legacyTranscriptMessages(threadId);
+    const out: { role: "user" | "assistant"; text: string }[] = [];
+    let total = 0;
+    for (const row of rows.slice(-40)) {
+      if (total + row.text.length > 60_000) break;
+      total += row.text.length;
+      out.push({ role: row.role, text: row.text });
+    }
+    return out;
+  }
+
+  private async bindSession(threadId: string, sessionID: string, cwd: string): Promise<void> {
+    if (!this.options.bindThread) return;
+    await this.options.bindThread(threadId, {
+      providerId: "tivanoCode", codexThreadId: sessionID, cwd,
+      codexHomeId: "tivano-code-runtime", schemaPin: "tivano-code-runtime/1", cliVersion: "1.10.0", savedAt: Date.now(),
+    });
+  }
+
+  private async entryFor(ctx: TurnContext, resolved: { endpoint: TivanoCodeEndpoint; key: string | null; model: TivanoCodeModelSpec }, options: { bind?: boolean } = {}): Promise<SessionEntry> {
     const existing = this.sessions.get(ctx.threadId);
     if (existing && !existing.channel.isClosed) return existing;
     const persisted = this.options.lookupBinding?.(ctx.threadId);
@@ -299,7 +344,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
       },
       mcpTools: this.options.mcpTools?.() ?? [], hydra: null,
       additionalDirectories: ctx.additionalDirectories ?? [], readOnlyFiles: [], deniesShell: ctx.deniesShell === true,
-      seedMessages: resume ? [] : this.legacySeed(ctx.threadId),
+      seedMessages: this.legacySeed(ctx.threadId),
     };
     entry.modelKey = tivanoCodeFullModelId(resolved.endpoint.id, resolved.model.id);
     entry.effort = ctx.effort ?? resolved.model.defaultEffort ?? null;
@@ -314,12 +359,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
       channel.close();
       throw error;
     }
-    if (!resume && this.options.bindThread) {
-      await this.options.bindThread(ctx.threadId, {
-        providerId: "tivanoCode", codexThreadId: sessionID, cwd: ctx.workspace!.directory,
-        codexHomeId: "tivano-code-runtime", schemaPin: "tivano-code-runtime/1", cliVersion: "1.10.0", savedAt: Date.now(),
-      });
-    }
+    if (!resume && options.bind !== false) await this.bindSession(ctx.threadId, sessionID, ctx.workspace!.directory);
     return entry;
   }
 
@@ -617,45 +657,191 @@ export class TivanoCodeProvider implements ProviderAdapter {
     if (response.success !== true) throw new Error(str(response.error) ?? "Tivano Code could not compact the conversation.");
   }
 
-  async rollback(localThreadId: string, targetTurnId: string): Promise<string | null> {
-    const entry = this.sessions.get(localThreadId);
-    if (!entry) throw new Error("The selected message has no live Tivano Code session, so its history cannot be safely reverted.");
-    const response = await entry.channel.request({ type: "branch", entryId: targetTurnId }, 30_000);
-    if (response.success !== true) throw new Error(str(response.error) ?? "Tivano Code could not rewind the conversation.");
+  private async branchMessages(entry: SessionEntry): Promise<{ entryId: string; text: string }[]> {
+    const response = await entry.channel.request({ type: "get_branch_messages" }, 30_000);
+    if (response.success !== true) throw new Error(str(response.error) ?? "Tivano Code could not inspect the conversation branch.");
+    return arr(obj(response.data)?.messages).flatMap((row) => {
+      const item = obj(row);
+      const entryId = str(item?.entryId);
+      return entryId ? [{ entryId, text: str(item?.text) ?? "" }] : [];
+    });
+  }
+
+  private async rollbackEntry(
+    localThreadId: string,
+    opts: {
+      workspace?: { projectId: string; directory: string };
+      runtimeMode?: import("../shared/types").RuntimeMode;
+      model?: string;
+      hydraPolicy?: string;
+    },
+  ): Promise<{ entry: SessionEntry; opened: boolean; fresh: boolean; workspaceDirectory?: string }> {
+    const live = this.sessions.get(localThreadId);
+    if (live && !live.channel.isClosed) return { entry: live, opened: false, fresh: false };
+    if (!opts.workspace) throw new Error("WORKSPACE_NOT_CONFIGURED: Tivano Code requires an authorized workspace");
+    const resolved = this.resolveModel(opts.model);
+    if (!resolved) throw new Error("No API key is configured. Add one in Settings › Provider management › Tivano Code.");
+    const persisted = this.options.lookupBinding?.(localThreadId);
+    const fresh = !(persisted?.providerId === "tivanoCode" && persisted.codexThreadId.startsWith("pi-"));
+    const ctx: TurnContext = {
+      prompt: "", threadId: localThreadId, turnId: `rollback-${randomUUID()}`, providerId: "tivanoCode",
+      workspace: opts.workspace,
+      ...(opts.runtimeMode ? { runtimeMode: opts.runtimeMode } : {}),
+      ...(opts.model ? { model: opts.model } : {}),
+      ...(opts.hydraPolicy ? { hydraPolicy: opts.hydraPolicy } : {}),
+    };
+    const entry = await this.entryFor(ctx, resolved, { bind: false });
+    return { entry, opened: true, fresh, workspaceDirectory: opts.workspace.directory };
+  }
+
+  private async finishBranch(
+    localThreadId: string,
+    prepared: { entry: SessionEntry; opened: boolean; fresh: boolean; workspaceDirectory?: string },
+    targetEntryID: string,
+    removesFirstPrompt: boolean,
+  ): Promise<string | null> {
+    const entry = prepared.entry;
+    const response = await entry.channel.request({ type: "branch", entryId: targetEntryID }, 30_000);
+    if (response.success !== true || obj(response.data)?.cancelled === true) {
+      throw new Error(str(response.error) ?? "Tivano Code could not rewind the conversation.");
+    }
+    if (removesFirstPrompt) {
+      this.closeSession(localThreadId, entry, true);
+      return null;
+    }
+    this.closeSession(localThreadId, entry, false);
+    if (prepared.fresh && prepared.workspaceDirectory) await this.bindSession(localThreadId, entry.sessionID, prepared.workspaceDirectory);
     return entry.sessionID;
   }
 
-  /** v3.5.1 rollback fallback for turns created before Pi entry ids existed:
-   *  match the branch's user-entry texts, then branch to the entry before the
-   *  first removed prompt. Kept public for the engine migration path and tests. */
-  async rollbackRemoving(localThreadId: string, prompts: string[], keptCount: number, beforeEntryID?: string): Promise<string> {
-    const entry = this.sessions.get(localThreadId);
-    if (!entry) throw new Error("The selected message has no live Tivano Code session, so its history cannot be safely reverted.");
-    let target = beforeEntryID ?? null;
-    if (!target) {
-      const branchResponse = await entry.channel.request({ type: "get_branch_messages" }, 30_000);
-      if (branchResponse.success !== true) throw new Error(str(branchResponse.error) ?? "Tivano Code could not inspect the conversation branch.");
-      const rows = arr(obj(branchResponse.data)?.messages).map((row) => ({ entryId: str(obj(row)?.entryId), text: str(obj(row)?.text) ?? "" }));
-      let scan = rows.length - 1;
-      let removed = 0;
-      let minIndex = rows.length;
-      for (const prompt of prompts) {
-        let found = -1;
-        for (let index = scan; index >= 0; index -= 1) {
-          if (rows[index]!.text === prompt) { found = index; break; }
-        }
-        if (found < 0) continue;
-        removed += 1;
-        minIndex = Math.min(minIndex, found);
-        scan = found - 1;
-      }
-      if (removed === 0 || minIndex >= rows.length) throw new Error("Tivano Code could not find the selected prompts on the active branch.");
-      target = minIndex > 0 ? rows[minIndex - 1]!.entryId ?? null : rows[0]!.entryId ?? null;
-      if (!target) throw new Error("Tivano Code could not identify the rewind point on the active branch.");
+  private legacyRollbackInput(localThreadId: string, targetTurnId: string): { prompts: string[]; keptCount: number } | null {
+    const users = this.legacyTranscriptMessages(localThreadId).filter((row) => row.role === "user");
+    const index = users.findIndex((row) => row.id === targetTurnId);
+    if (index < 0) return null;
+    return { prompts: users.slice(index).map((row) => row.text), keptCount: index };
+  }
+
+  async rollback(
+    localThreadId: string,
+    targetTurnId: string,
+    opts: {
+      workspace?: { projectId: string; directory: string };
+      runtimeMode?: import("../shared/types").RuntimeMode;
+      model?: string;
+      hydraPolicy?: string;
+    } = {},
+  ): Promise<string | null> {
+    const legacyTarget = this.legacyRollbackInput(localThreadId, targetTurnId);
+    if (legacyTarget?.keptCount === 0) {
+      this.deleteSessionData(localThreadId);
+      return null;
     }
-    const response = await entry.channel.request({ type: "branch", entryId: target }, 30_000);
-    if (response.success !== true) throw new Error(str(response.error) ?? "Tivano Code could not rewind the conversation.");
-    void keptCount;
-    return entry.sessionID;
+    const prepared = await this.rollbackEntry(localThreadId, opts);
+    try {
+      const rows = await this.branchMessages(prepared.entry);
+      const directIndex = rows.findIndex((row) => row.entryId === targetTurnId);
+      if (directIndex >= 0) return await this.finishBranch(localThreadId, prepared, targetTurnId, directIndex === 0);
+      if (!legacyTarget) throw new Error("The selected message has no Tivano Code turn ID, so its history cannot be safely reverted.");
+      return await this.rollbackRemovingPrepared(prepared, localThreadId, legacyTarget.prompts, legacyTarget.keptCount);
+    } catch (error) {
+      if (prepared.opened && this.sessions.get(localThreadId) === prepared.entry) this.closeSession(localThreadId, prepared.entry, false);
+      throw error;
+    }
+  }
+
+  private async rollbackRemovingPrepared(
+    prepared: { entry: SessionEntry; opened: boolean; fresh: boolean; workspaceDirectory?: string },
+    localThreadId: string,
+    promptsInput: string[],
+    keptCount = 0,
+    beforeEntryID?: string,
+  ): Promise<string | null> {
+    const entry = prepared.entry;
+    if (entry.current && !entry.current.terminal) throw new Error("Tivano Code cannot rewind while busy or without a removed prompt.");
+    const prompts = promptsInput.map((prompt) => prompt.trim());
+    if (prompts.length === 0) throw new Error("Tivano Code cannot rewind while busy or without a removed prompt.");
+    const messages = await this.branchMessages(entry);
+    const minStart = Math.max(0, keptCount);
+    let maxStartExclusive = messages.length;
+    const boundID = beforeEntryID?.trim();
+    if (boundID) {
+      const bound = messages.findIndex((row) => row.entryId === boundID);
+      if (bound < 0 || bound <= minStart) throw new Error("Tivano Code has no message matching the one to rewind to. The conversation was kept.");
+      maxStartExclusive = bound;
+    }
+    const expected = messages.length - prompts.length;
+    if (expected < minStart || messages.length <= minStart) {
+      throw new Error("Tivano Code holds fewer messages than the conversation shows, so the point to rewind to is unclear. The conversation was kept.");
+    }
+    const promptMatchRank = (message: string, prompt: string): number | null => {
+      if (!prompt) return 0;
+      const trimmedMessage = message.trim();
+      if (trimmedMessage === prompt || trimmedMessage.includes(prompt)) return 2;
+      const probe = prompt.slice(0, 40);
+      if (prompt.length > 40 && trimmedMessage.includes(probe)) return 1;
+      return null;
+    };
+    const evaluateCandidate = (start: number): { fullSuffix: boolean; score: number; distance: number } | null => {
+      if (start < minStart || start >= maxStartExclusive || start >= messages.length || Math.abs(start - expected) > 3) return null;
+      const firstRank = promptMatchRank(messages[start]!.text, prompts[0]!);
+      if (firstRank === null) return null;
+      let totalScore = firstRank;
+      let fullSuffix = start + prompts.length <= messages.length;
+      if (fullSuffix) {
+        for (let offset = 1; offset < prompts.length; offset += 1) {
+          const rank = promptMatchRank(messages[start + offset]!.text, prompts[offset]!);
+          if (rank === null) { fullSuffix = false; break; }
+          totalScore += rank;
+        }
+      }
+      if (!fullSuffix && prompts.length > 1) {
+        let searchFrom = start + 1;
+        for (let offset = 1; offset < prompts.length; offset += 1) {
+          const nextPrompt = prompts[offset]!;
+          if (!nextPrompt) continue;
+          let matched = -1;
+          for (let index = searchFrom; index < messages.length; index += 1) {
+            const rank = promptMatchRank(messages[index]!.text, nextPrompt);
+            if (rank !== null) { matched = index; totalScore += rank; break; }
+          }
+          if (matched >= 0) searchFrom = matched + 1;
+          else if (start + offset < messages.length) return null;
+        }
+      }
+      return { fullSuffix, score: totalScore, distance: Math.abs(start - expected) };
+    };
+    const candidates = messages.flatMap((_, index) => {
+      const evaluation = evaluateCandidate(index);
+      return evaluation ? [{ index, ...evaluation }] : [];
+    }).sort((lhs, rhs) => {
+      if (lhs.fullSuffix !== rhs.fullSuffix) return lhs.fullSuffix ? -1 : 1;
+      if (lhs.score !== rhs.score) return rhs.score - lhs.score;
+      return lhs.distance - rhs.distance;
+    });
+    const best = candidates[0];
+    const tied = candidates[1] && best && candidates[1].fullSuffix === best.fullSuffix && candidates[1].score === best.score && candidates[1].distance === best.distance;
+    if (!best || tied) throw new Error("Tivano Code has no message matching the one to rewind to. The conversation was kept.");
+    return this.finishBranch(localThreadId, prepared, messages[best.index]!.entryId, best.index === 0);
+  }
+
+  async rollbackRemoving(
+    localThreadId: string,
+    prompts: string[],
+    keptCount: number,
+    beforeEntryID: string | undefined,
+    opts: {
+      workspace?: { projectId: string; directory: string };
+      runtimeMode?: import("../shared/types").RuntimeMode;
+      model?: string;
+      hydraPolicy?: string;
+    } = {},
+  ): Promise<string | null> {
+    const prepared = await this.rollbackEntry(localThreadId, opts);
+    try {
+      return await this.rollbackRemovingPrepared(prepared, localThreadId, prompts, keptCount, beforeEntryID);
+    } catch (error) {
+      if (prepared.opened && this.sessions.get(localThreadId) === prepared.entry) this.closeSession(localThreadId, prepared.entry, false);
+      throw error;
+    }
   }
 }

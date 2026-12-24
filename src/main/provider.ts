@@ -384,6 +384,7 @@ export interface ProviderAdapter {
    * Optional — adapters without durable sessions may omit it.
    */
   endSession?(localThreadId: string): void;
+  deleteSessionData?(localThreadId: string, binding?: import("../shared/types").ProviderThreadBinding): void;
   /**
    * P1-45: report whether a live in-memory session still exists for
    * `localThreadId` (so ephemeral `--session` reuse drops evicted/dead ones).
@@ -490,6 +491,21 @@ export interface ProviderAdapter {
   rollback?(
     localThreadId: string,
     targetTurnId: string,
+    opts: {
+      workspace?: WorkspaceGrant;
+      runtimeMode?: import("../shared/types").RuntimeMode;
+      model?: string;
+      hydraPolicy?: string;
+    },
+  ): Promise<string | null>;
+  /** v3.5.1 Tivano Code fallback rewind for turns without provider entry
+   *  IDs: identify the first removed user prompt on the session branch,
+   *  bounded by the kept-turn count and the first later known entry ID. */
+  rollbackRemoving?(
+    localThreadId: string,
+    prompts: string[],
+    keptCount: number,
+    beforeEntryId: string | undefined,
     opts: {
       workspace?: WorkspaceGrant;
       runtimeMode?: import("../shared/types").RuntimeMode;

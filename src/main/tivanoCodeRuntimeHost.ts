@@ -161,8 +161,8 @@ export class TivanoCodeRuntimeChannel {
   }
   close(): void {
     if (this.closed) return;
-    this.closed = true;
     this.send({ type: "close_session", id: `close-${randomUUID()}` });
+    this.closed = true;
     this.connection.channels.delete(this.sessionID);
     this.connection.host.channelClosed(this.connection, this);
     for (const listener of [...this.closeListeners]) listener(0);

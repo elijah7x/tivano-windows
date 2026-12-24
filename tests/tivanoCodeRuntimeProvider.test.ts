@@ -4,7 +4,7 @@
 // synthetic in-memory peer; no provider network, real credential or child
 // process is involved.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import { TivanoCodeProvider } from "../src/main/tivanoCodeProvider";
 import type { TivanoCodeRuntimeChannel, TivanoCodeRuntimeHost } from "../src/main/tivanoCodeRuntimeHost";
 import { TivanoCodeStore, type TivanoCodeProtector } from "../src/main/tivanoCodeStore";
 import type { TivanoCodeEndpoint } from "../src/shared/tivanoCode";
+import type { ProviderThreadBinding } from "../src/shared/types";
 
 const roots: string[] = [];
 function tmp(prefix: string): string {
@@ -112,8 +113,16 @@ function fixture(failPrompt = false) {
     },
     shutdown: () => {},
   } as unknown as TivanoCodeRuntimeHost;
-  const provider = new TivanoCodeProvider({ store, dataRoot: root, runtimeHost: host });
-  return { root, workspace, store, provider, channels };
+  const bindings = new Map<string, ProviderThreadBinding>();
+  const providerOptions = {
+    store,
+    dataRoot: root,
+    runtimeHost: host,
+    lookupBinding: (threadId: string) => bindings.get(threadId),
+    bindThread: async (threadId: string, binding: ProviderThreadBinding) => { bindings.set(threadId, binding); },
+  };
+  const provider = new TivanoCodeProvider(providerOptions);
+  return { root, workspace, store, provider, providerOptions, bindings, channels };
 }
 
 function turnContext(workspace: string, model?: string, effort?: string) {
@@ -181,11 +190,136 @@ describe("P1-59 shared runtime provider adapter", () => {
     await expect(provider.rollback("thread-1", "entry-two")).resolves.toBe(channel.sessionID);
     expect(channel.requests.find((row) => row.type === "branch")?.entryId).toBe("entry-two");
 
-    await expect(provider.rollbackRemoving("thread-1", ["remove me", "remove me too"], 1)).resolves.toBe(channel.sessionID);
-    const types = channel.requests.map((row) => row.type);
+    const second = fixture();
+    expect((await runTurn(second.provider, second.workspace)).done).toBe(true);
+    const fallbackChannel = second.channels[0]!;
+    await expect(second.provider.rollbackRemoving("thread-1", ["remove me", "remove me too"], 1, undefined)).resolves.toBe(fallbackChannel.sessionID);
+    const types = fallbackChannel.requests.map((row) => row.type);
     expect(types).toContain("get_branch_messages");
-    const branches = channel.requests.filter((row) => row.type === "branch");
-    expect(branches.at(-1)?.entryId).toBe("entry-one");
+    const branches = fallbackChannel.requests.filter((row) => row.type === "branch");
+    expect(branches.at(-1)?.entryId).toBe("entry-two");
+    expect(second.provider.hasSession("thread-1")).toBe(false);
+  });
+
+  it("reopens a persisted Pi session for rewind after restart and releases it again", async () => {
+    const { provider, providerOptions, workspace, bindings, channels } = fixture();
+    expect((await runTurn(provider, workspace)).done).toBe(true);
+    const binding = bindings.get("thread-1");
+    expect(binding?.codexThreadId).toMatch(/^pi-/u);
+    await provider.dispose();
+    expect(provider.hasSession("thread-1")).toBe(false);
+
+    const restarted = new TivanoCodeProvider(providerOptions);
+    await expect(restarted.rollback("thread-1", "entry-two", { workspace: { projectId: "project-1", directory: workspace } })).resolves.toBe(binding!.codexThreadId);
+    expect(channels).toHaveLength(2);
+    const reopened = channels[1]!.requests.find((row) => row.type === "open_session")!;
+    expect(reopened.session).toBe(binding!.codexThreadId);
+    expect(restarted.hasSession("thread-1")).toBe(false);
+  });
+
+  it("reopens a persisted Pi session for legacy prompt fallback rewind", async () => {
+    const { provider, providerOptions, workspace, bindings, channels } = fixture();
+    expect((await runTurn(provider, workspace)).done).toBe(true);
+    const binding = bindings.get("thread-1")!;
+    await provider.dispose();
+    expect(provider.hasSession("thread-1")).toBe(false);
+
+    const restarted = new TivanoCodeProvider(providerOptions);
+    await expect(restarted.rollbackRemoving(
+      "thread-1",
+      ["remove me", "remove me too"],
+      1,
+      undefined,
+      { workspace: { projectId: "project-1", directory: workspace } },
+    )).resolves.toBe(binding.codexThreadId);
+    expect(channels).toHaveLength(2);
+    expect(channels[1]!.requests.find((row) => row.type === "open_session")?.session).toBe(binding.codexThreadId);
+    expect(channels[1]!.requests.filter((row) => row.type === "branch").at(-1)?.entryId).toBe("entry-two");
+    expect(restarted.hasSession("thread-1")).toBe(false);
+  });
+
+  it("returns null for a rewind before the first prompt and deletes the Pi session file", async () => {
+    const { provider, root, workspace, bindings, channels } = fixture();
+    expect((await runTurn(provider, workspace)).done).toBe(true);
+    const binding = bindings.get("thread-1")!;
+    const sessionDir = join(root, "tivano-code", "pi-sessions");
+    mkdirSync(sessionDir, { recursive: true });
+    const sessionFile = join(sessionDir, `${binding.codexThreadId}.jsonl`);
+    writeFileSync(sessionFile, "synthetic pi session", "utf8");
+    expect(existsSync(sessionFile)).toBe(true);
+
+    await expect(provider.rollback("thread-1", "entry-one")).resolves.toBeNull();
+    expect(existsSync(sessionFile)).toBe(false);
+    expect(provider.hasSession("thread-1")).toBe(false);
+    expect(channels[0]!.requests.filter((row) => row.type === "branch").at(-1)?.entryId).toBe("entry-one");
+  });
+
+  it("rewinds a pre-Pi legacy turn after reopening its seeded migration session", async () => {
+    const { provider, root, workspace, bindings, channels } = fixture();
+    const transcriptDir = join(root, "tivano-code", "transcripts");
+    mkdirSync(transcriptDir, { recursive: true });
+    writeFileSync(join(transcriptDir, "thread-1.json"), JSON.stringify({ messages: [
+      { id: "legacy-1", role: "user", content: "first prompt" },
+      { id: "legacy-a1", role: "assistant", content: "first answer" },
+      { id: "legacy-2", role: "user", content: "remove me" },
+      { id: "legacy-a2", role: "assistant", content: "second answer" },
+      { id: "legacy-3", role: "user", content: "remove me too" },
+    ] }), "utf8");
+
+    const rewound = await provider.rollback("thread-1", "legacy-2", { workspace: { projectId: "project-1", directory: workspace } });
+    expect(rewound).toMatch(/^pi-/u);
+    const channel = channels[0]!;
+    const open = channel.requests.find((row) => row.type === "open_session")!;
+    expect(open.session).toBe(rewound);
+    expect(open.seedMessages).toEqual([
+      { role: "user", text: "first prompt" },
+      { role: "assistant", text: "first answer" },
+      { role: "user", text: "remove me" },
+      { role: "assistant", text: "second answer" },
+      { role: "user", text: "remove me too" },
+    ]);
+    expect(channel.requests.filter((row) => row.type === "branch").at(-1)?.entryId).toBe("entry-two");
+    expect(bindings.get("thread-1")?.codexThreadId).toBe(rewound);
+    expect(provider.hasSession("thread-1")).toBe(false);
+  });
+
+  it("rewinding the first pre-Pi prompt clears stored data without opening the runtime", async () => {
+    const { provider, root, channels } = fixture();
+    const transcriptDir = join(root, "tivano-code", "transcripts");
+    mkdirSync(transcriptDir, { recursive: true });
+    const legacyFile = join(transcriptDir, "thread-1.json");
+    writeFileSync(legacyFile, JSON.stringify({ messages: [
+      { id: "legacy-1", role: "user", content: "first prompt" },
+      { id: "legacy-a1", role: "assistant", content: "first answer" },
+    ] }), "utf8");
+
+    await expect(provider.rollback("thread-1", "legacy-1")).resolves.toBeNull();
+    expect(channels).toHaveLength(0);
+    expect(existsSync(legacyFile)).toBe(false);
+  });
+
+  it("deletes persisted runtime and legacy transcript files when the thread session ends without a live channel", async () => {
+    const { provider, providerOptions, root, workspace, bindings } = fixture();
+    expect((await runTurn(provider, workspace)).done).toBe(true);
+    const binding = bindings.get("thread-1")!;
+    const sessionDir = join(root, "tivano-code", "pi-sessions");
+    const transcriptDir = join(root, "tivano-code", "transcripts");
+    mkdirSync(sessionDir, { recursive: true });
+    mkdirSync(transcriptDir, { recursive: true });
+    const sessionFile = join(sessionDir, `${binding.codexThreadId}.jsonl`);
+    const legacyFile = join(transcriptDir, "thread-1.json");
+    writeFileSync(sessionFile, "synthetic pi session", "utf8");
+    writeFileSync(legacyFile, JSON.stringify({ messages: [] }), "utf8");
+    await provider.dispose();
+    expect(existsSync(sessionFile)).toBe(true);
+    expect(existsSync(legacyFile)).toBe(true);
+
+    const restarted = new TivanoCodeProvider(providerOptions);
+    restarted.endSession("thread-1");
+    expect(existsSync(sessionFile)).toBe(true);
+    restarted.deleteSessionData("thread-1");
+    expect(existsSync(sessionFile)).toBe(false);
+    expect(existsSync(legacyFile)).toBe(false);
   });
 
   it("fails the visible turn with terminal assistant error details instead of swallowing them", async () => {
