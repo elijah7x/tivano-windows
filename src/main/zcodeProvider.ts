@@ -255,7 +255,6 @@ export class ZCodeProvider implements ProviderAdapter {
       mode: "acp",
       synthetic: opts.synthetic === true,
       acceptsImages: false,
-      compact: true,
       ...(opts.launch?.version ? { runtimeInfo: { executable: opts.launch.runtime, version: opts.launch.version } } : {}),
     };
   }

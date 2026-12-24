@@ -346,6 +346,15 @@ export class ZCodeSession {
     });
   }
 
+  private settlePendingResponses(error?: Error): void {
+    for (const pending of this.pendingResponses.values()) {
+      clearTimeout(pending.timer);
+      if (error) pending.reject(error);
+      else pending.resolve(null);
+    }
+    this.pendingResponses.clear();
+  }
+
   interrupt(): void {
     if (!this.sessionID) return;
     void this.request("session/stop", { sessionId: this.sessionID }, 10_000).catch(() => null);
@@ -359,11 +368,7 @@ export class ZCodeSession {
   stop(): void {
     if (this.stopping) return;
     this.stopping = true;
-    for (const pending of this.pendingResponses.values()) {
-      clearTimeout(pending.timer);
-      pending.resolve(null);
-    }
-    this.pendingResponses.clear();
+    this.settlePendingResponses();
     this.resolvePendingRequests();
     const transport = this.transport;
     if (!transport) return;
@@ -645,15 +650,18 @@ export class ZCodeSession {
   }
 
   private protocolFailure(error: Error): void {
+    this.settlePendingResponses(error);
     if (this.turnID) this.finishTurn(this.turnID, "failed", error.message);
+    else this.emit({ type: "notice", level: "error", message: error.message });
     this.resolvePendingRequests();
-    this.emit({ type: "exited", error: error.message });
   }
 
   private didClose(): void {
     if (this.connectionClosed) return;
     this.connectionClosed = true;
-    const tail = this.transport?.stderrTail() ?? this.launchError ?? "";
+    const stderrTail = this.transport?.stderrTail() ?? "";
+    const tail = stderrTail.trim() ? stderrTail : this.launchError ?? "";
+    this.settlePendingResponses(new ZCodeSessionError(tail || "The agent process exited.", "ZCODE_CLOSED"));
     if (this.turnID)
       this.finishTurn(this.turnID, this.stopping ? "interrupted" : "failed", this.stopping ? undefined : (tail || "The agent process exited."));
     this.resolvePendingRequests();

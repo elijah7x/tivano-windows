@@ -24,11 +24,25 @@ function log(type, row = {}) {
 function send(row) {
   process.stdout.write(JSON.stringify(row) + "\n");
 }
+async function sendFragmented(row, pieces = 5) {
+  const text = JSON.stringify(row) + "\n";
+  const size = Math.max(1, Math.ceil(text.length / pieces));
+  for (let offset = 0; offset < text.length; offset += size) {
+    const chunk = text.slice(offset, offset + size);
+    await new Promise((resolve, reject) => {
+      process.stdout.write(chunk, (error) => error ? reject(error) : resolve());
+    });
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
 function result(id, value) {
   send({ id, result: value });
 }
+function eventRow(type, payload, turnId) {
+  return { method: "session/event", params: { sessionId, type, payload, ...(turnId ? { turnId } : {}) } };
+}
 function event(type, payload, turnId) {
-  send({ method: "session/event", params: { sessionId, type, payload, ...(turnId ? { turnId } : {}) } });
+  send(eventRow(type, payload, turnId));
 }
 function serverRequest(id, method, params) {
   return new Promise((resolve) => {
@@ -67,6 +81,21 @@ async function runPrompt(content) {
     });
     log("permission-response", { response });
     completeTurn(id, "success", "permission done");
+    return;
+  }
+  if (content === "fragmented") {
+    await sendFragmented(eventRow("model.streaming", {
+      kind: "text_delta", assistantMessageId: "assistant-fragmented", delta: "fragmented ok",
+    }, id), 7);
+    await sendFragmented(eventRow("turn.completed", {
+      resultType: "success",
+      usage: { inputTokens: 2, outputTokens: 1, cacheReadTokens: 0 },
+    }, id), 6);
+    return;
+  }
+  if (content === "malformed") {
+    process.stdout.write("{not-json\n");
+    log("malformed-written");
     return;
   }
   if (content === "question") {

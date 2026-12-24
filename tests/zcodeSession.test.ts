@@ -191,6 +191,7 @@ describe("ZCode line-JSON-RPC session through the offline fake peer", () => {
     const { workspace, launch, logPath } = tempZCode("basic");
     const provider = makeProvider(workspace, launch, logPath);
     const { cb, state } = callbacks();
+    expect(provider.descriptor.compact).toBeUndefined();
     provider.start(turnContext(workspace, "basic"), cb);
     await expect(state.terminal).resolves.toBe("done");
 
@@ -203,6 +204,8 @@ describe("ZCode line-JSON-RPC session through the offline fake peer", () => {
     expect(state.tokenSpend).toEqual([135]);
 
     const log = readLog(logPath);
+    const started = log.find((row) => row.type === "fixture-started");
+    expect(started?.argv).toEqual([launch.entry, "app-server", "--stdio"]);
     const methods = log.filter((row) => row.type === "request").map((row) => row.method);
     expect(methods.slice(0, 4)).toEqual(["provider/updateAccountConfig", "session/create", "session/setMode", "session/subscribe"]);
     const account = log.find((row) => row.method === "provider/updateAccountConfig");
@@ -223,6 +226,7 @@ describe("ZCode line-JSON-RPC session through the offline fake peer", () => {
     await provider.compact("thread-basic");
     expect(readLog(logPath).some((row) => row.method === "session/compact")).toBe(true);
     await disposeProvider(provider);
+    expect(readLog(logPath).some((row) => row.method === "session/close")).toBe(true);
   }, 15000);
 
   it("maps plan mode and falls back to max for an unsupported effort", async () => {
@@ -305,6 +309,27 @@ describe("ZCode line-JSON-RPC session through the offline fake peer", () => {
     const row = readLog(logPath).find((entry) => entry.type === "permission-response");
     expect(row?.response).toEqual({ action: "allow" });
     await disposeProvider(provider);
+  }, 15000);
+
+  it("accepts a valid frame fragmented across stdout writes", async () => {
+    const { workspace, launch, logPath } = tempZCode("fragmented");
+    const provider = makeProvider(workspace, launch, logPath);
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "fragmented"), cb);
+    await expect(state.terminal).resolves.toBe("done");
+    expect(state.chunks.join("")).toBe("fragmented ok");
+    expect(state.tokenSpend).toEqual([3]);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("fails promptly when the peer emits a malformed frame", async () => {
+    const { workspace, launch, logPath } = tempZCode("malformed");
+    const provider = makeProvider(workspace, launch, logPath);
+    const { cb, state } = callbacks();
+    provider.start(turnContext(workspace, "malformed"), cb);
+    await expect(state.terminal).resolves.toBe("error");
+    expect(state.error).toContain("ZCode frame is not valid JSON");
+    await provider.dispose();
   }, 15000);
 
   it("round-trips a user-input question through the adapter", async () => {
