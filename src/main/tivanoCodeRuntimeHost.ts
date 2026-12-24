@@ -79,6 +79,9 @@ class RuntimeConnection {
       windowsHide: true,
     });
     this.child = child;
+    child.stdin?.on("error", () => {});
+    child.stdout?.on("error", () => {});
+    child.stderr?.on("error", () => {});
     child.stdout?.on("data", (chunk: Buffer) => this.feed(chunk));
     child.stderr?.on("data", (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-12_000);

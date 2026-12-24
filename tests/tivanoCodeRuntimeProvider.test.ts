@@ -323,6 +323,15 @@ describe("P1-59 shared runtime provider adapter", () => {
     expect(existsSync(legacyFile)).toBe(false);
   });
 
+  it("sends compact on the live session channel", async () => {
+    const { provider, workspace, channels } = fixture();
+    const result = await runTurn(provider, workspace);
+    expect(result).toEqual({ error: "", done: true });
+    await expect(provider.compact("thread-1")).resolves.toBeUndefined();
+    expect(channels[0]!.requests.some((row) => row.type === "compact")).toBe(true);
+    await provider.dispose();
+  });
+
   it("finishes a cancellation while the runtime session is still opening", async () => {
     let releaseOpen!: () => void;
     const openGate = new Promise<void>((resolve) => { releaseOpen = resolve; });
