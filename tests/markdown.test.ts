@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import * as React from "react";
-import { isSafeLink } from "../src/renderer/markdown";
+import { explicitLocalMarkdownLinks, isSafeLink, renderMarkdown } from "../src/renderer/markdown";
 import { buildSync } from "esbuild";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
@@ -642,5 +642,22 @@ describe("P2-70 list continuation alignment and structure", () => {
     expect(findAll(uls[0]!, (el) => el.type === "code")).toHaveLength(1);
     expect(outerPs).toHaveLength(1);
     expect(walk(outerPs[0]!).text).toBe("after");
+  });
+});
+
+
+describe("P1-61 existing-file reply links", () => {
+  it("extracts explicit local markdown path candidates", () => {
+    expect(explicitLocalMarkdownLinks("See [the report](out/report.pdf) and [docs](https://example.com).")).toEqual(["out/report.pdf"]);
+  });
+
+  it("renders a local path as text until main confirms the target exists", () => {
+    const missing = renderMarkdown("[report](out/report.pdf)", { localLinkExists: () => false });
+    expect(walk(missing).types).not.toContain("a");
+    expect(walk(missing).text).toContain("report");
+    const existing = renderMarkdown("[report](out/report.pdf)", { localLinkExists: () => true, localLinkVersion: "yes" });
+    const found = walk(existing);
+    expect(found.types).toContain("a");
+    expect(found.hrefs).toContain("out/report.pdf");
   });
 });

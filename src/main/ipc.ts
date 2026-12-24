@@ -947,7 +947,30 @@ export function registerIpc(opts: IpcOptions): () => void {
     if (r.state === "absent") engine.setSettings({ cliInstallationTarget: null });
     return r;
   });
+  handle("links:resolve-local", (p) => {
+    let base: string | null = null;
+    if (p.threadId) {
+      try {
+        base = engine.threadExecutionDirectory(p.threadId);
+      } catch {
+        base = null;
+      }
+    }
+    return resolveMarkdownLinkTarget(p.url, base ?? undefined, (path) => {
+      try {
+        const st = statSync(path);
+        return st.isDirectory() ? "dir" : "file";
+      } catch {
+        return "none";
+      }
+    });
+  });
+
   handle("links:open-external", async (p) => {
+    if (/^mailto:[^\s<>]+@[^\s<>]+$/i.test(p.url)) {
+      await shell.openExternal(p.url);
+      return;
+    }
     // P2-31 (frozen MarkdownLinkOpener.open): the clicked URL resolves
     // against the owning chat's working directory — an existing local
     // path opens in its default app, a web URL in the browser, and a

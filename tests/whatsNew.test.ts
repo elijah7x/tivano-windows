@@ -446,6 +446,24 @@ describe("VersionSection, WhatsNewBanner, WhatsNewRow, and SettingsModal compone
     expect(html).toContain("全部发行说明");
   });
 
+  it("renders the v3.5.1 text-only release notes filter with per-category counts", () => {
+    const html = renderInLang(
+      "en",
+      createElement(WhatsNewRow, {
+        digest: whatsNew.en,
+        expanded: true,
+        onToggle: () => {},
+        onOpenReleases: () => {},
+      }),
+    );
+    expect(html).toContain("release-filter-bar");
+    expect(html).toContain(">All</span>");
+    expect(html).toContain('release-filter-count">3<');
+    expect(html).toContain('release-filter-count">2<');
+    expect(html).toContain('release-filter-count">1<');
+    expect(html).toContain('aria-selected="true"');
+  });
+
   it("renders VersionSection inside SettingsModal without disturbing About attribution", () => {
     const info: AppInfo = {
       appVersion: "0.3.0",

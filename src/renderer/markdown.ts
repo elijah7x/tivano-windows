@@ -43,6 +43,8 @@ function isSafeLink(url: string): boolean {
 // schemes and real `scheme://` URLs (http handled by isSafeLink above)
 // still degrade to text. A pseudo-scheme like `Foo.ts:12` has no `//`,
 // so it passes through like frozen's host==nil case.
+let activeMarkdownLabels: MarkdownLabels | undefined;
+
 function isLocalLink(url: string): boolean {
   const trimmed = url.trim();
   if (trimmed.length === 0 || trimmed.length > 2048) return false;
@@ -97,6 +99,15 @@ function inlineTokens(text: string): Token[] {
   return tokens;
 }
 
+/** Explicit markdown links whose targets are local-path candidates. The owning chat resolves these asynchronously in main; only targets that exist render with link affordance in the live app. */
+export function explicitLocalMarkdownLinks(text: string): string[] {
+  const out = new Set<string>();
+  for (const token of inlineTokens(text)) {
+    if (token.kind === "link" && !isSafeLink(token.url) && isLocalLink(token.url)) out.add(token.url);
+  }
+  return [...out];
+}
+
 /**
  * F03 (frozen StreamVeil): the freshly flushed tail of a still-streaming
  * block is wrapped in `.md-veil` spans that dissolve in once, paced by the
@@ -145,6 +156,10 @@ function renderInline(
       case "link":
         if (!isSafeLink(t.url) && !isLocalLink(t.url))
           return createElement("span", { key: k }, t.text);
+        if (!isSafeLink(t.url)) {
+          const exists = activeMarkdownLabels?.localLinkExists?.(t.url);
+          if (activeMarkdownLabels?.localLinkExists && exists !== true) return createElement("span", { key: k }, t.text);
+        }
         return createElement(
           "a",
           { key: k, href: t.url, rel: "noreferrer", "data-md-link": "1" },
@@ -695,6 +710,8 @@ export interface MarkdownLabels {
   /** P1-48: a fenced ```chimera-roles analysis proposal renders as the
    *  review/apply card it stands for, never the raw JSON. */
   renderRoleProposal?: (body: string, streaming: boolean) => ReactNode;
+  localLinkExists?: (url: string) => boolean | undefined;
+  localLinkVersion?: string;
 }
 
 /**
@@ -733,7 +750,7 @@ export function invalidateMarkdownCache(
   labels?: MarkdownLabels,
 ): void {
   const cache = mdCacheFor(labels?.renderDelegation);
-  const key = `${labels?.copy ?? ""}\0${labels?.copied ?? ""}\0${source}`;
+  const key = `${labels?.copy ?? ""}\0${labels?.copied ?? ""}\0${labels?.localLinkVersion ?? ""}\0${source}`;
   cache.delete(key);
 }
 
@@ -757,7 +774,7 @@ export function renderMarkdown(
   const v = streaming ? (veil ?? null) : null;
   if (!streaming) {
     const cache = mdCacheFor(labels?.renderDelegation);
-    const key = `${labels?.copy ?? ""}\0${labels?.copied ?? ""}\0${source}`;
+    const key = `${labels?.copy ?? ""}\0${labels?.copied ?? ""}\0${labels?.localLinkVersion ?? ""}\0${source}`;
     const hit = cache.get(key);
     if (hit) {
       // LRU bump
@@ -796,6 +813,8 @@ function renderBlocks(
   listDepth = 0,
   memoryScope = "",
 ): { nodes: ReactNode[]; starts: number[] } {
+  const previousInlineLabels = activeMarkdownLabels;
+  activeMarkdownLabels = labels;
   const out: ReactNode[] = [];
   const starts: number[] = [];
   let i = start;
@@ -1159,6 +1178,7 @@ function renderBlocks(
       i++;
     }
   }
+  activeMarkdownLabels = previousInlineLabels;
   return { nodes: out, starts };
 }
 

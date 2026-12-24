@@ -11865,3 +11865,52 @@ button.wp-preview.targeted {
 .chat-cue-dot{width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:color-mix(in srgb,var(--text-2) 65%,transparent)}
 .chat-cue-tag.fresh .chat-cue-dot{background:color-mix(in srgb,var(--accent) 85%,transparent)}
 .chat-cue-spin{display:inline-flex;width:10px;height:10px;align-items:center;justify-content:center}
+
+/* v3.5.1 Colophon release-notes filter and hushwood studio page. */
+.colophon-totem { position:relative; display:inline-flex; flex:none; align-items:center; justify-content:center; }
+.colophon-totem > * { position:absolute; inset:0; transition:opacity .22s ease-in-out; }
+.colophon-totem .totem-color, .colophon-totem.family-totem-img { opacity:0; }
+.colophon-totem:hover .totem-color, .version-app-head:hover .totem-color, .hushwood-tool-row:hover .totem-color { opacity:1; }
+.colophon-totem:hover .totem-mono, .version-app-head:hover .totem-mono, .hushwood-tool-row:hover .totem-mono { opacity:0; }
+.version-card { background:transparent !important; border-color:transparent !important; box-shadow:none !important; padding-inline:0 !important; }
+.version-card .chrome-row { padding-inline:0; }
+.release-filter-bar { display:flex; align-items:flex-end; gap:18px; border-bottom:1px solid color-mix(in srgb,currentColor 9%,transparent); margin:2px 0 14px; }
+.release-filter-tab { position:relative; display:inline-flex; align-items:baseline; gap:4px; border:0; background:transparent; color:var(--text-2); padding:0 0 8px; font:inherit; font-size:13px; cursor:pointer; }
+.release-filter-tab:hover { color:var(--text); }
+.release-filter-tab.selected { color:var(--text); font-weight:500; }
+.release-filter-tab::after { content:""; position:absolute; left:0; right:0; bottom:-1px; height:1.5px; border-radius:2px; background:transparent; }
+.release-filter-tab.selected::after { background:color-mix(in srgb,var(--text) 86%,transparent); }
+.release-filter-count { font-size:11px; font-variant-numeric:tabular-nums; opacity:.58; }
+.hushwood-page { position:relative; display:flex; flex-direction:column; gap:28px; min-height:100%; padding:16px 0 28px; }
+.hushwood-hero { position:relative; min-height:330px; display:flex; flex-direction:column; align-items:center; justify-content:center; overflow:hidden; }
+.hushwood-forest { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.hushwood-brand-row,.hushwood-tagline,.hushwood-contact { position:relative; z-index:1; }
+.hushwood-brand-row { display:flex; align-items:center; gap:18px; color:var(--text); }
+.hushwood-seal { display:inline-flex; width:54px; height:54px; }
+.hushwood-wordmark { display:inline-flex; opacity:.9; }
+.hushwood-tagline { margin:18px 0 0; color:var(--text-2); font-size:13px; }
+.hushwood-contact { margin-top:18px; }
+.hushwood-contact-button { display:inline-flex; align-items:center; gap:7px; border:0; background:transparent; color:var(--text-2); font:inherit; font-size:13px; padding:6px 9px; border-radius:9px; cursor:pointer; }
+.hushwood-contact-button:hover { color:var(--text); background:color-mix(in srgb,currentColor 5%,transparent); }
+.hushwood-contact-popover { position:absolute; left:50%; transform:translateX(-50%); top:calc(100% + 8px); width:248px; z-index:5; border:1px solid var(--border); border-radius:14px; padding:13px; background:var(--surface); box-shadow:0 12px 34px rgba(0,0,0,.22); }
+.hushwood-contact-address { font-size:12px; color:var(--text-2); margin-bottom:11px; text-align:center; }
+.hushwood-contact-actions { display:flex; gap:8px; justify-content:center; }
+.hushwood-contact-actions button { border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:999px; background:color-mix(in srgb,currentColor 6%,transparent); color:var(--text); padding:5px 11px; font-size:12px; cursor:pointer; }
+.hushwood-tools { position:relative; z-index:1; display:flex; flex-direction:column; }
+.hushwood-tool-row { min-height:38px; display:grid; grid-template-columns:28px minmax(86px,100px) minmax(0,1fr) 22px; align-items:center; gap:12px; width:100%; border:0; border-radius:10px; background:transparent; color:var(--text); padding:4px 8px; font:inherit; text-align:left; cursor:pointer; }
+.hushwood-tool-row:hover { background:color-mix(in srgb,currentColor 5%,transparent); }
+.hushwood-tool-name { font-size:13px; font-weight:500; white-space:nowrap; }
+.hushwood-tool-detail { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-2); font-size:12px; }
+.hushwood-tool-go { opacity:.18; transition:opacity .16s ease; display:flex; justify-content:center; }
+.hushwood-tool-row:hover .hushwood-tool-go { opacity:.64; }
+.hushwood-website-link { align-self:center; border:0; background:transparent; color:var(--accent,#4f8ef7); font:inherit; font-size:13px; cursor:pointer; padding:4px 8px; }
+
+/* v3.5.1 HushwoodStudioPage header geometry. */
+.hushwood-forest-wrap { height:104px; margin:0 -12px; position:relative; }
+.hushwood-header-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:-10px; position:relative; z-index:2; }
+.hushwood-brand-row { display:inline-flex; align-items:center; gap:11px; border:0; background:transparent; color:var(--text); opacity:.9; padding:4px; font:inherit; cursor:pointer; }
+.hushwood-brand-row:hover { opacity:1; }
+.hushwood-actions { display:flex; align-items:center; gap:10px; }
+.hushwood-sketch-pill { display:inline-flex; align-items:center; gap:6px; min-height:28px; border:1px solid color-mix(in srgb,currentColor 16%,transparent); border-radius:999px; background:color-mix(in srgb,currentColor 4%,transparent); color:var(--text-2); padding:4px 11px; font:inherit; font-size:12.5px; cursor:pointer; }
+.hushwood-sketch-pill:hover, .hushwood-sketch-pill[aria-expanded="true"] { color:var(--text); background:color-mix(in srgb,currentColor 7%,transparent); }
+.hushwood-tools-label { margin:28px 0 8px; color:color-mix(in srgb,var(--text-2) 72%,transparent); font-size:11px; font-weight:500; }

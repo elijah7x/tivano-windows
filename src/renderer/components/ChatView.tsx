@@ -15,6 +15,7 @@ import { LanguageContext, useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
 import { translateError, translateNotice } from "../i18n";
 import {
+  explicitLocalMarkdownLinks,
   invalidateMarkdownCache,
   prewarmMarkdown,
   renderMarkdown,
@@ -650,7 +651,7 @@ export function ChatView(props: {
     if (!el) return;
     setTimelineProgrammaticTop(el, Math.max(0, el.scrollHeight - el.clientHeight));
   }, [setTimelineProgrammaticTop]);
-  const mdLabels = useMemo<MarkdownLabels>(
+  const baseMdLabels = useMemo<MarkdownLabels>(
     () => ({
       copy: t("Copy"),
       copied: t("Copied"),
@@ -659,6 +660,42 @@ export function ChatView(props: {
     }),
     [t, roleProposalCard],
   );
+  const markdownLocalLinkKey = useMemo(
+    () => (thread?.messages ?? [])
+      .flatMap((message) => explicitLocalMarkdownLinks(message.content))
+      .filter((url, index, all) => all.indexOf(url) === index)
+      .join("\0"),
+    [thread?.messages],
+  );
+  const markdownLocalLinks = useMemo(
+    () => (markdownLocalLinkKey ? markdownLocalLinkKey.split("\0") : []),
+    [markdownLocalLinkKey],
+  );
+  const [markdownLocalAnswers, setMarkdownLocalAnswers] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setMarkdownLocalAnswers({});
+    if (!threadId || markdownLocalLinks.length === 0) return;
+    let live = true;
+    for (const url of markdownLocalLinks) {
+      void api().invoke("links:resolve-local", { url, threadId })
+        .then((target) => {
+          if (!live) return;
+          const kind = (target as { kind?: string } | null)?.kind;
+          setMarkdownLocalAnswers((cur) => ({ ...cur, [url]: kind === "file" }));
+        })
+        .catch(() => {
+          if (!live) return;
+          setMarkdownLocalAnswers((cur) => ({ ...cur, [url]: false }));
+        });
+    }
+    return () => { live = false; };
+  }, [threadId, markdownLocalLinkKey]);
+  const markdownLocalAnswerCount = Object.keys(markdownLocalAnswers).length;
+  const mdLabels = useMemo<MarkdownLabels>(() => ({
+    ...baseMdLabels,
+    localLinkExists: (url) => markdownLocalAnswers[url],
+    localLinkVersion: String(threadId ?? "") + ":" + markdownLocalAnswerCount + ":" + markdownLocalLinkKey.length,
+  }), [baseMdLabels, markdownLocalAnswers, markdownLocalAnswerCount, markdownLocalLinkKey, threadId]);
   const liveTurnId = thread?.turn?.id;
   const liveTurnActive = thread?.turn?.status === "running" || thread?.turn?.status === "waiting-approval";
   const foldedTurnMeta = useMemo(() => {

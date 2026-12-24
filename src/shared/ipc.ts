@@ -341,6 +341,7 @@ export const REQUEST_CHANNELS = [
   "approvals:resolve",
   "settings:set",
   "links:open-external",
+  "links:resolve-local",
   "terminals:list",
   "terminals:create",
   "terminals:select",
@@ -861,6 +862,10 @@ export const requestValidators = {
     // P2-31: the chat whose timeline held the link — its working
     // directory resolves a relative local-file target (frozen
     // markdownLinkBase).
+    threadId: vOptional(vId),
+  }),
+  "links:resolve-local": vObject({
+    url: vNonEmptyString(2048),
     threadId: vOptional(vId),
   }),
   // Embedded terminal. No shell/command/path keys exist anywhere in these
