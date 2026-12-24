@@ -66,6 +66,13 @@ await build({
   external: ["node-pty"],
 });
 
+// P1-59: shared Tivano Code runtime sidecar, ported from macOS v3.5.1.
+await build({
+  ...common,
+  entryPoints: [join(root, "runtime/tivano-code/src/main.ts")],
+  outfile: join(out, "main", "tivanoCodeRuntime.cjs"),
+});
+
 await build({
   bundle: true,
   platform: "browser",

@@ -500,6 +500,8 @@ async function makeProvider(): Promise<ProviderAdapter> {
         adapter: new TivanoCodeProvider({
           store: getTivanoCodeStore(),
           dataRoot,
+          lookupBinding: (threadId) => engine!.lookupProviderThread(threadId),
+          bindThread: (threadId, binding) => engine!.bindProviderThread(threadId, binding),
         }),
       },
     ];
