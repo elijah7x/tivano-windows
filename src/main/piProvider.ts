@@ -21,6 +21,7 @@ import type {
   TurnContext,
 } from "./provider";
 import type { CodexModelOption, ProviderThreadBinding } from "../shared/types";
+import type { PiUsageSnapshot } from "../shared/piUsage";
 import {
   PiRpcSession,
   probeOmpModelCatalog,
@@ -52,6 +53,8 @@ export interface PiProviderOptions {
   bindThread?: (localThreadId: string, binding: ProviderThreadBinding) => Promise<void>;
   openDetachedTurn?: (localThreadId: string) => PiDetachedTurnOpening | undefined;
   onSessionExited?: (localThreadId: string, error?: string, replacementTurnId?: string) => void;
+  /** Frozen ThreadRuntime .piUsage handling: usage is session-level, not turn-level. */
+  onPiUsage?: (localThreadId: string, snapshot: PiUsageSnapshot | undefined) => void;
   /** Thread-level notices outside any live turn (notably compaction after its turn settled). */
   onThreadNotice?: (localThreadId: string, text: string, level: "info" | "warning" | "error") => void;
   /** Test seam and future cached-catalog seam; production uses the real probe. */
@@ -342,6 +345,10 @@ export class PiProvider implements ProviderAdapter {
           created.current = current;
           opened.registerHandle(this.turnHandle(created, current, opened.callbacks));
         }
+      }
+      if (event.type === "piUsage" && this.opts.onPiUsage) {
+        this.opts.onPiUsage(ctx.threadId, event.snapshot);
+        return;
       }
       if (!current) return;
       if (event.type === "exited" && exitHandledAtSessionLevel) {

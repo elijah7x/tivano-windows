@@ -67,35 +67,6 @@ const PERSIST_MAX_GRANTS = 10_000;
 const PERSIST_MAX_FOLLOWUPS = 32; // per thread — bounded queue (F08)
 
 const vTs = vNumber(0);
-const vPiUsageWindow = vObject({
-  id: vNonEmptyString(80),
-  title: vNonEmptyString(120),
-  percent: vNumber(0, 100),
-  resetsAt: vOptional(vTs),
-  detail: vOptional(vMaxString(160)),
-  detailKind: vOptional(vEnum(["credits", "calls"] as const)),
-  detailRemaining: vOptional(vMaxString(40)),
-  detailTotal: vOptional(vMaxString(40)),
-});
-const vPiUsageSnapshot = vObject({
-  providerID: vNonEmptyString(120),
-  providerName: vOptional(vNonEmptyString(120)),
-  source: vOptional(vNonEmptyString(40)),
-  planName: vOptional(vNonEmptyString(120)),
-  windows: vArray(vPiUsageWindow, 12),
-  problem: vOptional(vMaxString(240)),
-  problemKind: vOptional(vEnum(["authentication", "unavailable", "noWindows"] as const)),
-  creditsInfo: vOptional(vObject({
-    total: vNumber(),
-    currency: vMaxString(16),
-    toppedUp: vOptional(vNumber()),
-    granted: vOptional(vNumber()),
-    monthly: vOptional(vNumber()),
-    isUsable: vBoolean,
-  })),
-  fetchedAt: vOptional(vTs),
-  refreshable: vBoolean,
-});
 const vMessageRole = vEnum(["user", "assistant", "system"] as const);
 const vMessageStatus = vEnum(["done", "streaming", "interrupted", "error", "denied", "cancelled"] as const);
 const vApprovalStatus = vEnum(["pending", "resolved", "expired"] as const);
@@ -350,9 +321,6 @@ const vThread = vObject({
       windowTokens: vOptional(vInt(1, Number.MAX_SAFE_INTEGER)),
     }),
   ),
-  piUsage: vOptional(vPiUsageSnapshot),
-  piSessionTokens: vOptional(vInt(0, 1_000_000_000)),
-  piSessionCostUSD: vOptional(vNumber(0, 1_000_000)),
   // F11: thread-bound worktree directory — optional for pre-F11 stores.
   // The value is a path main created; re-verified live before any use.
   worktreeDir: vOptional(vNonEmptyString(2048)),
@@ -912,9 +880,6 @@ const vThreadHead = vObject({
       windowTokens: vOptional(vInt(1, Number.MAX_SAFE_INTEGER)),
     }),
   ),
-  piUsage: vOptional(vPiUsageSnapshot),
-  piSessionTokens: vOptional(vInt(0, 1_000_000_000)),
-  piSessionCostUSD: vOptional(vNumber(0, 1_000_000)),
   worktreeDir: vOptional(vNonEmptyString(2048)),
   branch: vOptional(vNonEmptyString(240)),
   continuation: vOptional((v): ThreadContinuation | undefined => {

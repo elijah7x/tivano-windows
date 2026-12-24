@@ -584,13 +584,12 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     });
   });
 
-  it("resumes only when the persisted external-account fingerprint matches the current default Claude login", async () => {
+  it("resumes a legacy same-home binding in the current default Claude account", async () => {
     const home = mkdtempSync(join(tmpdir(), "tivano-claude-external-"));
     roots.push(home);
     writeFileSync(join(home, ".claude.json"), JSON.stringify({
       oauthAccount: { accountUuid: "acct-external", organizationUuid: "org-external", emailAddress: "old@example.com" },
     }));
-    const fingerprint = externalAccountFingerprintKey("claude", home);
     const identity = { accountID: "acct-external", organizationID: "org-external", email: "old@example.com" };
     const binding: ProviderThreadBinding = {
       providerId: "claude",
@@ -600,7 +599,6 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
       claudeAccountId: "account-external",
       claudeUsesDefaultAccount: true,
       claudeIdentity: identity,
-      externalAccountKey: fingerprint,
       schemaPin: CLAUDE_STREAM_JSON_PIN,
       cliVersion: "fixture",
       savedAt: 1,
@@ -628,8 +626,8 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     const { cb } = collect();
     provider.start(ctx("resume"), cb);
     await waitForUser(child);
-    // The fingerprint is the account proof for the external default login; no
-    // separate managed-account validation runs for it.
+    // v3.5.1 does not pre-refuse a pre-migration row without account proof;
+    // no separate managed-account validation runs for the external default login.
     expect(seen).toEqual([]);
     expect(specs[0]?.args).toContain("--resume");
     expect(specs[0]?.env.CLAUDE_CONFIG_DIR).toBe(home);

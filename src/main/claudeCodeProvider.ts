@@ -408,15 +408,12 @@ class ClaudeSession {
     if (binding?.providerId !== CLAUDE_PROVIDER_ID || binding.schemaPin !== CLAUDE_STREAM_JSON_PIN) return undefined;
     if (this.provider.config.mode !== "real") return binding;
     // v3.5.1 external-account ownership: a managed/legacy account home can
-    // never retarget a launch. Only a binding from the current default CLI home
-    // with the same account-metadata key may resume; every other row starts a
-    // fresh conversation under the external account now signed in.
+    // never retarget a launch. Within the current default CLI home the
+    // fingerprint restarts live sessions after a login change; it does not
+    // pre-refuse a persisted resume, so pre-migration rows remain resumable.
     const home = this.provider.claudeHomeForLaunch();
     if (comparableHome(binding.codexHomeId) !== comparableHome(home)) return undefined;
-    const currentKey = externalAccountFingerprintKey("claude", home);
-    return binding.externalAccountKey !== undefined && binding.externalAccountKey === currentKey
-      ? binding
-      : undefined;
+    return binding;
   }
 
   /** Resolve the launch account exactly once per process. A resumed binding

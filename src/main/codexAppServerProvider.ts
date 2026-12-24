@@ -1496,7 +1496,7 @@ class CodexSession {
     const priorBinding = this.ephemeral ? undefined : this.provider.lookupBinding(this.localThreadId);
     // v3.5.1 external-account ownership: launches always use the CLI's current
     // default home. A binding never retargets the launch into a retired managed
-    // account home; sameness is decided by the external account key below.
+    // account home; provider-owned resume is then attempted from that home.
     const spec = this.provider.buildSpec(this.workspace.directory);
     const expectedCodexHome = spec.env?.CODEX_HOME ?? cfg.codexHome;
     const sessionCodexHomeId = spec.env?.CODEX_HOME ?? cfg.codexHomeId;
@@ -1507,11 +1507,11 @@ class CodexSession {
       if (!binding || binding.providerId !== CODEX_PROVIDER_ID || binding.schemaPin !== CODEX_SCHEMA_PIN) return undefined;
       if (binding.codexHomeId !== sessionCodexHomeId || binding.cwd !== this.workspacePhys()) return undefined;
       if (cfg.mode !== "real") return binding;
-      // Legacy rows have no account proof, and an unreadable current profile is
-      // not proof either: both start a fresh conversation rather than guessing.
-      return binding.externalAccountKey !== undefined && binding.externalAccountKey === externalAccountKey
-        ? binding
-        : undefined;
+      // v3.5.1 uses the external fingerprint to restart a live session and
+      // reset account-scoped limits, not to pre-refuse a persisted resume.
+      // Legacy rows therefore remain resumable; the provider itself decides
+      // whether a cross-account resume is valid.
+      return binding;
     };
     let rpc: CodexRpc | null = null;
     const transport = new StdioTransport<CodexMessage>(

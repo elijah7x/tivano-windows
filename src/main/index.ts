@@ -825,6 +825,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
             bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
             openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
             onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
+            onPiUsage: (tid, snapshot) => engine!.onPiUsageSnapshot(tid, snapshot),
             onThreadNotice: (tid, text, level) => engine!.onThreadNotice(tid, text, level),
           }),
         });

@@ -965,7 +965,7 @@ describe("scripted wire — protocol precision", () => {
     await p.dispose();
   });
 
-  it("real mode resumes a binding only when its external-account key matches the CLI login", async () => {
+  it("real mode resumes a same-home binding in the current external CLI account", async () => {
     const child = new ScriptedChild();
     const home = realpathSync(mkdtempSync(join(tmpdir(), "tivano-codex-external-")));
     roots.push(home);
@@ -1001,7 +1001,7 @@ describe("scripted wire — protocol precision", () => {
     await p.dispose();
   });
 
-  it("real mode ignores legacy or wrong-account bindings and starts a fresh external-account conversation", async () => {
+  it("real mode still attempts provider-owned resume for legacy or wrong-account bindings", async () => {
     for (const externalAccountKey of [undefined, "0".repeat(64)]) {
       const child = new ScriptedChild();
       const home = realpathSync(mkdtempSync(join(tmpdir(), "tivano-codex-external-")));
@@ -1032,8 +1032,9 @@ describe("scripted wire — protocol precision", () => {
       const init = await child.next();
       child.write({ id: init.id as number, result: { userAgent: "f", codexHome: home, platformFamily: "u", platformOs: "o" } });
       await child.next();
-      const start = await child.next();
-      expect(start.method).toBe("thread/start");
+      const resume = await child.next();
+      expect(resume.method).toBe("thread/resume");
+      expect((resume.params as { threadId: string }).threadId).toBe("cx-wrong-account");
       await p.dispose();
     }
   });

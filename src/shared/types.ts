@@ -853,8 +853,8 @@ export interface ProviderThreadBinding {
     email: string;
   } | undefined;
   /** v3.5.1: one-way key of the external CLI account metadata at bind time.
-   *  A sign-out/sign-in changes it and forbids resuming the old conversation
-   *  into a different account. */
+   *  A sign-out/sign-in changes it; live sessions compare the current key
+   *  before their next launch while provider-owned resume remains attempted. */
   externalAccountKey?: string | undefined;
   /** Protocol pin the binding was created under. */
   schemaPin: string;

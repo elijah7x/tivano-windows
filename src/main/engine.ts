@@ -2766,6 +2766,7 @@ export class Engine {
   onProviderSessionExited(threadId: string, error?: string, replacementTurnId?: string): void {
     const thread = this.store.state.threads.find((t) => t.id === threadId);
     if (!thread) return;
+    this.clearPiSessionUsage(thread);
     const active = this.hydraBackgroundTasks.get(thread.id) ?? [];
     const liveTurn =
       thread.turn &&
@@ -2812,12 +2813,28 @@ export class Engine {
     return tasks;
   }
 
+  /** Frozen releaseSession: Pi usage and per-session spend belong to the live
+   *  provider session only. They are never persisted and are reset whenever
+   *  that session is released, reset, rewound, switched or replaced. */
+  private clearPiSessionUsage(thread: ChatThread): void {
+    if (thread.piUsage === undefined && thread.piSessionTokens === undefined && thread.piSessionCostUSD === undefined) return;
+    delete thread.piUsage;
+    delete thread.piSessionTokens;
+    delete thread.piSessionCostUSD;
+    thread.updatedAt = Date.now();
+    this.store.update(() => {});
+    this.emit({ type: "thread-updated", thread });
+  }
+
   /** End one provider-side session after mirroring the frozen stopped-task
    *  failure into the thread. Deleting a thread can race the store removal;
    *  in that case there is no timeline left to receive the row. */
   private endProviderSession(threadId: string, deleteProviderData = false, binding?: ProviderThreadBinding): void {
     const thread = this.store.state.threads.find((t) => t.id === threadId);
-    if (thread) this.captureStoppedBackgroundTasks(thread, thread.turn?.id);
+    if (thread) {
+      this.clearPiSessionUsage(thread);
+      this.captureStoppedBackgroundTasks(thread, thread.turn?.id);
+    }
     if (deleteProviderData) this.provider.deleteSessionData?.(threadId, binding);
     this.provider.endSession?.(threadId);
   }
@@ -7581,6 +7598,18 @@ export class Engine {
     const thread = this.mustThread(threadId);
     const owningAdapter = this.adapterForThread(thread) ?? this.provider;
     owningAdapter.refreshUsage?.(threadId);
+  }
+
+  /** Frozen ThreadRuntime .piUsage handling: usage snapshots are session-level
+   *  events, so an idle refresh reaches the thread even when no turn is live. */
+  onPiUsageSnapshot(threadId: string, snapshot: import("../shared/piUsage").PiUsageSnapshot | undefined): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    if (!thread || (thread.provider ?? "codex") !== "pi") return;
+    if (snapshot) thread.piUsage = snapshot;
+    else delete thread.piUsage;
+    thread.updatedAt = Date.now();
+    this.store.update(() => {});
+    this.emit({ type: "thread-updated", thread });
   }
 
   /**

@@ -167,6 +167,8 @@ describe("Pi line-RPC session through the offline fake peer", () => {
   it("starts with the gate extension, streams text/thinking/tools/usage, and completes", async () => {
     const { workspace, logPath, support } = tempWorkspace("basic");
     const provider = makeProvider(workspace, logPath, support);
+    const usageEvents: Array<Record<string, unknown> | undefined> = [];
+    (provider as unknown as { opts: { onPiUsage?: (id: string, snapshot: Record<string, unknown> | undefined) => void } }).opts.onPiUsage = (_id, snapshot) => { usageEvents.push(snapshot); };
     const { cb, state } = callbacks();
     provider.start(turnContext(workspace, "basic"), cb);
     await expect(state.terminal).resolves.toBe("done");
@@ -432,11 +434,14 @@ describe("Pi line-RPC session through the offline fake peer", () => {
   it("parses Pi usage status, accumulates per-message spend/cost and debounces refresh", async () => {
     const { workspace, logPath, support } = tempWorkspace("pi-usage");
     const provider = makeProvider(workspace, logPath, support);
+    const usageEvents: Array<Record<string, unknown> | undefined> = [];
+    (provider as unknown as { opts: { onPiUsage?: (id: string, snapshot: Record<string, unknown> | undefined) => void } }).opts.onPiUsage = (_id, snapshot) => { usageEvents.push(snapshot); };
     const { cb, state } = callbacks();
     const handle = provider.start(turnContext(workspace, "pi-usage"), cb);
     await expect(state.terminal).resolves.toBe("done");
-    expect(state.piUsage).toHaveLength(1);
-    expect(state.piUsage[0]).toMatchObject({
+    expect(state.piUsage).toHaveLength(0);
+    expect(usageEvents).toHaveLength(1);
+    expect(usageEvents[0]).toMatchObject({
       providerID: "synthetic",
       providerName: "Synthetic Pi",
       refreshable: true,
@@ -449,6 +454,9 @@ describe("Pi line-RPC session through the offline fake peer", () => {
     handle.refreshUsage?.();
     handle.refreshUsage?.();
     await waitFor(() => readLog(logPath).filter((row) => row.type === "inbound" && (row.row as { message?: string }).message === "/tivano-usage-refresh").length === 1 ? true : undefined);
+    await waitFor(() => usageEvents.length === 2 ? true : undefined);
+    expect(usageEvents[1]).toMatchObject({ windows: [{ id: "5h", percent: 55 }], creditsInfo: { total: 6.25 } });
+    expect(state.piUsage).toHaveLength(0);
     await disposeProvider(provider);
   }, 15000);
 
