@@ -5,7 +5,8 @@
 import { createCodemodeExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 // Node resolves the wasm as a real package asset.
 import { join } from "node:path";
-// The build copies quickjs-wasi/quickjs.wasm beside this CJS sidecar; import.meta is empty in CJS.\nconst quickjsWasmPath = join(__dirname, "quickjs.wasm");
+// The build copies quickjs-wasi/quickjs.wasm beside this CJS sidecar; import.meta is empty in CJS.
+const quickjsWasmPath = join(__dirname, "quickjs.wasm");
 // Not exported by the package: only Pi's own Bun entry calls it. It has to be the same module instance
 // the codemode tool reads the path from (`codemode_nested_calls` fails if a Pi upgrade moves it).
 import { setEmbeddedQuickJSWasmPath } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/config.js";

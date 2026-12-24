@@ -35,6 +35,7 @@ module.exports = {
     "dist/main/index.cjs",
     "dist/main/ptyHost.cjs",
     "dist/main/tivanoCodeRuntime.cjs",
+    "dist/main/codemode-worker.js",
     "dist/main/quickjs.wasm",
     "dist/preload/index.cjs",
     "dist/renderer/index.html",

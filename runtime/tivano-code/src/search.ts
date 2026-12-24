@@ -1,10 +1,10 @@
 // `grep` and `find` without ripgrep and fd: Pi downloads those two on first use, and Tivano ships and
 // fetches neither. Same names, schemas, and output as Pi's tools, on what every Mac has: files come
-// from Git (so .gitignore holds) or a directory walk, and contents are searched by the system grep, in
-// its own processes, so a slow pattern can be stopped and never holds up the other sessions.
+// from Git (so .gitignore holds) or a directory walk, and contents are searched by the runtime
+// itself so the default tool works on Windows without a Unix grep binary.
 
-import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, createReadStream, existsSync, lstatSync, openSync, readSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import { createInterface } from "node:readline";
@@ -24,12 +24,9 @@ import { computeLineHash32, HASH_DICT, type ObservedHashStore } from "./hashline
 /** Small Node-compatible glob matcher for Pi file patterns. */
 function globMatches(pattern: string, subject: string): boolean { const escaped = pattern.replace(/[.+^$(){}|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*").replace(/\?/g, "."); return new RegExp("^" + escaped + "$", "u").test(subject); }
 
-const GREP = "/usr/bin/grep";
 /** Directories a walk outside Git never enters; inside Git, .gitignore decides. */
 const SKIPPED_DIRECTORIES = new Set([".git", "node_modules", ".build", "build"]);
 const MAX_FILES = 100_000;
-const FILES_PER_GREP = 200;
-const PARALLEL_GREPS = 4;
 const TIMEOUT_MS = 30_000;
 const DEFAULT_MATCHES = 100;
 const MAX_LINE_LENGTH = 500;
@@ -122,57 +119,100 @@ interface GrepLine {
 	isMatch: boolean;
 }
 
-interface RawGrepLine {
-	file: string;
-	line: number;
-	text: string;
-	isMatch: boolean;
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** One grep process over `files`; resolves when it ends, rejects on a pattern it refuses. */
-function runGrep(
-	args: string[],
-	files: string[],
-	cwd: string,
+/** POSIX-ish ERE translation for the Pi grep surface. JavaScript's RegExp already
+ *  covers the common ERE operators; the named character classes need expansion. */
+function compileSearchPattern(pattern: string, literal: boolean | undefined, ignoreCase: boolean | undefined): RegExp {
+	if (literal) return new RegExp(escapeRegExp(pattern), ignoreCase ? "i" : "");
+	const classes: Record<string, string> = {
+		"[:alpha:]": "A-Za-z",
+		"[:alnum:]": "A-Za-z0-9",
+		"[:digit:]": "0-9",
+		"[:lower:]": "a-z",
+		"[:upper:]": "A-Z",
+		"[:space:]": "\\s",
+		"[:blank:]": " \\t",
+		"[:xdigit:]": "A-Fa-f0-9",
+	};
+	let source = pattern;
+	for (const [name, expansion] of Object.entries(classes)) source = source.split(name).join(expansion);
+	try {
+		return new RegExp(source, ignoreCase ? "i" : "");
+	} catch (error) {
+		throw new Error(`Invalid search: ${(error as Error).message}`);
+	}
+}
+
+/** grep -I treats a file with NUL bytes in its first block as binary. */
+function isBinaryFile(path: string): boolean {
+	try {
+		const fd = openSync(path, "r");
+		try {
+			const buffer = Buffer.alloc(8192);
+			const bytes = readSync(fd, buffer, 0, buffer.length, 0);
+			return buffer.subarray(0, bytes).includes(0);
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		// grep -s keeps unreadable files quiet.
+		return true;
+	}
+}
+
+/** Stream one regular file and emit match/context lines in file order. */
+async function scanGrepFile(
+	fullPath: string,
+	displayPath: string,
+	pattern: RegExp,
+	context: number,
 	signal: AbortSignal,
-	children: Set<ChildProcess>,
-	onLine: (line: RawGrepLine) => void,
+	observedHashes: ObservedHashStore | undefined,
+	onLine: (line: GrepLine) => void,
 ): Promise<void> {
-	return new Promise((done, reject) => {
-		const child = spawn(GREP, [...args, "--", ...files], {
-			cwd,
-			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, GREP_OPTIONS: "", LC_ALL: "en_US.UTF-8" },
-			signal,
-		});
-		children.add(child);
-		let stderr = "";
-		child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-		const lines = createInterface({ input: child.stdout });
-		lines.on("line", (raw) => {
-			// `--null` ends the file name, then "12:" starts a match and "12-" a context line.
-			const end = raw.indexOf("\0");
-			const parsed = end < 0 ? null : /^(\d+)([:-])/.exec(raw.slice(end + 1, end + 24));
-			if (!parsed) return;
-			onLine({
-				file: raw.slice(0, end),
-				line: Number(parsed[1]),
-				text: raw.slice(end + 1 + parsed[0].length),
-				isMatch: parsed[2] === ":",
-			});
-		});
-		child.on("error", (error) => {
-			children.delete(child);
-			reject(error);
-		});
-		child.on("close", (code) => {
-			children.delete(child);
-			// 1 is no match; a stopped child has no code; -s keeps unreadable files quiet, so what is
-			// left on stderr is about the pattern.
-			if (code !== null && code > 1 && stderr.trim()) reject(new Error(stderr.trim().replace(/^grep: /, "Invalid search: ")));
-			else done();
-		});
-	});
+	signal.throwIfAborted();
+	if (isBinaryFile(fullPath)) return;
+	const before: { line: number; text: string }[] = [];
+	let trailingContext = 0;
+	let lineNumber = 0;
+	const emit = (line: number, text: string, isMatch: boolean) => {
+		const clean = text.replaceAll(String.fromCharCode(13), "");
+		const hash32 = computeLineHash32(line, clean);
+		const hash = HASH_DICT[hash32 & 0xff]!;
+		if (observedHashes) observedHashes.recordLines(canonical(fullPath), [[line, hash32]]);
+		const storedText = clean.length > MAX_LINE_LENGTH * 4 ? clean.slice(0, MAX_LINE_LENGTH * 4) : clean;
+		onLine({ file: displayPath, line, hash, text: storedText, isMatch });
+	};
+	const stream = createReadStream(fullPath, { encoding: "utf8" });
+	try {
+		const lines = createInterface({ input: stream, crlfDelay: Infinity });
+		for await (const raw of lines) {
+			signal.throwIfAborted();
+			lineNumber++;
+			const text = raw.replaceAll(String.fromCharCode(13), "");
+			pattern.lastIndex = 0;
+			const isMatch = pattern.test(text);
+			if (isMatch) {
+				for (const row of before) emit(row.line, row.text, false);
+				before.length = 0;
+				emit(lineNumber, text, true);
+				trailingContext = context;
+			} else if (trailingContext > 0) {
+				emit(lineNumber, text, false);
+				trailingContext--;
+			} else if (context > 0) {
+				before.push({ line: lineNumber, text });
+				if (before.length > context) before.shift();
+			}
+		}
+	} catch {
+		// grep -s suppresses per-file read errors; other files still search.
+	} finally {
+		stream.destroy();
+	}
 }
 
 async function grep(
@@ -199,52 +239,29 @@ async function grep(
 			}
 		}
 
-		// -r skips symlinks among the listed files, which could lead out of the project. A single
-		// file was named by the call itself, so its link is followed.
-		const args = ["-nHIs", "--null", "--color=never", input.literal ? "-F" : "-E"];
-		if (isDirectory) args.push("-r");
-		if (input.ignoreCase) args.push("-i");
-		if (context > 0) args.push("-C", String(context));
-		args.push("-m", String(limit + 1), "-e", input.pattern);
-
-		// A few processes at a time; each batch keeps its own lines, so the order stays the files'.
-		const batches: GrepLine[][] = [];
-		for (let start = 0; start < list.files.length; start += FILES_PER_GREP) batches.push([]);
-		const children = new Set<ChildProcess>();
-		let next = 0;
-		const worker = async () => {
-			while (next < batches.length) {
-				const index = next++;
-				const lines = batches[index]!;
-				let matches = 0;
-				const files = list.files.slice(index * FILES_PER_GREP, (index + 1) * FILES_PER_GREP);
-				// Leading "./" keeps a file named like an option a file.
-				await runGrep(args, isDirectory ? files.map((file) => `./${file}`) : files, isDirectory ? target : cwd, deadline.signal, children, (line) => {
-					// One match past the limit proves there are more; the rest is never shown.
-					if (matches > limit) return;
-					if (line.isMatch) matches++;
-					const rawLine = line.text.replace(/\r$/, "");
-					const hash32 = computeLineHash32(line.line, rawLine);
-					const hash = HASH_DICT[hash32 & 0xff]!;
-					if (observedHashes) {
-						const fullPath = isDirectory ? join(target, line.file.replace(/^\.\//, "")) : target;
-						observedHashes.recordLines(canonical(fullPath), [[line.line, hash32]]);
-					}
-					const storedText = rawLine.length > MAX_LINE_LENGTH * 4 ? rawLine.slice(0, MAX_LINE_LENGTH * 4) : rawLine;
-					lines.push({ ...line, hash, text: storedText });
-				});
-				// Enough matches in the batches already started: later ones could only follow them.
-				if (matches > limit) next = batches.length;
+		const pattern = compileSearchPattern(input.pattern, input.literal, input.ignoreCase);
+		const lines: GrepLine[] = [];
+		let matches = 0;
+		for (const file of list.files) {
+			const fullPath = isDirectory ? join(target, file) : target;
+			if (isDirectory) {
+				try {
+					const stat = lstatSync(fullPath);
+					if (stat.isSymbolicLink() || !stat.isFile()) continue;
+				} catch {
+					continue;
+				}
 			}
-		};
-		try {
-			await Promise.all(Array.from({ length: PARALLEL_GREPS }, worker));
-		} catch (error) {
-			for (const child of children) child.kill();
-			throw error;
+			const shown = isDirectory ? `./${file}` : basename(target);
+			const beforeCount = lines.length;
+			await scanGrepFile(fullPath, shown, pattern, context, deadline.signal, observedHashes, (line) => lines.push(line));
+			for (const line of lines.slice(beforeCount)) if (line.isMatch) matches++;
+			// One match past the limit proves there are more; finishing this file
+			// preserves its trailing context without scanning the rest of the tree.
+			if (matches > limit) break;
 		}
 
-		return grepResult(batches.flat(), limit, context, list.truncated, (file) => (isDirectory ? file.replace(/^\.\//, "") : basename(target)));
+		return grepResult(lines, limit, context, list.truncated, (file) => (isDirectory ? file.replace(/^\.\//, "") : basename(target)));
 	} catch (error) {
 		throw deadline.error(error);
 	}

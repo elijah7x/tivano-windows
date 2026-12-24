@@ -11,7 +11,7 @@
 // IPC flag can mint it).
 
 import { build } from "esbuild";
-import { mkdirSync, copyFileSync, chmodSync, statSync } from "node:fs";
+import { mkdirSync, copyFileSync, chmodSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -71,7 +71,26 @@ await build({
   ...common,
   entryPoints: [join(root, "runtime/tivano-code/src/main.ts")],
   outfile: join(out, "main", "tivanoCodeRuntime.cjs"),
+  define: { PI_BUNDLED_NODE: "true" },
 });
+
+// Pi resolves a bundled-Node codemode worker as codemode-worker.js beside the
+// runtime bundle and runs it from memory. Keep it a separate entrypoint just
+// like the upstream runtime build's worker.ts entry.
+await build({
+  ...common,
+  entryPoints: [join(root, "runtime/tivano-code/src/extensions/codemode/worker.ts")],
+  outfile: join(out, "main", "codemode-worker.js"),
+});
+
+// esbuild's CJS import.meta shim is an empty object, while Pi's shared ESM
+// config expects import.meta.url for package/asset resolution. The sidecar is
+// always launched as a real file, so point that shim at the executable file.
+const runtimeBundle = join(out, "main", "tivanoCodeRuntime.cjs");
+writeFileSync(runtimeBundle, readFileSync(runtimeBundle, "utf8").replace(
+  /import_meta\d* = \{\};/g,
+  (match) => match.replace("{}", '{ url: require("url").pathToFileURL(process.argv[1] || __filename).href }'),
+));
 
 copyFileSync(join(root, "node_modules/quickjs-wasi/quickjs.wasm"), join(out, "main", "quickjs.wasm"));
 

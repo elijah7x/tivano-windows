@@ -12,8 +12,10 @@ import { existsSync, mkdirSync, readFileSync, copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CodexModelOption, ProviderThreadBinding } from "../shared/types";
 import { splitTivanoCodeModelId, tivanoCodeFullModelId, type TivanoCodeEndpoint, type TivanoCodeModelSpec } from "../shared/tivanoCode";
-import type { AdapterDisposeResult, ProviderAdapter, ProviderCallbacks, ProviderDescriptor, ProviderTurnHandle, TurnContext } from "./provider";
+import type { AdapterDisposeResult, ProviderAdapter, ProviderCallbacks, ProviderDescriptor, ProviderTurnHandle, TextGenerationOptions, TurnContext } from "./provider";
+import { buildCommitMessagePrompt, buildRefreshedTitlePrompt, buildThreadTitlePrompt, extractRefreshedTitle, extractTitle } from "../shared/textGen";
 import { fallbackTivanoCodeModel } from "./tivanoCodeCatalog";
+import { streamTivanoCode, type TivanoCodeFetch } from "./tivanoCodeTransport";
 import type { TivanoCodeStore } from "./tivanoCodeStore";
 import { TivanoCodeRuntimeHost, type TivanoCodeRuntimeChannel } from "./tivanoCodeRuntimeHost";
 
@@ -143,6 +145,7 @@ interface SessionEntry {
   opening?: Promise<void>;
   modelKey?: string;
   effort?: string | null;
+  sessionGrants?: Set<string>;
 }
 
 interface ActiveTurn {
@@ -153,6 +156,7 @@ interface ActiveTurn {
   seq: number;
   reasoning: Map<string, string>;
   tools: Map<string, { kind: "command" | "read" | "search" | "edit" | "mcp" | "web" | "agent" | "other"; title?: string }>;
+  activeGrantScopes?: Map<string, string>;
   error?: string;
 }
 
@@ -302,7 +306,14 @@ export class TivanoCodeProvider implements ProviderAdapter {
     entry.opening = channel.request(open, 30_000).then((response) => {
       if (response.success !== true) throw new Error(str(response.error) ?? "The Tivano Code runtime could not open the session.");
     });
-    await entry.opening;
+    try {
+      await entry.opening;
+    } catch (error) {
+      if (this.sessions.get(ctx.threadId) === entry) this.sessions.delete(ctx.threadId);
+      entry.detach();
+      channel.close();
+      throw error;
+    }
     if (!resume && this.options.bindThread) {
       await this.options.bindThread(ctx.threadId, {
         providerId: "tivanoCode", codexThreadId: sessionID, cwd: ctx.workspace!.directory,
@@ -412,7 +423,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
       return;
     }
     if (type === "agent_end") {
-      if (line.willRetry === true) return;
+      if (line.willRetry === true) { delete turn.error; return; }
       const error = str(line.error) ?? turn.error;
       this.finish(turn, error ? "failed" : turn.cancelled ? "interrupted" : "completed", error);
     }
@@ -452,13 +463,22 @@ export class TivanoCodeProvider implements ProviderAdapter {
     let title = str(line.title) ?? "Allow this action?";
     let detail = str(line.message) ?? "";
     const prefix = "tivano-gate ";
+    let grantScope = "tool";
     if (title.startsWith(prefix)) {
       try {
         const payload = JSON.parse(title.slice(prefix.length)) as Json;
-        title = str(payload.title) ?? str(payload.toolName) ?? str(payload.kind) ?? "Allow this action?";
+        grantScope = str(payload.kind) ?? "tool";
+        entry.sessionGrants ??= new Set<string>();
+        if (entry.sessionGrants.has(grantScope)) {
+          entry.channel.send({ type: "extension_ui_response", id, value: "Allow" });
+          return;
+        }
+        title = str(payload.title) ?? str(payload.toolName) ?? grantScope ?? "Allow this action?";
         detail = bounded(JSON.stringify(payload.input ?? payload), 4000);
       } catch { /* keep title */ }
     }
+    turn.activeGrantScopes ??= new Map<string, string>();
+    turn.activeGrantScopes.set(id, grantScope);
     turn.cb.onApproval({
       kind: /command|bash|shell/iu.test(title + detail) ? "command" : "action", headline: "Allow this action?", title,
       ...(detail ? { detail } : {}), symbol: "shield", providerKey: id,
@@ -481,6 +501,8 @@ export class TivanoCodeProvider implements ProviderAdapter {
 
   start(ctx: TurnContext, callbacks: ProviderCallbacks): ProviderTurnHandle {
     if (!ctx.workspace) throw new Error("WORKSPACE_NOT_CONFIGURED: Tivano Code requires an authorized workspace");
+    const busy = this.sessions.get(ctx.threadId)?.current;
+    if (busy && !busy.terminal) throw new Error("Tivano Code is still on the last turn.");
     const resolved = this.resolveModel(ctx.model);
     if (!resolved) throw new Error("No API key is configured. Add one in Settings › Provider management › Tivano Code.");
     const turn: ActiveTurn = { cancelled: false, terminal: false, ctx, cb: callbacks, seq: 0, reasoning: new Map(), tools: new Map() };
@@ -488,6 +510,8 @@ export class TivanoCodeProvider implements ProviderAdapter {
     queueMicrotask(() => void (async () => {
       try {
         entry = await this.entryFor(ctx, resolved);
+        if (turn.cancelled) { entry.channel.send({ type: "abort", id: `abort-${randomUUID()}` }); return; }
+        if (entry.current && !entry.current.terminal) throw new Error("Tivano Code is still on the last turn.");
         entry.current = turn;
         callbacks.onModelReport?.(tivanoCodeFullModelId(resolved.endpoint.id, resolved.model.id), ctx.effort ?? resolved.model.defaultEffort ?? null);
         // Every live turn refreshes the mutable gate before prompting; the runtime
@@ -529,6 +553,10 @@ export class TivanoCodeProvider implements ProviderAdapter {
       resume: (approved, optionId, providerKey) => {
         if (!providerKey || !entry) return;
         const value = approved ? (optionId ?? "Allow") : "Deny";
+        if (approved && value === "Allow for session") {
+          entry.sessionGrants ??= new Set<string>();
+          entry.sessionGrants.add(turn.activeGrantScopes?.get(providerKey) ?? "tool");
+        }
         entry.channel.send({ type: "extension_ui_response", id: providerKey, value });
         callbacks.onApprovalAnswerWritten?.(providerKey);
       },
@@ -543,6 +571,43 @@ export class TivanoCodeProvider implements ProviderAdapter {
         callbacks.onQuestionAnswered?.(providerKey);
       },
     };
+  }
+
+  async generateTitle(message: string, options?: TextGenerationOptions): Promise<string | null> {
+    const prompt = options?.refresh
+      ? buildRefreshedTitlePrompt(options.refresh.currentTitle, options.refresh.context)
+      : buildThreadTitlePrompt(message);
+    const raw = await this.generatePlainText(prompt, options);
+    if (!raw) return null;
+    return options?.refresh ? extractRefreshedTitle(options.refresh.currentTitle, raw) : extractTitle(raw);
+  }
+
+  async generateCommitMessage(summary: string, patch: string, instructions: string, options?: TextGenerationOptions): Promise<string | null> {
+    const raw = await this.generatePlainText(buildCommitMessagePrompt(summary, patch, instructions), options);
+    const cleaned = raw?.replace(/```/g, "").trim();
+    return cleaned || null;
+  }
+
+  private async generatePlainText(prompt: string, options?: TextGenerationOptions): Promise<string | null> {
+    const resolved = this.resolveModel(options?.model);
+    if (!resolved) return null;
+    let text = "";
+    try {
+      for await (const event of streamTivanoCode({
+        endpoint: resolved.endpoint,
+        apiKey: resolved.key ?? "",
+        model: resolved.model,
+        systemPrompt: "You are Tivano Code. Answer only the requested text.",
+        messages: [{ id: randomUUID(), role: "user", content: prompt }],
+        tools: [],
+        ...(options?.effort ? { effort: options.effort } : {}),
+      }, (this.options.fetchImpl ?? fetch) as TivanoCodeFetch)) {
+        if (event.type === "text") text += event.delta;
+      }
+    } catch {
+      return null;
+    }
+    return text.trim() || null;
   }
 
   async compact(localThreadId: string): Promise<void> {
