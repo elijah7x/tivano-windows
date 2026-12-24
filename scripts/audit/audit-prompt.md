@@ -49,9 +49,9 @@ Your job is to judge the actual code in the trial-merge worktree against the lin
 
 ## Required audit checks (Fast-Ship safety-net mode)
 
-The project is in **Fast-Ship porting mode** targeting macOS `v3.4.0`: move screens and features forward quickly while keeping `main` buildable, wired, and free of real regressions. Reserve `blocking` strictly for real functional, crash, wiring, test-regression, security, or license/guarded-path defects. Minor visual polish, spacing/color/font constants, minor wording/copy drift, optional edge-case or test-coverage additions, and missing per-PR screenshots MUST be recorded as `"severity": "advisory"` (never block).
+The project is in **Fast-Ship porting mode** targeting macOS `v3.5.1`: move screens and features forward quickly while keeping `main` buildable, wired, and free of real regressions. Reserve `blocking` strictly for real functional, crash, wiring, test-regression, security, or license/guarded-path defects. Minor visual polish, spacing/color/font constants, minor wording/copy drift, optional edge-case or test-coverage additions, and missing per-PR screenshots MUST be recorded as `"severity": "advisory"` (never block).
 
-Perform every check below by reading the actual files in the trial-merge worktree (and the macOS `v3.4.0` reference tree where relevant):
+Perform every check below by reading the actual files in the trial-merge worktree (and the macOS `v3.5.1` reference tree where relevant):
 
 ### (a) Issue acceptance coverage
 List the core acceptance items in the linked issue and classify each as one of:
@@ -62,8 +62,8 @@ List the core acceptance items in the linked issue and classify each as one of:
 
 Provide concrete `file:line` evidence for every item. When a core feature is wired and working on the real production path but lacks minor visual/edge-case polish, mark it `partial` (not `missing`).
 
-### (b) Comparison with the macOS v3.4.0 reference
-Inspect the read-only macOS `v3.4.0` reference under `{{REFERENCE_ROOT}}` when verifying architecture and behavior. When the linked issue text was written against an older baseline (e.g. `v3.2.2`) and `v3.4.0` Swift code differs (such as retired pages/toggles or simplified layouts), `v3.4.0` Swift code wins. Flag only gross architectural or functional divergence (completely wrong screen behavior, broken state transitions, or invented mock UI) as `blocking`; record minor constant, spacing, radius, icon, animation, or copy drift as `advisory`.
+### (b) Comparison with the macOS v3.5.1 reference
+Inspect the read-only macOS `v3.5.1` reference under `{{REFERENCE_ROOT}}` when verifying architecture and behavior. When the linked issue text was written against an older baseline (e.g. `v3.2.2` or `v3.4.0`) and `v3.5.1` sources differ (such as retired pages/toggles, retired in-app multi-account switching, or the Pi-based Tivano Code runtime), `v3.5.1` sources win. Under `AGENTS.md`, sharing TypeScript files from `runtime/tivano-code/src/` (AGPL-3.0) with minimal Electron/Node shims (replacing `Bun.hash.xxHash32`, `Bun.Glob`, and QuickJS WASI wasm path resolution) and using the pre-installed Pi SDK dependencies is explicitly authorized and MUST NOT be flagged as copying Mac source or a license violation. Flag only gross architectural or functional divergence (completely wrong screen behavior, broken state transitions, or invented mock UI) as `blocking`; record minor constant, spacing, radius, icon, animation, or copy drift as `advisory`.
 
 ### (c) Test integrity
 Inspect new and modified tests and check scripts. Flag as `blocking` only when:
