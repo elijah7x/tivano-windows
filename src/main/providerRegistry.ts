@@ -96,6 +96,12 @@ export function composeProviderAdapters(
       threadOwners.delete(localThreadId);
     },
 
+    deleteSessionData(localThreadId: string, binding?: import("../shared/types").ProviderThreadBinding): void {
+      const owner = threadOwners.get(localThreadId);
+      if (owner) owner.adapter.deleteSessionData?.(localThreadId, binding);
+      else for (const candidate of uniqueAdapters()) candidate.deleteSessionData?.(localThreadId, binding);
+    },
+
     hasSession(localThreadId: string): boolean {
       const owner = threadOwners.get(localThreadId);
       if (owner) return owner.adapter.hasSession?.(localThreadId) === true;
@@ -171,6 +177,13 @@ export function composeProviderAdapters(
       const target = ownerFor(localThreadId).adapter;
       if (!target.rollback) throw new Error("provider does not support conversation rewind");
       return target.rollback(localThreadId, targetTurnId, opts);
+    };
+  }
+  if (uniqueAdapters().some((candidate) => candidate.rollbackRemoving)) {
+    adapter.rollbackRemoving = async (localThreadId, prompts, keptCount, beforeEntryId, opts) => {
+      const target = ownerFor(localThreadId).adapter;
+      if (!target.rollbackRemoving) throw new Error("provider does not support conversation rewind");
+      return target.rollbackRemoving(localThreadId, prompts, keptCount, beforeEntryId, opts);
     };
   }
 
