@@ -34,6 +34,9 @@ module.exports = {
     // build leftovers. Required set enforced by REQUIRED_DIST_FILES.
     "dist/main/index.cjs",
     "dist/main/ptyHost.cjs",
+    "dist/main/tivanoCodeRuntime.cjs",
+    "dist/main/codemode-worker.js",
+    "dist/main/quickjs.wasm",
     "dist/preload/index.cjs",
     "dist/renderer/index.html",
     "dist/renderer/renderer.js",
