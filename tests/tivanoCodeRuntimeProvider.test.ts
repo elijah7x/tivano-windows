@@ -37,7 +37,7 @@ class FakeChannel {
   readonly sent: Json[] = [];
   private listeners = new Set<(message: Json) => void>();
   private closeListeners = new Set<(status: number) => void>();
-  constructor(readonly sessionID: string, private readonly failPrompt = false, private readonly openGate?: Promise<void>) {}
+  constructor(readonly sessionID: string, private readonly failPrompt = false, private readonly openGate?: Promise<void>, private readonly promptEvents: Json[] = []) {}
   onMessage(listener: (message: Json) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -70,6 +70,7 @@ class FakeChannel {
     if (command.type === "prompt") {
       queueMicrotask(() => {
         this.emit({ type: "user_entry", entryId: "entry-live" });
+        for (const event of this.promptEvents) this.emit(event);
         this.emit(this.failPrompt ? { type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "synthetic model failure" } } : { type: "message_end", message: { role: "assistant", usage: { input: 8, output: 4, totalTokens: 12 } } });
         this.emit({ type: "agent_end" });
       });
@@ -95,7 +96,7 @@ function endpointFixture(): TivanoCodeEndpoint {
   };
 }
 
-function fixture(failPrompt = false, openGate?: Promise<void>) {
+function fixture(failPrompt = false, openGate?: Promise<void>, promptEvents: Json[] = []) {
   const root = tmp("tivano-code-runtime-test-");
   const workspace = tmp("tivano-code-runtime-workspace-");
   writeFileSync(join(workspace, "note.txt"), "synthetic", "utf8");
@@ -108,7 +109,7 @@ function fixture(failPrompt = false, openGate?: Promise<void>) {
     agentDirectory: join(root, "tivano-code", "pi-agent"),
     sessionDirectory: join(root, "tivano-code", "pi-sessions"),
     openChannel: async (sessionID: string) => {
-      const channel = new FakeChannel(sessionID, failPrompt, openGate);
+      const channel = new FakeChannel(sessionID, failPrompt, openGate, promptEvents);
       channels.push(channel);
       return channel as unknown as TivanoCodeRuntimeChannel;
     },
@@ -140,13 +141,14 @@ function turnContext(workspace: string, model?: string, effort?: string) {
   };
 }
 
-async function runTurn(provider: TivanoCodeProvider, workspace: string, model?: string, effort?: string): Promise<{ error: string; done: boolean }> {
+async function runTurn(provider: TivanoCodeProvider, workspace: string, model?: string, effort?: string, onFileChanges?: (paths: readonly string[]) => void): Promise<{ error: string; done: boolean }> {
   let error = "";
   let done = false;
   await new Promise<void>((resolve) => {
     provider.start(turnContext(workspace, model, effort), {
       onChunk: () => {},
       onApproval: () => {},
+      ...(onFileChanges ? { onFileChanges } : {}),
       onDone: () => { done = true; resolve(); },
       onError: (message) => { error = message; resolve(); },
     });
@@ -359,6 +361,22 @@ describe("P1-59 shared runtime provider adapter", () => {
     for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0));
     expect(channels[0]!.requests.some((row) => row.type === "prompt")).toBe(false);
     await provider.dispose();
+  });
+
+  it("attributes edit and write tool paths even when Pi results carry no git patch headers", async () => {
+    const promptEvents: Json[] = [
+      { type: "tool_execution_start", toolCallId: "edit-1", toolName: "edit", args: { path: "src/edited.ts", edits: [{ op: "replace", pos: "1#AA", lines: ["new"] }] } },
+      { type: "tool_execution_end", toolCallId: "edit-1", result: { content: [{ type: "text", text: "edited" }] }, details: { patch: "--- src/edited.ts\n+++ src/edited.ts\n@@ -1 +1 @@\n-old\n+new" } },
+      { type: "tool_execution_start", toolCallId: "write-1", toolName: "write", args: { path: "src/written.ts", content: "synthetic" } },
+      { type: "tool_execution_end", toolCallId: "write-1", result: { content: [{ type: "text", text: "written" }] } },
+      { type: "tool_execution_start", toolCallId: "write-2", toolName: "write", args: { path: "src/declined.ts", content: "synthetic" } },
+      { type: "tool_execution_end", toolCallId: "write-2", result: { content: [{ type: "text", text: "declined" }] }, isError: true },
+    ];
+    const { provider, workspace } = fixture(false, undefined, promptEvents);
+    const changes: string[][] = [];
+    const result = await runTurn(provider, workspace, undefined, undefined, (paths) => changes.push([...paths]));
+    expect(result).toEqual({ error: "", done: true });
+    expect(changes).toEqual([["src/edited.ts"], ["src/written.ts"]]);
   });
 
   it("fails the visible turn with terminal assistant error details instead of swallowing them", async () => {

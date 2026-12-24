@@ -163,7 +163,7 @@ interface ActiveTurn {
   cb: ProviderCallbacks;
   seq: number;
   reasoning: Map<string, string>;
-  tools: Map<string, { kind: "command" | "read" | "search" | "edit" | "mcp" | "web" | "agent" | "other"; title?: string }>;
+  tools: Map<string, { kind: "command" | "read" | "search" | "edit" | "mcp" | "web" | "agent" | "other"; title?: string; fileChangePath?: string }>;
   activeGrantScopes?: Map<string, string>;
   prompted: boolean;
   error?: string;
@@ -425,7 +425,8 @@ export class TivanoCodeProvider implements ProviderAdapter {
       const path = str(input.path) ?? str(input.filePath) ?? str(input.command) ?? str(input.pattern) ?? name;
       if (name !== "todo" && name !== "ask_user") {
         const kind = this.toolKind(name);
-        turn.tools.set(id, { kind, title: bounded(path, 240) });
+        const fileChangePath = kind === "edit" ? str(input.path) ?? str(input.filePath) : undefined;
+        turn.tools.set(id, { kind, title: bounded(path, 240), ...(fileChangePath ? { fileChangePath } : {}) });
         turn.cb.onToolActivity?.({ itemId: id, kind, title: bounded(path, 240), status: "started", detail: bounded(JSON.stringify(input), 1000) });
       }
       return;
@@ -447,12 +448,11 @@ export class TivanoCodeProvider implements ProviderAdapter {
       turn.cb.onToolActivity?.({ itemId: id, kind: meta.kind, ...(meta.title ? { title: meta.title } : {}), status: isError ? "failed" : "completed", ...(text ? { detail: bounded(text) } : {}) });
       const details = obj(line.details) ?? obj(result?.details);
       const patch = str(details?.patch) ?? str(details?.diff);
-      if (patch) {
-        const paths = [...patch.matchAll(/^--- a\/(.+)$/gm)].map((m) => m[1]).filter((v): v is string => typeof v === "string");
-        if (paths.length) {
-          turn.cb.onFileChanges?.(paths);
-          turn.cb.onToolActivity?.({ itemId: id, kind: meta.kind, ...(meta.title ? { title: meta.title } : {}), status: isError ? "failed" : "completed", paths });
-        }
+      const patchPaths = patch ? [...patch.matchAll(/^--- a\/(.+)$/gm)].map((m) => m[1]).filter((v): v is string => typeof v === "string") : [];
+      const paths = !isError && meta.fileChangePath ? [meta.fileChangePath] : patchPaths;
+      if (paths.length) {
+        turn.cb.onFileChanges?.(paths);
+        turn.cb.onToolActivity?.({ itemId: id, kind: meta.kind, ...(meta.title ? { title: meta.title } : {}), status: isError ? "failed" : "completed", paths });
       }
       turn.tools.delete(id);
       return;
