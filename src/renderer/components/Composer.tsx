@@ -12,7 +12,7 @@
 // id — switching threads, remounts and failed sends never lose text.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { ChatThread } from "../../shared/types";
+import { providerSupportsCompact, type ChatThread } from "../../shared/types";
 import {
   builtinSlashCommands,
   quickSlashQueryAt,
@@ -301,7 +301,7 @@ export function Composer(props: {
       ? slashSuggestions(
           [
             ...builtinSlashCommands(
-              clientStore.snapshot?.info?.supportsCompact === true && !slashHasOtherText,
+              providerSupportsCompact(thread.provider) && !slashHasOtherText,
             ),
             ...providerCommands,
           ],
@@ -656,7 +656,6 @@ export function Composer(props: {
     .filter((x) => x.id !== thread.id && !x.isArchived && !x.hydraHead)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 5);
-  const supportsCompact = clientStore.snapshot?.info?.supportsCompact === true;
   const dlPicker = clientStore.snapshot?.settings.recentDownloadsPicker !== false;
   const isDarwin2 = isDarwin;
   const sendEnabled = running || !!(text.trim() || command || attachments.length);

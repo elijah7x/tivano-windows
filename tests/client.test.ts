@@ -158,6 +158,30 @@ describe("per-thread drafts", () => {
     expect(store.lastError).toBeNull();
   });
 
+  it("intercepts /compact on a thread whose provider owns compaction", async () => {
+    const invoke = vi.fn(async () => ({}));
+    const store = new ClientStore(invoke);
+    const state = snap(1, [{ ...idleThread("t1"), provider: "codex" as const }]);
+    state.info = { ...state.info, providerId: "codex", supportsCompact: true };
+    store.hydrate(state, store.beginHydration());
+    store.setDraft("t1", "/compact");
+    await store.sendDraft("t1");
+    expect(invoke).toHaveBeenCalledWith("threads:compact", { threadId: "t1" });
+    expect(invoke).not.toHaveBeenCalledWith("turns:send", { threadId: "t1", text: "/compact" });
+  });
+
+  it("sends /compact as ordinary text on a ZCode thread", async () => {
+    const invoke = vi.fn(async (_channel: string) => ({}));
+    const store = new ClientStore(invoke);
+    const state = snap(1, [{ ...idleThread("t1"), provider: "zcode" as const }]);
+    state.info = { ...state.info, providerId: "codex", supportsCompact: true };
+    store.hydrate(state, store.beginHydration());
+    store.setDraft("t1", "/compact");
+    await store.sendDraft("t1");
+    expect(invoke).toHaveBeenCalledWith("turns:send", { threadId: "t1", text: "/compact" });
+    expect(invoke.mock.calls.some(([channel]) => channel === "threads:compact")).toBe(false);
+  });
+
   it("keeps text typed while a send was in flight", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

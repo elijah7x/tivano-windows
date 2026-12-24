@@ -17,6 +17,7 @@ import type {
   CodexWriteResult,
   OpenDirectoryResult,
 } from "../shared/types";
+import { providerSupportsCompact } from "../shared/types";
 import { isHttpUrl, isTrustedSender } from "./security";
 import { resolveMarkdownLinkTarget } from "./markdownLinkTarget";
 import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings";
@@ -525,11 +526,12 @@ export function registerIpc(opts: IpcOptions): () => void {
     return { attached, failedIds };
   };
 
-  const quickOutgoingLocal = (text: string, command?: DraftCommand): boolean => {
+  const quickOutgoingLocal = (threadId: string, text: string, command?: DraftCommand): boolean => {
     const outgoing = serializeOutgoing([], text, command);
+    const provider = engine.snapshot().threads.find((thread) => thread.id === threadId)?.provider;
     return (
       outgoing === "/plan" ||
-      (outgoing === "/compact" && engine.snapshot().info.supportsCompact === true)
+      (outgoing === "/compact" && providerSupportsCompact(provider))
     );
   };
 
@@ -545,7 +547,8 @@ export function registerIpc(opts: IpcOptions): () => void {
       engine.setInteractionMode(threadId, cur === "plan" ? "build" : "plan");
       return "local";
     }
-    if (outgoing === "/compact" && engine.snapshot().info.supportsCompact === true) {
+    const provider = engine.snapshot().threads.find((thread) => thread.id === threadId)?.provider;
+    if (outgoing === "/compact" && providerSupportsCompact(provider)) {
       void engine.compactThread(threadId).catch(() => undefined);
       return "local";
     }
@@ -690,7 +693,7 @@ export function registerIpc(opts: IpcOptions): () => void {
         ...(p.command ? { command: p.command } : {}),
         sendWhenWorktreeReady: !workspaceFailedBeforeHandoff,
       });
-      if (!quickOutgoingLocal(p.text, p.command))
+      if (!quickOutgoingLocal(thread.id, p.text, p.command))
         focusQuickUnsentRollback(thread.id, downloadStage.failedIds.length > 0);
       if (downloadStage.failedIds.length === 0) opts.quick?.hide();
       if (p.openApp)

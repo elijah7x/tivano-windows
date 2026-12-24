@@ -502,23 +502,6 @@ export class ZCodeProvider implements ProviderAdapter {
     return this.catalogProbe;
   }
 
-  async compact(localThreadId: string): Promise<void> {
-    const entry = this.sessions.get(localThreadId);
-    if (!entry || !entry.session.isRunning) {
-      const error = new Error("CODEX_NOT_RUNNING: no session is bound to this thread") as Error & { code?: string };
-      error.code = "CODEX_NOT_RUNNING";
-      throw error;
-    }
-    this.opts.onThreadNotice?.(localThreadId, "Compacting the conversation…", "info");
-    try {
-      await entry.session.compact();
-      this.opts.onThreadNotice?.(localThreadId, "Conversation compacted", "info");
-    } catch (error) {
-      this.opts.onThreadNotice?.(localThreadId, (error as Error).message, "warning");
-      throw error;
-    }
-  }
-
   async dispose(): Promise<AdapterDisposeResult> {
     if (this.catalogProbe) await this.catalogProbe.catch(() => null);
     const entries = [...this.sessions.values()];

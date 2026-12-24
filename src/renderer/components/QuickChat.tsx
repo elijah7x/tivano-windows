@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
-import { TURN_TEXT_LIMIT, defaultBackdropOpacityForThemeStyle, resolveAppLanguage } from "../../shared/types";
+import { TURN_TEXT_LIMIT, defaultBackdropOpacityForThemeStyle, providerSupportsCompact, resolveAppLanguage } from "../../shared/types";
 import type {
   AppInfo,
   ChatThread,
@@ -565,9 +565,18 @@ function QuickChatInner() {
   const slashRows = useMemo<SlashCommand[]>(() => {
     if (!slashActive) return [];
     const mode = snapshot?.info.mode ?? "mock";
+    const info = snapshot?.info;
+    const savedProvider = snapshot?.settings.lastNewChatProvider;
+    const quickProvider = info
+      ? savedProvider && (info.providerOptions
+          ? info.providerOptions.some((option) => option.id === savedProvider)
+          : savedProvider === info.providerId)
+        ? savedProvider
+        : info.providerId
+      : undefined;
     return slashSuggestions(
       [
-        ...builtinSlashCommands(snapshot?.info.supportsCompact === true),
+        ...builtinSlashCommands(quickProvider !== undefined && providerSupportsCompact(quickProvider)),
         ...providerCommands,
       ],
       slashQuery,

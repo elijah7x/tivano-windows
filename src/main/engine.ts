@@ -7528,7 +7528,7 @@ export class Engine {
     this.assertMutable();
     const threadForAdapter = this.mustThread(threadId);
     const owningAdapter = this.adapterForThread(threadForAdapter) ?? this.provider;
-    if (!owningAdapter.compact) return;
+    if (!owningAdapter.compact || owningAdapter.descriptor.compact !== true) return;
     const thread = threadForAdapter;
     this.ensureThreadLoaded(threadId);
     const turn = thread.turn;

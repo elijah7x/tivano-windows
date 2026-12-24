@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ProviderCallbacks, TurnContext } from "../src/main/provider";
 import { ZCodeProvider } from "../src/main/zcodeProvider";
+import { ZCodeSession } from "../src/main/zcodeSession";
 import type { ZCodeLaunch } from "../src/main/zcodeRuntimeConfig";
 import {
   buildZCodeEnvironment,
@@ -148,6 +149,27 @@ function makeProvider(workspace: string, launch: ZCodeLaunch, logPath: string, a
     },
   });
 }
+function makeSession(workspace: string, launch: ZCodeLaunch, logPath: string, apiKey: string | null = "synthetic-zcode-key"): ZCodeSession {
+  return new ZCodeSession({
+    launch,
+    apiKey,
+    workingDirectory: workspace,
+    environment: { ...systemEnv(), ZCODE_FAKE_LOG: logPath },
+    runtimeMode: "supervised",
+    interactionMode: "build",
+    model: "glm-5.4",
+    effort: "high",
+  }, {
+    makeSpawnSpec(configuration, args) {
+      return {
+        executable: process.execPath,
+        args: [fixture, ...args],
+        cwd: configuration.workingDirectory,
+        env: configuration.environment,
+      };
+    },
+  });
+}
 async function disposeProvider(provider: ZCodeProvider): Promise<void> {
   const result = await provider.dispose();
   expect(result.children.every((child) => child.confirmed)).toBe(true);
@@ -223,9 +245,12 @@ describe("ZCode line-JSON-RPC session through the offline fake peer", () => {
     });
     const send = log.find((row) => row.method === "session/send");
     expect(send?.params).toMatchObject({ sessionId: "zcode-session-1", content: "basic" });
-    await provider.compact("thread-basic");
-    expect(readLog(logPath).some((row) => row.method === "session/compact")).toBe(true);
     await disposeProvider(provider);
+    const direct = makeSession(workspace, launch, logPath);
+    await direct.start();
+    await direct.compact();
+    expect(readLog(logPath).some((row) => row.method === "session/compact")).toBe(true);
+    await direct.stopAndWait(5000);
     expect(readLog(logPath).some((row) => row.method === "session/close")).toBe(true);
   }, 15000);
 

@@ -10,6 +10,7 @@
 import type { AppEvent, RequestChannel } from "../shared/ipc";
 import type { DraftCommand } from "../shared/slashCommands";
 import type { AttachmentRef, ChatThread, Snapshot } from "../shared/types";
+import { providerSupportsCompact } from "../shared/types";
 import { makeQuote, serializeOutgoing } from "../shared/replyQuote";
 import type { ReplyQuote } from "../shared/replyQuote";
 import { translate } from "./i18n";
@@ -791,10 +792,11 @@ export class ClientStore {
     // F09/F06 local commands — frozen handleLocalCommand: "/plan" toggles
     // the interaction mode on every provider; "/compact" runs only where
     // the provider supports it, elsewhere it falls through to a send.
+    const threadProvider = this.snapshot?.threads.find((t) => t.id === threadId)?.provider;
     const command =
       text === "/plan"
         ? "plan"
-        : text === "/compact" && this.snapshot?.info.supportsCompact === true
+        : text === "/compact" && providerSupportsCompact(threadProvider)
           ? "compact"
           : null;
     try {
