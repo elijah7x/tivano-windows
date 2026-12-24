@@ -180,6 +180,7 @@ import type {
   ChimeraCasting,
   ChimeraCastingRow,
   CodexInfo,
+  CopilotInfo,
   DevinInfo,
   GrokInfo,
   CodexModelCatalog,
@@ -1022,6 +1023,8 @@ export class Engine {
   grokInfo?: GrokInfo;
   /** Devin runtime status for AppInfo — supplied by bootstrap (index.ts). */
   devinInfo?: DevinInfo;
+  /** Copilot runtime status for AppInfo — supplied by bootstrap (index.ts). */
+  copilotInfo?: CopilotInfo;
   /** P2-51: OS system accent color (6-char uppercase RGB hex or null)
    *  supplied and kept current by the Electron main bootstrap. */
   systemAccentColor: string | null = null;
@@ -1123,6 +1126,7 @@ export class Engine {
       ...(this.codexInfo ? { codex: this.codexInfo } : {}),
       ...(this.grokInfo ? { grok: this.grokInfo } : {}),
       ...(this.devinInfo ? { devin: this.devinInfo } : {}),
+      ...(this.copilotInfo ? { copilot: this.copilotInfo } : {}),
       ...(this.recoveredFrom ? { recoveredFrom: this.recoveredFrom } : {}),
       ...(this.recoveredSegmentsFrom
         ? { recoveredSegmentsFrom: this.recoveredSegmentsFrom }
@@ -11851,6 +11855,11 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
         turnHasNonError.set(thread.turn.id, thread.turn.status !== "error");
       }
       const hasNonFailed = [...turnHasNonError.values()].some(Boolean);
+      // Frozen ThreadRuntime.revert for Copilot: the provider rewinds by the
+      // COUNT of removed turns (session.history.rewind), never by a provider
+      // turn id — Copilot turn events carry no durable revert identity, so
+      // gating on targetProviderTurnId would make the rewind unreachable.
+      const countBasedRollback = this.providerKindForThread(thread) === "copilot";
       const existingBinding = thread.providerThread;
       const owningAdapter = this.adapterForThread(thread) ?? this.provider;
       const tivanoCodeOwned = owningAdapter.descriptor.mode === "tivano-code";
@@ -11947,9 +11956,15 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
         return;
       }
 
-      if (targetProviderTurnId) {
-        if (!existingBinding) {
-          throw new EngineError(owningAdapter.descriptor.mode === "codex" ? "The original Codex conversation is unavailable." : "The original provider conversation is unavailable.");
+      if (targetProviderTurnId || (countBasedRollback && (hasNonFailed || thread.providerThread !== undefined))) {
+        if (!existingBinding && !tivanoCodeOwned) {
+          throw new EngineError(
+            owningAdapter.descriptor.mode === "codex"
+              ? "The original Codex conversation is unavailable."
+              : countBasedRollback
+                ? "The original Copilot conversation is unavailable."
+                : "The original provider conversation is unavailable.",
+          );
         }
         const rollback = owningAdapter.rollback ?? this.provider.rollback;
         if (!rollback) throw new EngineError("provider does not support conversation rewind");
@@ -11958,7 +11973,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
         const nextThreadId = await rollback.call(
           owningAdapter.rollback ? owningAdapter : this.provider,
           threadId,
-          targetProviderTurnId,
+          targetProviderTurnId ?? turnId,
           {
             workspace,
             runtimeMode: supportedRuntimeMode(
@@ -11967,6 +11982,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
             ),
             ...(thread.codexModel ? { model: thread.codexModel } : {}),
             ...(hydraPolicy !== undefined ? { hydraPolicy } : {}),
+            removedTurnCount: removed.size,
           },
         );
         this.assertMutable();

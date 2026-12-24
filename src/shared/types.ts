@@ -1464,6 +1464,11 @@ export interface GrokInfo {
  *  surfaces; account credentials remain inside Devin CLI. */
 export type DevinInfo = GrokInfo;
 
+/** GitHub Copilot CLI runtime status exposed by main. The Copilot CLI owns
+ *  account credentials; Tivano records only the CLI's bounded installation,
+ *  version and auth verdict. */
+export type CopilotInfo = GrokInfo;
+
 /** One provider-owned id behind a folded model row (frozen ModelVariant).
  *  Effort is absent when variants differ by speed alone and effort is a
  *  separate provider setting, as Grok Build advertises it. */
@@ -1605,6 +1610,8 @@ export interface AppInfo {
   grok?: GrokInfo;
   /** Devin adapter runtime status — present when a native CLI was bound. */
   devin?: DevinInfo;
+  /** Copilot adapter runtime status — present when a native CLI was bound. */
+  copilot?: CopilotInfo;
   /** Set when corrupt store data or orphaned turn segments were preserved aside. */
   recoveredFrom?: string;
   /** Set when turn segments were preserved aside during recovery. */
