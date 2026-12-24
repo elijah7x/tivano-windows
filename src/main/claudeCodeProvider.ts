@@ -9,9 +9,13 @@
 // path. Session state, approval writes, stream normalization and account-home
 // environment remain main-owned exactly as in the Swift session.
 // Full-access auto-approval follows ClaudeSession.swift @ v3.5.1.
+// Catalog probing and CLI-update freshness follow
+// ClaudeSession+Catalog.swift and ProviderRegistry.swift @ v3.5.1.
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   AdapterDisposeResult,
   ChildCleanupResult,
@@ -65,6 +69,33 @@ import {
 
 export const CLAUDE_PROVIDER_ID = "claude" as const;
 export const CLAUDE_STREAM_JSON_PIN = "claude-stream-json-v1";
+
+/** v3.5.1 ClaudeSession.catalogProbeArguments: the user's own settings are
+ *  read because they can name another backend, while hooks and MCP stay off
+ *  and no prompt is sent. */
+export const CLAUDE_CATALOG_PROBE_ARGUMENTS = [
+  "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+  "--setting-sources", "user",
+  "--settings", JSON.stringify({ disableAllHooks: true }),
+  "--strict-mcp-config", "--no-session-persistence",
+] as const;
+
+const CLAUDE_MODEL_CATALOG_FRESH_MS = 6 * 60 * 60 * 1000;
+const CLAUDE_CATALOG_PROBE_TIMEOUT_MS =
+  Number(process.env.TIVANO_CLAUDE_CATALOG_TIMEOUT_MS) || 20_000;
+
+/** v3.5.1 ClaudeSession.binaryIdentity: a native install points its link at
+ *  another version and a package manager rewrites the file in place, so the
+ *  resolved path plus modification time is the catalog invalidation key. */
+function claudeBinaryIdentity(executable: string): string {
+  try {
+    const resolved = realpathSync(executable);
+    const modified = statSync(resolved).mtimeMs / 1000;
+    return `${resolved}|${modified}`;
+  } catch {
+    return `${executable}|0`;
+  }
+}
 
 export class ClaudeProviderError extends Error {
   constructor(
@@ -1318,6 +1349,9 @@ export class ClaudeCodeProvider implements ProviderAdapter {
   private readonly disposals = new Set<Promise<ChildCleanupResult>>();
   private disposed = false;
   private catalog: CodexModelOption[] | null = null;
+  private catalogFetchedAt: number | null = null;
+  private catalogBinary: string | null = null;
+  private catalogFlight: Promise<CodexModelOption[] | null> | null = null;
   private readonly commands = new Map<string, ProviderSlashCommand[]>();
 
   constructor(opts: ClaudeCodeProviderOptions) {
@@ -1459,14 +1493,134 @@ export class ClaudeCodeProvider implements ProviderAdapter {
     for (const seed of CLAUDE_MODEL_SEED) byId.set(seed.id, seed);
     for (const live of models) byId.set(live.id, { ...byId.get(live.id), ...live });
     this.catalog = [...byId.values()];
+    this.catalogFetchedAt = Date.now();
+    this.catalogBinary = this.catalogIdentity();
   }
 
   cachedModelCatalog(): CodexModelOption[] | null {
     return this.catalog ?? [...CLAUDE_MODEL_SEED];
   }
 
-  async modelCatalog(): Promise<CodexModelOption[] | null> {
-    return this.cachedModelCatalog();
+  /** v3.5.1 ProviderRegistry.loadCatalog for Claude: refresh a live catalog
+   *  after six hours or when the CLI binary changes under the open app. */
+  async modelCatalog(force = false): Promise<CodexModelOption[] | null> {
+    if (this.catalogFlight) return this.catalogFlight;
+    const cached = this.cachedModelCatalog();
+    const fresh =
+      this.catalogFetchedAt !== null &&
+      Date.now() - this.catalogFetchedAt <= CLAUDE_MODEL_CATALOG_FRESH_MS &&
+      this.catalogBinary === this.catalogIdentity();
+    if (!force && fresh) return cached;
+    if (this.config.mode !== "fixture" && this.config.mode !== "real") return cached;
+    this.catalogFlight = this.probeModelCatalog()
+      .then((models) => {
+        if (models.length) this.receiveModelCatalog(models);
+        return this.cachedModelCatalog();
+      })
+      .catch(() => cached)
+      .finally(() => {
+        this.catalogFlight = null;
+      });
+    return this.catalogFlight;
+  }
+
+  private catalogIdentity(): string {
+    const executable =
+      this.config.mode === "fixture"
+        ? (this.config.fixtureScript ?? this.config.fixtureNode ?? "")
+        : (this.config.executable ?? "");
+    return executable ? claudeBinaryIdentity(executable) : "";
+  }
+
+  private catalogWorkspaceDir(): string {
+    const dir = join(tmpdir(), "tivano-claude-catalog");
+    try {
+      mkdirSync(dir, { recursive: true });
+      return realpathSync(dir);
+    } catch {
+      return tmpdir();
+    }
+  }
+
+  private catalogProbeSpec(): SpawnSpec {
+    const cfg = this.config;
+    const cwd = this.catalogWorkspaceDir();
+    const home = this.claudeHomeForLaunch();
+    const managed = comparableHome(home) !== comparableHome(cfg.claudeHome);
+    const env = cfg.mode === "real"
+      ? retargetClaudeEnvForAccount(cfg.env, home, managed)
+      : { ...cfg.env, CLAUDE_CONFIG_DIR: home };
+    const args = [...CLAUDE_CATALOG_PROBE_ARGUMENTS];
+    if (cfg.mode === "fixture")
+      return { executable: cfg.fixtureNode!, args: [cfg.fixtureScript!, ...args], cwd, env };
+    return { executable: cfg.executable!, args, cwd, env };
+  }
+
+  /** v3.5.1 ClaudeSession.listModels: initialize a throwaway CLI and send no
+   *  prompt, so reading the catalog spends nothing. */
+  private probeModelCatalog(): Promise<CodexModelOption[]> {
+    return new Promise<CodexModelOption[]>((resolve, reject) => {
+      const requestId = "tivano-models";
+      let transport: StdioTransport<ClaudeMessage> | null = null;
+      let settled = false;
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (error: Error | null, models: CodexModelOption[] = []): void => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        const active = transport;
+        transport = null;
+        const settle = (): void => (error ? reject(error) : resolve(models));
+        if (active) void active.dispose().then(settle, settle);
+        else settle();
+      };
+      const fail = (message: string): void =>
+        finish(new ClaudeProviderError(message, "CLAUDE_CONNECTION_CLOSED"));
+      const limits = {
+        ...DEFAULT_TRANSPORT_LIMITS,
+        frameBytes: 32 * 1024 * 1024,
+        stdinQueueBytes: 32 * 1024 * 1024,
+        ...this.transportLimits,
+      };
+      transport = new StdioTransport<ClaudeMessage>(
+        this.catalogProbeSpec(),
+        limits,
+        {
+          onFrame: (message) => {
+            if (stringAt(message, "type") !== "control_response") return;
+            const response = objectAt(message, "response");
+            if (!response || stringAt(response, "request_id") !== requestId) return;
+            if (stringAt(response, "subtype") === "error") {
+              fail(stringAt(response, "error") ?? "Claude Code rejected the model probe.");
+              return;
+            }
+            finish(null, claudeModelsInInitialize(response.response));
+          },
+          onProtocolError: (err) => finish(err),
+          onExit: () => {},
+          onClose: () => fail("Claude Code stopped before answering the model probe."),
+          onSpawnError: (err) => finish(err),
+        },
+        this.spawnImplForMode(),
+        claudeWireCodec({ maxFrameBytes: limits.frameBytes }),
+      );
+      timer = setTimeout(
+        () => fail("Claude Code timed out answering the model probe."),
+        CLAUDE_CATALOG_PROBE_TIMEOUT_MS,
+      );
+      timer.unref?.();
+      transport.start();
+      if (!transport.hasChild) {
+        fail("Claude Code could not start for the model probe.");
+        return;
+      }
+      const accepted = transport.send({
+        type: "control_request",
+        request_id: requestId,
+        request: { subtype: "initialize", hooks: null },
+      });
+      if (!accepted) fail("Claude Code refused the model probe.");
+    });
   }
 
   receiveCommandCatalog(workspaceDir: string, commands: ProviderSlashCommand[]): void {

@@ -2,7 +2,8 @@
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Ports v3.4.0 Tivano/App/Views/Chat/TimelineRows.swift,
 // Tivano/App/Views/Chat/ThreadTimeline.swift, and the timeline spacing of
-// Tivano/UI/Theme/TypeScale.swift.
+// Tivano/UI/Theme/TypeScale.swift. Optimistic submission presentation is
+// translated from v3.5.1 Tivano/App/Runtime/ThreadRuntime+Submission.swift.
 // Chat area: header with the labelled mock badge, message timeline with
 // streaming/approval/error/interruption states, and the composer.
 

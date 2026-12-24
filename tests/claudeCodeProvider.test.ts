@@ -754,6 +754,34 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     expect(c.errors[0]).toMatch(/JSON|exited|frame/i);
   });
 
+  it("probes Claude models with initialize only, exact catalog arguments, and caches the fresh answer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tivano-claude-catalog-fixture-"));
+    roots.push(dir);
+    const script = join(dir, "synthetic-claude-fixture.mjs");
+    writeFileSync(script, "// synthetic fixture identity\n");
+    const { child, provider, specs } = harness({
+      provider: { config: config({ fixtureScript: script }) },
+    });
+    const models = await provider.modelCatalog(true);
+    expect(models?.some((m) => m.id === "sonnet" && m.name === "Sonnet")).toBe(true);
+    expect(specs).toHaveLength(1);
+    const args = specs[0]!.args.slice(1);
+    expect(args).toEqual([
+      "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+      "--setting-sources", "user",
+      "--settings", JSON.stringify({ disableAllHooks: true }),
+      "--strict-mcp-config", "--no-session-persistence",
+    ]);
+    expect(child.log).toHaveLength(1);
+    expect(child.log[0]).toMatchObject({
+      type: "control_request",
+      request: { subtype: "initialize", hooks: null },
+    });
+    expect(child.log.some((m) => m.type === "user")).toBe(false);
+    await provider.modelCatalog();
+    expect(specs).toHaveLength(1);
+  });
+
   it("refuses unconfigured and unsupported runtimes before launch", () => {
     const bindings = new Map<string, ProviderThreadBinding>();
     for (const mode of ["unconfigured", "unsupported"] as const) {

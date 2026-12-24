@@ -45,6 +45,7 @@ import { threadDisplayTitle } from "./threadTitle";
 import { worktreeCreateExceptionMessage, worktreeCreateFailureMessage } from "./worktreeError";
 import { ChromeButton } from "./components/ChromeControls";
 import { clearPendingArchiveSearch } from "./archivedSearchNavigation";
+import { liveComposerText } from "./composerIme";
 
 const store = clientStore;
 
@@ -523,12 +524,16 @@ export function App(): React.JSX.Element {
           if (sel) tryCall("turns:cancel", { threadId: sel.id });
           return;
         case "queueChat":
-          // Composer parity: Ctrl/Cmd+Enter queues while a turn runs,
-          // otherwise it sends.
-          if (sel)
+          // v3.5.1 AppCommands Queue message: commit pending composer text
+          // before queueing, so a still-open IME composition is not lost.
+          if (sel) {
+            const live = liveComposerText(globalThis.document, sel.id);
+            if (live !== undefined && live !== clientStore.draft(sel.id))
+              clientStore.setDraft(sel.id, live);
             if (sel.turn?.status === "running" || sel.turn?.status === "waiting-approval")
               void clientStore.queueDraft(sel.id);
             else void clientStore.sendDraft(sel.id);
+          }
           return;
         case "togglePlanMode":
           if (sel)

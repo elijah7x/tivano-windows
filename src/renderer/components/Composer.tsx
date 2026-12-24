@@ -43,6 +43,7 @@ import { RuntimeModePicker } from "./RuntimeModePicker";
 import { FollowUpQueue } from "./FollowUpQueue";
 import { PlanLimitsPanel, useProviderAccounts } from "./ProvidersSection";
 import { anchoredPopoverPortal, anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
+import { draftTextForSend } from "../composerIme";
 
 /** F05: compact byte size for download rows — 1.2 MB / 340 KB / 512 B. */
 type MentionFilter = "all" | "files" | "chats";
@@ -554,9 +555,8 @@ export function Composer(props: {
     // v3.5.1 ComposerTextView.commitPendingText: sending while an IME is
     // composing uses the field's live committed text, not a stale draft.
     const liveText = taRef.current?.value;
-    if (composingRef.current && liveText !== undefined && liveText !== text) {
-      clientStore.setDraft(thread.id, liveText);
-    }
+    const committed = draftTextForSend(text, liveText, composingRef.current);
+    if (committed !== text) clientStore.setDraft(thread.id, committed);
     // F09: an armed edit always takes the resend path — queueing an
     // edited message behind the running turn would silently skip the
     // rewind; the engine refuses resend while busy with a clear error.
