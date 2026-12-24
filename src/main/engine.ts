@@ -2888,6 +2888,7 @@ export class Engine {
       onPlan: (a) => { this.noteTurnEvent(turnId); this.onPlan(threadId, turnId, a); },
       onTodos: (steps) => { this.noteTurnEvent(turnId); this.onTodos(threadId, turnId, steps); },
       onUsage: (u) => { this.noteTurnEvent(turnId); this.onUsage(threadId, turnId, u); },
+      onTokenSpend: (totalTokens) => { this.noteTurnEvent(turnId); this.onProviderTokenSpend(threadId, turnId, totalTokens); },
       onFileChanges: (paths) => { this.noteTurnEvent(turnId); this.onProviderFileChanges(threadId, turnId, paths); },
       onBackgroundTasks: (descriptions) => { this.noteTurnEvent(turnId); this.onProviderBackgroundTasks(threadId, descriptions); },
       onNotice: (text, level) => { this.noteTurnEvent(turnId); this.onProviderNotice(threadId, turnId, text, level); },
@@ -6848,6 +6849,17 @@ export class Engine {
     thread.updatedAt = Date.now();
     this.store.update(() => {});
     this.emit({ type: "thread-updated", thread });
+  }
+
+  /** Frozen ProviderEvent.tokenSpend: incremental provider-reported spend
+   *  is ledgered directly. Context usage remains a separate ring reading. */
+  private onProviderTokenSpend(threadId: string, turnId: string, totalTokens: number): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    const turn = thread?.turn;
+    if (!thread || !turn || turn.id !== turnId) return;
+    if (turn.status !== "running" && turn.status !== "waiting-approval") return;
+    const tokens = Math.max(0, Math.min(100_000_000, Math.floor(totalTokens)));
+    if (tokens > 0) this.tokenLedger.record(tokens);
   }
 
   /** Trusted structured edit attribution → the live turn's ledger set.
