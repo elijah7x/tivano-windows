@@ -138,6 +138,12 @@ export interface ProviderCallbacks {
     sessionTotalTokens?: number;
   }): void;
   /**
+   * Provider-reported incremental token spend for the token-activity ledger
+   * (frozen ProviderEvent.tokenSpend). Unlike context-window usage this is
+   * not a cumulative session counter and must never rewrite the ring.
+   */
+  onTokenSpend?(totalTokens: number): void;
+  /**
    * Trusted structured edit attribution (Codex only): repo-relative
    * paths the provider declared changed inside a fileChange item. This
    * is the ONLY source of checkpoint touched paths — assistant text is

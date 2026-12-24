@@ -96,6 +96,8 @@ import { launchProviderRoute, shouldPinUnconfiguredCodex } from "./providerSelec
 import { composeProviderAdapters, type ProviderRegistryBinding } from "./providerRegistry";
 import { TivanoCodeProvider } from "./tivanoCodeProvider";
 import { PiProvider } from "./piProvider";
+import { ZCodeProvider } from "./zcodeProvider";
+import { buildZCodeEnvironment, detectZCodeLaunch } from "./zcodeRuntimeConfig";
 import {
   buildOmpEnvironment,
   buildPiEnvironment,
@@ -264,6 +266,23 @@ let tivanoCodeStore: TivanoCodeStore | null = null;
 function getTivanoCodeStore(): TivanoCodeStore {
   tivanoCodeStore ??= new TivanoCodeStore(dataRoot, safeStorage);
   return tivanoCodeStore;
+}
+
+
+/** ZCode signs in through the Z.ai GLM Coding Plan preset key. Frozen
+ *  presetAPIKey chooses an enabled matching endpoint first but still falls
+ *  back to the stored preset when that endpoint is switched off for Tivano
+ *  Code; the plaintext key never crosses IPC or logs. */
+function zcodeZaiEndpoint() {
+  const matches = getTivanoCodeStore().list().filter((endpoint) => endpoint.presetKind === "zai" || endpoint.id === "zai");
+  return matches.find((row) => row.isEnabled) ?? matches[0];
+}
+function zcodeZaiApiKey(): string | null {
+  const endpoint = zcodeZaiEndpoint();
+  return endpoint ? getTivanoCodeStore().resolveKey(endpoint) : null;
+}
+function zcodeZaiRegion(): "global" | "china" {
+  return zcodeZaiEndpoint()?.baseURL.includes("open.bigmodel.cn") ? "china" : "global";
 }
 
 // Packaged job-helper attestation is kicked off HERE — at module load, in
@@ -555,6 +574,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       devinExecutable,
       piLaunch,
       ompExecutable,
+      zcodeLaunch,
     ] = await Promise.all([
       detectOpenCodeExecutable(),
       detectGrokExecutable(),
@@ -566,6 +586,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
       detectDevinExecutable(),
       detectPiLaunch(),
       detectOmpExecutable(),
+      detectZCodeLaunch(),
     ]);
     if (grokExecutable) {
       const grokTreeCapability = treeCapability ?? {
@@ -725,6 +746,23 @@ async function makeProvider(): Promise<ProviderAdapter> {
             ...(piLaunch.argsPrefix.length ? { argsPrefix: piLaunch.argsPrefix } : {}),
             environment: buildPiEnvironment(piLaunch.executable),
             supportDirectory: join(dataRoot, "provider-state", "pi"),
+            sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+            lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+            bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+            openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
+            onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
+            onThreadNotice: (tid, text, level) => engine!.onThreadNotice(tid, text, level),
+          }),
+        });
+      }
+      if (zcodeLaunch) {
+        bindings.push({
+          id: "zcode",
+          adapter: new ZCodeProvider({
+            launch: zcodeLaunch,
+            apiKey: () => zcodeZaiApiKey(),
+            region: () => zcodeZaiRegion(),
+            environment: buildZCodeEnvironment(zcodeLaunch),
             sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
             lookupBinding: (tid) => engine!.lookupProviderThread(tid),
             bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),

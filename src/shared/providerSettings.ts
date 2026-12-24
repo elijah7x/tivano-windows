@@ -497,6 +497,23 @@ function kimiEntry(info: AppInfo): ProviderEntry {
   return entry;
 }
 
+function zcodeEntry(info: AppInfo): ProviderEntry {
+  const spec = AGENT_PROVIDER_SPECS.find((p) => p.id === "zcode")!;
+  const entry = specEntry(spec, "agentCLI");
+  const option = info.providerOptions?.find((row) => row.id === "zcode");
+  if (!option) return entry;
+  entry.windowsSupported = true;
+  delete entry.unsupportedReason;
+  entry.status = option.ready && !option.unavailableReason ? "ready" : "attention";
+  entry.reason = option.unavailableReason ?? (option.ready ? undefined : "ZCode needs your GLM Coding Plan key. Add it in Settings › Provider management › Z.ai.");
+  entry.version = option.version;
+  entry.runtimeState = option.runtimeState ?? "real";
+  entry.accounts = option.ready
+    ? [{ id: "zcode-zai", title: "GLM Coding Plan", active: true }]
+    : [];
+  return entry;
+}
+
 export function providerEntries(info: AppInfo, setup: CodexSetupState | null): ProviderEntry[] {
   const entries: ProviderEntry[] = AGENT_PROVIDER_SPECS.map((spec) =>
     spec.id === "codex"
@@ -507,11 +524,13 @@ export function providerEntries(info: AppInfo, setup: CodexSetupState | null): P
           ? grokEntry(info)
           : spec.id === "devin"
             ? devinEntry(info)
-          : spec.id === "kimi"
-            ? kimiEntry(info)
-          : spec.id === "commandcode" || spec.id === "minimaxCode" || spec.id === "dsh"
-            ? acpCliEntry(info, spec.id)
-            : specEntry(spec, "agentCLI"),
+            : spec.id === "kimi"
+              ? kimiEntry(info)
+              : spec.id === "zcode"
+                ? zcodeEntry(info)
+                : spec.id === "commandcode" || spec.id === "minimaxCode" || spec.id === "dsh"
+                  ? acpCliEntry(info, spec.id)
+                  : specEntry(spec, "agentCLI"),
   );
   const tivanoCode = specEntry(TIVANO_CODE_SPEC, "tivanoCode");
   const tivanoCodeOption = info.providerOptions?.find((option) => option.id === "tivanoCode");
