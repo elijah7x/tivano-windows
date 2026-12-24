@@ -10,6 +10,7 @@
 // stops the turn and sends the moment the stop lands; Ctrl/Cmd+Enter
 // steers behind it. The draft lives in the client store keyed by thread
 // id — switching threads, remounts and failed sends never lose text.
+// IME composition commits follow ComposerTextView.swift @ v3.5.1.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { mainReportedSupportsCompact, type ChatThread } from "../../shared/types";
@@ -233,6 +234,7 @@ export function Composer(props: {
   // caret opens the draft with "/" or begins with "@". Escape hides the
   // menu until the text changes.
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const composingRef = useRef(false);
   const [caret, setCaret] = useState(0);
   const [selIdx, setSelIdx] = useState(0);
   const [dismissedText, setDismissedText] = useState<string | null>(null);
@@ -549,6 +551,12 @@ export function Composer(props: {
 
   const send = () => {
     if (readOnly) return;
+    // v3.5.1 ComposerTextView.commitPendingText: sending while an IME is
+    // composing uses the field's live committed text, not a stale draft.
+    const liveText = taRef.current?.value;
+    if (composingRef.current && liveText !== undefined && liveText !== text) {
+      clientStore.setDraft(thread.id, liveText);
+    }
     // F09: an armed edit always takes the resend path — queueing an
     // edited message behind the running turn would silently skip the
     // rewind; the engine refuses resend while busy with a clear error.
@@ -893,7 +901,13 @@ export function Composer(props: {
               rows={1}
               disabled={readOnly}
               onCompositionStart={() => {
+                composingRef.current = true;
                 if (showsPrediction) clientStore.dismissPrediction(thread.id);
+              }}
+              onCompositionEnd={(e) => {
+                composingRef.current = false;
+                clientStore.setDraft(thread.id, e.currentTarget.value);
+                setCaret(e.currentTarget.selectionStart);
               }}
               onChange={(e) => {
                 clientStore.setDraft(thread.id, e.target.value);

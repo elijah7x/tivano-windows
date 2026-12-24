@@ -8,6 +8,7 @@
 // other process providers; real launches ride the attested job-helper spawn
 // path. Session state, approval writes, stream normalization and account-home
 // environment remain main-owned exactly as in the Swift session.
+// Full-access auto-approval follows ClaudeSession.swift @ v3.5.1.
 
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -1141,6 +1142,27 @@ class ClaudeSession {
     }
   }
 
+  /** v3.5.1 ClaudeSession.shouldAutoApproveToolRequest: full access means
+   *  the confirmed bypass mode answers ordinary prompts itself. Explicit
+   *  user-interaction flags and shell commands in a shell-denied run still
+   *  reach the user. */
+  private shouldAutoApproveToolRequest(
+    run: TurnRun,
+    request: ClaudeObject,
+    kind: ToolActivity["kind"],
+  ): boolean {
+    if (run.cancelled || run.interruptRequested) return false;
+    if (
+      this.runtimeMode !== "fullAccess" ||
+      this.permissionMode !== "bypassPermissions" ||
+      !this.permissionModeConfirmed
+    )
+      return false;
+    if (run.context.deniesShell === true && kind === "command") return false;
+    if (boolAt(request, "requires_user_interaction") === true) return false;
+    return true;
+  }
+
   private handleControlRequest(run: TurnRun, message: ClaudeMessage): void {
     const requestId = stringAt(message, "request_id");
     const request = objectAt(message, "request");
@@ -1156,6 +1178,14 @@ class ClaudeSession {
     const input = objectAt(request, "input") ?? {};
     const suggestions = request.permission_suggestions;
     const kind = name === "AskUserQuestion" ? "question" : "approval";
+    if (name !== "AskUserQuestion" && name !== "ExitPlanMode") {
+      const presentation = claudeToolPresentation(name, input, this.workspace.directory, false)
+        ?? { kind: "other" as const, title: name };
+      if (this.shouldAutoApproveToolRequest(run, request, presentation.kind)) {
+        this.sendToolResponse(requestId, { behavior: "allow", updatedInput: input }, () => {});
+        return;
+      }
+    }
     if (name === "ExitPlanMode") {
       const markdown = stringAt(input, "plan") ?? "";
       if (markdown) run.cb.onPlan?.({ itemId: stringAt(request, "tool_use_id") ?? requestId, done: true, finalText: markdown });

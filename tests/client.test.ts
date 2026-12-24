@@ -158,6 +158,108 @@ describe("per-thread drafts", () => {
     expect(store.lastError).toBeNull();
   });
 
+  it("shows outgoing text immediately and retires it when the user row lands", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const invoke = vi.fn(async () => {
+      await gate;
+      return {};
+    });
+    const store = new ClientStore(invoke);
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.setDraft("t1", "hello");
+    const send = store.sendDraft("t1");
+    expect(store.outgoingMessages("t1").map((m) => m.text)).toEqual(["hello"]);
+    store.apply({
+      type: "thread-updated",
+      thread: {
+        ...idleThread("t1"),
+        messages: [{
+          id: "user-1",
+          role: "user",
+          content: "hello",
+          status: "done",
+          ts: Date.now(),
+          turnId: "turn-1",
+        }],
+      },
+    });
+    expect(store.outgoingMessages("t1")).toEqual([]);
+    release();
+    await send;
+  });
+
+  it("removes the outgoing bubble when the send fails or rolls back", async () => {
+    const failing = new ClientStore(async () => {
+      throw new Error("engine down");
+    });
+    failing.hydrate(snap(1, [idleThread("t1")]), failing.beginHydration());
+    failing.setDraft("t1", "keep me");
+    await failing.sendDraft("t1");
+    expect(failing.outgoingMessages("t1")).toEqual([]);
+    expect(failing.draft("t1")).toBe("keep me");
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const store = new ClientStore(async () => {
+      await gate;
+      return {};
+    });
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.setDraft("t1", "rolled back");
+    const send = store.sendDraft("t1");
+    expect(store.outgoingMessages("t1")).toHaveLength(1);
+    store.apply({ type: "turn-unsent", threadId: "t1", text: "rolled back" });
+    expect(store.outgoingMessages("t1")).toEqual([]);
+    release();
+    await send;
+  });
+
+  it("keeps interrupt-send outgoing while the stopped turn lands, but not ordinary queue entries", async () => {
+    const invoke = vi.fn(async () => ({}));
+    const store = new ClientStore(invoke);
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    store.setDraft("t1", "interrupt now");
+    await store.interruptSendDraft("t1");
+    expect(invoke).toHaveBeenCalledWith("followUps:interrupt-send", {
+      threadId: "t1",
+      text: "interrupt now",
+    });
+    expect(store.outgoingMessages("t1").map((m) => m.text)).toEqual(["interrupt now"]);
+
+    store.setDraft("t1", "queued behind");
+    await store.queueDraft("t1");
+    expect(store.outgoingMessages("t1").map((m) => m.text)).toEqual(["interrupt now"]);
+  });
+
+  it("retires identical outgoing prompts one user row at a time", async () => {
+    const store = new ClientStore(async () => ({}));
+    store.hydrate(snap(1, [idleThread("t1")]), store.beginHydration());
+    for (let i = 0; i < 2; i++) {
+      store.setDraft("t1", "same words");
+      await store.interruptSendDraft("t1");
+    }
+    expect(store.outgoingMessages("t1")).toHaveLength(2);
+    const row = (id: string) => ({
+      id,
+      role: "user" as const,
+      content: "same words",
+      status: "done" as const,
+      ts: Date.now(),
+      turnId: `turn-${id}`,
+    });
+    store.apply({
+      type: "thread-updated",
+      thread: { ...idleThread("t1"), messages: [row("u1")] },
+    });
+    expect(store.outgoingMessages("t1")).toHaveLength(1);
+    store.apply({
+      type: "thread-updated",
+      thread: { ...idleThread("t1"), messages: [row("u1"), row("u2")] },
+    });
+    expect(store.outgoingMessages("t1")).toEqual([]);
+  });
+
   it("intercepts /compact on a thread whose provider owns compaction", async () => {
     const invoke = vi.fn(async () => ({}));
     const store = new ClientStore(invoke);

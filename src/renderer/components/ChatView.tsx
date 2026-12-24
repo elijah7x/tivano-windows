@@ -2173,6 +2173,39 @@ export function ChatView(props: {
             ? [originRow, ...rows]
             : rows;
         })()}
+        {clientStore.outgoingMessages(thread.id)
+          .filter((outgoing) =>
+            !thread.messages.some((m) =>
+              m.role === "user" && m.content === outgoing.text && m.ts >= outgoing.ts,
+            ),
+          )
+          .map((outgoing) => {
+            const peeled = peelQuotes(outgoing.text);
+            const body = peeled?.body ?? outgoing.text;
+            return (
+              <article key={outgoing.id} className="msg user done plain-user outgoing-optimistic">
+                <div className="user-message-stack">
+                  {outgoing.attachments.length > 0 && (
+                    <span className="msg-attach">
+                      {outgoing.attachments.map((a) => (
+                        <AttachChip key={a.id} threadId={thread.id} id={a.id} name={a.name} size={a.size} ro />
+                      ))}
+                    </span>
+                  )}
+                  {(peeled?.quotes ?? []).length > 0 && (
+                    <span className="user-quote-chips">
+                      {(peeled?.quotes ?? []).map((q) => (
+                        <span className="quote-chip ro" key={q.id} title={q.text}>
+                          <span className="quote-chip-text">{quoteExcerpt(q.text)}</span>
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                  {body !== "" && <UserBubbleSurface>{body}</UserBubbleSurface>}
+                </div>
+              </article>
+            );
+          })}
         {/* F03: frozen WorkingIndicator — the live working line at the
             timeline's tail while the turn runs. showsWorkingCard picks
             the card carrying the turn's progress bar; off renders the

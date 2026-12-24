@@ -9,7 +9,8 @@
 //   Tivano/Services/Providers/TivanoCode/AnthropicMessagesTransport.swift
 //   Tivano/Services/Providers/TivanoCode/MessageTransformer.swift
 // Network access remains in main; tests inject fake transports/fetchers and
-// never contact real providers.
+// never contact real providers. OpenCode Claude auth routing follows
+// TivanoCodePiModels.swift @ v3.5.1.
 
 import type { TivanoCodeEndpoint, TivanoCodeModelSpec } from "../shared/tivanoCode";
 
@@ -225,7 +226,9 @@ function effectiveWire(
       routed.supportsPromptCache = true;
       routed.thinkingFormat = "anthropic";
       routed.reasoningReplay = "anthropicSignature";
-      routed.useBearerAuth = true;
+      // v3.5.1 TivanoCodePiModels.modelConfig: OpenCode's Anthropic route
+      // requires x-api-key; Command Code is the bearer-auth exception.
+      routed.useBearerAuth = preset === "commandCode";
       return { protocol: "anthropic-messages", compat: routed };
     }
     if ((preset === "opencodeZen" || preset === "commandCode") && (
@@ -784,8 +787,7 @@ function headersFor(
   if (protocol === "anthropic-messages") {
     headers["anthropic-version"] = "2023-06-01";
     if (key && !hasAuthorization) {
-      const openCodeHost = /(^|\.)opencode\.ai$/iu.test(new URL(endpoint.baseURL).hostname);
-      if (compat.useBearerAuth || openCodeHost) headers.authorization = `Bearer ${key}`;
+      if (compat.useBearerAuth) headers.authorization = `Bearer ${key}`;
       else headers["x-api-key"] = key;
     }
   } else if (key && !hasAuthorization) {
