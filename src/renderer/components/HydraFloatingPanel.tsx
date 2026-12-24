@@ -86,13 +86,7 @@ function personaDot(head: ChatThread, size = 16): React.JSX.Element {
 }
 
 function PanelProviderGlyph({ provider }: { provider: ChatThread["provider"] }): React.JSX.Element {
-  if (provider === undefined || provider === "codex") return <ChipProviderGlyph size={12} />;
-  return (
-    <svg width={12} height={12} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <circle cx="8" cy="8" r="2" fill="currentColor" />
-    </svg>
-  );
+  return <ChipProviderGlyph size={12} provider={provider ?? "codex"} />;
 }
 
 export function HydraFloatingPanel(props: {

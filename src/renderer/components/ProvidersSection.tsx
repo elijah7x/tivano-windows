@@ -9,10 +9,10 @@
 //   Tivano/App/Views/Settings/ProviderUpdateViews.swift
 //   Tivano/App/Views/Usage/UsageViews.swift
 // The floating rail containment is a Windows/React translation of
-// SettingsIconRail.swift; provider brand assets remain represented by letters
-// because the upstream trademarks and icons are not licensed for this port.
+// SettingsIconRail.swift; provider brand marks are imported via BrandIcons.tsx.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AllProvidersGridIcon, ProviderIcon } from "./BrandIcons";
 import type { TivanoCodeAuthKind, TivanoCodeEndpointPublic, TivanoCodeState, TivanoCodeWireProtocol } from "../../shared/tivanoCode";
 import type { AppInfo, CodexSetupState, Settings } from "../../shared/types";
 import type { CodexAccountsSnapshot, ProviderAccountState, ProviderAccountView } from "../../shared/providerAccounts";
@@ -828,7 +828,9 @@ function ProviderCard(props: {
   return (
     <ChromeCard className="prov-card" data-provider-card={entry.id}>
       <div className="prov-card-head">
-        <span className="prov-icon" aria-hidden="true">{entry.name.slice(0, 1).toUpperCase()}</span>
+        <span className="prov-icon prov-card-icon" aria-hidden="true">
+          <ProviderIcon provider={entry.id} size={28} />
+        </span>
         <div className="prov-row-text">
           <strong>{t(entry.name)}</strong>
           <span className="dim">{entry.agentName && entry.accountLabel ? `${t(entry.agentName)} · ${t(entry.accountLabel)}` : t(entry.route)}</span>
@@ -991,7 +993,7 @@ function ProviderRail(props: {
       }, 0);
     }, 0);
   };
-  const row = (id: string | null, label: string, icon: string, status?: ProviderListStatus, full = false) => (
+  const row = (id: string | null, label: string, status?: ProviderListStatus, full = false) => (
     <button
       key={id ?? "all"}
       type="button"
@@ -1003,7 +1005,9 @@ function ProviderRail(props: {
       tabIndex={!full && open ? -1 : undefined}
       onClick={() => pick(id)}
     >
-      <span className="prov-icon" aria-hidden="true">{icon}</span>
+      <span className="prov-icon" aria-hidden="true">
+        {id === null ? <AllProvidersGridIcon size={14} /> : <ProviderIcon provider={id} size={18} />}
+      </span>
       {full && <span className="prov-rail-name">{label}</span>}
       {status && <StatusDot status={status} />}
     </button>
@@ -1021,16 +1025,16 @@ function ProviderRail(props: {
       }}
     >
       <nav ref={navRef} className="prov-rail" aria-label={t("Providers")} aria-hidden={open ? true : undefined}>
-        {row(null, t("All providers"), "∗")}
-        {props.entries.map((e) => row(e.id, t(e.name), e.name.slice(0, 1).toUpperCase(), e.status))}
+        {row(null, t("All providers"))}
+        {props.entries.map((e) => row(e.id, t(e.name), e.status))}
       </nav>
       {open && (
         <div className="prov-rail-card" data-testid="provider-rail-card" ref={cardRef}>
-          {row(null, t("All providers"), "∗", undefined, true)}
+          {row(null, t("All providers"), undefined, true)}
           {groupProviders(props.entries).map((g) => (
             <div key={g.group} className="prov-rail-group">
               <div className="prov-rail-group-title dim">{t(PROVIDER_GROUP_TITLE[g.group])}</div>
-              {g.entries.map((e) => row(e.id, t(e.name), e.name.slice(0, 1).toUpperCase(), e.status, true))}
+              {g.entries.map((e) => row(e.id, t(e.name), e.status, true))}
             </div>
           ))}
         </div>

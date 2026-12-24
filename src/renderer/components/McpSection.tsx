@@ -26,6 +26,7 @@ import {
 } from "../../shared/mcpCatalog";
 import type { Settings } from "../../shared/types";
 import { WorkingSpinner } from "./SpinnerCells";
+import { McpIcon } from "./BrandIcons";
 import { playSettleChime } from "../settleChime";
 import {
   ChromeButton,
@@ -505,10 +506,9 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
           <Fragment key={s.id}>
             {index > 0 && <div className="chrome-row-divider" />}
             <div className={`mcp-row mcp-v340-row${enabled ? "" : " disabled"}`} data-server={s.id}>
-              <span
-                className={`mcp-cat-mark${catalog?.monochrome || custom ? " mcp-cat-mono" : ""}`}
-                style={{ background: colorOf(catalog) }}
-              />
+              <span className={`mcp-cat-mark${catalog?.monochrome || custom ? " mcp-cat-mono" : ""}`}>
+                <McpIcon id={catalog?.id} color={colorOf(catalog)} monochrome={catalog?.monochrome || custom} size={22} />
+              </span>
               <div className="mcp-v340-row-main">
                 <div className="mcp-v340-row-title">
                   <strong>{s.name}</strong>
@@ -613,10 +613,9 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
         data-entry={e.id}
         onClick={() => pick(e)}
       >
-        <span
-          className={`mcp-cat-mark${e.monochrome ? " mcp-cat-mono" : ""}`}
-          style={{ background: colorOf(e) }}
-        />
+        <span className={`mcp-cat-mark${e.monochrome ? " mcp-cat-mono" : ""}`}>
+          <McpIcon id={e.id} color={colorOf(e)} monochrome={e.monochrome} size={20} />
+        </span>
         <span className="mcp-v340-chip-main">
           <span className="mcp-v340-chip-name">{e.name}</span>
           <span className="mcp-v340-chip-vendor">{e.vendor}</span>
@@ -737,7 +736,9 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
                   setFormErr(null);
                 }}
               >
-                <span className="mcp-cat-mark mcp-cat-mono" />
+                <span className="mcp-cat-mark mcp-cat-mono">
+                  <McpIcon monochrome size={20} />
+                </span>
                 <span className="mcp-v340-chip-main">
                   <span className="mcp-v340-chip-name">{s.name}</span>
                   <span className="mcp-v340-chip-vendor">{t("Custom")}</span>
@@ -769,7 +770,9 @@ export function McpSection(props: { settings: Settings; home: string }): React.J
         {picked && (
           <div className="mcp-form mcp-cat-form mcp-v340-detail" data-testid="mcp-cat-form">
             <div className="mcp-cat-form-head">
-              <span className="mcp-cat-mark" style={{ background: colorOf(picked) }} />
+              <span className={`mcp-cat-mark${picked.monochrome ? " mcp-cat-mono" : ""}`}>
+                <McpIcon id={picked.id} color={colorOf(picked)} monochrome={picked.monochrome} size={20} />
+              </span>
               <strong>{picked.name}</strong>
               <span className="mcp-v340-detail-vendor">{picked.vendor}</span>
               <button

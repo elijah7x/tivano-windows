@@ -716,8 +716,14 @@ BSD-3-Clause-licensed packages (license text reproduced below):
 ISC-licensed packages (license text reproduced below):
 
 - `hosted-git-info` 9.0.3 — ISC — Copyright (c) 2015, Rebecca Turner
+- `lucide-react` 1.96.0 — ISC — Copyright (c) 2026 Lucide Icons and Contributors (portions derived from Feather Icons, MIT License, Copyright (c) 2013-present Cole Bemis; https://github.com/lucide-icons/lucide)
 - `semver` 7.8.5 — ISC — Copyright (c) Isaac Z. Schlueter and Contributors
 - `yaml` 2.9.0 — ISC — Copyright Eemeli Aro `<eemeli@gmail.com>`
+
+## Brand, provider and MCP marks
+
+- **Tivano and Hushwood brand artwork** (`src/renderer/assets/brandAssets.ts`, `src/renderer/assets/creationAssets.ts`): imported from Tivano for macOS `v3.5.1` (`3a5aed4f306ca57c5dbfa5cc364acc53d78a9e7b`) with the product owner's sign-off. Apple SF Symbols, Apple SF fonts, and Droppy Code names/logos/icons (`TRADEMARK.md`) are excluded.
+- **Provider, code-host and MCP service marks** (`src/renderer/assets/providerAssets.ts`, `src/renderer/assets/mcpAssets.ts`): third-party logos and marks are used solely to identify the corresponding external tools, providers and MCP integrations inside Tivano Windows. All third-party trademarks and logos belong to their respective owners; Tivano is not affiliated with or endorsed by them.
 
 BlueOak-1.0.0-licensed packages:
 

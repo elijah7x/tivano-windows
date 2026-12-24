@@ -6676,7 +6676,7 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .ml-pin:hover { background: var(--hover); }
 .ml-grip { color: var(--text-2); font-size: 12px; width: 14px; text-align: center; cursor: grab; }
 .ml-pin.static .ml-grip { visibility: hidden; }
-.ml-provider { color: var(--accent); font-size: 10px; width: 16px; text-align: center; }
+.ml-provider { display: inline-flex; align-items: center; justify-content: center; color: var(--text); width: 16px; height: 16px; flex: none; }
 .ml-name { color: var(--text); font-size: calc(13px + var(--fs-ui-off)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-summary { margin-left: auto; color: var(--text-2); font-size: calc(11px + var(--fs-ui-off)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Dense Models-row icon actions intentionally stay square rather than
@@ -6869,12 +6869,16 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 
 /* ---- A73 catalog picker ---- */
 .mcp-cat-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 4px;
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  color: var(--text);
 }
-.mcp-cat-mono { background: var(--text) !important; }
+.mcp-cat-mono { color: var(--text); }
 .mcp-cat-form-head {
   display: flex;
   align-items: center;
@@ -8571,20 +8575,15 @@ html[data-appearance="dark"] .quick-stage {
   font-weight: 650;
 }
 .version-app-mini-icon {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   margin-left: -4px;
-  border-radius: 5px;
+  border-radius: 4px;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  background: linear-gradient(135deg,
-    color-mix(in srgb, var(--accent) 34%, transparent),
-    color-mix(in srgb, var(--accent) 13%, transparent));
-  color: var(--accent);
-  font-size: 10px;
-  font-weight: 750;
 }
 .version-status-unavailable,
 .version-status-unchecked {
@@ -8664,17 +8663,12 @@ html[data-appearance="dark"] .quick-stage {
 .version-app-icon {
   width: 56px;
   height: 56px;
-  border-radius: 14px;
+  border-radius: 13px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  background: linear-gradient(135deg,
-    color-mix(in srgb, var(--accent) 34%, transparent),
-    color-mix(in srgb, var(--accent) 13%, transparent));
-  color: var(--accent);
-  font-size: 25px;
-  font-weight: 750;
 }
 .version-app-copy {
   min-width: 0;
@@ -9505,7 +9499,7 @@ html[data-paused="1"] .welcome-strip-chev {
 .prov-rail-group-title { font-size: 11px; padding: 6px 4px 2px; }
 .prov-icon {
   display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px;
-  flex: none; font-weight: 600; background: rgba(127, 127, 127, 0.16);
+  flex: none; color: var(--text); background: transparent;
 }
 .prov-disclosure { border: none; background: transparent; color: var(--text); }
 .prov-account-list { list-style: none; margin: 0 0 8px; padding: 0; }
@@ -11587,7 +11581,7 @@ button.wp-preview.targeted {
 .mcp-connected-card{overflow:visible}
 .mcp-v340-row{position:relative;display:flex;align-items:center;gap:12px;box-sizing:border-box;min-height:58px;padding:10px 10px 10px 16px;border-top:0;color:var(--text)}
 .mcp-v340-row.disabled .mcp-v340-row-main{opacity:.55}
-.mcp-v340-row .mcp-cat-mark{width:22px;height:22px;border-radius:6px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 8%,transparent)}
+.mcp-v340-row .mcp-cat-mark{width:26px;height:22px;background:transparent;box-shadow:none}
 .mcp-v340-row-main{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;align-items:flex-start;gap:2px}
 .mcp-v340-row-title{display:flex;align-items:center;gap:7px;min-width:0;max-width:100%;font-size:calc(13px + var(--fs-ui-off));line-height:1.25}
 .mcp-v340-row-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
@@ -11615,7 +11609,7 @@ button.wp-preview.targeted {
 .mcp-v340-chip:hover{background:color-mix(in srgb,var(--text) 7%,transparent)}
 .mcp-v340-chip.selected{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .mcp-v340-chip.configured{opacity:.72}
-.mcp-v340-chip .mcp-cat-mark{flex:0 0 auto;width:24px;height:24px;border-radius:7px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 8%,transparent)}
+.mcp-v340-chip .mcp-cat-mark{flex:0 0 auto;width:22px;height:22px;background:transparent;box-shadow:none}
 .mcp-v340-chip-main{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:1px}
 .mcp-v340-chip-name{overflow:hidden;color:var(--text);font-size:calc(11.5px + var(--fs-ui-off));font-weight:500;line-height:1.2;text-overflow:ellipsis;white-space:nowrap}
 .mcp-v340-chip-vendor{overflow:hidden;color:var(--text-2);font-size:calc(10px + var(--fs-ui-off));line-height:1.2;text-overflow:ellipsis;white-space:nowrap}
@@ -11625,7 +11619,34 @@ button.wp-preview.targeted {
 .mcp-v340-empty{grid-column:1/-1;margin:8px 4px;color:var(--text-2);font-size:calc(11.5px + var(--fs-ui-off))}
 .mcp-v340-detail,.mcp-v340-custom-editor{margin:10px 0 0;padding:12px;border:0;border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent);border-radius:0;background:color-mix(in srgb,var(--text) 2%,transparent)}
 .mcp-v340-detail .mcp-cat-form-head,.mcp-v340-custom-editor .mcp-cat-form-head{align-items:center;margin-bottom:7px}
-.mcp-v340-detail .mcp-cat-form-head .mcp-cat-mark{width:24px;height:24px;border-radius:7px}
+.mcp-v340-detail .mcp-cat-form-head .mcp-cat-mark{width:22px;height:22px;background:transparent;box-shadow:none}
+
+/* ---- Brand / Provider / MCP icon foundation ---- */
+.brand-provider-icon,
+.brand-mcp-icon,
+.brand-img,
+.tivano-app-icon-img,
+.app-icon-choice-img,
+.update-cat-icon,
+.family-totem-img {
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+.brand-themed-pair {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.brand-themed-pair .brand-img-light { display: none; }
+.brand-themed-pair .brand-img-dark { display: block; object-fit: contain; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-appearance="dark"]) .brand-themed-pair .brand-img-light { display: block; object-fit: contain; }
+  :root:not([data-appearance="dark"]) .brand-themed-pair .brand-img-dark { display: none; }
+}
+:root[data-appearance="light"] .brand-themed-pair .brand-img-light { display: block; object-fit: contain; }
+:root[data-appearance="light"] .brand-themed-pair .brand-img-dark { display: none; }
 .mcp-v340-detail-vendor{color:var(--text-2);font-size:calc(11px + var(--fs-ui-off))}
 .mcp-v340-detail .mcp-cat-doc{margin-left:auto}
 .mcp-v340-detail .mcp-cat-doc+.mcp-cat-doc{margin-left:0}

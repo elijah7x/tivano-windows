@@ -42,6 +42,7 @@ import {
   type ModelSection,
 } from "../../shared/modelList";
 import { useT } from "../locale";
+import { ProviderIcon } from "./BrandIcons";
 import { translateError } from "../i18n";
 import { api, tryCall, clientStore } from "../client";
 import {
@@ -741,7 +742,9 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
         }}
       >
         <span className="ml-grip" aria-hidden="true">⠿</span>
-        <span className="ml-provider" aria-hidden="true">◆</span>
+        <span className="ml-provider" aria-hidden="true">
+          <ProviderIcon provider={pin.provider} size={14} />
+        </span>
         <span className="ml-name">{name}</span>
         <span className="ml-summary">{summary(pin)}</span>
         <span className="ml-pin-controls" onClick={(e) => e.stopPropagation()}>
@@ -1193,7 +1196,9 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
                                 }
                                 onDrop={(e) => onChipOrPinDrop(e, pin)}
                               >
-                                <span className="ml-provider" aria-hidden="true">◆</span>
+                                <span className="ml-provider" aria-hidden="true">
+                                  <ProviderIcon provider={pin.provider} size={13} />
+                                </span>
                                 <span className="ml-chip-name">{displayName}</span>
                                 {showsFast && (
                                   <span className="ml-chip-fast" aria-hidden="true">⚡</span>
@@ -1304,7 +1309,9 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
           {showCodexCard && (
             <>
               <div className="ml-catalog-head">
-                <span className="ml-provider" aria-hidden="true">◆</span>
+                <span className="ml-provider" aria-hidden="true">
+                  <ProviderIcon provider="codex" size={14} />
+                </span>
                 <span className="ml-catalog-title">{t("Codex")}</span>
               </div>
               {catalog === null ? (
@@ -1330,7 +1337,9 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
                   const full = pins.length >= MODEL_LIST_LIMIT;
                   return (
                     <div key={m.id} className={`ml-pin static${idx === 0 ? " first" : ""}`}>
-                      <span className="ml-provider" aria-hidden="true">◆</span>
+                      <span className="ml-provider" aria-hidden="true">
+                        <ProviderIcon provider="codex" size={14} />
+                      </span>
                       <span className="ml-name">
                         {m.name}
                         {m.isDefault ? " ★" : ""}
@@ -1408,7 +1417,9 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
                 const full = pins.length >= MODEL_LIST_LIMIT;
                 return (
                   <div key={m.id} className="ml-add-row">
-                    <span className="ml-provider" aria-hidden="true">◆</span>
+                    <span className="ml-provider" aria-hidden="true">
+                      <ProviderIcon provider={pin.provider} size={14} />
+                    </span>
                     <span className="ml-add-row-text">
                       <span className="ml-name">{m.name}{m.isDefault ? " ★" : ""}</span>
                       <span className="ml-add-row-detail">
