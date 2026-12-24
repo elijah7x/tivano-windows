@@ -95,6 +95,13 @@ import type { ProviderAdapter, WorkspaceGrant } from "./provider";
 import { launchProviderRoute, shouldPinUnconfiguredCodex } from "./providerSelection";
 import { composeProviderAdapters, type ProviderRegistryBinding } from "./providerRegistry";
 import { TivanoCodeProvider } from "./tivanoCodeProvider";
+import { PiProvider } from "./piProvider";
+import {
+  buildOmpEnvironment,
+  buildPiEnvironment,
+  detectOmpExecutable,
+  detectPiLaunch,
+} from "./piRuntimeConfig";
 import { TivanoCodeStore } from "./tivanoCodeStore";
 import type { SpawnSpec } from "./stdioTransport";
 import {
@@ -546,6 +553,8 @@ async function makeProvider(): Promise<ProviderAdapter> {
       miniMaxExecutable,
       dshExecutable,
       devinExecutable,
+      piLaunch,
+      ompExecutable,
     ] = await Promise.all([
       detectOpenCodeExecutable(),
       detectGrokExecutable(),
@@ -555,6 +564,8 @@ async function makeProvider(): Promise<ProviderAdapter> {
       detectMiniMaxExecutable(),
       detectDshExecutable(),
       detectDevinExecutable(),
+      detectPiLaunch(),
+      detectOmpExecutable(),
     ]);
     if (grokExecutable) {
       const grokTreeCapability = treeCapability ?? {
@@ -699,6 +710,45 @@ async function makeProvider(): Promise<ProviderAdapter> {
             openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
             onBackgroundTasks: (tid, descriptions) => engine!.onProviderBackgroundTasks(tid, descriptions),
             onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
+          }),
+        });
+      }
+    }
+    if (treeCapability?.supported && treeCapability.helperPath) {
+      if (piLaunch) {
+        bindings.push({
+          id: "pi",
+          adapter: new PiProvider({
+            provider: "pi",
+            label: "Pi",
+            executable: piLaunch.executable,
+            ...(piLaunch.argsPrefix.length ? { argsPrefix: piLaunch.argsPrefix } : {}),
+            environment: buildPiEnvironment(piLaunch.executable),
+            supportDirectory: join(dataRoot, "provider-state", "pi"),
+            sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+            lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+            bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+            openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
+            onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
+            onThreadNotice: (tid, text, level) => engine!.onThreadNotice(tid, text, level),
+          }),
+        });
+      }
+      if (ompExecutable) {
+        bindings.push({
+          id: "omp",
+          adapter: new PiProvider({
+            provider: "omp",
+            label: "omp",
+            executable: ompExecutable,
+            environment: buildOmpEnvironment(ompExecutable),
+            supportDirectory: join(dataRoot, "provider-state", "omp"),
+            sessionOptions: { spawnImpl: makeJobHelperSpawnImpl(treeCapability.helperPath) },
+            lookupBinding: (tid) => engine!.lookupProviderThread(tid),
+            bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
+            openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
+            onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
+            onThreadNotice: (tid, text, level) => engine!.onThreadNotice(tid, text, level),
           }),
         });
       }
