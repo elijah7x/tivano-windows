@@ -6488,7 +6488,7 @@ export class Engine {
    * `providerKey` must name the live pending request — a stale key from
    * an expired card can never reach the wire.
    */
-  answerQuestion(threadId: string, providerKey: string, answers: Record<string, string[]>): void {
+  answerQuestion(threadId: string, providerKey: string, answers: Record<string, string[]>, written: Record<string, string> = {}): void {
     this.assertMutable();
     const thread = this.mustThread(threadId);
     this.ensureThreadLoaded(threadId);
@@ -6502,7 +6502,7 @@ export class Engine {
     if (turn.status !== "running" && turn.status !== "waiting-approval") return;
     if (!this.handles.has(threadId)) return; // handle already gone — the
     // adapter withdraws it; the pending card expires via onQuestionWithdrawn
-    this.handles.get(threadId)!.answer?.(providerKey, answers);
+    this.handles.get(threadId)!.answer?.(providerKey, answers, written);
   }
 
   /** Codex only: a user-input request was presented on this turn. Kept

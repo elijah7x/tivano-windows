@@ -457,6 +457,26 @@ const vAnswers: Validator<Record<string, string[]>> = (v) => {
   return out;
 };
 
+/** Bounded free-text question input {questionId: text}, paired with `answers`
+ *  for runtimes whose question protocol keeps written input distinct. */
+const vWrittenAnswers: Validator<Record<string, string>> = (v) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new ValidationError("expected object");
+  const rec = v as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  if (keys.length > 8) throw new ValidationError("too many written answers");
+  const out: Record<string, string> = {};
+  for (const key of keys) {
+    if (key.length === 0 || key.length > 200)
+      throw new ValidationError(`written answer key oversized`);
+    const value = rec[key];
+    if (typeof value !== "string" || value.length > 2000)
+      throw new ValidationError(`field "${key}": written answer oversized or not a string`);
+    if (value.length > 0) out[key] = value;
+  }
+  return out;
+};
+
 const vQuickCommand = vObject({
   // Frozen provider/catalog command bound — main re-validates the same
   // 128-character limit before recency persistence or trusted skill use.
@@ -1083,6 +1103,7 @@ export const requestValidators = {
     threadId: vId,
     providerKey: vNonEmptyString(300),
     answers: vAnswers,
+    written: vOptional(vWrittenAnswers),
   }),
   // F08 follow-up queue. Item ids are re-validated against the thread's
   // own queue in main; item text bounds match the queue's, not a turn's.

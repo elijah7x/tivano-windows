@@ -85,10 +85,12 @@ export function readOnlyFileKeys(files: string[], cwd: string): Set<string> {
 
 function matchesReadOnlyPath(resolved: string, target: string, ctx: SessionContext): boolean {
 	if (ctx.readOnlyFiles.size === 0) return false;
-	if (ctx.readOnlyFiles.has(resolved) || ctx.readOnlyFiles.has(target)) return true;
+	for (const key of ctx.readOnlyFiles) {
+		if (pathsEqual(key, resolved) || pathsEqual(key, target)) return true;
+	}
 	// Symlinks may have changed since the session opened: compare against the keys' real paths now.
 	for (const key of ctx.readOnlyFiles) {
-		if (canonical(key) === target) return true;
+		if (pathsEqual(canonical(key), target)) return true;
 	}
 	return false;
 }
@@ -106,8 +108,28 @@ const FILE_CHANGE_TOOLS = new Set(["edit", "write"]);
 /** Files Pi writes for the model to read back: the full text of truncated output (`output-files.js`). */
 const PI_OUTPUT_FILE = /^pi-(?:bash|codemode)-[0-9a-f]{16}\.[a-z0-9]+$/;
 
+/**
+ * Windows path comparison key: drive letters and UNC share names are
+ * case-insensitive, and either separator spelling denotes the same path.
+ * POSIX keeps its native case-sensitive comparison.
+ */
+export function pathComparisonKey(path: string): string {
+	if (process.platform !== "win32") return path;
+	let key = path.replace(/\//g, "\\").toLowerCase();
+	if (key.length > 3) key = key.replace(/\\+$/u, "");
+	return key;
+}
+
+function pathsEqual(left: string, right: string): boolean {
+	return pathComparisonKey(left) === pathComparisonKey(right);
+}
+
 function isWithin(root: string, path: string): boolean {
-	return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+	const rootKey = pathComparisonKey(root);
+	const pathKey = pathComparisonKey(path);
+	if (pathKey === rootKey) return true;
+	const prefix = rootKey.endsWith(sep) ? rootKey : rootKey + sep;
+	return pathKey.startsWith(prefix);
 }
 
 /**
@@ -139,7 +161,7 @@ export function outsideAccess(
 		if (directory.length > 0 && isWithin(canonical(resolveToolPath(directory, ctx.cwd)), target)) return undefined;
 	}
 	if (!changes && matchesReadOnlyPath(resolved, target, ctx)) return undefined;
-	if (!changes && dirname(target) === canonical(tmpdir()) && PI_OUTPUT_FILE.test(basename(target))) return undefined;
+	if (!changes && pathsEqual(dirname(target), canonical(tmpdir())) && PI_OUTPUT_FILE.test(basename(target))) return undefined;
 	return { kind, path: target };
 }
 

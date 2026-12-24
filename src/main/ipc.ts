@@ -877,7 +877,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     engine.resolveApproval(p.threadId, p.approvalId, p.optionId),
   );
   handle("questions:answer", (p) =>
-    engine.answerQuestion(p.threadId, p.providerKey, p.answers),
+    engine.answerQuestion(p.threadId, p.providerKey, p.answers, p.written ?? {}),
   );
   handle("settings:set", (p) => setSettingsWithValidatedTextGeneration(engine, p));
   // F33: status read + retry for the Settings surface. Both await any

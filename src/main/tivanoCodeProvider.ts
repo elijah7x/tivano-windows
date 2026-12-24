@@ -164,6 +164,7 @@ interface ActiveTurn {
   seq: number;
   reasoning: Map<string, string>;
   tools: Map<string, { kind: "command" | "read" | "search" | "edit" | "mcp" | "web" | "agent" | "other"; title?: string; fileChangePath?: string }>;
+  hiddenTools: Map<string, string>;
   activeGrantScopes?: Map<string, string>;
   prompted: boolean;
   error?: string;
@@ -423,7 +424,9 @@ export class TivanoCodeProvider implements ProviderAdapter {
       const name = str(line.toolName) ?? str(line.name) ?? "tool";
       const input = obj(line.args) ?? obj(line.input) ?? {};
       const path = str(input.path) ?? str(input.filePath) ?? str(input.command) ?? str(input.pattern) ?? name;
-      if (name !== "todo" && name !== "ask_user") {
+      if (name === "todo" || name === "ask_user") {
+        turn.hiddenTools.set(id, name);
+      } else {
         const kind = this.toolKind(name);
         const fileChangePath = kind === "edit" ? str(input.path) ?? str(input.filePath) : undefined;
         turn.tools.set(id, { kind, title: bounded(path, 240), ...(fileChangePath ? { fileChangePath } : {}) });
@@ -441,12 +444,27 @@ export class TivanoCodeProvider implements ProviderAdapter {
     if (type === "tool_execution_end") {
       const id = str(line.toolCallId) ?? str(line.id) ?? "";
       const meta = turn.tools.get(id);
-      if (!meta) return;
       const result = obj(line.result);
       const isError = line.isError === true || result?.isError === true;
+      const details = obj(line.details) ?? obj(result?.details);
+      const hiddenName = turn.hiddenTools.get(id);
+      if (hiddenName) {
+        turn.hiddenTools.delete(id);
+        if (hiddenName === "todo" && !isError) {
+          const steps = arr(details?.items).flatMap((item) => {
+            const row = obj(item);
+            const text = str(row?.text);
+            if (!text) return [];
+            const status = str(row?.status);
+            return [{ text, status: status === "in_progress" ? "active" as const : status === "done" ? "done" as const : "pending" as const }];
+          }).slice(0, 50);
+          turn.cb.onTodos?.(steps);
+        }
+        return;
+      }
+      if (!meta) return;
       const text = this.contentText(line.result) || this.contentText(line.output) || str(line.error) || "";
       turn.cb.onToolActivity?.({ itemId: id, kind: meta.kind, ...(meta.title ? { title: meta.title } : {}), status: isError ? "failed" : "completed", ...(text ? { detail: bounded(text) } : {}) });
-      const details = obj(line.details) ?? obj(result?.details);
       const patch = str(details?.patch) ?? str(details?.diff);
       const patchPaths = patch ? [...patch.matchAll(/^--- a\/(.+)$/gm)].map((m) => m[1]).filter((v): v is string => typeof v === "string") : [];
       const paths = !isError && meta.fileChangePath ? [meta.fileChangePath] : patchPaths;
@@ -492,7 +510,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
         const row = obj(q) ?? {};
         return {
           id: str(row.id) ?? `q${index + 1}`, header: str(row.header) ?? "Question", prompt: str(row.prompt) ?? "",
-          choices: arr(row.choices).map((choice) => ({ id: str(obj(choice)?.label) ?? "", label: str(obj(choice)?.label) ?? "", description: str(obj(choice)?.detail) ?? "" })).filter((o) => o.id),
+          choices: arr(row.choices).map((choice) => ({ label: str(obj(choice)?.label) ?? "", ...(str(obj(choice)?.detail) ? { detail: str(obj(choice)?.detail)! } : {}) })).filter((o) => o.label),
           allowsMultiple: row.allowsMultiple === true, allowsOther: row.allowsOther === true, isSecret: row.isSecret === true,
         };
       });
@@ -545,7 +563,7 @@ export class TivanoCodeProvider implements ProviderAdapter {
     if (busy && !busy.terminal) throw new Error("Tivano Code is still on the last turn.");
     const resolved = this.resolveModel(ctx.model);
     if (!resolved) throw new Error("No API key is configured. Add one in Settings › Provider management › Tivano Code.");
-    const turn: ActiveTurn = { cancelled: false, terminal: false, prompted: false, ctx, cb: callbacks, seq: 0, reasoning: new Map(), tools: new Map() };
+    const turn: ActiveTurn = { cancelled: false, terminal: false, prompted: false, ctx, cb: callbacks, seq: 0, reasoning: new Map(), tools: new Map(), hiddenTools: new Map() };
     let entry: SessionEntry | undefined;
     queueMicrotask(() => void (async () => {
       try {
@@ -622,10 +640,14 @@ export class TivanoCodeProvider implements ProviderAdapter {
         entry.channel.send({ type: "extension_ui_response", id: providerKey, value: optionId || "Deny" });
         callbacks.onApprovalAnswerWritten?.(providerKey);
       },
-      answer: (providerKey, answers) => {
+      answer: (providerKey, answers, written = {}) => {
         if (!entry) return;
-        entry.channel.send({ type: "extension_ui_response", id: providerKey, answers, written: {} });
-        callbacks.onQuestionAnswered?.(providerKey);
+        const hasSelection = Object.values(answers).some((items) => items.length > 0);
+        const hasWritten = Object.values(written).some((text) => text.trim().length > 0);
+        const queued = entry.channel.send(!hasSelection && !hasWritten
+          ? { type: "extension_ui_response", id: providerKey, cancelled: true }
+          : { type: "extension_ui_response", id: providerKey, answers, written });
+        if (queued) callbacks.onQuestionAnswered?.(providerKey);
       },
     };
   }

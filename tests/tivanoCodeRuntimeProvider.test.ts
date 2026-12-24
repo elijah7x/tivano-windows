@@ -384,6 +384,47 @@ describe("P1-59 shared runtime provider adapter", () => {
     const result = await runTurn(provider, workspace);
     expect(result.done).toBe(false);
     expect(result.error).toContain("synthetic model failure");
-  });});
+  });
+
+  it("round-trips ask_user choices plus written input and projects todo updates as a live checklist", async () => {
+    const promptEvents: Json[] = [
+      { type: "extension_ui_request", id: "ask-1", method: "ask_user", questions: [{ id: "q1", header: "Choose", prompt: "Pick one", choices: [{ label: "Yes", detail: "affirmative" }], allowsMultiple: false, allowsOther: true, isSecret: false }] },
+      { type: "tool_execution_start", toolCallId: "todo-1", toolName: "todo", args: { items: [] } },
+      { type: "tool_execution_end", toolCallId: "todo-1", result: { content: [{ type: "text", text: "Todo list" }], details: { items: [
+        { text: "inspect", status: "done" },
+        { text: "implement", status: "in_progress" },
+        { text: "verify", status: "pending" },
+      ] } } },
+    ];
+    const { provider, workspace, channels } = fixture(false, undefined, promptEvents);
+    let question: { providerKey: string; questions: { choices: { label: string; detail?: string }[] }[] } | undefined;
+    let todos: readonly { text: string; status: string }[] = [];
+    let handle: ReturnType<TivanoCodeProvider["start"]>;
+    const finished = new Promise<void>((resolve) => {
+      handle = provider.start(turnContext(workspace), {
+        onChunk: () => {},
+        onApproval: () => {},
+        onQuestion: (request) => { question = request; },
+        onTodos: (next) => { todos = next; },
+        onDone: () => resolve(),
+        onError: () => resolve(),
+      });
+    });
+    await finished;
+    handle!.answer?.("ask-1", { q1: ["Yes"] }, { q1: "written note" });
+    handle!.answer?.("ask-1", {}, {});
+    expect(question?.providerKey).toBe("ask-1");
+    expect(question?.questions[0]?.choices).toEqual([{ label: "Yes", detail: "affirmative" }]);
+    expect(todos).toEqual([
+      { text: "inspect", status: "done" },
+      { text: "implement", status: "active" },
+      { text: "verify", status: "pending" },
+    ]);
+    const sent = channels[0]!.sent.filter((row) => row.type === "extension_ui_response");
+    expect(sent[0]).toMatchObject({ id: "ask-1", answers: { q1: ["Yes"] }, written: { q1: "written note" } });
+    expect(sent[1]).toMatchObject({ id: "ask-1", cancelled: true });
+    await provider.dispose();
+  });
+});
 
 
