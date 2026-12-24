@@ -825,6 +825,7 @@ async function makeProvider(): Promise<ProviderAdapter> {
             bindThread: (tid, binding) => engine!.bindProviderThread(tid, binding),
             openDetachedTurn: (tid) => engine!.openDetachedProviderTurn(tid),
             onSessionExited: (tid, error, replacementTurnId) => engine!.onProviderSessionExited(tid, error, replacementTurnId),
+            onPiUsage: (tid, snapshot) => engine!.onPiUsageSnapshot(tid, snapshot),
             onThreadNotice: (tid, text, level) => engine!.onThreadNotice(tid, text, level),
           }),
         });
@@ -1152,50 +1153,6 @@ bootstrap = app.whenReady().then(async () => {
       probe: runtime.probe,
       ...(runtime.runCli ? { runCli: runtime.runCli } : {}),
     });
-    const accounts = codexAccounts;
-    engine.setCodexAccountHooks({
-      noteLimit(threadId, resetsAt) {
-        const binding = engine?.lookupProviderThread(threadId);
-        const account = accounts.accountForHome(binding?.codexHomeId) ?? accounts.activeAccount();
-        if (account) accounts.noteLimit(account.id, resetsAt ?? undefined);
-      },
-      prepareAutomaticSwitch(threadId) {
-        if (accounts.switchMode() !== "automatic") return null;
-        const binding = engine?.lookupProviderThread(threadId);
-        const active = accounts.activeAccount();
-        const used = accounts.accountForHome(binding?.codexHomeId) ?? active;
-        if (!active || !used) return null;
-        // Frozen AutoContinue.switchAccount: another chat may already have
-        // moved the selection onto a fresh account; follow that move rather
-        // than skipping past it. Otherwise choose the lowest usable peak.
-        const next = active.id !== used.id && accounts.isUsable(active.id)
-          ? active
-          : accounts.nextAccount(used.id);
-        if (!next) return null;
-        return {
-          nextAccountId: next.id,
-          fromTitle: accounts.title(used),
-          nextTitle: accounts.title(next),
-        };
-      },
-      earliestRecovery(threadId) {
-        if (accounts.switchMode() !== "automatic") return null;
-        const recovery = accounts.earliestRecovery();
-        if (!recovery) return null;
-        const binding = engine?.lookupProviderThread(threadId);
-        const used = accounts.accountForHome(binding?.codexHomeId) ?? accounts.activeAccount();
-        return {
-          accountId: recovery.account.id,
-          date: recovery.date,
-          title: accounts.title(recovery.account),
-          fromTitle: used ? accounts.title(used) : "Default account",
-          isUsedAccount: used?.id === recovery.account.id,
-        };
-      },
-      commitAutomaticSwitch(nextAccountId) {
-        accounts.use(nextAccountId);
-      },
-    });
     // Frozen ProviderAccounts.refresh(): seed every account once; failures
     // stay inside each account's usage/auth state rather than blocking boot.
     void codexAccounts.refreshAll(false).catch(() => {});
@@ -1211,16 +1168,6 @@ bootstrap = app.whenReady().then(async () => {
       ...(runtime.runCli ? { runCli: runtime.runCli } : {}),
       fetchUsage: runtime.fetchUsage,
       environmentForHome: (home) => runtime.environmentForHome(home),
-    });
-    const accounts = claudeAccounts;
-    engine.setClaudeAccountHooks({
-      noteLimit(threadId, resetsAt) {
-        const binding = engine?.lookupProviderThread(threadId);
-        const account = (binding?.claudeAccountId ? accounts.account(binding.claudeAccountId) : undefined)
-          ?? accounts.accountForHome(binding?.codexHomeId ?? "")
-          ?? accounts.activeAccount();
-        if (account) accounts.noteLimit(account.id, resetsAt ?? undefined);
-      },
     });
     void claudeAccounts.refreshAll(false).catch(() => {});
   } else {
@@ -2082,7 +2029,6 @@ bootstrap = app.whenReady().then(async () => {
                 return claudeAccounts.snapshot();
               }
               if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
-              codexAccounts.importCandidates();
               return codexAccounts.snapshot();
             },
             refresh: async (provider: "codex" | "claude" = "codex") => {
@@ -2092,60 +2038,10 @@ bootstrap = app.whenReady().then(async () => {
                 return claudeAccounts.snapshot();
               }
               if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
-              codexAccounts.importCandidates();
               await codexAccounts.refreshAll(true);
               return codexAccounts.snapshot();
             },
-            setMode: (mode: "manual" | "automatic", provider: "codex" | "claude" = "codex") => {
-              if (provider === "claude") {
-                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
-                if (mode !== "manual") throw new EngineError("Claude account switching is manual only.");
-                claudeAccounts.setSwitchMode(mode);
-                return claudeAccounts.snapshot();
-              }
-              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
-              codexAccounts.setSwitchMode(mode);
-              return codexAccounts.snapshot();
-            },
-            select: (id: string, provider: "codex" | "claude" = "codex") => {
-              if (provider === "claude") {
-                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
-                claudeAccounts.use(id);
-                return claudeAccounts.snapshot();
-              }
-              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
-              codexAccounts.use(id);
-              return codexAccounts.snapshot();
-            },
-            add: async (provider: "codex" | "claude" = "codex") => {
-              if (provider === "claude") {
-                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
-                const error = await claudeAccounts.addAccount();
-                return { error, state: claudeAccounts.snapshot() };
-              }
-              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
-              const error = await codexAccounts.addAccount();
-              return { error, state: codexAccounts.snapshot() };
-            },
-            import: async (ids: string[], provider: "codex" | "claude" = "codex") => {
-              if (provider === "claude") {
-                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
-                throw new EngineError("Claude accounts are added by signing in with the official Claude CLI.");
-              }
-              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
-              await codexAccounts.importAccounts(ids.map((id) => ({ id })));
-              return { state: codexAccounts.snapshot() };
-            },
-            signIn: async (id: string, provider: "codex" | "claude" = "codex") => {
-              if (provider === "claude") {
-                if (!claudeAccounts) throw new EngineError("Claude accounts are unavailable.");
-                const error = await claudeAccounts.signIn(id);
-                return { error, state: claudeAccounts.snapshot() };
-              }
-              if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");
-              const error = await codexAccounts.signIn(id);
-              return { error, state: codexAccounts.snapshot() };
-            },
+
             consumeReset: async (creditId?: string, provider: "codex" | "claude" = "codex") => {
               if (provider === "claude") throw new EngineError("Claude does not expose banked usage resets.");
               if (!codexAccounts) throw new EngineError("Codex accounts are unavailable.");

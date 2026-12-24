@@ -71,6 +71,17 @@ describe("provider thread binding (Codex resume seam)", () => {
     store.close();
   });
 
+  it("permits exactly one fresh conversation binding when the external account proof changed", async () => {
+    const root = freshRoot();
+    const { engine, store } = makeEngine(root);
+    const thread = engine.createThread(null, "chat");
+    await engine.bindProviderThread(thread.id, { ...binding("cx-old-account"), externalAccountKey: "a".repeat(64) });
+    await engine.bindProviderThread(thread.id, { ...binding("cx-new-account"), externalAccountKey: "b".repeat(64) });
+    expect(engine.lookupProviderThread(thread.id)?.codexThreadId).toBe("cx-new-account");
+    await expect(engine.bindProviderThread(thread.id, { ...binding("cx-other"), externalAccountKey: "b".repeat(64) })).rejects.toThrow(/refusing rebind/);
+    store.close();
+  });
+
   it("binding a missing thread rejects (no orphan persistence)", async () => {
     const root = freshRoot();
     const { engine, store } = makeEngine(root);

@@ -354,111 +354,25 @@ describe("F20 engine auto-continue", () => {
     store.close();
   });
 
-  it("automatic Codex switching drops the isolated-home binding and sends the frozen switch continuation", async () => {
-    const { engine, store } = make();
-    engine.setSettings({ autoContinueAfterLimit: false });
-    const th = engine.createThread(null, "chat");
-    threadOf(engine, th.id).providerThread = {
-      providerId: "codex",
-      codexThreadId: "cx-old-account",
-      cwd: win32.normalize("C:/synthetic/workspace"),
-      codexHomeId: win32.normalize("C:/synthetic/accounts/codex/old"),
-      schemaPin: "0.164.0+6aaac694",
-      cliVersion: "unknown",
-      savedAt: 1,
-    };
-    const events: string[] = [];
-    engine.setCodexAccountHooks({
-      noteLimit: (threadId, resetsAt) => events.push(`note:${threadId}:${resetsAt}`),
-      prepareAutomaticSwitch: () => {
-        events.push("prepare");
-        return { nextAccountId: "acct-next", fromTitle: "Synthetic Work", nextTitle: "Synthetic Personal" };
-      },
-      earliestRecovery: () => null,
-      commitAutomaticSwitch: (id) => events.push(`commit:${id}`),
-    });
-    engine.sendTurn(th.id, "[mock:limit-notime] work");
-    await waitFor(() => userTexts(engine, th.id).includes(SWITCH_CONTINUE));
-    expect(events).toContain(`note:${th.id}:null`);
-    expect(events.indexOf("prepare")).toBeGreaterThanOrEqual(0);
-    expect(events).toContain("commit:acct-next");
-    expect(threadOf(engine, th.id).providerThread).toBeUndefined();
-    expect(texts(engine, th.id).join("\n")).toContain("Switched Codex from Synthetic Work to Synthetic Personal");
-    expect(engine.snapshot().limitResumesAt ?? {}).toEqual({});
-    store.close();
-  });
-
-  it("a failed durable binding unlink blocks account-switch continuation and restores it", async () => {
+  it("P2-100 never switches accounts: the binding stays put and no continuation crosses the external login", async () => {
     const { engine, store } = make();
     engine.setSettings({ autoContinueAfterLimit: true });
     const th = engine.createThread(null, "chat");
     threadOf(engine, th.id).providerThread = {
       providerId: "codex",
-      codexThreadId: "cx-persisted-account",
+      codexThreadId: "cx-external-account",
       cwd: win32.normalize("C:/synthetic/workspace"),
-      codexHomeId: win32.normalize("C:/synthetic/accounts/codex/persisted"),
+      codexHomeId: win32.normalize("C:/synthetic/external-codex-home"),
       schemaPin: "0.164.0+6aaac694",
       cliVersion: "unknown",
       savedAt: 1,
     };
     const before = threadOf(engine, th.id).providerThread;
-    const originalFlush = store.flushNow.bind(store);
-    store.flushNow = () => {
-      throw new Error("synthetic flush failure");
-    };
-    const commits: string[] = [];
-    engine.setCodexAccountHooks({
-      noteLimit: () => {},
-      prepareAutomaticSwitch: () => ({ nextAccountId: "acct-next", fromTitle: "Synthetic Work", nextTitle: "Synthetic Personal" }),
-      earliestRecovery: () => null,
-      commitAutomaticSwitch: (id) => commits.push(id),
-    });
-    try {
-      engine.sendTurn(th.id, "[mock:limit-notime] work");
-      await waitFor(() => texts(engine, th.id).join("\n").includes("Tivano could not persist the conversation reset."));
-      expect(commits).toEqual([]);
-      expect(threadOf(engine, th.id).providerThread).toEqual(before);
-      expect(userTexts(engine, th.id)).not.toContain(SWITCH_CONTINUE);
-      expect(userTexts(engine, th.id)).not.toContain(CONTINUE);
-    } finally {
-      store.flushNow = originalFlush;
-      store.close();
-    }
-  });
-
-  it("when every Codex account is spent the wait moves to the earliest recovery home without resuming across it", { timeout: 15_000 }, async () => {
-    const { engine, store } = make();
-    engine.setSettings({ autoContinueAfterLimit: true });
-    const th = engine.createThread(null, "chat");
-    threadOf(engine, th.id).providerThread = {
-      providerId: "codex",
-      codexThreadId: "cx-exhausted-account",
-      cwd: win32.normalize("C:/synthetic/workspace"),
-      codexHomeId: win32.normalize("C:/synthetic/accounts/codex/exhausted"),
-      schemaPin: "0.164.0+6aaac694",
-      cliVersion: "unknown",
-      savedAt: 1,
-    };
-    const commits: string[] = [];
-    engine.setCodexAccountHooks({
-      noteLimit: () => {},
-      prepareAutomaticSwitch: () => null,
-      earliestRecovery: () => ({
-        accountId: "acct-earliest",
-        date: Date.now() + 1000,
-        title: "Synthetic Recovery",
-        fromTitle: "Synthetic Exhausted",
-        isUsedAccount: false,
-      }),
-      commitAutomaticSwitch: (id) => commits.push(id),
-    });
-    engine.sendTurn(th.id, "[mock:limit:30] work");
-    await waitFor(() => (engine.snapshot().limitResumesAt ?? {})[th.id] !== undefined);
-    expect(commits).toEqual(["acct-earliest"]);
-    expect(threadOf(engine, th.id).providerThread).toBeUndefined();
-    expect(texts(engine, th.id).join("\n")).toContain("Switched Codex from Synthetic Exhausted to Synthetic Recovery");
-    await waitFor(() => userTexts(engine, th.id).includes(SWITCH_CONTINUE), 9_000);
-    expect(userTexts(engine, th.id)).not.toContain(CONTINUE);
+    engine.sendTurn(th.id, "[mock:limit-notime] work");
+    await waitFor(() => texts(engine, th.id).join("\n").includes("Usage limit reached"));
+    expect(threadOf(engine, th.id).providerThread).toEqual(before);
+    expect(userTexts(engine, th.id)).not.toContain(SWITCH_CONTINUE);
+    expect(texts(engine, th.id).join("\n")).not.toContain("Switched Codex from");
     store.close();
   });
 });

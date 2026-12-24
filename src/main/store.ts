@@ -599,6 +599,9 @@ export class Store {
             messages: _messages,
             turn: _turn,
             chimeraCasting: _chimeraCasting,
+            piUsage: _piUsage,
+            piSessionTokens: _piSessionTokens,
+            piSessionCostUSD: _piSessionCostUSD,
             ...rest
           } = t;
           return rest;
@@ -1070,6 +1073,9 @@ export class Store {
         messages: _messages,
         turn: _turn,
         chimeraCasting: _chimeraCasting,
+        piUsage: _piUsage,
+        piSessionTokens: _piSessionTokens,
+        piSessionCostUSD: _piSessionCostUSD,
         ...rest
       } = t;
       return rest;

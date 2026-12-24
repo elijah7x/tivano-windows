@@ -4,7 +4,7 @@
 // is in-process and offline: no real CLI, credentials, user data or network.
 
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -19,6 +19,7 @@ import {
 import type { ProviderCallbacks, TurnContext, WorkspaceGrant } from "../src/main/provider";
 import type { ApprovalRequest, CodexQuestionRequest, ProviderThreadBinding } from "../src/shared/types";
 import type { SpawnSpec } from "../src/main/stdioTransport";
+import { externalAccountFingerprintKey } from "../src/main/externalAccountFingerprint";
 
 const roots: string[] = [];
 const providers: ClaudeCodeProvider[] = [];
@@ -655,15 +656,20 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     });
   });
 
-  it("resumes with the bound account home rather than the currently active account", async () => {
-    const identity = { accountID: "acct-old", organizationID: "org-old", email: "old@example.com" };
+  it("resumes a legacy same-home binding in the current default Claude account", async () => {
+    const home = mkdtempSync(join(tmpdir(), "tivano-claude-external-"));
+    roots.push(home);
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      oauthAccount: { accountUuid: "acct-external", organizationUuid: "org-external", emailAddress: "old@example.com" },
+    }));
+    const identity = { accountID: "acct-external", organizationID: "org-external", email: "old@example.com" };
     const binding: ProviderThreadBinding = {
       providerId: "claude",
       codexThreadId: "existing-session",
       cwd: workspace().directory,
-      codexHomeId: "D:\\bound-claude",
-      claudeAccountId: "account-old",
-      claudeUsesDefaultAccount: false,
+      codexHomeId: home,
+      claudeAccountId: "account-external",
+      claudeUsesDefaultAccount: true,
       claudeIdentity: identity,
       schemaPin: CLAUDE_STREAM_JSON_PIN,
       cliVersion: "fixture",
@@ -676,17 +682,13 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
         config: config({
           mode: "real",
           executable: process.execPath,
-          env: { CLAUDE_CONFIG_DIR: "C:\\default-claude" },
-          claudeHome: "C:\\default-claude",
-          claudeHomeId: "C:\\default-claude",
+          env: { CLAUDE_CONFIG_DIR: home },
+          claudeHome: home,
+          claudeHomeId: home,
           treeCapability: { supported: true, platform: "win32", mechanism: "windows-job-object", helperPath: process.execPath },
         }),
-        claudeAccountForLaunch: () => ({
-          id: "account-new",
-          home: "E:\\new-active-claude",
-          isDefault: false,
-          identity: { accountID: "acct-new", organizationID: "org-new", email: "new@example.com" },
-        }),
+        claudeHomeForLaunch: () => home,
+        claudeAccountForLaunch: () => ({ id: "account-external", home, isDefault: true, identity }),
         validateClaudeAccount: async (accountId) => {
           seen.push(accountId);
           return identity;
@@ -696,10 +698,53 @@ describe("ClaudeCodeProvider fake-peer protocol", () => {
     const { cb } = collect();
     provider.start(ctx("resume"), cb);
     await waitForUser(child);
-    expect(seen).toContain("account-old");
+    // v3.5.1 does not pre-refuse a pre-migration row without account proof;
+    // no separate managed-account validation runs for the external default login.
+    expect(seen).toEqual([]);
     expect(specs[0]?.args).toContain("--resume");
-    expect(specs[0]?.env.CLAUDE_CONFIG_DIR).toBe("D:\\bound-claude");
-    expect(specs[0]?.env.CLAUDE_CONFIG_DIR).not.toBe("E:\\new-active-claude");
+    expect(specs[0]?.env.CLAUDE_CONFIG_DIR).toBe(home);
+  });
+
+  it("ignores a legacy managed-home binding and starts fresh in the external Claude account", async () => {
+    const home = mkdtempSync(join(tmpdir(), "tivano-claude-external-"));
+    roots.push(home);
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      oauthAccount: { accountUuid: "acct-new", organizationUuid: "org-new", emailAddress: "new@example.com" },
+    }));
+    const binding: ProviderThreadBinding = {
+      providerId: "claude",
+      codexThreadId: "legacy-managed-session",
+      cwd: workspace().directory,
+      codexHomeId: "D:\bound-claude",
+      claudeAccountId: "account-old",
+      claudeUsesDefaultAccount: false,
+      schemaPin: CLAUDE_STREAM_JSON_PIN,
+      cliVersion: "fixture",
+      savedAt: 1,
+    };
+    const identity = { accountID: "acct-new", organizationID: "org-new", email: "new@example.com" };
+    const { child, provider, specs } = harness({
+      binding,
+      provider: {
+        config: config({
+          mode: "real",
+          executable: process.execPath,
+          env: { CLAUDE_CONFIG_DIR: home },
+          claudeHome: home,
+          claudeHomeId: home,
+          treeCapability: { supported: true, platform: "win32", mechanism: "windows-job-object", helperPath: process.execPath },
+        }),
+        claudeHomeForLaunch: () => home,
+        claudeAccountForLaunch: () => ({ id: "account-new", home, isDefault: true, identity }),
+        validateClaudeAccount: async () => identity,
+      },
+    });
+    const { cb } = collect();
+    provider.start(ctx("fresh"), cb);
+    await waitForUser(child);
+    expect(specs[0]?.args).not.toContain("--resume");
+    expect(specs[0]?.args).toContain("--session-id");
+    expect(specs[0]?.env.CLAUDE_CONFIG_DIR).toBe(home);
   });
 
   it("refuses to spawn or write input when the bound managed identity changed", async () => {

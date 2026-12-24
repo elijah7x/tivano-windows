@@ -221,6 +221,7 @@ const vProviderThread = vObject({
   codexHomeId: vNonEmptyString(4000),
   claudeAccountId: vOptional(vNonEmptyString(120)),
   claudeUsesDefaultAccount: vOptional(vBoolean),
+  externalAccountKey: vOptional(vNonEmptyString(128)),
   claudeIdentity: vOptional(vClaudeThreadIdentity),
   schemaPin: vNonEmptyString(120),
   cliVersion: vNonEmptyString(200),

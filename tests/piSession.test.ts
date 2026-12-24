@@ -70,6 +70,9 @@ interface CallbackState {
   plans: string[];
   tools: Array<Record<string, unknown>>;
   usage: unknown[];
+  tokenSpend: number[];
+  piUsage: unknown[];
+  sessionCosts: number[];
   todos: Array<Array<Record<string, unknown>>>;
   approvals: Array<Record<string, unknown> & { providerKey?: string }>;
   questions: Array<{ providerKey: string; questions: Array<Record<string, unknown>> }>;
@@ -86,7 +89,7 @@ function callbacks(): { cb: ProviderCallbacks; state: CallbackState } {
   let settle!: (value: "done" | "error" | "interrupted") => void;
   const terminal = new Promise<"done" | "error" | "interrupted">((resolve) => { settle = resolve; });
   const state: CallbackState = {
-    chunks: [], reasoning: [], plans: [], tools: [], usage: [], todos: [], approvals: [], questions: [],
+    chunks: [], reasoning: [], plans: [], tools: [], usage: [], tokenSpend: [], piUsage: [], sessionCosts: [], todos: [], approvals: [], questions: [],
     approvalWrites: [], approvalWithdrawals: [], questionWrites: [], questionWithdrawals: [], notices: [], limits: [], terminal,
   };
   return {
@@ -101,6 +104,9 @@ function callbacks(): { cb: ProviderCallbacks; state: CallbackState } {
       onReasoning: (activity) => { if (activity.delta) state.reasoning.push(activity.delta); },
       onPlan: (activity) => { if (activity.finalText) state.plans.push(activity.finalText); },
       onUsage: (usage) => { state.usage.push(usage); },
+      onTokenSpend: (tokens) => { state.tokenSpend.push(tokens); },
+      onPiUsage: (snapshot) => { state.piUsage.push(snapshot); },
+      onPiSessionCost: (cost) => { state.sessionCosts.push(cost); },
       onTodos: (steps) => { state.todos.push(steps as unknown as Array<Record<string, unknown>>); },
       onUsageLimit: (resetsAt) => { state.limits.push(resetsAt); },
       onNotice: (text) => { state.notices.push(text); },
@@ -161,6 +167,8 @@ describe("Pi line-RPC session through the offline fake peer", () => {
   it("starts with the gate extension, streams text/thinking/tools/usage, and completes", async () => {
     const { workspace, logPath, support } = tempWorkspace("basic");
     const provider = makeProvider(workspace, logPath, support);
+    const usageEvents: Array<Record<string, unknown> | undefined> = [];
+    (provider as unknown as { opts: { onPiUsage?: (id: string, snapshot: Record<string, unknown> | undefined) => void } }).opts.onPiUsage = (_id, snapshot) => { usageEvents.push(snapshot); };
     const { cb, state } = callbacks();
     provider.start(turnContext(workspace, "basic"), cb);
     await expect(state.terminal).resolves.toBe("done");
@@ -169,7 +177,7 @@ describe("Pi line-RPC session through the offline fake peer", () => {
     expect(state.reasoning.join("")).toContain("synthetic thinking");
     expect(state.tools.some((tool) => tool.title === "echo synthetic" && tool.status === "started")).toBe(true);
     expect(state.tools.some((tool) => tool.status === "completed" && String(tool.detail).includes("synthetic output"))).toBe(true);
-    expect(state.usage.some((usage) => (usage as { usedTokens?: number }).usedTokens === 135)).toBe(true);
+    expect(state.tokenSpend).toContain(135);
 
     const log = readLog(logPath);
     expect(log[0]).toMatchObject({ type: "fixture-started" });
@@ -416,10 +424,39 @@ describe("Pi line-RPC session through the offline fake peer", () => {
     const { cb, state } = callbacks();
     provider.start(ompTurnContext(workspace, "basic"), cb);
     await expect(state.terminal).resolves.toBe("done");
-    expect(state.usage.some((usage) => (usage as { usedTokens?: number }).usedTokens === 135)).toBe(true);
+    expect(state.tokenSpend).toContain(135);
     await provider.compact("thread-basic");
     expect(threadNotices.map((row) => row.text)).toEqual(["Compacting the conversation…", "Conversation compacted"]);
     expect(readLog(logPath).some((row) => row.type === "inbound" && (row.row as { type?: string }).type === "compact")).toBe(true);
+    await disposeProvider(provider);
+  }, 15000);
+
+  it("parses Pi usage status, accumulates per-message spend/cost and debounces refresh", async () => {
+    const { workspace, logPath, support } = tempWorkspace("pi-usage");
+    const provider = makeProvider(workspace, logPath, support);
+    const usageEvents: Array<Record<string, unknown> | undefined> = [];
+    (provider as unknown as { opts: { onPiUsage?: (id: string, snapshot: Record<string, unknown> | undefined) => void } }).opts.onPiUsage = (_id, snapshot) => { usageEvents.push(snapshot); };
+    const { cb, state } = callbacks();
+    const handle = provider.start(turnContext(workspace, "pi-usage"), cb);
+    await expect(state.terminal).resolves.toBe("done");
+    expect(state.piUsage).toHaveLength(0);
+    expect(usageEvents).toHaveLength(1);
+    expect(usageEvents[0]).toMatchObject({
+      providerID: "synthetic",
+      providerName: "Synthetic Pi",
+      refreshable: true,
+      windows: [{ id: "5h", percent: 40 }],
+      creditsInfo: { total: 7.5, currency: "USD" },
+    });
+    expect(state.tokenSpend).toEqual([135]);
+    expect(state.sessionCosts).toEqual([0.0125]);
+    expect(state.usage.every((usage) => (usage as { sessionTotalTokens?: number }).sessionTotalTokens === undefined)).toBe(true);
+    handle.refreshUsage?.();
+    handle.refreshUsage?.();
+    await waitFor(() => readLog(logPath).filter((row) => row.type === "inbound" && (row.row as { message?: string }).message === "/tivano-usage-refresh").length === 1 ? true : undefined);
+    await waitFor(() => usageEvents.length === 2 ? true : undefined);
+    expect(usageEvents[1]).toMatchObject({ windows: [{ id: "5h", percent: 55 }], creditsInfo: { total: 6.25 } });
+    expect(state.piUsage).toHaveLength(0);
     await disposeProvider(provider);
   }, 15000);
 

@@ -145,6 +145,47 @@ rl.on("line", (line) => {
       finish(row.id);
       return;
     }
+    if (text === "pi-usage") {
+      send({
+        type: "extension_ui_request",
+        method: "setStatus",
+        params: {
+          statusKey: "tivano-usage.v1",
+          statusText: JSON.stringify({
+            v: 1,
+            provider: "synthetic",
+            providerName: "Synthetic Pi",
+            windows: [{ id: "5h", title: "5-hour limit", usedPercent: 40, resetsAtMs: 1800000000000 }],
+            credits: { total: 7.5, currency: "USD", isUsable: true },
+            fetchedAtMs: 1799999000000,
+            refreshable: true,
+          }),
+        },
+      });
+      assistantText("usage ready", { input: 100, output: 20, cacheRead: 10, cacheWrite: 5, cost: { total: 0.0125 } });
+      finish(row.id);
+      return;
+    }
+    if (text === "/tivano-usage-refresh") {
+      send({
+        type: "extension_ui_request",
+        method: "setStatus",
+        params: {
+          statusKey: "tivano-usage.v1",
+          statusText: JSON.stringify({
+            v: 1,
+            provider: "synthetic",
+            providerName: "Synthetic Pi",
+            windows: [{ id: "5h", title: "5-hour limit", usedPercent: 55, resetsAtMs: 1800000000000 }],
+            credits: { total: 6.25, currency: "USD", isUsable: true },
+            fetchedAtMs: 1799999001000,
+            refreshable: true,
+          }),
+        },
+      });
+      send({ type: "response", id: row.id, command: "prompt", success: true, data: {} });
+      return;
+    }
     if (text === "usage-limit") {
       send({
         type: "message_end",
