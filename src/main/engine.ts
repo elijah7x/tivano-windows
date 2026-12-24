@@ -1723,6 +1723,12 @@ export class Engine {
   deleteProject(id: string): void {
     this.assertMutable();
     const removedThreads = this.threadIdsRemovedWithProject(id);
+    const removedBindings = new Map(
+      removedThreads.flatMap((tid) => {
+        const binding = this.lookupProviderThread(tid);
+        return binding ? [[tid, binding] as const] : [];
+      }),
+    );
     // A failed durable revocation must leave the project and its threads intact.
     this.paths?.revoke(id);
     this.checkpoints?.projectDeleted(id);
@@ -1741,7 +1747,7 @@ export class Engine {
       this.hydraBackupReportGens.delete(tid);
       this.threadAccessOrder.delete(tid);
       this.handles.get(tid)?.cancel();
-      this.endProviderSession(tid);
+      this.endProviderSession(tid, true, removedBindings.get(tid));
       this.cleanupRemovedLeadHydraState(tid);
     }
     this.syncAttentionHook();
@@ -2335,7 +2341,7 @@ export class Engine {
     this.threadAccessOrder.delete(id);
     this.handles.get(id)?.cancel();
     this.handles.delete(id);
-    this.endProviderSession(id);
+    this.endProviderSession(id, true);
     this.checkpoints?.threadDeleted(id);
     this.pendingAttachments.delete(id);
     this.hydraBackupReportGens.delete(id);
@@ -2834,9 +2840,10 @@ export class Engine {
   /** End one provider-side session after mirroring the frozen stopped-task
    *  failure into the thread. Deleting a thread can race the store removal;
    *  in that case there is no timeline left to receive the row. */
-  private endProviderSession(threadId: string): void {
+  private endProviderSession(threadId: string, deleteProviderData = false, binding?: ProviderThreadBinding): void {
     const thread = this.store.state.threads.find((t) => t.id === threadId);
     if (thread) this.captureStoppedBackgroundTasks(thread, thread.turn?.id);
+    if (deleteProviderData) this.provider.deleteSessionData?.(threadId, binding);
     this.provider.endSession?.(threadId);
   }
 
@@ -5030,7 +5037,7 @@ export class Engine {
           this.handles.has(threadId)
         )
           throw new EngineError("provider is locked once the chat has started");
-        this.endProviderSession(threadId);
+        this.endProviderSession(threadId, true);
       }
     }
     const providerChanged = nextProvider !== currentProvider;
@@ -6038,7 +6045,7 @@ export class Engine {
     this.pendingSends.delete(id);
     this.handles.get(id)?.cancel();
     this.handles.delete(id);
-    this.endProviderSession(id);
+    this.endProviderSession(id, true);
     let expandedProject: Project | undefined;
     this.store.update(() => {
       thread.projectId = target;
@@ -11779,7 +11786,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
       thread.branchOrigin !== undefined &&
       (thread.providerThread === undefined || !hasProviderTurns);
     if (!this.provider.rollback || pendingBranchContinuation) {
-      this.endProviderSession(threadId);
+      this.endProviderSession(threadId, true);
       delete thread.providerThread;
       this.applyRewind(thread, removed);
       return;
@@ -11853,11 +11860,103 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
       // turn id — Copilot turn events carry no durable revert identity, so
       // gating on targetProviderTurnId would make the rewind unreachable.
       const countBasedRollback = this.providerKindForThread(thread) === "copilot";
+      const existingBinding = thread.providerThread;
+      const owningAdapter = this.adapterForThread(thread) ?? this.provider;
+      const tivanoCodeOwned = owningAdapter.descriptor.mode === "tivano-code";
+
+      if (tivanoCodeOwned) {
+        type RewindRecord = { id: string; userText: string; providerTurnId?: string; failed: boolean };
+        const rewindRecords: RewindRecord[] = [];
+        const rewindById = new Map<string, RewindRecord>();
+        const rewindRecord = (id: string): RewindRecord => {
+          let record = rewindById.get(id);
+          if (!record) {
+            record = { id, userText: "", failed: false };
+            rewindById.set(id, record);
+            rewindRecords.push(record);
+          }
+          return record;
+        };
+        for (const m of thread.messages) {
+          const messageTurnId = effectiveMessageTurnId(m, legacyTurnIds);
+          if (!messageTurnId) continue;
+          const record = rewindRecord(messageTurnId);
+          if (m.role === "user" && !record.userText) record.userText = m.content;
+          if (!record.providerTurnId && m.providerTurnId) record.providerTurnId = m.providerTurnId;
+          const terminalStatus = m.turnSummary?.status ?? (m.role === "assistant" && m.status !== "streaming" ? m.status : undefined);
+          if (terminalStatus) record.failed = terminalStatus === "error";
+        }
+        if (thread.turn) {
+          const record = rewindRecord(thread.turn.id);
+          if (!record.providerTurnId && thread.turn.providerTurnId) record.providerTurnId = thread.turn.providerTurnId;
+          if (thread.turn.status !== "running" && thread.turn.status !== "waiting-approval") record.failed = thread.turn.status === "error";
+        }
+        const targetIndex = rewindRecords.findIndex((record) => record.id === turnId);
+        if (targetIndex < 0) throw new EngineError("This message is no longer in the thread.");
+        const removedRecords = rewindRecords.filter((record) => removed.has(record.id));
+        const bindingIsPi = existingBinding?.providerId === "tivanoCode" && /^pi-[a-z0-9-]+$/i.test(existingBinding.codexThreadId);
+        if (targetIndex === 0 || !bindingIsPi) {
+          this.endProviderSession(threadId, true, existingBinding);
+          delete thread.providerThread;
+          this.applyRewind(thread, removed);
+          return;
+        }
+        const firstWithIDIndex = removedRecords.findIndex((record) => record.providerTurnId !== undefined);
+        const hasTrackedIDsBefore = rewindRecords.slice(0, targetIndex).some((record) => record.providerTurnId !== undefined);
+        const workspace = this.resolveAuthorizedWorkspace(thread);
+        const hydraPolicy = this.codexHydraPolicy(thread);
+        const rollbackOptions = {
+          workspace,
+          runtimeMode: supportedRuntimeMode(
+            thread.provider ?? "codex",
+            thread.runtimeMode ?? "supervised",
+          ),
+          ...(thread.codexModel ? { model: thread.codexModel } : {}),
+          ...(hydraPolicy !== undefined ? { hydraPolicy } : {}),
+        };
+        let nextThreadId: string | null = existingBinding!.codexThreadId;
+        if (
+          firstWithIDIndex >= 0 &&
+          (firstWithIDIndex === 0 ||
+            (hasTrackedIDsBefore && removedRecords.slice(0, firstWithIDIndex).every((record) => record.failed)))
+        ) {
+          if (!owningAdapter.rollback) throw new EngineError("provider does not support conversation rewind");
+          nextThreadId = await owningAdapter.rollback(
+            threadId,
+            removedRecords[firstWithIDIndex]!.providerTurnId!,
+            rollbackOptions,
+          );
+        } else if (firstWithIDIndex < 0 && removedRecords.every((record) => record.failed) && hasTrackedIDsBefore) {
+          this.endProviderSession(threadId, false);
+        } else {
+          if (!owningAdapter.rollbackRemoving) throw new EngineError("provider does not support conversation rewind");
+          nextThreadId = await owningAdapter.rollbackRemoving(
+            threadId,
+            removedRecords.map((record) => record.userText),
+            targetIndex,
+            firstWithIDIndex >= 0 ? removedRecords[firstWithIDIndex]!.providerTurnId : undefined,
+            rollbackOptions,
+          );
+        }
+        this.assertMutable();
+        const cur = this.mustThread(threadId);
+        this.ensureThreadLoaded(threadId);
+        if (nextThreadId === null) {
+          this.endProviderSession(threadId, true, existingBinding);
+          delete cur.providerThread;
+        } else if (cur.providerThread && nextThreadId !== cur.providerThread.codexThreadId) {
+          cur.providerThread = {
+            ...cur.providerThread,
+            codexThreadId: nextThreadId,
+            savedAt: Date.now(),
+          };
+          this.freshSessionKeys.add(nextThreadId);
+        }
+        this.applyRewind(cur, removed);
+        return;
+      }
 
       if (targetProviderTurnId || (countBasedRollback && (hasNonFailed || thread.providerThread !== undefined))) {
-        const existingBinding = thread.providerThread;
-        const owningAdapter = this.adapterForThread(thread) ?? this.provider;
-        const tivanoCodeOwned = owningAdapter.descriptor.mode === "tivano-code";
         if (!existingBinding && !tivanoCodeOwned) {
           throw new EngineError(
             owningAdapter.descriptor.mode === "codex"
@@ -11902,8 +12001,8 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
             cur.turn.providerTurnId !== undefined &&
             !removed.has(cur.turn.id));
         if (nextThreadId === null || (cur.branchOrigin !== undefined && !hasRemainingProviderTurns)) {
+          this.endProviderSession(threadId, true);
           delete cur.providerThread;
-          this.endProviderSession(threadId);
         } else if (
           cur.providerThread &&
           nextThreadId !== cur.providerThread.codexThreadId
@@ -11921,7 +12020,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
           "The selected message has no Codex turn ID, so its history cannot be safely reverted.",
         );
       } else {
-        this.endProviderSession(threadId);
+        this.endProviderSession(threadId, true);
         delete thread.providerThread;
         this.applyRewind(thread, removed);
       }

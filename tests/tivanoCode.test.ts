@@ -25,7 +25,9 @@ import {
 } from "../src/main/tivanoCodeTransport";
 import { TivanoCodeTools } from "../src/main/tivanoCodeTools";
 import { TivanoCodeProvider } from "../src/main/tivanoCodeProvider";
+import type { TivanoCodeRuntimeChannel, TivanoCodeRuntimeHost } from "../src/main/tivanoCodeRuntimeHost";
 import type { TivanoCodeEndpoint } from "../src/shared/tivanoCode";
+import type { ProviderThreadBinding } from "../src/shared/types";
 
 const roots: string[] = [];
 function tmp(prefix: string): string {
@@ -340,6 +342,93 @@ describe("P2-89 wire transports", () => {
   });
 });
 
+
+type RuntimeJson = Record<string, unknown>;
+class RuntimeFakeChannel {
+  readonly isClosed = false;
+  readonly requests: RuntimeJson[] = [];
+  readonly sent: RuntimeJson[] = [];
+  private readonly listeners = new Set<(message: RuntimeJson) => void>();
+  private readonly closeListeners = new Set<(status: number) => void>();
+  constructor(readonly sessionID: string, private readonly script: (channel: RuntimeFakeChannel) => void) {}
+  onMessage(listener: (message: RuntimeJson) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+  onClose(listener: (status: number) => void): () => void { this.closeListeners.add(listener); return () => this.closeListeners.delete(listener); }
+  emit(message: RuntimeJson): void { for (const listener of [...this.listeners]) listener(message); }
+  send(message: RuntimeJson): boolean { this.sent.push(message); return true; }
+  close(): void { for (const listener of [...this.closeListeners]) listener(0); }
+  async request(command: RuntimeJson): Promise<RuntimeJson> {
+    this.requests.push(command);
+    if (command.type === "get_branch_messages") return { success: true, data: { messages: [
+      { entryId: "entry-root", text: "earlier prompt" },
+      { entryId: "entry-live", text: "synthetic prompt" },
+    ] } };
+    if (command.type === "prompt") queueMicrotask(() => this.script(this));
+    return { success: true, data: {} };
+  }
+}
+
+function sharedRuntimeFixture(root: string, workspace: string, script: (channel: RuntimeFakeChannel) => void) {
+  const store = new TivanoCodeStore(root, protector, {});
+  store.upsert({
+    ...endpointFor("openai-chat"),
+    id: "runtime-endpoint",
+    models: [{ id: "runtime-model", name: "Runtime Model", contextWindow: 128_000, maxOutputTokens: 4096, isDefault: true }],
+  });
+  store.setKey("runtime-endpoint", "synthetic-key");
+  const channels: RuntimeFakeChannel[] = [];
+  const host = {
+    storageDirectory: join(root, "tivano-code"),
+    agentDirectory: join(root, "tivano-code", "pi-agent"),
+    sessionDirectory: join(root, "tivano-code", "pi-sessions"),
+    openChannel: async (sessionID: string) => {
+      const channel = new RuntimeFakeChannel(sessionID, script);
+      channels.push(channel);
+      return channel as unknown as TivanoCodeRuntimeChannel;
+    },
+    shutdown: () => {},
+  } as unknown as TivanoCodeRuntimeHost;
+  const bindings = new Map<string, ProviderThreadBinding>();
+  const provider = new TivanoCodeProvider({
+    store,
+    dataRoot: root,
+    runtimeHost: host,
+    lookupBinding: (threadId) => bindings.get(threadId),
+    bindThread: async (threadId, binding) => { bindings.set(threadId, binding); },
+  });
+  return { provider, workspace, channels, bindings };
+}
+
+function runSharedRuntimeTurn(provider: TivanoCodeProvider, workspace: string): Promise<{
+  done: boolean; error: string; interrupted: boolean; chunks: string[]; notices: string[];
+  tools: { kind: string; status: string; title?: string; detail?: string }[];
+  usage: { usedTokens: number; sessionTotalTokens?: number }[];
+}> {
+  const chunks: string[] = [];
+  const notices: string[] = [];
+  const tools: { kind: string; status: string; title?: string; detail?: string }[] = [];
+  const usage: { usedTokens: number; sessionTotalTokens?: number }[] = [];
+  return new Promise((resolve) => {
+    provider.start({
+      prompt: "synthetic prompt",
+      threadId: "thread-1",
+      turnId: "turn-1",
+      providerId: "tivanoCode",
+      workspace: { projectId: "project-1", directory: workspace },
+      runtimeMode: "fullAccess",
+      model: "runtime-endpoint/runtime-model",
+    }, {
+      onChunk: (_seq, delta) => chunks.push(delta),
+      onApproval: () => {},
+      onDone: () => resolve({ done: true, error: "", interrupted: false, chunks, notices, tools, usage }),
+      onError: (error) => resolve({ done: false, error, interrupted: false, chunks, notices, tools, usage }),
+      onInterrupted: () => resolve({ done: false, error: "", interrupted: true, chunks, notices, tools, usage }),
+      onNotice: (message) => notices.push(message),
+      onToolActivity: (activity) => tools.push({ kind: activity.kind, status: activity.status, ...(activity.title ? { title: activity.title } : {}), ...(activity.detail ? { detail: activity.detail } : {}) }),
+      onUsage: (row) => usage.push(row),
+    });
+  });
+}
+
 describe("P2-89 bounded tools and provider round trip", () => {
   it("keeps file tools inside authorized roots and reports exact edit failures", async () => {
     const workspace = tmp("tivano-code-tools-");
@@ -363,169 +452,60 @@ describe("P2-89 bounded tools and provider round trip", () => {
     expect(activity.some((row) => row.startsWith("read:completed"))).toBe(true);
   });
 
-  it("runs a complete fake-peer agent turn: key resolution, tool execution, second round and transcript persistence", async () => {
+  it("runs a complete shared-runtime fake-peer turn with real Pi event vocabulary", async () => {
     const root = tmp("tivano-code-provider-data-");
     const workspace = tmp("tivano-code-provider-ws-");
     writeFileSync(join(workspace, "note.txt"), "workspace note", "utf8");
-    const store = new TivanoCodeStore(root, protector, {});
-    store.setKey("deepseek", "synthetic-key");
-
-    let requestCount = 0;
-    const requestBodies: Record<string, unknown>[] = [];
-    const fetchImpl: TivanoCodeFetch = async (_url, init) => {
-      requestCount += 1;
-      requestBodies.push(JSON.parse(init.body) as Record<string, unknown>);
-      if (requestCount === 1) {
-        return sseResponse([
-          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-read","function":{"name":"read_file","arguments":"{\\"path\\":\\"note.txt\\"}"}}]}}]}',
-          '',
-          'data: {"choices":[{"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":11,"completion_tokens":3,"total_tokens":14}}',
-          '',
-          'data: [DONE]',
-          '',
-        ].join("\n"));
-      }
-      return sseResponse([
-        'data: {"choices":[{"delta":{"content":"Finished using the note."}}]}',
-        '',
-        'data: {"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":15,"completion_tokens":5,"total_tokens":20}}',
-        '',
-        'data: [DONE]',
-        '',
-      ].join("\n"));
-    };
-
-    const provider = new TivanoCodeProvider({ store, dataRoot: root, fetchImpl, sleep: async () => {} });
-    let done = false;
-    let error = "";
-    const chunks: string[] = [];
-    const toolActivity: string[] = [];
-    const donePromise = new Promise<void>((resolve) => {
-      provider.start({
-        prompt: "Read the note and answer.",
-        threadId: "thread-1",
-        turnId: "turn-1",
-        providerId: "tivanoCode",
-        workspace: { projectId: "project-1", directory: workspace },
-        runtimeMode: "fullAccess",
-        model: "deepseek/deepseek-v4-pro",
-      }, {
-        onChunk: (_seq, delta) => chunks.push(delta),
-        onApproval: () => {},
-        onDone: () => { done = true; resolve(); },
-        onError: (message) => { error = message; resolve(); },
-        onToolActivity: (activity) => toolActivity.push(`${activity.kind}:${activity.status}`),
-      });
+    const { provider, channels } = sharedRuntimeFixture(root, workspace, (channel) => {
+      channel.emit({ type: "user_entry", entryId: "entry-live" });
+      channel.emit({ type: "tool_execution_start", toolCallId: "call-read", toolName: "read", args: { path: "note.txt" } });
+      channel.emit({ type: "tool_execution_end", toolCallId: "call-read", result: { content: [{ type: "text", text: "workspace note" }] } });
+      channel.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Finished using the note." } });
+      channel.emit({ type: "message_end", message: { role: "assistant", usage: { input: 11, output: 5, cacheRead: 2, cacheWrite: 1, totalTokens: 19 } } });
+      channel.emit({ type: "agent_end" });
     });
-    await donePromise;
 
-    expect(error).toBe("");
-    expect(done).toBe(true);
-    expect(chunks.join("")).toBe("Finished using the note.");
-    expect(toolActivity).toContain("read:completed");
-    expect(requestCount).toBe(2);
-    const secondMessages = requestBodies[1]?.messages as Record<string, unknown>[] | undefined;
-    expect(secondMessages?.some((row) => row.role === "tool" && row.tool_call_id === "call-read" && String(row.content).includes("workspace note"))).toBe(true);
+    const result = await runSharedRuntimeTurn(provider, workspace);
+    expect(result.error).toBe("");
+    expect(result.done).toBe(true);
+    expect(result.chunks.join("")).toBe("Finished using the note.");
+    expect(result.tools).toContainEqual({ kind: "read", status: "started", title: "note.txt", detail: '{"path":"note.txt"}' });
+    expect(result.tools.some((row) => row.kind === "read" && row.status === "completed" && row.detail?.includes("workspace note"))).toBe(true);
+    expect(result.usage.at(-1)).toEqual({ usedTokens: 19, sessionTotalTokens: 19 });
+    const channel = channels[0]!;
+    const open = channel.requests.find((row) => row.type === "open_session");
+    expect(open?.apiKey).toBe("synthetic-key");
     expect(provider.hasSession("thread-1")).toBe(true);
-    const transcript = readFileSync(join(root, "tivano-code", "transcripts", "thread-1.json"), "utf8");
-    expect(transcript).toContain("workspace note");
-    expect(transcript).not.toContain("synthetic-key");
+
     await expect(provider.rollback("thread-1", "missing-turn")).rejects.toThrow(/no Tivano Code turn ID/);
-    await expect(provider.rollback("thread-1", "turn-1")).resolves.toBe("thread-1");
-    expect(provider.hasSession("thread-1")).toBe(true);
+    await expect(provider.rollback("thread-1", "entry-live")).resolves.toBe(channel.sessionID);
+    expect(provider.hasSession("thread-1")).toBe(false);
     await provider.dispose();
   });
 
-  it("recovers once from a context-length rejection by summarizing earlier turns and retrying", async () => {
+  it("surfaces runtime context compaction and retry events before a recovered answer", async () => {
     const root = tmp("tivano-code-context-data-");
     const workspace = tmp("tivano-code-context-ws-");
-    const store = new TivanoCodeStore(root, protector, {});
-    store.upsert({
-      id: "tiny",
-      name: "Tiny",
-      baseURL: "https://tiny.invalid/v1",
-      wireProtocol: "openai-chat",
-      auth: { kind: "none" },
-      models: [{ id: "tiny-model", name: "Tiny Model", contextWindow: 20_000, maxOutputTokens: 512, isDefault: true }],
-      isEnabled: true,
-      autoDiscoverModels: false,
+    const { provider } = sharedRuntimeFixture(root, workspace, (channel) => {
+      channel.emit({ type: "auto_retry_start", errorMessage: "maximum context length exceeded" });
+      channel.emit({ type: "compaction_start" });
+      channel.emit({ type: "compaction_end" });
+      channel.emit({ type: "auto_retry_end", success: true });
+      channel.emit({ type: "user_entry", entryId: "entry-live" });
+      channel.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "recovered answer" } });
+      channel.emit({ type: "message_end", message: { role: "assistant", usage: { input: 7, output: 3, totalTokens: 10 } } });
+      channel.emit({ type: "agent_end" });
     });
 
-    let ordinaryRequests = 0;
-    let summaryRequests = 0;
-    let retrySawSummary = false;
-    const fetchImpl: TivanoCodeFetch = async (_url, init) => {
-      const body = JSON.parse(init.body) as { messages?: { role?: string; content?: unknown }[] };
-      const system = String(body.messages?.[0]?.content ?? "");
-      if (system.includes("summarizing an earlier section")) {
-        summaryRequests += 1;
-        return sseResponse([
-          'data: {"choices":[{"delta":{"content":"Earlier work was completed."}}]}',
-          '',
-          'data: {"choices":[{"finish_reason":"stop"}]}',
-          '',
-          'data: [DONE]',
-          '',
-        ].join("\n"));
-      }
-      ordinaryRequests += 1;
-      if (ordinaryRequests === 1) {
-        return sseResponse([
-          'data: {"choices":[{"delta":{"content":"first answer"}}]}',
-          '',
-          'data: {"choices":[{"finish_reason":"stop"}]}',
-          '',
-          'data: [DONE]',
-          '',
-        ].join("\n"));
-      }
-      if (ordinaryRequests === 2) {
-        return sseResponse("maximum context length exceeded", 400);
-      }
-      retrySawSummary = JSON.stringify(body).includes("Earlier work was completed.");
-      return sseResponse([
-        'data: {"choices":[{"delta":{"content":"recovered answer"}}]}',
-        '',
-        'data: {"choices":[{"finish_reason":"stop"}]}',
-        '',
-        'data: [DONE]',
-        '',
-      ].join("\n"));
-    };
-
-    const provider = new TivanoCodeProvider({ store, dataRoot: root, fetchImpl, sleep: async () => {} });
-    const runTurn = (turnId: string, prompt: string) => new Promise<{ error: string; chunks: string[]; notices: string[] }>((resolve) => {
-      const chunks: string[] = [];
-      const notices: string[] = [];
-      provider.start({
-        prompt,
-        threadId: "thread-context",
-        turnId,
-        providerId: "tivanoCode",
-        workspace: { projectId: "project-1", directory: workspace },
-        runtimeMode: "fullAccess",
-        model: "tiny/tiny-model",
-      }, {
-        onChunk: (_seq, delta) => chunks.push(delta),
-        onApproval: () => {},
-        onDone: () => resolve({ error: "", chunks, notices }),
-        onError: (message) => resolve({ error: message, chunks, notices }),
-        onNotice: (message) => notices.push(message),
-      });
-    });
-
-    const first = await runTurn("turn-a", "first prompt");
-    expect(first.error).toBe("");
-    const second = await runTurn("turn-b", "second prompt");
-    expect(second.error).toBe("");
-    expect(second.chunks.join("")).toBe("recovered answer");
-    expect(second.notices).toContain("Context compacted automatically after hitting the context limit.");
-    expect(ordinaryRequests).toBe(3);
-    expect(summaryRequests).toBe(1);
-    expect(retrySawSummary).toBe(true);
-    const transcript = readFileSync(join(root, "tivano-code", "transcripts", "thread-context.json"), "utf8");
-    expect(transcript).toContain("Earlier work was completed.");
-    expect(transcript).toContain("compactedBeforeId");
+    const result = await runSharedRuntimeTurn(provider, workspace);
+    expect(result.error).toBe("");
+    expect(result.done).toBe(true);
+    expect(result.chunks.join("")).toBe("recovered answer");
+    expect(result.notices).toContain("maximum context length exceeded");
+    expect(result.notices).toContain("Compacting the conversation…");
+    expect(result.notices).toContain("Conversation compacted");
+    expect(result.usage.at(-1)).toEqual({ usedTokens: 10, sessionTotalTokens: 10 });
     await provider.dispose();
   });
+
 });
