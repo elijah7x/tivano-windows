@@ -10,7 +10,7 @@
 import type { AppEvent, RequestChannel } from "../shared/ipc";
 import type { DraftCommand } from "../shared/slashCommands";
 import type { AttachmentRef, ChatThread, Snapshot } from "../shared/types";
-import { providerSupportsCompact } from "../shared/types";
+import { mainReportedSupportsCompact } from "../shared/types";
 import { makeQuote, serializeOutgoing } from "../shared/replyQuote";
 import type { ReplyQuote } from "../shared/replyQuote";
 import { translate } from "./i18n";
@@ -796,7 +796,7 @@ export class ClientStore {
     const command =
       text === "/plan"
         ? "plan"
-        : text === "/compact" && providerSupportsCompact(threadProvider)
+        : text === "/compact" && mainReportedSupportsCompact(this.snapshot?.info, threadProvider)
           ? "compact"
           : null;
     try {

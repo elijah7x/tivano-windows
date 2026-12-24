@@ -1326,6 +1326,28 @@ export function providerSupportsCompact(provider: string | undefined): boolean {
     kind === "omp";
 }
 
+export function mainReportedSupportsCompact(
+  info:
+    | {
+        supportsCompact?: true;
+        providerOptions?: readonly {
+          id: ProviderKind;
+          supportsCompact?: true;
+        }[];
+      }
+    | undefined,
+  provider: string | undefined,
+): boolean {
+  if (!info || !providerSupportsCompact(provider)) return false;
+  const kind = provider ?? "codex";
+  if (info.providerOptions !== undefined) {
+    return info.providerOptions.some(
+      (option) => option.id === kind && option.supportsCompact === true,
+    );
+  }
+  return kind === "codex" && info.supportsCompact === true;
+}
+
 /**
  * F06 runtime modes — frozen Provider.swift @ v3.4.0. The array order is
  * the frozen RuntimeMode.allCases/menu order. The mode is a per-thread
@@ -1558,6 +1580,7 @@ export interface AppInfo {
     runtimeState?: "fixture" | "real" | "unconfigured" | "unsupported";
     unavailableReason?: string;
     version?: string;
+    supportsCompact?: true;
   }[];
   /** True only when the launch provider is synthetic/test-only. */
   mock: boolean;

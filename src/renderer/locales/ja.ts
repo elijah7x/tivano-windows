@@ -2927,6 +2927,7 @@ export const ja: Record<string, string> = {
   "Pi is retrying.": "Pi が再試行しています。",
   "Pi is still on the last turn.": "Pi はまだ前のターンを処理中です。",
   "Pi reported an error.": "Pi がエラーを報告しました。",
+  "ZCode reported an error.": "ZCode がエラーを報告しました。",
   "Pi reported an extension error.": "Pi が拡張機能エラーを報告しました。",
   "Restart the omp session to change its permission or interaction mode.": "権限や操作モードを変更するには、omp セッションを再起動してください。",
   "The agent input queue exceeded 32 MB or the connection closed.": "エージェントの入力キューが 32 MB を超えたか、接続が閉じられました。",

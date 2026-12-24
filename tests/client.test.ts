@@ -174,7 +174,33 @@ describe("per-thread drafts", () => {
     const invoke = vi.fn(async (_channel: string) => ({}));
     const store = new ClientStore(invoke);
     const state = snap(1, [{ ...idleThread("t1"), provider: "zcode" as const }]);
-    state.info = { ...state.info, providerId: "codex", supportsCompact: true };
+    state.info = {
+      ...state.info,
+      providerId: "codex",
+      supportsCompact: true,
+      providerOptions: [
+        { id: "codex", label: "Codex", synthetic: false, ready: true, supportsCompact: true },
+        { id: "zcode", label: "ZCode", synthetic: false, ready: true },
+      ],
+    };
+    store.hydrate(state, store.beginHydration());
+    store.setDraft("t1", "/compact");
+    await store.sendDraft("t1");
+    expect(invoke).toHaveBeenCalledWith("turns:send", { threadId: "t1", text: "/compact" });
+    expect(invoke.mock.calls.some(([channel]) => channel === "threads:compact")).toBe(false);
+  });
+
+  it("sends /compact as ordinary text when a synthetic stand-in occupies the codex slot", async () => {
+    const invoke = vi.fn(async (_channel: string) => ({}));
+    const store = new ClientStore(invoke);
+    const state = snap(1, [{ ...idleThread("t1"), provider: "codex" as const }]);
+    state.info = {
+      ...state.info,
+      providerId: "mock",
+      providerOptions: [
+        { id: "codex", label: "Mock", synthetic: true, ready: true },
+      ],
+    };
     store.hydrate(state, store.beginHydration());
     store.setDraft("t1", "/compact");
     await store.sendDraft("t1");

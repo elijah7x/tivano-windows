@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from "../client";
 import { LanguageContext, useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
-import { TURN_TEXT_LIMIT, defaultBackdropOpacityForThemeStyle, providerSupportsCompact, resolveAppLanguage } from "../../shared/types";
+import { TURN_TEXT_LIMIT, defaultBackdropOpacityForThemeStyle, mainReportedSupportsCompact, resolveAppLanguage } from "../../shared/types";
 import type {
   AppInfo,
   ChatThread,
@@ -576,7 +576,7 @@ function QuickChatInner() {
       : undefined;
     return slashSuggestions(
       [
-        ...builtinSlashCommands(quickProvider !== undefined && providerSupportsCompact(quickProvider)),
+        ...builtinSlashCommands(quickProvider !== undefined && mainReportedSupportsCompact(info, quickProvider)),
         ...providerCommands,
       ],
       slashQuery,

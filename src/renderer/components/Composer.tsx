@@ -12,7 +12,7 @@
 // id — switching threads, remounts and failed sends never lose text.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { providerSupportsCompact, type ChatThread } from "../../shared/types";
+import { mainReportedSupportsCompact, type ChatThread } from "../../shared/types";
 import {
   builtinSlashCommands,
   quickSlashQueryAt,
@@ -301,7 +301,7 @@ export function Composer(props: {
       ? slashSuggestions(
           [
             ...builtinSlashCommands(
-              providerSupportsCompact(thread.provider) && !slashHasOtherText,
+              mainReportedSupportsCompact(clientStore.snapshot?.info, thread.provider) && !slashHasOtherText,
             ),
             ...providerCommands,
           ],

@@ -2927,6 +2927,7 @@ export const fr: Record<string, string> = {
   "Pi is retrying.": "Pi réessaie.",
   "Pi is still on the last turn.": "Pi traite encore le tour précédent.",
   "Pi reported an error.": "Pi a signalé une erreur.",
+  "ZCode reported an error.": "ZCode a signalé une erreur.",
   "Pi reported an extension error.": "Pi a signalé une erreur d’extension.",
   "Restart the omp session to change its permission or interaction mode.": "Redémarrez la session omp pour modifier ses autorisations ou son mode d’interaction.",
   "The agent input queue exceeded 32 MB or the connection closed.": "La file d’entrée de l’agent a dépassé 32 Mo ou la connexion a été fermée.",

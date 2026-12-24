@@ -34,8 +34,13 @@ class RecordingAdapter implements ProviderAdapter {
   readonly ended: string[] = [];
   readonly descriptor: ProviderAdapter["descriptor"];
 
-  constructor(id: string, label: string, mode: ProviderAdapter["descriptor"]["mode"] = "mock") {
-    this.descriptor = { id, label, mode, synthetic: true };
+  constructor(
+    id: string,
+    label: string,
+    mode: ProviderAdapter["descriptor"]["mode"] = "mock",
+    compact = false,
+  ) {
+    this.descriptor = { id, label, mode, synthetic: true, ...(compact ? { compact: true } : {}) };
   }
 
   start(context: TurnContext, _callbacks: ProviderCallbacks): ProviderTurnHandle {
@@ -208,6 +213,18 @@ describe("composeProviderAdapters", () => {
     expect(codex.catalogCalls).toHaveLength(1);
     engine.shutdown();
     store.close();
+  });
+
+  it("reports compaction as a per-provider capability in provider options", () => {
+    const codex = new RecordingAdapter("codex-fixture", "Codex fixture", "codex", true);
+    const zcode = new RecordingAdapter("zcode-fixture", "ZCode fixture");
+    const registry = composeProviderAdapters("codex", [
+      { id: "codex", adapter: codex },
+      { id: "zcode", adapter: zcode },
+    ]);
+    const options = registry.providerOptions();
+    expect(options.find((option) => option.id === "codex")?.supportsCompact).toBe(true);
+    expect(options.find((option) => option.id === "zcode")?.supportsCompact).toBeUndefined();
   });
 
   it("routes session cleanup to the adapter that owns the thread", () => {

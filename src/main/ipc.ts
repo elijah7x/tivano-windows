@@ -17,7 +17,7 @@ import type {
   CodexWriteResult,
   OpenDirectoryResult,
 } from "../shared/types";
-import { providerSupportsCompact } from "../shared/types";
+import { mainReportedSupportsCompact } from "../shared/types";
 import { isHttpUrl, isTrustedSender } from "./security";
 import { resolveMarkdownLinkTarget } from "./markdownLinkTarget";
 import { setSettingsWithValidatedTextGeneration } from "./textGenerationSettings";
@@ -531,7 +531,7 @@ export function registerIpc(opts: IpcOptions): () => void {
     const provider = engine.snapshot().threads.find((thread) => thread.id === threadId)?.provider;
     return (
       outgoing === "/plan" ||
-      (outgoing === "/compact" && providerSupportsCompact(provider))
+      (outgoing === "/compact" && mainReportedSupportsCompact(engine.snapshot().info, provider))
     );
   };
 
@@ -548,7 +548,7 @@ export function registerIpc(opts: IpcOptions): () => void {
       return "local";
     }
     const provider = engine.snapshot().threads.find((thread) => thread.id === threadId)?.provider;
-    if (outgoing === "/compact" && providerSupportsCompact(provider)) {
+    if (outgoing === "/compact" && mainReportedSupportsCompact(engine.snapshot().info, provider)) {
       void engine.compactThread(threadId).catch(() => undefined);
       return "local";
     }

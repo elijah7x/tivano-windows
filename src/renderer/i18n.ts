@@ -2377,6 +2377,7 @@ const zhHans: Record<string, string> = {
   "Pi is retrying.": "Pi 正在重试。",
   "Pi is still on the last turn.": "Pi 仍在处理上一轮。",
   "Pi reported an error.": "Pi 报告了一个错误。",
+  "ZCode reported an error.": "ZCode 报告了错误。",
   "Pi reported an extension error.": "Pi 报告了扩展错误。",
   "Restart the omp session to change its permission or interaction mode.": "更改权限或交互模式前，请重启 omp 会话。",
   "The agent input queue exceeded 32 MB or the connection closed.": "智能体输入队列超过 32 MB，或连接已关闭。",
