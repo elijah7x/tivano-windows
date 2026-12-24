@@ -33,6 +33,7 @@ export interface ChatProviderOption {
   runtimeState?: "fixture" | "real" | "unconfigured" | "unsupported";
   unavailableReason?: string;
   version?: string;
+  supportsCompact?: true;
 }
 
 export interface RegistryProviderAdapter extends ProviderAdapter {
@@ -119,6 +120,7 @@ export function composeProviderAdapters(
         label: binding.label ?? binding.adapter.descriptor.label,
         synthetic: binding.adapter.descriptor.synthetic,
         ready: binding.adapter.isAvailable?.() ?? true,
+        ...(binding.adapter.descriptor.compact === true ? { supportsCompact: true as const } : {}),
         ...(binding.adapter.descriptor.runtimeState ? { runtimeState: binding.adapter.descriptor.runtimeState } : {}),
         ...(binding.adapter.descriptor.unavailableReason ? { unavailableReason: binding.adapter.descriptor.unavailableReason } : {}),
         ...(binding.adapter.descriptor.runtimeInfo?.version && binding.adapter.descriptor.runtimeInfo.version !== "unknown"
