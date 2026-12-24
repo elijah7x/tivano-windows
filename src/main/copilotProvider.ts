@@ -363,6 +363,23 @@ export class CopilotProvider implements ProviderAdapter {
     return this.createEntry(ctx);
   }
 
+  private async startEntry(entry: SessionEntry): Promise<string> {
+    if (entry.starting) return entry.starting;
+    const starting = (async () => {
+      if (entry.restartAfter) {
+        await entry.restartAfter.stopAndWait(5000).catch(() => undefined);
+        delete entry.restartAfter;
+      }
+      return entry.session.start();
+    })();
+    entry.starting = starting;
+    try {
+      return await starting;
+    } finally {
+      if (entry.starting === starting) entry.starting = undefined;
+    }
+  }
+
   private turnHandle(entry: SessionEntry, bridge: CopilotTurnBridge, callbacks: ProviderCallbacks): ProviderTurnHandle {
     const writeApproval = (key: string, optionId: string) => {
       bridge.answeringApprovals.add(key);
@@ -420,24 +437,7 @@ export class CopilotProvider implements ProviderAdapter {
     queueMicrotask(() => {
       void (async () => {
         try {
-          if (!entry.starting) {
-            const starting = (async () => {
-              if (entry.restartAfter) {
-                await entry.restartAfter.stopAndWait(5000).catch(() => undefined);
-                delete entry.restartAfter;
-              }
-              return entry.session.start();
-            })();
-            entry.starting = starting;
-            try {
-              await starting;
-            } finally {
-              if (entry.starting === starting) entry.starting = undefined;
-            }
-          } else {
-            await entry.starting;
-          }
-          const sessionID = entry.session.sessionID;
+          const sessionID = await this.startEntry(entry);
           if (!sessionID) throw new Error("Copilot did not report a provider session id");
           if (this.opts.bindThread) {
             const existing = this.opts.lookupBinding?.(ctx.threadId);
@@ -549,13 +549,39 @@ export class CopilotProvider implements ProviderAdapter {
     hydraPolicy?: string;
     removedTurnCount?: number;
   }): Promise<string | null> {
-    const entry = this.sessions.get(localThreadId);
-    if (!entry?.session.isRunning) throw new Error("COPILOT_NOT_RUNNING");
+    const providerId = this.opts.provider ?? "copilot";
+    const persisted = this.opts.lookupBinding?.(localThreadId);
+    const binding = persisted?.providerId === providerId && persisted.codexThreadId ? persisted : undefined;
+    if (persisted && !binding) throw new Error("The original Copilot conversation is unavailable.");
+
+    let entry = this.sessions.get(localThreadId);
+    const transportDead = entry?.session.transport?.closed === true || entry?.session.transport?.exited === true;
+    const hasLiveEntry = entry !== undefined && !transportDead && !entry.session.isStopping &&
+      (entry.session.isRunning || entry.starting !== undefined);
+    if (!hasLiveEntry) {
+      if (!binding) throw new Error("The original Copilot conversation is unavailable.");
+      entry = this.entryFor({
+        prompt: "",
+        threadId: localThreadId,
+        turnId: "copilot-rollback",
+        providerId,
+        ...(opts.workspace ? { workspace: opts.workspace } : {}),
+        ...(opts.runtimeMode ? { runtimeMode: opts.runtimeMode } : {}),
+        ...(opts.model ? { model: opts.model } : {}),
+        ...(opts.hydraPolicy !== undefined ? { hydraPolicy: opts.hydraPolicy } : {}),
+      });
+    }
+    if (!entry) throw new Error("The original Copilot conversation is unavailable.");
+    if (entry.current && !entry.current.terminal)
+      throw new Error("COPILOT_BUSY: a turn is already active on this session");
+
+    const sessionID = await this.startEntry(entry);
+    if (binding && sessionID !== binding.codexThreadId)
+      throw new Error("Copilot resumed a different provider session id than the persisted binding");
     const turns = opts.removedTurnCount ?? 1;
     if (!Number.isInteger(turns) || turns < 1)
       throw new Error("Copilot has no rewind point for that turn.");
     await entry.session.rollback(turns);
-    const sessionID = entry.session.sessionID ?? null;
     // Frozen ThreadRuntime.revert stopSession(): once the rewind lands the
     // live process is torn down. The next turn resumes the same persisted
     // Copilot session id from the rewound history instead of continuing a

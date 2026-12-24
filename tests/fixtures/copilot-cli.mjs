@@ -6,15 +6,28 @@
 // COPILOT_FIXTURE_SCENARIO; every received/sent semantic fact is logged as
 // JSON lines to COPILOT_FIXTURE_LOG when supplied.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 const scenario = process.env.COPILOT_FIXTURE_SCENARIO ?? "chat";
 const logPath = process.env.COPILOT_FIXTURE_LOG;
+const statePath = logPath ? `${logPath}.state.json` : null;
+function readRewindPoints() {
+  if (!statePath) return 0;
+  try {
+    const parsed = JSON.parse(readFileSync(statePath, "utf8"));
+    return Number.isInteger(parsed.rewindPoints) && parsed.rewindPoints >= 0 ? parsed.rewindPoints : 0;
+  } catch {
+    return 0;
+  }
+}
+function writeRewindPoints(value) {
+  if (statePath) writeFileSync(statePath, JSON.stringify({ rewindPoints: value }), "utf8");
+}
 let buffer = Buffer.alloc(0);
 let sessionId = null;
 let pendingSendId = null;
 let serverRequestSerial = 0;
-let rewindPoints = 0;
+let rewindPoints = readRewindPoints();
 
 function log(type, extra = {}) {
   if (!logPath) return;
@@ -137,6 +150,7 @@ function handleMessage(message) {
       // Every admitted prompt records one rewind point, mirroring the CLI's
       // per-user-turn history checkpointing.
       rewindPoints += 1;
+      writeRewindPoints(rewindPoints);
       if (scenario === "permission") {
         sessionEvent("permission.requested", {
           requestId: "perm-1",
@@ -216,7 +230,10 @@ function handleMessage(message) {
       }
       // event-N is the checkpoint recorded before turn N; rewinding to it
       // drops that turn and every later one.
-      if (params.eventId) rewindPoints = Math.max(0, Number(String(params.eventId).replace("event-", "")) - 1);
+      if (params.eventId) {
+        rewindPoints = Math.max(0, Number(String(params.eventId).replace("event-", "")) - 1);
+        writeRewindPoints(rewindPoints);
+      }
       respond(id, { outcome: "success" });
       return;
     case "models.list":

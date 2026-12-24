@@ -443,6 +443,48 @@ describe("CopilotProvider adapter", () => {
     expect(result.children.every((child) => child.confirmed)).toBe(true);
   }, 15000);
 
+  it("resumes the persisted session for rollback after restart and repeated rewinds", async () => {
+    const { workspace, logPath } = tempWorkspace("provider-rollback-resume");
+    const bindings = new Map<string, ProviderThreadBinding>();
+    const makeProvider = () => new CopilotProvider({
+      executable: process.execPath,
+      environment: { ...systemEnv(), COPILOT_FIXTURE_LOG: logPath, COPILOT_FIXTURE_SCENARIO: "chat" },
+      sessionOptions: copilotOptions(),
+      clientVersion: "copilot-test",
+      lookupBinding: (threadId) => bindings.get(threadId),
+      bindThread: async (threadId, binding) => { bindings.set(threadId, binding); },
+    });
+    const initial = makeProvider();
+    const first = callbacks();
+    initial.start(turnContext(workspace, "rollback restart one"), first.cb);
+    await expect(first.state.terminal).resolves.toBe("done");
+    const second = callbacks();
+    initial.start({ ...turnContext(workspace, "rollback restart two"), turnId: "copilot-turn-2" }, second.cb);
+    await expect(second.state.terminal).resolves.toBe("done");
+    const initialCleanup = await initial.dispose();
+    expect(initialCleanup.children.every((child) => child.confirmed)).toBe(true);
+    const bound = bindings.get("copilot-thread");
+    expect(bound?.codexThreadId).toEqual(expect.any(String));
+
+    const resumed = makeProvider();
+    const firstRewind = await resumed.rollback("copilot-thread", "provider-turn", {
+      workspace: { projectId: "project", directory: workspace },
+      removedTurnCount: 1,
+    });
+    expect(firstRewind).toBe(bound!.codexThreadId);
+    const secondRewind = await resumed.rollback("copilot-thread", "provider-turn", {
+      workspace: { projectId: "project", directory: workspace },
+      removedTurnCount: 1,
+    });
+    expect(secondRewind).toBe(bound!.codexThreadId);
+    const rows = readLog(logPath);
+    expect(rows.filter((row) => row.type === "session-resumed")).toHaveLength(2);
+    const rewinds = rows.filter((row) => row.type === "request" && row.method === "session.history.rewind");
+    expect(rewinds.map((row) => (row.params as Record<string, unknown> | undefined)?.eventId)).toEqual(["event-2", "event-1"]);
+    const result = await resumed.dispose();
+    expect(result.children.every((child) => child.confirmed)).toBe(true);
+  }, 20000);
+
   it("reports an error terminal, never done, when the peer frame is malformed mid-turn", async () => {
     const { workspace, logPath } = tempWorkspace("provider-malformed");
     const provider = new CopilotProvider({
