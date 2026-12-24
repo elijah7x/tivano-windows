@@ -224,6 +224,7 @@ describe("CopilotSession through the offline fake peer", () => {
     const session = new CopilotSession(configuration(workspace, logPath, "plan", { interactionMode: "plan" }), copilotOptions());
     const events = collect(session);
     await session.start();
+    expect(readLog(logPath).some((row) => row.type === "request" && row.method === "session.mode.set" && (row.params as { mode?: string } | undefined)?.mode === "plan")).toBe(true);
     const sending = session.send({ text: "plan", runtimeMode: "supervised", interactionMode: "plan" });
     const approval = await waitFor(() => events.find((event) => event.type === "approval" && event.request.kind === "plan"));
     if (approval?.type !== "approval") throw new Error("plan approval missing");

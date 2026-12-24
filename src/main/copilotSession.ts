@@ -434,7 +434,6 @@ export class CopilotSession {
     private readonly options: CopilotSessionOptions = {},
   ) {
     this.runtimeMode = configuration.runtimeMode;
-    this.interactionMode = configuration.interactionMode;
     this.model = configuration.model;
     this.effort = configuration.effort;
   }
