@@ -107,6 +107,11 @@ export async function runMarkdownChecks({
     (await msg.locator("del").count()) === 1 &&
       (await msg.locator('a[href="https://example.com"]').count()) === 1,
   );
+  await msg
+    .locator('a[href^="file:"]')
+    .first()
+    .waitFor({ timeout: 5000 })
+    .catch(() => {});
   verify(
     "MD-07 only the safe image became img; unsafe degraded",
     (await msg.locator('img[src="https://example.com/c.png"]').count()) === 1 &&

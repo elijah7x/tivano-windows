@@ -45,6 +45,7 @@
 import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const PLATFORM_FAMILY = process.platform === "win32" ? "windows" : "unix";
 const WATCHDOG_MS = Number(process.env.TIVANO_CODEX_FIXTURE_WATCHDOG_MS ?? "120000");
@@ -84,6 +85,13 @@ try {
 } catch {
   /* first run or unreadable — start empty */
 }
+function markdownExistingLocalUrl() {
+  mkdirSync(STATE_DIR, { recursive: true });
+  const target = join(STATE_DIR, "markdown-existing-target.txt");
+  writeFileSync(target, "synthetic markdown link target\n");
+  return pathToFileURL(target).href;
+}
+
 function persistThread(id, row) {
   try {
     mkdirSync(STATE_DIR, { recursive: true });
@@ -410,7 +418,7 @@ function runTurn(threadId, turnId, prompt, model, effort, serviceTier, policy, c
           "",
           "---",
           "",
-          "![cat](https://example.com/c.png) ![bad](file:///etc/passwd) [bad](javascript:alert(1)) [local](file:///etc/passwd)",
+          `![cat](https://example.com/c.png) ![bad](file:///etc/passwd) [bad](javascript:alert(1)) [missing](file:///definitely-missing-tivano-markdown-target.txt) [local](${markdownExistingLocalUrl()})`,
         ].join("\n")
       : // "long" → a several-hundred-KB reply over many deltas, so the
         // renderer's incremental streaming path is exercised end to end.

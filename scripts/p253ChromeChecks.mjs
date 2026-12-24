@@ -390,7 +390,7 @@ export async function runP253ChromeChecks({
   await page.locator('.toolbox-pop button[aria-label="Close toolbox"]').click();
   await page.waitForSelector(".toolbox-pop", { state: "detached", timeout: 5000 });
 
-  // P253-E2E-04: Consolidated Settings (8 pages, no page-level search, keyboard nav, scroll reset).
+  // P253-E2E-04: Consolidated Settings (9 pages, no page-level search, keyboard nav, scroll reset).
   // The frozen chrome only shows the Hydra mark once a chat has panel heads, so
   // this no-head session enters Settings through the always-present gear.
   await page.locator(".chat-settings-btn").click();
@@ -411,6 +411,7 @@ export async function runP253ChromeChecks({
     "connections",
     "storage",
     "about",
+    "hushwood",
   ];
   const settingsInfo = await page.evaluate(() => ({
     pages: [...document.querySelectorAll("[data-settings-page]")].map((el) =>
@@ -454,7 +455,7 @@ export async function runP253ChromeChecks({
     entry.unexpected.map((input) => ({ page: entry.page, input })),
   );
   verify(
-    "P253-E2E-04b Settings has 8 pages in order and no page-search field beyond allow-listed list filters",
+    "P253-E2E-04b Settings has 9 pages in order and no page-search field beyond allow-listed list filters",
     settingsInfo.pages.join(",") === expectedSettingsPages.join(",") &&
       unexpectedPageSearchInputs.length === 0,
     { settingsInfo, pageSearchAudit },
