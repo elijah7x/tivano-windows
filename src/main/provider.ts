@@ -241,7 +241,7 @@ export interface ProviderTurnHandle {
    * Codex/ACP only: answer the PRESENTED question request. `providerKey`
    * must name the currently presented request — a stale key is a no-op.
    */
-  answer?(providerKey: string, answers: Record<string, string[]>): void;
+  answer?(providerKey: string, answers: Record<string, string[]>, written?: Record<string, string>): void;
 }
 
 /**

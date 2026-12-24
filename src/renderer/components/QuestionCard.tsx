@@ -82,6 +82,7 @@ export function QuestionCard(props: {
       threadId: props.threadId,
       providerKey: question.providerKey,
       answers: payload,
+      written: skip ? {} : written,
     });
   };
 
