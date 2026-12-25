@@ -39,6 +39,34 @@ export function assertWindowsX64Host(platform = process.platform, arch = process
     );
 }
 
+// ---- Windows PowerShell 5.1 child environment -------------------------------
+
+function envValue(env, wanted) {
+  const key = Object.keys(env).find((k) => k.toLowerCase() === wanted.toLowerCase());
+  return key ? env[key] : undefined;
+}
+
+/** Return a child environment whose PSModulePath is deterministic for
+ *  Windows PowerShell 5.1. A developer shell or Node parent may inherit
+ *  PowerShell 7 module directories first; Windows PowerShell then finds an
+ *  incompatible Microsoft.PowerShell.Utility copy and loses cmdlets such as
+ *  Get-FileHash. Remove every case-variant of the inherited variable and give
+ *  the 5.1 child its own module order instead. */
+export function windowsPowerShell51Env(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === "psmodulepath") delete env[key];
+  }
+  const systemRoot = envValue(env, "SystemRoot") ?? "C:\\Windows";
+  const userProfile = envValue(env, "USERPROFILE");
+  env.PSModulePath = [
+    `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\Modules`,
+    ...(userProfile ? [`${userProfile}\\Documents\\WindowsPowerShell\\Modules`] : []),
+    "C:\\Program Files\\WindowsPowerShell\\Modules",
+  ].join(";");
+  return env;
+}
+
 // ---- output directory rules -------------------------------------------------
 
 function realOrNull(p) {

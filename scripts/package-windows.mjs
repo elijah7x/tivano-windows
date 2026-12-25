@@ -63,6 +63,7 @@ import {
   readGeneratedJson,
   sha256File,
   verifySourceUnchanged,
+  windowsPowerShell51Env,
 } from "./lib/package-plan.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -283,7 +284,7 @@ async function modeBuild(outCandidate, sourceManifestPath, terminalCandidate = f
           "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
           "-File", HELPER_BUILD_SCRIPT, "-OutDir", helperBuildDir,
         ],
-        { cwd: ROOT, env, timeoutMs: HELPER_BUILD_MS, capBytes: 4 * 1024 * 1024 },
+        { cwd: ROOT, env: windowsPowerShell51Env(env), timeoutMs: HELPER_BUILD_MS, capBytes: 4 * 1024 * 1024 },
       );
       executedChecks.push({
         name: "job-helper-build",
