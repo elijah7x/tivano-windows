@@ -19,10 +19,10 @@ export function pathInside(base, p) {
   return rel === "" || (rel !== ".." && rel.split(/[\\/]/)[0] !== ".." && !isAbsolute(rel));
 }
 
-export function expectedWindowsGitGate(snapshot, panelText) {
-  const text = snapshot?.kind === "not-repository" ? "Not a Git repository" :
-    snapshot?.kind === "unavailable" && snapshot.reason === "no-git" ? "Git executable not found" : null;
-  return text !== null && String(panelText).split(/\r?\n/).some((line) => line.trim() === text);
+export function expectedWindowsGitGate(snapshot, panelState) {
+  const expected = snapshot?.kind === "not-repository" ? "not-repository" :
+    snapshot?.kind === "unavailable" && snapshot.reason === "no-git" ? "no-git" : null;
+  return expected !== null && panelState === expected;
 }
 
 /**
@@ -198,7 +198,7 @@ export async function runSmokeFlow(opts) {
     check("mock approval pending on this turn",
       turn?.status === "waiting-approval" && turn?.approval?.status === "pending");
     await shot(page, `${label}-01-approval.png`);
-    await page.getByRole("button", { name: "Allow once" }).click();
+    await page.locator('.approval button[data-approval-option="once"]').click();
     const doneSnap = await waitSnapshot(page, (s) => {
       const t = s.threads.find((x) => x.id === threadId)?.turn;
       return t?.status === "done" && t?.approval?.status === "resolved";
@@ -302,13 +302,18 @@ export async function runSmokeFlow(opts) {
       .waitFor({ timeout: Math.min(12000, left()) })
       .then(() => page2.locator(".toolbox-pop .toolbox-git").innerText())
       .catch(() => page2.locator(".toolbox-pop .toolbox-git").innerText().catch(() => ""));
+    const gitPanelState = await page2
+      .locator(".toolbox-pop .toolbox-git .toolbox-git-state")
+      .first()
+      .getAttribute("data-git-state")
+      .catch(() => null);
     if (platformExpectation === "win-gated") {
       // The granted fixture directory is deliberately NOT a repository.
       check("Windows Git matches the non-repository fixture or missing executable",
         gitIpc?.kind === "not-repository" || (gitIpc?.kind === "unavailable" && gitIpc.reason === "no-git"),
         `kind=${gitIpc?.kind} reason=${gitIpc?.reason}`);
       check("Toolbox Git matches the Windows Git result",
-        expectedWindowsGitGate(gitIpc, gitPanelText), String(gitPanelText).slice(0, 200));
+        expectedWindowsGitGate(gitIpc, gitPanelState), `state=${gitPanelState} text=${String(gitPanelText).slice(0, 160)}`);
     } else {
       // darwin harness: real probe ran — ready/not-repository/unavailable
       // are all honest terminal states; silent missing panel is not.

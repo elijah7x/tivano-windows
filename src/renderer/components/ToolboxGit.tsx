@@ -71,6 +71,13 @@ export function toolboxGitUnavailableLabel(snap: GitSnapshot): string {
   return "Git is not available for this project";
 }
 
+export function toolboxGitStateKey(snap: GitSnapshot | null): string {
+  if (!snap) return "loading";
+  if (snap.kind === "not-repository") return "not-repository";
+  if (snap.reason === "no-git") return "no-git";
+  return snap.kind;
+}
+
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export function ToolboxGit(props: {
@@ -219,7 +226,7 @@ export function ToolboxGit(props: {
     <section className="toolbox-git" aria-label={t("Git actions")}>
       {props.branchControls && <div className="toolbox-git-branch-controls">{props.branchControls}</div>}
       <div className="toolbox-git-row toolbox-git-action-row">
-        <span className="toolbox-git-state" title={branch ?? undefined}>{status}</span>
+        <span className="toolbox-git-state" data-git-state={toolboxGitStateKey(snap)} title={branch ?? undefined}>{status}</span>
         <span className="tc-head-spacer" />
         {actionButton("commit", t("Commit…"), null, () => { setNote(null); setCommitOpen((v) => !v); })}
         {actionButton("push", ahead > 0 ? `${t("Push")} ↑${ahead}` : t("Push"), busy === "push" ? `${t("Pushing")}…` : null, runPush)}
