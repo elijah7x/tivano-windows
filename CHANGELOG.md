@@ -4,19 +4,43 @@ All notable changes to Tivano Windows are documented here, newest first. The for
 
 ## [Unreleased]
 
+## [3.5.13] - 2026-12-25
+
 ### English
+
+### New features
+
+- Tivano Windows now tracks the macOS release version directly (`3.5.13`) and shares the built-in Pi-based Tivano Code runtime, including web search, public page/PDF reading, live checklists, multiple-choice questions, outside-project file gates, and sandboxed multi-step tool scripts.
+- Added the Hushwood studio page pinned at the bottom of the Settings sidebar, filterable release notes, and real brand icons across providers, MCP catalog entries, sub-agent avatars, and studio tools.
+
+### Bug fixes
+
+- Fixed context window percentage rounding in the usage panel so percentages no longer read one point low.
+- Fixed Windows caption-button overlaps, chat header scroll bleed, floating sub-agent approval card clipping, Quick Chat translucency bleed-through, and timeline minimap sizing.
+- Turning sub-agents off mid-chat no longer stalls a turn, and hanging tools after a reply now surface a clear warning instead of looking like a failed turn.
 
 ### Refinements
 
-- New chats ask what to build in the selected project, can change location before the first message, show localized untitled titles, and no longer open the sub-agent guide over the empty prompt.
-- Settings gains the Sub-agent Modes page for same-model helpers, reusable model combinations, adaptive roles, concurrency, working-copy isolation, delegation style, floating progress, and review choices.
+- Simplified the composer model picker with dedicated lead and sub-agent controls, per-chat same-model sub-agent effort, colored effort badges, and a clear readout of the model and effort sub-agents run on.
+- Tool screenshots now fold with a turn's steps once the reply lands, detailed sub-agent panels open taller by default, and sub-agents under full access approve routine extension go-aheads automatically with a note in their chat.
 
 ### 简体中文
 
+### 新功能
+
+- Windows 版版本号现已直接对齐 macOS 发版版本号（`3.5.13`），并共用内置的 Pi 版 Tivano Code 运行时，支持网页搜索、公开网页与 PDF 读取、实时清单、多选提问、项目外文件读写审批及多步脚本工具。
+- 设置侧栏底部新增 Hushwood 工作室页面、可筛选更新日志，并补齐服务商、MCP 目录、子代理头像与工作室系列图标。
+
+### 问题修复
+
+- 修复用量面板里上下文窗口百分比偶尔少显示 1% 的取整误差。
+- 修复设置顶栏与 Windows 窗口按钮重叠、对话顶栏滚字穿透、悬浮子代理审批卡裁切、快捷对话透底以及时间轴缩略条尺寸异常。
+- 对话中途关闭子代理不再卡在启动状态；代理回复后若有工具挂起未结束，会给出明确提醒而不是显示整轮失败。
+
 ### 优化改进
 
-- 新对话会询问要在所选项目中构建什么，可在发送第一条消息前调整位置，未命名对话标题会随语言显示，且子代理指南不再自动盖住空白提示。
-- 设置新增「子代理与组合」页面，可配置同模型助手、可复用模型组合、自适应角色、并发、独立工作副本、委派倾向、悬浮进度与审查选择。
+- 模型选择器升级为主代理与子代理分组结构，支持在面板内直接为同模型子代理选择推理强度、输入框彩色强度徽标与灰色子代理实际模型展示。
+- 工具执行过程中的截图现在会随步骤折叠，展开详情的子代理浮窗默认更高，完全访问模式下子代理会自动放行常规确认并在其对话中留痕。
 
 ## [0.1.0] - 2026-10-23
 

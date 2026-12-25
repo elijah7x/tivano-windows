@@ -873,6 +873,9 @@ export function registerIpc(opts: IpcOptions): () => void {
   handle("threads:set-subagent-mode", (p) =>
     engine.setSubagentMode(p.threadId, p.mode),
   );
+  handle("threads:set-same-model-effort", (p) =>
+    engine.setThreadSameModelEffort(p.threadId, p.effort),
+  );
   handle("approvals:resolve", (p) =>
     engine.resolveApproval(p.threadId, p.approvalId, p.optionId),
   );

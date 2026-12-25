@@ -34,7 +34,7 @@ describe("v3.4.0 floating panel column geometry", () => {
     const live = hydraColumnLayout({ ...input, compact: false, stackDepth: 1 });
     expect(compact.maxColumnPanels).toBe(2);
     expect(live.maxColumnPanels).toBe(3);
-    expect(live.panelHeight).toBe(450);
+    expect(live.panelHeight).toBe(540);
   });
 
   it("shares vertical room across the actual stack depth", () => {

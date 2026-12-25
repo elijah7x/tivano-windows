@@ -180,6 +180,7 @@ const vModelPreferences: Validator<Record<string, ModelPreference>> = (v) => {
   const pref = vObject({
     effort: vOptional(vNonEmptyString(100)),
     fastMode: vOptional(vBoolean),
+    crewEffort: vOptional(vNonEmptyString(100)),
   });
   const out: Record<string, ModelPreference> = {};
   for (const [key, val] of Object.entries(rec)) {
@@ -292,6 +293,7 @@ export const REQUEST_CHANNELS = [
   "threads:set-pinned",
   "threads:set-hydra",
   "threads:set-subagent-mode",
+  "threads:set-same-model-effort",
   "threads:set-interaction-mode",
   "threads:forward",
   "threads:branch",
@@ -614,6 +616,10 @@ export const requestValidators = {
   "threads:set-subagent-mode": vObject({
     threadId: vId,
     mode: vEnum(["same", "preset", "adaptive"] as const),
+  }),
+  "threads:set-same-model-effort": vObject({
+    threadId: vId,
+    effort: vNullable(vNonEmptyString(100)),
   }),
   "threads:set-interaction-mode": vObject({
     threadId: vId,

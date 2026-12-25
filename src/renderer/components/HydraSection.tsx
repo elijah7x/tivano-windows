@@ -336,25 +336,6 @@ export function PairEditor(props: {
         <span>{t("Shown in the model picker and the composer")}</span>
       </label>
 
-      <label className="wt-field hydra-heads-note">
-        <ChromeTextInput
-          className="wt-input"
-          value={draft.headsNote ?? ""}
-          placeholder={t("What the sub-agents are good at")}
-          spellCheck={false}
-          aria-label={t("What the sub-agents are good at")}
-          onChange={(e) =>
-            update((d) => {
-              if (e.target.value.trim() === "") delete d.headsNote;
-              else d.headsNote = e.target.value;
-            })
-          }
-        />
-        <span>
-          {t("The lead is told this, so it sends this kind of work to the sub-agents. For example: fast, for mechanical edits; or front-end.")}
-        </span>
-      </label>
-
       <div className="hydra-editor-grid">
         <span className="hydra-editor-side">{t("Lead")}</span>
         <label className="wt-field">
@@ -888,17 +869,6 @@ export function HydraSection(props: { settings: Settings; onCloseSettings?: (() 
   return (
     <div className="hydra-section" data-testid="hydra-settings-page">
       <SubagentModesIntroCard />
-
-      <h4>{t("Same-model sub-agents")}</h4>
-      <p className="codex-note">{t("The current model splits the work and sends sub-agents on the same model.")}</p>
-      <ChromeCard>
-        <ToggleRow
-          title="Lower the default reasoning effort for sub-agents"
-          detail="Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it."
-          on={on(settings.hydraTempersHeadEffort, true)}
-          onFlip={(v) => toggle("hydraTempersHeadEffort", v)}
-        />
-      </ChromeCard>
 
       <div className="hydra-pairs-head">
         <h4>{t("Preset sub-agents")}</h4>

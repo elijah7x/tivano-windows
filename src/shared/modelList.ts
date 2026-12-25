@@ -38,6 +38,8 @@ export type ModelListItem = { kind: "pin"; pin: ModelPin } | { kind: "section"; 
 export interface ModelPreference {
   effort?: string | undefined;
   fastMode?: boolean | undefined;
+  /** v3.5.9: last chosen same-model sub-agent effort for this model. */
+  crewEffort?: string | undefined;
 }
 
 /** Frozen AppSettings.modelListLimit. */

@@ -301,11 +301,11 @@ export function resolveHydraLaunch(
     concurrencyTier: tier,
     workerModel: keepsModel ? pair?.workerModel : undefined,
     workerEffort: keepsModel ? pair?.workerEffort : undefined,
-    // v3.4.0 withdraws purpose-tuned head profiles: saved values remain in
-    // the pair for file compatibility, but AppModel+Hydra routes nothing
-    // through them.
+    // v3.4.0 withdraws purpose-tuned head profiles and v3.5.8 drops combo
+    // headsNote: saved values remain decodable for file compatibility, but
+    // launch routing ignores both.
     headProfiles: [],
-    headsNote: keepsModel ? pair?.headsNote?.trim() || undefined : undefined,
+    headsNote: undefined,
     ...(foreign && pair
       ? {
           headsFallbackNote: "The combo's sub-agents run on " + providerLabel(pair.provider) + " for now: " + providerLabel(pairHeadsProvider(pair)) + " is not installed on this PC.",

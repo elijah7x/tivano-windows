@@ -47,7 +47,20 @@ export type HelperPopDockedPlacement = HelperPopPlacement & {
 export const HELPER_PANEL_WIDTH = 400;
 export const HELPER_PANEL_MIN_WIDTH = 300;
 export const HELPER_PANEL_MIN_HEIGHT = 220;
+export const HELPER_PANEL_DEFAULT_HEIGHT_FLOOR = 440;
+export const HELPER_PANEL_DEFAULT_HEIGHT_CEILING = 600;
+export const HELPER_PANEL_DEFAULT_HEIGHT_FRACTION = 0.6;
 export const HELPER_PANEL_GAP = 12;
+
+/** v3.5.12 SubagentPanelLayout.defaultHeight(forPaneHeight:): detailed
+ *  sub-agent panels default to 60% of pane height clamped to 440..600 so
+ *  the opening brief stays clear of the floating strip. */
+export function defaultDetailedPanelHeight(paneHeight: number): number {
+  return Math.min(
+    HELPER_PANEL_DEFAULT_HEIGHT_CEILING,
+    Math.max(HELPER_PANEL_DEFAULT_HEIGHT_FLOOR, paneHeight * HELPER_PANEL_DEFAULT_HEIGHT_FRACTION),
+  );
+}
 export const HELPER_PANEL_SIDE_MARGIN = 20;
 export const HELPER_PANEL_INSET = 8;
 /** The narrowest chat column worth typing in; below it a panel sits
@@ -95,7 +108,7 @@ export function helperPanelSizeForPane(
     Math.max(HELPER_PANEL_MIN_WIDTH, paneWidth - 2 * HELPER_PANEL_SIDE_MARGIN),
   );
   const idealH =
-    preferredSize?.height ?? Math.min(520, Math.max(300, paneHeight * 0.5));
+    preferredSize?.height ?? defaultDetailedPanelHeight(paneHeight);
   const height = Math.min(
     Math.max(idealH, HELPER_PANEL_MIN_HEIGHT),
     Math.max(HELPER_PANEL_MIN_HEIGHT, paneHeight - 2 * HELPER_PANEL_INSET),

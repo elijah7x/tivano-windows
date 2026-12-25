@@ -30,6 +30,7 @@ import { HydraHeadCompact, HydraHeadTimeline, hydraHeadShortStatus, hydraHeadWai
 import { hydraContinueEligible, hydraPanelDragBegun } from "./HydraPanel";
 import { ChipProviderGlyph } from "./ModelPicker";
 import { HydraHeadAvatar } from "./BrandIcons";
+import { EnterChatMark } from "./EnterChatMark";
 import { MiniSpinner } from "./SpinnerCells";
 import { WorkingElapsedTime } from "./WorkingIndicator";
 
@@ -587,6 +588,18 @@ export function HydraFloatingPanel(props: {
                     </span>
                     <span className="hydra-head-menu-task">{headInfo.task || t("Waiting for a task")}</span>
                   </span>
+                </button>
+                <button
+                  type="button"
+                  className="hydra-head-menu-open"
+                  title={t("Open %@'s chat", headInfo.name)}
+                  aria-label={t("Open %@'s chat", headInfo.name)}
+                  onClick={() => {
+                    openChat(head.id);
+                    setHeadsMenu(null);
+                  }}
+                >
+                  <EnterChatMark size={12} />
                 </button>
                 {headInfo.status === "running" && (
                   <button

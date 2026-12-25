@@ -12085,3 +12085,138 @@ button.wp-preview.targeted {
 :root[data-appearance="light"]:not([data-theme-style="create"]) .composer-card {
   background-color: #ffffff;
 }
+
+/* v3.5.9–v3.5.13 parity: semantic effort badges, same-model sub-agent effort
+   pills, EnterChatMark open-chat button, clickable waiting notices, and
+   verified inline-code file path links. */
+.model-effort-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  min-height: 17px;
+  border-radius: 4px;
+  font-size: calc(11px + var(--fs-ui-off));
+  font-weight: 500;
+  line-height: 1.25;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.model-effort-badge.tier-neutral,
+.model-effort-badge.muted {
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text-2) 10%, transparent);
+}
+.model-effort-badge.tier-minimal {
+  color: #4d6e1a;
+  background: rgba(77, 110, 26, 0.1);
+}
+.model-effort-badge.tier-low {
+  color: #0a6e6b;
+  background: rgba(10, 110, 107, 0.1);
+}
+.model-effort-badge.tier-medium {
+  color: #1f5ec7;
+  background: rgba(31, 94, 199, 0.1);
+}
+.model-effort-badge.tier-high {
+  color: #6645c2;
+  background: rgba(102, 69, 194, 0.1);
+}
+.model-effort-badge.tier-extraHigh {
+  color: #ab308a;
+  background: rgba(171, 48, 138, 0.1);
+}
+.model-effort-badge.tier-maximum {
+  color: #c24a0d;
+  background: linear-gradient(90deg, rgba(171, 48, 138, 0.12), rgba(194, 74, 13, 0.12));
+}
+html[data-appearance="dark"] .model-effort-badge.tier-neutral,
+html[data-appearance="dark"] .model-effort-badge.muted {
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text-2) 16%, transparent);
+}
+html[data-appearance="dark"] .model-effort-badge.tier-minimal {
+  color: #b0d180;
+  background: rgba(176, 209, 128, 0.16);
+}
+html[data-appearance="dark"] .model-effort-badge.tier-low {
+  color: #70ccc2;
+  background: rgba(112, 204, 194, 0.16);
+}
+html[data-appearance="dark"] .model-effort-badge.tier-medium {
+  color: #8abaff;
+  background: rgba(138, 186, 255, 0.16);
+}
+html[data-appearance="dark"] .model-effort-badge.tier-high {
+  color: #bdabff;
+  background: rgba(189, 171, 255, 0.16);
+}
+html[data-appearance="dark"] .model-effort-badge.tier-extraHigh {
+  color: #f599d6;
+  background: rgba(245, 153, 214, 0.16);
+}
+html[data-appearance="dark"] .model-effort-badge.tier-maximum {
+  color: #ffad6b;
+  background: linear-gradient(90deg, rgba(245, 153, 214, 0.18), rgba(255, 173, 107, 0.18));
+}
+.model-effort-chip .me-effort.model-effort-badge {
+  opacity: 1;
+}
+.subagent-effort-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0 2px 24px;
+}
+.subagent-effort-label {
+  font-size: calc(11.5px + var(--fs-ui-off));
+  color: var(--text-2);
+}
+.subagent-effort-select .chrome-select-trigger {
+  min-height: 22px;
+  padding: 1px 8px;
+  font-size: calc(11.5px + var(--fs-ui-off));
+}
+.hydra-head-menu-open {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  cursor: pointer;
+  flex: none;
+}
+.hydra-head-menu-open:hover {
+  background: var(--accent);
+  color: var(--accent-contrast, #ffffff);
+}
+button.notice-row.clickable {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  width: fit-content;
+  border-radius: 8px;
+  padding: 3px 6px;
+  margin-left: -6px;
+  transition: background-color 120ms ease;
+}
+button.notice-row.clickable:hover {
+  background: var(--hover);
+}
+.md-code-link {
+  text-decoration: none;
+}
+.md-code-link:hover code {
+  text-decoration: underline;
+  color: var(--accent);
+}

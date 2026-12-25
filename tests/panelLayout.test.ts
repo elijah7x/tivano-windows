@@ -249,7 +249,7 @@ describe("P0-08 sub-agent settings terminology", () => {
     const html = renderToStaticMarkup(
       createElement(HydraSection, { settings: defaultSettings() }),
     );
-    expect(html).toContain("Same-model sub-agents");
+    expect(html).not.toContain("Same-model sub-agents");
     expect(html).toContain("Preset sub-agents");
     expect(html).toContain("No combos yet");
     expect(html).toContain("Suggested combos");
@@ -296,8 +296,8 @@ describe("v3.4 combo editor", () => {
         onChange: () => {},
       }),
     );
-    expect(html).toContain("What the sub-agents are good at");
-    expect(html).toContain("The lead is told this");
+    expect(html).not.toContain("What the sub-agents are good at");
+    expect(html).not.toContain("The lead is told this");
     expect(html).toContain('aria-label="Sub-agents provider"');
     expect(html).toContain('aria-label="Sub-agents model"');
     expect(html).toContain('aria-label="Sub-agents effort"');
