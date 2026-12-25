@@ -7,6 +7,7 @@ import type { HydraPair } from "./hydra";
 import type { ModelPin, ModelSection, ModelPreference } from "./modelList";
 import type { McpServerConfig } from "./mcp";
 import type { WallpaperSetting } from "./wallpaper";
+import type { PiUsageSnapshot } from "./piUsage";
 
 /** P1-36/P0-27: sub-agent modes translated from the v3.4.0 picker and
  *  settings model. Same-model = heads on this chat's model; Preset = heads
@@ -851,6 +852,10 @@ export interface ProviderThreadBinding {
     organizationID: string;
     email: string;
   } | undefined;
+  /** v3.5.1: one-way key of the external CLI account metadata at bind time.
+   *  A sign-out/sign-in changes it; live sessions compare the current key
+   *  before their next launch while provider-owned resume remains attempted. */
+  externalAccountKey?: string | undefined;
   /** Protocol pin the binding was created under. */
   schemaPin: string;
   /** "unknown" until a real CLI is probed. */
@@ -1169,6 +1174,12 @@ export interface ChatThread {
    * reading yet.
    */
   contextUsage?: { usedTokens: number; windowTokens?: number };
+  /** v3.5.1 Pi usage-extension snapshot for this thread (live provider-reported
+   *  plan/prepaid state; never synthesized locally). */
+  piUsage?: PiUsageSnapshot;
+  /** v3.5.1 Pi session spend accumulated from provider token/cost events. */
+  piSessionTokens?: number;
+  piSessionCostUSD?: number;
   /**
    * F06 Build/Plan. Plan asks the provider to plan rather than build —
    * carried on Codex turn/start's collaborationMode (when the thread's

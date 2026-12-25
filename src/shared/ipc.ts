@@ -301,6 +301,7 @@ export const REQUEST_CHANNELS = [
   "threads:create-worktree",
   "threads:remove-worktree",
   "threads:compact",
+  "threads:refresh-provider-usage",
   "slash:record",
   "attachments:pick",
   "attachments:add-blob",
@@ -375,11 +376,6 @@ export const REQUEST_CHANNELS = [
   "codex:clear",
   "providerAccounts:state",
   "providerAccounts:refresh",
-  "providerAccounts:set-mode",
-  "providerAccounts:select",
-  "providerAccounts:add",
-  "providerAccounts:import",
-  "providerAccounts:sign-in",
   "providerAccounts:consume-reset",
   "tivanoCode:state",
   "tivanoCode:upsert-endpoint",
@@ -642,6 +638,7 @@ export const requestValidators = {
     text: vNonEmptyString(32000),
   }),
   "threads:compact": vObject({ threadId: vId }),
+  "threads:refresh-provider-usage": vObject({ threadId: vId }),
   "slash:record": vObject({ name: vNonEmptyString(64) }),
   "attachments:pick": vObject({ threadId: vId }),
   // F05 paste/drop: the renderer ships the bytes it already holds
@@ -1022,23 +1019,6 @@ export const requestValidators = {
   // executable, CODEX_HOME path, environment or credential crosses IPC.
   "providerAccounts:state": vObject({ provider: vOptional(vEnum(["codex", "claude"] as const)) }),
   "providerAccounts:refresh": vObject({ provider: vOptional(vEnum(["codex", "claude"] as const)) }),
-  "providerAccounts:set-mode": vObject({
-    mode: vEnum(["manual", "automatic"] as const),
-    provider: vOptional(vEnum(["codex", "claude"] as const)),
-  }),
-  "providerAccounts:select": vObject({
-    id: vProviderAccountOpaqueId,
-    provider: vOptional(vEnum(["codex", "claude"] as const)),
-  }),
-  "providerAccounts:add": vObject({ provider: vOptional(vEnum(["codex", "claude"] as const)) }),
-  "providerAccounts:import": vObject({
-    ids: vArray(vProviderAccountOpaqueId, 20),
-    provider: vOptional(vEnum(["codex", "claude"] as const)),
-  }),
-  "providerAccounts:sign-in": vObject({
-    id: vProviderAccountOpaqueId,
-    provider: vOptional(vEnum(["codex", "claude"] as const)),
-  }),
   "providerAccounts:consume-reset": vObject({
     creditId: vOptional(vNonEmptyString(200)),
     provider: vOptional(vEnum(["codex", "claude"] as const)),

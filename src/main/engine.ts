@@ -290,30 +290,15 @@ export class Engine {
   private readonly limitNoted = new Map<string, number | null>();
   private readonly limitWaits = new Map<
     string,
-    { token: string; timer: NodeJS.Timeout; model: string | undefined; message?: string | undefined }
+    { token: string; timer: NodeJS.Timeout; model: string | undefined }
   >();
   private readonly limitResumes = new Map<string, number>();
-  /** Frozen ProviderAccounts.maxSwitchesPerPrompt scoped to one automated chain. */
-  private static readonly MAX_CODEX_ACCOUNT_SWITCHES_PER_PROMPT = 8;
-  private readonly codexAccountSwitchCounts = new Map<string, number>();
-  private codexAccountHooks?: {
-    noteLimit(threadId: string, resetsAt: number | null): void;
-    prepareAutomaticSwitch(threadId: string, resetsAt: number | null): { nextAccountId: string; fromTitle: string; nextTitle: string } | null;
-    earliestRecovery(threadId: string): { accountId: string; date: number; title: string; fromTitle: string; isUsedAccount: boolean } | null;
-    commitAutomaticSwitch(nextAccountId: string): void;
-  } | undefined;
-  private claudeAccountHooks?: {
-    noteLimit(threadId: string, resetsAt: number | null): void;
-  } | undefined;
   /** Margin past the reset before resuming (frozen 60s). Injectable for
    *  tests via TIVANO_LIMIT_MARGIN_MS — the 5s floor stays frozen. */
   limitMarginMs = 60_000;
   /** Frozen AutoContinue.continueMessage verbatim. */
   private static readonly LIMIT_CONTINUE_MESSAGE =
     "The usage limit has reset. Continue exactly where you left off and finish the task.";
-  /** Frozen AutoContinue.switchContinueMessage verbatim. */
-  private static readonly LIMIT_SWITCH_CONTINUE_MESSAGE =
-    "The previous account reached its usage limit and this chat now continues on another account. Check the current state of the work first, then continue exactly where you left off and finish the task.";
   /** Frozen AutoContinue.failedTurnContinueMessage verbatim — the
    *  canned resume prompt the user-facing Continue affordance sends. */
   private static readonly FAILED_TURN_CONTINUE_MESSAGE =
@@ -597,16 +582,6 @@ export class Engine {
     this.initWhatsNewLaunch();
     this.armShelveSweep();
     this.focusActivityKey = JSON.stringify(this.focusActivityState());
-  }
-
-  /** Main-owned Codex account integration. Installed after bootstrap because
-   *  the account manager itself needs the already constructed provider. */
-  setCodexAccountHooks(hooks: Engine["codexAccountHooks"] | undefined): void {
-    this.codexAccountHooks = hooks;
-  }
-
-  setClaudeAccountHooks(hooks: Engine["claudeAccountHooks"] | undefined): void {
-    this.claudeAccountHooks = hooks;
   }
 
   /** P2-74: load CHANGELOG.md and token ledger off the critical pre-window path. */
@@ -2791,6 +2766,7 @@ export class Engine {
   onProviderSessionExited(threadId: string, error?: string, replacementTurnId?: string): void {
     const thread = this.store.state.threads.find((t) => t.id === threadId);
     if (!thread) return;
+    this.clearPiSessionUsage(thread);
     const active = this.hydraBackgroundTasks.get(thread.id) ?? [];
     const liveTurn =
       thread.turn &&
@@ -2837,12 +2813,28 @@ export class Engine {
     return tasks;
   }
 
+  /** Frozen releaseSession: Pi usage and per-session spend belong to the live
+   *  provider session only. They are never persisted and are reset whenever
+   *  that session is released, reset, rewound, switched or replaced. */
+  private clearPiSessionUsage(thread: ChatThread): void {
+    if (thread.piUsage === undefined && thread.piSessionTokens === undefined && thread.piSessionCostUSD === undefined) return;
+    delete thread.piUsage;
+    delete thread.piSessionTokens;
+    delete thread.piSessionCostUSD;
+    thread.updatedAt = Date.now();
+    this.store.update(() => {});
+    this.emit({ type: "thread-updated", thread });
+  }
+
   /** End one provider-side session after mirroring the frozen stopped-task
    *  failure into the thread. Deleting a thread can race the store removal;
    *  in that case there is no timeline left to receive the row. */
   private endProviderSession(threadId: string, deleteProviderData = false, binding?: ProviderThreadBinding): void {
     const thread = this.store.state.threads.find((t) => t.id === threadId);
-    if (thread) this.captureStoppedBackgroundTasks(thread, thread.turn?.id);
+    if (thread) {
+      this.clearPiSessionUsage(thread);
+      this.captureStoppedBackgroundTasks(thread, thread.turn?.id);
+    }
     if (deleteProviderData) this.provider.deleteSessionData?.(threadId, binding);
     this.provider.endSession?.(threadId);
   }
@@ -2904,6 +2896,8 @@ export class Engine {
       onBackgroundTasks: (descriptions) => { this.noteTurnEvent(turnId); this.onProviderBackgroundTasks(threadId, descriptions); },
       onNotice: (text, level) => { this.noteTurnEvent(turnId); this.onProviderNotice(threadId, turnId, text, level); },
       onUsageLimit: (resetsAt) => { this.noteTurnEvent(turnId); this.noteLimit(threadId, resetsAt ?? null); },
+      onPiUsage: (snapshot) => { this.noteTurnEvent(turnId); this.onPiUsage(threadId, turnId, snapshot); },
+      onPiSessionCost: (costUSD) => { this.noteTurnEvent(turnId); this.onPiSessionCost(threadId, turnId, costUSD); },
       onApprovalWithdrawn: (key) => { this.noteTurnEvent(turnId); this.onApprovalWithdrawn(threadId, turnId, key); },
       onApprovalAnswerWritten: (key) => { this.noteTurnEvent(turnId); this.onApprovalAnswerWritten(threadId, turnId, key); },
       onQuestion: (req) => { this.noteTurnEvent(turnId); this.onProviderQuestion(threadId, turnId, req); },
@@ -3015,7 +3009,6 @@ export class Engine {
     if (opts?.authored !== false) {
       this.cancelHydraBackgroundHold(threadId);
       this.clearHydraBackgroundTasks(threadId);
-      this.codexAccountSwitchCounts.delete(threadId);
       this.hydraRounds.delete(threadId);
       this.hydraIdleRounds.delete(threadId);
       this.hydraRefunds.delete(threadId);
@@ -6870,7 +6863,40 @@ export class Engine {
     if (!thread || !turn || turn.id !== turnId) return;
     if (turn.status !== "running" && turn.status !== "waiting-approval") return;
     const tokens = Math.max(0, Math.min(100_000_000, Math.floor(totalTokens)));
-    if (tokens > 0) this.tokenLedger.record(tokens);
+    if (tokens > 0) {
+      this.tokenLedger.record(tokens);
+      if ((thread.provider ?? "codex") === "pi") {
+        thread.piSessionTokens = Math.min(1_000_000_000, (thread.piSessionTokens ?? 0) + tokens);
+        thread.updatedAt = Date.now();
+        this.store.update(() => {});
+        this.emit({ type: "thread-updated", thread });
+      }
+    }
+  }
+
+  /** Frozen ThreadRuntime Pi usage application: trusted only while its turn is live. */
+  private onPiUsage(threadId: string, turnId: string, snapshot: import("../shared/piUsage").PiUsageSnapshot | undefined): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    const turn = thread?.turn;
+    if (!thread || !turn || turn.id !== turnId) return;
+    if (turn.status !== "running" && turn.status !== "waiting-approval") return;
+    if (snapshot) thread.piUsage = snapshot;
+    else delete thread.piUsage;
+    thread.updatedAt = Date.now();
+    this.store.update(() => {});
+    this.emit({ type: "thread-updated", thread });
+  }
+
+  private onPiSessionCost(threadId: string, turnId: string, costUSD: number): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    const turn = thread?.turn;
+    if (!thread || !turn || turn.id !== turnId) return;
+    if (turn.status !== "running" && turn.status !== "waiting-approval") return;
+    if (!Number.isFinite(costUSD) || costUSD <= 0) return;
+    thread.piSessionCostUSD = Math.min(1_000_000, (thread.piSessionCostUSD ?? 0) + costUSD);
+    thread.updatedAt = Date.now();
+    this.store.update(() => {});
+    this.emit({ type: "thread-updated", thread });
   }
 
   /** Trusted structured edit attribution → the live turn's ledger set.
@@ -7565,6 +7591,27 @@ export class Engine {
     }
   }
 
+  /** Frozen Composer usage popover refresh: only the owning adapter can
+   *  ask its loaded extension; absent sessions and unsupported providers no-op. */
+  refreshProviderUsage(threadId: string): void {
+    this.assertMutable();
+    const thread = this.mustThread(threadId);
+    const owningAdapter = this.adapterForThread(thread) ?? this.provider;
+    owningAdapter.refreshUsage?.(threadId);
+  }
+
+  /** Frozen ThreadRuntime .piUsage handling: usage snapshots are session-level
+   *  events, so an idle refresh reaches the thread even when no turn is live. */
+  onPiUsageSnapshot(threadId: string, snapshot: import("../shared/piUsage").PiUsageSnapshot | undefined): void {
+    const thread = this.store.state.threads.find((t) => t.id === threadId);
+    if (!thread || (thread.provider ?? "codex") !== "pi") return;
+    if (snapshot) thread.piUsage = snapshot;
+    else delete thread.piUsage;
+    thread.updatedAt = Date.now();
+    this.store.update(() => {});
+    this.emit({ type: "thread-updated", thread });
+  }
+
   /**
    * P2-58: record the provider's admitted turn ID on the turn and its
    * messages so conversation rewind targets the exact Codex turn.
@@ -7587,30 +7634,6 @@ export class Engine {
     this.store.update(() => {});
   }
 
-  /** Account switching intentionally starts a fresh provider conversation in
-   *  the target account's isolated CODEX_HOME. The old binding is never reused
-   *  across homes: dropping it here is what prevents cross-account history or
-   *  credential leakage. Returns false when the durable unlink cannot be
-   *  persisted; in that case the in-memory binding is restored and no switch
-   *  continuation may start. */
-  private resetProviderThreadForAccountSwitch(thread: ChatThread): boolean {
-    this.provider.endSession?.(thread.id);
-    const existing = thread.providerThread;
-    if (!existing) return true;
-    delete thread.providerThread;
-    thread.updatedAt = Date.now();
-    this.store.update(() => {});
-    try {
-      this.store.flushNow();
-    } catch {
-      thread.providerThread = existing;
-      this.store.update(() => {});
-      return false;
-    }
-    this.emit({ type: "thread-updated", thread });
-    return true;
-  }
-
   /**
    * Persist a provider-side thread binding (Codex resume identity). The
    * adapter awaits this BEFORE turn/start so a restart can always resume.
@@ -7623,12 +7646,24 @@ export class Engine {
     if (binding.providerId !== this.providerKindForThread(thread))
       throw new EngineError("provider thread binding does not match the chat's provider");
     const existing = thread.providerThread;
+    let replacingExternalAccount = false;
     if (existing) {
-      if (existing.codexThreadId !== binding.codexThreadId)
-        throw new EngineError(
-          `provider thread already bound to ${existing.codexThreadId} — refusing rebind`,
-        );
-      return; // idempotent — same binding re-confirmed
+      if (existing.codexThreadId !== binding.codexThreadId) {
+        // v3.5.1 external-account migration: a changed CLI login must start a
+        // fresh provider conversation. This is the ONLY rebind path, and it
+        // requires the new launch's account proof so implementation mistakes
+        // cannot move ordinary chats between provider threads.
+        replacingExternalAccount =
+          existing.providerId === binding.providerId &&
+          binding.externalAccountKey !== undefined &&
+          existing.externalAccountKey !== binding.externalAccountKey;
+        if (!replacingExternalAccount)
+          throw new EngineError(
+            `provider thread already bound to ${existing.codexThreadId} — refusing rebind`,
+          );
+      } else {
+        return; // idempotent — same binding re-confirmed
+      }
     }
     thread.providerThread = binding;
     // F19: bound this run → its first cumulative reading counts as spend.
@@ -7640,7 +7675,8 @@ export class Engine {
     } catch (err) {
       // A binding that exists only in memory would masquerade as durable —
       // a restart could never resume it. Revert before surfacing.
-      delete thread.providerThread;
+      if (replacingExternalAccount && existing) thread.providerThread = existing;
+      else delete thread.providerThread;
       this.store.update(() => {});
       throw new EngineError(
         `provider-thread binding could not be persisted: ${(err as Error).message}`,
@@ -11456,10 +11492,6 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     const existing = this.limitNoted.get(threadId);
     if (existing !== undefined && existing !== null && resetsAt === null) return;
     this.limitNoted.set(threadId, resetsAt);
-    if (this.lookupProviderThread(threadId)?.providerId === "claude")
-      this.claudeAccountHooks?.noteLimit(threadId, resetsAt);
-    else
-      this.codexAccountHooks?.noteLimit(threadId, resetsAt);
   }
 
   /**
@@ -11479,85 +11511,10 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     this.limitNoted.delete(thread.id);
     if (status !== "error") return false;
     this.clearLimitWait(thread.id);
-    // Frozen AutoContinue automatic account switching: a failed Codex turn
-    // first moves to the usable account with the lowest peak usage. Windows
-    // keeps credential homes isolated, so the old provider binding is
-    // deliberately dropped and the continuation starts a fresh conversation
-    // with the frozen "check the current state" instruction.
-    let effectiveNote = note;
-    let waitMessage: string | undefined;
-    // A failed durable unlink leaves the old binding authoritative. In that
-    // case no continuation may run at all: neither a cross-account resume nor
-    // a quietly fresh conversation is a safe substitute for the persisted state.
-    let continuationBlocked = false;
-    const noteSwitchPersistenceFailure = () => {
-      continuationBlocked = true;
-      this.pushSystemNote(
-        thread,
-        "⚠ Automatic Codex account switch failed: Tivano could not persist the conversation reset.",
-      );
-    };
-    const noteSwitchCommitFailure = (error: unknown) => {
-      continuationBlocked = true;
-      this.pushSystemNote(
-        thread,
-        `⚠ Automatic Codex account switch failed: ${(error as Error)?.message ?? String(error)}`,
-      );
-    };
-    if (
-      this.providerKindForThread(thread) === "codex" &&
-      !thread.hydraHead &&
-      this.codexAccountHooks &&
-      (this.codexAccountSwitchCounts.get(thread.id) ?? 0) < Engine.MAX_CODEX_ACCOUNT_SWITCHES_PER_PROMPT
-    ) {
-      const candidate = this.codexAccountHooks.prepareAutomaticSwitch(thread.id, note);
-      if (candidate) {
-        if (!this.resetProviderThreadForAccountSwitch(thread)) {
-          noteSwitchPersistenceFailure();
-        } else {
-          try {
-            this.codexAccountHooks.commitAutomaticSwitch(candidate.nextAccountId);
-            this.codexAccountSwitchCounts.set(thread.id, (this.codexAccountSwitchCounts.get(thread.id) ?? 0) + 1);
-            this.pushSystemNote(
-              thread,
-              note !== null
-                ? `Switched Codex from ${candidate.fromTitle} to ${candidate.nextTitle}: the usage limit resets at ${limitFormatReset(note)}.`
-                : `Switched Codex from ${candidate.fromTitle} to ${candidate.nextTitle}: the usage limit was reached.`,
-            );
-            this.sendTurn(thread.id, Engine.LIMIT_SWITCH_CONTINUE_MESSAGE, { authored: false });
-            return true;
-          } catch (error) {
-            noteSwitchCommitFailure(error);
-          }
-        }
-      } else {
-        // Frozen AutoContinue.turnFinished: when every account is spent,
-        // move the wait to whichever signed-in account recovers first. If
-        // that is another isolated Windows CODEX_HOME, the binding must be
-        // dropped now so the delayed continuation cannot resume across homes.
-        const recovery = this.codexAccountHooks.earliestRecovery(thread.id);
-        if (recovery && recovery.date < (note ?? Number.POSITIVE_INFINITY)) {
-          if (recovery.isUsedAccount) {
-            effectiveNote = recovery.date;
-          } else if (!this.resetProviderThreadForAccountSwitch(thread)) {
-            noteSwitchPersistenceFailure();
-          } else {
-            try {
-              this.codexAccountHooks.commitAutomaticSwitch(recovery.accountId);
-              effectiveNote = recovery.date;
-              waitMessage = Engine.LIMIT_SWITCH_CONTINUE_MESSAGE;
-              this.pushSystemNote(
-                thread,
-                `Switched Codex from ${recovery.fromTitle} to ${recovery.title}: the usage limit resets at ${limitFormatReset(recovery.date)}.`,
-              );
-            } catch (error) {
-              noteSwitchCommitFailure(error);
-            }
-          }
-        }
-      }
-    }
-    if (continuationBlocked) return false;
+    // v3.5.1 retires automatic account switching. A limit is a property of
+    // the external CLI account currently signed in; Tivano waits for that
+    // account's reset instead of migrating the conversation across accounts.
+    const effectiveNote = note;
     if (!this.store.state.settings.autoContinueAfterLimit) return false;
     const now = Date.now();
     const resumeAt =
@@ -11574,7 +11531,6 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     this.limitWaits.set(thread.id, {
       token,
       model: thread.codexModel,
-      ...(waitMessage ? { message: waitMessage } : {}),
       timer: setTimeout(
         () => this.limitWaitFired(thread.id, turnId, token),
         resumeAt - now,
@@ -11606,7 +11562,7 @@ Resend one whole block as a \`\`\`hydra fenced JSON array with each path owned o
     // 2.2.12 parity (frozen AutoContinue.applies): the wait was armed
     // against this model's limit — a model change ends it, nothing sends.
     if (thread.codexModel !== wait.model) return;
-    const continueMessage = wait.message ?? Engine.LIMIT_CONTINUE_MESSAGE;
+    const continueMessage = Engine.LIMIT_CONTINUE_MESSAGE;
     try {
       this.enqueueFollowUp(threadId, continueMessage, {
         unauthored: true,

@@ -21,6 +21,7 @@ import type {
   TurnContext,
 } from "./provider";
 import type { CodexModelOption, ProviderThreadBinding } from "../shared/types";
+import type { PiUsageSnapshot } from "../shared/piUsage";
 import {
   PiRpcSession,
   probeOmpModelCatalog,
@@ -52,6 +53,8 @@ export interface PiProviderOptions {
   bindThread?: (localThreadId: string, binding: ProviderThreadBinding) => Promise<void>;
   openDetachedTurn?: (localThreadId: string) => PiDetachedTurnOpening | undefined;
   onSessionExited?: (localThreadId: string, error?: string, replacementTurnId?: string) => void;
+  /** Frozen ThreadRuntime .piUsage handling: usage is session-level, not turn-level. */
+  onPiUsage?: (localThreadId: string, snapshot: PiUsageSnapshot | undefined) => void;
   /** Thread-level notices outside any live turn (notably compaction after its turn settled). */
   onThreadNotice?: (localThreadId: string, text: string, level: "info" | "warning" | "error") => void;
   /** Test seam and future cached-catalog seam; production uses the real probe. */
@@ -218,7 +221,13 @@ class PiTurnBridge {
         this.cb.onUsage?.({ usedTokens: event.usedTokens, ...(event.windowTokens !== undefined ? { windowTokens: event.windowTokens } : {}) });
         return;
       case "tokenSpend":
-        this.cb.onUsage?.({ usedTokens: event.totalTokens, sessionTotalTokens: event.totalTokens });
+        this.cb.onTokenSpend?.(event.totalTokens);
+        return;
+      case "piUsage":
+        this.cb.onPiUsage?.(event.snapshot);
+        return;
+      case "sessionCost":
+        this.cb.onPiSessionCost?.(event.costUSD);
         return;
       case "usageLimit":
         this.cb.onUsageLimit?.(event.resetsAt);
@@ -296,6 +305,7 @@ export class PiProvider implements ProviderAdapter {
       ...(ctx.model ? { model: ctx.model } : {}),
       ...(ctx.effort ? { effort: ctx.effort } : {}),
       ...(ctx.appendSystemPrompt ? { appendSystemPrompt: ctx.appendSystemPrompt } : {}),
+      ...(ctx.ephemeral === true ? { ephemeral: true } : {}),
     };
   }
 
@@ -335,6 +345,10 @@ export class PiProvider implements ProviderAdapter {
           created.current = current;
           opened.registerHandle(this.turnHandle(created, current, opened.callbacks));
         }
+      }
+      if (event.type === "piUsage" && this.opts.onPiUsage) {
+        this.opts.onPiUsage(ctx.threadId, event.snapshot);
+        return;
       }
       if (!current) return;
       if (event.type === "exited" && exitHandledAtSessionLevel) {
@@ -388,6 +402,7 @@ export class PiProvider implements ProviderAdapter {
           }
         });
       },
+      refreshUsage: () => entry.session.requestUsageRefresh(),
       answer: (providerKey, answers) => {
         if (!bridge.presentedQuestions.has(providerKey)) return;
         bridge.answeringQuestions.add(providerKey);
@@ -509,6 +524,10 @@ export class PiProvider implements ProviderAdapter {
       this.catalogProbe = null;
     });
     return this.catalogProbe;
+  }
+
+  refreshUsage(localThreadId: string): void {
+    this.sessions.get(localThreadId)?.session.requestUsageRefresh();
   }
 
   async compact(localThreadId: string): Promise<void> {

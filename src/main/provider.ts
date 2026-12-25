@@ -16,6 +16,7 @@ import type {
   CodexQuestionRequest,
   TodoStep,
 } from "../shared/types";
+import type { PiUsageSnapshot } from "../shared/piUsage";
 
 /** Provider identity shown in UI and gating behavior. */
 export interface ProviderDescriptor {
@@ -160,6 +161,10 @@ export interface ProviderCallbacks {
   /** The provider explicitly reported that the account's usage limit is
    *  spent. `resetsAt` is epoch milliseconds when the wire event named one. */
   onUsageLimit?(resetsAt?: number): void;
+  /** Pi usage-extension snapshot (frozen ProviderEvent.piUsage). */
+  onPiUsage?(snapshot: PiUsageSnapshot | undefined): void;
+  /** Pi assistant-message cost in USD (frozen ProviderEvent.sessionCost). */
+  onPiSessionCost?(costUSD: number): void;
   /**
    * The server-side request behind a previously presented approval went
    * away (serverRequest/resolved, connection loss, terminal event, a
@@ -242,6 +247,8 @@ export interface ProviderTurnHandle {
    * must name the currently presented request — a stale key is a no-op.
    */
   answer?(providerKey: string, answers: Record<string, string[]>, written?: Record<string, string>): void;
+  /** Pi only: ask the usage extension to refresh when the popover is open. */
+  refreshUsage?(): void;
 }
 
 /**
@@ -487,6 +494,8 @@ export interface ProviderAdapter {
    * maps that to the frozen "Nothing to compact yet." notice.
    */
   compact?(localThreadId: string): Promise<void>;
+  /** Pi only: refresh the durable session's provider-usage snapshot. */
+  refreshUsage?(localThreadId: string): void;
   /**
    * F09 / P2-58: rewind a bound provider conversation to before
    * `targetTurnId` when the provider owns a rewindable history (frozen

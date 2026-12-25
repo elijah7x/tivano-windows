@@ -27,6 +27,7 @@ import {
   planLimitsFailure,
   type PlanLimits,
 } from "../shared/planLimits";
+import { externalAccountFingerprintKey } from "./externalAccountFingerprint";
 import {
   ProviderAccountStore,
   type CodexImportCandidate,
@@ -203,31 +204,29 @@ export class CodexAccountsManager {
   }
 
   activeAccount(): ProviderAccount | undefined {
-    const list = this.accounts();
-    const selected = this.book.active.codex;
-    return list.find((account) => account.id === selected) ?? list[0];
+    // v3.5.1 external-account ownership: the CLI-owned default login is the
+    // only live account. Legacy managed rows remain readable in old stores
+    // but are never selected as launch or usage state.
+    return this.accounts().find((account) => providerAccountIsDefault(account)) ?? this.accounts()[0];
   }
 
   switchMode(): ProviderAccountSwitchMode {
-    return this.book.switchModes.codex ?? "manual";
+    return "manual";
   }
 
   setSwitchMode(mode: ProviderAccountSwitchMode): void {
-    if (mode !== "manual" && mode !== "automatic") return;
-    this.book.switchModes.codex = mode;
-    this.persist();
+    if (mode !== "manual") return;
+    if (this.book.switchModes.codex !== "manual") {
+      this.book.switchModes.codex = "manual";
+      this.persist();
+    }
   }
 
   use(id: string): void {
+    // Account selection is retired: only the external CLI default account can
+    // be active. Accepting the default id keeps older renderers harmless.
     const account = this.book.accounts.find((candidate) => candidate.id === id && candidate.provider === "codex");
-    if (!account) return;
-    const previous = this.book.active.codex;
-    this.book.active.codex = account.id;
-    if (!this.persist()) {
-      if (previous === undefined) delete this.book.active.codex;
-      else this.book.active.codex = previous;
-      throw new Error("Tivano could not save the account selection.");
-    }
+    if (!account || !providerAccountIsDefault(account)) return;
     void this.refreshAccount(account.id, true);
   }
 
@@ -375,7 +374,8 @@ export class CodexAccountsManager {
   }
 
   async refreshAll(force: boolean): Promise<void> {
-    await Promise.all(this.accounts().map((account) => this.refreshAccount(account.id, force)));
+    const active = this.activeAccount();
+    if (active) await this.refreshAccount(active.id, force);
   }
 
   async refreshAccount(id: string, force: boolean): Promise<PlanLimits | null> {
@@ -393,11 +393,13 @@ export class CodexAccountsManager {
     this.states.set(id, existing);
     this.emit();
 
-    let auth = await this.opts.probe.authStatus(this.homeFor(account));
+    const home = this.homeFor(account);
+    const accountKeyAtStart = externalAccountFingerprintKey("codex", home);
+    let auth = await this.opts.probe.authStatus(home);
     let limits: PlanLimits;
     let problem: string | undefined;
     try {
-      limits = await this.opts.probe.readPlanLimits(this.homeFor(account));
+      limits = await this.opts.probe.readPlanLimits(home);
       problem = limits.problem;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -405,6 +407,9 @@ export class CodexAccountsManager {
       problem = limits.problem;
     }
     if (this.generations.get(id) !== generation || !this.book.accounts.some((candidate) => candidate.id === id)) return null;
+    // Frozen syncExternalAccount: a sign-in change during the read invalidates
+    // the result; stale numbers from the prior CLI account are never published.
+    if (externalAccountFingerprintKey("codex", home) !== accountKeyAtStart) return null;
     if (limits.problemKind === "authentication" || isCodexAuthenticationProblem(problem)) auth = { kind: "signedOut" };
     const next = stateDefaults(this.states.get(id));
     next.auth = auth;
@@ -545,9 +550,14 @@ export class CodexAccountsManager {
   }
 
   snapshot(): CodexAccountsSnapshot {
+    // v3.5.1 exposes only the live external CLI account. Legacy managed rows
+    // may remain in old stores, but they are not accounts the product owns.
+    const visibleAccounts = this.accounts().filter((account) => providerAccountIsDefault(account));
+    const visibleIds = new Set(visibleAccounts.map((account) => account.id));
     const states: Record<string, ProviderAccountState> = {};
     const homes = [this.opts.defaultHome, ...this.accounts().map((account) => this.homeFor(account))];
     for (const [id, state] of this.states) {
+      if (!visibleIds.has(id)) continue;
       const safe = stateDefaults(state);
       if (safe.problem) safe.problem = redactAccountPaths(safe.problem, homes);
       if (safe.limits?.problem) {
@@ -556,11 +566,11 @@ export class CodexAccountsManager {
       states[id] = safe;
     }
     return {
-      accounts: this.accounts().map(publicAccount),
+      accounts: visibleAccounts.map(publicAccount),
       activeAccountId: this.activeAccount()?.id,
       switchMode: this.switchMode(),
       states,
-      importCandidates: this.candidates?.map(publicImportCandidate) ?? [],
+      importCandidates: [],
       updatedAt: this.now(),
     };
   }

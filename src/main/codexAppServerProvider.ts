@@ -66,6 +66,7 @@ import {
   type CodexLaunchOptions,
   type CodexRuntimeConfig,
 } from "./codexRuntimeConfig";
+import { externalAccountFingerprintKey } from "./externalAccountFingerprint";
 import {
   codexPlainProblem,
   isCodexAuthenticationProblem,
@@ -737,6 +738,8 @@ class CodexSession {
   private boundModel: string | undefined;
   private boundEffort: string | undefined;
   private boundHydraPolicy: string | undefined;
+  private boundExternalHome: string | undefined;
+  private boundExternalAccountKey: string | undefined;
   private finalError: string | null = null;
   dropped = 0;
   private disposed = false;
@@ -899,6 +902,16 @@ class CodexSession {
     });
   }
 
+  private externalLaunchMaterial(): { home: string; key: string | undefined } {
+    const cfg = this.provider.config;
+    const spec = this.provider.buildSpec(this.workspace.directory);
+    const home = spec.env?.CODEX_HOME ?? cfg.codexHome;
+    return {
+      home,
+      key: cfg.mode === "real" ? externalAccountFingerprintKey("codex", home) : undefined,
+    };
+  }
+
   private async disconnectForRebind(): Promise<void> {
     const tr = this.transport;
     const rpc = this.rpc;
@@ -906,6 +919,8 @@ class CodexSession {
     this.phase = "idle";
     this.transport = null;
     this.rpc = null;
+    this.boundExternalHome = undefined;
+    this.boundExternalAccountKey = undefined;
     rpc?.failAllPending(
       "CODEX_CONNECTION_CLOSED: reconnecting session with updated instructions",
     );
@@ -923,6 +938,11 @@ class CodexSession {
   private async driveTurn(ctx: TurnContext): Promise<void> {
     const turn = this.turn!;
     try {
+      if (this.provider.config.mode === "real" && this.phase === "ready") {
+        const current = this.externalLaunchMaterial();
+        if (current.home !== this.boundExternalHome || current.key !== this.boundExternalAccountKey)
+          await this.disconnectForRebind();
+      }
       if (
         this.phase === "ready" &&
         this.boundHydraPolicy !== this.desiredBaseDeveloperInstructions()
@@ -1474,15 +1494,25 @@ class CodexSession {
     this.phase = "connecting";
     const cfg = this.provider.config;
     const priorBinding = this.ephemeral ? undefined : this.provider.lookupBinding(this.localThreadId);
-    const resumeHome = priorBinding?.providerId === CODEX_PROVIDER_ID && priorBinding.schemaPin === CODEX_SCHEMA_PIN
-      ? priorBinding.codexHomeId
-      : undefined;
-    const spec = this.provider.buildSpec(
-      this.workspace.directory,
-      resumeHome ? { codexHome: resumeHome } : {},
-    );
+    // v3.5.1 external-account ownership: launches always use the CLI's current
+    // default home. A binding never retargets the launch into a retired managed
+    // account home; provider-owned resume is then attempted from that home.
+    const spec = this.provider.buildSpec(this.workspace.directory);
     const expectedCodexHome = spec.env?.CODEX_HOME ?? cfg.codexHome;
     const sessionCodexHomeId = spec.env?.CODEX_HOME ?? cfg.codexHomeId;
+    const externalAccountKey = cfg.mode === "real"
+      ? externalAccountFingerprintKey("codex", expectedCodexHome)
+      : undefined;
+    const usablePriorBinding = (binding: ProviderThreadBinding | undefined): ProviderThreadBinding | undefined => {
+      if (!binding || binding.providerId !== CODEX_PROVIDER_ID || binding.schemaPin !== CODEX_SCHEMA_PIN) return undefined;
+      if (binding.codexHomeId !== sessionCodexHomeId || binding.cwd !== this.workspacePhys()) return undefined;
+      if (cfg.mode !== "real") return binding;
+      // v3.5.1 uses the external fingerprint to restart a live session and
+      // reset account-scoped limits, not to pre-refuse a persisted resume.
+      // Legacy rows therefore remain resumable; the provider itself decides
+      // whether a cross-account resume is valid.
+      return binding;
+    };
     let rpc: CodexRpc | null = null;
     const transport = new StdioTransport<CodexMessage>(
       spec,
@@ -1617,30 +1647,8 @@ class CodexSession {
     rpc.notify("initialized");
 
     // -- bind to a codex thread ---------------------------------------------
-    const binding = this.ephemeral ? undefined : this.provider.lookupBinding(this.localThreadId);
+    const binding = this.ephemeral ? undefined : usablePriorBinding(priorBinding);
     if (binding) {
-      if (binding.providerId !== CODEX_PROVIDER_ID)
-        throw new CodexProviderError(
-          "CODEX_RESUME_FAILED: stored binding belongs to a different provider",
-          "CODEX_RESUME_FAILED",
-        );
-      if (binding.schemaPin !== CODEX_SCHEMA_PIN)
-        throw new CodexProviderError(
-          `CODEX_RESUME_FAILED: binding was written for protocol pin ${binding.schemaPin}, this build speaks ${CODEX_SCHEMA_PIN}`,
-          "CODEX_RESUME_FAILED",
-        );
-      if (binding.codexHomeId !== sessionCodexHomeId)
-        throw new CodexProviderError(
-          "CODEX_RESUME_FAILED: CODEX_HOME changed — refusing to resume into the wrong history",
-          "CODEX_RESUME_FAILED",
-        );
-      // The persisted cwd is metadata, not a grant: it must equal the
-      // current authorized workspace or the binding was tampered/moved.
-      if (binding.cwd !== this.workspacePhys())
-        throw new CodexProviderError(
-          `CODEX_RESUME_FAILED: binding cwd ${binding.cwd} does not match the authorized workspace`,
-          "CODEX_RESUME_FAILED",
-        );
       let res: unknown;
       try {
         res = await this.requestThread(
@@ -1707,6 +1715,7 @@ class CodexSession {
           codexThreadId: threadId,
           cwd: this.workspacePhys(),
           codexHomeId: sessionCodexHomeId,
+          ...(externalAccountKey !== undefined ? { externalAccountKey } : {}),
           schemaPin: CODEX_SCHEMA_PIN,
           cliVersion: "unknown",
           savedAt: Date.now(),
@@ -1721,6 +1730,8 @@ class CodexSession {
       this.reportThreadModel(res);
     }
     this.boundHydraPolicy = this.desiredBaseDeveloperInstructions();
+    this.boundExternalHome = sessionCodexHomeId;
+    this.boundExternalAccountKey = externalAccountKey;
     this.compactStateInstallPending = true;
     this.phase = "ready";
     } catch (err) {

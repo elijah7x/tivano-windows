@@ -25,7 +25,6 @@ import { probeMcpServer } from "./mcpService";
 import { serializeOutgoing } from "../shared/replyQuote";
 import { sameDirectoryPath } from "./projectRuntimePaths";
 import type { DraftCommand } from "../shared/slashCommands";
-import type { ProviderAccountSwitchMode } from "../shared/providerAccounts";
 import { listTivanoCodeModels } from "./tivanoCodeTransport";
 import { mergeDiscoveredTivanoCodeModels } from "./tivanoCodeCatalog";
 
@@ -108,11 +107,6 @@ export interface IpcOptions {
   providerAccounts?: {
     state(provider?: "codex" | "claude"): unknown;
     refresh(provider?: "codex" | "claude"): Promise<unknown>;
-    setMode(mode: ProviderAccountSwitchMode, provider?: "codex" | "claude"): unknown;
-    select(id: string, provider?: "codex" | "claude"): unknown;
-    add(provider?: "codex" | "claude"): Promise<unknown> | unknown;
-    import(ids: string[], provider?: "codex" | "claude"): Promise<unknown> | unknown;
-    signIn(id: string, provider?: "codex" | "claude"): Promise<unknown>;
     consumeReset(creditId?: string, provider?: "codex" | "claude"): Promise<unknown>;
   };
   /**
@@ -303,6 +297,10 @@ export function registerIpc(opts: IpcOptions): () => void {
     };
   });
   handle("threads:compact", (p) => engine.compactThread(p.threadId));
+  handle("threads:refresh-provider-usage", (p) => {
+    engine.refreshProviderUsage(p.threadId);
+    return null;
+  });
   // F05 frozen recordCommand — the typed `/plan` path records here;
   // `/compact` records inside compactThread itself.
   handle("slash:record", (p) => engine.recordCommand(p.name));
@@ -1178,11 +1176,6 @@ export function registerIpc(opts: IpcOptions): () => void {
   };
   handle("providerAccounts:state", (p) => providerAccounts().state(p.provider));
   handle("providerAccounts:refresh", (p) => providerAccounts().refresh(p.provider));
-  handle("providerAccounts:set-mode", (p) => providerAccounts().setMode(p.mode, p.provider));
-  handle("providerAccounts:select", (p) => providerAccounts().select(p.id, p.provider));
-  handle("providerAccounts:add", (p) => providerAccounts().add(p.provider));
-  handle("providerAccounts:import", (p) => providerAccounts().import(p.ids, p.provider));
-  handle("providerAccounts:sign-in", (p) => providerAccounts().signIn(p.id, p.provider));
   handle("providerAccounts:consume-reset", (p) => providerAccounts().consumeReset(p.creditId, p.provider));
 
   // P2-89 Tivano Code endpoint management. The returned state is redacted;
