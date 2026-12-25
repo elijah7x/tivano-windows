@@ -40,11 +40,16 @@ export function ApprovalCard(props: {
         <div className="actions">
           {[...approval.options].reverse().map((o) =>
             o.role === "approve" ? (
-              <button key={o.id} className="primary" onClick={() => resolve(o.id)}>
+              <button
+                key={o.id}
+                className="primary"
+                data-approval-option={o.id}
+                onClick={() => resolve(o.id)}
+              >
                 {t(o.title)}
               </button>
             ) : (
-              <button key={o.id} onClick={() => resolve(o.id)}>
+              <button key={o.id} data-approval-option={o.id} onClick={() => resolve(o.id)}>
                 {t(o.title)}
               </button>
             ),

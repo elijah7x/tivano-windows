@@ -198,7 +198,7 @@ export async function runSmokeFlow(opts) {
     check("mock approval pending on this turn",
       turn?.status === "waiting-approval" && turn?.approval?.status === "pending");
     await shot(page, `${label}-01-approval.png`);
-    await page.getByRole("button", { name: "Allow once" }).click();
+    await page.locator('.approval button[data-approval-option="once"]').click();
     const doneSnap = await waitSnapshot(page, (s) => {
       const t = s.threads.find((x) => x.id === threadId)?.turn;
       return t?.status === "done" && t?.approval?.status === "resolved";
