@@ -351,11 +351,12 @@ describe("F01/F02 thread ordering + affiliation moves", () => {
     const p = engine.createProject("proj");
     const a = engine.createThread(p.id, "a");
     const b = engine.createThread(p.id, "b");
-    engine.moveThread(a.id, b.id, true);
+    staggerThreadTimes(engine, store, [b.id, a.id]);
+    expect(engine.moveThread(a.id, b.id, true)).toBe(true);
     const solo = engine.createThread(null, "solo");
-    engine.moveThreadToProject(solo.id, p.id);
+    expect(engine.moveThreadToProject(solo.id, p.id)).toBe(true);
     const q = engine.createProject("q");
-    engine.moveProject(q.id, p.id, false);
+    expect(engine.moveProject(q.id, p.id, false)).toBe(true);
     const activityA = engine.createThread(null, "activity-a");
     const activityB = engine.createThread(null, "activity-b");
     engine.setThreadPinned(activityA.id, true);

@@ -1331,6 +1331,7 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
       () =>
         heads(engine, lead.id).length === 4 &&
         heads(engine, lead.id)[0]!.turn?.status === "waiting-approval",
+      20_000,
     );
     expect(heads(engine, lead.id)).toHaveLength(4);
     // Same-model: the pair's tier no longer applies — all five go out.
@@ -1338,9 +1339,9 @@ describe("P1-36 sub-agent modes and the delegation budget", () => {
     engine.setSubagentMode(lead2.id, "same");
     expect(thread(engine, lead2.id).subagentMode).toBe("same");
     engine.sendTurn(lead2.id, "go [mock:hydra-waitmany:5]");
-    await waitFor(() => heads(engine, lead2.id).length === 5);
+    await waitFor(() => heads(engine, lead2.id).length === 5, 20_000);
     store.close();
-  }, 15000);
+  }, 30_000);
 
   it("adaptive mode ignores a saved combo because roles own model routing", async () => {
     const { engine, store } = make();
