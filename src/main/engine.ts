@@ -539,7 +539,7 @@ export class Engine {
     private readonly store: Store,
     private readonly provider: ProviderAdapter = new MockProvider(),
     private readonly dataRoot: string = store.root,
-    private readonly appVersion: string = "0.1.0",
+    private readonly appVersion: string = "3.5.13",
     private readonly paths?: ProjectRuntimePaths,
     changelogMarkdown?: string,
     opts?: { deferStartupReads?: boolean },
@@ -1078,8 +1078,8 @@ export class Engine {
     const providerOptions = this.registryProvider().providerOptions?.();
     return {
       appVersion: this.appVersion,
-      baselineTag: "v3.4.0",
-      baselineCommit: "13d5b6355dba04b3bdf15579fd2918e0666885bb",
+      baselineTag: "v3.5.13",
+      baselineCommit: "437bca7b46049175f9a419eb0fa2aa5c0e9c7bed",
       update: {
         state: "unavailable",
         reason: "missing-signing-and-feed",
@@ -4017,16 +4017,19 @@ export class Engine {
         (m) => m.turnId === turn.id && m.kind === "tool" && m.tool?.state === "running",
       );
       if (quiet >= (toolRunning ? this.quietToolStopMs : this.quietStopMs)) {
-        // Frozen: stopQuietInterrupt → error notice + stop once. The
-        // interrupt path is the same one a user stop takes, so cancel,
-        // expiry and unread marking all reuse it.
+        // v3.5.9 ThreadRuntime+QuietNotice: if a tool hung after a written
+        // reply had already landed, warn and ask the user to check the reply
+        // rather than marking the whole turn as an error.
         const minutes = toolRunning
           ? Math.round(this.quietToolStopMs / 60_000)
           : Math.round(this.quietStopMs / 60_000);
+        const endsWithReply = toolRunning && this.turnEndsWithReply(thread, turn.id);
         this.appendNotice(
           thread,
-          `${this.provider.descriptor.label} sent nothing for ${minutes} minutes${toolRunning ? " while a tool ran" : ""}, so Tivano stopped the turn.`,
-          "error",
+          endsWithReply
+            ? `A tool ${this.provider.descriptor.label} started never finished, so Tivano stopped the turn after ${minutes} quiet minutes. Check that the reply above is complete.`
+            : `${this.provider.descriptor.label} sent nothing for ${minutes} minutes${toolRunning ? " while a tool ran" : ""}, so Tivano stopped the turn.`,
+          endsWithReply ? "warning" : "error",
           turn.id,
         );
         this.checkpoints?.turnCancelled(thread.id, turn.id);
@@ -4920,6 +4923,12 @@ export class Engine {
       for (const leadId of [...this.hydraWaiting.keys()]) {
         this.clearQueuedHydraHeads(leadId);
         this.flushHydraReports(leadId);
+      }
+      for (const th of this.store.state.threads) {
+        if (th.chimeraCasting) {
+          delete th.chimeraCasting;
+          this.emit({ type: "thread-updated", thread: th });
+        }
       }
     }
     this.updateSleepGuard();
@@ -6148,9 +6157,50 @@ export class Engine {
     this.emit({ type: "thread-updated", thread });
     this.emit({ type: "settings-changed", settings: this.store.state.settings });
     if (!enabled) {
+      if (thread.chimeraCasting) {
+        this.store.update(() => {
+          delete thread.chimeraCasting;
+        });
+        this.emit({ type: "thread-updated", thread });
+      }
       this.clearQueuedHydraHeads(threadId);
       this.flushHydraReports(threadId);
     }
+  }
+
+  /** v3.5.9: set or reset this chat's same-model sub-agent effort (and
+   *  remember it per model for future chats). Pass `null` to return to the
+   *  default (inherited/tempered) behavior. */
+  setThreadSameModelEffort(threadId: string, effort: string | null): void {
+    this.assertMutable();
+    const thread = this.mustThread(threadId);
+    this.ensureThreadLoaded(threadId);
+    const provider = this.providerKindForThread(thread);
+    const catalog = this.provider.cachedModelCatalog?.() ?? null;
+    const modelId =
+      thread.codexModel ??
+      catalog?.find((m) => m.isDefault)?.id ??
+      "default";
+    const key = `${provider}/${modelId}`;
+    const nextVal = effort?.trim() ?? "";
+    this.store.update((d) => {
+      const map = { ...(thread.sameModelEfforts ?? {}) };
+      map[key] = nextVal;
+      thread.sameModelEfforts = map;
+      thread.updatedAt = Date.now();
+      const prefs = { ...(d.settings.modelPreferences ?? {}) };
+      const cur = { ...(prefs[key] ?? {}) };
+      if (nextVal) cur.crewEffort = nextVal;
+      else delete cur.crewEffort;
+      if (cur.effort === undefined && cur.fastMode === undefined && cur.crewEffort === undefined) {
+        delete prefs[key];
+      } else {
+        prefs[key] = cur;
+      }
+      d.settings.modelPreferences = prefs;
+    });
+    this.emit({ type: "thread-updated", thread });
+    this.emit({ type: "settings-changed", settings: this.store.state.settings });
   }
 
   /** P1-36: the chat's sub-agent mode (frozen picker row taps — the
@@ -6449,16 +6499,30 @@ export class Engine {
     this.emit({ type: "approval-requested", threadId, turnId, approval });
     this.emit({ type: "turn-status", threadId, turnId, status: "waiting-approval" });
 
+    const leadForHead = thread.hydraHead
+      ? this.store.state.threads.find((t) => t.id === thread.hydraHead?.leadId)
+      : undefined;
+    const headFullAccess =
+      thread.hydraHead !== undefined &&
+      leadForHead?.runtimeMode === "fullAccess" &&
+      this.providerModeForThread(thread) !== "mock";
     const granted =
-      this.providerModeForThread(thread) === "mock" &&
-      (thread.sessionGrants.includes(MOCK_ACTION_ID) ||
-        this.store.state.settings.alwaysAllow.includes(MOCK_ACTION_ID));
+      headFullAccess ||
+      (this.providerModeForThread(thread) === "mock" &&
+        (thread.sessionGrants.includes(MOCK_ACTION_ID) ||
+          this.store.state.settings.alwaysAllow.includes(MOCK_ACTION_ID)));
     if (granted) {
-      const option =
-        approval.options.find((o) =>
-          thread.sessionGrants.includes(MOCK_ACTION_ID) ? o.scope === "session" : o.scope === "always",
-        ) ?? approval.options.find((o) => o.id === "once");
+      const option = headFullAccess
+        ? (approval.options.find((o) => o.role === "approve" && o.scope === "once") ??
+            approval.options.find((o) => o.role === "approve"))
+        : (approval.options.find((o) =>
+            thread.sessionGrants.includes(MOCK_ACTION_ID) ? o.scope === "session" : o.scope === "always",
+          ) ?? approval.options.find((o) => o.id === "once"));
       if (option) {
+        if (headFullAccess) {
+          const asked = (approval.title || approval.headline).replace(/\s+/g, " ").trim().slice(0, 200);
+          this.appendNotice(thread, `Approved under full access: ${asked}`, "info", turnId);
+        }
         approval.status = "resolved";
         approval.resolvedOptionId = option.id;
         approval.autoResolved = true;
@@ -6467,7 +6531,7 @@ export class Engine {
         turn.status = "running";
         this.emit({ type: "turn-status", threadId, turnId, status: "running" });
         this.updateSleepGuard();
-        this.handles.get(threadId)?.resume(true);
+        this.handles.get(threadId)?.resume(true, option.id, approval.providerKey);
       }
     }
     if (approval.status === "pending") {
@@ -7518,11 +7582,26 @@ export class Engine {
 
   /** Append a structured notice row; `turnId` folds it into a live turn's
    *  steps, absent → a standalone thread-level row (frozen turnID nil). */
+  private turnEndsWithReply(thread: ChatThread, turnId: string): boolean {
+    for (let i = thread.messages.length - 1; i >= 0; i--) {
+      const m = thread.messages[i]!;
+      if (m.turnId !== turnId) {
+        if (m.turnId !== undefined) return false;
+        continue;
+      }
+      if (m.kind === "notice") continue;
+      if (m.role === "assistant") return m.content.trim().length > 0;
+      return false;
+    }
+    return false;
+  }
+
   private appendNotice(
     thread: ChatThread,
     text: string,
     level: "info" | "warning" | "error",
     turnId?: string,
+    hydraHeadId?: string,
   ): void {
     this.ensureThreadLoaded(thread.id);
     thread.messages.push({
@@ -7534,6 +7613,7 @@ export class Engine {
       ...(turnId !== undefined ? { turnId } : {}),
       kind: "notice",
       noticeLevel: level,
+      ...(hydraHeadId !== undefined ? { hydraHeadId } : {}),
     });
     thread.updatedAt = Date.now();
     this.store.update(() => {});
@@ -7542,7 +7622,8 @@ export class Engine {
 
   /** Frozen AppModel.hydraHeadStartedWaiting: the lead's chat hears once
    *  per waiting episode that a head is parked on the user, in the same
-   *  in-timeline note channel other head news uses. */
+   *  in-timeline note channel other head news uses. Clicking it opens the
+   *  sub-agent's chat directly (v3.5.9). */
   private noteHeadWaiting(head: ChatThread): void {
     const info = head.hydraHead;
     if (!info || info.status !== "running") return;
@@ -7550,8 +7631,10 @@ export class Engine {
     if (!lead || lead.hydraHead) return;
     this.appendNotice(
       lead,
-      `${info.name} is waiting for your answer. Open it from the sub-agent card to reply.`,
+      `${info.name} is waiting for your answer. Click to reply.`,
       "info",
+      undefined,
+      head.id,
     );
   }
 
@@ -8019,12 +8102,25 @@ export class Engine {
       (wantedModel ? catalog?.find((m) => m.id === wantedModel) : undefined) ??
       (wantedModel === undefined ? catalog?.find((m) => m.isDefault) : undefined);
     let workerEffort = launch.workerEffort;
-    if (
+    const leadProviderKind = this.providerKindForThread(lead);
+    const sameModelPinKey = `${leadProviderKind}/${wantedModel ?? option?.id ?? "default"}`;
+    const explicitSameModelEffort =
+      pair === undefined && lead.subagentMode !== "adaptive"
+        ? (lead.sameModelEfforts?.[sameModelPinKey] ??
+            s.modelPreferences?.[sameModelPinKey]?.crewEffort)
+        : undefined;
+    if (workerEffort === undefined && explicitSameModelEffort) {
+      workerEffort = explicitSameModelEffort;
+    } else if (
       workerEffort === undefined &&
       s.hydraTempersHeadEffort !== false &&
       launch.headsFallbackNote === undefined
     ) {
-      workerEffort = hydraHeadsEffort(lead.codexEffort, option?.efforts ?? []);
+      const leadEffort =
+        lead.codexEffort ??
+        option?.defaultEffort ??
+        (option?.efforts.includes("medium") ? "medium" : undefined);
+      workerEffort = hydraHeadsEffort(leadEffort, option?.efforts ?? []);
     }
     // Frozen effort validation: once the provider-owned catalog names the
     // worker model, an effort outside that model's scale is dropped rather

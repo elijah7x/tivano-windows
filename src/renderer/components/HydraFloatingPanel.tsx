@@ -29,6 +29,8 @@ import { PopoverDivider, PopoverItem, PopoverMenu, PopoverSectionHeader } from "
 import { HydraHeadCompact, HydraHeadTimeline, hydraHeadShortStatus, hydraHeadWaitingKind } from "./HydraHeadStage";
 import { hydraContinueEligible, hydraPanelDragBegun } from "./HydraPanel";
 import { ChipProviderGlyph } from "./ModelPicker";
+import { HydraHeadAvatar } from "./BrandIcons";
+import { EnterChatMark } from "./EnterChatMark";
 import { MiniSpinner } from "./SpinnerCells";
 import { WorkingElapsedTime } from "./WorkingIndicator";
 
@@ -75,13 +77,16 @@ function HeadElapsed({ head }: { head: ChatThread }): React.JSX.Element | null {
 }
 
 function personaDot(head: ChatThread, size = 16): React.JSX.Element {
-  const persona = personaAt(head.hydraHead?.headIndex ?? 0);
+  const headIndex = head.hydraHead?.headIndex ?? 0;
+  const persona = personaAt(headIndex);
   return (
     <span
-      className="hydra-dot hydra-persona-dot"
-      style={{ background: hex(persona.hex), width: size, height: size }}
+      className="hydra-dot hydra-persona-dot hydra-avatar-wrap"
+      style={{ color: hex(persona.hex), width: size, height: size }}
       aria-hidden="true"
-    />
+    >
+      <HydraHeadAvatar headIndex={headIndex} size={size} />
+    </span>
   );
 }
 
@@ -583,6 +588,18 @@ export function HydraFloatingPanel(props: {
                     </span>
                     <span className="hydra-head-menu-task">{headInfo.task || t("Waiting for a task")}</span>
                   </span>
+                </button>
+                <button
+                  type="button"
+                  className="hydra-head-menu-open"
+                  title={t("Open %@'s chat", headInfo.name)}
+                  aria-label={t("Open %@'s chat", headInfo.name)}
+                  onClick={() => {
+                    openChat(head.id);
+                    setHeadsMenu(null);
+                  }}
+                >
+                  <EnterChatMark size={12} />
                 </button>
                 {headInfo.status === "running" && (
                   <button

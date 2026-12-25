@@ -7,6 +7,7 @@
 // vertical reorder index, and the frozen panel-stack ordering rule.
 
 import {
+  defaultDetailedPanelHeight,
   HELPER_PANEL_GAP,
   HELPER_PANEL_MIN_COMPOSER_WIDTH,
   HELPER_PANEL_MIN_HEIGHT,
@@ -94,7 +95,7 @@ export function hydraColumnLayout(input: HydraColumnLayoutInput): HydraColumnLay
   const share = (verticalRoom - (depth - 1) * HELPER_PANEL_GAP) / depth;
   const ideal = input.compact
     ? HYDRA_PANEL_COMPACT_HEIGHT
-    : (input.preferredSize?.height ?? Math.min(520, Math.max(300, paneHeight * 0.5)));
+    : (input.preferredSize?.height ?? defaultDetailedPanelHeight(paneHeight));
   const panelHeight = Math.max(HELPER_PANEL_MIN_HEIGHT, Math.min(ideal, share));
   return {
     panelWidth,

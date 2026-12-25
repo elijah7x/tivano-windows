@@ -11,6 +11,7 @@
 // translated to the shared Windows chrome controls and DOM/CSS counterparts.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, Files, Folder, ListOrdered } from "lucide-react";
 import { InfoHover } from "./InfoHover";
 import { HydraInfo } from "./HydraInfo";
 import { HydraAdaptiveRoles } from "./HydraAdaptiveRoles";
@@ -333,25 +334,6 @@ export function PairEditor(props: {
           }
         />
         <span>{t("Shown in the model picker and the composer")}</span>
-      </label>
-
-      <label className="wt-field hydra-heads-note">
-        <ChromeTextInput
-          className="wt-input"
-          value={draft.headsNote ?? ""}
-          placeholder={t("What the sub-agents are good at")}
-          spellCheck={false}
-          aria-label={t("What the sub-agents are good at")}
-          onChange={(e) =>
-            update((d) => {
-              if (e.target.value.trim() === "") delete d.headsNote;
-              else d.headsNote = e.target.value;
-            })
-          }
-        />
-        <span>
-          {t("The lead is told this, so it sends this kind of work to the sub-agents. For example: fast, for mechanical edits; or front-end.")}
-        </span>
       </label>
 
       <div className="hydra-editor-grid">
@@ -678,8 +660,7 @@ function ToggleRow(props: {
 function WorkDirectoryPreview(props: { own: boolean }): React.JSX.Element {
   return (
     <span className={`hydra-visual-thumb ${props.own ? "hydra-visual-own" : "hydra-visual-shared"}`} aria-hidden="true">
-      <span className="hydra-visual-folder" />
-      {props.own && <span className="hydra-visual-copy" />}
+      {props.own ? <Files size={20} strokeWidth={1.65} /> : <Folder size={20} strokeWidth={1.65} />}
     </span>
   );
 }
@@ -687,19 +668,7 @@ function WorkDirectoryPreview(props: { own: boolean }): React.JSX.Element {
 function PanelContentPreview(props: { steps: boolean }): React.JSX.Element {
   return (
     <span className={`hydra-visual-thumb ${props.steps ? "hydra-visual-steps" : "hydra-visual-progress"}`} aria-hidden="true">
-      {props.steps ? (
-        <>
-          <span className="hydra-visual-step-row" />
-          <span className="hydra-visual-step-row short" />
-          <span className="hydra-visual-step-row" />
-        </>
-      ) : (
-        <>
-          <span className="hydra-visual-bar a" />
-          <span className="hydra-visual-bar b" />
-          <span className="hydra-visual-bar c" />
-        </>
-      )}
+      {props.steps ? <ListOrdered size={20} strokeWidth={1.65} /> : <BarChart3 size={20} strokeWidth={1.65} />}
     </span>
   );
 }
@@ -900,17 +869,6 @@ export function HydraSection(props: { settings: Settings; onCloseSettings?: (() 
   return (
     <div className="hydra-section" data-testid="hydra-settings-page">
       <SubagentModesIntroCard />
-
-      <h4>{t("Same-model sub-agents")}</h4>
-      <p className="codex-note">{t("The current model splits the work and sends sub-agents on the same model.")}</p>
-      <ChromeCard>
-        <ToggleRow
-          title="Lower the default reasoning effort for sub-agents"
-          detail="Effort set in a combo is unaffected. When no effort is specified and the sub-agent uses the same provider as the lead, the sub-agent stays at the standard effort (usually medium); if the lead uses a lower effort, the sub-agent inherits it."
-          on={on(settings.hydraTempersHeadEffort, true)}
-          onFlip={(v) => toggle("hydraTempersHeadEffort", v)}
-        />
-      </ChromeCard>
 
       <div className="hydra-pairs-head">
         <h4>{t("Preset sub-agents")}</h4>

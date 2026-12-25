@@ -14,6 +14,7 @@
 // their backing Windows behavior still ships.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Folder, GitBranch, WandSparkles } from "lucide-react";
 import type { AppInfo, Settings } from "../../shared/types";
 import { RUNTIME_MODES, type RuntimeMode } from "../../shared/types";
 import {
@@ -413,28 +414,12 @@ function NewThreadStagePreview(props: {
 
 function WorkspaceModePreview(props: { mode: "auto" | "local" | "worktree" }): React.JSX.Element {
   if (props.mode === "auto") {
-    return (
-      <svg width="34" height="30" viewBox="0 0 34 30" aria-hidden="true">
-        <path d="M7 21c4-8 9-12 17-14-2 8-6 14-14 17" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        <path d="M23 5l2-2m2 5 2-1m-5 7 2 1m-17 4-2 2m2-7-2-1" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-      </svg>
-    );
+    return <WandSparkles size={20} strokeWidth={1.65} aria-hidden="true" focusable="false" />;
   }
   if (props.mode === "local") {
-    return (
-      <svg width="34" height="30" viewBox="0 0 34 30" aria-hidden="true">
-        <path d="M5 10a3 3 0 0 1 3-3h5l3 3h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-      </svg>
-    );
+    return <Folder size={20} strokeWidth={1.65} aria-hidden="true" focusable="false" />;
   }
-  return (
-    <svg width="34" height="30" viewBox="0 0 34 30" aria-hidden="true">
-      <path d="M9 7v16m0-10c8 0 7-7 16-7M9 13c8 0 7 7 16 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="9" cy="7" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <circle cx="25" cy="6" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <circle cx="25" cy="20" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    </svg>
-  );
+  return <GitBranch size={20} strokeWidth={1.65} aria-hidden="true" focusable="false" />;
 }
 
 function quickChatCaps(chord: KeyChord, isDarwin: boolean): string[] {

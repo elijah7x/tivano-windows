@@ -69,7 +69,7 @@ type Token =
   | { kind: "em"; text: string }
   | { kind: "del"; text: string }
   | { kind: "code"; text: string }
-  | { kind: "link"; text: string; url: string }
+  | { kind: "link"; text: string; url: string; bareLocal?: boolean }
   | { kind: "img"; alt: string; url: string };
 
 // v3.5.1 MarkdownLinkTarget.endingBareLinksAtPunctuation: CJK prose does
@@ -77,6 +77,31 @@ type Token =
 // that punctuation and the following words back to plain text.
 const URL_ENDING_PUNCTUATION = /[，。；：！？、（）【】《》〈〉「」『』〔〕“”‘’…]/u;
 const BARE_WEB_URL = /https?:\/\/[^\s<>"']+/iu;
+// v3.5.1 bare local file-path candidates: explicit relative/project/home/drive
+// paths with an extension (plus optional :line[:col]). Never turns into a link
+// unless the live chat's main-process existence check confirms the file exists.
+const BARE_LOCAL_PATH =
+  /(?:[A-Za-z]:\\|~\/|\.\.?\/|(?:[A-Za-z0-9_.-]+\/)+)[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?)?/g;
+const INLINE_CODE_LOCAL_PATH =
+  /^(?:[A-Za-z]:\\|~\/|\.\.?\/|(?:[A-Za-z0-9_.-]+\/)+)?[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?)?$/;
+
+function bareLocalTokens(text: string): Token[] {
+  const out: Token[] = [];
+  BARE_LOCAL_PATH.lastIndex = 0;
+  let pos = 0;
+  let match: RegExpExecArray | null;
+  while ((match = BARE_LOCAL_PATH.exec(text)) !== null) {
+    const start = match.index;
+    const prev = start > 0 ? text[start - 1]! : "";
+    if (/[A-Za-z0-9_@/-]/.test(prev)) continue;
+    const raw = match[0];
+    if (start > pos) out.push({ kind: "text", text: text.slice(pos, start) });
+    out.push({ kind: "link", text: raw, url: raw, bareLocal: true });
+    pos = start + raw.length;
+  }
+  if (pos < text.length) out.push({ kind: "text", text: text.slice(pos) });
+  return out;
+}
 
 function bareWebTokens(text: string): Token[] {
   const out: Token[] = [];
@@ -85,7 +110,7 @@ function bareWebTokens(text: string): Token[] {
     const match = BARE_WEB_URL.exec(text.slice(pos));
     if (!match) break;
     const start = pos + match.index;
-    if (start > pos) out.push({ kind: "text", text: text.slice(pos, start) });
+    if (start > pos) out.push(...bareLocalTokens(text.slice(pos, start)));
     const raw = match[0];
     const punctuationAt = raw.search(URL_ENDING_PUNCTUATION);
     const linkLength = punctuationAt >= 0 ? punctuationAt : raw.length;
@@ -93,7 +118,7 @@ function bareWebTokens(text: string): Token[] {
     if (label) out.push({ kind: "link", text: label, url: label });
     pos = start + linkLength;
   }
-  if (pos < text.length) out.push({ kind: "text", text: text.slice(pos) });
+  if (pos < text.length) out.push(...bareLocalTokens(text.slice(pos)));
   return out;
 }
 
@@ -129,11 +154,20 @@ function inlineTokens(text: string): Token[] {
   return tokens;
 }
 
-/** Explicit markdown links whose targets are local-path candidates. The owning chat resolves these asynchronously in main; only targets that exist render with link affordance in the live app. */
+/** Explicit and bare markdown links whose targets are local-path candidates. The owning chat resolves these asynchronously in main; only targets that exist render with link affordance in the live app. */
 export function explicitLocalMarkdownLinks(text: string): string[] {
   const out = new Set<string>();
   for (const token of inlineTokens(text)) {
-    if (token.kind === "link" && !isSafeLink(token.url) && isLocalLink(token.url)) out.add(token.url);
+    if (token.kind === "link" && !isSafeLink(token.url) && isLocalLink(token.url)) {
+      out.add(token.url);
+    } else if (
+      token.kind === "code" &&
+      INLINE_CODE_LOCAL_PATH.test(token.text) &&
+      !isSafeLink(token.text) &&
+      isLocalLink(token.text)
+    ) {
+      out.add(token.text);
+    }
   }
   return [...out];
 }
@@ -182,13 +216,29 @@ function renderInline(
       case "del":
         return createElement("del", { key: k }, t.text);
       case "code":
+        if (
+          INLINE_CODE_LOCAL_PATH.test(t.text) &&
+          !isSafeLink(t.text) &&
+          isLocalLink(t.text) &&
+          activeMarkdownLabels?.localLinkExists?.(t.text) === true
+        ) {
+          return createElement(
+            "a",
+            { key: k, href: t.text, rel: "noreferrer", "data-md-link": "1", className: "md-code-link" },
+            createElement("code", null, t.text),
+          );
+        }
         return createElement("code", { key: k }, t.text);
       case "link":
         if (!isSafeLink(t.url) && !isLocalLink(t.url))
           return createElement("span", { key: k }, t.text);
         if (!isSafeLink(t.url)) {
           const exists = activeMarkdownLabels?.localLinkExists?.(t.url);
-          if (activeMarkdownLabels?.localLinkExists && exists !== true) return createElement("span", { key: k }, t.text);
+          if (t.bareLocal) {
+            if (exists !== true) return t.text;
+          } else if (activeMarkdownLabels?.localLinkExists && exists !== true) {
+            return createElement("span", { key: k }, t.text);
+          }
         }
         return createElement(
           "a",

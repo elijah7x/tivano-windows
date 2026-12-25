@@ -10,7 +10,19 @@
 // semantics, column widths and role-library behavior are kept.
 
 import { useMemo, useState } from "react";
+import {
+  BookOpen,
+  CheckCircle2,
+  Compass,
+  Hammer,
+  Palette,
+  PenLine,
+  SearchCheck,
+  Sparkles,
+  User,
+} from "lucide-react";
 import type { Settings } from "../../shared/types";
+import { ProviderIcon } from "./BrandIcons";
 import {
   CHIMERA_BUILTINS,
   chimeraBuiltin,
@@ -110,9 +122,26 @@ function canRunPick(providers: AdaptiveCatalogProvider[], pick: ChimeraPick | un
   return provider.models.some((m) => m.id === pick.model);
 }
 
-function displayTitle(preset: ChimeraPreset): string {
+function displayTitle(preset: ChimeraPreset, t?: T): string {
   const builtin = chimeraBuiltin(preset.builtin ?? "");
-  return preset.name?.trim() || builtin?.title || "Custom role";
+  if (preset.name?.trim()) return preset.name.trim();
+  if (builtin) return t ? t(builtin.title) : builtin.title;
+  return t ? t("Custom role") : "Custom role";
+}
+
+function RoleIcon(props: { builtin?: string | undefined }): React.JSX.Element {
+  const common = { size: 14, strokeWidth: 1.7, className: "chimera-role-icon", "aria-hidden": true as const, focusable: "false" as const };
+  switch (props.builtin) {
+    case "scout": return <Compass {...common} />;
+    case "writer": return <PenLine {...common} />;
+    case "researcher": return <BookOpen {...common} />;
+    case "tester": return <CheckCircle2 {...common} />;
+    case "builder": return <Hammer {...common} />;
+    case "designer": return <Palette {...common} />;
+    case "reviewer": return <SearchCheck {...common} />;
+    case "solver": return <Sparkles {...common} />;
+    default: return <User {...common} />;
+  }
 }
 
 function samePick(a: ChimeraPick | undefined, b: ChimeraPick | undefined | null): boolean {
@@ -349,7 +378,7 @@ function RoleEditorPanel(props: {
   };
   return (
     <div className="chimera-inline-panel chimera-role-editor" data-testid="chimera-role-editor">
-      <h5>{displayTitle(preset)}</h5>
+      <h5>{displayTitle(preset, t)}</h5>
       <div className="chimera-panel-toggle">
         <div>
           <strong>{t("Enable role")}</strong>
@@ -867,7 +896,8 @@ export function HydraAdaptiveRoles(props: {
                     aria-expanded={roleEditor === preset.id}
                     onClick={() => setRoleEditor(roleEditor === preset.id ? null : preset.id)}
                   >
-                    <span>{displayTitle(preset)}</span>
+                    <RoleIcon builtin={preset.builtin} />
+                    <span>{displayTitle(preset, t)}</span>
                     {modified && <i aria-label={t("Modified")} />}
                   </button>
                   <div className="chimera-fixed-track">
@@ -879,7 +909,7 @@ export function HydraAdaptiveRoles(props: {
                           type="button"
                           key={index}
                           className={`chimera-route-dot${selected ? " selected" : ""}${available ? "" : " unavailable"}`}
-                          aria-label={`${displayTitle(preset)} · ${fullPickLabel(providers, column)}`}
+                          aria-label={`${displayTitle(preset, t)} · ${fullPickLabel(providers, column)}`}
                           aria-pressed={selected}
                           title={fullPickLabel(providers, column)}
                           onClick={() => selectFixed(preset, column)}
@@ -892,7 +922,7 @@ export function HydraAdaptiveRoles(props: {
                       <button
                         type="button"
                         className="chimera-route-dot chimera-other-dot"
-                        aria-label={`${displayTitle(preset)} · ${shownOther ? fullPickLabel(providers, shownOther) : t("Follow the lead")}`}
+                        aria-label={`${displayTitle(preset, t)} · ${shownOther ? fullPickLabel(providers, shownOther) : t("Follow the lead")}`}
                         onClick={() => activateOtherDot(preset)}
                       />
                     )}
@@ -905,8 +935,11 @@ export function HydraAdaptiveRoles(props: {
                       {shownOther ? (
                         <>
                           {!canRunPick(providers, shownOther) && <span className="chimera-warning">⚠</span>}
-                          {compactPickLabel(providers, shownOther)}
-                          {!canRunPick(providers, shownOther) ? ` (${t("unavailable")})` : ""}
+                          <ProviderIcon provider={shownOther.provider} size={13} />
+                          <span>
+                            {compactPickLabel(providers, shownOther)}
+                            {!canRunPick(providers, shownOther) ? ` (${t("unavailable")})` : ""}
+                          </span>
                         </>
                       ) : t("Follow the lead")}
                     </button>
@@ -915,7 +948,7 @@ export function HydraAdaptiveRoles(props: {
                 {otherEditor === preset.id && (
                   <OtherModelPanel
                     providers={providers}
-                    roleName={displayTitle(preset)}
+                    roleName={displayTitle(preset, t)}
                     currentPick={shownOther}
                     canClearOther={savedOther !== undefined || (otherActive && preset.pick !== undefined)}
                     onClear={() => clearOther(preset)}

@@ -33,6 +33,7 @@ import { fontSizeOffsets } from "../../shared/typeScale";
 import { ComposerContextMenu } from "./ComposerContextMenu";
 import { textareaCaretAnchor } from "../textareaCaretAnchor";
 import { quoteExcerpt } from "../../shared/replyQuote";
+import { FileText, Folder, MessageSquare } from "lucide-react";
 import { useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
 import { api, clientStore, tryCall } from "../client";
@@ -954,7 +955,9 @@ export function Composer(props: {
                           pickFile(row.path);
                         }}
                       >
-                        <span className="quick-suggest-icon" aria-hidden="true">{row.path.endsWith("/") ? "📁" : "📄"}</span>
+                        <span className="quick-suggest-icon" aria-hidden="true">
+                          {row.path.endsWith("/") ? <Folder size={14} strokeWidth={1.7} /> : <FileText size={14} strokeWidth={1.7} />}
+                        </span>
                         <span className="suggest-name">{baseName(row.path)}</span>
                         <span className="suggest-detail">{parentName(row.path)}</span>
                       </button>
@@ -970,7 +973,7 @@ export function Composer(props: {
                           pickChatMention(row.thread);
                         }}
                       >
-                        <span className="quick-context-row-icon" aria-hidden="true">💬</span>
+                        <span className="quick-context-row-icon" aria-hidden="true"><MessageSquare size={14} strokeWidth={1.7} /></span>
                         <span className="suggest-name">{threadDisplayTitle(row.thread.title, t) || t("Untitled")}</span>
                         <span className="suggest-detail">{row.detail}</span>
                         {threadMentionTokens(text).some((token) => token.threadId === row.thread.id.toLowerCase()) && <span className="quick-check">✓</span>}
@@ -1152,8 +1155,8 @@ export function Composer(props: {
                 onClick={() => void toggleContextMenu()}
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                  <circle cx="7.9" cy="8" r="2.35" />
-                  <path d="M10.25 5.65V8.8A1.75 1.75 0 0 0 13.75 8.8V8A5.75 5.75 0 1 0 11.38 12.65" />
+                  <circle cx="8" cy="8" r="2.4" />
+                  <path d="M10.4 8A1.75 1.75 0 0 0 13.9 8A5.9 5.9 0 1 0 11.63 12.65" />
                 </svg>
               </button>
               {ctxOpen && anchoredPopoverPortal(

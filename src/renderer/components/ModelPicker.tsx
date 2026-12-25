@@ -22,12 +22,14 @@ import type { ChatThread, CodexModelCatalog, CodexModelOption } from "../../shar
 import { rectToAnchor, type AnchorRect } from "../../shared/popoverAnchor";
 import { anchoredPopoverPortal, anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 import {
+  ChromeSelect,
   ChromeSlider,
   ChromeSwitch,
   ChromeTextInput,
 } from "./ChromeControls";
 import {
   HYDRA_PROVIDER_NAMES,
+  hydraHeadsEffort,
   pairCustomName,
   pairHeadsProvider,
   pairSendsHeadsElsewhere,
@@ -54,6 +56,7 @@ import {
 } from "../../shared/modelList";
 import { useT } from "../locale";
 import { ProviderIcon } from "./BrandIcons";
+import { ModelEffortBadge } from "./ModelEffortBadge";
 import { translateError } from "../i18n";
 import { api, callApi, tryCall, clientStore } from "../client";
 
@@ -1171,6 +1174,22 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
     }
     for (const call of calls) void call.catch(() => {});
   };
+  // v3.5.9: same-model sub-agent effort (per-chat override -> per-model saved -> inherited/tempered).
+  const sameModelPinKey = `${pickerProvider}/${selectedModel?.id ?? thread.codexModel ?? "default"}`;
+  const chosenSameModelEffort =
+    thread.sameModelEfforts?.[sameModelPinKey] ??
+    settings?.modelPreferences?.[sameModelPinKey]?.crewEffort ??
+    "";
+  const effectiveSameModelEffort =
+    chosenSameModelEffort && efforts.includes(chosenSameModelEffort)
+      ? chosenSameModelEffort
+      : efforts.length > 0
+        ? hydraHeadsEffort(
+            resolvedEffort || (efforts.includes("medium") ? "medium" : undefined),
+            efforts,
+          )
+        : undefined;
+
   const subagentEffortCaption = !hydraOn || efforts.length === 0
     ? null
     : activePair?.workerEffort
@@ -1178,25 +1197,44 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
           "%@",
           effortTitle(activePair.workerEffort).toLocaleLowerCase(),
         )
-      : t("The lead's effort · sub-agents keep their own");
+      : chosenSameModelEffort && subagentMode === "same"
+        ? t("The lead's effort · sub-agents run at %@ effort").replace(
+            "%@",
+            effortTitle(chosenSameModelEffort).toLocaleLowerCase(),
+          )
+        : t("The lead's effort · sub-agents keep their own");
 
-  // P0-12: one fused chip (frozen ModelEffortButton @ v3.4.0) — provider
-  // icon, model, effort and the sub-agent mode joined by "·", the whole
-  // chip opening the model/effort panel. Narrow windows collapse it to
-  // the provider icon alone through the composer card's container query.
-  const subagentChipLabel = !subagentVisible
+  // v3.5.9 ModelEffortButton: lead model + colored effort badge, followed by
+  // muted sub-agent model/mode + neutral effort badge and unified tooltip.
+  const crewChip: { name: string; effort: string | null; summary: string } | null = !subagentVisible
     ? null
     : subagentMode === "adaptive"
-      ? t("Adaptive")
-      : subagentMode === "preset"
-        ? activePair
-          ? pairTitle(activePair)
-          : t("Preset")
-        : t("Same-model");
+      ? { name: t("Adaptive"), effort: null, summary: t("Adaptive sub-agents") }
+      : subagentMode === "preset" && activePair
+        ? (() => {
+            const workerModelObj = activePair.workerModel
+              ? models.find((m) => m.id === activePair.workerModel)
+              : undefined;
+            const crewName = workerModelObj?.name ?? activePair.workerModel ?? pairTitle(activePair);
+            const crewEff = activePair.workerEffort ?? null;
+            const effPart = crewEff ? ` · ${t(effortTitle(crewEff))}` : "";
+            return {
+              name: crewName,
+              effort: crewEff,
+              summary: `${pairTitle(activePair)} (${crewName}${effPart})`,
+            };
+          })()
+        : {
+            name: t("Same-model"),
+            effort: effectiveSameModelEffort ?? null,
+            summary: effectiveSameModelEffort
+              ? `${t("Same-model")} · ${t(effortTitle(effectiveSameModelEffort))}`
+              : t("Same-model"),
+          };
   const chipAriaLabel = [
     currentModelDisplayName,
     reasoningLabel,
-    subagentChipLabel,
+    crewChip?.summary ?? null,
   ]
     .filter((part) => part !== null && part !== "")
     .join(" · ");
@@ -1232,12 +1270,23 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
             <span className="me-fast" aria-hidden="true">⚡</span>
           )}
           <span className="me-text me-model">{currentModelDisplayName}</span>
-          <span className="me-sep" aria-hidden="true">·</span>
-          <span className="me-text me-effort">{reasoningLabel}</span>
-          {subagentChipLabel !== null && (
+          <ModelEffortBadge
+            effort={resolvedEffort || ""}
+            label={reasoningLabel}
+            className="me-text me-effort"
+          />
+          {crewChip !== null && (
             <>
               <span className="me-sep" aria-hidden="true">·</span>
-              <span className="me-text me-subagent">{subagentChipLabel}</span>
+              <span className="me-text me-subagent">{crewChip.name}</span>
+              {crewChip.effort && (
+                <ModelEffortBadge
+                  effort={crewChip.effort}
+                  label={t(effortTitle(crewChip.effort))}
+                  isMuted
+                  className="me-crew-effort"
+                />
+              )}
             </>
           )}
           <span className="chip-chev" aria-hidden="true">▾</span>
@@ -1410,6 +1459,32 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                         selected={subagentMode === "same"}
                         enabled={!props.readOnly && !adaptiveSwitchLocked}
                         onSelect={() => selectSubagentMode("same")}
+                        footer={
+                          subagentMode === "same" && efforts.length > 0 ? (
+                            <div className="subagent-effort-picker">
+                              <span className="subagent-effort-label">{t("Sub-agent effort")}</span>
+                              <ChromeSelect
+                                className="subagent-effort-select"
+                                aria-label={t("Sub-agent effort")}
+                                value={chosenSameModelEffort}
+                                disabled={!!props.readOnly}
+                                onChange={(e) =>
+                                  tryCall("threads:set-same-model-effort", {
+                                    threadId: thread.id,
+                                    effort: e.target.value || null,
+                                  })
+                                }
+                              >
+                                <option value="">{t("Auto")}</option>
+                                {efforts.map((eff) => (
+                                  <option key={eff} value={eff}>
+                                    {t(effortTitle(eff))}
+                                  </option>
+                                ))}
+                              </ChromeSelect>
+                            </div>
+                          ) : undefined
+                        }
                       />
                       <SubagentChoiceRow
                         mode="preset"
@@ -1617,9 +1692,10 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
             )}
               </>
             )}
-            <div className="model-pop-footer">
-              <span className="model-note">
-                {catalog === null
+            {(() => {
+              const singleNoteShown = !modelsExpanded && !(efforts.length >= 2);
+              const footerText =
+                catalog === null
                   ? t("Loading model list…")
                   : catalog.state === "pending" || catalog.state === "unavailable"
                     ? translateError(t, catalog.reason)
@@ -1627,9 +1703,16 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                       ? translateError(t, catalog.reason)
                       : reported
                         ? `${t("Provider reports")}: ${reported}`
-                        : t("Applies to the next turn")}
-              </span>
-            </div>
+                        : t("Applies to the next turn");
+              if (singleNoteShown && !reported && catalog?.state === "ready" && !selectedModel) {
+                return null;
+              }
+              return (
+                <div className="model-pop-footer">
+                  <span className="model-note">{footerText}</span>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

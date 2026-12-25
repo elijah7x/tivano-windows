@@ -677,6 +677,11 @@ export interface ToolNote {
   detail?: string;
   /** Structured fileChange paths, workspace-relative when known. */
   paths?: string[];
+  /** Pictures the tool made or returned, kept in app storage. */
+  images?: AttachmentRef[];
+  /** v3.5.2: true when images are a result the agent sent or generated,
+   *  false for step screenshots that fold with the turn's work. */
+  deliversImages?: boolean;
   state: "running" | "completed" | "failed" | "declined";
 }
 
@@ -704,6 +709,9 @@ export interface Message {
   /** F03 kind="notice": frozen Notice.Level — info renders inline;
    *  warning/error get the tinted pill + level glyph. */
   noticeLevel?: "info" | "warning" | "error";
+  /** v3.5.9: when a notice refers to a single waiting sub-agent, clicking it
+   *  opens that sub-agent's chat directly. */
+  hydraHeadId?: string;
   /** F03 todos: the turn/plan/updated step list (kind="todos" only). */
   steps?: TodoStep[];
   /** F03 tool: the structured tool-call row (kind="tool" only). */
@@ -990,6 +998,10 @@ export interface ChatThread {
    *  `subagentModeDefault`; absent = derived (pair ? "preset" :
    *  "same"). */
   subagentMode?: SubagentMode;
+  /** v3.5.9 ChatThread.sameModelEfforts — per-chat effort chosen for
+   *  same-model sub-agents, keyed by ModelPin id ("provider/modelID").
+   *  Empty string means default chosen outright; absent means never chosen. */
+  sameModelEfforts?: Record<string, string>;
   /** v3.4.0 ChatThread.chimeraLastPicks — per-chat remembered adaptive
    *  role/model picks, keyed by ChimeraPrompts.roleKey. Persisted so a
    *  restart and the read-only role analysis see the same recurring picks. */

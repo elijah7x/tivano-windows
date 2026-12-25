@@ -1841,8 +1841,27 @@ export function ChatView(props: {
           }
           if (m.kind === "notice") {
             // Frozen NoticeRow: level glyph + tinted pill for warning/error,
-            // plain inline text for info.
+            // plain inline text for info. v3.5.9: a waiting-sub-agent notice
+            // opens that sub-agent's chat on click.
             const lv = m.noticeLevel ?? "info";
+            if (m.hydraHeadId) {
+              const targetId = m.hydraHeadId;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`msg notice-row lv-${lv} clickable`}
+                  onClick={() => {
+                    void callApi("threads:select", { id: targetId }).catch(() => {});
+                  }}
+                >
+                  <span className="notice-glyph" aria-hidden="true">
+                    {lv === "error" ? "⛔" : lv === "warning" ? "⚠" : "ⓘ"}
+                  </span>
+                  <span className="notice-text">{translateNotice(t, m.content)}</span>
+                </button>
+              );
+            }
             return (
               <div key={m.id} className={`msg notice-row lv-${lv}`}>
                 <span className="notice-glyph" aria-hidden="true">

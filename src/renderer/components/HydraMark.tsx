@@ -22,7 +22,7 @@ import { personaAt } from "../../shared/hydraDelegation";
 import type { ChatThread, Settings } from "../../shared/types";
 import { callApi, clientStore } from "../client";
 import { useT } from "../locale";
-import { ChimeraBrandMark } from "./BrandIcons";
+import { ChimeraBrandMark, HydraBrandMark, HydraHeadAvatar } from "./BrandIcons";
 import type { SettingsPageId } from "./SettingsModal";
 import { anchoredPopoverStyle, useAnchoredPopover } from "../useAnchoredPopover";
 
@@ -299,14 +299,8 @@ export function HydraMark(props: {
             <ChimeraMarkSvg />
           </span>
         ) : (
-          <span className="hydra-mark-dots" aria-hidden="true">
-            {[0, 1, 2].map((i) => (
-              <span
-                key={i}
-                className="hydra-dot"
-                style={{ background: hex(personaAt(i).hex) }}
-              />
-            ))}
+          <span className="hydra-mark-dots hydra-mark-svg" aria-hidden="true">
+            <HydraBrandMark size={16} />
           </span>
         )}
         {running > 0 && <span className="hydra-mark-badge">{running}</span>}
@@ -322,7 +316,9 @@ export function HydraMark(props: {
           <div className="hi-head">
             <span className="hi-glyphs" aria-hidden="true">
               {[0, 1, 2, 3, 4].map((i) => (
-                <span key={i} className="hydra-dot" style={{ background: hex(personaAt(i).hex) }} />
+                <span key={i} className="hydra-dot hydra-avatar-wrap" style={{ color: hex(personaAt(i).hex) }}>
+                  <HydraHeadAvatar headIndex={i} size={14} />
+                </span>
               ))}
             </span>
             <div>

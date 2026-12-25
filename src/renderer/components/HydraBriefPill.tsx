@@ -12,6 +12,7 @@ import { personaAt } from "../../shared/hydraDelegation";
 import type { ChatThread } from "../../shared/types";
 import { useT } from "../locale";
 import { renderMarkdown } from "../markdown";
+import { HydraHeadAvatar } from "./BrandIcons";
 
 const hex = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -77,7 +78,9 @@ export function HydraBriefPill(props: {
         title={t("Show the brief")}
         onClick={toggle}
       >
-        <span className="hydra-dot" style={{ background: hex(persona.hex) }} />
+        <span className="hydra-dot hydra-avatar-wrap" style={{ color: hex(persona.hex) }} aria-hidden="true">
+          <HydraHeadAvatar headIndex={head?.headIndex ?? 0} size={14} />
+        </span>
         <span className="hb-title">{title}</span>
         <span className="hb-chev" aria-hidden="true">›</span>
       </button>
@@ -89,7 +92,9 @@ export function HydraBriefPill(props: {
           aria-label={t("Brief")}
         >
           <div className="hb-pop-head">
-            <span className="hydra-dot" style={{ background: hex(persona.hex) }} />
+            <span className="hydra-dot hydra-avatar-wrap" style={{ color: hex(persona.hex) }} aria-hidden="true">
+              <HydraHeadAvatar headIndex={head?.headIndex ?? 0} size={15} />
+            </span>
             <span className="hb-pop-name">{persona.name}</span>
             <span className="hb-pop-cap">{t("Brief")}</span>
             {head?.task && <span className="hb-pop-task">{head.task}</span>}

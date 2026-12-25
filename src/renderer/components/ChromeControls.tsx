@@ -695,8 +695,31 @@ export const ChromeSlider = forwardRef<
   HTMLInputElement,
   InputHTMLAttributes<HTMLInputElement>
 >(function ChromeSlider(props, ref): React.JSX.Element {
-  const { className, type: _type, ...rest } = props;
-  return <input {...rest} ref={ref} type="range" className={cx("chrome-slider", className)} />;
+  const { className, type: _type, style, ...rest } = props;
+  const lo = props.min !== undefined ? Number(props.min) : 0;
+  const hi = props.max !== undefined ? Number(props.max) : 100;
+  const cur =
+    props.value !== undefined
+      ? Number(props.value)
+      : props.defaultValue !== undefined
+        ? Number(props.defaultValue)
+        : lo;
+  const pct = hi > lo && Number.isFinite(cur)
+    ? Math.max(0, Math.min(100, ((cur - lo) / (hi - lo)) * 100))
+    : 0;
+  const sliderStyle = {
+    ...(style ?? {}),
+    "--slider-pct": `${pct}%`,
+  } as React.CSSProperties;
+  return (
+    <input
+      {...rest}
+      ref={ref}
+      type="range"
+      style={sliderStyle}
+      className={cx("chrome-slider", className)}
+    />
+  );
 });
 
 export interface ChromeSwitchProps

@@ -69,6 +69,26 @@ function isAgentToolMessage(m: Message): boolean {
   return m.kind === "tool" && m.tool?.kind === "agent";
 }
 
+/** v3.5.2 TurnReplyPartition.carriesImages: true for tool rows that carry
+ *  at least one image attachment. */
+export function carriesImages(m: Message): boolean {
+  return m.kind === "tool" && (m.tool?.images?.length ?? 0) > 0;
+}
+
+/** v3.5.2 TurnReplyPartition.deliversPicture: true when the tool row's
+ *  picture is itself the result the agent sent or generated. Screenshots
+ *  taken alongside tool output fold with the turn's steps once a reply
+ *  lands, unless the turn ended without any reply at all. */
+export function deliversPicture(m: Message): boolean {
+  if (!carriesImages(m) || !m.tool) return false;
+  if (typeof m.tool.deliversImages === "boolean") return m.tool.deliversImages;
+  return (
+    m.tool.kind === "other" &&
+    (!m.tool.detail || m.tool.detail.trim() === "") &&
+    (m.tool.paths?.length ?? 0) === 0
+  );
+}
+
 function substantiveAssistant(m: Message): boolean {
   return m.role === "assistant" && /[^\s]/u.test(m.content);
 }
@@ -117,6 +137,9 @@ export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[
   const steps: Message[] = [];
   const open: Message[] = [];
   const foldedNarration = foldedNarrationIds(g.messages);
+  const hasResponse = g.messages.some(
+    (m) => substantiveAssistant(m) || m.kind === "plan",
+  );
   for (const m of g.messages) {
     // Frozen TimelineGroup.build: thinking is `continue`d before grouping —
     // it is never a step row, so it never counts toward the fold either.
@@ -126,6 +149,11 @@ export function partitionGroup(g: TurnGroup): { steps: Message[]; open: Message[
     if (isAgentToolMessage(m)) {
       open.push(m);
     } else if (m.kind === "plan" || (m.kind === "notice" && m.noticeLevel !== "info")) {
+      open.push(m);
+    } else if (carriesImages(m) && (deliversPicture(m) || !hasResponse)) {
+      // v3.5.2: agent-delivered/generated pictures always stay outside the
+      // fold; tool screenshots fold into steps once a reply exists, but stay
+      // visible when the turn produced no reply.
       open.push(m);
     } else if (
       m.kind === "todos" ||
