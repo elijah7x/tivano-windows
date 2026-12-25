@@ -7,6 +7,7 @@
 // structure, wording and matching helpers.
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { FileText, Folder, Image as ImageIcon, MessageSquare, Sparkles, Terminal } from "lucide-react";
 import type { ChatThread, DownloadItem, Snapshot } from "../../shared/types";
 import {
   builtinSlashCommands,
@@ -328,7 +329,7 @@ export function ComposerContextMenu(props: {
         }}
       >
         <span className="quick-context-thread-icon" aria-hidden="true">
-          <span className="quick-context-row-icon">💬</span>
+          <span className="quick-context-row-icon"><MessageSquare size={14} strokeWidth={1.7} /></span>
           {running && <span className="quick-context-running-dot" />}
         </span>
         <span className="quick-context-row-main">
@@ -339,7 +340,9 @@ export function ComposerContextMenu(props: {
         </span>
         {projectName && (
           <span className="quick-context-badge">
-            <span className="quick-context-badge-icon" aria-hidden="true">{hit.thread.projectId ? "📁" : "✦"}</span>
+            <span className="quick-context-badge-icon" aria-hidden="true">
+              {hit.thread.projectId ? <Folder size={11} strokeWidth={1.8} /> : <Sparkles size={11} strokeWidth={1.8} />}
+            </span>
             {projectName}
           </span>
         )}
@@ -362,7 +365,9 @@ export function ComposerContextMenu(props: {
           props.onFocusEditor?.();
         }}
       >
-        <span className="quick-context-row-icon" aria-hidden="true">{path.endsWith("/") ? "📁" : "📄"}</span>
+        <span className="quick-context-row-icon" aria-hidden="true">
+          {path.endsWith("/") ? <Folder size={14} strokeWidth={1.7} /> : <FileText size={14} strokeWidth={1.7} />}
+        </span>
         <span className="quick-context-row-main">
           <TruncatedText className="quick-context-row-title quick-context-row-file-text suggest-name" text={baseName(path)} mode="middle" />
           {parentName(path) && (
@@ -390,7 +395,9 @@ export function ComposerContextMenu(props: {
           closeToEditor();
         }}
       >
-        <span className="quick-context-row-icon dl-icon" aria-hidden="true">{item.isImage ? "🖼" : "📄"}</span>
+        <span className="quick-context-row-icon dl-icon" aria-hidden="true">
+          {item.isImage ? <ImageIcon size={14} strokeWidth={1.7} /> : <FileText size={14} strokeWidth={1.7} />}
+        </span>
         <span className="quick-context-row-main">
           <TruncatedText className="quick-context-row-title quick-context-row-file-text suggest-name" text={item.name} mode="middle" />
           <span className="quick-context-row-detail suggest-detail dl-size">
@@ -427,7 +434,9 @@ export function ComposerContextMenu(props: {
           }
         }}
       >
-        <span className="quick-context-row-icon" aria-hidden="true">{row.isBuiltIn ? "⌘" : "✦"}</span>
+        <span className="quick-context-row-icon" aria-hidden="true">
+          {row.isBuiltIn ? <Terminal size={13} strokeWidth={1.8} /> : <Sparkles size={13} strokeWidth={1.8} />}
+        </span>
         <span className="quick-context-row-main">
           <span className="quick-context-row-title">/{row.name}</span>
           <span className="quick-context-row-detail">{slashDetailText(row, t)}</span>
@@ -489,7 +498,7 @@ export function ComposerContextMenu(props: {
             closeToEditor();
           }}
         >
-          <span aria-hidden="true">📁</span>
+          <span className="quick-context-choose-icon" aria-hidden="true"><Folder size={13} strokeWidth={1.8} /></span>
           <span className="suggest-name">{t("Choose files…")}</span>
         </button>
       </div>
@@ -536,8 +545,8 @@ export function ComposerContextMenu(props: {
                 setScope(row.id);
               }}
             >
-              {row.id === "standalone" && <span className="quick-context-scope-icon" aria-hidden="true">✦</span>}
-              {row.id.startsWith("project:") && <span className="quick-context-scope-icon" aria-hidden="true">📁</span>}
+              {row.id === "standalone" && <span className="quick-context-scope-icon" aria-hidden="true"><Sparkles size={11} strokeWidth={1.8} /></span>}
+              {row.id.startsWith("project:") && <span className="quick-context-scope-icon" aria-hidden="true"><Folder size={11} strokeWidth={1.8} /></span>}
               {row.title}
             </button>
           ))}

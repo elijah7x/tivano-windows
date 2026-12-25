@@ -29,6 +29,7 @@ import { PopoverDivider, PopoverItem, PopoverMenu, PopoverSectionHeader } from "
 import { HydraHeadCompact, HydraHeadTimeline, hydraHeadShortStatus, hydraHeadWaitingKind } from "./HydraHeadStage";
 import { hydraContinueEligible, hydraPanelDragBegun } from "./HydraPanel";
 import { ChipProviderGlyph } from "./ModelPicker";
+import { HydraHeadAvatar } from "./BrandIcons";
 import { MiniSpinner } from "./SpinnerCells";
 import { WorkingElapsedTime } from "./WorkingIndicator";
 
@@ -75,13 +76,16 @@ function HeadElapsed({ head }: { head: ChatThread }): React.JSX.Element | null {
 }
 
 function personaDot(head: ChatThread, size = 16): React.JSX.Element {
-  const persona = personaAt(head.hydraHead?.headIndex ?? 0);
+  const headIndex = head.hydraHead?.headIndex ?? 0;
+  const persona = personaAt(headIndex);
   return (
     <span
-      className="hydra-dot hydra-persona-dot"
-      style={{ background: hex(persona.hex), width: size, height: size }}
+      className="hydra-dot hydra-persona-dot hydra-avatar-wrap"
+      style={{ color: hex(persona.hex), width: size, height: size }}
       aria-hidden="true"
-    />
+    >
+      <HydraHeadAvatar headIndex={headIndex} size={size} />
+    </span>
   );
 }
 

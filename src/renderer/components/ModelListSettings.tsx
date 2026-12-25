@@ -46,7 +46,9 @@ import { ProviderIcon } from "./BrandIcons";
 import { translateError } from "../i18n";
 import { api, tryCall, clientStore } from "../client";
 import {
+  ChromeCard,
   ChromeCheckbox,
+  ChromeRow,
   ChromeSwitch,
   ChromeSelect,
   ChromeTextInput,
@@ -1261,21 +1263,21 @@ export function ModelListSettings(props: ModelListSettingsProps): React.JSX.Elem
       </div>
 
       {!isSearching && (
-        <>
-          <div className="choice-row chrome-inline-switch-row">
-            <span>{t("Hide outdated models")}</span>
-            <ChromeSwitch
-              aria-label={t("Hide outdated models")}
-              checked={hideOutdated}
-              onChange={() => write({ hideOutdatedModels: !hideOutdated })}
-            />
-          </div>
-          <p className="codex-note">
-            {t(
+        <ChromeCard className="ml-hide-card">
+          <ChromeRow
+            title={t("Hide outdated models")}
+            detail={t(
               "Show the three newest versions of each model, one row per model instead of one per effort, and the newest Fusion pairings. Chosen and in-use models always show.",
             )}
-          </p>
-        </>
+            control={
+              <ChromeSwitch
+                aria-label={t("Hide outdated models")}
+                checked={hideOutdated}
+                onChange={() => write({ hideOutdatedModels: !hideOutdated })}
+              />
+            }
+          />
+        </ChromeCard>
       )}
 
       <div className="ml-two-col">

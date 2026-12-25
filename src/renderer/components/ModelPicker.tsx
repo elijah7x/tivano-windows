@@ -1617,9 +1617,10 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
             )}
               </>
             )}
-            <div className="model-pop-footer">
-              <span className="model-note">
-                {catalog === null
+            {(() => {
+              const singleNoteShown = !modelsExpanded && !(efforts.length >= 2);
+              const footerText =
+                catalog === null
                   ? t("Loading model list…")
                   : catalog.state === "pending" || catalog.state === "unavailable"
                     ? translateError(t, catalog.reason)
@@ -1627,9 +1628,16 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
                       ? translateError(t, catalog.reason)
                       : reported
                         ? `${t("Provider reports")}: ${reported}`
-                        : t("Applies to the next turn")}
-              </span>
-            </div>
+                        : t("Applies to the next turn");
+              if (singleNoteShown && !reported && catalog?.state === "ready" && !selectedModel) {
+                return null;
+              }
+              return (
+                <div className="model-pop-footer">
+                  <span className="model-note">{footerText}</span>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

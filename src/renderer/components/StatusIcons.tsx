@@ -4,6 +4,7 @@
 // a shield-with-exclamation icon (`exclamationmark.shield`) while independent
 // review uses a checkmark-seal icon (`checkmark.seal`).
 
+import { Hand } from "lucide-react";
 import type { RuntimeMode } from "../../shared/types";
 
 export const RUNTIME_MODE_SYMBOL: Record<RuntimeMode, string> = {
@@ -116,23 +117,13 @@ export function RuntimeModeIcon(
   }
   if (props.mode === "supervised") {
     return (
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 16 16"
+      <Hand
+        size={size}
+        strokeWidth={1.65}
         className={joinClass("status-icon runtime-mode-icon", props.className)}
         data-icon={symbol}
         {...iconA11y(props.label)}
-      >
-        <path
-          d="M5 8V4.2a.8.8 0 0 1 1.6 0V7m0-3.5a.8.8 0 0 1 1.6 0V7m0-3a.8.8 0 0 1 1.6 0v3.5m0-2.3a.8.8 0 0 1 1.6 0V9.6A3.6 3.6 0 0 1 7.8 13.2H7.2A3.6 3.6 0 0 1 3.7 10.2L3 7.9a.8.8 0 0 1 1.5-.5L5 8.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.25"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      />
     );
   }
   if (props.mode === "autoAcceptEdits") {

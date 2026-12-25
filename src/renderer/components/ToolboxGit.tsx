@@ -243,7 +243,9 @@ export function ToolboxGit(props: {
           </button>
         )}
       </div>
-      {gate.blocked && gate.blocked !== "Loading" && <p className="toolbox-git-note" role="status">{t(gate.blocked)}</p>}
+      {gate.blocked && gate.blocked !== "Loading" && t(gate.blocked) !== status && (
+        <p className="toolbox-git-note" role="status">{t(gate.blocked)}</p>
+      )}
       {note && (
         <p className={`toolbox-git-note ${note.kind}`} role={note.kind === "err" ? "alert" : "status"}>{note.text}</p>
       )}

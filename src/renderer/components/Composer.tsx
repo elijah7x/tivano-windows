@@ -33,6 +33,7 @@ import { fontSizeOffsets } from "../../shared/typeScale";
 import { ComposerContextMenu } from "./ComposerContextMenu";
 import { textareaCaretAnchor } from "../textareaCaretAnchor";
 import { quoteExcerpt } from "../../shared/replyQuote";
+import { FileText, Folder, MessageSquare } from "lucide-react";
 import { useT } from "../locale";
 import { threadDisplayTitle } from "../threadTitle";
 import { api, clientStore, tryCall } from "../client";
@@ -954,7 +955,9 @@ export function Composer(props: {
                           pickFile(row.path);
                         }}
                       >
-                        <span className="quick-suggest-icon" aria-hidden="true">{row.path.endsWith("/") ? "📁" : "📄"}</span>
+                        <span className="quick-suggest-icon" aria-hidden="true">
+                          {row.path.endsWith("/") ? <Folder size={14} strokeWidth={1.7} /> : <FileText size={14} strokeWidth={1.7} />}
+                        </span>
                         <span className="suggest-name">{baseName(row.path)}</span>
                         <span className="suggest-detail">{parentName(row.path)}</span>
                       </button>
@@ -970,7 +973,7 @@ export function Composer(props: {
                           pickChatMention(row.thread);
                         }}
                       >
-                        <span className="quick-context-row-icon" aria-hidden="true">💬</span>
+                        <span className="quick-context-row-icon" aria-hidden="true"><MessageSquare size={14} strokeWidth={1.7} /></span>
                         <span className="suggest-name">{threadDisplayTitle(row.thread.title, t) || t("Untitled")}</span>
                         <span className="suggest-detail">{row.detail}</span>
                         {threadMentionTokens(text).some((token) => token.threadId === row.thread.id.toLowerCase()) && <span className="quick-check">✓</span>}

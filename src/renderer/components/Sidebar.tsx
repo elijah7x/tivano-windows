@@ -31,6 +31,7 @@ import { api, callApi, clientStore, tryCall, type WeatherFlashStatus } from "../
 import { ProjectIconPicker } from "./ProjectIconPicker";
 import { DeleteThreadPopover } from "./DeleteThreadPopover";
 import { RowGlyph, type RowGlyphName } from "./RowGlyphs";
+import { HydraHeadAvatar, HushwoodAsset } from "./BrandIcons";
 import { RemoveProjectPopover } from "./RemoveProjectPopover";
 import { MiniSpinner } from "./SpinnerCells";
 import { ThreadCueCard, threadCuePresentation } from "./ThreadCue";
@@ -316,6 +317,11 @@ export function SettingsSidebarContent(props: {
               }}
             >
               <span className="settings-row-tick" aria-hidden="true" />
+              {item.id === "hushwood" && (
+                <span className="settings-hushwood-seal" aria-hidden="true">
+                  <HushwoodAsset name="brandSeal" size={16} />
+                </span>
+              )}
               <span className="settings-page-title">{t(item.label)}</span>
             </button>
           );
@@ -382,7 +388,9 @@ function SidebarHeadCards(props: {
                 props.onContextMenu(head, event.clientX, event.clientY);
               }}
             >
-              <span className="sidebar-head-persona" style={{ background: tint }} aria-hidden="true" />
+              <span className="sidebar-head-persona hydra-avatar-wrap" style={{ color: tint }} aria-hidden="true">
+                <HydraHeadAvatar headIndex={info.headIndex} size={16} />
+              </span>
               {info.status === "running" && <MiniSpinner />}
               {(info.status === "failed" || info.status === "stopped") && <span className="sidebar-head-status-mark" aria-hidden="true">!</span>}
             </button>

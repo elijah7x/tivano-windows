@@ -1010,9 +1010,9 @@ button, input, textarea, select, a, summary, label,
   flex: 1;
   overflow-y: auto;
   overflow-anchor: none;
-  padding: 72px 20px 18px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 28px, rgba(0,0,0,.45) 53px, #000 72px);
-  mask-image: linear-gradient(to bottom, transparent 0, transparent 28px, rgba(0,0,0,.45) 53px, #000 72px);
+  padding: 72px 20px 18px 28px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 44px, rgba(0,0,0,.35) 58px, #000 74px);
+  mask-image: linear-gradient(to bottom, transparent 0, transparent 44px, rgba(0,0,0,.35) 58px, #000 74px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2094,7 +2094,7 @@ ol.md-list[data-digits] > li.md-task {
   white-space: nowrap;
 }
 .model-effort-chip .me-model {
-  max-width: 160px;
+  max-width: 220px;
 }
 .model-effort-chip .me-effort {
   opacity: 0.72;
@@ -2102,7 +2102,7 @@ ol.md-list[data-digits] > li.md-task {
 }
 .model-effort-chip .me-subagent {
   opacity: 0.85;
-  max-width: 110px;
+  max-width: 140px;
 }
 .model-effort-chip .me-sep {
   color: var(--text-2);
@@ -2213,11 +2213,16 @@ ol.md-list[data-digits] > li.md-task {
   background: var(--accent, #4d8dff);
   color: #fff;
 }
+.send-btn:not(.on) {
+  background: color-mix(in srgb, var(--text-2) 15%, transparent);
+  color: var(--text-2);
+  border-color: transparent;
+}
 .send-btn:disabled {
   cursor: default;
 }
 .send-btn:not(.on):disabled {
-  opacity: 0.7;
+  opacity: 0.68;
 }
 /* The model panel footer: sub-agent mode, fast tier and the note moved
  * off the composer row into the panel (frozen ModelEffortPanel). */
@@ -2976,6 +2981,10 @@ ol.md-list[data-digits] > li.md-task {
   padding: 0 10px;
   max-width: 220px;
   cursor: pointer;
+}
+.model-effort-chip.model-groups-btn,
+.model-effort-chip.model-picker-btn {
+  max-width: min(100%, 420px);
 }
 .effort-picker-btn { max-width: 140px; }
 .model-groups-btn:hover:not(:disabled),
@@ -5539,12 +5548,23 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 20px;
-  padding: 4px 8px;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  padding: 0;
+}
+.settings-modal button.openin-btn.appearance-btn {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
 }
 .appearance-circle {
   width: 16px;
   height: 16px;
+  flex: none;
   border-radius: 50%;
   display: inline-block;
   border: 0.5px solid rgba(128, 128, 128, 0.55);
@@ -5975,13 +5995,15 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .storage-bar span { flex: 0 1 auto; min-width: 2px; }
 .storage-legend {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 24px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 16px;
   margin-top: 12px;
 }
 .storage-legend-item {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   min-width: 0;
   font-size: calc(11px + var(--fs-ui-off));
 }
@@ -5999,8 +6021,8 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   flex: none;
 }
 .storage-legend-bytes {
-  margin-left: auto;
-  padding-left: 8px;
+  margin-left: 13px;
+  padding-left: 0;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -6138,8 +6160,8 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   line-height: 1.3;
 }
 .storage-worktree-metric strong {
-  display: block;
-  margin: 1px 0;
+  display: inline;
+  margin-right: 4px;
   color: var(--text);
   font-size: calc(18px + var(--fs-ui-off));
   font-weight: 650;
@@ -6263,15 +6285,16 @@ html[data-paused="1"] .md-veil { animation: none !important; }
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  padding-left: 8px;
+  padding-left: 4px;
   pointer-events: auto;
   touch-action: none; /* the rail owns its pointer stream for scrubbing */
 }
 .minimap-tick {
   box-sizing: content-box; /* padding fattens the hit area outside the 2px bar */
   height: 2px; /* frozen tickHeight */
-  min-width: 10px;
-  max-width: 26px;
+  min-height: 0;
+  min-width: 8px;
+  max-width: 18px;
   border: 0;
   border-radius: 1px;
   padding: 4px 0; /* fatten the hit area; the painted bar stays 2px via background-clip */
@@ -6810,8 +6833,10 @@ html[data-paused="1"] .md-veil { animation: none !important; }
 .ml-add-row-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
 .ml-add-row-detail, .ml-add-empty { color: var(--text-2); font-size: calc(11px + var(--fs-ui-off)); }
 .ml-add-empty { padding: 10px 8px; }
-.ml-background-section { margin-top: 18px; }
+.ml-background-section,
+.settings-page-column .ml-background-section { margin-top: 18px; margin-bottom: 18px; }
 .ml-background-note { margin: 8px 4px 0; }
+.ml-hide-card { margin-bottom: 14px; }
 
 /* Frozen EffortSliderCard. */
 .effort-pop { min-width: 260px; max-width: 330px; gap: 2px; box-sizing: border-box; overflow-y: auto; }
@@ -7817,15 +7842,17 @@ html[data-appearance="dark"] .quick-stage {
   gap: 10px;
   color: var(--text);
   /* Windows cannot sample and blur the live desktop inside a transparent
-     Electron window. Keep the glass tint but back it far more heavily than
-     the CSS alpha alone would, matching the readable blurred Liquid Glass
-     surface instead of letting sharp text show through the card. */
-  background: color-mix(in srgb, var(--surface) 98%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+     Electron window. Back the card with a solid theme surface + soft shadow
+     so underlying desktop windows never bleed through and impair legibility. */
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: 26px;
-  backdrop-filter: blur(28px) saturate(1.25);
-  -webkit-backdrop-filter: blur(28px) saturate(1.25);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.20), 0 2px 8px rgba(0, 0, 0, 0.08);
   box-sizing: border-box;
+}
+html[data-appearance="dark"] .quick-root {
+  background: #232327;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.30);
 }
 .quick-chips,
 .quick-attachments {
@@ -10127,6 +10154,7 @@ input[type="radio"]::before{content:"";width:6px;height:6px;border-radius:50%;ba
 input[type="radio"]:checked::before{transform:scale(1)}
 input[type="range"]{appearance:none;-webkit-appearance:none;height:28px;min-height:28px;padding:0;border:0;background:transparent;accent-color:var(--accent)}
 input[type="range"]::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:var(--surface-3)}
+input[type="range"].chrome-slider::-webkit-slider-runnable-track{background:linear-gradient(to right,var(--accent) 0%,var(--accent) var(--slider-pct,0%),var(--surface-3) var(--slider-pct,0%),var(--surface-3) 100%)}
 input[type="range"]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:18px;height:18px;margin-top:-6px;border:1px solid var(--border);border-radius:50%;background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.22)}
 .chrome-switch{position:relative;width:38px;min-width:38px;height:22px;min-height:22px;padding:2px;border:0;border-radius:999px;background:var(--surface-3);transition:background-color .1s ease-out}
 .chrome-switch.on{background:var(--accent)}
@@ -10243,7 +10271,7 @@ button.danger:hover:not(:disabled),.chrome-btn.destructive:hover:not(:disabled),
   z-index: 8;
   top: 12px;
   left: 14px;
-  right: 14px;
+  right: calc(14px + var(--caption-w));
   min-height: 32px;
   display: flex;
   justify-content: flex-end;
@@ -10351,6 +10379,8 @@ button.danger:hover:not(:disabled),.chrome-btn.destructive:hover:not(:disabled),
 .settings-page-list {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   padding: 4px 10px 8px;
   scrollbar-width: none;
@@ -10389,6 +10419,23 @@ button.danger:hover:not(:disabled),.chrome-btn.destructive:hover:not(:disabled),
   color: var(--text);
   font-weight: 500;
 }
+.settings-page-row[data-settings-page="hushwood"] {
+  margin-top: auto;
+  padding-left: 12px;
+  gap: 7px;
+  color: var(--text-2);
+}
+.settings-page-row[data-settings-page="hushwood"].selected,
+.settings-page-row[data-settings-page="hushwood"].hovered {
+  color: var(--text);
+}
+.settings-hushwood-seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  opacity: 0.85;
+}
 .settings-row-tick {
   position: absolute;
   left: 2px;
@@ -10417,7 +10464,7 @@ button.danger:hover:not(:disabled),.chrome-btn.destructive:hover:not(:disabled),
 .settings-page-list:focus-within .settings-row-tick,
 .settings-page-list:hover .settings-page-row::before,
 .settings-page-list:focus-within .settings-page-row::before {
-  opacity: 1;
+  opacity: 0;
 }
 .settings-page-row.selected .settings-row-tick {
   width: 11px;
@@ -10822,14 +10869,59 @@ html[data-paused="1"] .settings-back-mark {
 }
 .hydra-head-menu-stop:hover:not(:disabled) { background: var(--hover); color: var(--danger); }
 
-/* Frozen HydraHeadProgress compact stage. */
+/* Frozen HydraHeadProgress compact stage — allow scrolling when an inline
+   approval or question card needs more vertical room than the compact height. */
 .hydra-compact {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  padding: 6px 16px 10px;
+  gap: 10px;
+}
+.hydra-compact:has(> .approval, > .question) {
+  padding: 2px 12px 6px;
+  gap: 0;
+  justify-content: center;
+}
+.hydra-compact:has(> .approval, > .question) .hydra-compact-center {
+  display: none;
+}
+.hydra-compact > .approval,
+.hydra-compact > .question {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 12px;
+  font-size: calc(12px + var(--fs-content-off));
+}
+.hydra-compact > .approval .cmd {
+  margin: 3px 0;
+  padding: 3px 7px;
+  font-size: calc(11.5px + var(--fs-code-off));
   overflow: hidden;
-  padding: 0 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hydra-compact > .approval .detail {
+  margin: 2px 0 0;
+  font-size: calc(11px + var(--fs-content-off));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hydra-compact > .approval .reason {
+  display: none;
+}
+.hydra-compact > .approval .actions {
+  margin-top: 5px;
+  gap: 6px;
+}
+.hydra-compact > .approval .actions button {
+  min-height: 24px;
+  padding: 2px 10px;
+  font-size: calc(11.5px + var(--fs-ui-off));
 }
 .hydra-compact-center {
   flex: 1;
@@ -10881,9 +10973,17 @@ html[data-paused="1"] .settings-back-mark {
   font-variant-numeric: tabular-nums;
 }
 .hydra-compact-status.failed { color: var(--danger); }
-.hydra-waiting-mark {
+.hydra-waiting-mark,
+.hydra-waiting-mark.approval,
+.hydra-waiting-mark.question {
   width: 7px;
   height: 7px;
+  min-width: 7px;
+  min-height: 7px;
+  padding: 0;
+  border: 0;
+  align-self: center;
+  flex: none;
   border-radius: 50%;
   background: var(--warning, #c27c0a);
 }
@@ -10978,6 +11078,7 @@ html[data-paused="1"] .settings-back-mark {
 .wp-softness-slider {
   width: 140px;
   flex: 0 0 140px;
+  accent-color: var(--accent);
 }
 
 .slider-end-wrap {
@@ -11604,7 +11705,7 @@ button.wp-preview.targeted {
 .mcp-v340-category{flex:0 0 auto;min-height:25px;padding:3px 9px;border:0;border-radius:999px;background:color-mix(in srgb,var(--text) 5%,transparent);color:var(--text-2);font:inherit;font-size:calc(11.5px + var(--fs-ui-off));cursor:pointer}
 .mcp-v340-category:hover{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text)}
 .mcp-v340-category.selected{background:color-mix(in srgb,var(--accent) 20%,transparent);color:var(--accent);font-weight:600}
-.mcp-v340-chip-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:8px}
+.mcp-v340-chip-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:8px}
 .mcp-v340-chip{position:relative;display:flex;align-items:center;gap:8px;box-sizing:border-box;min-width:0;min-height:54px;padding:7px 8px;border:1px solid transparent;border-radius:10px;background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--text);font:inherit;text-align:left;cursor:pointer}
 .mcp-v340-chip:hover{background:color-mix(in srgb,var(--text) 7%,transparent)}
 .mcp-v340-chip.selected{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
@@ -11886,10 +11987,10 @@ button.wp-preview.targeted {
 .hushwood-forest { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 .hushwood-brand-row,.hushwood-tagline,.hushwood-contact { position:relative; z-index:1; }
 .hushwood-brand-row { display:flex; align-items:center; gap:18px; color:var(--text); }
-.hushwood-seal { display:inline-flex; width:54px; height:54px; }
-.hushwood-wordmark { display:inline-flex; opacity:.9; }
-.hushwood-tagline { margin:18px 0 0; color:var(--text-2); font-size:13px; }
-.hushwood-contact { margin-top:18px; }
+.hushwood-seal { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; flex:none; }
+.hushwood-wordmark { display:inline-flex; align-items:center; opacity:.9; }
+.hushwood-tagline { margin:14px 0 0; color:var(--text-2); font-size:13px; }
+.hushwood-contact { position:relative; margin-top:0; display:inline-flex; align-items:center; }
 .hushwood-contact-button { display:inline-flex; align-items:center; gap:7px; border:0; background:transparent; color:var(--text-2); font:inherit; font-size:13px; padding:6px 9px; border-radius:9px; cursor:pointer; }
 .hushwood-contact-button:hover { color:var(--text); background:color-mix(in srgb,currentColor 5%,transparent); }
 .hushwood-contact-popover { position:absolute; left:50%; transform:translateX(-50%); top:calc(100% + 8px); width:248px; z-index:5; border:1px solid var(--border); border-radius:14px; padding:13px; background:var(--surface); box-shadow:0 12px 34px rgba(0,0,0,.22); }
@@ -11914,3 +12015,73 @@ button.wp-preview.targeted {
 .hushwood-sketch-pill { display:inline-flex; align-items:center; gap:6px; min-height:28px; border:1px solid color-mix(in srgb,currentColor 16%,transparent); border-radius:999px; background:color-mix(in srgb,currentColor 4%,transparent); color:var(--text-2); padding:4px 11px; font:inherit; font-size:12.5px; cursor:pointer; }
 .hushwood-sketch-pill:hover, .hushwood-sketch-pill[aria-expanded="true"] { color:var(--text); background:color-mix(in srgb,currentColor 7%,transparent); }
 .hushwood-tools-label { margin:28px 0 8px; color:color-mix(in srgb,var(--text-2) 72%,transparent); font-size:11px; font-weight:500; }
+
+/* ---- Visual polish v3.5.1 parity: Hydra avatars, picker thumbs, role icons, light canvas contrast ---- */
+.hydra-avatar-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent !important;
+  border-radius: 0 !important;
+  flex: none;
+}
+.hydra-avatar-wrap svg {
+  display: block;
+}
+.hydra-mark-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+.hydra-visual-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text);
+}
+.chimera-role-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.chimera-role-icon {
+  color: var(--text-2);
+  flex: none;
+}
+.chimera-other-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.quick-context-row-icon,
+.quick-context-badge-icon,
+.quick-context-choose-icon,
+.quick-context-scope-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* Subtle macOS-like cool light canvas contrast without altering resolveTheme() tokens */
+@media (prefers-color-scheme: light) {
+  :root:not([data-appearance="dark"]):not([data-theme-style="create"]) .app,
+  :root:not([data-appearance="dark"]):not([data-theme-style="create"]) .settings-detail {
+    background-color: #f1f1f4;
+  }
+  :root:not([data-appearance="dark"]):not([data-theme-style="create"]) .chrome-card,
+  :root:not([data-appearance="dark"]):not([data-theme-style="create"]) .welcome-card,
+  :root:not([data-appearance="dark"]):not([data-theme-style="create"]) .composer-card {
+    background-color: #ffffff;
+  }
+}
+:root[data-appearance="light"]:not([data-theme-style="create"]) .app,
+:root[data-appearance="light"]:not([data-theme-style="create"]) .settings-detail {
+  background-color: #f1f1f4;
+}
+:root[data-appearance="light"]:not([data-theme-style="create"]) .chrome-card,
+:root[data-appearance="light"]:not([data-theme-style="create"]) .welcome-card,
+:root[data-appearance="light"]:not([data-theme-style="create"]) .composer-card {
+  background-color: #ffffff;
+}

@@ -13,6 +13,7 @@ import {
   streamedDelegations,
 } from "../../shared/hydraDelegation";
 import { useT } from "../locale";
+import { HydraBrandMark } from "./BrandIcons";
 
 const hex = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -58,9 +59,7 @@ export function HydraDelegationCard(props: {
     <div className={`hydra-delegation${props.sent ? " sent" : ""}`}>
       <div className="hd-head">
         <span className="hd-mark" aria-hidden="true">
-          {[0, 1, 2].map((i) => (
-            <span key={i} className="hydra-dot hd-mark-dot" />
-          ))}
+          <HydraBrandMark size={15} />
         </span>
         <span className="hd-title">{title()}</span>
         {props.sent && (

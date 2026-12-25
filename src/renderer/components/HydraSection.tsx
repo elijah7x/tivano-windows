@@ -11,6 +11,7 @@
 // translated to the shared Windows chrome controls and DOM/CSS counterparts.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, Files, Folder, ListOrdered } from "lucide-react";
 import { InfoHover } from "./InfoHover";
 import { HydraInfo } from "./HydraInfo";
 import { HydraAdaptiveRoles } from "./HydraAdaptiveRoles";
@@ -678,8 +679,7 @@ function ToggleRow(props: {
 function WorkDirectoryPreview(props: { own: boolean }): React.JSX.Element {
   return (
     <span className={`hydra-visual-thumb ${props.own ? "hydra-visual-own" : "hydra-visual-shared"}`} aria-hidden="true">
-      <span className="hydra-visual-folder" />
-      {props.own && <span className="hydra-visual-copy" />}
+      {props.own ? <Files size={20} strokeWidth={1.65} /> : <Folder size={20} strokeWidth={1.65} />}
     </span>
   );
 }
@@ -687,19 +687,7 @@ function WorkDirectoryPreview(props: { own: boolean }): React.JSX.Element {
 function PanelContentPreview(props: { steps: boolean }): React.JSX.Element {
   return (
     <span className={`hydra-visual-thumb ${props.steps ? "hydra-visual-steps" : "hydra-visual-progress"}`} aria-hidden="true">
-      {props.steps ? (
-        <>
-          <span className="hydra-visual-step-row" />
-          <span className="hydra-visual-step-row short" />
-          <span className="hydra-visual-step-row" />
-        </>
-      ) : (
-        <>
-          <span className="hydra-visual-bar a" />
-          <span className="hydra-visual-bar b" />
-          <span className="hydra-visual-bar c" />
-        </>
-      )}
+      {props.steps ? <ListOrdered size={20} strokeWidth={1.65} /> : <BarChart3 size={20} strokeWidth={1.65} />}
     </span>
   );
 }
