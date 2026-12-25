@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Traditional Chinese (zh-Hant) translation catalog (P2-49).
 
@@ -3011,4 +3011,8 @@ export const zhHant: Record<string, string> = {
   "Timed out waiting for the Tivano Code runtime (%@).": "等待 Tivano Code 執行環境逾時（%@）。",
   "The Tivano Code runtime exited before answering.": "Tivano Code 執行環境在回應前已退出。",
   "The Tivano Code runtime connection is closed.": "Tivano Code 執行環境連線已關閉。",
+  "A tool %@ started never finished, so Tivano stopped the turn after %@ quiet minutes. Check that the reply above is complete.": "%@ 啟動的工具一直未結束，靜默 %@ 分鐘後 Tivano 已停止本輪。請核對上方回覆是否完整。",
+  "Approved under full access: %@": "已在完整存取權限下自動允許：%@",
+  "%@ is waiting for your answer. Click to reply.": "%@ 正在等你回答，點選即可回覆。",
+  "Sub-agent effort": "子代理推理強度",
 };

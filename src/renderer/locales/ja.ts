@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Japanese (ja) translation catalog (P2-49).
 
@@ -3012,4 +3012,8 @@ export const ja: Record<string, string> = {
   "Timed out waiting for the Tivano Code runtime (%@).": "Tivano Code ランタイムの待機がタイムアウトしました（%@）。",
   "The Tivano Code runtime exited before answering.": "Tivano Code ランタイムは応答する前に終了しました。",
   "The Tivano Code runtime connection is closed.": "Tivano Code ランタイム接続は閉じられています。",
+  "A tool %@ started never finished, so Tivano stopped the turn after %@ quiet minutes. Check that the reply above is complete.": "%@ が開始したツールが終了しなかったため、%@ 分間応答がなかった後、Tivano はこのターンを停止しました。上の返信が完了しているか確認してください。",
+  "Approved under full access: %@": "フルアクセスで自動承認しました: %@",
+  "%@ is waiting for your answer. Click to reply.": "%@ が回答を待っています。クリックして返信してください。",
+  "Sub-agent effort": "サブエージェントの推論強度",
 };

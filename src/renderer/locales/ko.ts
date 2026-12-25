@@ -1,4 +1,4 @@
-// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-23.
+// Tivano Windows — derived from Tivano (AGPL-3.0), modified 2026-12-25.
 // Droppy Code by Jordy Spruit (Droppy), https://getdroppycode.app
 // Korean (ko) translation catalog (P2-49).
 
@@ -3012,4 +3012,8 @@ export const ko: Record<string, string> = {
   "Timed out waiting for the Tivano Code runtime (%@).": "Tivano Code 런타임을 기다리는 시간이 초과되었습니다(%@).",
   "The Tivano Code runtime exited before answering.": "Tivano Code 런타임이 응답하기 전에 종료되었습니다.",
   "The Tivano Code runtime connection is closed.": "Tivano Code 런타임 연결이 닫혀 있습니다.",
+  "A tool %@ started never finished, so Tivano stopped the turn after %@ quiet minutes. Check that the reply above is complete.": "%@이(가) 시작한 도구가 끝나지 않아 %@분 동안 조용했기 때문에 Tivano가 이 턴을 중지했습니다. 위의 답변이 완료되었는지 확인하세요.",
+  "Approved under full access: %@": "전체 액세스 권한으로 자동 승인됨: %@",
+  "%@ is waiting for your answer. Click to reply.": "%@이(가) 답변을 기다리고 있습니다. 클릭하여 답변하세요.",
+  "Sub-agent effort": "하위 에이전트 추론 강도",
 };

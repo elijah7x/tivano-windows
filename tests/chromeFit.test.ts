@@ -181,7 +181,7 @@ describe("window chrome fit geometry", () => {
     expect(header).toContain("calc(14px + var(--caption-w))");
     const timeline = css.match(/\.timeline\s*\{[^}]+\}/)?.[0] ?? "";
     expect(timeline).toContain("padding: 72px 20px 18px");
-    expect(timeline).toContain("mask-image: linear-gradient(to bottom, transparent 0, transparent 28px");
+    expect(timeline).toContain("mask-image: linear-gradient(to bottom, transparent 0, transparent 44px, rgba(0,0,0,.35) 58px, #000 74px)");
 
     const hydraPanel = css.match(/\.chat > \.hydra-panel:not\(\.floating\)\s*\{[^}]+\}/)?.[0] ?? "";
     expect(hydraPanel).toContain("margin-top: var(--caption-h)");
