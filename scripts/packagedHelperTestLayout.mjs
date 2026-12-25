@@ -14,6 +14,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { windowsPowerShell51Env } from "./lib/package-plan.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(SCRIPT_DIR, "..");
@@ -28,21 +29,9 @@ export function buildPackagedHelperTestLayout() {
   const layoutRoot = mkdtempSync(join(tmpdir(), "tivano-helper-layout-"));
   try {
     // A developer shell may inherit a PowerShell 7 module directory ahead of
-    // the Windows PowerShell 5.1 modules. Windows PowerShell then resolves an
-    // incompatible Microsoft.PowerShell.Utility copy and loses Get-FileHash.
-    // Give this build child the deterministic 5.1 module order instead.
-    const psEnv = { ...process.env };
-    for (const key of Object.keys(psEnv)) {
-      if (key.toLowerCase() === "psmodulepath") delete psEnv[key];
-    }
-    const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
-    psEnv.PSModulePath = [
-      `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\Modules`,
-      ...(process.env.USERPROFILE
-        ? [`${process.env.USERPROFILE}\\Documents\\WindowsPowerShell\\Modules`]
-        : []),
-      "C:\\Program Files\\WindowsPowerShell\\Modules",
-    ].join(";");
+    // the Windows PowerShell 5.1 modules. Give this build child the same
+    // deterministic 5.1 module order used by the packaging pipeline.
+    const psEnv = windowsPowerShell51Env(process.env);
     execFileSync(
       "powershell.exe",
       [

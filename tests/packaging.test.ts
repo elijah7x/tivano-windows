@@ -36,6 +36,7 @@ import {
   validateBuilderSchema,
   verifySourceUnchanged,
   loadBuilderConfig,
+  windowsPowerShell51Env,
   // @ts-expect-error plain-JS module — exercised through its public surface
 } from "../scripts/lib/package-plan.mjs";
 
@@ -63,6 +64,55 @@ describe("assertWindowsX64Host", () => {
     ] as const) {
       expect(() => assertWindowsX64Host(p, a)).toThrowError(/win32\/x64/);
     }
+  });
+});
+
+describe("windowsPowerShell51Env", () => {
+  it("replaces inherited PowerShell 7 module paths with the deterministic 5.1 order", () => {
+    const env = windowsPowerShell51Env({
+      PSModulePath: "C:\\ps7\\Modules;C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\Modules",
+      psmodulepath: "C:\\other\\Modules",
+      SystemRoot: "D:\\SyntheticWindows",
+      USERPROFILE: "E:\\SyntheticUser",
+      KEEP_ME: "yes",
+    });
+    expect(env.KEEP_ME).toBe("yes");
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === "psmodulepath")).toEqual(["PSModulePath"]);
+    const parts = env.PSModulePath.split(";");
+    expect(parts[0]).toBe("D:\\SyntheticWindows\\System32\\WindowsPowerShell\\v1.0\\Modules");
+    expect(parts).toContain("E:\\SyntheticUser\\Documents\\WindowsPowerShell\\Modules");
+    expect(parts).toContain("C:\\Program Files\\WindowsPowerShell\\Modules");
+    expect(env.PSModulePath).not.toContain("C:\\ps7\\Modules");
+    expect(env.PSModulePath).not.toContain("C:\\other\\Modules");
+  });
+
+  it("omits the user module root when no profile is present", () => {
+    const env = windowsPowerShell51Env({ SystemRoot: "D:\\SyntheticWindows" });
+    expect(env.PSModulePath.split(";")).toEqual([
+      "D:\\SyntheticWindows\\System32\\WindowsPowerShell\\v1.0\\Modules",
+      "C:\\Program Files\\WindowsPowerShell\\Modules",
+    ]);
+  });
+
+  it("lets a real Windows PowerShell child resolve Get-FileHash when PowerShell 7 paths were inherited", async () => {
+    if (process.platform !== "win32") return;
+    const contaminated = [
+      "C:\\SyntheticPowerShellSeven\\Modules",
+      process.env.PSModulePath ?? "",
+    ].join(";");
+    const env = windowsPowerShell51Env({ ...process.env, PSModulePath: contaminated });
+    const r = await runBounded(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "(Get-Command Get-FileHash -ErrorAction SilentlyContinue).Source",
+      ],
+      { env, timeoutMs: 15000, capBytes: 64 * 1024 },
+    );
+    expect(r.code).toBe(0);
+    expect(r.stdoutTail).toMatch(/Microsoft\.PowerShell\.Utility/);
   });
 });
 
