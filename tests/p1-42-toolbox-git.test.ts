@@ -23,7 +23,7 @@ import { GitService } from "../src/main/gitService";
 import { MockProvider } from "../src/main/mockProvider";
 import { ProjectRuntimePaths } from "../src/main/projectRuntimePaths";
 import { Store } from "../src/main/store";
-import { toolboxGitGate } from "../src/renderer/components/ToolboxGit";
+import { toolboxGitGate, toolboxGitStateKey } from "../src/renderer/components/ToolboxGit";
 import type { GitSnapshot } from "../src/shared/types";
 
 const dirs: string[] = [];
@@ -455,6 +455,9 @@ describe("P1-42 Toolbox action gates", () => {
     const gate = toolboxGitGate(snap(), {});
     expect(gate.blocked).toBeUndefined();
     expect(gate.pullRequest.enabled).toBe(true);
+    expect(toolboxGitStateKey(null)).toBe("loading");
+    expect(toolboxGitStateKey(snap({ kind: "not-repository" }))).toBe("not-repository");
+    expect(toolboxGitStateKey(snap({ kind: "unavailable", reason: "no-git" }))).toBe("no-git");
   });
 
   it("enables commit only with working changes and creates requests only for a pushed upstream head", () => {

@@ -54,12 +54,12 @@ it('checks path components for Windows-style sibling and descendant paths',()=>{
  expect(pathInside('C:\\install','C:\\other')).toBe(false);
 });
 
-it('accepts the observed Windows no-Git panel only with its matching IPC reason',()=>{
- expect(expectedWindowsGitGate({kind:'unavailable',reason:'no-git'},'Git\nGit executable not found\nRefresh')).toBe(true);
+it('accepts the observed Windows no-Git panel state only with its matching IPC reason',()=>{
+ expect(expectedWindowsGitGate({kind:'unavailable',reason:'no-git'},'no-git')).toBe(true);
  for(const snapshot of [{kind:'unavailable',reason:'no-grant'},{kind:'unavailable',reason:'no-snapshot'},{kind:'ready',reason:'no-git'},null])
-  expect(expectedWindowsGitGate(snapshot,'Git executable not found')).toBe(false);
- for(const text of ['','Git unavailable','Not a git repository','Folder unavailable','Loading Git executable not found later'])
-  expect(expectedWindowsGitGate({kind:'unavailable',reason:'no-git'},text)).toBe(false);
+  expect(expectedWindowsGitGate(snapshot,'no-git')).toBe(false);
+ for(const state of [null,'','unavailable','not-repository','ready','loading'])
+  expect(expectedWindowsGitGate({kind:'unavailable',reason:'no-git'},state)).toBe(false);
 });
 
 it('reads the exact UTF-8 BOM format emitted by Windows PowerShell 5.1',()=>{
@@ -79,9 +79,9 @@ it('rejects an ASAR missing CHANGELOG.md',async()=>{
  expect(inspectBuiltOutput(out,process.cwd()).problems.join(' ')).toMatch(/missing required entry: CHANGELOG\.md/);
 });
 
-it('Windows smoke refuses executor failure and mismatched non-repository UI',()=>{
- expect(expectedWindowsGitGate({kind:'not-repository'},'Git\nNot a Git repository\nRefresh')).toBe(true);
- expect(expectedWindowsGitGate({kind:'not-repository'},'Git executable not found')).toBe(false);
- expect(expectedWindowsGitGate({kind:'unavailable',reason:'executor-cleanup-unproven'},'Git is unavailable in this environment')).toBe(false);
- expect(expectedWindowsGitGate({kind:'ready'},'main')).toBe(false);
+it('Windows smoke refuses executor failure and mismatched non-repository UI state',()=>{
+ expect(expectedWindowsGitGate({kind:'not-repository'},'not-repository')).toBe(true);
+ expect(expectedWindowsGitGate({kind:'not-repository'},'no-git')).toBe(false);
+ expect(expectedWindowsGitGate({kind:'unavailable',reason:'executor-cleanup-unproven'},'unavailable')).toBe(false);
+ expect(expectedWindowsGitGate({kind:'ready'},'ready')).toBe(false);
 });
